@@ -65,6 +65,10 @@ pub struct FrameCommit {
     pub nav_generation: u64,
     /// `None` before the view's first layout: the background is drawn.
     pub list: Option<Arc<DisplayList>>,
+    /// Root scrollbar commands, drawn after the shared page in the same pass.
+    pub root_scrollbar: Option<Arc<[rustkit_layout::DisplayCommand]>>,
+    /// Routing and acknowledgements for window-thread trackpad scrolling.
+    pub wheel: crate::WheelFrame,
     /// The scroll offset the frame is drawn at, in CSS pixels.
     pub scroll_offset: (f32, f32),
     /// The largest offset the page allows (`ViewState::max_scroll_offset`),
@@ -96,6 +100,9 @@ pub struct FrameCommit {
     /// faces or none; it installs these before drawing, because a line
     /// drawn per character resolves its family by name when drawn.
     pub web_fonts: rustkit_layout::webfonts::FaceSet,
+    /// The frame log's page side of this frame (`HIWAVE_FRAME_LOG=1`, SCROLL-LAG): what the page
+    /// thread spent on it, by phase, and the input it answers. `None` with the log off.
+    pub page_work: Option<Arc<crate::frame_log::PageWork>>,
 }
 
 impl FrameCommit {
@@ -107,12 +114,28 @@ impl FrameCommit {
         (std::mem::take(&mut self.inputs), std::mem::take(&mut self.inputs_unpresented))
     }
 
+    /// The window has handed this commit to its presenter (drawn, or its inputs counted
+    /// `no_frame`): it hands nothing on to the commit that replaces it. Its inputs are measured
+    /// and its page work is in the drawn frame's line, so neither rides the next commit
+    /// ([`Self::absorb_undrawn`]). Call it after each present.
+    pub fn presented(&mut self) {
+        self.take_inputs();
+        self.page_work = None;
+    }
+
     /// `older` is being replaced by this commit before the window drew it
     /// (LAT1c): its inputs ride this one, ahead of this one's own, so an
     /// input made while the window was slow is measured by the frame that
     /// finally shows it rather than lost with the frame it skipped. Inputs
     /// of another visit are counted `no_frame` instead.
     pub fn absorb_undrawn(&mut self, older: &mut FrameCommit) {
+        // The frame log: the skipped frame's page work is this frame's too.
+        if let Some(skipped) = older.page_work.take() {
+            match self.page_work.as_mut() {
+                Some(work) => Arc::make_mut(work).absorb(&skipped),
+                None => self.page_work = Some(skipped),
+            }
+        }
         let (mut inputs, unpresented) = older.take_inputs();
         if inputs.is_empty() && unpresented == 0 {
             return;
@@ -140,6 +163,9 @@ pub(crate) struct Presenter {
     commits: HashMap<EngineViewId, FrameCommit>,
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
+    /// The frame log (SCROLL-LAG): each view's last presented frame, when it was drawn and which
+    /// commit it was (navigation, generation, scroll offset), for the interval and the `new` mark.
+    frame_log_last: HashMap<EngineViewId, (std::time::Instant, (u64, u64, (f32, f32)))>,
     /// Views whose most recent render attempt failed. A view entering this
     /// set logs one `warn!`; leaving it logs recovery. Without this, a
     /// persistently failing render (e.g. a wedged surface) freezes the
@@ -190,6 +216,7 @@ impl Presenter {
             renderer: Some(renderer),
             commits: HashMap::new(),
             latency: InputLatency::default(),
+            frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
             background_color,
             transparent: HashSet::new(),
@@ -208,6 +235,7 @@ impl Presenter {
             renderer: None,
             commits: HashMap::new(),
             latency: InputLatency::default(),
+            frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
             background_color: super::EngineConfig::default().background_color,
             transparent: HashSet::new(),
@@ -515,12 +543,66 @@ impl Presenter {
         is_headless: bool,
         images: &ImageManager,
     ) -> Result<Option<PresentedFrame>, EngineError> {
+        let Some(start) = crate::frame_log::present_start() else {
+            return self.present_frame(id, viewhost_id, is_headless, images);
+        };
+        // The frame log (SCROLL-LAG): the commit as it was before the draw (its inputs are
+        // measured and cleared by it).
+        let commit = self.commits.get(&id).map(|c| {
+            let oldest_input = c.inputs.iter().map(|i| i.at).min();
+            ((c.nav_generation, c.generation, c.scroll_offset), c.page_work.clone(), oldest_input)
+        });
+        let drawn = self.present_frame(id, viewhost_id, is_headless, images)?;
+        if drawn.is_some() {
+            let stats = self.renderer.as_ref().map(|r| r.last_frame_stats()).unwrap_or_default();
+            let present = crate::frame_log::present_done(start, stats);
+            let now = std::time::Instant::now();
+            let (frame, page, oldest_input) = commit.unwrap_or(((0, 0, (0.0, 0.0)), None, None));
+            let (nav, generation, _) = frame;
+            // A frame is new when its commit or its scroll offset is (a scroll draws the same
+            // display list at a new offset).
+            let last = self.frame_log_last.insert(id, (now, frame));
+            let interval_ms = last.map_or(0.0, |(at, _)| now.saturating_duration_since(at).as_secs_f64() * 1000.0);
+            let new = last.map_or(true, |(_, shown)| shown != frame);
+            // The page work goes with the first draw of its commit only.
+            let page = if new { page } else { None };
+            if new {
+                if let Some(stored) = self.commits.get_mut(&id) {
+                    stored.page_work = None;
+                }
+            }
+            // From the oldest input's native time to the end of this present.
+            let input_to_present_ms = oldest_input.map(|at| now.saturating_duration_since(at).as_secs_f64() * 1000.0);
+            crate::frame_log::log_frame(
+                interval_ms,
+                id.raw(),
+                nav,
+                generation,
+                new,
+                page.as_deref(),
+                &present,
+                input_to_present_ms,
+            );
+        }
+        Ok(drawn)
+    }
+
+    /// [`Self::present`]'s draw (the frame log aside).
+    fn present_frame(
+        &mut self,
+        id: EngineViewId,
+        viewhost_id: ViewId,
+        is_headless: bool,
+        images: &ImageManager,
+    ) -> Result<Option<PresentedFrame>, EngineError> {
         // The commit is the presenter's own; it is cloned out (an `Arc`
         // and a few words) so the draw can borrow the renderer mutably.
         let commit = self.commits.get(&id).cloned().unwrap_or(FrameCommit {
             generation: 0,
             nav_generation: 0,
             list: None,
+            root_scrollbar: None,
+            wheel: Default::default(),
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: (0, 0),
@@ -530,6 +612,7 @@ impl Presenter {
             canvas: self.background_color,
             modal_popup: false,
             web_fonts: Default::default(),
+            page_work: None,
         });
         // The faces the frame was built with, on the thread that draws it
         // (E56): this thread's slot may hold another document's, or none.
@@ -541,7 +624,8 @@ impl Presenter {
         let display_list: Option<&DisplayList> = commit.list.as_deref();
         let generation = commit.generation;
         let scroll_offset = commit.scroll_offset;
-        let cmd_count = display_list.map(|dl| dl.commands.len()).unwrap_or(0);
+        let overlay = commit.root_scrollbar.as_deref().unwrap_or_default();
+        let cmd_count = display_list.map(|dl| dl.commands.len()).unwrap_or(0) + overlay.len();
 
         trace!(
             ?id,
@@ -594,7 +678,7 @@ impl Presenter {
             let _execute_span = tracing::info_span!("renderer_execute", cmd_count).entered();
             if let Some(renderer) = &mut self.renderer {
                 // A headless view is drawn unscrolled, as it always was.
-                Self::execute(renderer, display_list, (0.0, 0.0), &texture_view, canvas, transparent)?;
+                Self::execute(renderer, display_list, overlay, (0.0, 0.0), &texture_view, canvas, transparent)?;
             } else {
                 // Fallback to compositor solid color
                 self.compositor
@@ -625,7 +709,7 @@ impl Presenter {
             {
                 let _execute_span = tracing::info_span!("renderer_execute", cmd_count).entered();
                 if let Some(renderer) = &mut self.renderer {
-                    Self::execute(renderer, display_list, scroll_offset, &texture_view, canvas, transparent)?;
+                    Self::execute(renderer, display_list, overlay, scroll_offset, &texture_view, canvas, transparent)?;
                 } else {
                     // Fallback to compositor solid color (shouldn't normally happen)
                     drop(output); // Release the texture
@@ -657,6 +741,7 @@ impl Presenter {
     fn execute(
         renderer: &mut Renderer,
         display_list: Option<&DisplayList>,
+        overlay: &[rustkit_layout::DisplayCommand],
         scroll_offset: (f32, f32),
         target: &wgpu::TextureView,
         canvas: [f64; 4],
@@ -667,7 +752,7 @@ impl Presenter {
         renderer.set_clear_color(canvas);
         renderer.set_transparent(transparent);
         let drawn = renderer
-            .execute(commands, target)
+            .execute_with_overlay(commands, overlay, target)
             .map_err(|e| EngineError::RenderError(e.to_string()));
         renderer.set_scroll_offset((0.0, 0.0));
         drawn
@@ -697,6 +782,7 @@ impl Presenter {
                 Self::execute(
                     renderer,
                     Some(display_list),
+                    &[],
                     scroll_offset,
                     &target,
                     [1.0, 1.0, 1.0, 1.0],
@@ -1137,6 +1223,8 @@ mod present_choice_tests {
             generation,
             nav_generation: nav,
             list: laid_out.then(|| Arc::new(DisplayList::new())),
+            root_scrollbar: None,
+            wheel: Default::default(),
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: if laid_out { (800, 600) } else { (0, 0) },
@@ -1146,7 +1234,84 @@ mod present_choice_tests {
             canvas: [1.0, 1.0, 1.0, 1.0],
             modal_popup: false,
             web_fonts: Default::default(),
+            page_work: None,
         }
+    }
+
+    fn wheel_work(dy: f32) -> Arc<crate::frame_log::PageWork> {
+        Arc::new(crate::frame_log::PageWork {
+            thread: "page".into(),
+            view: 1,
+            role: "page",
+            url: String::new(),
+            input: Some(crate::frame_log::InputNote {
+                kind: "wheel",
+                dx: 0.0,
+                dy,
+                phase: "none",
+                events: 1,
+            }),
+            input_wait_ms: Some(0.0),
+            dispatch_ms: 0.5,
+            script_ms: 1.0,
+            style_ms: 0.0,
+            layout_ms: 0.0,
+            paint_ms: 0.0,
+            elements_restyled: 0,
+            boxes_laid_out: 0,
+            display_items: 0,
+            layout_passes: 0,
+            style_builds: 0,
+            full_rebuilds: 0,
+        })
+    }
+
+    /// The window side of content-thread mode (`RustKitView::harvest` and `present_latest`):
+    /// each commit absorbs the one it replaces, and here that one was already drawn. Its frame's
+    /// line had its page work; the next frame must not count it again (R1 on #1857: a real-window
+    /// scroll of 8 x 250 px logged dy -250, -500, ... -1750 and events 1..7, one frame each).
+    #[test]
+    fn each_drawn_scroll_frame_carries_only_its_own_page_work() {
+        let mut latest: Option<FrameCommit> = None;
+        let mut logged = Vec::new();
+        for step in 0..8u8 {
+            let mut next = commit(1, 2, true);
+            next.scroll_offset = (0.0, 250.0 * f32::from(step + 1));
+            next.page_work = Some(wheel_work(-250.0));
+            if let Some(older) = latest.as_mut() {
+                next.absorb_undrawn(older);
+            }
+            let drawn = latest.insert(next);
+            let work = drawn.page_work.as_ref();
+            logged.push(work.map(|w| (w.input.clone(), w.script_ms)));
+            drawn.presented();
+        }
+        for (step, line) in logged.iter().enumerate() {
+            let (input, script_ms) = line.clone().expect("page work");
+            let input = input.expect("an input");
+            assert_eq!(
+                (input.events, input.dy, script_ms),
+                (1, -250.0, 1.0),
+                "step {step}: {logged:?}"
+            );
+        }
+    }
+
+    /// A commit the window never drew hands its page work on: the frame that shows both steps
+    /// counts both.
+    #[test]
+    fn an_undrawn_commits_page_work_rides_the_next_frame() {
+        let mut older = commit(1, 2, true);
+        older.page_work = Some(wheel_work(-250.0));
+        let mut next = commit(1, 2, true);
+        next.page_work = Some(wheel_work(-250.0));
+        next.absorb_undrawn(&mut older);
+        let input = next
+            .page_work
+            .as_ref()
+            .and_then(|w| w.input.clone())
+            .expect("an input");
+        assert_eq!((input.events, input.dy), (2, -500.0));
     }
 
     #[test]

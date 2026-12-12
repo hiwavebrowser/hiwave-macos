@@ -130,6 +130,11 @@ pub struct Context {
     /// Unique identifier for each parser instance used during the context lifetime.
     parser_identifier: u32,
 
+    /// HIWAVE PATCH (bindings-parse-once): embedder sources parsed once in this context, as trees
+    /// before the scope analysis (`Script::parse_shared`). Holds no realm: each realm analyses and
+    /// compiles its own clone. Keyed by the full source text.
+    pub(crate) shared_scripts: rustc_hash::FxHashMap<Box<str>, (boa_ast::Script, boa_ast::SourceText)>,
+
     data: HostDefined<dyn Any>,
 }
 
@@ -507,6 +512,22 @@ impl Context {
     #[inline]
     pub fn set_optimizer_options(&mut self, optimizer_options: OptimizerOptions) {
         self.optimizer_options = optimizer_options;
+    }
+
+    /// HIWAVE PATCH (bindings-parse-once): how many distinct sources this context keeps parsed
+    /// (`Script::parse_shared`). Every one stays for the context's life, so this must stay bounded.
+    #[must_use]
+    pub fn shared_script_count(&self) -> usize {
+        self.shared_scripts.len()
+    }
+
+    /// HIWAVE PATCH (parse-count): how many times this context has begun a parse: every script,
+    /// module, `eval` and `Function` source (each takes a parser identifier), the shared ones
+    /// (`Script::parse_shared`) only when they are not already kept. A difference of two reads is
+    /// what ran between them, whichever entry point it came through.
+    #[must_use]
+    pub fn parses_begun(&self) -> u32 {
+        self.parser_identifier
     }
 
     /// Changes the strictness mode of the context.
@@ -1360,6 +1381,7 @@ impl ContextBuilder {
             optimizer_options: OptimizerOptions::OPTIMIZE_ALL,
             root_shape,
             parser_identifier: 0,
+            shared_scripts: rustc_hash::FxHashMap::default(),
             can_block: self.can_block,
             data: HostDefined::default(),
         };

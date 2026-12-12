@@ -51,6 +51,18 @@ class NormalizeTests(unittest.TestCase):
         )
         # The marker stays, valueless, so an RSC fetch never shares a key with the document.
         self.assertEqual(normalize_url("https://example.test/a?_rsc=abc"), "https://example.test/a?_rsc=")
+
+    def test_drops_the_youtube_client_playback_nonce(self):
+        # YouTube's player names each playback with a random `cpn`, new every load, in its
+        # googlevideo segment requests: a replay of a /watch recording asks with another.
+        a = "https://rr4---sn-x.googlevideo.com/videoplayback?cpn=En38dkme&rn=1&expire=9"
+        b = "https://rr4---sn-x.googlevideo.com/videoplayback?rn=1&cpn=ShZwB9YG&expire=9"
+        self.assertEqual(normalize_url(a), normalize_url(b))
+        self.assertNotEqual(normalize_url(a), normalize_url(a.replace("rn=1", "rn=2")))
+        # Elsewhere a `cpn` is kept.
+        self.assertNotEqual(
+            normalize_url("https://example.test/v?cpn=1"), normalize_url("https://example.test/v?cpn=2")
+        )
         self.assertNotEqual(normalize_url("https://example.test/a?_rsc=abc"), normalize_url("https://example.test/a"))
         self.assertEqual(normalize_url("https://example.test/a?rsc=1&x_rsc=2"), "https://example.test/a?rsc=1&x_rsc=2")
 

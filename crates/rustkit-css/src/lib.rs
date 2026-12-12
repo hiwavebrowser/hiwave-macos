@@ -1437,7 +1437,11 @@ pub enum FlexWrap {
 /// Justify content property (main axis alignment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JustifyContent {
+    /// `normal` (the initial value) and `stretch`: flex start in a flex container; in a grid
+    /// container the free space goes to the `auto` tracks first (CSS Grid 1 §12.8), which no
+    /// other value does.
     #[default]
+    Normal,
     FlexStart,
     FlexEnd,
     Center,
@@ -1494,6 +1498,10 @@ pub enum FlexBasis {
     Length(f32),
     /// Percentage of container.
     Percent(f32),
+    /// A length the parser cannot fold to px: a `calc()` mixing units, or
+    /// `em`/a viewport unit (needs the item's font size or the viewport).
+    /// Resolved at layout like any `Length::Calc`.
+    Calc(CalcSum),
 }
 
 // ==================== Grid Types ====================
@@ -1603,6 +1611,10 @@ pub struct GridTemplate {
     pub repeats: Vec<(usize, TrackRepeat)>, // (insert_position, repeat)
     /// Final line names.
     pub final_line_names: Vec<String>,
+    /// SUBGRID: `subgrid` (CSS Grid 2 §9.2), with its optional line-name
+    /// lists (`subgrid [a] [] [b]`), one per line from the first. A subgrid
+    /// has no tracks of its own in this axis: its parent grid lends them.
+    pub subgrid: Option<Vec<Vec<String>>>,
 }
 
 impl GridTemplate {
@@ -1617,6 +1629,7 @@ impl GridTemplate {
             tracks: sizes.into_iter().map(TrackDefinition::simple).collect(),
             repeats: Vec::new(),
             final_line_names: Vec::new(),
+            subgrid: None,
         }
     }
 
@@ -2535,6 +2548,45 @@ pub enum Direction {
     Rtl,
 }
 
+/// A physical box side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicalSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// The `writing-mode` and `direction` an element's flow-relative box sides
+/// (`margin-inline-end`, `padding-block-start`, …) map to physical sides with
+/// (css-logical-1 §4, css-writing-modes-4 §6.4). The cascade keeps this
+/// apart from `ComputedStyle::writing_mode` / `direction`, which layout reads
+/// and which stay horizontal-tb ltr: layout does not lay out other modes, and
+/// only the side a flow-relative value lands on changes. Inherited, as both
+/// properties are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LogicalFlow {
+    pub writing_mode: WritingMode,
+    pub direction: Direction,
+}
+
+impl LogicalFlow {
+    /// The physical sides of `[block-start, inline-end, block-end, inline-start]`:
+    /// `[Top, Right, Bottom, Left]` for horizontal-tb ltr.
+    pub fn sides(self) -> [PhysicalSide; 4] {
+        use PhysicalSide::{Bottom, Left, Right, Top};
+        let rtl = self.direction == Direction::Rtl;
+        match (self.writing_mode, rtl) {
+            (WritingMode::HorizontalTb, false) => [Top, Right, Bottom, Left],
+            (WritingMode::HorizontalTb, true) => [Top, Left, Bottom, Right],
+            (WritingMode::VerticalRl, false) => [Right, Bottom, Left, Top],
+            (WritingMode::VerticalRl, true) => [Right, Top, Left, Bottom],
+            (WritingMode::VerticalLr, false) => [Left, Bottom, Right, Top],
+            (WritingMode::VerticalLr, true) => [Left, Top, Right, Bottom],
+        }
+    }
+}
+
 // ==================== Transform Types ====================
 
 /// A single 2D transform operation.
@@ -3185,11 +3237,23 @@ impl ComputedStyle {
         self.webkit_text_fill_color = from.webkit_text_fill_color;
         self.box_shadows = from.box_shadows.clone();
         self.outline = from.outline.clone();
+        // The background longhands the cascade recorded (YT-POSTER-TILED) are not painted: paint
+        // reads the layers, compared on their own below. A hover `background: #eee` records them.
+        self.background_longhands = from.background_longhands.clone();
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
         if !self.visibility_collapses(from) {
             self.visibility = from.visibility;
+        }
+        // HOVER-FULL-REBUILD: one pair of scrollbar colours for another is
+        // paint; `auto` to a pair (or back) under `scrollbar-width: auto`
+        // turns the `::-webkit-scrollbar` look into the classic bar, of
+        // another thickness, which layout reads.
+        if self.scrollbar_color.is_some() == from.scrollbar_color.is_some()
+            || (self.scrollbar_width != ScrollbarWidth::Auto && self.scrollbar_width == from.scrollbar_width)
+        {
+            self.scrollbar_color = from.scrollbar_color;
         }
         self.transition_property = from.transition_property.clone();
         self.transition_duration = from.transition_duration;
@@ -3252,6 +3316,7 @@ impl ComputedStyle {
             && self.box_shadows == other.box_shadows
             && self.outline == other.outline
             && self.visibility == other.visibility
+            && self.scrollbar_color == other.scrollbar_color
             && self.transition_property == other.transition_property
             && self.transition_duration == other.transition_duration
             && self.transition_timing_function == other.transition_timing_function
@@ -3350,6 +3415,9 @@ pub struct ComputedStyle {
     /// Legacy single gradient field - prefer using background_layers.
     /// This is kept for backwards compatibility during migration.
     pub background_gradient: Option<Gradient>,
+    /// The background longhands applied so far, replayed over the layers
+    /// `background-image` makes (YT-POSTER-TILED).
+    pub background_longhands: background::BackgroundLonghands,
     /// `mask-*` layers (CSS Masking 1 §6). Not inherited.
     pub mask: Mask,
 
@@ -3525,6 +3593,9 @@ pub struct ComputedStyle {
     /// does not honour it yet, but `@container` treats the box's width as
     /// unknown (its inline size is the physical height). Not inherited.
     pub writing_mode_declared: bool,
+    /// The writing mode and direction flow-relative box sides map with
+    /// (see [`LogicalFlow`]). Inherited.
+    pub logical_flow: LogicalFlow,
     /// `columns` or `column-width` other than `auto` was declared. Layout
     /// does not split into columns for them yet, but `@container` treats a
     /// child's width as unknown. Not inherited.
@@ -3870,6 +3941,7 @@ impl ComputedStyle {
             line_break: parent.line_break,
             direction: parent.direction,
             writing_mode: parent.writing_mode,
+            logical_flow: parent.logical_flow,
             visibility: parent.visibility,
             pointer_events: parent.pointer_events,
             cursor: parent.cursor,
@@ -3925,6 +3997,9 @@ pub struct Rule {
     /// lower loses to higher among normal declarations. Unlayered rules, and
     /// every rule until the order is assigned, are `UNLAYERED`.
     pub layer_order: u32,
+    /// The rule declares `direction` or `writing-mode` (set at parse): the
+    /// cascade walks only such rules to find an element's `logical_flow`.
+    pub declares_flow: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -4126,6 +4201,9 @@ impl Stylesheet {
             .rules
             .into_iter()
             .map(|r| Rule {
+                declares_flow: r.declarations.iter().any(|d| {
+                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
                 media: r.media,
                 container: r.container,
                 layer: r.layer,
@@ -6214,6 +6292,7 @@ mod tests {
             ],
             repeats: vec![],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6231,6 +6310,7 @@ mod tests {
                 TrackRepeat::Count(3, vec![TrackDefinition::simple(TrackSize::Fr(1.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6257,6 +6337,7 @@ mod tests {
                 ),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, _auto_repeat) = template.expand_tracks();
@@ -6280,6 +6361,7 @@ mod tests {
                 TrackRepeat::Count(2, vec![TrackDefinition::simple(TrackSize::Fr(1.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, _auto_repeat) = template.expand_tracks();
@@ -6300,6 +6382,7 @@ mod tests {
                 TrackRepeat::AutoFill(vec![TrackDefinition::simple(TrackSize::Px(200.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6321,6 +6404,7 @@ mod tests {
                 TrackRepeat::AutoFit(vec![TrackDefinition::simple(TrackSize::Px(200.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6344,6 +6428,7 @@ mod tests {
             tracks: vec![],
             repeats: vec![(0, TrackRepeat::Count(2, vec![track_with_names]))],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, _) = template.expand_tracks();

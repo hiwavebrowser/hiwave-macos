@@ -18,6 +18,12 @@ pub trait ContentWebViewOps {
     /// An error line in the page's console from the browser itself (not
     /// run as the page's script). A view without a console drops it.
     fn report_console_error(&self, _message: &str) {}
+    /// Route the keyboard to the page (the window's first responder), as a
+    /// click on it does. A view that is not RustKit: nothing.
+    fn take_keyboard(&self) {}
+    /// #1839 R2: the next page loaded here is the app's tab `tab`'s, so its
+    /// `sessionStorage` is that tab's. A view that is not RustKit: nothing.
+    fn set_storage_tab(&self, _tab: u64) {}
 }
 
 // Implement for WRY WebView
@@ -84,6 +90,14 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
     fn report_console_error(&self, message: &str) {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
+
+    fn take_keyboard(&self) {
+        self.grab_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) {
+        super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
 }
 
 // Implement for Arc<RustKitView>
@@ -112,6 +126,14 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn report_console_error(&self, message: &str) {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
+
+    fn take_keyboard(&self) {
+        self.grab_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) {
+        super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
 }
 
 // Implement for Arc<ContentWebView>
@@ -139,5 +161,13 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn report_console_error(&self, message: &str) {
         (**self).report_console_error(message)
+    }
+
+    fn take_keyboard(&self) {
+        (**self).take_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) {
+        (**self).set_storage_tab(tab)
     }
 }

@@ -13,6 +13,9 @@ use std::rc::Rc;
 /// - "attach": attach a shadow root to host `id` in mode `a` ("open" or
 ///   "closed"); `b` holds `d` for delegatesFocus and `m` for manual slot
 ///   assignment. Answers the root's id, or the DOMException name to throw.
+/// - "uaAttach": attach a closed user-agent shadow root to `id`, which may be an
+///   element `attachShadow` refuses (a media element's controls, web_media_controls.js).
+///   Answers the root's id, or null when `id` already has a root.
 /// - "root": the host's shadow root, whatever its mode, or null.
 /// - "host": the shadow root's host, or null for any other node.
 /// - "init": the shadow root's "mode delegatesFocus slotAssignment", as
@@ -68,13 +71,28 @@ pub(super) fn install(
                     match document.attach_shadow(&node, init) {
                         Ok(root) => {
                             // The host's children stop rendering, until
-                            // slotted.
-                            d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                            // slotted. IDLE-RELAYOUT F3: a host not in the
+                            // rendered document (a component's constructor,
+                            // before it is inserted) changes nothing laid
+                            // out; its insert is logged when it comes.
+                            if super::rendered_connected(&node, document) {
+                                // #2950: logged, so a dirty set restyles the host's flat subtree
+                                // instead of the page.
+                                let logged = super::log_tree(&host, &node);
+                                d.mark(DomDirty::Style, "shadow", logged);
+                            }
                             node_id(Some(root))
                         }
                         Err(_) => JsValue::String("NotSupportedError".into()),
                     }
                 }
+                Some("uaAttach") => match document.attach_ua_shadow(&node) {
+                    Ok(root) => {
+                        d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        node_id(Some(root))
+                    }
+                    Err(_) => JsValue::Null,
+                },
                 Some("root") => node_id(node.shadow_root()),
                 Some("host") => node_id(node.shadow_host()),
                 Some("init") => match node.shadow_root_init() {
@@ -109,7 +127,11 @@ pub(super) fn install(
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
                         // `:defined` rules now match elements of the name.
-                        d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        // IDLE-RELAYOUT F3: only when a sheet has one (the
+                        // upgrade's own writes are logged as they come).
+                        if host.defined_rules.as_ref().is_none_or(|rules| rules(document)) {
+                            d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        }
                     }
                     JsValue::Null
                 }
@@ -117,7 +139,7 @@ pub(super) fn install(
             }
         }),
     )?;
-    runtime.evaluate_script(SHADOW_JS)?;
+    runtime.install_script(SHADOW_JS)?;
     Ok(())
 }
 

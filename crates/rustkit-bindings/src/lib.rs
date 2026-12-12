@@ -48,6 +48,7 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
@@ -62,13 +63,19 @@ mod web_xhr_tests;
 #[cfg(test)]
 mod web_fetch_tests;
 #[cfg(test)]
+mod web_fetch_form_tests;
+#[cfg(test)]
 mod web_components_tests;
 #[cfg(test)]
 mod web_streams_tests;
 #[cfg(test)]
 mod web_interfaces_tests;
 #[cfg(test)]
+mod web_mse_tests;
+#[cfg(test)]
 mod dnd_tests;
+#[cfg(test)]
+mod web_beacon_tests;
 #[cfg(test)]
 mod web_blob_tests;
 #[cfg(test)]
@@ -77,6 +84,8 @@ mod web_utils_tests;
 mod dom_utils_tests;
 #[cfg(test)]
 mod web_cssom_tests;
+#[cfg(test)]
+mod web_dialogs_tests;
 #[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
@@ -208,20 +217,28 @@ mod window_frame_element_tests;
 #[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
+mod binding_parse_once_tests;
+#[cfg(test)]
 mod bookkeeping_paths_tests;
+mod broadcast_host;
 mod web_canvas;
 mod web_media;
+mod web_open;
 mod worker_host;
+#[cfg(test)]
+mod web_broadcast_tests;
 #[cfg(test)]
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
 mod web_crypto;
+mod web_dialogs;
 mod web_match_media;
 mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
+pub use dom::{paint_property_reads, var_use_reads};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -229,8 +246,12 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
-pub use web_media::MediaCanPlay;
+pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
+pub use web_media::{MediaCall, MediaCanPlay};
+pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
+#[doc(hidden)]
+pub use web_canvas::path_parses;
 
 pub use events::{
     AnimationEventData, DataTransfer, DragEventData, DroppedFile, Event, EventDispatcher,
@@ -442,12 +463,21 @@ pub struct JsNavigator {
 /// `navigator.platform` (one value for the page and its workers).
 pub use rustkit_common::NAVIGATOR_PLATFORM;
 
+/// The script that gives a realm's `navigator` the identity for
+/// `user_agent` (navigator_identity.js; docs/NETWORK_IDENTITY.md).
+fn identity_script(user_agent: &str) -> String {
+    let json = rustkit_common::identity::navigator_identity_json(user_agent);
+    // A JS string literal holding the JSON: `{:?}` escapes as Rust does,
+    // which JS reads the same for the ASCII a UA string may hold.
+    include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
+}
+
 impl Default for JsNavigator {
     fn default() -> Self {
         Self {
-            app_name: "RustKit".to_string(),
-            app_version: "1.0".to_string(),
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RustKit/1.0".to_string(),
+            app_name: "Netscape".to_string(),
+            app_version: rustkit_common::identity::app_version_for(rustkit_common::identity::user_agent()).to_string(),
+            user_agent: rustkit_common::identity::user_agent().to_string(),
             platform: NAVIGATOR_PLATFORM.to_string(),
             language: "en-US".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -515,6 +545,9 @@ pub struct HiddenStyles {
     /// build or an earlier walk a restyle kept. A write inside a hidden
     /// subtree is then not unseen: a read could find the old note.
     pub held: std::cell::Cell<bool>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline `<svg>` elements (raw NodeIds) whose content a read
+    /// found unstyled: the next build styles those svgs' content alone (and takes them).
+    pub svg_wanted: std::cell::RefCell<Vec<usize>>,
 }
 
 /// Event targets for `window` and `document`, timers on a virtual clock, and
@@ -576,17 +609,17 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -594,8 +627,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
-    // Reserved for the workers script (not installed in every realm).
-    "workersPump",
+    // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
+    "broadcastPump", "workersPump",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -720,7 +753,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // the timers are; an entry calls its own document's pump, which the
     // workers script fills in later.
     var pumps = Q.pumps;
-    function pump() { return typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0; }
+    // BroadcastChannel's messages (web_broadcast.js) come the same way.
+    function pump() {
+        var ran = typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0;
+        return ran + (typeof __rk.broadcastPump === 'function' ? __rk.broadcastPump() : 0);
+    }
     pumps[Q.pumpCount++] = pump;
     function removeAt(i) {
         for (Q.count--; i < Q.count; i++) timers[i] = timers[i + 1];
@@ -1546,6 +1583,9 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// How many unlogged marks there have been (never reset): the forced suffix of the
+    /// `MutationLog` compares it with the count at the last forced build (#2945).
+    unlogged_epoch: Cell<u64>,
     /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
     /// now, since the last published layout: a read that needs style alone answers from it. Any
     /// write the computed style can see, and every published layout, clear it.
@@ -1562,14 +1602,14 @@ pub(crate) enum Logged {
 
 /// A layer write of paint properties (`opacity`, `color`,
 /// `background-color`, the border colours): the computed style sees it.
-pub(crate) const LAYER_PAINT: u8 = 1;
+pub const LAYER_PAINT: u8 = 1;
 /// A layer write of `transform` (and `translate`/`rotate`/`scale`): the
 /// computed style, the transformed rects, hit testing and the scroll
 /// extents see it; offset and client boxes do not.
-pub(crate) const LAYER_TRANSFORM: u8 = 2;
+pub const LAYER_TRANSFORM: u8 = 2;
 /// An inline style write of `opacity` (TREE-REUSE step (2)): below 1 it makes a stacking
 /// context, which can reorder what paints above what, so a hit test sees it; no box moves.
-pub(crate) const LAYER_STACKING: u8 = 4;
+pub const LAYER_STACKING: u8 = 4;
 
 impl DirtyMark {
     /// A script write of kind `kind` that invalidated `bucket`.
@@ -1578,7 +1618,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.bump(bucket, kind);
         }
@@ -1587,6 +1627,12 @@ impl DirtyMark {
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
     pub(crate) fn note_unlogged(&self) {
         self.unlogged.set(true);
+        self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
+    }
+
+    /// How many unlogged marks there have been (see `unlogged_epoch`).
+    pub(crate) fn unlogged_epoch(&self) -> u64 {
+        self.unlogged_epoch.get()
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1645,7 +1691,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1667,7 +1713,7 @@ impl DirtyMark {
         match read {
             "computed_style" => layer != 0,
             "hit_test" => layer & (LAYER_TRANSFORM | LAYER_STACKING) != 0,
-            "rect" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
+            "rect" | "text_rects" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
                 layer & LAYER_TRANSFORM != 0
             }
             _ => false,
@@ -1684,7 +1730,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -1812,16 +1858,20 @@ pub enum MutationKind {
     Style,
     /// A form control's value or checkedness.
     FormValue,
+    /// The host's shadow tree was attached, or its tree's `adoptedStyleSheets` set (#2950): the
+    /// host and everything under it in the flat tree style and build again. `node` is the host.
+    Tree,
 }
 
 impl MutationKind {
     /// Every kind, in a fixed order (the order counts are kept and logged in).
-    pub const ALL: [MutationKind; 5] = [
+    pub const ALL: [MutationKind; 6] = [
         MutationKind::Attribute,
         MutationKind::ChildList,
         MutationKind::Text,
         MutationKind::Style,
         MutationKind::FormValue,
+        MutationKind::Tree,
     ];
 
     /// The snake_case name the relayout log uses.
@@ -1832,6 +1882,7 @@ impl MutationKind {
             MutationKind::Text => "text",
             MutationKind::Style => "style",
             MutationKind::FormValue => "form_value",
+            MutationKind::Tree => "tree",
         }
     }
 
@@ -1849,7 +1900,7 @@ pub struct ScriptMutations {
     /// The first dirtying write: its kind and its node as `tag#id` (`tag`
     /// alone without an id; empty for a non-element).
     pub first: Option<(MutationKind, String)>,
-    counts: [u32; 5],
+    counts: [u32; 6],
 }
 
 impl ScriptMutations {
@@ -1890,8 +1941,9 @@ pub struct MutationRecord {
     /// The attribute set or removed (lowercased on an HTML element);
     /// `checked` for a checkedness change.
     pub attr: Option<String>,
-    /// The value before the write, kept for `class` and `id` only (`None`
-    /// also when the attribute was absent).
+    /// The value before the write, kept for `class`, `id` and `style` only
+    /// (`None` also when the attribute was absent, and for an animation's
+    /// restyle record, which has no `attr`).
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -1915,21 +1967,40 @@ pub const MUTATION_LOG_CAP: usize = 4096;
 /// The per-node script DOM writes since the last take, in write order.
 /// Past [`MUTATION_LOG_CAP`] records it gives up: `full` is set, the
 /// records are dropped, and the engine must treat the whole page as dirty.
+///
+/// FORCED-SUBTREE-BUILD (#2945, two cursors): the bindings' own log also keeps the writes since
+/// the last forced build that kept its tree, for the splice into that tree alone. The frame's
+/// view (what [`MutationLog::take_frame`] returns, `records` and `full`) is relative to the
+/// published tree and never changes with a forced build. Once the frame's view is full it needs no
+/// records, and only the forced suffix is kept: after a load burst each forced read can still
+/// splice. The suffix has the same cap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MutationLog {
     pub records: Vec<MutationRecord>,
     pub full: bool,
+    /// Where the forced suffix starts in `records`.
+    forced_from: usize,
+    /// The forced suffix passed the cap since the last forced build.
+    forced_full: bool,
 }
 
 impl MutationLog {
-    /// Append one record, or overflow into `full`.
+    /// Append one record, or overflow into `full` (and, past the cap since the last forced build,
+    /// into the forced suffix's own `full`).
     pub fn push(&mut self, record: MutationRecord) {
-        if self.full {
+        if self.forced_full {
+            // The forced suffix gave up, so the frame's view has too (it starts no later).
             return;
         }
-        if self.records.len() >= MUTATION_LOG_CAP {
+        if !self.full && self.records.len() >= MUTATION_LOG_CAP {
             self.full = true;
+            self.records.drain(..self.forced_from);
+            self.forced_from = 0;
+        }
+        if self.full && self.records.len() - self.forced_from >= MUTATION_LOG_CAP {
+            self.forced_full = true;
             self.records = Vec::new();
+            self.forced_from = 0;
             return;
         }
         self.records.push(record);
@@ -1937,6 +2008,37 @@ impl MutationLog {
 
     pub fn is_empty(&self) -> bool {
         self.records.is_empty() && !self.full
+    }
+
+    /// The frame's view, which resets the log (forced suffix included: the frame's layout is
+    /// the next forced build's reference).
+    pub fn take_frame(&mut self) -> MutationLog {
+        let taken = std::mem::take(self);
+        MutationLog {
+            records: if taken.full { Vec::new() } else { taken.records },
+            full: taken.full,
+            ..MutationLog::default()
+        }
+    }
+
+    /// The writes since the last forced build that kept its tree (or since the last take), for
+    /// the splice into that tree; `full` when the suffix passed the cap or `unlogged` (a mark with
+    /// no record since then).
+    pub fn forced_since(&self, unlogged: bool) -> MutationLog {
+        if self.forced_full || unlogged {
+            return MutationLog { full: true, ..MutationLog::default() };
+        }
+        MutationLog { records: self.records[self.forced_from..].to_vec(), ..MutationLog::default() }
+    }
+
+    /// A forced build kept its tree: the forced suffix starts here. A full frame view needs no
+    /// records from before.
+    pub fn forced_built(&mut self) {
+        if self.full {
+            self.records.clear();
+        }
+        self.forced_from = self.records.len();
+        self.forced_full = false;
     }
 }
 
@@ -2041,8 +2143,130 @@ pub(crate) fn frame_prebuild_accepted(r: &FrameRequest) -> bool {
     !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank")
 }
 
+/// The Storage objects over the engine's store (`DomBindings::set_web_storage`).
+/// Methods live on a per-area prototype under `Storage.prototype`; items are
+/// the Proxy's own properties, so `localStorage.foo`, `Object.keys` and
+/// `JSON.stringify` see them (Chrome 148). An assignment to a name the
+/// prototype has (`localStorage.getItem = ...`) makes an own expando, as in
+/// Chrome, not an item.
+const WEB_STORAGE_JS: &str = r#"(function (g) {
+    var host = g.__rustkit_storage;
+    delete g.__rustkit_storage;
+    var Storage = g.Storage;
+    var proto = Storage ? Storage.prototype : Object.prototype;
+    var areas = [];
+    function areaOf(self) {
+        for (var i = 0; i < areas.length; i++) if (areas[i][0] === self) return areas[i][1];
+        throw new TypeError('Illegal invocation');
+    }
+    function quota() {
+        var e;
+        try { e = new DOMException("Setting the value exceeded the quota.", 'QuotaExceededError'); }
+        catch (x) { e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; }
+        throw e;
+    }
+    function need(name, n, got) {
+        if (got < n) throw new TypeError("Failed to execute '" + name + "' on 'Storage': " + n + " argument" + (n > 1 ? 's' : '') + " required, but only " + got + " present.");
+    }
+    var methods = {
+        getItem: function getItem(key) {
+            need('getItem', 1, arguments.length);
+            var v = host(areaOf(this), 'get', String(key));
+            return typeof v === 'string' ? v : null;
+        },
+        setItem: function setItem(key, value) {
+            need('setItem', 2, arguments.length);
+            if (host(areaOf(this), 'set', String(key), String(value)) === false) quota();
+        },
+        removeItem: function removeItem(key) {
+            need('removeItem', 1, arguments.length);
+            host(areaOf(this), 'remove', String(key));
+        },
+        clear: function clear() { host(areaOf(this), 'clear'); },
+        key: function key(n) {
+            need('key', 1, arguments.length);
+            var v = host(areaOf(this), 'key', String(n >>> 0));
+            return typeof v === 'string' ? v : null;
+        }
+    };
+    Object.keys(methods).forEach(function (name) {
+        Object.defineProperty(proto, name, { value: methods[name], writable: true, enumerable: true, configurable: true });
+    });
+    Object.defineProperty(proto, 'length', { get: function () { return host(areaOf(this), 'length'); }, enumerable: true, configurable: true });
+    function make(area) {
+        var expando = Object.create(null);
+        var target = Object.create(proto);
+        function keys() { try { return JSON.parse(host(area, 'keys')); } catch (e) { return []; } }
+        function item(p) {
+            if (typeof p !== 'string' || p in expando || p in proto) return null;
+            var v = host(area, 'get', p);
+            return typeof v === 'string' ? v : null;
+        }
+        var proxy = new Proxy(target, {
+            get: function (t, p, r) {
+                if (typeof p === 'string' && p in expando) return expando[p];
+                var v = item(p);
+                return v !== null ? v : Reflect.get(t, p, r);
+            },
+            set: function (t, p, v, r) {
+                if (typeof p !== 'string') return Reflect.set(t, p, v, r);
+                if (p in proto || p in expando) { expando[p] = v; return true; }
+                if (host(area, 'set', p, String(v)) === false) quota();
+                return true;
+            },
+            has: function (t, p) {
+                if (typeof p === 'string' && (p in expando || item(p) !== null)) return true;
+                return Reflect.has(t, p);
+            },
+            deleteProperty: function (t, p) {
+                if (typeof p !== 'string') return Reflect.deleteProperty(t, p);
+                if (p in expando) { delete expando[p]; return true; }
+                if (item(p) !== null) host(area, 'remove', p);
+                return true;
+            },
+            ownKeys: function (t) {
+                var own = Object.keys(expando);
+                keys().forEach(function (k) { if (own.indexOf(k) < 0 && !(k in proto)) own.push(k); });
+                return own.concat(Reflect.ownKeys(t));
+            },
+            getOwnPropertyDescriptor: function (t, p) {
+                if (typeof p === 'string' && p in expando) return { value: expando[p], writable: true, enumerable: true, configurable: true };
+                var v = item(p);
+                if (v !== null) return { value: v, writable: true, enumerable: true, configurable: true };
+                return Reflect.getOwnPropertyDescriptor(t, p);
+            },
+            defineProperty: function (t, p, d) {
+                if (typeof p !== 'string') return Reflect.defineProperty(t, p, d);
+                if (p in proto) { expando[p] = d.value; return true; }
+                if ('value' in d && host(area, 'set', p, String(d.value)) === false) quota();
+                return true;
+            }
+        });
+        areas.push([proxy, area]);
+        return proxy;
+    }
+    var local = make('local'), session = make('session');
+    Object.defineProperty(g, 'localStorage', { get: function () { return local; }, enumerable: true, configurable: true });
+    Object.defineProperty(g, 'sessionStorage', { get: function () { return session; }, enumerable: true, configurable: true });
+    // The engine's hand-off for another tab's write: on the host object,
+    // which page script cannot reach (internal_names_tests).
+    __rk.storageEvent = function (key, oldValue, newValue, url) {
+        var ev;
+        try {
+            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
+        } catch (e) {
+            ev = new Event('storage');
+            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = local;
+        }
+        g.dispatchEvent(ev);
+    };
+})(globalThis);"#;
+
 pub struct DomBindings {
     runtime: PageRuntime,
+    /// The user agent the host configured when it is not the profile's
+    /// ([`Self::set_user_agent`]); a same-origin child realm takes it too.
+    user_agent: RefCell<Option<String>>,
     /// Where the monotonic clock behind the page clock counts from: the
     /// frame tree's first document's start. A frame's realm is given its
     /// page's, so every document of a tree reads one clock.
@@ -2096,6 +2320,16 @@ pub struct DomBindings {
     media: web_media::SharedMedia,
     /// Stops this page's workers when it goes away (see `worker_host`).
     workers: worker_host::Guard,
+    /// The tabs script asked to open, and the popups it was refused (see `web_open`).
+    open: web_open::SharedOpen,
+    /// This press's `pointerdown` activated the page: its compatibility `mousedown`
+    /// does not activate it again (one press is one activation, R1 on #1850).
+    press_activated: std::cell::Cell<bool>,
+    /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
+    broadcast: broadcast_host::Guard,
+    /// Above 0 while the document is being unloaded: no dialog is shown
+    /// ([`Self::set_unloading`]).
+    unloading: Rc<std::cell::Cell<u32>>,
 }
 
 impl DomBindings {
@@ -2140,7 +2374,28 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))
+        let child =
+            Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
+        child.broadcast.set_partition(self.broadcast.partition());
+        if let Some(ua) = self.user_agent.borrow().as_deref() {
+            child.set_user_agent(ua)?;
+        }
+        Ok(child)
+    }
+
+    /// Give this document's `navigator` the identity for the user agent its
+    /// host sends (`EngineConfig::user_agent`), so `navigator.userAgent`
+    /// always equals the HTTP `User-Agent` header. The profile's own UA
+    /// (the default) gets the whole profile; any other gets `userAgent` and
+    /// `appVersion` only, no vendor and no `userAgentData`
+    /// (docs/NETWORK_IDENTITY.md). Call it before the page's scripts run:
+    /// the identity is frozen per document.
+    pub fn set_user_agent(&self, user_agent: &str) -> Result<(), BindingError> {
+        let profile = user_agent == rustkit_common::identity::user_agent();
+        *self.user_agent.borrow_mut() = (!profile).then(|| user_agent.to_string());
+        self.runtime.borrow_mut().evaluate_script(&identity_script(user_agent))?;
+        Ok(())
     }
 
     /// Give this page's global a property `name` that is `other`'s global
@@ -2239,7 +2494,7 @@ impl DomBindings {
                 }
             }),
         )?;
-        runtime.evaluate_with_host(include_str!("web_frames.js"))?;
+        runtime.install_with_host(include_str!("web_frames.js"))?;
         Ok(())
     }
 
@@ -2343,6 +2598,7 @@ impl DomBindings {
     pub fn inherit_origin_from(&self, parent: &DomBindings) {
         let origin = parent.origin();
         self.runtime.borrow_mut().set_realm_origin(self.runtime.realm, &origin);
+        self.broadcast.set_origin(&origin);
         *self.inherited_origin.borrow_mut() = Some(origin);
         self.canvases.borrow_mut().origin = parent.canvases.borrow().origin.clone();
     }
@@ -2492,7 +2748,7 @@ impl DomBindings {
         }
 
         // ECMAScript members Boa lacks and pages call unguarded (substr, Set methods, ...).
-        runtime.evaluate_script(include_str!("web_legacy.js"))?;
+        runtime.install_script(include_str!("web_legacy.js"))?;
         // Inject global objects
         let clock_origin = Self::inject_globals(&mut *runtime, app_bridge, lazy, tree_clock)?;
         let read_queue = Rc::new(RefCell::new(Vec::new()));
@@ -2511,7 +2767,7 @@ impl DomBindings {
                     JsValue::Undefined
                 }),
             )?;
-            runtime.evaluate_with_host(INTERNAL_READS_JS)?;
+            runtime.install_with_host(INTERNAL_READS_JS)?;
         }
         let dom_host = dom::SharedDomHost::default();
         let dirty = Rc::new(DirtyMark::default());
@@ -2520,54 +2776,60 @@ impl DomBindings {
         dom::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log)?;
         // Event subclasses, geometry types and interface objects pages test with
         // instanceof/typeof; needs the wrappers dom::install just made (web_interfaces.js).
-        runtime.evaluate_with_host(include_str!("web_interfaces.js"))?;
+        runtime.install_with_host(include_str!("web_interfaces.js"))?;
         // getBBox, getTotalLength, getPointAtLength on SVG shapes (svg_geometry.rs,
         // web_svg_geometry.js); needs the SVG interfaces node_apis.js made.
         svg_geometry::install(runtime)?;
         // XMLSerializer (web_xml_serializer.js).
-        runtime.evaluate_script(include_str!("web_xml_serializer.js"))?;
+        runtime.install_script(include_str!("web_xml_serializer.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
-        runtime.evaluate_script(include_str!("web_file_reader.js"))?;
+        runtime.install_script(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
         // drop drives (web_dnd.js); replaces web_interfaces.js's interface-only one.
-        runtime.evaluate_with_host(include_str!("web_dnd.js"))?;
+        runtime.install_with_host(include_str!("web_dnd.js"))?;
         // Named access on the Window object: `<div id=x>` makes bare `x` the
         // element, through a WindowProperties object on the prototype chain
         // that asks the document when read (web_named_access.js).
-        runtime.evaluate_with_host(include_str!("web_named_access.js"))?;
+        runtime.install_with_host(include_str!("web_named_access.js"))?;
         // window.matchMedia over the engine's @media evaluator, MediaQueryList with
         // change events after a resize (web_match_media.js); needs MediaQueryList and
         // MediaQueryListEvent from web_interfaces.js.
         web_match_media::install(&mut *runtime)?;
         // customElements and a constructible HTMLElement (web_components.js); wraps the
         // tree and attribute mutators the DOM install just defined.
-        runtime.evaluate_with_host(include_str!("web_components.js"))?;
+        runtime.install_with_host(include_str!("web_components.js"))?;
         // attachShadow, ShadowRoot, slots, event retargeting (web_shadow.js).
-        runtime.evaluate_with_host(include_str!("web_shadow.js"))?;
+        runtime.install_with_host(include_str!("web_shadow.js"))?;
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
-        runtime.evaluate_with_host(include_str!("web_reflect.js"))?;
+        runtime.install_with_host(include_str!("web_reflect.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
-        runtime.evaluate_script(include_str!("web_traversal.js"))?;
+        runtime.install_script(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
         // DOMMatrix (web_dommatrix.js): members pages read without feature-testing.
         // `document.write` in a frame runs its scripts through this, in this
         // realm (JETSTREAM-IFRAME-SYNC); web_document.js takes it off the
         // window.
         runtime.register_script_runner("__rustkit_run_written")?;
-        runtime.evaluate_with_host(include_str!("web_document.js"))?;
-        runtime.evaluate_script(include_str!("web_dommatrix.js"))?;
+        runtime.install_with_host(include_str!("web_document.js"))?;
+        runtime.install_script(include_str!("web_dommatrix.js"))?;
         // document.styleSheets, CSSStyleSheet, CSS.supports/escape (web_cssom.js);
         // insertRule writes into the <style>'s text, which the engine restyles from.
-        runtime.evaluate_with_host(include_str!("web_cssom.js"))?;
+        runtime.install_with_host(include_str!("web_cssom.js"))?;
         // Checkedness, selectedness, form/button/label state, Image and Option (web_forms.js).
-        runtime.evaluate_with_host(include_str!("web_forms.js"))?;
+        runtime.install_with_host(include_str!("web_forms.js"))?;
         // execCommand, navigator.clipboard and the user's edit commands over
         // rustkit-dom's TextEditState (dom/editing.js); needs InputEvent.
         let edit = Rc::new(dom::editing::EditContext::default());
         dom::editing::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log, &edit)?;
+        // window.open's host side: transient activation, and the tabs it asks for
+        // (web_open.rs); web_history.js takes the functions.
+        let open = web_open::SharedOpen::default();
+        web_open::install(&mut *runtime, &open, &edit)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
-        runtime.evaluate_with_host(include_str!("web_history.js"))?;
+        runtime.install_with_host(include_str!("web_history.js"))?;
+        // window.alert / confirm / prompt, over the embedder's dialog handler.
+        web_dialogs::install(runtime)?;
         // window.scrollTo/scrollBy/scrollX/scrollY, Element.scrollTop/scrollIntoView (web_scroll.js).
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
@@ -2579,21 +2841,28 @@ impl DomBindings {
         // HTMLMediaElement's engine side: load() and canPlayType() (web_media.rs, MEDIA-AVF).
         let media = web_media::SharedMedia::default();
         web_media::install(&mut *runtime, &media, &dom_host)?;
+        // `<video controls>` / `<audio controls>`: the controls' user-agent shadow tree,
+        // built when the engine asks (web_media_controls.js, MEDIA-AVF M1 step 5).
+        runtime.install_with_host(include_str!("web_media_controls.js"))?;
         // IntersectionObserver and ResizeObserver that report, over the geometry and
         // scroll state (web_observers_live.js); replace the inert stubs.
-        runtime.evaluate_with_host(include_str!("web_observers_live.js"))?;
+        runtime.install_with_host(include_str!("web_observers_live.js"))?;
         // MutationObserver that records every DOM write and delivers in a microtask; replaces
         // the inert stub through the dom.rs write hook (web_mutation_observer.js).
-        runtime.evaluate_with_host(include_str!("web_mutation_observer.js"))?;
+        runtime.install_with_host(include_str!("web_mutation_observer.js"))?;
         // postMessage, MessageChannel/MessagePort, MessageEvent, requestIdleCallback (web_messaging.js).
-        runtime.evaluate_with_host(include_str!("web_messaging.js"))?;
+        runtime.install_with_host(include_str!("web_messaging.js"))?;
         // Dedicated workers: a thread and a runtime each (worker_host.rs, web_worker.js).
         let workers = worker_host::install(&mut *runtime)?;
         // The structured clone algorithm postMessage uses (structured_clone.js).
-        runtime.evaluate_script(include_str!("structured_clone.js"))?;
-        runtime.evaluate_with_host(include_str!("web_worker.js"))?;
+        runtime.install_script(include_str!("structured_clone.js"))?;
+        // BroadcastChannel: the process-wide hub and the page side (broadcast_host.rs,
+        // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
+        let broadcast = broadcast_host::install(&mut *runtime)?;
+        runtime.install_with_host(include_str!("web_broadcast.js"))?;
+        runtime.install_with_host(include_str!("web_worker.js"))?;
         // Script elements script inserts are prepared and run (web_scripts.js).
-        runtime.evaluate_with_host(include_str!("web_scripts.js"))?;
+        runtime.install_with_host(include_str!("web_scripts.js"))?;
         // Element.animate(), Animation, KeyframeEffect, document.timeline, getAnimations()
         // over the animation-frame clock; the values go into the inline style (web_animations.js).
         if lazy {
@@ -2607,9 +2876,9 @@ impl DomBindings {
             runtime.evaluate_script(&format!(
                 "Object.defineProperty(globalThis, '__rustkit_lazy_sources', {{ value: {sources}, configurable: true }});"
             ))?;
-            runtime.evaluate_with_host(include_str!("web_lazy.js"))?;
+            runtime.install_with_host(include_str!("web_lazy.js"))?;
         } else {
-            runtime.evaluate_with_host(include_str!("web_animations.js"))?;
+            runtime.install_with_host(include_str!("web_animations.js"))?;
         }
         // CH3.A7: the engine's own globals (`__rustkit_*`, `__rk*`) stay
         // out of `Object.keys(window)` and for-in, which list none of them
@@ -2626,6 +2895,7 @@ impl DomBindings {
         Ok(Self {
             runtime: page,
             clock_origin,
+            user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
             inherited_origin: RefCell::new(None),
@@ -2644,6 +2914,10 @@ impl DomBindings {
             canvases,
             media,
             workers,
+            open,
+            press_activated: std::cell::Cell::new(false),
+            broadcast,
+            unloading: Rc::new(std::cell::Cell::new(0)),
         })
     }
 
@@ -2670,6 +2944,55 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MSE-M2 audio: `f` over attached MediaSource `id`'s audio codec and its coded frames
+    /// starting in [from, to). `f` runs while the buffers are borrowed: it must not call
+    /// into script.
+    pub fn with_mse_audio<R>(
+        &self,
+        id: u32,
+        from: f64,
+        to: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame]) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_audio(id, from, to, f)
+    }
+
+    /// MSE-M2 frames: `f` over attached MediaSource `id`'s video at playback position
+    /// `t` (its codec, the coded frames to decode in decode order, the shown frame's
+    /// presentation time), or None when no buffered video covers `t`. `f` runs while the
+    /// buffers are borrowed: it must not call into script.
+    pub fn with_mse_video<R>(
+        &self,
+        id: u32,
+        t: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], f64) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_video(id, t, f)
+    }
+
+    /// Whether script called `load()` on media element `node` since the engine last took
+    /// the loads: that load aborts what the old resource had still to tell the element.
+    pub fn media_load_pending(&self, node: usize) -> bool {
+        self.media.borrow().loads.contains(&node)
+    }
+
+    /// MEDIA-AVF M1.4: the playback calls script made since the last call, in order.
+    pub fn take_media_calls(&self) -> Vec<(usize, MediaCall)> {
+        std::mem::take(&mut self.media.borrow_mut().calls)
+    }
+
+    /// MEDIA-AVF M1.4: whether media can play (the engine has a player host). Without
+    /// it `play()` rejects, as before step 4.
+    pub fn set_media_playback(&self, on: bool) {
+        self.media.borrow_mut().playback = on;
+    }
+
+    /// MEDIA-AVF M1.4: whether the document has had a user activation (the autoplay
+    /// policy's sticky activation).
+    pub fn media_activated(&self) -> bool {
+        self.media.borrow().activated
+    }
+
     /// MEDIA-AVF: what answers `canPlayType` (the engine's AVFoundation check).
     pub fn set_media_can_play(&self, can_play: Option<MediaCanPlay>) {
         self.media.borrow_mut().can_play = can_play;
@@ -2684,6 +3007,67 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        Ok(())
+    }
+
+    /// MSE §2.4.1: a media element's load of `url` asks whether it names a MediaSource
+    /// (an object URL `URL.createObjectURL` made for one, not revoked). `None`: it does
+    /// not (the load fetches it); `Some(None)`: it does, but that MediaSource is attached
+    /// elsewhere (the load fails); `Some(Some(id))`: attached and opened, `id` naming it
+    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js).
+    pub fn mse_attach(&self, url: &str) -> Result<Option<Option<u32>>, BindingError> {
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(__a[0]) : -1;", &[url])?;
+        Ok(match value {
+            JsValue::Number(n) if n == -1.0 => None,
+            JsValue::Number(n) if n >= 0.0 => Some(Some(n as u32)),
+            JsValue::Number(_) => Some(None),
+            _ => None,
+        })
+    }
+
+    /// MSE §2.4.2: the element detaches MediaSource `id` (its load runs again): the
+    /// MediaSource closes and fires its events now, inside the element's event sequence.
+    pub fn mse_detach(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseDetach({id});"), &[])?;
+        Ok(())
+    }
+
+    /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
+    /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
+    /// playback position `now`. `None` once it is detached.
+    pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
+        let now = if now.is_finite() { now } else { 0.0 };
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseStatus({id}, {now});"), &[])?;
+        Ok(match value {
+            JsValue::String(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// The element attached to MediaSource `id` took a decode error (its `error` is not
+    /// null): the MediaSource takes no more appends (MSE §3.5.4 prepare append, web_mse.js).
+    pub fn mse_decode_error(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("if (__rk.mseErrored) __rk.mseErrored({id});"), &[])?;
+        Ok(())
+    }
+
+    /// Build the controls of media element `node` (`<video controls>`, `<audio
+    /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
+    /// when the element already has a shadow root.
+    pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
         Ok(())
     }
 
@@ -2752,7 +3136,8 @@ impl DomBindings {
     /// `MutationLog`), which are reset. Taken with `take_dirty`; a
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
-        self.mutation_log.take()
+        self.dom_host.borrow_mut().forced_unlogged_epoch = self.dirty.unlogged_epoch();
+        self.mutation_log.borrow_mut().take_frame()
     }
 
     /// The `<input>`/`<textarea>` values script set since the last call, as
@@ -2777,11 +3162,57 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_submit_requests()
     }
 
+    /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]
+    /// and [`Self::take_submit_requests`] took (NAV-FORMS): the last navigation's kind
+    /// (`link`, `assign`, `replace`, `reload`, `refresh`) and the page's frames then,
+    /// and the page's frames when the last submission was made. Each once.
+    #[allow(clippy::type_complexity)]
+    pub fn take_navigation_initiators(
+        &self,
+    ) -> (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>) {
+        self.dom_host.borrow_mut().take_navigation_initiators()
+    }
+
     /// Whether script has asked to navigate to a URL since the requests
     /// were last taken. Takes nothing. A form submitted by script does not
     /// count: the embedder may not follow it (only GET is wired).
     pub fn navigation_requested(&self) -> bool {
         self.dom_host.borrow().navigation_requested()
+    }
+
+    /// Whether `window.stop()` ran since the last call (taken). The engine then stops the load
+    /// the script ran in.
+    /// The engine stopped this document's parser for a `window.stop()`: `DOMContentLoaded` and
+    /// `load` never fire for it.
+    pub fn mark_parser_stopped(&self) {
+        self.dom_host.borrow_mut().mark_parser_stopped();
+    }
+
+    /// The `<img>` elements script had written the `src` of when `window.stop()` was called
+    /// (taken): the ones it lets go of.
+    pub fn take_stopped_image_writes(&self) -> Vec<usize> {
+        self.dom_host.borrow_mut().take_stopped_writes()
+    }
+
+    /// Takes a `window.stop()` the script loop has not (a handler or timer served between
+    /// scripts, a `DOMContentLoaded` listener) and marks the document stopped, so the interactive
+    /// and lifecycle steps leave `readyState` at `complete`. Whether the document is stopped now.
+    /// The images it let go of stay in the host until the next stopping script takes them (ids
+    /// only; they load nothing meanwhile).
+    pub fn consume_stop(&self) -> bool {
+        let mut host = self.dom_host.borrow_mut();
+        if host.take_stop_request() {
+            host.mark_parser_stopped();
+        }
+        host.parser_stopped()
+    }
+
+    pub fn parser_stopped(&self) -> bool {
+        self.dom_host.borrow().parser_stopped()
+    }
+
+    pub fn take_stop_request(&self) -> bool {
+        self.dom_host.borrow_mut().take_stop_request()
     }
 
     /// The absolute URLs script asked to navigate to since the last call
@@ -2850,6 +3281,56 @@ impl DomBindings {
         Ok(())
     }
 
+    /// Back `localStorage` and `sessionStorage` with the engine's store
+    /// (WEB-STORAGE-ORIGIN). `call(area, op, key, value)` answers one Storage
+    /// operation for this document: `area` is `local` or `session`, `op` is
+    /// `get`, `set`, `remove`, `clear`, `key`, `length` or `keys` (a JSON
+    /// array). A `set` over quota answers `false`. Without this, each area is
+    /// the document's own Map (a document with no origin, `load_html`).
+    pub fn set_web_storage(
+        &self,
+        call: Box<dyn Fn(&str, &str, Option<String>, Option<String>) -> JsValue>,
+    ) -> Result<(), BindingError> {
+        let mut runtime = self.runtime.borrow_mut();
+        runtime.register_host_function(
+            "__rustkit_storage",
+            4,
+            Box::new(move |args| {
+                let text = |i: usize| match args.get(i) {
+                    Some(JsValue::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let (Some(area), Some(op)) = (text(0), text(1)) else {
+                    return JsValue::Undefined;
+                };
+                call(&area, &op, text(2), text(3))
+            }),
+        )?;
+        runtime.evaluate_with_host(WEB_STORAGE_JS)?;
+        Ok(())
+    }
+
+    /// Fire `storage` at this document's window: another tab of its origin
+    /// changed `localStorage` (Chrome 148: the writer gets none).
+    pub fn dispatch_storage_event(
+        &self,
+        key: Option<&str>,
+        old_value: Option<&str>,
+        new_value: Option<&str>,
+        url: &str,
+    ) -> Result<(), BindingError> {
+        let js = |v: Option<&str>| v.map_or("null".to_string(), |v| serde_json::to_string(v).unwrap_or_default());
+        let script = format!(
+            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({}, {}, {}, {});",
+            js(key),
+            js(old_value),
+            js(new_value),
+            js(Some(url)),
+        );
+        self.runtime.borrow_mut().evaluate_with_host(&script)?;
+        Ok(())
+    }
+
     /// Use `clipboard` for this page's edit commands and
     /// `navigator.clipboard` (the engine's platform clipboard).
     pub fn set_clipboard(&self, clipboard: rustkit_dom::clipboard::SharedClipboard) {
@@ -2876,11 +3357,40 @@ impl DomBindings {
     /// [`Self::fire_mouse_event`] call it for the events that activate.
     pub fn notify_user_activation(&self) {
         self.edit.activate();
+        // Sticky: media may play with sound from now on (M1.4's autoplay policy).
+        self.media.borrow_mut().activated = true;
     }
 
     /// Whether the page has transient user activation.
     pub fn has_transient_activation(&self) -> bool {
         self.edit.has_activation()
+    }
+
+    /// Consume the page's transient user activation (HTML "consume user activation"):
+    /// whether it had one. Opening a popup does this, so one click opens one tab.
+    pub fn consume_user_activation(&self) -> bool {
+        let had = self.edit.has_activation();
+        self.edit.activation_until.set(None);
+        had
+    }
+
+    /// The tabs the page asked to open since the last call (`window.open`, a link or
+    /// form with another target, WINDOW-OPEN), oldest first, and the URLs of the popups
+    /// it was refused for want of a user activation.
+    pub fn take_open_requests(&self) -> (Vec<OpenRequest>, Vec<String>) {
+        self.open.borrow_mut().take()
+    }
+
+    /// Queue a tab the engine opens for the page: a person's click on a link with
+    /// another target, or a form submitted to one.
+    pub fn request_open(&self, url: &str, opener: bool, kind: &str) {
+        let mut state = self.open.borrow_mut();
+        state.push(OpenRequest { url: url.to_string(), opener, kind: kind.to_string(), frames: Vec::new() });
+    }
+
+    /// Note a popup refused for want of a user activation.
+    pub fn note_blocked_popup(&self, url: &str) {
+        self.open.borrow_mut().note_blocked(url);
     }
 
     /// Run edit commands on `states` (the engine's edit states for this
@@ -2996,7 +3506,6 @@ impl DomBindings {
                     assign: function(url) { this.href = url; }
                 },
                 navigator: {
-                    userAgent: 'RustKit/1.0',
                     language: 'en-US',
                     languages: ['en-US', 'en'],
                     platform: '__NAVIGATOR_PLATFORM__',
@@ -3047,18 +3556,25 @@ impl DomBindings {
                 dispatchEvent: function(event) { return true; },
                 requestAnimationFrame: function(callback) { return 0; },
                 cancelAnimationFrame: function(id) {},
-                getComputedStyle: function(element) { return {}; },
+                getComputedStyle: function(element) { return {}; }
                 // matchMedia is web_match_media.rs's, over the engine's @media evaluator.
-                alert: function(msg) { console.log('[alert]', msg); },
-                confirm: function(msg) { console.log('[confirm]', msg); return false; },
-                prompt: function(msg, def) { console.log('[prompt]', msg); return def || null; }
+                // alert, confirm and prompt are web_dialogs.js's.
             });
 
             // Alias
             var self = window;
         "#;
 
-        runtime.evaluate_script(&window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM))?;
+        // BINDINGS-PARSE-ONCE: the same text in every realm, built once.
+        static WINDOW_JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let window_js: &'static str =
+            WINDOW_JS.get_or_init(|| window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM));
+        runtime.install_script(window_js)?;
+        // navigator's identity, before web_platform.js's fallbacks: the
+        // network identity profile, the one the HTTP layer sends
+        // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
+        // (`set_user_agent`).
+        runtime.evaluate_script(&identity_script(rustkit_common::identity::user_agent()))?;
 
         // The monotonic clock behind `performance.now()` (STR-9), before web_platform.js reads it.
         // It counts from here for a page, and for a frame's realm from where its page's does: one
@@ -3078,13 +3594,13 @@ impl DomBindings {
 
         // The screen, performance and navigator facts, and the window
         // geometry, that pages read without feature-testing (web_platform.js).
-        runtime.evaluate_script(include_str!("web_platform.js"))?;
+        runtime.install_script(include_str!("web_platform.js"))?;
 
         // Blob, File, FormData, AbortController/AbortSignal, structuredClone (web_blob.js).
-        runtime.evaluate_script(include_str!("web_blob.js"))?;
+        runtime.install_script(include_str!("web_blob.js"))?;
 
         // The observer interfaces and requestIdleCallback (web_observers.js).
-        runtime.evaluate_script(include_str!("web_observers.js"))?;
+        runtime.install_script(include_str!("web_observers.js"))?;
 
         // `URL` and `URLSearchParams` (parsing is the `url` crate's).
         web_url::install(runtime)?;
@@ -3093,7 +3609,7 @@ impl DomBindings {
         web_crypto::install(runtime)?;
 
         // btoa/atob, escape/unescape, TextEncoder/TextDecoder (web_encoding.js).
-        runtime.evaluate_with_host(include_str!("web_encoding.js"))?;
+        runtime.install_with_host(include_str!("web_encoding.js"))?;
 
         // ReadableStream, WritableStream, TransformStream and strategies
         // (web_streams.js), and Intl (en-US only) with the toLocale*String
@@ -3102,8 +3618,8 @@ impl DomBindings {
         // scripts on first use (web_lazy.js); the lookup is there for it.
         web_intl_likely::install(runtime)?;
         if !lazy {
-            runtime.evaluate_with_host(include_str!("web_streams.js"))?;
-            runtime.evaluate_with_host(include_str!("web_intl.js"))?;
+            runtime.install_with_host(include_str!("web_streams.js"))?;
+            runtime.install_with_host(include_str!("web_intl.js"))?;
         }
 
         // IPC bridge for communication with Rust: the app's own documents
@@ -3127,7 +3643,7 @@ impl DomBindings {
         "#;
 
         if app_bridge {
-            runtime.evaluate_script(ipc_js)?;
+            runtime.install_script(ipc_js)?;
         }
 
         // Document object stub
@@ -3200,7 +3716,7 @@ impl DomBindings {
             window.document = document;
         "#;
 
-        runtime.evaluate_script(document_js)?;
+        runtime.install_script(document_js)?;
 
         // HTMLInputElement prototype
         let input_element_js = r#"
@@ -3450,8 +3966,8 @@ impl DomBindings {
             };
         "#;
 
-        runtime.evaluate_script(input_element_js)?;
-        runtime.evaluate_with_host(PAGE_LIFECYCLE_JS)?;
+        runtime.install_script(input_element_js)?;
+        runtime.install_with_host(PAGE_LIFECYCLE_JS)?;
 
         debug!("Global objects injected");
         Ok(time_origin)
@@ -3544,12 +4060,51 @@ impl DomBindings {
         self.dom_host.borrow_mut().has_rules = probe;
     }
 
-    /// Whether some rule of the page's sheets reads the `style` attribute or uses `:has()`,
-    /// asked when an inline style write changes only paint properties: with one, the write can
-    /// change which rules match, and a geometry read after it lays the page out (TREE-REUSE
-    /// step (2)). Without a probe the answer is yes.
-    pub fn set_style_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+    /// IDLE-RELAYOUT F3: whether a sheet of the page uses `:defined` (`DomHost::defined_rules`),
+    /// asked by `customElements.define`. Without a probe the answer is yes.
+    #[allow(clippy::type_complexity)]
+    pub fn set_defined_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&rustkit_dom::Document) -> bool>>) {
+        self.dom_host.borrow_mut().defined_rules = probe;
+    }
+
+    /// Whether an inline style write on the node from the old value to the new one (`None`:
+    /// absent) can change which rules match: a `style` attribute selector of a sheet that can see
+    /// the node (the document's, or a shadow tree's) passes on one side and not the other, or the
+    /// page uses `:has()`. Asked when the write changes only paint properties: with a yes, a
+    /// geometry read after it lays the page out (TREE-REUSE step (2), STYLE-PAINT-CHECK).
+    /// Without a probe the answer is yes.
+    /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read, or
+    /// `None` when one may move a box (`DomHost::custom_property_uses`). Without a probe every
+    /// custom property write may move one.
+    #[allow(clippy::type_complexity)]
+    pub fn set_custom_property_uses_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, &str) -> Option<u8>>>,
+    ) {
+        self.dom_host.borrow_mut().custom_property_uses = probe;
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn set_style_attr_rules_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, Option<&str>, Option<&str>) -> bool>>,
+    ) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: whether a change of the class named can switch only paint (every
+    /// rule naming it declares colours only), asked when script writes an element's `class`: if
+    /// every class the write changes is one, no box moves and a geometry read after it answers
+    /// from the published layout. Without a probe the answer is no.
+    pub fn set_paint_classes_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&str) -> bool>>) {
+        self.dom_host.borrow_mut().paint_classes = probe;
+    }
+
+    /// CNN-REPLAY-30S: whether a rule of the document's sheets can read an attribute (by lowercased
+    /// name), asked when a `data-*` attribute is written: without one the write changes no style
+    /// and a read after it forces no build. Without a probe the answer is yes.
+    pub fn set_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&str) -> bool>>) {
+        self.dom_host.borrow_mut().attr_rules = probe;
     }
 
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
@@ -3688,6 +4243,8 @@ impl DomBindings {
         // The origin the blob store keeps for this document: the engine's,
         // not what script can read or write on `location`.
         runtime.set_realm_origin(self.runtime.realm, &location.origin);
+        // BroadcastChannel's keys and senders: the engine's origin, not `location`'s (#1846 R2).
+        self.broadcast.set_origin(&location.origin);
         runtime.evaluate_host_turn(&format!(
             r#"
             if (__rk.locationSync) __rk.locationSync({:?});
@@ -3799,6 +4356,24 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_script_named(script, path)
             .map_err(Into::into)
+    }
+
+    /// Show this page's alerts, confirms and prompts, and its frames', with
+    /// `handler` (`None`: none is shown, and each is answered as cancelled).
+    /// The handler runs on this thread, and the page's script waits for its
+    /// answer, outside the script budget.
+    pub fn set_dialog_handler(&self, handler: Option<DialogHandler>) {
+        let modal = web_dialogs::modal_handler(handler, self.unloading.clone());
+        self.runtime.borrow_mut().set_modal_handler(Some(modal));
+    }
+
+    /// Mark the document as being unloaded (`true`, once per
+    /// beforeunload/pagehide/unload dispatch) or done with one (`false`):
+    /// meanwhile no dialog is shown and each is answered as cancelled, as
+    /// in Chrome (HTML §8.8.1).
+    pub fn set_unloading(&self, unloading: bool) {
+        let n = self.unloading.get();
+        self.unloading.set(if unloading { n + 1 } else { n.saturating_sub(1) });
     }
 
     /// Hand the page's console calls to `handler`, with their positions
@@ -3966,6 +4541,7 @@ impl DomBindings {
     /// bubble). Listener exceptions are queued, see
     /// [`Self::take_reported_errors`].
     pub fn fire_image_error(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.canvases.borrow_mut().loaded.remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.imageFailed({node});"
@@ -3981,6 +4557,7 @@ impl DomBindings {
     /// `load` fires at it (it does not bubble). Listener exceptions are
     /// queued, see [`Self::take_reported_errors`].
     pub fn fire_image_load(&self, node: usize, width: u32, height: u32, url: &str) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         // The engine's own record of the element's image, which a canvas
         // draws from (web_canvas.rs): kept before any listener runs.
         if let Some((src, srcset)) = self.dom_host.borrow().img_sources(node) {
@@ -4000,6 +4577,7 @@ impl DomBindings {
     /// slot): no event fires, it still reads as loading, and a `decode()`
     /// waiting on it resolves, as before E54.
     pub fn fire_image_gave_up(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!("return __rk.imageGaveUp({node});"), &[])?;
         Ok(())
     }
@@ -4028,9 +4606,25 @@ impl DomBindings {
         event_type: &str,
         data: &MouseEventBindingData,
     ) -> Result<bool, BindingError> {
-        // Activation-triggering input events (HTML §6.4.3).
-        if matches!(event_type, "mousedown" | "pointerdown" | "mouseup" | "pointerup") {
-            self.notify_user_activation();
+        // Activation-triggering input events (HTML §6.4.3): for a mouse, the press only,
+        // and once per press. A press fires `pointerdown` then `mousedown`; granting on
+        // both let a page open one tab in each, and on the release let `mousedown` and
+        // `click` each open one (R1 on #1850; Chrome 148 opens one). A `mousedown` with
+        // no `pointerdown` before it (a host that sends mouse events only) activates.
+        // `pointerup` counts for touch and pen, and touch events activate on `touchend`;
+        // the host sends neither.
+        match event_type {
+            "pointerdown" => {
+                self.notify_user_activation();
+                self.press_activated.set(true);
+            }
+            "mousedown" => {
+                if !self.press_activated.replace(false) {
+                    self.notify_user_activation();
+                }
+            }
+            "pointerup" | "mouseup" | "click" => self.press_activated.set(false),
+            _ => {}
         }
         let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.fireMouse({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \
@@ -4158,6 +4752,12 @@ impl DomBindings {
     /// the scroll without asking which listeners are on the path.
     pub fn wheel_blocking(&self) -> bool {
         self.dom_host.borrow().wheel_blocking()
+    }
+
+    /// The window must see a new blocking listener even when adding it did
+    /// not trigger paint. Each new document starts with a fresh flag.
+    pub fn wheel_blocking_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.dom_host.borrow().wheel_blocking_flag()
     }
 
     /// Whether a wheel at an element (by node id) can be cancelled: a
@@ -4554,10 +5154,12 @@ impl DomBindings {
         real: bool,
         before_ms: f64,
     ) -> Result<(u32, bool), BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.advanceTimersFramed({}, {}, {}, {}, {})",
-            delta_ms, max_callbacks, frame_ms, real, before_ms
-        ), &[])?;
+        // The values ride in `__a`, so the body is one script, compiled once
+        // (IDLE-GROWTH: a body per value was compiled on every pump turn).
+        let ran = self.runtime.borrow_mut().evaluate_host_turn(
+            "return __rk.advanceTimersFramed(+__a[0], +__a[1], +__a[2], __a[3] === 'true', +__a[4])",
+            &[&delta_ms.to_string(), &max_callbacks.to_string(), &frame_ms.to_string(), &real.to_string(), &before_ms.to_string()],
+        )?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
             JsValue::Number(n) => (n as u32, false),
@@ -4680,6 +5282,10 @@ impl DomBindings {
     /// Milliseconds until the page's next timer is due on the virtual clock
     /// (0 when one is overdue). `None` when no timer is set.
     pub fn next_timer_delay(&self) -> Option<u64> {
+        // BroadcastChannel messages wait for this page's timer turn (`__rk.broadcastPump`).
+        if self.broadcast.pending() > 0 {
+            return Some(0);
+        }
         match self
             .runtime
             .borrow_mut()
@@ -4698,6 +5304,9 @@ impl DomBindings {
     /// only: an animation frame lands on the 60 Hz grid, and the loop's whole-millisecond wait
     /// serves it (LINKS-SLOW part 2 R1: an exact wait ends in a blocking tail).
     pub fn next_timer_delay_exact(&self) -> Option<f64> {
+        if self.broadcast.pending() > 0 {
+            return Some(0.0);
+        }
         match self
             .runtime
             .borrow_mut()
@@ -4801,8 +5410,62 @@ mod tests {
         let bindings = DomBindings::new(runtime).unwrap();
 
         let result = bindings.evaluate("window.navigator.userAgent").unwrap();
-        assert!(matches!(result, JsValue::String(s) if s.contains("RustKit")));
+        assert!(matches!(result, JsValue::String(s) if s == rustkit_common::identity::user_agent()));
     }
+
+    /// A document's navigator reports the network identity the HTTP layer
+    /// sends (docs/NETWORK_IDENTITY.md), with Chromium's derived values
+    /// (Chromium 143, Playwright's build, on macOS: `appVersion` is the UA
+    /// after `Mozilla/`, vendor "Google Inc.", productSub "20030107").
+    #[test]
+    fn navigator_reports_the_network_identity() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let ua = identity::user_agent();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), ua);
+        assert_eq!(eval_string(&b, "String(navigator.appVersion)"), &ua["Mozilla/".len()..]);
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "Google Inc.");
+        assert_eq!(eval_string(&b, "String(navigator.product)"), "Gecko");
+        assert_eq!(eval_string(&b, "String(navigator.productSub)"), "20030107");
+        assert_eq!(eval_string(&b, "String(navigator.appName + navigator.appCodeName)"), "NetscapeMozilla");
+        // No Safari claim anywhere on the object.
+        assert_eq!(eval_string(&b, "String(/Version\\/|605\\.1\\.15|Apple Computer/.test(navigator.userAgent + navigator.appVersion + navigator.vendor))"), "false");
+    }
+
+    /// A host that configures another user agent (a test tool) gets it on
+    /// navigator too, without the profile's vendor or client hints.
+    #[test]
+    fn a_configured_user_agent_reaches_navigator() {
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        b.set_user_agent("TestAgent/1.0").unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), "TestAgent/1.0");
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+    }
+
+    /// `navigator.userAgentData` (UA-CH) carries the same brands as the
+    /// `Sec-CH-UA` header, in a secure context only, as Chromium exposes it.
+    #[test]
+    fn navigator_user_agent_data_matches_the_client_hints() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        // about:blank is not a secure context here: no userAgentData.
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        let brands = eval_string(&b, "navigator.userAgentData.brands.map(function (x) { return '\"' + x.brand + '\";v=\"' + x.version + '\"'; }).join(', ')");
+        assert_eq!(brands, identity::sec_ch_ua());
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.mobile)"), "false");
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.platform)"), identity::CH_PLATFORM);
+        assert_eq!(eval_string(&b, "JSON.stringify(navigator.userAgentData.toJSON())"),
+                   eval_string(&b, "JSON.stringify({brands: navigator.userAgentData.brands, mobile: false, platform: navigator.userAgentData.platform})"));
+        b.evaluate("var __hev = null; navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'architecture']).then(function (v) { __hev = v; });").unwrap();
+        b.run_jobs().unwrap();
+        let full = eval_string(&b, "__hev ? __hev.fullVersionList.map(function (x) { return x.brand + ' ' + x.version; }).join(', ') : 'pending'");
+        assert!(full.contains(&format!("HiWave {}", identity::HIWAVE_VERSION)), "{full}");
+        assert!(full.contains("Chromium 148.0.0.0"), "{full}");
+    }
+
 
     #[test]
     fn test_local_storage() {
@@ -5057,9 +5720,10 @@ mod tests {
         // navigator facts.
         assert_eq!(probe("String(navigator.hardwareConcurrency > 0)"), "true");
         assert_eq!(probe("String([navigator.maxTouchPoints, navigator.cookieEnabled, navigator.webdriver].join())"), "0,true,false");
-        // Something defined first wins: the shim never overwrites.
+        // Something defined first wins: the shim never overwrites the
+        // identity installed before it.
         let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
-        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), "RustKit/1.0");
+        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), rustkit_common::identity::user_agent());
     }
 
     /// `navigator.platform` names the OS the engine runs on, as Chromium's

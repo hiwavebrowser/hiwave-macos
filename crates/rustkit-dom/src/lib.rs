@@ -36,7 +36,7 @@ pub use attr_map::AttrMap;
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use thiserror::Error;
@@ -46,6 +46,8 @@ thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Counts the changes that can move a form control (`form_generation`).
+    static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -61,6 +63,44 @@ thread_local! {
 /// document only costs such a cache a check.
 pub fn mutation_generation() -> u64 {
     MUTATION_GENERATION.with(Cell::get)
+}
+
+/// A number that changes whenever a form's listed elements may have changed
+/// (`form.elements` in web_forms.js; NAV-FORMS-2 item 5): an element (or a
+/// fragment) inserted or removed anywhere, or an element whose tag or `form`,
+/// `id` or `type` attribute changed. Class, style, value and text writes and text
+/// or comment inserts leave it, so a page that reads `form.elements` in a loop
+/// while it edits the page keeps one walk. Whether an inserted subtree holds a
+/// control is not checked: that would walk it on every insert. One counter per
+/// thread, like [`mutation_generation`].
+pub fn form_generation() -> u64 {
+    FORM_GENERATION.with(Cell::get)
+}
+
+/// Note a tree change of `node` (inserted or removed) for [`form_generation`].
+fn note_form_tree_change(node: &Node) {
+    let leaf = matches!(
+        node.node_type,
+        NodeType::Text(_) | NodeType::Comment(_) | NodeType::ProcessingInstruction { .. } | NodeType::DocumentType { .. }
+    );
+    if !leaf {
+        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    }
+}
+
+/// Note a data change from `old` to `new` for [`form_generation`].
+fn note_form_data_change(old: &NodeType, new: &NodeType) {
+    let same = match (old, new) {
+        (
+            NodeType::Element { tag_name: a, attributes: x, .. },
+            NodeType::Element { tag_name: b, attributes: y, .. },
+        ) => a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
+        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => false,
+        _ => true,
+    };
+    if !same {
+        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    }
 }
 
 pub(crate) fn note_mutation() {
@@ -550,6 +590,7 @@ impl Node {
     /// Append a child node.
     pub fn append_child(self: &Rc<Self>, child: Rc<Node>) {
         note_mutation();
+        note_form_tree_change(&child);
         self.end_sheet();
         child.moved();
         // An inserted node takes its new parent's document.
@@ -591,6 +632,7 @@ impl Node {
         }
         if let Some(parent) = self.parent() {
             note_mutation();
+            note_form_tree_change(self);
             parent.end_sheet();
             self.moved();
             // Update sibling links
@@ -616,6 +658,7 @@ impl Node {
     /// Insert a child node before a reference node.
     pub fn insert_before(self: &Rc<Self>, new_child: Rc<Node>, reference: Rc<Node>) {
         note_mutation();
+        note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
         let ref_idx = children.iter().position(|c| Rc::ptr_eq(c, &reference));
@@ -663,6 +706,10 @@ pub struct Document {
     /// call that makes a node answers its id, and the wrapper that takes a handle on it comes
     /// after the call returns; until the turn's end nothing else may be holding it.
     nursery: RefCell<Vec<Rc<Node>>>,
+    /// The media elements made with a `muted` attribute (HTML §4.8.11.10: the attribute
+    /// seeds the element's `muted` when the element is created, by the parser or a clone,
+    /// and never again). A `muted` attribute script sets later does not mute (Chrome 148).
+    default_muted: RefCell<HashSet<NodeId>>,
     /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
     /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
     /// behind an id (an attribute or text write); the pin follows the swap.
@@ -814,6 +861,7 @@ impl DocumentSink {
 
         let node = Node::new(id, node_type);
         self.doc.table_insert(&node);
+        self.doc.note_default_muted(&node);
         node
     }
 }
@@ -997,6 +1045,7 @@ impl Document {
             nodes: RefCell::new(nodes),
             nodes_since_prune: Cell::new(0),
             nursery: RefCell::new(Vec::new()),
+            default_muted: RefCell::new(HashSet::new()),
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
@@ -1206,6 +1255,29 @@ impl Document {
         }
     }
 
+    /// A `<video>` or `<audio>` made with a `muted` attribute is muted by default.
+    fn note_default_muted(&self, node: &Rc<Node>) {
+        if let NodeType::Element {
+            tag_name,
+            attributes,
+            ..
+        } = &node.node_type
+        {
+            if attributes.contains_key("muted")
+                && (tag_name.eq_ignore_ascii_case("video")
+                    || tag_name.eq_ignore_ascii_case("audio"))
+            {
+                self.default_muted.borrow_mut().insert(node.id);
+            }
+        }
+    }
+
+    /// Whether media element `id` was made with a `muted` attribute: its `muted` starts
+    /// true (HTML §4.8.11.10). The attribute is not read again.
+    pub fn default_muted(&self, id: NodeId) -> bool {
+        self.default_muted.borrow().contains(&id)
+    }
+
     /// DOM-NODE-TABLE: put `node` in the node table (weakly), and every so often drop the
     /// entries of freed nodes (amortised: after as many inserts as the table has entries).
     fn table_insert(&self, node: &Rc<Node>) {
@@ -1357,6 +1429,7 @@ impl Document {
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
+        self.note_default_muted(&node);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
         self.nursery.borrow_mut().push(node.clone());
@@ -1379,6 +1452,7 @@ impl Document {
             return None;
         }
         note_mutation();
+        note_form_data_change(&old.node_type, &node_type);
         let new = Node::new(id, node_type);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());
@@ -2045,6 +2119,10 @@ thread_local! {
 }
 
 #[cfg(test)]
+mod form_encoding_tests;
+#[cfg(test)]
+mod form_generation_tests;
+#[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
 mod attr_cost_bench;
@@ -2308,6 +2386,31 @@ mod node_write_tests {
             NodeType::Text(t) => format!("'{}'", t),
             NodeType::Comment(c) => format!("!{}", c),
             _ => "?".to_string(),
+        }
+    }
+
+    /// An `<option>` start tag closes an open option, and an `<optgroup>` an open
+    /// option or optgroup (HTML "in body", the select parser Chrome 148 has):
+    /// Chrome for Testing 148.0.7778.216, `--dump-dom` of each body. They used to
+    /// nest, so `<option>A<option>B` was one option labelled "AB" and a form
+    /// submitted A for a selected B (NAV-FORMS). Runs in `cargo test -p rustkit-dom`.
+    #[test]
+    fn an_option_closes_the_open_option() {
+        for (body, chrome) in [
+            ("<select><option>A<option>B</select>", "select(option('A'),option('B'))"),
+            (
+                "<select><option>A<optgroup label=g><option>B<optgroup label=h><option>C</select>",
+                "select(option('A'),optgroup(option('B')),optgroup(option('C')))",
+            ),
+            // Not through an open <b>: Chrome nests B in it.
+            ("<select><option><b>A<option>B</select>", "select(option(b('A',option('B'))))"),
+            ("<div><option>A<option>B</div>", "div(option('A'),option('B'))"),
+            ("<datalist><option>A<option>B</datalist>", "datalist(option('A'),option('B'))"),
+            ("<select><option>A</option><option>B</option></select>", "select(option('A'),option('B'))"),
+        ] {
+            let doc = Document::parse_html(&format!("<!doctype html><body>{body}")).unwrap();
+            let body_node = doc.body().expect("body");
+            assert_eq!(shape(&body_node.children()[0]), chrome, "{body}");
         }
     }
 

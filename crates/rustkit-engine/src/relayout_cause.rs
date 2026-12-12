@@ -240,6 +240,9 @@ pub struct RelayoutStats {
     /// Animation frames painted without a relayout (LAT2): every value
     /// the frame moved was paint, copied onto the laid-out boxes.
     pub animation_frames_painted: u32,
+    /// Display lists built again over the same boxes for an element scroll,
+    /// a canvas that drew or a scrollbar's hover (`relist_after_element_scroll`).
+    pub relists: u32,
     /// Time spent in them: the restyle, the patch and the display list
     /// (the commit to the presenter is not counted).
     pub animation_paint_ms: f64,

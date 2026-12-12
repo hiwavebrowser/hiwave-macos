@@ -19,8 +19,6 @@ field `tree` is never read @ crates/hiwave-app/src/ipc/mod.rs
 field `view_focused` is never read @ crates/rustkit-engine/src/lib.rs
 field `visible` is never read @ crates/hiwave-app/src/webview_rustkit.rs
 fields `path` and `styles` are never read @ crates/hiwave-app/src/ipc/mod.rs
-fields `rect`, `angle_rad`, `stops`, `repeating`, and `border_radius` are never read @ crates/rustkit-renderer/src/lib.rs
-fields `rect`, `from_angle_rad`, `center`, `stops`, `repeating`, and `border_radius` are never read @ crates/rustkit-renderer/src/lib.rs
 fields `state` and `event_rx` are never read @ crates/hiwave-app/src/webview_rustkit_chrome.rs
 fields `title` and `favicon` are never read @ crates/hiwave-app/src/webview_rustkit_chrome.rs
 function `active` is never used @ crates/rustkit-engine/src/container_query.rs
@@ -28,12 +26,10 @@ function `snapshot_total_ms` is never used @ crates/rustkit-engine/src/relayout_
 method `build_layout_from_document` is never used @ crates/rustkit-engine/src/lib.rs
 method `discover_images` is never used @ crates/rustkit-engine/src/lib.rs
 method `inline_svg_markup_styled` is never used @ crates/rustkit-engine/src/lib.rs
-method `render_linear_gradient_gpu` is never used @ crates/rustkit-renderer/src/lib.rs
 methods `is_app_owned`, `mouse_down_at_point`, `title`, and `view_id` are never used @ crates/hiwave-app/src/webview_rustkit.rs
 methods `register_module` and `get_module` are never used @ crates/rustkit-js/src/module.rs
 multiple associated items are never used @ crates/hiwave-app/src/webview_rustkit_chrome.rs
 multiple fields are never read @ crates/hiwave-app/src/webview_rustkit_chrome.rs
-multiple fields are never read @ crates/rustkit-renderer/src/lib.rs
 unexpected `cfg` condition value: `cargo-clippy` @ crates/hiwave-app/src/main.rs x16
 unexpected `cfg` condition value: `cargo-clippy` @ crates/rustkit-engine/src/text_input.rs x16
 unexpected `cfg` condition value: `cargo-clippy` @ crates/rustkit-viewhost/src/lib.rs x22
