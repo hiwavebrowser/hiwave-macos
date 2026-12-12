@@ -14253,7 +14253,8 @@ impl Engine {
         };
         // PASS-MEMO (TEXT-RELAYOUT): lines painted as in this view's last list are not shaped again.
         rustkit_layout::begin_paint_pass(id.0);
-        let mut dl = DisplayList::build_with_selection(root_box, selected, text_caret);
+        let previous = self.views.get(&id).and_then(|v| v.display_list.clone());
+        let mut dl = DisplayList::build_replacing(root_box, selected, text_caret, previous);
         // A host with no text where the caret is: the caret at the start of
         // its content box.
         if let Some(selection::CaretPaint::Box(host)) = caret {
@@ -14291,7 +14292,10 @@ impl Engine {
             None => (None, HashMap::new()),
         };
         let mut canvas_paints = HashMap::new();
-        for mut cmd in dl.commands.drain(..) {
+        let commands = std::mem::take(&mut dl.commands);
+        let mut relocate = dl.text_relocations();
+        for (index, mut cmd) in commands.into_iter().enumerate() {
+            relocate(index, expanded.len());
             // A canvas paints what script drew on it (canvas_paint), again
             // only when its recording or its box changed.
             if let rustkit_layout::DisplayCommand::Image { url, content_box: dest_rect, .. } = &cmd {
@@ -14413,6 +14417,7 @@ impl Engine {
             }
             expanded.push(cmd);
         }
+        drop(relocate);
         dl.commands = expanded;
         if let Some(v) = self.views.get_mut(&id) {
             v.canvas_paints = canvas_paints;
