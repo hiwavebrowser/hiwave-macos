@@ -1,21 +1,21 @@
 {
-  "timestamp": "2026-11-21T05:20:36.119796",
-  "commit": "52bfb9b7d5fab43bd5fd725011ae66f4ab0b8a1c",
+  "timestamp": "2026-12-12T15:24:21.067446",
+  "commit": "720428392472a864a8fcb7405f1191ed0f43ea93",
   "branch": "master",
   "total": 26,
   "passed": 26,
   "failed": 0,
   "not_measured": 0,
   "measured": 26,
-  "average_diff": 0.4051922479985835,
+  "average_diff": 0.3770827050214868,
   "worst_case": {
     "name": "article-typography",
-    "diff": 3.49482421875
+    "diff": 3.4947265625000004
   },
   "tests": [
     {
       "name": "article-typography",
-      "diff": 3.49482421875,
+      "diff": 3.4947265625000004,
       "threshold": 15,
       "passed": true,
       "type": "websuite",
@@ -25,7 +25,7 @@
     },
     {
       "name": "form-controls",
-      "diff": 2.6704166666666667,
+      "diff": 2.6290625000000003,
       "threshold": 12,
       "passed": true,
       "type": "micro",
@@ -39,16 +39,6 @@
       "threshold": 15,
       "passed": true,
       "type": "micro",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
-      "name": "shelf",
-      "diff": 0.5130208333333333,
-      "threshold": 15,
-      "passed": true,
-      "type": "builtins",
       "error": null,
       "not_measured": false,
       "instrument_failure": null
@@ -74,18 +64,8 @@
       "instrument_failure": null
     },
     {
-      "name": "css-selectors",
-      "diff": 0.2579166666666667,
-      "threshold": 15,
-      "passed": true,
-      "type": "websuite",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
       "name": "settings",
-      "diff": 0.24706522623697916,
+      "diff": 0.24731953938802084,
       "threshold": 15,
       "passed": true,
       "type": "builtins",
@@ -114,11 +94,11 @@
       "instrument_failure": null
     },
     {
-      "name": "gradient-no-radius",
-      "diff": 0.22,
+      "name": "css-selectors",
+      "diff": 0.18760416666666668,
       "threshold": 15,
       "passed": true,
-      "type": "micro",
+      "type": "websuite",
       "error": null,
       "not_measured": false,
       "instrument_failure": null
@@ -144,8 +124,18 @@
       "instrument_failure": null
     },
     {
+      "name": "gradient-no-radius",
+      "diff": 0.088125,
+      "threshold": 15,
+      "passed": true,
+      "type": "micro",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
       "name": "gradient-backgrounds",
-      "diff": 0.08583333333333333,
+      "diff": 0.08520833333333334,
       "threshold": 15,
       "passed": true,
       "type": "websuite",
@@ -194,6 +184,16 @@
       "instrument_failure": null
     },
     {
+      "name": "shelf",
+      "diff": 0.057291666666666664,
+      "threshold": 15,
+      "passed": true,
+      "type": "builtins",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
       "name": "specificity",
       "diff": 0.05354166666666667,
       "threshold": 15,
@@ -209,16 +209,6 @@
       "threshold": 15,
       "passed": true,
       "type": "builtins",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
-      "name": "gradients",
-      "diff": 0.043333333333333335,
-      "threshold": 15,
-      "passed": true,
-      "type": "micro",
       "error": null,
       "not_measured": false,
       "instrument_failure": null
@@ -244,9 +234,19 @@
       "instrument_failure": null
     },
     {
-      "name": "image-gallery",
-      "diff": 0.027929687499999998,
-      "threshold": 10,
+      "name": "gradients",
+      "diff": 0.021111111111111112,
+      "threshold": 15,
+      "passed": true,
+      "type": "micro",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
+      "name": "sticky-scroll",
+      "diff": 0.01904296875,
+      "threshold": 15,
       "passed": true,
       "type": "websuite",
       "error": null,
@@ -254,9 +254,9 @@
       "instrument_failure": null
     },
     {
-      "name": "sticky-scroll",
+      "name": "image-gallery",
       "diff": 0.01884765625,
-      "threshold": 15,
+      "threshold": 10,
       "passed": true,
       "type": "websuite",
       "error": null,
