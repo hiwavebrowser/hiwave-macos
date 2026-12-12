@@ -54,9 +54,7 @@
 "html": "<input id=a type=radio><span id=s></span>",
 "css": "#a:indeterminate~span{color:rgb(8,8,8)}",
 "target": "s",
-"steps": [
-"a.checked=true"
-]
+"steps": []
 },
 {
 "name": "ind_progress",
@@ -223,6 +221,25 @@
 "target": "p",
 "steps": [
 "b.checked=false"
+]
+},
+{
+"name": "ind_radio_unnamed_checked_at_load",
+"html": "<input id=a type=radio checked>",
+"css": "#a:indeterminate{color:rgb(8,8,8)}",
+"target": "a",
+"steps": [
+"a.checked=false",
+"a.checked=true"
+]
+},
+{
+"name": "ind_radio_unnamed_subject",
+"html": "<input id=a type=radio>",
+"css": "#a:indeterminate{color:rgb(8,8,8)}",
+"target": "a",
+"steps": [
+"a.checked=true"
 ]
 }
 ]

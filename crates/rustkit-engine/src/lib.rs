@@ -51097,9 +51097,10 @@ fn form_state_marks(
             "checkbox" => (scripted_indeterminate, own.contains_key("checked")),
             "radio" => {
                 let name = own.get("name").map(String::as_str).unwrap_or_default();
-                let indeterminate = name.is_empty() || {
-                    // An unnamed radio button is its own group, which Chrome 148 reports indeterminate
-                    // whether it is checked or not.
+                let indeterminate = if name.is_empty() {
+                    // An unnamed radio button is its own group: indeterminate while it is unchecked.
+                    !checked_of(node, own)
+                } else {
                     let scan = form_scan(node, checked_of);
                     let checked = scan.radios.get(&(scan.owner_of(node), name.to_ascii_lowercase()));
                     !checked.copied().unwrap_or(false)
