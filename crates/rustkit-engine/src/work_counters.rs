@@ -88,6 +88,26 @@ pub(crate) struct EngineCounts {
     pub(crate) layout_passes: u64,
     pub(crate) display_lists: u64,
     pub(crate) display_items: u64,
+    /// Style builds that built the whole box tree (no splice of what script wrote): the frame log's
+    /// full rebuilds (SCROLL-LAG). Not one of the gate's counters.
+    pub(crate) full_builds: u64,
+    /// rustkit-layout's layout visits, filled in by [`engine_counts`] (not counted here).
+    pub(crate) boxes_laid_out: u64,
+}
+
+impl EngineCounts {
+    /// What was added since `before` (an earlier reading on the same thread).
+    pub(crate) fn since(&self, before: &Self) -> Self {
+        Self {
+            style_recalcs: self.style_recalcs.wrapping_sub(before.style_recalcs),
+            elements_restyled: self.elements_restyled.wrapping_sub(before.elements_restyled),
+            layout_passes: self.layout_passes.wrapping_sub(before.layout_passes),
+            display_lists: self.display_lists.wrapping_sub(before.display_lists),
+            display_items: self.display_items.wrapping_sub(before.display_items),
+            full_builds: self.full_builds.wrapping_sub(before.full_builds),
+            boxes_laid_out: self.boxes_laid_out.wrapping_sub(before.boxes_laid_out),
+        }
+    }
 }
 
 thread_local! {
@@ -98,6 +118,8 @@ thread_local! {
             layout_passes: 0,
             display_lists: 0,
             display_items: 0,
+            full_builds: 0,
+            boxes_laid_out: 0,
         })
     };
 }
@@ -121,13 +143,22 @@ pub(crate) fn on() -> bool {
 /// Called at coarse points only (a style build, a cascade, a document layout, a display list).
 #[inline]
 pub(crate) fn count(f: impl FnOnce(&mut EngineCounts)) {
-    if on() {
+    // The frame log (SCROLL-LAG) reads the same counts per frame.
+    if on() || crate::frame_log::enabled() {
         COUNTS.with(|c| {
             let mut v = c.get();
             f(&mut v);
             c.set(v);
         });
     }
+}
+
+/// This thread's engine counts so far, with the boxes laid out: the frame log's per-frame counters
+/// (counted while the work counters or the frame log are on; 0 otherwise).
+pub(crate) fn engine_counts() -> EngineCounts {
+    let mut e = COUNTS.with(Cell::get);
+    e.boxes_laid_out = rustkit_layout::layout_visits();
+    e
 }
 
 /// The work done on this thread so far, with the work counters on; `None` with them off.

@@ -5,7 +5,8 @@
     gate.py preflight  <config> [--offline]      every input, the checkout, the PR heads, the dry-run merge,
                                                  a deps/*.o + stale incremental prune, the disk floor.
                                                  --offline skips the GitHub API checks (labels, reviews), not the
-                                                 heads: pull/N/head must still be the batch file's head
+                                                 heads: pull/N/head must still be the batch file's head (or, for
+                                                 a member with `gated_head = true`, a later head it leads to)
     gate.py run        <config> [--offline] [--from STAGE] [--dry] [--lanes]
                                                  preflight, then the stages in order; stops on the first red.
                                                  Rerunning resumes after the last green stage of this run dir.
@@ -204,7 +205,7 @@ def cmd_replay(args, store):
     arms = [("base", base), ("head", head)]
     if args.member:
         arms.append(("pc-after%d" % args.member, ctx.dir / "bins" / ("pc-after%d" % args.member)))
-    frames = {}
+    frames, cuts = {}, {}
     for arm, binary in arms:
         for k in (1, 2):
             out = ctx.dir / "replay" / site / ("%s%d" % (arm, k))
@@ -212,8 +213,10 @@ def cmd_replay(args, store):
                             "--out", str(out), "--server", str(store.replay_server)], cwd=str(ctx.wt), capture_output=True, text=True)
             f = out / "rustkit.ppm"
             frames[(arm, k)] = stages.sha1(f)[:12] if f.exists() else "MISSING"
-            ctx.note("replay %s %s%d: frame %s" % (site, arm, k, frames[(arm, k)]))
-    same, line = stages.replay_verdict(site, frames)
+            cuts[(arm, k)] = stages.capture_settle.dir_cut_reason(out)
+            ctx.note("replay %s %s%d: frame %s%s" % (site, arm, k, frames[(arm, k)],
+                                                    " (NOT COMPARABLE: %s)" % cuts[(arm, k)] if cuts[(arm, k)] else ""))
+    same, line = stages.replay_verdict(site, frames, cuts)
     ctx.log(line)
     print("identical" if same else json.dumps({"%s%d" % k: v for k, v in frames.items()}))
     return 0 if same else 1

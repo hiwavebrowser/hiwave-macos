@@ -1,0 +1,77 @@
+{
+  "chrome": "148.0.7778.216",
+  "results": [
+    {
+      "label": "tab1 /one after set",
+      "value": "v1|s1|1|1"
+    },
+    {
+      "label": "tab1 /two after same-origin navigation",
+      "value": "v1|s1|1|1"
+    },
+    {
+      "label": "tab1 /two after reload",
+      "value": "v1|s1|1|1"
+    },
+    {
+      "label": "tab1 /one after back",
+      "value": "v1|s1|1|1"
+    },
+    {
+      "label": "tab2 /three (new tab, same origin)",
+      "value": "v1||1|0"
+    },
+    {
+      "label": "tab3 /four (window.open from tab1)",
+      "value": "v1|s1|1|1"
+    },
+    {
+      "label": "tab1 after tab3 writes its sessionStorage",
+      "value": "v1|s1|1|1"
+    },
+    {
+      "label": "tab3 after its own write",
+      "value": "v1|s3|1|1"
+    },
+    {
+      "label": "tab4 other origin",
+      "value": "||0|0"
+    },
+    {
+      "label": "events at tab1 (writer) after tab1's writes",
+      "value": "[]"
+    },
+    {
+      "label": "events at tab2 after tab1's writes",
+      "value": "[[\"k\",\"v1\",\"v2\",\"/one\",\"local\"],[\"n\",null,\"x\",\"/one\",\"local\"],[\"n\",\"x\",null,\"/one\",\"local\"]]"
+    },
+    {
+      "label": "events at tab3 after tab1's writes",
+      "value": "[[\"k\",\"v1\",\"v2\",\"/one\",\"local\"],[\"n\",null,\"x\",\"/one\",\"local\"],[\"n\",\"x\",null,\"/one\",\"local\"]]"
+    },
+    {
+      "label": "events at tab4 other origin after tab1's writes",
+      "value": "[]"
+    },
+    {
+      "label": "events at tab1 after tab2 clear()",
+      "value": "[[null,null,null,\"/three\",\"local\"]]"
+    },
+    {
+      "label": "events at tab2 after an unchanged setItem",
+      "value": "[]"
+    },
+    {
+      "label": "key order and named properties",
+      "value": "a,c,foo,b | a,c,foo,b | 4 | true | false |  | true |  | null | {\"c\":\"3\",\"foo\":\"4\",\"b\":\"1\"} | [object Storage] | 2 | function | true | string | null | getItem,c,foo,b | function"
+    },
+    {
+      "label": "setItem coerces",
+      "value": "null,undefined,[object Object],null"
+    },
+    {
+      "label": "quota",
+      "value": "4 MiB-chars stored, then QuotaExceededError/true/22"
+    }
+  ]
+}

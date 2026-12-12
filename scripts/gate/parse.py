@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 
-RESULT = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
+# cargo's libtest prints `N passed; M failed; K ignored; ...`; a custom harness (`harness = false`) may stop
+# after `M failed` (GATE-PARSER-SHORT-SUMMARY): its ignored count is then 0.
+RESULT = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed(?:; (\d+) ignored|$|[;,.\s])")
 
 
 def passed(text: str) -> int:
@@ -13,7 +15,7 @@ def passed(text: str) -> int:
 
 
 def results(text: str) -> list[tuple[str, int, int, int]]:
-    return [(m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+    return [(m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4) or 0))
             for m in map(RESULT.match, text.splitlines()) if m]
 
 
@@ -65,6 +67,30 @@ def pytest_summary(text: str) -> tuple[int, int]:
 # ---- A/B table (one line per site, arms A,B,A,B)
 
 AB_LINE = re.compile(r"(\S+)\s+within A (\S+)%\s+within B (\S+)%\s+across (\S+)% (\S+)% (\S+)% (\S+)%\s+failed: (\d+)")
+
+
+AB_NOT_COMPARABLE = re.compile(r"(\S+)\s+NOT COMPARABLE \((.*?)\)(?:\s+CANDIDATE-ONLY CUT.*)?\s*$")
+
+
+def ab_not_comparable(text: str) -> list[tuple[str, str]]:
+    """[(site, reason)] for the A/B lines a cut-short settle made NOT COMPARABLE (BOARD-CUTSHORT): never rows,
+    never movers."""
+    return [m.groups() for m in map(AB_NOT_COMPARABLE.match, text.splitlines()) if m]
+
+
+def _ab_sites_with(text: str, marker: str) -> list[str]:
+    return [l.split()[0] for l in text.splitlines() if marker in l and l.split()]
+
+
+def ab_retried(text: str) -> list[str]:
+    """Sites whose A/B line comes from a pinned retry after a cut settle (BOARD-CUTSHORT)."""
+    return [s for s in _ab_sites_with(text, "retried on the pinned clock")
+            + _ab_sites_with(text, "first pass also cut") if s]
+
+
+def ab_cand_only(text: str) -> list[str]:
+    """Sites whose cut settles were the candidate's alone, in either pass: a possible slowdown (R2 on #1871)."""
+    return _ab_sites_with(text, "CANDIDATE-ONLY CUT")
 
 
 def ab_rows(text: str) -> list[dict]:

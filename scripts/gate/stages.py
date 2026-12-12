@@ -27,6 +27,9 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import capture_settle  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
 GATE0 = Path("scripts/gate0/warnings.py")
@@ -201,18 +204,23 @@ def stage_merge(ctx) -> bool:
     ctx.note("pc-afterbase vs bank batch%d parity-capture: %s" % (b.previous, "byte-identical" if same else "DIFFERENT (report-only: the base arm stays the banked one)"))
     prev = None
     for m in b.members:
+        # fetch first: a later head (gated_head) must be in the checkout before the ancestor check (#1786 R1)
+        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
+        fetched = git(ctx, "rev-parse", "FETCH_HEAD")
         if not ctx.offline:
             live = gh_pr(m.pr)
-            if live["head"] != m.head:
+            if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
                 return False
             if not {"r1-clear", "r2-pass"} & set(live["labels"]) or "no-check" in live["labels"]:
                 ctx.log("STOP: #%d labels %s (needs r1-clear or r2-pass, never no-check)" % (m.pr, live["labels"]))
                 return False
-        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
-        if git(ctx, "rev-parse", "FETCH_HEAD") != m.head:
+        if not head_accepted(m, fetched, lambda x, y: is_ancestor(ctx.wt, x, y)):
             ctx.log("STOP: fetched head of #%d is not %s" % (m.pr, m.short))
             return False
+        if fetched != m.head:
+            ctx.note("#%d gated_head: merging the file's head %s; pull/%d/head %s is ahead of it (later commits stay on the PR)"
+                     % (m.pr, m.short, m.pr, fetched[:8]))
         r = subprocess.run(["git", "-C", str(ctx.wt), "merge", "--no-ff", "--no-edit", "-m",
                             "batch%d: merge #%d (%s)" % (b.number, m.pr, m.short), m.head], capture_output=True, text=True)
         if r.returncode and m.resolve:
@@ -505,20 +513,39 @@ def stage_board(ctx) -> bool:
 
 # ------------------------------------------------------------------ 19-site A/B (A,B,A,B per site)
 
+class RawPixels:
+    """A PPM's RGB bytes, for `pdiff` without numpy (the hosted CI runner has none)."""
+
+    def __init__(self, w, h, rgb):
+        self.shape, self.rgb = (h, w, 3), rgb
+
+
 def ppm_pixels(path: Path):
-    import numpy as np
     data = path.read_bytes()
     _, w, h, rest = data.split(maxsplit=3)
     w, h = int(w), int(h)
-    px = rest[len(rest.split(maxsplit=1)[0]) + 1:]
-    return np.frombuffer(px[:w * h * 3], dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
+    px = rest[len(rest.split(maxsplit=1)[0]) + 1:][:w * h * 3]
+    try:
+        import numpy as np
+    except ImportError:
+        return RawPixels(w, h, px)
+    return np.frombuffer(px, dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
 
 
 def pdiff(a, b):
+    """Percent of pixels whose largest channel difference is over 8."""
     if a is None or b is None:
         return None
     if a.shape != b.shape:
         return 100.0
+    if isinstance(a, RawPixels):  # both are: one process reads every frame the same way
+        ra, rb = a.rgb, b.rgb
+        n = min(len(ra), len(rb)) // 3
+        if n == 0:
+            return 0.0
+        moved = sum(1 for i in range(0, n * 3, 3)
+                    if max(abs(ra[i] - rb[i]), abs(ra[i + 1] - rb[i + 1]), abs(ra[i + 2] - rb[i + 2])) > 8)
+        return float(moved / n * 100)
     return float((abs(a - b).max(axis=2) > 8).mean() * 100)
 
 
@@ -534,29 +561,73 @@ def ab_passes(batch):
     return {"real": [("ab", False)], "pinned": [("ab", True)], "both": [("ab", False), ("ab-pinned", True)]}[batch.ab_clock]
 
 
+def ab_runs(A, B, X, site, pinned, check=lambda: None):
+    """Capture `site` A, B, A, B into X: [(pixels or None, parity-capture's JSON or None)]."""
+    runs = []
+    for i, binary in enumerate([A, B, A, B]):
+        check()
+        frame = X / ("%s-%d.ppm" % (site["id"], i))
+        frame.unlink(missing_ok=True)
+        p = subprocess.run(ab_capture_cmd(binary, site["url"], frame, pinned), capture_output=True, text=True, timeout=180)
+        runs.append((ppm_pixels(frame) if frame.exists() else None, capture_settle.last_json(p.stdout)))
+    return runs
+
+
+def ab_site(A, B, X, site, pinned, check=lambda: None):
+    """One A/B table line for `site` (BOARD-CUTSHORT): a capture whose settle was cut short is timing, not
+    the change, so on the real clock the site is captured again, all four runs, on the pinned clock; a
+    capture still cut makes the line NOT COMPARABLE, which is never a mover. A cut on the candidate's
+    runs alone (B1, B3), in either pass, is named CANDIDATE-ONLY CUT (possible slowdown), even when the
+    retry then settles (R2 on #1871)."""
+    runs = ab_runs(A, B, X, site, pinned, check)
+    first = [capture_settle.cut_reason(j) for _, j in runs]
+    retried = ""
+    if not pinned and any(first):
+        retried = _cut_note(first)
+        runs = ab_runs(A, B, X, site, True, check)
+    cuts = [capture_settle.cut_reason(j) for _, j in runs]
+    cand_only = any(_cand_only(c) for c in (first, cuts))
+    return ab_line(site["id"], [shot for shot, _ in runs], cuts, retried, cand_only)
+
+
+def _cut_note(cuts):
+    return "; ".join("%s%d %s" % ("ABAB"[i], i, r) for i, r in enumerate(cuts) if r)
+
+
+def _cand_only(cuts):
+    """True when only the candidate's runs (B1, B3) were cut, and not all by the memory cap (not a slowdown)."""
+    real = [c for c in cuts if c]
+    return bool(real) and not any(cuts[0::2]) and not all(capture_settle.is_memory_cut(c) for c in real)
+
+
+AB_CAND_ONLY = "CANDIDATE-ONLY CUT (possible slowdown)"
+
+
+def ab_line(sid, shots, cuts, retried="", cand_only=False):
+    """The table line: NOT COMPARABLE (with each cut run's reason) when any run's settle was cut,
+    else the within/across percentages, and the first pass's cuts when the line comes from a retry;
+    AB_CAND_ONLY at the end when the cuts were the candidate's alone."""
+    tail = ("  " + AB_CAND_ONLY) if cand_only else ""
+    if any(cuts):
+        return "%-12s NOT COMPARABLE (%s%s)%s" % (sid, _cut_note(cuts),
+                                                  "; first pass also cut: " + retried if retried else "", tail)
+    fmt = lambda v: "n/a" if v is None else "%.2f" % v  # noqa: E731
+    line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
+        sid, fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
+        " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]),
+        sum(1 for x in shots if x is None))
+    return line + ("  retried on the pinned clock (%s)" % retried if retried else "") + tail
+
+
 def ab_pass(ctx, sites, A, B, name, pinned):
     """Capture every site A, B, A, B into <run>/<name>/ and write <run>/<name>.txt; returns the table path."""
     X = ctx.dir / name
     X.mkdir(exist_ok=True)
     table = ctx.dir / (name + ".txt")
     table.write_text("")
-    fmt = lambda v: "n/a" if v is None else "%.2f" % v
     began = time.time()
     for s in sites:
-        shots, failed = [], 0
-        for i, binary in enumerate([A, B, A, B]):
-            ctx.check_cancel()
-            frame = X / ("%s-%d.ppm" % (s["id"], i))
-            frame.unlink(missing_ok=True)
-            subprocess.run(ab_capture_cmd(binary, s["url"], frame, pinned), capture_output=True, text=True, timeout=180)
-            if frame.exists():
-                shots.append(ppm_pixels(frame))
-            else:
-                shots.append(None)
-                failed += 1
-        line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
-            s["id"], fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
-            " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]), failed)
+        line = ab_site(A, B, X, s, pinned, ctx.check_cancel)
         with open(table, "a") as f:
             f.write(line + "\n")
         ctx.note(line)
@@ -572,9 +643,29 @@ def ab_summary(name, pinned, text, secs):
     """One counted line per A/B pass: its clock, movers (named), failed captures and wall time."""
     rows = parse.ab_rows(text)
     movers = [r["site"] for r in rows if r.get("mover")]
-    return "%s: clock %s, movers %d%s, failed %d, %.0f s" % (
+    extra = ""
+    for label, sites in (("not comparable", [site for site, _ in parse.ab_not_comparable(text)]),
+                         ("retried pinned", parse.ab_retried(text)),
+                         ("candidate-only cut", parse.ab_cand_only(text))):
+        if sites:
+            extra += ", %s %d (%s)" % (label, len(sites), ", ".join(sites))
+    return "%s: clock %s, movers %d%s, failed %d%s, %.0f s" % (
         name, "pinned" if pinned else "real", len(movers), " (%s)" % ", ".join(movers) if movers else "",
-        sum(r["failed"] for r in rows), secs)
+        sum(r["failed"] for r in rows), extra, secs)
+
+
+def ab_cut_notes(text, n_sites):
+    """The gate log lines for an A/B table's cut settles (BOARD-CUTSHORT): a NOTE per NOT COMPARABLE and per
+    pinned retry, a NOTE-JUDGE per candidate-only cut (a possible slowdown, even when the retry settled),
+    and a NOTE-JUDGE when most sites were not comparable (a loaded lane, not evidence)."""
+    out = ["NOTE A/B %s NOT COMPARABLE (settle cut short, BOARD-CUTSHORT): %s" % x for x in parse.ab_not_comparable(text)]
+    out += ["NOTE A/B %s retried on the pinned clock (settle cut short on the real clock)" % s for s in parse.ab_retried(text)]
+    out += ["NOTE-JUDGE A/B %s cut on the candidate only (possible slowdown): compare its settle turns with develop's" % s
+            for s in parse.ab_cand_only(text)]
+    nc = len(parse.ab_not_comparable(text))
+    if n_sites and nc * 2 > n_sites:
+        out.append("NOTE-JUDGE A/B %d of %d sites NOT COMPARABLE: a loaded machine, not evidence; rerun the A/B idle" % (nc, n_sites))
+    return out
 
 
 def stage_ab(ctx) -> bool:
@@ -585,6 +676,8 @@ def stage_ab(ctx) -> bool:
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
+    for line in ab_cut_notes(table.read_text(), len(sites)):
+        ctx.log(line)
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
             continue
@@ -788,8 +881,17 @@ def rw_fail_notes(k: int, result: dict) -> list[str]:
             for a in result.get("assertions") or [] if a.get("status") == "FAIL" and not a.get("blocked_by")]
 
 
-def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
-    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING."""
+def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, str]:
+    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING;
+    `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
+    NOT COMPARABLE, neither identical nor a mover."""
+    cut = {k: v for k, v in (cuts or {}).items() if v}
+    if cut and all(k[0] != "base" for k in cut) and not all(capture_settle.is_memory_cut(v) for v in cut.values()):
+        return False, "NOTE-JUDGE replay %s: %s (base settled; %s) -> bisect with --member and judge" % (
+            site, capture_settle.CAND_ONLY, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
+    if cut:
+        return False, "NOTE replay %s: NOT COMPARABLE (settle cut short: %s) -> rerun the replay on an idle machine" % (
+            site, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
     same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
     if same:
         return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))
@@ -878,6 +980,33 @@ def stages(batch) -> list[tuple[str, str, object]]:
     return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
 
 
+def is_ancestor(wt: Path, a: str, b: str) -> bool:
+    """`a` is `b` or an ancestor of it in the checkout `wt` (both must be present)."""
+    return subprocess.run(["git", "-C", str(wt), "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
+
+
+def fetch_pull(wt: Path, pr: int) -> bool:
+    """git fetch origin pull/N/head into the checkout; True when it worked."""
+    return subprocess.run(["git", "-C", str(wt), "fetch", "-q", "origin", "pull/%d/head" % pr], capture_output=True).returncode == 0
+
+
+def pr_ancestor(wt: Path, pr: int):
+    """An `ancestor(a, b)` for member #pr that fetches pull/N/head when `b` is not in the checkout yet: a seat's nits
+    pushed after the worktree last fetched are exactly the later head `gated_head` is for (#1786 R1)."""
+    def ancestor(a: str, b: str) -> bool:
+        return is_ancestor(wt, a, b) or (fetch_pull(wt, pr) and is_ancestor(wt, a, b))
+    return ancestor
+
+
+def head_accepted(m, live: str, ancestor) -> bool:
+    """The live pull head stands for the batch file's head: the same commit, or (a member with `gated_head = true`)
+    a later head the file's head is an ancestor of. A seat pushed nits after the cut (#1773 in 196, #1754 in 197):
+    the file's head is what was reviewed and gated, and the newer commits stay on the PR for a later batch."""
+    if live == m.head:
+        return True
+    return bool(getattr(m, "gated_head", False) and live and ancestor(m.head, live))
+
+
 def pull_head(wt: Path, pr: int) -> str:
     """The sha origin's pull/N/head names now (git ls-remote: no GitHub API), or "" when it cannot be read."""
     r = subprocess.run(["git", "-C", str(wt), "ls-remote", "origin", "refs/pull/%d/head" % pr],
@@ -885,7 +1014,7 @@ def pull_head(wt: Path, pr: int) -> str:
     return (r.stdout.split() or [""])[0] if r.returncode == 0 else ""
 
 
-def pull_head_problems(members, head_of) -> list[str]:
+def pull_head_problems(members, head_of, ancestor_for=lambda pr: (lambda a, b: False)) -> list[str]:
     """--offline skips the GitHub API (live head, labels, reviews), not git: the merge stage still fetches
     pull/N/head and stops unless it is the batch file's head. Preflight catches a head that moved after the
     cut, before base gate 0 and the base capture build (batch 188 try 1, 2026-12-07). `head_of(pr)` gives the
@@ -893,7 +1022,7 @@ def pull_head_problems(members, head_of) -> list[str]:
     probs = []
     for m in members:
         live = head_of(m.pr)
-        if live and live != m.head:
+        if live and not head_accepted(m, live, ancestor_for(m.pr)):
             probs.append("#%d pull/%d/head is %s, not the batch file's %s (--offline does not skip this: "
                          "the merge stage fetches the live head)" % (m.pr, m.pr, live[:8], m.short))
     return probs
@@ -931,7 +1060,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if ctx.offline:
-        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr))
+        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
     else:
         for m in b.members:
             try:
@@ -939,7 +1068,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             except RuntimeError as e:
                 probs.append(str(e))
                 continue
-            if live["head"] != m.head:
+            if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 probs.append("#%d live head %s is not the reviewed %s" % (m.pr, live["head"][:8], m.short))
             if live["base"] != "develop":
                 probs.append("#%d is based on %s, not develop" % (m.pr, live["base"]))

@@ -1,0 +1,8 @@
+# DISK-SWEEP keep-list: directory names (the folder that holds a target*, or a worktree) the sweep
+# never touches, under any root. One name per line; '#' starts a comment.
+_seed
+gate
+gate-tool
+nightly
+# The census2x arm in use (~/c2x/arm-dev, its warm worktree and target).
+arm-dev

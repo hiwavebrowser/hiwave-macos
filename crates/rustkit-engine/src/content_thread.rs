@@ -207,6 +207,7 @@ impl ContentThread {
                     let mut endpoint = adopt(engine, view, cmd_rx, ev_tx);
                     endpoint.set_settle_keys(true);
                     endpoint.set_wake_window(true);
+                    endpoint.enable_dialogs();
                     endpoint.set_command_wake(cmd_wake_for_thread);
                     endpoint.set_accessibility_generation(generation_for_thread);
                     let _ = boot_tx.send(Ok(Boot {
@@ -1756,6 +1757,285 @@ mod tests {
         assert!(matches!(out[1], PageCmd::Input(PageInput::MouseDown { .. })));
     }
 
+    /// SCROLL-LAG-2 A3 (Pete's frame log 12-10, autotrader): every trackpad
+    /// wheel step was its own `ScrollAt`, ~31 ms of page work each at ~120
+    /// a second, so input-to-present grew to 3.6 s. Steps that queued while
+    /// the page was busy are one scroll, the deltas summed, at the latest
+    /// pointer position. A step that begins a gesture is always its own,
+    /// with the platform's delta: it latches the scroller and is the one
+    /// wheel a page may cancel (WHL3), and Chromium never merges a `Began`
+    /// event (R2 on #1866). A mouse wheel does not join a gesture, a press
+    /// keeps both sides apart, and momentum steps (a gesture's, not
+    /// beginning one) join. Run by the engine suite
+    /// (`cargo test -p rustkit-engine --lib --features headless`).
+    #[test]
+    fn coalesce_merges_queued_wheel_steps_into_one_scroll() {
+        let step = |dy: f32, gesture: bool, began: bool| {
+            PageCmd::Input(PageInput::ScrollAt { x: 10.0, y: dy.abs(), dx: 1.0, dy, gesture, began })
+        };
+        let note = |seq| PageCmd::NoteInput { at: Instant::now(), seq, kind: crate::InputClass::Wheel };
+        let scrolls = |out: &[PageCmd]| -> Vec<(f32, f32, f32, bool, bool)> {
+            out.iter()
+                .filter_map(|c| match c {
+                    PageCmd::Input(PageInput::ScrollAt { y, dx, dy, gesture, began, .. }) => {
+                        Some((*y, *dx, *dy, *gesture, *began))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        // A gesture's start and four more steps, marks and a render between.
+        let batch = vec![
+            note(1),
+            step(-10.0, true, true),
+            note(2),
+            step(-20.0, true, false),
+            PageCmd::Render { every: false },
+            note(3),
+            step(-30.0, true, false),
+            step(-40.0, true, false),
+            step(-50.0, true, false),
+        ];
+        let out = coalesce(batch);
+        assert_eq!(
+            scrolls(&out),
+            vec![(10.0, 1.0, -10.0, true, true), (50.0, 4.0, -140.0, true, false)],
+            "the gesture's start alone, then one scroll for the rest: deltas summed, the latest position"
+        );
+        assert_eq!(
+            out.iter().filter(|c| matches!(c, PageCmd::NoteInput { .. })).count(),
+            3,
+            "every input mark is kept for the latency figure"
+        );
+
+        // A new gesture's start is its own scroll, and nothing after it
+        // joins it; the steps after it join each other.
+        let out = coalesce(vec![
+            step(-10.0, true, false),
+            step(-20.0, true, true),
+            step(-30.0, true, false),
+            step(-40.0, true, false),
+        ]);
+        assert_eq!(
+            scrolls(&out),
+            vec![(10.0, 1.0, -10.0, true, false), (20.0, 1.0, -20.0, true, true), (40.0, 2.0, -70.0, true, false)]
+        );
+
+        // A mouse wheel joins nothing and nothing joins it: the engine lets
+        // the page cancel every one (WHL3 holds only a gesture), so each is
+        // a first wheel, as a gesture's start is (R1 on #1866).
+        let out = coalesce(vec![step(-10.0, true, false), step(-40.0, false, false), step(-40.0, false, false)]);
+        assert_eq!(
+            scrolls(&out),
+            vec![(10.0, 1.0, -10.0, true, false), (40.0, 1.0, -40.0, false, false), (40.0, 1.0, -40.0, false, false)]
+        );
+
+        // Steps join only within one frame of input time, counted in 16.7 ms
+        // frames from the batch's first wheel mark: steps 8 ms apart are
+        // about one scroll a frame, not one in all, so a busy page still
+        // hears about a wheel a frame (R1 on #1866).
+        let start = Instant::now();
+        let mark = |seq: u64, ms: u64| PageCmd::NoteInput {
+            at: start + Duration::from_millis(ms),
+            seq,
+            kind: crate::InputClass::Wheel,
+        };
+        let mut batch = Vec::new();
+        for i in 0..8u64 {
+            batch.push(mark(i, i * 8));
+            batch.push(step(-10.0, true, i == 0));
+        }
+        let out = coalesce(batch);
+        assert_eq!(
+            scrolls(&out).iter().map(|s| s.2).collect::<Vec<_>>(),
+            vec![-10.0, -20.0, -20.0, -20.0, -10.0],
+            "the start alone, then the steps a 16.7 ms frame at a time from the first mark: 8+16, 24+32, 40+48, 56 ms: {:?}",
+            scrolls(&out)
+        );
+
+        // A press between two steps keeps both, in order.
+        let press = PageCmd::Input(PageInput::MouseDown { x: 1.0, y: 0.0, clicks: 1, shift: false });
+        let out = coalesce(vec![step(-10.0, true, false), press, step(-20.0, true, false)]);
+        assert_eq!(out.len(), 3, "a step jumped the press");
+        assert!(matches!(out[1], PageCmd::Input(PageInput::MouseDown { .. })));
+    }
+
+    /// SCROLL-LAG-2 A3, on the content thread: ten trackpad steps that
+    /// arrive while a script holds the page are two scrolls, the gesture's
+    /// start and the nine after it. The page hears two `wheel` events and
+    /// ends where the ten deltas sum to.
+    /// Chrome for Testing 148.0.7778.216, forty 10 px wheels sent at once
+    /// to a page whose `scroll` listener spins 30 ms: 21 `wheel` events
+    /// summing to 400, one `scroll`, scrollY 400; sent 8 ms apart, 27 and
+    /// 14 (one `scroll` a frame), scrollY 400. Engine suite.
+    #[test]
+    fn wheel_steps_queued_behind_a_busy_page_are_one_scroll() {
+        let page = page();
+        let mut loaded = page.load_html(
+            "<body style=\"margin:0;height:20000px\"><script>\
+             window.wheels = 0; window.scrolls = 0; window.wheelSum = 0;\
+             addEventListener('wheel', function (e) { wheels += 1; wheelSum += e.deltaY; }, { passive: true });\
+             addEventListener('scroll', function () { scrolls += 1; });\
+             </script></body>",
+        );
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
+        // Hold the page's thread while the steps queue.
+        let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
+        std::thread::sleep(Duration::from_millis(50));
+        for i in 0..10 {
+            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: true, began: i == 0 });
+        }
+        assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let seen = loop {
+            let mut read = page.eval("[scrollY, wheels, scrolls, wheelSum].join(',')");
+            let seen = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+            if seen.contains("200,") || Instant::now() >= deadline {
+                break seen;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Let any `scroll` event still due for the frame fire, then read again.
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = page.eval("[scrollY, wheels, scrolls, wheelSum].join(',')");
+        let after = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+        assert!(seen.contains("200,"), "the ten steps did not all scroll: {seen}");
+        assert!(after.contains("200,2,"), "scrollY, wheels, scrolls, wheel deltaY sum: {after}");
+        assert!(after.contains(",200\""), "the wheel deltas sum to the scroll: {after}");
+        let scrolls: u32 = after.split(',').nth(2).and_then(|n| n.parse().ok()).unwrap_or(99);
+        assert!(scrolls <= 2, "one `scroll` a scroll at most: {after}");
+        let _ = page.poll();
+    }
+
+    /// R2 on #1866: a gesture's start latches what it scrolls, from its own
+    /// delta. A vertical swipe that begins over a carousel that scrolls only
+    /// sideways latches the window; later steps with 1 px of sideways
+    /// jitter stay on it. Merged into the start, the summed delta (3, -40)
+    /// would latch the carousel and the page would not scroll at all.
+    /// Engine suite.
+    #[test]
+    fn wheel_steps_queued_after_a_gesture_start_stay_on_what_it_latched() {
+        let page = page();
+        let mut loaded = page.load_html(
+            "<body style=\"margin:0;height:20000px\">\
+             <div id=c style=\"width:400px;height:200px;overflow-x:auto;overflow-y:hidden\">\
+             <div style=\"width:4000px;height:200px\"></div></div></body>",
+        );
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
+        let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
+        std::thread::sleep(Duration::from_millis(50));
+        page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -10.0, gesture: true, began: true });
+        for _ in 0..3 {
+            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 1.0, dy: -10.0, gesture: true, began: false });
+        }
+        assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = page.eval("[scrollY, document.getElementById('c').scrollLeft].join(',')");
+        let seen = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+        assert!(seen.contains("\"40,0\""), "scrollY, the carousel's scrollLeft: {seen}");
+        let _ = page.poll();
+    }
+
+    /// R1 on #1866, Chrome for Testing 148.0.7778.216: ten 20 px mouse
+    /// wheels to a page whose listener cancels only the first end at
+    /// scrollY 180, idle or behind a 300 ms script. Merged into the first,
+    /// the cancelled wheel would take all ten with it (scrollY 0). Engine
+    /// suite.
+    #[test]
+    fn a_page_that_cancels_the_first_mouse_wheel_keeps_the_rest() {
+        let page = page();
+        let mut loaded = page.load_html(
+            "<body style=\"margin:0;height:20000px\"><script>\
+             window.n = 0;\
+             addEventListener('wheel', function (e) { n += 1; if (n == 1) e.preventDefault(); }, { passive: false });\
+             </script></body>",
+        );
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
+        let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
+        std::thread::sleep(Duration::from_millis(50));
+        for _ in 0..10 {
+            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+        }
+        assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = page.eval("String(scrollY)");
+        let seen = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+        assert!(seen.contains("\"180\""), "scrollY: {seen}");
+        let _ = page.poll();
+    }
+
+    /// R1 on #1866 (`chrome_wheel_probe.mjs`, Chrome for Testing
+    /// 148.0.7778.216): mouse wheels to a busy page. A carousel that
+    /// cancels every wheel and steps once per event gets 21 of 40 wheels
+    /// sent at once behind a 300 ms script (40 of 40 idle); a page that
+    /// cancels every wheel ends at scrollY 0. Each mouse wheel is one the
+    /// page may cancel, so none is merged: the carousel hears all forty.
+    /// Engine suite.
+    #[test]
+    fn a_busy_carousel_hears_every_mouse_wheel_and_cancels_them_all() {
+        let page = page();
+        let mut loaded = page.load_html(
+            "<body style=\"margin:0;height:20000px\"><script>\
+             window.wheels = 0; window.idx = 0;\
+             addEventListener('wheel', function (e) { wheels += 1; idx += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });\
+             </script></body>",
+        );
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
+        let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
+        std::thread::sleep(Duration::from_millis(50));
+        for _ in 0..40 {
+            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+        }
+        assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = page.eval("[scrollY, wheels, idx].join(',')");
+        let seen = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+        assert!(seen.contains("\"0,40,40\""), "scrollY, wheels heard (Chrome: 21 or more), carousel steps: {seen}");
+        let _ = page.poll();
+    }
+
+    /// R1 on #1866: a carousel that steps once per `wheel` event, on a
+    /// busy page. Chrome for Testing 148.0.7778.216 delivers 21 of 40
+    /// wheels sent at once; merged into one, the carousel moved one step.
+    /// Forty trackpad steps whose marks are 8 ms apart, queued behind a
+    /// 400 ms script, are about one `wheel` a frame: at least 15. Engine
+    /// suite.
+    #[test]
+    fn a_busy_page_hears_about_one_wheel_a_frame() {
+        let page = page();
+        let mut loaded = page.load_html(
+            "<body style=\"margin:0;height:20000px\"><script>\
+             window.steps = 0;\
+             addEventListener('wheel', function () { steps += 1; }, { passive: true });\
+             </script></body>",
+        );
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
+        let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 400) {} 'held'");
+        std::thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        for i in 0..40u64 {
+            page.enqueue(PageCmd::NoteInput {
+                at: start + Duration::from_millis(i * 8),
+                seq: 1000 + i,
+                kind: crate::InputClass::Wheel,
+            });
+            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -10.0, gesture: true, began: i == 0 });
+        }
+        assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = page.eval("[scrollY, steps].join(',')");
+        let seen = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+        let parts: Vec<u32> = seen
+            .trim_start_matches("String(\"")
+            .trim_end_matches("\")")
+            .split(',')
+            .filter_map(|n| n.trim_matches('"').parse().ok())
+            .collect();
+        assert_eq!(parts.first(), Some(&400), "the forty steps all scrolled: {seen}");
+        assert!(parts.get(1).is_some_and(|&n| (15..=40).contains(&n)), "wheel events heard: {seen}");
+        let _ = page.poll();
+    }
+
     /// Z row S2, reopened (Pete's hand test 11-04, reddit): a load held the
     /// page thread for 11 s while the pointer moved; the user closed the
     /// tab; the thread then dispatched thirty queued moves, leaves, presses
@@ -1925,6 +2205,7 @@ mod tests {
                     replace: flag,
                     nav_id,
                     from_user,
+                    ..
                 } if url.contains(needle) => Some((url.clone(), *flag, *nav_id, *from_user)),
                 _ => None,
             });
@@ -1942,6 +2223,7 @@ mod tests {
                     replace: flag,
                     nav_id: nav,
                     from_user: false,
+                    initiator: String::new(),
                 }],
                 nav + 1,
             );

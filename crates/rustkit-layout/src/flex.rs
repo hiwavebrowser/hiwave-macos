@@ -1899,7 +1899,7 @@ pub(crate) fn place_static_position_children(
         // top of the padding box, not the content box.
         let free_main = used_inner_main - outer_main;
         let main_start = match container_justify {
-            JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
+            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
             JustifyContent::FlexEnd => free_main,
             JustifyContent::Center
             | JustifyContent::SpaceAround
@@ -2105,6 +2105,18 @@ fn create_flex_item<'a>(
             get_intrinsic_main_size(layout_box, main_axis, definite_inner_cross) + main_pb
         }
         FlexBasis::Percent(pct) => spec_main_to_border_box(pct / 100.0 * container_main),
+        // A sum with a percentage of an indefinite main size is `content`,
+        // as a plain percentage is.
+        FlexBasis::Calc(sum) if sum.percent != 0.0 && !main_is_definite => {
+            main_size_from_content = content_sized_box;
+            content_basis = true;
+            get_intrinsic_main_size(layout_box, main_axis, definite_inner_cross) + main_pb
+        }
+        FlexBasis::Calc(sum) => spec_main_to_border_box(resolve_length(
+            layout_box,
+            &Length::Calc(Box::new(sum)),
+            container_main,
+        )),
     };
 
     // Get min/max constraints from CSS
@@ -3211,7 +3223,7 @@ fn distribute_main_axis(
         free_space
     };
     let (initial_offset, spacing) = match justify_content {
-        JustifyContent::FlexStart => (0.0, main_gap),
+        JustifyContent::Normal | JustifyContent::FlexStart => (0.0, main_gap),
         // `center` / `flex-end` place the signed space (auto margins take
         // none of a negative one, §9.5.12); the space-* values read the
         // clamped one, so they fall back to the start, as in Chromium.
@@ -3479,13 +3491,31 @@ fn content_suggestion_border_height(b: &LayoutBox) -> f32 {
 fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
     let d = &b.dimensions;
     let pb = d.padding.vertical() + d.border_with_gutter().vertical();
+    // CSS 2.1 §10.7: the height is clamped by `max-height`, then `min-height`
+    // wins. A percentage resolves against the parent's height, which is not
+    // known while its content is measured: `none` (as in Chrome 148). Without
+    // the clamp, netflix's FAQ answers (`overflow: hidden; max-height: 0`)
+    // kept their lines' height in their column flex items.
+    let max = match &b.style.max_height {
+        Length::Auto | Length::FitContent => f32::INFINITY,
+        l if has_percentage(l) => f32::INFINITY,
+        l => spec_height_to_border_box(b, b.length_to_px(l, 0.0)),
+    };
+    let min = match b.style.min_height {
+        Length::Px(h) => spec_height_to_border_box(b, h),
+        ref l if crate::grid::is_font_or_viewport_relative(l) => {
+            spec_height_to_border_box(b, b.length_to_px(l, 0.0))
+        }
+        _ => 0.0,
+    };
+    let clamp = |h: f32| h.min(max).max(min);
     let pct_height = if ignore_own_height {
         // The box's used height is not a content measure here, so an empty
         // extent means no content: never fall back to `content.height`
         // unless the height is `auto` (as `content_border_height` does).
         !matches!(b.style.height, Length::Auto | Length::FitContent)
     } else { match b.style.height {
-        Length::Px(h) => return spec_height_to_border_box(b, h),
+        Length::Px(h) => return clamp(spec_height_to_border_box(b, h)),
         // `fit-content` is content-sized like `auto`. On the `_` arm it read
         // the box's own height, which for a squeezed `flex: 1` item is the 0
         // it was squeezed to: linkedin's hero wrapper (`flex: 1; height:
@@ -3494,15 +3524,8 @@ fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
         Length::Auto | Length::FitContent => false,
         Length::Percent(_) => true,
         // Any other length (vh, em, calc…) is already resolved.
-        _ => return d.content.height + pb,
+        _ => return clamp(d.content.height + pb),
     } };
-    let min = match b.style.min_height {
-        Length::Px(h) => spec_height_to_border_box(b, h),
-        ref l if crate::grid::is_font_or_viewport_relative(l) => {
-            spec_height_to_border_box(b, b.length_to_px(l, 0.0))
-        }
-        _ => 0.0,
-    };
     let in_flow = |c: &&LayoutBox| {
         !matches!(
             c.style.position,
@@ -3570,7 +3593,7 @@ fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
             d.content.height
         }
     };
-    (content.max(0.0) + pb).max(min)
+    clamp(content.max(0.0) + pb)
 }
 
 /// css-flexbox-1 §9.2.3 B / css-sizing-4 §5.1: an item whose flex base size

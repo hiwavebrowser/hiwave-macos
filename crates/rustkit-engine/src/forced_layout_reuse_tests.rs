@@ -35,8 +35,10 @@ const PAGE: &str = "<!doctype html><html><head><style id=s>\
     </body></html>";
 
 /// A write the forced read and the frame both build in full (a class on the
-/// root restyles the document), then the read.
-const WRITE_READ: &str = "document.documentElement.classList.toggle('alt'); window.__h = document.body.offsetHeight;";
+/// root restyles the document), then the read. The root's `cursor` goes with the class: a class
+/// whose rules set colours only, or none, moves no box and forces no read (C2X-ROOT-CLASS-PAINT).
+const WRITE_READ: &str = "var r = document.documentElement; r.classList.toggle('alt');\
+    r.style.cursor = r.classList.contains('alt') ? 'default' : ''; window.__h = document.body.offsetHeight;";
 
 /// The default path whatever the environment says: reuse on and incremental layout off (a suite
 /// run with `RUSTKIT_INCREMENTAL_LAYOUT=verify` builds in full beside every reuse instead, which
@@ -131,7 +133,12 @@ fn a_write_then_a_forced_read_then_the_frame_build_the_document_once() {
     let (mut engine, view) = engine_with(PAGE);
     force_on_for_this_thread(true);
     // What one build of this document restyles: a task that writes and does not read.
-    let write_only = counted(&mut engine, view, "document.documentElement.classList.toggle('alt');");
+    let write_only = counted(
+        &mut engine,
+        view,
+        "var r = document.documentElement; r.classList.toggle('alt');\
+         r.style.cursor = r.classList.contains('alt') ? 'default' : '';",
+    );
     let write_read = counted(&mut engine, view, WRITE_READ);
     force_on_for_this_thread(false);
     assert_eq!(write_only.layout_passes, 1, "{write_only:?}");
