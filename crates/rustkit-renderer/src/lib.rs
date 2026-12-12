@@ -146,6 +146,11 @@ fn is_decoration(cmd: &DisplayCommand) -> bool {
     matches!(cmd, DisplayCommand::TextDecoration { .. })
 }
 
+/// Preserve the local index for the text decoration lookahead in each part.
+fn frame_commands(parts: [&[DisplayCommand]; 2]) -> impl Iterator<Item = (&[DisplayCommand], usize, &DisplayCommand)> {
+    parts.into_iter().flat_map(|part| part.iter().enumerate().map(move |(i, cmd)| (part, i, cmd)))
+}
+
 /// True when the decoration at `commands[i]` belongs to a `Text`: the
 /// first command before it that is not a decoration is text.
 fn follows_text(commands: &[DisplayCommand], i: usize) -> bool {
@@ -1517,7 +1522,21 @@ impl Renderer {
         commands: &[DisplayCommand],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
+        self.execute_with_overlay(commands, &[], target)
+    }
+
+    /// Draw the page and a self-contained viewport overlay in one frame. Keep
+    /// both slices borrowed across glyph retries and deferred layer passes.
+    /// The boundary must not split a text run from its decorations.
+    pub fn execute_with_overlay(
+        &mut self,
+        commands: &[DisplayCommand],
+        overlay: &[DisplayCommand],
+        target: &wgpu::TextureView,
+    ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
+        let count = commands.len() + overlay.len();
+        let parts = [commands, overlay];
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
         // And the sizes text was drawn at move back a frame.
@@ -1533,7 +1552,7 @@ impl Renderer {
             self.glyph_grid.scan_only = self.reference;
         }
         let fresh_stats = |rebuilds: u64, per_pass: bool| FrameStats {
-            commands: commands.len() as u64,
+            commands: count as u64,
             rebuilds,
             per_pass,
             ..FrameStats::default()
@@ -1543,7 +1562,7 @@ impl Renderer {
         self.arena_bytes.take();
         self.kind_stats.clear();
         let before = self.glyph_cache.resets();
-        let drawn = self.execute_once(commands, target);
+        let drawn = self.execute_once(parts, target);
         let resets = self.glyph_cache.resets() - before;
         if drawn.is_err() || resets == 0 {
             return self.finish_frame(drawn);
@@ -1567,7 +1586,7 @@ impl Renderer {
             self.arena_bytes.take();
             self.kind_stats.clear();
             let before = self.glyph_cache.resets();
-            let drawn = self.execute_once(commands, target);
+            let drawn = self.execute_once(parts, target);
             if drawn.is_err() || self.glyph_cache.resets() == before {
                 return self.finish_frame(drawn);
             }
@@ -1579,14 +1598,14 @@ impl Renderer {
         // the text batched together with glyphs from after a reset is
         // wrong. From an empty atlas, so the frame is the same every time.
         tracing::warn!(
-            commands = commands.len(),
+            commands = count,
             "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time, some of its text may be wrong"
         );
         self.stats = fresh_stats(self.stats.rebuilds + 1, true);
         self.submits.take();
         self.glyph_cache.start_over(&self.queue);
         self.per_pass = true;
-        let drawn = self.execute_once(commands, target);
+        let drawn = self.execute_once(parts, target);
         self.per_pass = false;
         self.finish_frame(drawn)
     }
@@ -1634,7 +1653,7 @@ impl Renderer {
 
     fn execute_once(
         &mut self,
-        commands: &[DisplayCommand],
+        parts: [&[DisplayCommand]; 2],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.begin_frame_state();
@@ -1644,8 +1663,7 @@ impl Renderer {
         // A `backdrop-filter` reads what is drawn under it, so the frame
         // is drawn into a texture the renderer can sample (the target may
         // only be a render attachment) and copied to the target at the end.
-        let has_backdrop = commands
-            .iter()
+        let has_backdrop = parts.into_iter().flatten()
             .any(|cmd| matches!(cmd, DisplayCommand::BackdropFilter { .. }));
 
         {
@@ -1672,15 +1690,13 @@ impl Renderer {
                 target.clone()
             };
             let target = &base;
-            let layered = commands
-                .iter()
+            let layered = parts.into_iter().flatten()
                 .filter(|cmd| {
                     matches!(cmd, DisplayCommand::PushOpacity(_) | DisplayCommand::PushFilter(_))
                 })
                 .count()
                 <= MAX_OPACITY_LAYERS;
-            let grouped = commands
-                .iter()
+            let grouped = parts.into_iter().flatten()
                 .any(|cmd| matches!(cmd, DisplayCommand::PushOpacity(_) | DisplayCommand::PushFilter(_) | DisplayCommand::PushClipPath { .. }));
             // Outlines no list drew in the last `CLIP_MASK_KEEP_FRAMES` are
             // dropped. Not just the last one: a fractional scroll cycles an
@@ -1700,7 +1716,7 @@ impl Renderer {
                     self.window_sticky_outer.clone(),
                     self.window_sticky_outside_fixed,
                 );
-                if self.execute_deferred_layers(commands, target)? {
+                if self.execute_deferred_layers(parts, target)? {
                     return Ok(());
                 }
                 // More overlapping groups at one depth than there are layer
@@ -1724,7 +1740,7 @@ impl Renderer {
             // `PushClipPath` layer.
             let mut clip_layers: Vec<bool> = Vec::new();
             self.clip_masks.clear();
-            for (i, cmd) in commands.iter().enumerate() {
+            for (commands, i, cmd) in frame_commands(parts) {
                 if layered {
                     match cmd {
                         // An outline clip is a layer composited through the
@@ -2077,7 +2093,7 @@ impl Renderer {
     /// was drawn and the caller draws the list a pass per layer instead.
     fn execute_deferred_layers(
         &mut self,
-        commands: &[DisplayCommand],
+        parts: [&[DisplayCommand]; 2],
         target: &wgpu::TextureView,
     ) -> Result<bool, RendererError> {
         self.size_layer_slots();
@@ -2085,7 +2101,7 @@ impl Renderer {
         let mut frame = DeferredFrame::default();
         let mut clip_path_layers = 0usize;
         let mut clip_layers: Vec<bool> = Vec::new();
-        for (i, cmd) in commands.iter().enumerate() {
+        for (commands, i, cmd) in frame_commands(parts) {
             match cmd {
                 DisplayCommand::PushClipPath { rect, contours, even_odd }
                     if clip_path_layers < MAX_CLIP_PATH_LAYERS =>

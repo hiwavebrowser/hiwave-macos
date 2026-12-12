@@ -2018,6 +2018,43 @@ fn is_zero_length(l: &Length) -> bool {
     }
 }
 
+/// Layout snapshots share the large computed style until a pass actually
+/// changes it. The saved pre-layout tree must never observe those writes.
+#[derive(Clone, PartialEq)]
+pub struct LayoutStyle(std::sync::Arc<ComputedStyle>);
+
+impl From<ComputedStyle> for LayoutStyle {
+    fn from(style: ComputedStyle) -> Self {
+        Self(std::sync::Arc::new(style))
+    }
+}
+
+impl From<Box<ComputedStyle>> for LayoutStyle {
+    fn from(style: Box<ComputedStyle>) -> Self {
+        Self(style.into())
+    }
+}
+
+impl std::ops::Deref for LayoutStyle {
+    type Target = ComputedStyle;
+
+    fn deref(&self) -> &ComputedStyle {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LayoutStyle {
+    fn deref_mut(&mut self) -> &mut ComputedStyle {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl std::fmt::Debug for LayoutStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
 /// A layout box in the layout tree.
 #[derive(Debug, Clone)]
 pub struct LayoutBox {
@@ -2025,10 +2062,8 @@ pub struct LayoutBox {
     pub box_type: BoxType,
     /// Computed dimensions.
     pub dimensions: Dimensions,
-    /// Computed style. Boxed: a style is ~1.5 KB, and a layout box is moved
-    /// by value many times while the tree is built (returns, `Vec` pushes
-    /// and regrowth), so an inline style made every move a ~2 KB copy.
-    pub style: Box<ComputedStyle>,
+    /// Shared across snapshots, copied on the first write.
+    pub style: LayoutStyle,
     /// Child boxes.
     pub children: Vec<LayoutBox>,
     /// CSS position property.
@@ -2351,7 +2386,7 @@ enum LineBaseline {
 
 impl LayoutBox {
     /// Create a new layout box.
-    pub fn new(box_type: BoxType, style: impl Into<Box<ComputedStyle>>) -> Self {
+    pub fn new(box_type: BoxType, style: impl Into<LayoutStyle>) -> Self {
         Self {
             box_type,
             dimensions: Dimensions::default(),
@@ -5460,7 +5495,7 @@ impl LayoutBox {
     ) {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
-        self.layout_with_collapse_in(containing_block, margin_context, float_context, None);
+        self.layout_flow_box(containing_block, margin_context, float_context, None, false);
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
@@ -5484,6 +5519,19 @@ impl LayoutBox {
         float_context: &mut FloatContext,
         percent_height_base: Option<f32>,
     ) {
+        // Callers outside the single-pass block path (e.g. table cells,
+        // inline wrapping and float clearance) may measure this box again.
+        self.layout_flow_box(containing_block, margin_context, float_context, percent_height_base, true);
+    }
+
+    fn layout_flow_box(
+        &mut self,
+        containing_block: &Dimensions,
+        margin_context: &mut MarginCollapseContext,
+        float_context: &mut FloatContext,
+        percent_height_base: Option<f32>,
+        may_remeasure: bool,
+    ) {
         incremental::count_visit();
         count_layout_visit();
         self.children_laid_at = None;
@@ -5502,6 +5550,7 @@ impl LayoutBox {
                     margin_context,
                     float_context,
                     percent_height_base,
+                    may_remeasure,
                 );
             }
             BoxType::Inline => {
@@ -5640,6 +5689,7 @@ impl LayoutBox {
         margin_context: &mut MarginCollapseContext,
         float_context: &mut FloatContext,
         percent_height_base: Option<f32>,
+        may_remeasure: bool,
     ) {
         // Calculate width first (depends on containing block; a percentage
         // height's base matters only to an aspect-ratio width)
@@ -5794,12 +5844,24 @@ impl LayoutBox {
             self.dimensions.content.width = full_width;
             multicol::balance_columns(self, &cols);
         } else {
-            // Normal block layout
-            self.layout_block_children_with_collapse(
-                &mut child_margin_context,
-                float_context,
-                definite_for_children,
-            );
+            // A root block and its ordinary in-flow descendants run once.
+            // Snapshotting every subtree here repeatedly copies the same
+            // descendants at each depth, with no second visit to reuse them.
+            // Flex/grid prepasses above and their item passes still memoise.
+            if may_remeasure {
+                self.layout_block_children_with_collapse(
+                    &mut child_margin_context,
+                    float_context,
+                    definite_for_children,
+                );
+            } else {
+                self.layout_block_children_with_collapse_run(
+                    &mut child_margin_context,
+                    float_context,
+                    definite_for_children,
+                    false,
+                );
+            }
             self.children_laid_at =
                 definite_for_children.map(|h| (self.dimensions.content.width, h));
         }
@@ -8695,6 +8757,7 @@ impl LayoutBox {
         margin_context: &mut MarginCollapseContext,
         float_context: &mut FloatContext,
         definite_height: Option<f32>,
+        may_remeasure: bool,
     ) {
         if self.style.display.is_table() {
             return table::layout_table_contents(self);
@@ -9327,11 +9390,12 @@ impl LayoutBox {
                         let t = t.clone();
                         child.layout_text_with_zero_wrap(t, &cb, true);
                     }
-                    _ => child.layout_with_collapse_in(
+                    _ => child.layout_flow_box(
                         &cb,
                         margin_context,
                         float_context,
                         definite_height,
+                        may_remeasure || (shared.is_some() && child.clear != Clear::None && !floats.is_empty()),
                     ),
                 }
                 // A cleared block that shares the floats is laid out again
@@ -18588,6 +18652,17 @@ mod tests {
         let mb = d.margin_box();
         assert_eq!(mb.width, 132.0);
         assert_eq!(mb.height, 82.0);
+    }
+
+    #[test]
+    fn cloning_a_tree_shares_styles_until_a_box_is_edited() {
+        let mut original = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        original.children.push(LayoutBox::new(BoxType::Block, ComputedStyle::new()));
+        let mut copy = original.clone();
+        assert!(std::ptr::eq(&*original.children[0].style, &*copy.children[0].style));
+        copy.children[0].style.width = Length::Px(80.0);
+        assert_ne!(original.children[0].style.width, copy.children[0].style.width);
+        assert!(std::ptr::eq(&*original.style, &*copy.style));
     }
 
     #[test]
