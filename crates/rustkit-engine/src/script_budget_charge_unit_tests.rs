@@ -40,15 +40,20 @@ fn charge_load_installs_unit_ns_and_layout_units_from_config() {
     assert_eq!(script_js_layout_units_for_test(), 40);
 }
 
+/// REPLAY-INTERRUPT-DEFAULT: with the watchdog on, units still install —
+/// the watchdog stops one execution in real time; the units decide whether
+/// the next one starts. Wall-clock-only charging when the watchdog is on
+/// was the pre-fix path and must not return.
 #[test]
-fn charge_load_stays_wall_clock_when_the_watchdog_is_on() {
+fn charge_load_installs_units_even_when_the_watchdog_is_on() {
     let _guard = install_script_js(Duration::from_millis(100), None, true);
     let mut config = EngineConfig::default();
     config.script_budget_unit_ns = Some(500);
+    config.script_budget_layout_units_per_element = 40;
     config.interrupt_scripts_at_budget = true;
     charge_load_script_js_in_work(&config);
-    assert_eq!(script_js_unit_ns_for_test(), 0);
-    assert_eq!(script_js_layout_units_for_test(), 0);
+    assert_eq!(script_js_unit_ns_for_test(), 500);
+    assert_eq!(script_js_layout_units_for_test(), 40);
 }
 
 #[test]
