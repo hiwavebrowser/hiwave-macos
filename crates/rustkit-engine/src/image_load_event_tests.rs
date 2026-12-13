@@ -288,6 +288,18 @@ fn an_image_given_its_src_after_the_load_hears_load() {
     }
 }
 
+#[test]
+fn a_scroll_and_an_image_write_in_one_animation_frame_still_fetch_the_image() {
+    let mut page = load("<img id=a><div style='height:2000px'></div>", vec![a("/a.png")], Mode::App, 5_000);
+    page.run("requestAnimationFrame(function() { scrollTo(0,100); });0");
+    page.settle();
+    assert_eq!(page.engine.views[&page.view].scroll_offset.1, 100.0);
+    page.run("requestAnimationFrame(function() { scrollTo(0,200); watch($('a'),'a'); $('a').src='/a.png'; });0");
+    page.settle();
+    assert_eq!(page.engine.views[&page.view].scroll_offset.1, 200.0);
+    assert_eq!(page.log(), "DCL | winload | a.load{true,40,30,/a.png}");
+}
+
 /// An image a script adds after the load.
 #[test]
 fn an_image_added_after_the_load_hears_load() {

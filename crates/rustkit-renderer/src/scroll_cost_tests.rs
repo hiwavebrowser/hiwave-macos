@@ -229,11 +229,88 @@ fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)
     r.set_scroll_offset(scroll);
     r.execute(list, &view).expect("execute");
     r.set_scroll_offset((0.0, 0.0));
+    read_frame(gpu, &texture)
+}
+
+fn read_frame(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
     let readback = screenshot::GpuReadbackBuffer::new(&gpu.device, VIEW_W, VIEW_H);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    readback.copy_from_texture(&mut encoder, &texture);
+    readback.copy_from_texture(&mut encoder, texture);
     gpu.queue.submit(std::iter::once(encoder.finish()));
     readback.read_data_sync(&gpu.device).expect("readback")
+}
+
+#[test]
+fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = renderer(&gpu);
+    let mut baseline = renderer(&gpu);
+    upload_images(&mut r);
+    upload_images(&mut baseline);
+    for mix in [Mix::Text, Mix::Backgrounds, Mix::Images] {
+        let mut list = rustkit_layout::DisplayList::new();
+        list.commands = page(mix, 2000);
+        list.commands.extend(cull_hazards());
+        list.commands.extend([
+            DisplayCommand::PushViewportFixed,
+            fill(0.0, 0.0, 15.0, 15.0, Color::new(255, 0, 0, 1.0)),
+            DisplayCommand::PopViewportFixed,
+            DisplayCommand::PushTransform {
+                matrix: [1.0, 0.0, 0.0, 1.0, 0.0, -10000.0],
+                origin: (0.0, 0.0),
+            },
+            fill(0.0, 10050.0, 35.0, 35.0, Color::new(0, 255, 0, 1.0)),
+            DisplayCommand::PopTransform,
+        ]);
+        let list = Arc::new(list);
+        for y in [1.0, 8351.5, 2100.0, 1.0, 0.0] {
+            let expected = draw(&gpu, &mut baseline, &list.commands, (0.0, y));
+            let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
+            r.set_scroll_offset((0.0, y));
+            r.execute_retained(&list, &[], &view).unwrap();
+            let actual = read_frame(&gpu, &texture);
+            assert!(actual == expected, "indexed {mix:?} at {y} differs");
+            assert_eq!(r.last_frame_stats().commands, list.commands.len() as u64);
+            let kept: usize = r.scroll_index.visible(&list, y, VIEW_H as f32).iter().map(|s| s.len()).sum();
+            assert!(kept < list.commands.len() / 2, "only skipped {} commands", list.commands.len() - kept);
+        }
+    }
+}
+
+#[test]
+fn clipped_quad_runs_keep_the_triangles_and_paint_order_of_individual_polygons() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    use DisplayCommand as Cmd;
+    let mut r = renderer(&gpu);
+    let color = Color::new(20, 80, 190, 0.75);
+    let quads: Vec<_> = (0..80)
+        .map(|i| {
+            let y = i as f32 * 10.25;
+            [(5.5, y), (205.0, y), (193.5, y + 15.0), (6.25, y + 15.0)]
+        })
+        .collect();
+    let mut original = vec![
+        text("before", 64.0, 90.0, color),
+        Cmd::PushClip(Rect::new(12.0, 10.0, 200.0, 320.0)),
+        Cmd::PushTransform { matrix: [1.0, 0.0, 0.1, 1.0, 0.0, 0.0], origin: (0.0, 0.0) },
+    ];
+    let mut packed = original.clone();
+    original.extend(quads.iter().map(|q| Cmd::FillPolygon { points: q.to_vec(), color }));
+    packed.push(Cmd::FillQuads { quads: quads.into(), color });
+    for list in [&mut original, &mut packed] {
+        list.extend([Cmd::PopTransform, Cmd::PopClip, text("after", 64.0, 110.0, color)]);
+    }
+    for offset in [(0.0, 0.0), (5.25, 30.5), (0.0, 298.0)] {
+        let want = draw(&gpu, &mut r, &original, offset);
+        let got = draw(&gpu, &mut r, &packed, offset);
+        assert!(got == want, "quad run changed the frame at {offset:?}");
+    }
 }
 
 /// Milliseconds for one frame, CPU work plus waiting for the GPU; `NaN`

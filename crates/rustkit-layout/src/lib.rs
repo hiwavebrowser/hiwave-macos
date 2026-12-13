@@ -30,6 +30,7 @@ pub mod path_data;
 pub mod scroll;
 pub mod table;
 mod pass_memo;
+mod retained_text;
 pub mod text;
 mod text_memo;
 
@@ -11931,6 +11932,12 @@ pub enum DisplayCommand {
         points: Vec<(f32, f32)>,
         color: Color,
     },
+    /// Consecutive same-colour convex quadrilaterals of a vector fill.
+    /// Each uses the same two triangles as a four-point FillPolygon.
+    FillQuads {
+        quads: std::sync::Arc<[[(f32, f32); 4]]>,
+        color: Color,
+    },
     /// Fill a convex polygon whose colour varies linearly across it: one
     /// colour per point (`colors[i]` at `points[i]`), blended between them
     /// as the renderer's triangles interpolate, non-premultiplied. An SVG
@@ -12264,6 +12271,7 @@ pub fn tint_mask_commands(commands: &mut [DisplayCommand], color: Color) {
             | DisplayCommand::Line { color: c, .. }
             | DisplayCommand::Polyline { color: c, .. }
             | DisplayCommand::FillPolygon { color: c, .. }
+            | DisplayCommand::FillQuads { color: c, .. }
             | DisplayCommand::StrokePolygon { color: c, .. }
             | DisplayCommand::MaskedColor { color: c, .. } => tint(c),
             DisplayCommand::LinearGradient { stops, .. }
@@ -12344,6 +12352,11 @@ pub fn clip_vector_command(
 
     match command {
         C::FillPolygon { points, color } => fill(points, color, out),
+        C::FillQuads { quads, color } => {
+            for quad in quads.iter() {
+                fill(quad.to_vec(), color, out);
+            }
+        }
         C::GradientPolygon { points, colors } => {
             let b = bounds(&points, 0.0);
             if points.len() < 3 || points.len() != colors.len() || misses(b) {
@@ -12970,6 +12983,7 @@ impl std::fmt::Debug for ListGen {
 /// A display list of paint commands.
 #[derive(Debug, Clone)]
 pub struct DisplayList {
+    retained_text: retained_text::RetainedText,
     /// In document coordinates, for a page that is not scrolled. Whatever
     /// draws a scrolled page draws this same list with the renderer's
     /// scroll offset set (`Renderer::set_scroll_offset`), which moves the
@@ -13126,6 +13140,7 @@ impl DisplayList {
     /// Create an empty display list.
     pub fn new() -> Self {
         Self {
+            retained_text: Default::default(),
             commands: Vec::new(),
             root_font_size: 16.0,
             depth: 0,
@@ -13150,6 +13165,7 @@ impl DisplayList {
         // anonymous viewport box, not <html>; the engine publishes <html>'s size.
         let root_font_size = rustkit_css::root_font_px();
         DisplayList {
+            retained_text: Default::default(),
             commands: Vec::new(),
             root_font_size,
             depth: 0,
@@ -13191,6 +13207,27 @@ impl DisplayList {
         list.text_selection = selection;
         list.text_caret = caret;
         list.render_stacking_context(root, 0, &mut 0);
+        list
+    }
+
+    /// Build for a view replacing its last published list. The previous
+    /// list may still be on screen and stays immutable throughout.
+    pub fn build_replacing(
+        root: &LayoutBox,
+        selection: HashMap<usize, (usize, usize)>,
+        caret: Option<(usize, usize)>,
+        previous: Option<std::sync::Arc<Self>>,
+    ) -> Self {
+        let mut list = Self::for_root(root);
+        if selection.is_empty() && caret.is_none() && !paint0_probe()
+            && text::pass_memo_mode() == text::PassMemoMode::On
+        {
+            list.retained_text.begin(previous);
+        }
+        list.text_selection = selection;
+        list.text_caret = caret;
+        list.render_stacking_context(root, 0, &mut 0);
+        list.retained_text.finish();
         list
     }
 
@@ -13501,6 +13538,13 @@ impl DisplayList {
         // children taken in when this box is a stacking context (`LayoutBox::stack_entries`, which the
         // hit test reads too, so the picture and the hit agree).
         *layer += layout_box.children.len() as u32;
+        let items_paint_as_units = matches!(
+            layout_box.style.display,
+            rustkit_css::Display::Flex
+                | rustkit_css::Display::InlineFlex
+                | rustkit_css::Display::Grid
+                | rustkit_css::Display::InlineGrid
+        );
         // No sorting or child order allocation for a single ordinary
         // text leaf. The parent's clip, ellipsis and scroll are open.
         // Hit testing can still compute an order on demand.
@@ -13510,20 +13554,31 @@ impl DisplayList {
                 self.render_box_content(child);
                 Default::default()
             }
+            // The enclosing context already lifted positioned children
+            // and nested contexts. Without floats, the rest are precisely
+            // the normal-flow entries of stack_entries, in child order.
+            children if reached && !lifts && children.iter().all(|c| c.float == Float::None) => {
+                for child in children {
+                    if layout_box.child_paint_z(child).is_some() || layout_box.child_forms_stacking_context(child) {
+                        continue;
+                    }
+                    if Self::plain_text_leaf(child) {
+                        self.render_box_content(child);
+                    } else {
+                        self.next_stacking = (false, !child.clips_for_stacking());
+                        self.next_keeps_clips = false;
+                        self.painting_item = items_paint_as_units;
+                        self.render_stacking_context(child, z_index, layer);
+                    }
+                }
+                Default::default()
+            }
             _ => {
                 let order = layout_box.paint_stack_order(self.stack_gen.0, lifts, reached);
                 order.entries(&order.boxes(layout_box))
             }
         };
         let passes_lift = lifts || reached;
-
-        let items_paint_as_units = matches!(
-            layout_box.style.display,
-            rustkit_css::Display::Flex
-                | rustkit_css::Display::InlineFlex
-                | rustkit_css::Display::Grid
-                | rustkit_css::Display::InlineGrid
-        );
 
         // A positioned box with a clip does not list it in `escapable_clips`.
         let unlisted_clip = overflow_clip.filter(|_| positioned);
@@ -15193,9 +15248,6 @@ impl DisplayList {
         if let BoxType::Text(ref raw_text) = layout_box.box_type {
             let style = &layout_box.style;
 
-            // Apply text-transform (uppercase, lowercase, capitalize)
-            let text = apply_text_transform(raw_text, style.text_transform);
-
             let font_size = match &style.font_size {
                 Length::Px(px) => *px,
                 _ => 16.0,
@@ -15208,6 +15260,18 @@ impl DisplayList {
             let x = layout_box.dimensions.content.x;
             let content_y = layout_box.dimensions.content.y;
             let text_width = layout_box.dimensions.content.width;
+
+            let slot = if self.ellipsis.is_none() {
+                self.retained_text.slot(layout_box, raw_text, font_size)
+            } else {
+                None
+            };
+            if let Some(key) = slot {
+                if self.retained_text.replay(key, raw_text, style, font_size, &mut self.commands) {
+                    return;
+                }
+            }
+            let text = apply_text_transform(raw_text, style.text_transform);
 
             // Calculate half-leading for proper baseline alignment
             // CSS line-height creates extra space above and below the text content
@@ -15500,6 +15564,9 @@ impl DisplayList {
                     faces,
                     undilated: !style.text_dilated(),
                 });
+                if let Some(key) = slot {
+                    self.retained_text.record(key, half_leading, &self.commands);
+                }
 
                 // Draw text decorations
                 if let Some(metrics) = decoration_metrics {

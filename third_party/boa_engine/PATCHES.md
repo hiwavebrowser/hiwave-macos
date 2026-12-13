@@ -29,6 +29,7 @@ on a stale index or a `## Patch` section here.
 - [catchable-stack-overflow](patches/catchable-stack-overflow.md): a catchable stack overflow (STR-10)
 - [class-element-eval](patches/class-element-eval.md): a direct eval in a class element keeps the bindings around the class (`class-element-eval`)
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
+- [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)

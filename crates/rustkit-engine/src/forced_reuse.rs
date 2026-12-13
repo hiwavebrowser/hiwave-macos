@@ -249,6 +249,14 @@ impl Stamp {
         self
     }
 
+    /// The document element's class differs. That accounts for exactly one write.
+    pub(crate) fn single_write(mut self, now: &Stamp) -> bool {
+        self.dom = self.dom.wrapping_add(1);
+        let outcome = self.first_difference(now);
+        tracing::debug!(outcome, writes = now.dom.wrapping_sub(self.dom).wrapping_add(1), "Root style inputs");
+        outcome == "hit"
+    }
+
     /// Reject a missing write even if the log appears complete. For an append
     /// the earlier records must belong to the new subtree alone.
     pub(crate) fn edits(mut self, now: &Stamp, log: &rustkit_bindings::MutationLog) -> Option<Edit> {
