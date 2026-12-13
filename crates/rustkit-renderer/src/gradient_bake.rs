@@ -10,6 +10,8 @@
 //! - **The whole rect, never the viewport.** The texture does not depend on the scroll offset;
 //!   the key has no position.
 //! - **Tiles of at most 8192 texels a side** (`MAX_TILE`), for both kinds.
+//! - **At most `MAX_BAKE_TEXELS` texels in one bake.** A longer side coarsens.
+//!   A non-finite side does not allocate.
 //! - **The cache** (`GradientCache`): bakes live in the renderer's `TextureCache` under
 //!   `gradient:<key>` keys with a nearest sampler (the image path's own lookup at flush), and are
 //!   evicted only at the start of a frame, least recently used first, past `CACHE_BYTES`. An
@@ -38,6 +40,12 @@ pub(crate) const GRADIENT_BAKE_BUDGET_TEXELS: u64 = 400_000;
 pub(crate) const GRADIENT_COARSE_TEXELS: u64 = 4_096;
 /// The CPU path's cell budget: past this many px, cells grow.
 const MAX_CELLS: f32 = 100_000.0;
+/// The most texels one bake allocates. The quad path this replaced never looped
+/// more than 32_768 visible strips; a bake covers the whole rect, so the ceiling
+/// is higher, but a cast of the rect's side is not a size. `width: 1e20px` is a
+/// finite f32, and `as usize` of it (or of a non-finite used size) is `usize::MAX`:
+/// the strip buffer then aborts the process.
+pub(crate) const MAX_BAKE_TEXELS: u64 = 1 << 20;
 /// The largest texture side (wgpu's default `max_texture_dimension_2d`).
 pub(crate) const MAX_TILE: usize = 8192;
 /// How far, in texels, the texture coordinates are moved toward the next texel (`tiles`): past
@@ -103,19 +111,90 @@ fn texel(c: Option<ColorF32>) -> [u8; 4] {
     }
 }
 
+/// `cap` and [`MAX_BAKE_TEXELS`], at least 2: the most texels this bake may have.
+fn bake_limit(cap: Option<u64>) -> u64 {
+    cap.unwrap_or(MAX_BAKE_TEXELS).clamp(2, MAX_BAKE_TEXELS)
+}
+
+/// Strips of an axis-aligned gradient: one per CSS pixel, at least 2, never past the limit.
+/// A non-finite side has no pixels to sample, so it is two strips. A finite side past `u64`
+/// saturates in the cast, then the clamp applies, so the `Vec` is sized from the limit.
+fn axis_strips(len: f32, cap: Option<u64>) -> usize {
+    let limit = bake_limit(cap);
+    if !len.is_finite() {
+        return 2;
+    }
+    (len.max(2.0) as u64).clamp(2, limit) as usize
+}
+
+/// Cells of `len` at `cell` px. A non-finite or non-positive input is one cell; a count past
+/// `u64` saturates instead of wrapping into a small grid that still allocates.
+fn dim_count(len: f32, cell: f32) -> u64 {
+    if !len.is_finite() || !cell.is_finite() || cell <= 0.0 || len <= 0.0 {
+        return 1;
+    }
+    let n = (len / cell).ceil();
+    if !n.is_finite() || n < 1.0 {
+        return 1;
+    }
+    if n >= u64::MAX as f32 { u64::MAX } else { (n as u64).max(1) }
+}
+
 /// The cell side the CPU path uses for `rect` (1 px up to 100k px), or a coarser one so the
-/// grid has at most `cap` cells.
+/// grid has at most `cap` cells. A non-finite side is treated as 1 px so the product cannot
+/// overflow.
 fn cell_size(rect: Rect, cap: Option<u64>) -> f32 {
-    let area = rect.width * rect.height;
-    let mut cell = if area > MAX_CELLS { (area / MAX_CELLS).sqrt().ceil() } else { 1.0 };
+    let width = if rect.width.is_finite() && rect.width > 0.0 { rect.width } else { 1.0 };
+    let height = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { 1.0 };
+    let area = width * height;
+    let mut cell = if area.is_finite() && area > MAX_CELLS {
+        let grown = (area / MAX_CELLS).sqrt().ceil();
+        if grown.is_finite() { grown.max(1.0) } else { 1.0 }
+    } else {
+        1.0
+    };
     if let Some(cap) = cap {
-        let cols = (rect.width / cell).ceil().max(1.0) as u64;
-        let rows = (rect.height / cell).ceil().max(1.0) as u64;
-        if cols * rows > cap {
-            cell = cell.max((area / cap as f32).sqrt().ceil());
+        let product = dim_count(width, cell).saturating_mul(dim_count(height, cell));
+        if product > cap {
+            let grown = (area / cap as f32).sqrt().ceil();
+            if grown.is_finite() {
+                cell = cell.max(grown.max(1.0));
+            }
         }
     }
-    cell
+    if !cell.is_finite() || cell <= 0.0 { 1.0 } else { cell }
+}
+
+/// `(cols, rows, cell)` covering `rect`, with `cols * rows` at most the bake limit.
+/// The 100k-px cell is kept while it fits. Past the limit the grid is refit to the rect's
+/// aspect, so a thin `1e20` px bar stays one strip high and a square stays square.
+fn grid(rect: Rect, cap: Option<u64>) -> (usize, usize, f32) {
+    let limit = bake_limit(cap);
+    let mut cell = cell_size(rect, Some(limit));
+    let mut cols = dim_count(rect.width, cell);
+    let mut rows = dim_count(rect.height, cell);
+    if cols.saturating_mul(rows) > limit {
+        let width = if rect.width.is_finite() && rect.width > 0.0 { rect.width } else { 1.0 };
+        let height = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { 1.0 };
+        let aspect = (width / height).max(1.0e-12);
+        let mut rows_f = (limit as f32 / aspect).sqrt().floor().max(1.0);
+        let mut cols_f = (limit as f32 / rows_f).floor().max(1.0);
+        if !rows_f.is_finite() || !cols_f.is_finite() {
+            return (1, 1, 1.0);
+        }
+        while (cols_f as u64).saturating_mul(rows_f as u64) > limit && (cols_f > 1.0 || rows_f > 1.0) {
+            if cols_f >= rows_f {
+                cols_f = (cols_f / 2.0).max(1.0);
+            } else {
+                rows_f = (rows_f / 2.0).max(1.0);
+            }
+        }
+        cols = (cols_f as u64).max(1);
+        rows = (rows_f as u64).max(1);
+        let fitted = (width / cols as f32).max(height / rows as f32);
+        cell = if fitted.is_finite() && fitted > 0.0 { fitted } else { 1.0 };
+    }
+    (cols.max(1) as usize, rows.max(1) as usize, cell)
 }
 
 /// The texels a bake of `spec` over `rect` will have (for the budget), without baking.
@@ -124,15 +203,15 @@ pub(crate) fn texel_count(spec: Spec, rect: Rect, border_radius: BorderRadius) -
         let angle = direction.to_degrees();
         if border_radius.is_zero() {
             if is_horizontal(angle) {
-                return rect.width.max(2.0) as u64;
+                return axis_strips(rect.width, None) as u64;
             }
             if is_vertical(angle) {
-                return rect.height.max(2.0) as u64;
+                return axis_strips(rect.height, None) as u64;
             }
         }
     }
-    let cell = cell_size(rect, None);
-    (rect.width / cell).ceil().max(1.0) as u64 * (rect.height / cell).ceil().max(1.0) as u64
+    let (cols, rows, _) = grid(rect, None);
+    (cols as u64).saturating_mul(rows as u64)
 }
 
 fn is_horizontal(angle_deg: f32) -> bool {
@@ -240,20 +319,19 @@ fn bake_linear(
             })
             .collect()
     };
-    let strip_cap = |n: usize| cap.map_or(n, |c| n.min(c.max(2) as usize));
     if !has_radius && is_horizontal(angle_deg) {
-        let n = strip_cap(rect.width.max(2.0) as usize);
+        let n = axis_strips(rect.width, cap);
         let reverse = angle_deg > 180.0;
-        return Bake { cols: n, rows: 1, texel_w: rect.width / n as f32, texel_h: rect.height, rgba: strips(n, reverse) };
+        let span = if rect.width.is_finite() && rect.width > 0.0 { rect.width } else { n as f32 };
+        return Bake { cols: n, rows: 1, texel_w: span / n as f32, texel_h: rect.height, rgba: strips(n, reverse) };
     }
     if !has_radius && is_vertical(angle_deg) {
-        let n = strip_cap(rect.height.max(2.0) as usize);
+        let n = axis_strips(rect.height, cap);
         let reverse = angle_deg < 90.0 || angle_deg > 270.0;
-        return Bake { cols: 1, rows: n, texel_w: rect.width, texel_h: rect.height / n as f32, rgba: strips(n, reverse) };
+        let span = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { n as f32 };
+        return Bake { cols: 1, rows: n, texel_w: rect.width, texel_h: span / n as f32, rgba: strips(n, reverse) };
     }
-    let cell = cell_size(rect, cap);
-    let cols = (rect.width / cell).ceil() as usize;
-    let rows = (rect.height / cell).ceil() as usize;
+    let (cols, rows, cell) = grid(rect, cap);
     let center_x = rect.x + half_width;
     let center_y = rect.y + half_height;
     let mut rgba = Vec::with_capacity(cols * rows * 4);
@@ -363,9 +441,7 @@ fn bake_cells(
     cap: Option<u64>,
     colour: impl Fn(f32, f32) -> ColorF32,
 ) -> Bake {
-    let step = cell_size(rect, cap);
-    let rows = (rect.height / step).ceil().max(1.0) as usize;
-    let cols = (rect.width / step).ceil().max(1.0) as usize;
+    let (cols, rows, step) = grid(rect, cap);
     let mut rgba = Vec::with_capacity(cols * rows * 4);
     for row in 0..rows {
         let y = rect.y + row as f32 * step;
@@ -794,5 +870,76 @@ impl GradientCache {
     pub fn insert(&mut self, key: String, tiles: Vec<Tile>, bytes: usize) {
         self.inserts += 1;
         self.entries.insert(key, Entry { tiles, bytes, used: self.frame });
+    }
+}
+
+#[cfg(test)]
+mod alloc_cap_tests {
+    use super::*;
+    use rustkit_css::Color;
+
+    fn stops() -> [ColorStop; 2] {
+        [
+            ColorStop::new(Color::from_rgb(255, 0, 0), Some(0.0)),
+            ColorStop::new(Color::from_rgb(0, 0, 255), Some(1.0)),
+        ]
+    }
+
+    #[test]
+    fn a_normal_horizontal_gradient_is_one_texel_per_pixel() {
+        let rect = Rect::new(0.0, 0.0, 8.0, 4.0);
+        let spec = Spec::Linear { direction: GradientDirection::ToRight };
+        assert_eq!(texel_count(spec, rect, BorderRadius::default()), 8);
+        let baked = bake(spec, rect, &stops(), false, BorderRadius::default(), None);
+        assert_eq!((baked.cols, baked.rows, baked.rgba.len()), (8, 1, 32));
+    }
+
+    #[test]
+    fn a_normal_diagonal_gradient_keeps_one_cell_per_pixel_under_the_cell_budget() {
+        let rect = Rect::new(0.0, 0.0, 32.0, 24.0);
+        let spec = Spec::Linear { direction: GradientDirection::ToBottomRight };
+        assert_eq!(texel_count(spec, rect, BorderRadius::default()), 32 * 24);
+    }
+
+    #[test]
+    fn a_coarse_cap_still_bounds_an_axis_aligned_bake() {
+        let rect = Rect::new(0.0, 0.0, 10_000.0, 40.0);
+        let baked = bake(
+            Spec::Linear { direction: GradientDirection::ToRight },
+            rect,
+            &stops(),
+            false,
+            BorderRadius::default(),
+            Some(64),
+        );
+        assert!(baked.texels() <= 64 && baked.texels() >= 2, "{}", baked.texels());
+    }
+
+    /// `width: 1e20px` and a non-finite used size. The quad path only walked the
+    /// visible strips; the bake casts the whole side. Uncapped, that cast is
+    /// `usize::MAX` and the strip buffer aborts the process.
+    #[test]
+    fn an_enormous_or_non_finite_gradient_stays_within_the_texel_cap() {
+        let samples = stops();
+        let radius = BorderRadius::default();
+        let cases = [
+            (1.0e20, 40.0, GradientDirection::ToRight),
+            (40.0, 1.0e20, GradientDirection::ToBottom),
+            (f32::INFINITY, 10.0, GradientDirection::ToRight),
+            (f32::NAN, 10.0, GradientDirection::ToBottom),
+            (1.0e20, 1.0e20, GradientDirection::ToBottomRight),
+            (1.0e20, 40.0, GradientDirection::ToBottomRight),
+        ];
+        for (w, h, dir) in cases {
+            let rect = Rect::new(0.0, 0.0, w, h);
+            let spec = Spec::Linear { direction: dir };
+            let n = texel_count(spec, rect, radius);
+            assert!(n >= 1 && n <= MAX_BAKE_TEXELS, "{w}x{h} {dir:?}: counted {n}");
+            let baked = bake(spec, rect, &samples, false, radius, None);
+            assert!(baked.texels() <= MAX_BAKE_TEXELS, "{w}x{h} {dir:?}: baked {}", baked.texels());
+            assert_eq!(baked.rgba.len() as u64, baked.texels() * 4);
+            // Tiling indexes the bake; a short buffer panics here.
+            let _ = tiles(&baked, rect);
+        }
     }
 }
