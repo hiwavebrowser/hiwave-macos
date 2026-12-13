@@ -603,7 +603,7 @@ impl LayoutBox {
             || self.context_floats.as_ref().is_some_and(|f| !f.is_empty())
             || !descendants_at_least(self, memo_min_subtree())
         {
-            return self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height);
+            return self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
         }
         let epoch = EPOCH.with(|e| e.get());
         let key = key_for(self, definite_height, margin_context);
@@ -683,7 +683,7 @@ impl LayoutBox {
         // prepared tree, could never match a result recorded under the key taken before it.
         let margin_in = margin_context.clone();
         let shares_in = key.shares_floats;
-        self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height);
+        self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
 
         if verifying {
             count(|c| c.verified += 1);

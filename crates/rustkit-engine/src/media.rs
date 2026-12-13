@@ -1009,7 +1009,7 @@ impl MediaElements {
 
     /// The AudioSpecificConfig of the MSE audio output playing now (tests: which side of
     /// an audio quality switch is heard).
-    #[cfg(all(test, feature = "headless"))]
+    #[cfg(all(test, feature = "headless", target_os = "macos"))]
     pub(crate) fn mse_audio_config(&self) -> Option<Vec<u8>> {
         self.elements.values().find_map(|e| match &e.stage {
             Stage::Mse { audio: Some(a), .. } => Some(a.asc.clone()),

@@ -276,6 +276,8 @@ impl Engine {
     /// take them out when it closed) and present the frame. The page is
     /// not laid out again.
     pub(crate) fn repaint_select_popup(&mut self, id: EngineViewId) {
+        // The list the popup goes on paints the boxes as they are now.
+        self.catch_up_animation_list(id);
         let Some(view) = self.views.get_mut(&id) else {
             return;
         };

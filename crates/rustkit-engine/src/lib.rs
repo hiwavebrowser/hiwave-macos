@@ -304,7 +304,7 @@ use rustkit_image::ImageManager;
 use rustkit_js::JsRuntime;
 use rustkit_layout::{
     FontLoader,
-    BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, Position, Rect,
+    BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, LayoutStyle, Position, Rect,
 };
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -343,10 +343,13 @@ mod restyle_invalidation;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
+mod root_restyle;
 #[cfg(test)]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod incremental_layout_tests;
+mod window_scroll;
+pub use window_scroll::{WheelFrame, WheelStep, WindowScroll};
 mod presenter;
 pub use presenter::FrameCommit;
 mod painted_region;
@@ -917,6 +920,8 @@ mod abspos_percent_height_image_tests;
 mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
+#[cfg(all(test, feature = "headless"))]
+mod offscreen_animation_frame_tests;
 #[cfg(test)]
 mod offset_parent_tests;
 #[cfg(test)]
@@ -1556,6 +1561,36 @@ impl SubresourceReferrer {
     }
 }
 
+/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
+/// Pack them once, so moving this list into a containing frame shares the
+/// points and the renderer can process a run with one transform and clip.
+/// Limit each run to keep batch growth and clipping at the edges bounded.
+fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
+    use rustkit_layout::DisplayCommand as Cmd;
+    let mut iter = paint.into_iter();
+    while let Some(cmd) = iter.next() {
+        if let Cmd::FillPolygon { points, color } = &cmd {
+            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
+                let rest = iter.as_slice().iter().take(127).take_while(|c| {
+                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
+                }).count();
+                if rest >= 7 {
+                    let mut quads = Vec::with_capacity(rest + 1);
+                    quads.push(first);
+                    for piece in iter.by_ref().take(rest) {
+                        if let Cmd::FillPolygon { points, .. } = piece {
+                            quads.push(points.as_slice().try_into().expect("four points"));
+                        }
+                    }
+                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
+                    continue;
+                }
+            }
+        }
+        out.push(cmd);
+    }
+}
+
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The
@@ -1879,6 +1914,7 @@ fn same_frame(
         && previous.laid_out_for == next.laid_out_for
         && previous.canvas == next.canvas
         && previous.modal_popup == next.modal_popup
+        && previous.root_scrollbar == next.root_scrollbar
         && previous.web_fonts.same_as(&next.web_fonts)
         && !shown.missing_images.iter().any(|url| arrived(url))
         && !new.commands.iter().any(names_live_content)
@@ -1998,7 +2034,7 @@ struct DocState {
     /// Script wrote to the DOM since the title was last compared with the
     /// document's (`Engine::follow_script_title`).
     title_stale: bool,
-    /// The set the last relayout logged.
+    /// The most recent dirty set, including a flush that proved no relayout was needed.
     last_dirty: Option<restyle_invalidation::DirtySet>,
     /// A chain a sheet reads has changed since the last build.
     pointer_restyle: bool,
@@ -2006,6 +2042,10 @@ struct DocState {
     /// pointer restyle asked for it, so it may keep the laid-out tree
     /// (`Engine::repaint_restyled`).
     restyle_only: bool,
+    /// IDLE-RELAYOUT F1: paint-only animation frames out of view moved the
+    /// laid-out boxes but built no display list, so `display_list` paints an
+    /// older frame of them. The next render builds the list first.
+    animation_list_behind: bool,
     /// What the last full layout was built with: the chains and the view's
     /// size (`Engine::repaint_restyled`).
     laid_with: Option<LaidWith>,
@@ -2138,6 +2178,7 @@ struct FrameState {
     /// child realm's bindings (Stage 3). Its display list is painted into
     /// the parent's at the iframe's content box.
     view: EngineViewId,
+    scroll_index: rustkit_renderer::ScrollIndex,
     #[allow(dead_code)]
     url: Url,
 }
@@ -2379,6 +2420,39 @@ impl ViewState {
         )
     }
 
+    /// An empty selector invalidation set alone is insufficient. Only skip a
+    /// complete batch of unobserved HTML data attributes. No structural
+    /// writes, lost records, shadow selectors, inline styles or forced tree
+    /// can ride along. The caller still runs observers and follows focus.
+    fn only_unread_data(&self, log: &rustkit_bindings::MutationLog) -> bool {
+        if log.full || log.records.is_empty()
+            || !log.records.iter().all(|r| r.kind == rustkit_bindings::MutationKind::Attribute
+                && r.attr.as_deref().is_some_and(|name| name.starts_with("data-")))
+            || self.layout.is_none() || self.display_list.is_none()
+            || self.pending_dirty.is_some() || !self.relayout_pending.is_empty()
+            || self.pointer_restyle || self.lay.forced_tree.borrow().is_some()
+            || incremental_layout::mode() != incremental_layout::Mode::Off || !retained_styles_off()
+            || forced_reuse::animations_refuse(&self.lay).is_some()
+        {
+            return false;
+        }
+        let Some(document) = self.document.as_deref() else { return false };
+        if document.has_shadow_roots() {
+            return false;
+        }
+        let reads = self.lay.attr_reads.borrow();
+        let Some(names) = reads.as_ref() else { return false };
+        log.records.iter().all(|r| {
+            !names.iter().any(|name| Some(name) == r.attr.as_ref())
+                && document.get_node(rustkit_dom::NodeId::new(r.node)).is_some_and(|node| {
+                    matches!(&node.node_type, NodeType::Element { namespace, .. }
+                        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
+                        && node.get_attribute("style").is_none()
+                        && drawing_ancestor(document, r.node).is_none()
+                })
+        })
+    }
+
     /// Log the outgoing document's relayout totals and start counting
     /// afresh. Both load paths call this before they store the new URL.
     fn summarize_relayouts_for_navigation(&mut self) {
@@ -2464,6 +2538,7 @@ impl ViewState {
         // old node's id painted the old page's animated values.
         *self.lay.animated.borrow_mut() = rustkit_bindings::AnimatedStyles::default();
         self.wheel_gesture = None;
+        self.animation_list_behind = false;
         self.scrollbar_drag = None;
         self.scrollbar_hover = None;
         self.scrollbar_pressed = None;
@@ -4986,6 +5061,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -5129,6 +5205,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -5289,6 +5366,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -5604,6 +5682,19 @@ impl Engine {
         delta_x: f32,
         delta_y: f32,
     ) -> Result<bool, EngineError> {
+        self.scroll_view_with_commit(id, delta_x, delta_y, None, |_| {})
+    }
+
+    /// On a content thread, render queues the frame on the engine's own
+    /// channel. Let the endpoint forward it before any scroll script runs.
+    fn scroll_view_with_commit(
+        &mut self,
+        id: EngineViewId,
+        delta_x: f32,
+        delta_y: f32,
+        step: Option<WheelStep>,
+        publish: impl FnOnce(&mut Self),
+    ) -> Result<bool, EngineError> {
         let _hold = wgate::hold("scroll");
         // The frame log: a scroll with no wheel before it (keys, the scrollbar).
         let _input_scope = frame_log::note_scroll(delta_x, delta_y);
@@ -5622,7 +5713,10 @@ impl Engine {
             .max(0.0)
             .min(view.max_scroll_offset.1);
 
-        view.scroll_offset = (new_x, new_y);
+        view.scroll_offset = match step.and_then(|s| s.position) {
+            Some((x, y)) => (x.min(view.max_scroll_offset.0), y.min(view.max_scroll_offset.1)),
+            None => (new_x, new_y),
+        };
 
         if view.scroll_offset == old_offset {
             return Ok(false);
@@ -5639,8 +5733,10 @@ impl Engine {
         // eBay search) before anything moved. A failed draw is not the
         // scroll's failure: the frame on record is stale, so the next wake
         // draws it (`render_changed_views`).
-        if let Err(e) = self.render(id) {
+        if let Err(e) = self.render_step(id, step) {
             debug!(?id, ?e, "Render at the new scroll offset failed; the next wake draws it");
+        } else if self.presenter.is_none() {
+            publish(self);
         }
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
             bindings.set_scroll_state(offset, max);
@@ -5710,6 +5806,22 @@ impl Engine {
         gesture: bool,
         began: bool,
     ) -> Result<bool, EngineError> {
+        self.wheel_with_commit(id, x, y, delta_x, delta_y, gesture, began, None, |_| {})
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wheel_with_commit(
+        &mut self,
+        id: EngineViewId,
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+        gesture: bool,
+        began: bool,
+        step: Option<WheelStep>,
+        publish: impl FnOnce(&mut Self),
+    ) -> Result<bool, EngineError> {
         // The frame log: the input the next frame answers.
         let _input_scope = frame_log::note_wheel(delta_x, delta_y, gesture, began);
         // A gesture that begins starts a new scroll sequence: whatever the
@@ -5734,8 +5846,29 @@ impl Engine {
                 .and_then(|v| v.bindings.as_ref())
                 .map_or((false, false), |bindings| (bindings.wants_wheel(), bindings.wheel_blocking()))
         };
+        // The window already showed this step. Use the absolute position
+        // even if the page was blocked longer than the gesture hold time.
+        if let Some(request) = step.filter(WheelStep::moved) {
+            let current = self.page_commits.get(&id).is_some_and(|frame| request.current(frame));
+            let changed = if current && !self.select_popup_open(id) {
+                let changed = self.scroll_view_with_commit(id, delta_x, delta_y, step, publish)?;
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.wheel_gesture = Some(WheelGesture {
+                        target: WheelTarget::Window, last: std::time::Instant::now(), rest: (0.0, 0.0), gesture,
+                    });
+                }
+                changed
+            } else {
+                // A script scroll superseded positions still in the queue.
+                false
+            };
+            if listening {
+                self.fire_wheel(id, x, y, delta_x, delta_y, false);
+            }
+            return Ok(changed);
+        }
         if !listening {
-            return self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture);
+            return self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish);
         }
         // WHL3: only the first wheel of a scroll sequence can be cancelled
         // (Chrome): a later step of a gesture whose first step was not
@@ -5754,7 +5887,7 @@ impl Engine {
         if cancelable && !self.fire_wheel(id, x, y, delta_x, delta_y, true) {
             return Ok(false);
         }
-        let changed = self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture)?;
+        let changed = self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish)?;
         if !cancelable {
             self.fire_wheel(id, x, y, delta_x, delta_y, false);
         }
@@ -5762,6 +5895,7 @@ impl Engine {
     }
 
     /// `scroll_at` without the page's `wheel` event.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_by_wheel(
         &mut self,
         id: EngineViewId,
@@ -5770,6 +5904,8 @@ impl Engine {
         delta_x: f32,
         delta_y: f32,
         gesture: bool,
+        step: Option<WheelStep>,
+        publish: impl FnOnce(&mut Self),
     ) -> Result<bool, EngineError> {
         // An open `<select>` drop-down takes the wheel.
         if let Some(moved) = self.select_popup_wheel(id, x, y, delta_y) {
@@ -5785,7 +5921,7 @@ impl Engine {
         let target = held_target.unwrap_or_else(|| Self::wheel_target_at(view, x, y, delta_x, delta_y));
         let rest = recent.filter(|g| g.target == target).map_or((0.0, 0.0), |g| g.rest);
         let (changed, rest) = match target {
-            WheelTarget::Window => (self.scroll_view(id, delta_x, delta_y)?, (0.0, 0.0)),
+            WheelTarget::Window => (self.scroll_view_with_commit(id, delta_x, delta_y, step, publish)?, (0.0, 0.0)),
             WheelTarget::Element(node) => self.wheel_element(id, node, delta_x, delta_y, rest)?,
         };
         if let Some(view) = self.views.get_mut(&id) {
@@ -8491,7 +8627,7 @@ impl Engine {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
             }
             if let Some(view) = self.views.get_mut(&id) {
-                view.frames.insert(request.node, FrameState { view: fid, url: target });
+                view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
             }
             // The initial about:blank of a frame nothing listened to at
             // its insertion: Chrome fired that `load` inside the insertion,
@@ -8674,6 +8810,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &laid);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         // The images this list paints are the ones laid out, as for an animation frame.
         let planned = view.images_planned_for == view.frame_generation;
         view.frame_generation += 1;
@@ -8880,6 +9017,9 @@ impl Engine {
             });
         }
         let _hold = wgate::hold("live_turn");
+        let image_inputs = self.views.get(&id).map(|v| {
+            (v.frame_generation, v.scroll_offset, rustkit_dom::mutation_generation())
+        });
         let mut out = LivePump::default();
         // The window's size as of this turn, laid out once, before the
         // page's timers run and see it.
@@ -9303,7 +9443,16 @@ impl Engine {
         // with no layout to show for it: the same value again, or an image
         // that is in no document.
         let rewritten = self.note_image_writes(id);
-        if out.relaid_out || unplanned || rewritten {
+        // A script scroll reports a visual change through relaid_out even
+        // when the page still uses the exact same DOM and display list.
+        // Reuse its image plan in that case. Observer writes, new layouts
+        // and explicit src writes still take the normal discovery path.
+        let scroll_only = image_inputs.is_some_and(|(generation, offset, dom)| {
+            self.views.get(&id).is_some_and(|v| {
+                offset != v.scroll_offset && generation == v.frame_generation && dom == rustkit_dom::mutation_generation()
+            })
+        });
+        if (out.relaid_out && !scroll_only) || unplanned || rewritten {
             if let Some(view) = self.views.get_mut(&id) {
                 view.images_planned_for = view.frame_generation;
             }
@@ -13644,6 +13793,7 @@ impl Engine {
                         if idle >= SCRIPT_RESTYLE_IDLE {
                             view.lay.want_script_unlaid.set(false);
                             view.lay.script_unlaid.borrow_mut().take();
+                            view.lay.forced_splice_stamp.borrow_mut().take();
                             // ... and the run of misses has ended (LPF3).
                             view.lay.script_last_cooldown.set(None);
                         }
@@ -13881,7 +14031,11 @@ impl Engine {
         let mut restyle_only = false;
         // FORCED-LAYOUT-REUSE: the task's forced layout's tree is this relayout's to take or drop.
         let mut forced = None;
+        // Any intervening publication (including a short path) retires
+        // the references to the previous frame's styles.
+        let mut root_styles = None;
         if let Some(view) = self.views.get_mut(&id) {
+            root_styles = view.lay.root_styles.borrow_mut().take();
             view.pointer_restyle = false;
             restyle_only = std::mem::take(&mut view.restyle_only);
             forced = view.lay.forced_tree.borrow_mut().take();
@@ -13944,6 +14098,10 @@ impl Engine {
         }
         // LPF1: script writes that change only paint build only the written elements.
         let script_roots = self.views.get(&id).and_then(|view| view.lay.script_roots.borrow_mut().take());
+        let root_styles = root_styles.filter(|_| script_roots.as_deref().is_some_and(|roots| {
+            self.views.get(&id).is_some_and(|v| v.lay.script_roots_declared.get())
+                && document.document_element().is_some_and(|html| roots == [html.id.raw()])
+        }));
         if let Some(written) = script_roots {
             if self.repaint_script_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height), written)? {
                 return Ok(true);
@@ -13964,16 +14122,7 @@ impl Engine {
         let reuse = forced.and_then(|forced| {
             let building = self.build_view(id);
             let view = self.views.get(&id)?;
-            let outcome = forced_reuse::animations_refuse(&view.lay).unwrap_or_else(|| {
-                let now = forced_reuse::Stamp::take(
-                    &self.lctx,
-                    &view.lay,
-                    &document,
-                    &building,
-                    (bounds.width, bounds.height),
-                );
-                forced.stamp.first_difference(&now)
-            });
+            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, (bounds.width, bounds.height));
             forced_reuse::note(outcome);
             (outcome == "hit").then_some(forced.tree)
         });
@@ -13994,13 +14143,39 @@ impl Engine {
                 // build, also if the build unwinds.
                 let retaining = self.views.get(&id).map(|view| view.lay.clone());
                 let retain = retaining.as_ref().map(|lay| FlagGuard::set(&lay.retain_script_unlaid_now));
+                // A whole-page paint miss already saves a pre-layout tree.
+                // Record its inputs and element spans so the next geometry
+                // read can use it without another snapshot of the page.
+                let building = self.build_view(id);
+                let tracking = retaining.as_ref().filter(|lay| {
+                    lay.want_script_unlaid.get() && lay.last_build_elements.get() >= 1024
+                        && forced_reuse::keeps_trees() && !document.has_shadow_roots()
+                        && forced_reuse::animations_refuse(lay).is_none()
+                });
+                let before = tracking.map(|lay| {
+                    *lay.forced_numbering.borrow_mut() = Some(Default::default());
+                    (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
+                });
+                let styles = root_restyle::Publication::begin(
+                    &self.lctx, &building, &document, (bounds.width, bounds.height), root_styles,
+                );
                 let built = self.lctx.lay_out_document(
-                    self.build_view(id),
+                    building.clone(),
                     &document,
                     &external_stylesheets,
                     javascript_enabled,
                     (bounds.width, bounds.height),
                 );
+                drop(styles);
+                if let Some(lay) = tracking {
+                    let numbers = lay.forced_numbering.borrow_mut().take();
+                    if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
+                        && forced_reuse::animations_refuse(lay).is_none() && lay.script_unlaid.borrow().is_some()
+                    {
+                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, (bounds.width, bounds.height));
+                        *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| (stamp, n.current));
+                    }
+                }
                 drop(retain);
                 // Verify: the tree that would have been painted, against the full build.
                 if let (Some(kept), Some(view)) = (reuse, self.views.get(&id)) {
@@ -14109,6 +14284,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.max_scroll_offset = (0.0, max_scroll_y); // Update max scroll
         // Re-clamp: a relayout can shrink the document (or a navigation can
@@ -14153,7 +14329,8 @@ impl Engine {
         };
         // PASS-MEMO (TEXT-RELAYOUT): lines painted as in this view's last list are not shaped again.
         rustkit_layout::begin_paint_pass(id.0);
-        let mut dl = DisplayList::build_with_selection(root_box, selected, text_caret);
+        let previous = self.views.get(&id).and_then(|v| v.display_list.clone());
+        let mut dl = DisplayList::build_replacing(root_box, selected, text_caret, previous);
         // A host with no text where the caret is: the caret at the start of
         // its content box.
         if let Some(selection::CaretPaint::Box(host)) = caret {
@@ -14191,7 +14368,10 @@ impl Engine {
             None => (None, HashMap::new()),
         };
         let mut canvas_paints = HashMap::new();
-        for mut cmd in dl.commands.drain(..) {
+        let commands = std::mem::take(&mut dl.commands);
+        let mut relocate = dl.text_relocations();
+        for (index, mut cmd) in commands.into_iter().enumerate() {
+            relocate(index, expanded.len());
             // A canvas paints what script drew on it (canvas_paint), again
             // only when its recording or its box changed.
             if let rustkit_layout::DisplayCommand::Image { url, content_box: dest_rect, .. } = &cmd {
@@ -14203,14 +14383,16 @@ impl Engine {
                         .get(&id)
                         .and_then(|v| v.frames.get(&node))
                         .and_then(|f| self.views.get(&f.view))
-                        .and_then(|frame| frame.doc.display_list.clone());
-                    if let Some(list) = frame_list {
+                        .and_then(|frame| frame.doc.display_list.clone().map(|list| (list, frame.doc.scroll_offset)));
+                    let frame = self.views.get_mut(&id).and_then(|v| v.frames.get_mut(&node));
+                    if let (Some((list, scroll)), Some(frame)) = (frame_list, frame) {
+                        let parts = frame.scroll_index.visible(&list, scroll.1, dest_rect.height);
                         expanded.push(rustkit_layout::DisplayCommand::PushClip(*dest_rect));
                         expanded.push(rustkit_layout::DisplayCommand::PushTransform {
                             matrix: [1.0, 0.0, 0.0, 1.0, dest_rect.x, dest_rect.y],
                             origin: (0.0, 0.0),
                         });
-                        expanded.extend(list.commands.iter().cloned());
+                        append_scrolled(&mut expanded, parts.into_iter().flatten(), scroll);
                         expanded.push(rustkit_layout::DisplayCommand::PopTransform);
                         expanded.push(rustkit_layout::DisplayCommand::PopClip);
                     }
@@ -14265,7 +14447,7 @@ impl Engine {
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        expanded.extend(svg.render_with_color(
+                        append_svg_paint(&mut expanded, svg.render_with_color(
                             dest_rect.x,
                             dest_rect.y,
                             dest_rect.width,
@@ -14313,6 +14495,7 @@ impl Engine {
             }
             expanded.push(cmd);
         }
+        drop(relocate);
         dl.commands = expanded;
         if let Some(v) = self.views.get_mut(&id) {
             v.canvas_paints = canvas_paints;
@@ -14521,6 +14704,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(walked));
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
@@ -14569,6 +14753,7 @@ impl Engine {
             return Ok(false);
         };
         let kept = view.lay.script_unlaid.borrow_mut().take();
+        view.lay.forced_splice_stamp.borrow_mut().take();
         let published = !view.lay.script_unlaid_unpublished.replace(false);
         // #1825 R1: the styles, not only the shape: every box of the new build may differ from the
         // tree the published layout was built from in paint only (what the LPF1 path compares).
@@ -14618,6 +14803,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(0));
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
@@ -14891,6 +15077,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
@@ -15080,7 +15267,7 @@ impl Engine {
                      mut piece: LayoutBox,
                      after: bool,
                      before: bool,
-                     identity: &mut Option<Box<rustkit_layout::ElementIdentity>>| {
+                     identity: &mut Option<Arc<rustkit_layout::ElementIdentity>>| {
             if before {
                 Self::drop_inline_edge(&mut piece, false);
             }
@@ -15539,6 +15726,7 @@ impl Engine {
             return miss("resized");
         }
         let started = std::time::Instant::now();
+        let mut out_of_view = false;
         let changes = match self.lctx.animation_frame(self.build_view(id)) {
             Ok(changes) => changes,
             Err(why) => return miss(&why),
@@ -15550,23 +15738,41 @@ impl Engine {
             if let Err(why) = check_frame_over(layout, &document, &changes, &by_node) {
                 return miss(&why);
             }
+            // A parent paints its child frame's list directly into its own list.
+            let top_level = !self.is_frame_view(id);
             let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
             let Some(mut laid) = view.layout.take() else {
                 return Ok(false);
             };
+            // IDLE-RELAYOUT F1: where the changed boxes painted last frame
+            // and where they paint now; out of view both times, nothing
+            // on screen changes.
+            let viewport = (view.scroll_offset.0, view.scroll_offset.1, size.0 as f32, size.1 as f32);
+            let was_out = top_level && frame_out_of_view(&laid, &by_node, viewport);
             apply_animation_frame(Rc::make_mut(&mut laid), &by_node);
             // A frame can move a box (a transform) with no layout.
             laid.forget_hit_overflow();
             apply_pseudo_frame(&view.lay, &changes);
-            let display_list = self.display_list_for(id, &laid);
-            let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
-            view.layout = Some(laid);
-            view.display_list = Some(Arc::new(display_list));
-            // The images a frame paints are the ones laid out.
-            let planned = view.images_planned_for == view.frame_generation;
-            view.frame_generation += 1;
-            if planned {
-                view.images_planned_for = view.frame_generation;
+            // Colour and opacity alone cannot move the bounds.
+            let moves = changes.iter().any(|change| change.props.iter().any(|(index, _, _)| {
+                matches!(animations::prop_name(*index), "transform" | "translate" | "rotate" | "scale")
+            }));
+            out_of_view = was_out && (!moves || frame_out_of_view(&laid, &by_node, viewport));
+            if out_of_view {
+                view.layout = Some(laid);
+                view.animation_list_behind = true;
+            } else {
+                let display_list = self.display_list_for(id, &laid);
+                let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+                view.layout = Some(laid);
+                view.display_list = Some(Arc::new(display_list));
+                view.animation_list_behind = false;
+                // The images a frame paints are the ones laid out.
+                let planned = view.images_planned_for == view.frame_generation;
+                view.frame_generation += 1;
+                if planned {
+                    view.images_planned_for = view.frame_generation;
+                }
             }
         }
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
@@ -15589,7 +15795,7 @@ impl Engine {
         // The frame's own cost: restyle, patch, display list. The commit
         // below is the presenter's (on the window thread in the app).
         let took_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if !changes.is_empty() {
+        if !changes.is_empty() && !out_of_view {
             self.render(id)?;
         }
         if let Some(view) = self.views.get_mut(&id) {
@@ -15965,6 +16171,20 @@ impl layout_ctx::LayoutCtx {
                 && block_level(b)
                 && b.children.iter().all(|c| c.node_id.is_some() && block_level(c) && !list_item(c))
         };
+        // Count the kept tree once for a batch of inline edits. Each root
+        // used to scan the whole page looking for split inline fragments.
+        let mut counts = None;
+        for root in &plan.roots {
+            // An inline split around a block or <br> has pieces outside
+            // its first box. Check against the original tree before editing it.
+            if found.get(root).is_some_and(|b| b.node_id.is_some())
+                && box_of_node(&tree, *root).is_some_and(|k| matches!(k.box_type, BoxType::Inline))
+                && kept_boxes_outside_the_root(&tree, document, *root, &mut counts)
+            {
+                return miss("an inline the kept tree split around a block or a line break");
+            }
+        }
+        let mut numbering = lay.forced_numbering.borrow_mut();
         for root in &plan.roots {
             let fresh = found.remove(root).filter(|f| f.node_id.is_some());
             // Either side: a contents box's children are boxes of its parent, which the splice of
@@ -15981,19 +16201,21 @@ impl layout_ctx::LayoutCtx {
             if kept_contents || fresh.as_ref().is_some_and(|f| f.style.display == rustkit_css::Display::Contents) {
                 return miss("display: contents");
             }
-            let had = box_of_node(&tree, *root).is_some();
+            let had = kept.is_some();
+            if let Some(numbers) = numbering.as_mut().filter(|n| n.append.is_some()) {
+                if had || numbers.append != Some(*root) || plan.roots.len() != 1
+                    || fresh.and_then(|b| numbers.append_child(document, &mut tree, *root, b, next_id - 1)).is_none()
+                {
+                    return miss("append changed the existing boxes");
+                }
+                continue;
+            }
+            if numbering.is_some() && (!had || fresh.is_none()) {
+                return miss("a numbered edit changed box presence");
+            }
             match (had, fresh) {
                 (false, None) => {}
                 (true, Some(mut fresh)) => {
-                    // An inline the kept tree split (`push_child_hoisting_line_breaks`) is several
-                    // boxes there: its pieces and the blocks or `<br>`s between them. The splice
-                    // replaces one box, so it would leave the rest (#1611 R1: a dropdown closed
-                    // kept its items painted). A fresh box that splits is refused in the build.
-                    if box_of_node(&tree, *root).is_some_and(|k| matches!(k.box_type, BoxType::Inline))
-                        && kept_boxes_outside_the_root(&tree, document, *root)
-                    {
-                        return miss("an inline the kept tree split around a block or a line break");
-                    }
                     let Some(kept) = box_of_node_mut(&mut tree, *root) else {
                         return miss("no kept box");
                     };
@@ -16005,7 +16227,13 @@ impl layout_ctx::LayoutCtx {
                     if list_item(kept) != list_item(&fresh) {
                         return miss("a box became or stopped being a list item");
                     }
-                    number_spliced_boxes(&mut fresh, Some(kept), &mut next_id);
+                    if let Some(numbers) = numbering.as_mut() {
+                        if numbers.replace(*root, kept, &mut fresh).is_none() {
+                            return miss("changed element numbering");
+                        }
+                    } else {
+                        number_spliced_boxes(&mut fresh, Some(kept), &mut next_id);
+                    }
                     *kept = fresh;
                 }
                 (true, None) => {
@@ -16061,7 +16289,11 @@ impl layout_ctx::LayoutCtx {
         }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
         refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
-        number_in_document_order(&mut tree);
+        if let Some(numbers) = numbering.as_mut() {
+            numbers.finish(&mut tree);
+        } else {
+            number_in_document_order(&mut tree);
+        }
         SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit".to_string());
         #[cfg(test)]
         SPLICES.with(|c| c.set(c.get() + 1));
@@ -16082,10 +16314,8 @@ impl layout_ctx::LayoutCtx {
         // Build layout tree from DOM with tracing
         // PR 3: the relayout's own build may build only what its script writes reached and splice
         // it into the tree the last build kept.
-        let splice = lay
-            .as_ref()
-            .filter(|lay| lay.retain_script_unlaid_now.get() || lay.keep_forced_tree_now.get())
-            .and_then(|lay| lay.splice_roots.borrow_mut().take());
+        // A removal may consume the saved tree without retaining a new one.
+        let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
             let _build_time = time_stage(Stage::Build);
@@ -16150,9 +16380,10 @@ impl layout_ctx::LayoutCtx {
         // LPF1: the tree as built, before layout writes into it, for script paint writes to
         // compare their elements with; dropped when no such writes asked for it.
         if let Some(lay) = lay.as_ref() {
-            // TREE-REUSE step (1): or a forced layout's own build, in `boxes` mode.
+            // A forced layout can also keep the tree for the next localized edit.
             let forced = lay.keep_forced_tree_now.get();
-            let keep = lay.want_script_unlaid.get() && (lay.retain_script_unlaid_now.get() || forced);
+            lay.forced_splice_stamp.borrow_mut().take();
+            let keep = forced || (lay.want_script_unlaid.get() && lay.retain_script_unlaid_now.get());
             *lay.script_unlaid.borrow_mut() = keep.then(|| root_box.clone());
             lay.script_unlaid_unpublished.set(keep && forced);
             lay.script_unlaid_animated
@@ -16989,6 +17220,9 @@ impl layout_ctx::LayoutCtx {
                 })
                 .into_iter()
                 .collect();
+            let styles = root_restyle::Walk::begin(
+                self, &stylesheets, !traced && !walk && style_memo.is_none() && _rule_index.is_some(),
+            );
             let body_box = self.build_layout_from_parent_style_and_path(
                 &body,
                 &stylesheets,
@@ -17001,6 +17235,7 @@ impl layout_ctx::LayoutCtx {
                 &element_ids,
                 false,
             );
+            drop(styles);
             self.with_building_lay(|lay| lay.last_build_elements.set(element_ids.get() as u32));
             // `<head>` generates no box and the walk starts at body, but
             // script appends elements to it and reads their style (yahoo's
@@ -17651,14 +17886,45 @@ impl layout_ctx::LayoutCtx {
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
 
-                // Rules of other trees that reach this element: its shadow
-                // tree's `:host` rules, its slot's `::slotted` rules.
-                let own_rules =
-                    shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
-                // Create computed style based on element, attributes, and stylesheets
-                let (mut style, share_id) = style_share_tracked(|| {
-                    memoized_element_style(node.id, node.parent().map(|p| p.id), || {
-                        self.compute_style_for_element(
+                let (mut style, share_id, may_animate) = if let Some(saved) =
+                    root_restyle::reuse(node.id.raw(), attributes.get("class").map(String::as_str))
+                {
+                    (saved, None, false)
+                } else {
+                    // Rules of other trees that reach this element: its shadow
+                    // tree's `:host` rules, its slot's `::slotted` rules.
+                    let own_rules =
+                        shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
+                    // Create computed style based on element, attributes, and stylesheets
+                    let (mut style, share_id) = style_share_tracked(|| {
+                        memoized_element_style(node.id, node.parent().map(|p| p.id), || {
+                            self.compute_style_for_element(
+                                tag_name,
+                                attributes,
+                                stylesheets,
+                                css_vars,
+                                ancestors,
+                                siblings_before,
+                                sib,
+                                parent_style,
+                            )
+                        })
+                    });
+                    drop(own_rules);
+                    // Transitions: start what this cascade's changes call for
+                    // and overlay the running ones (after the memo, so the
+                    // memo keeps the cascade's own result).
+                    let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
+                    // TRANS-F: a registered custom property moves. What reads
+                    // it (`var()` in this element's own declarations) is
+                    // cascaded again with the moving values; what the
+                    // animations set over the cascade is carried across.
+                    if let Some(values) = self.take_custom_overlay(node.id.raw()) {
+                        let cascaded = self.cascaded_style(node.id.raw());
+                        let _override = registered_props::OverrideScope::install(values);
+                        let own_rules =
+                            shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
+                        let mut fresh = self.compute_style_for_element(
                             tag_name,
                             attributes,
                             stylesheets,
@@ -17667,49 +17933,25 @@ impl layout_ctx::LayoutCtx {
                             siblings_before,
                             sib,
                             parent_style,
-                        )
-                    })
-                });
-                drop(own_rules);
-                // Transitions: start what this cascade's changes call for
-                // and overlay the running ones (after the memo, so the
-                // memo keeps the cascade's own result).
-                let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
-                // TRANS-F: a registered custom property moves. What reads
-                // it (`var()` in this element's own declarations) is
-                // cascaded again with the moving values; what the
-                // animations set over the cascade is carried across.
-                if let Some(values) = self.take_custom_overlay(node.id.raw()) {
-                    let cascaded = self.cascaded_style(node.id.raw());
-                    let _override = registered_props::OverrideScope::install(values);
-                    let own_rules =
-                        shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
-                    let mut fresh = self.compute_style_for_element(
-                        tag_name,
-                        attributes,
-                        stylesheets,
-                        css_vars,
-                        ancestors,
-                        siblings_before,
-                        sib,
-                        parent_style,
-                    );
-                    drop(own_rules);
-                    if let Some(cascaded) = cascaded {
-                        animations::carry_animated(&cascaded, &style, &mut fresh);
+                        );
+                        drop(own_rules);
+                        if let Some(cascaded) = cascaded {
+                            animations::carry_animated(&cascaded, &style, &mut fresh);
+                        }
+                        fresh.custom_properties = style.custom_properties.clone();
+                        *style = fresh;
                     }
-                    fresh.custom_properties = style.custom_properties.clone();
-                    *style = fresh;
-                }
-                // Its memo entry is the bare cascade, and transitions and animations are applied
-                // after it: an element that animates, or may (it names an animation or a
-                // transition), hands its children values its entry does not show. A retained
-                // build treats it as changed, so they cascade (#1246 R1 item 1).
-                if may_animate {
-                    note_retained_animating(node.id);
-                }
+                    // Its memo entry is the bare cascade, and transitions and animations are applied
+                    // after it: an element that animates, or may (it names an animation or a
+                    // transition), hands its children values its entry does not show. A retained
+                    // build treats it as changed, so they cascade (#1246 R1 item 1).
+                    if may_animate {
+                        note_retained_animating(node.id);
+                    }
 
-                self.resolve_computed_values(&mut style, parent_style);
+                    self.resolve_computed_values(&mut style, parent_style);
+                    (rustkit_layout::LayoutStyle::from(style), share_id, may_animate)
+                };
 
                 // Check for display: none. The element generates no box,
                 // but it and everything under it are styled:
@@ -17762,7 +18004,9 @@ impl layout_ctx::LayoutCtx {
                 }
                 // An inline-level abspos box keeps its static position on
                 // the line (CH2.B25), so layout is told what it was.
-                style.abspos_was_inline_level = out_of_flow && style.display.is_inline_level();
+                if out_of_flow {
+                    style.abspos_was_inline_level = style.display.is_inline_level();
+                }
                 if is_item || out_of_flow || floated || tag_lower == "html" {
                     style.display = style.display.blockified();
                 }
@@ -18438,13 +18682,15 @@ impl layout_ctx::LayoutCtx {
                     _ => unblockified,
                 };
 
-                Engine::attach_identity(
-                    &mut layout_box,
-                    selector_path,
-                    attributes,
-                    &tag_lower,
-                    element_ids,
-                );
+                if let Some(identity) = root_restyle::path(node.id.raw())
+                    .filter(|i| i.element_id == element_ids.get() + 1 && i.selector == selector_path)
+                {
+                    element_ids.set(identity.element_id);
+                    layout_box.element_id = Some(identity.element_id);
+                    layout_box.identity = Some(identity);
+                } else {
+                    Engine::attach_identity(&mut layout_box, selector_path, attributes, &tag_lower, element_ids);
+                }
 
                 // Every element box remembers which DOM node it came from.
                 // This is what lets a click resolve to an element (focus,
@@ -18478,24 +18724,6 @@ impl layout_ctx::LayoutCtx {
                         }
                     }
                 }
-
-                // Build ancestors list for child elements with class and ID info
-                // Insert at beginning so ancestors[0] is always the immediate parent
-                let classes = element_classes(attributes);
-                let id = attributes.get("id").cloned();
-                let mut child_ancestors: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
-                // With the attributes an ancestor compound reads, so that
-                // `[data-x] > .y` and `.a:not([hidden]) .y` are tested
-                // against this element and not passed by every parent.
-                // Only the document's index filters: a shadow tree's
-                // elements keep all their attributes for the chains other
-                // trees read (`:host-context()`, slotted nodes).
-                let carried = match document_rule_index(stylesheets) {
-                    Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
-                    None => attributes.clone(),
-                };
-                child_ancestors.push(Rc::new((tag_lower.to_string(), classes, id, Some(Rc::new(carried)))));
-                child_ancestors.extend(ancestors.iter().cloned());
 
                 // The element's descendants and its own pseudo-elements ask
                 // `@container` queries of it and its ancestors.
@@ -18577,6 +18805,32 @@ impl layout_ctx::LayoutCtx {
                 // from a chain that starts at the shadow root; a slot's
                 // assigned nodes against their host's tree's.
                 let child_nodes = node.flat_children();
+                let child_element_count = child_nodes
+                    .iter()
+                    .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
+                    .count();
+                // Text and comments never match selectors. A shadow host still
+                // needs its light chain for :host-context() and assigned nodes.
+                // If the only combinators are simple class descendants,
+                // borrow the outer chain until a class the rules read occurs.
+                let chain = root_restyle::chain(attributes.get("class").map(String::as_str));
+                let mut child_ancestors = Vec::new();
+                if (child_element_count != 0 && chain != root_restyle::Chain::Borrow) || node.shadow_root().is_some() {
+                    // Only the document's index filters. Shadow tree elements
+                    // keep all attributes for the chains other trees read.
+                    let carried = match document_rule_index(stylesheets) {
+                        Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
+                        None => attributes.clone(),
+                    };
+                    child_ancestors.reserve_exact(ancestors.len() + 1);
+                    child_ancestors.push(Rc::new((
+                        tag_lower.to_string(),
+                        element_classes(attributes),
+                        attributes.get("id").cloned(),
+                        Some(Rc::new(carried)),
+                    )));
+                    child_ancestors.extend(ancestors.iter().cloned());
+                }
                 let host_scope =
                     shadow_tree::HostScope::enter(node, &tag_lower, attributes, sib, &child_ancestors);
                 // LAT22: the tree's own rules are indexed once per build
@@ -18605,14 +18859,11 @@ impl layout_ctx::LayoutCtx {
                     match (&slot_scope, host_scope.sheets(), host_scope.chain()) {
                         (Some(slot), _, _) => (slot.sheets(), slot.chain()),
                         (None, Some(sheets), Some(chain)) => (sheets, chain),
+                        _ if chain == root_restyle::Chain::Borrow => (stylesheets, ancestors),
                         _ => (stylesheets, &child_ancestors),
                     };
-                let child_element_count = child_nodes
-                    .iter()
-                    .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
-                    .count();
                 let mut preceding_siblings: Vec<SiblingKey> =
-                    Vec::with_capacity(child_element_count);
+                    Vec::with_capacity(if chain == root_restyle::Chain::Full { child_element_count } else { 0 });
                 let children_are_foreign =
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
@@ -18649,6 +18900,13 @@ impl layout_ctx::LayoutCtx {
                     Some(s) => s,
                     None => &layout_box.style,
                 };
+                // Cache only the unchanged output of resolve_computed_values.
+                // A float, flex item or scrollbar can have a different box style.
+                let root_parent = root_restyle::Parent::enter(
+                    node.id.raw(), &layout_box,
+                    !may_animate && unblockified.is_none() && !out_of_flow && !floated && !is_item
+                        && !Self::may_show_scrollbars(&layout_box.style),
+                );
                 // Style sharing keys a child's cascade on its parent's style.
                 // Everything done to this style since the cascade (font-size,
                 // line-height, blockification) was a function of the style
@@ -18694,8 +18952,10 @@ impl layout_ctx::LayoutCtx {
                     // The child's selector segment, spelled as
                     // `child_selector_segments` does, for the children that
                     // are built (S22: not for the hundreds a restyle skips).
-                    let child_path = match &child.node_type {
-                        NodeType::Element { tag_name, attributes, .. } if !selector_path.is_empty() => {
+                    let previous = root_restyle::path(child.id.raw());
+                    let child_path: Cow<'_, str> = match (&child.node_type, previous.as_deref()) {
+                        (_, Some(identity)) => Cow::Borrowed(&identity.selector),
+                        (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
                             let segment = Engine::selector_segment(
                                 &t,
@@ -18704,9 +18964,9 @@ impl layout_ctx::LayoutCtx {
                                 type_totals.get(&*t).copied().unwrap_or(1),
                                 children_are_foreign || Engine::enters_foreign_content(&t),
                             );
-                            Engine::child_selector_path(selector_path, Some(&segment))
+                            Cow::Owned(Engine::child_selector_path(selector_path, Some(&segment)))
                         }
-                        _ => String::new(),
+                        _ => Cow::Borrowed(""),
                     };
                     let child_sib = match &child.node_type {
                         NodeType::Element { tag_name, .. } => {
@@ -18722,6 +18982,7 @@ impl layout_ctx::LayoutCtx {
                         }
                         _ => SiblingContext::SOLE,
                     };
+                    let first_id = element_ids.get();
                     let mut child_box = match restyle {
                         RestyleChild::Skip => unreachable!("skipped above"),
                         _ => self.build_layout_from_parent_style_and_path(
@@ -18743,17 +19004,28 @@ impl layout_ctx::LayoutCtx {
                         ..
                     } = &child.node_type
                     {
+                        // A path ancestor was only partly walked. Keep its original
+                        // span, including the siblings the restyle skipped.
+                        if !matches!(restyle, RestyleChild::Walk) {
+                            self.with_building_lay(|lay| {
+                                if let Some(numbers) = lay.forced_numbering.borrow_mut().as_mut() {
+                                    numbers.current.insert(child.id.raw(), element_ids.get() - first_id);
+                                }
+                            });
+                        }
                         let t = lower_tag(tag_name);
                         *type_seen.entry(t.clone()).or_insert(0) += 1;
-                        let live = self.live_attributes(child, &t, attributes);
-                        let child_classes = element_classes(&live);
-                        let state = ElementState::of(&t, &live);
-                        preceding_siblings.push((
-                            t.into_owned(),
-                            child_classes,
-                            attributes.get("id").cloned(),
-                            state,
-                        ));
+                        if chain == root_restyle::Chain::Full {
+                            let live = self.live_attributes(child, &t, attributes);
+                            let child_classes = element_classes(&live);
+                            let state = ElementState::of(&t, &live);
+                            preceding_siblings.push((
+                                t.into_owned(),
+                                child_classes,
+                                attributes.get("id").cloned(),
+                                state,
+                            ));
+                        }
                     }
 
                     // A restyle build keeps the boxes of its roots and none
@@ -18867,6 +19139,12 @@ impl layout_ctx::LayoutCtx {
                         } else {
                             &mut layout_box.children
                         };
+                        // Vec's first push usually reserves four boxes. Most
+                        // text parents keep only one, and this buffer now
+                        // survives the text join. Reserve only on inclusion.
+                        if into.is_empty() && child_nodes.len() < 4 {
+                            into.reserve_exact(child_nodes.len());
+                        }
                         Engine::push_child_hoisting_line_breaks(into, child_box);
                     } else {
                         // A box the tree drops (an empty block with nothing
@@ -18905,6 +19183,7 @@ impl layout_ctx::LayoutCtx {
                 drop(share_chain);
                 drop(retain_parent);
                 drop(share_parent);
+                drop(root_parent);
                 drop(slot_scope);
                 drop(host_scope);
 
@@ -18958,27 +19237,16 @@ impl layout_ctx::LayoutCtx {
                 // text hoisted out of a `display: contents` element: it
                 // carries that element's style and `link_href`, so it only
                 // joins a neighbour with the same style and href.
-                let mut joined: Vec<LayoutBox> = Vec::with_capacity(layout_box.children.len());
-                for child in layout_box.children.drain(..) {
-                    let joins_previous = matches!(child.box_type, BoxType::Text(_))
-                        && joined.last().is_some_and(|last| {
-                            matches!(last.box_type, BoxType::Text(_))
-                                && last.link_href == child.link_href
-                                && last.style == child.style
-                        });
-                    if !joins_previous {
-                        joined.push(child);
-                        continue;
+                // Merge into the previous retained box in place. Most parents
+                // have no adjacent text runs and need no moves or allocation.
+                layout_box.children.dedup_by(|child, last| {
+                    let (BoxType::Text(next), BoxType::Text(run)) = (&child.box_type, &mut last.box_type) else {
+                        return false;
+                    };
+                    if last.link_href != child.link_href || last.style != child.style {
+                        return false;
                     }
-                    let next_sources = child.text_sources;
-                    let BoxType::Text(next) = child.box_type else {
-                        unreachable!("joins_previous requires a text box");
-                    };
-                    let last = joined.last_mut().expect("joins_previous requires a previous box");
-                    let at = match &last.box_type {
-                        BoxType::Text(run) => run.chars().count(),
-                        _ => 0,
-                    };
+                    let at = run.chars().count();
                     let collapsible = !matches!(
                         last.style.white_space,
                         rustkit_css::WhiteSpace::Pre
@@ -18986,18 +19254,12 @@ impl layout_ctx::LayoutCtx {
                             | rustkit_css::WhiteSpace::PreLine
                             | rustkit_css::WhiteSpace::BreakSpaces
                     );
-                    let mut dropped = 0;
-                    if let BoxType::Text(ref mut run) = last.box_type {
-                        if collapsible && run.ends_with(' ') && next.starts_with(' ') {
-                            run.push_str(&next[1..]);
-                            dropped = 1;
-                        } else {
-                            run.push_str(&next);
-                        }
-                    }
-                    last.append_text_sources(&next_sources, at, next.chars().count(), dropped);
-                }
-                layout_box.children = joined;
+                    let dropped = usize::from(collapsible && run.ends_with(' ') && next.starts_with(' '));
+                    run.push_str(&next[dropped..]);
+                    last.append_text_sources(&child.text_sources, at, next.chars().count(), dropped);
+                    true
+                });
+                layout_box.children.shrink_to_fit();
 
                 // css-text §4.2 phase 2: collapsed spaces at segment
                 // boundaries do not render. A text child's leading space is
@@ -19138,7 +19400,7 @@ impl layout_ctx::LayoutCtx {
                     LayoutBox::new(BoxType::Inline, ComputedStyle::new())
                 } else {
                     // Inherit font properties from parent style
-                    let style = if let Some(parent) = parent_style {
+                    let style = root_restyle::text_style(node.id.raw(), || if let Some(parent) = parent_style {
                         let mut s = ComputedStyle::new();
                         // Inherit text-related properties
                         s.font_family = parent.font_family.clone();
@@ -19183,7 +19445,7 @@ impl layout_ctx::LayoutCtx {
                         let mut s = ComputedStyle::new();
                         s.color = rustkit_css::Color::BLACK;
                         s
-                    };
+                    });
                     let len = content.chars().count();
                     // CH2.B6: text-transform changes the text that is laid
                     // out, not only the text that is painted. Paint applied
@@ -19193,7 +19455,9 @@ impl layout_ctx::LayoutCtx {
                     // Kept raw when the transform changes the character count
                     // (ß → SS): `text_sources` maps run characters 1:1 to the
                     // DOM text, and paint still transforms such a run.
-                    let content = {
+                    let content = if style.text_transform == rustkit_css::TextTransform::None {
+                        content
+                    } else {
                         let transformed =
                             rustkit_layout::apply_text_transform(&content, style.text_transform);
                         if transformed.chars().count() == len {
@@ -28076,7 +28340,9 @@ impl SelectorMatcher {
                 });
             }
             PreparedSelector::Complex { tokens, compounds, subject, ancestor_keys } => {
-                if !ancestor_keys.is_empty() && !ancestor_filter_admits(ancestors, ancestor_keys) {
+                // A compound such as :is(.a *) has no required keys of its
+                // own, but its members can query suffixes during the walk.
+                if tokens.len() > 1 && !ancestor_filter_admits(ancestors, ancestor_keys) {
                     #[cfg(test)]
                     ANCESTOR_FILTER_REJECTS.with(|n| n.set(n.get() + 1));
                     return false;
@@ -29716,12 +29982,35 @@ impl Engine {
         self.presenter.as_ref().unwrap().read_headless_rgba(viewhost_id)
     }
 
+    /// Bring deferred offscreen animation paint up to date before a
+    /// scroll, capture, popup or display-list export can expose it.
+    fn catch_up_animation_list(&mut self, id: EngineViewId) {
+        if !self.views.get(&id).is_some_and(|view| view.animation_list_behind) {
+            return;
+        }
+        let Some(laid) = self.views.get(&id).and_then(|view| view.layout.clone()) else {
+            return;
+        };
+        let display_list = self.display_list_for(id, &laid);
+        if let Some(view) = self.views.get_mut(&id) {
+            view.display_list = Some(Arc::new(display_list));
+            view.animation_list_behind = false;
+            // The images a frame paints are the ones laid out.
+            let planned = view.images_planned_for == view.frame_generation;
+            view.frame_generation += 1;
+            if planned {
+                view.images_planned_for = view.frame_generation;
+            }
+        }
+    }
+
     /// Capture a frame from a view to a PPM file.
     ///
     /// This renders the current display list to an offscreen texture and saves it.
     /// This is useful for deterministic testing and visual debugging.
     /// The output is a PPM file (simple portable format).
     pub fn capture_frame(&mut self, id: EngineViewId, path: &str) -> Result<(), EngineError> {
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
         let display_list = view.display_list.clone();
@@ -29807,12 +30096,13 @@ impl Engine {
     /// or flattened into a lie: an agent can still read the value, and the
     /// `modelled` flag says plainly that the shape is not a stable contract.
     pub fn export_display_list_json(
-        &self,
+        &mut self,
         id: EngineViewId,
         path: &str,
     ) -> Result<(), EngineError> {
         use rustkit_layout::DisplayCommand as Cmd;
 
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
 
         let display_list = view.display_list.as_ref().ok_or_else(|| {
@@ -30135,6 +30425,7 @@ impl Engine {
                 Cmd::Line { .. } => "line",
                 Cmd::Polyline { .. } => "polyline",
                 Cmd::FillPolygon { .. } => "fill_polygon",
+                Cmd::FillQuads { .. } => "fill_quads",
                 Cmd::GradientPolygon { .. } => "gradient_polygon",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
@@ -30385,6 +30676,7 @@ impl Engine {
         id: EngineViewId,
         output_path: &std::path::Path,
     ) -> Result<ScreenshotMetadata, EngineError> {
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let display_list = view.display_list.as_deref();
         let viewhost_id = view.viewhost_id;
@@ -30420,12 +30712,20 @@ impl Engine {
     /// Render a view (internal).
     #[tracing::instrument(skip(self), fields(view_id = ?id))]
     fn render(&mut self, id: EngineViewId) -> Result<(), EngineError> {
+        self.render_step(id, None)
+    }
+
+    fn render_step(&mut self, id: EngineViewId, step: Option<WheelStep>) -> Result<(), EngineError> {
         let _span = tracing::info_span!("render", ?id).entered();
         let _render_time = time_stage(Stage::Render);
 
         // Glyph rasterization resolves family names too; another view may
         // have laid out since this one did.
         self.install_web_fonts(id);
+
+        // IDLE-RELAYOUT F1: what is drawn now (a scroll, a resize) shows the
+        // boxes animation frames out of view moved.
+        self.catch_up_animation_list(id);
 
         // The page side's part of a frame: a commit, when its frame moved
         // since the presenter's newest one (a new display list or scroll
@@ -30452,12 +30752,17 @@ impl Engine {
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
-                list: with_root_scrollbar(
-                    devtools::with_highlight(
-                        view.display_list.clone(),
-                        view.layout.as_deref(),
-                        view.devtools_highlight,
-                    ),
+                list: devtools::with_highlight(
+                    view.display_list.clone(),
+                    view.layout.as_deref(),
+                    view.devtools_highlight,
+                ),
+                wheel: if self.presenter.is_none() && !view.app_owned && WindowScroll::enabled() {
+                    WheelFrame::for_page(view, self.page_commits.get(&id), step)
+                } else {
+                    WheelFrame::default()
+                },
+                root_scrollbar: root_scrollbar_overlay(
                     view.layout.as_deref(),
                     view.laid_with.as_ref().map_or((0, 0), |w| w.size),
                     view.scroll_offset,
@@ -30948,11 +31253,21 @@ impl Engine {
         }
         if dirty != DomDirty::Clean {
             // A mark with no log record behind it: the set from the log is not the whole.
-            view.doc.pending_dirty = Some(if unlogged {
+            let set = if unlogged {
                 restyle_invalidation::DirtySet::full("unlogged_mark")
             } else {
                 view.dirty_set(&log)
-            });
+            };
+            if set.full.is_none() && set.nodes.is_empty() && !scrolled && !element_scrolled
+                && !canvas_painted && view.only_unread_data(&log)
+            {
+                bindings.take_script_mutations();
+                // A skipped relayout would otherwise leave the preceding build's
+                // dirty set in the diagnostics for this mutation.
+                view.doc.last_dirty = Some(set);
+                return Ok(false);
+            }
+            view.doc.pending_dirty = Some(set);
             // Assigned with `pending_dirty`, not merged, and for the same reason: both describe
             // this flush's log. If two flushes ever reach one relayout, merge both or neither, or
             // the first flush's class and id writes drop out of the identity refresh.
@@ -30989,6 +31304,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &layout);
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
+            view.animation_list_behind = false;
             view.frame_generation += 1;
             view.relayout_stats.relists = view.relayout_stats.relists.saturating_add(1);
         }
@@ -31153,7 +31469,7 @@ impl Engine {
         // the bindings' `since_layout`; a later layer-only read must not be
         // answered from the painted boxes, which would give the old width
         // with the new transform. Until the next publish installs a new
-        // closure (and a fresh flag), every read takes the full build.
+        // closure (and a fresh flag), reads cannot use the painted boxes.
         let built_since_publish = Rc::new(Cell::new(false));
         Some(Rc::new(move |writes: &mut rustkit_bindings::ControlWrites| {
             let restyling = RESTYLE_BUILD.with(|b| b.try_borrow().map_or(true, |b| b.is_some()));
@@ -31171,16 +31487,21 @@ impl Engine {
             // `innerText`): the build, with what a build reads prepared as below, and no layout
             // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
             // laid-out trees only).
-            // SVG-CHILD-STYLE-READ-NO-BUILD: a read of svg content no build styled, with nothing
-            // written since the published layout: a restyle build of those svgs alone, down the
-            // path to them, styles their content into the view's notes, which the published
-            // layout's computed lines read. Its tree is not kept.
-            if writes.style_only && !built_since_publish.get() {
-                if let Some(geometry) = svg_content_restyle(&lctx, &lay, &document, &building, published.as_ref(), writes, &sheets, javascript_enabled) {
+            if writes.style_only {
+                // A geometry read can already have laid out the task's writes. The painted
+                // boxes are stale then, but the forced tree can still supply computed lines
+                // while we style just the requested SVG. Check its stamp only on demand.
+                let current_layout = || {
+                    if !built_since_publish.get() {
+                        return if writes.probe.other_write_pending { None } else { published.as_ref()?.upgrade() };
+                    }
+                    let saved = lay.forced_tree.borrow();
+                    let forced = saved.as_ref()?;
+                    (forced.reuse_outcome(&lctx, &lay, &document, &building, bounds) == "hit").then(|| forced.tree.clone())
+                };
+                if let Some(geometry) = svg_content_restyle(&lctx, &lay, &document, &building, current_layout, writes, &sheets, javascript_enabled) {
                     return Some(geometry);
                 }
-            }
-            if writes.style_only {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
                 built_since_publish.set(true);
@@ -31268,15 +31589,52 @@ impl Engine {
             // TREE-REUSE step (1): in `boxes` mode the build keeps its tree for the end-of-task
             // relayout to splice the task's writes into (`ViewLayout::keep_forced_tree_now`). The
             // guard clears the flag after the build, also if the build unwinds.
-            let keep_tree = retained_styles_mode().keeps_boxes().then(|| {
+            let boxes = retained_styles_mode().keeps_boxes();
+            if boxes {
                 lay.want_script_unlaid.set(true);
-                FlagGuard::set(&lay.keep_forced_tree_now)
+            }
+            // A large geometry read after insertion or editing can seed the next
+            // localized edit. Keep only one pre-layout tree, in the existing slot.
+            // Avoid paying for it on small pages and on unrelated reads.
+            let previous = lay.forced_splice_stamp.borrow_mut().take()
+                .filter(|_| lay.script_unlaid.borrow().is_some());
+            let eligible = forced_reuse::keeps_trees()
+                && forced_reuse::animations_refuse(&lay).is_none()
+                && lay.container_sizes.borrow().is_empty()
+                && !document.has_shadow_roots()
+                && !lay.hidden_styles.wanted.get()
+                && lay.hidden_styles.svg_wanted.borrow().is_empty()
+                && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
+            let seed = eligible
+                && matches!(writes.probe.cause, "insert" | "text")
+                && (previous.is_some() || lay.last_build_elements.get() >= 1024);
+            let mut append = None;
+            let spans = previous.filter(|_| eligible).and_then(|(stamp, spans)| {
+                let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
+                if let forced_reuse::Edit::Append(child) = stamp.edits(&now, writes.log_since.as_ref()?)? {
+                    let index = lay.rule_reads.borrow();
+                    let rules = &index.as_ref()?.reads.invalidation;
+                    if rules.positional || rules.has {
+                        return None;
+                    }
+                    append = Some(child);
+                }
+                Some(spans)
             });
+            let splice = spans.is_some();
+            *lay.forced_numbering.borrow_mut() = (seed || splice).then(|| forced_reuse::Numbering {
+                previous: spans.unwrap_or_default(),
+                append,
+                terminal: !seed,
+                ..Default::default()
+            });
+            debug!(eligible, seed, splice, "Forced subtree decision");
+            let keep_tree = (boxes || seed).then(|| FlagGuard::set(&lay.keep_forced_tree_now));
             // FORCED-SUBTREE-BUILD: in `boxes` mode the build splices the writes since the tree it
             // keeps was built (the last forced build in the task, or the published build) into that
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
-            if keep_tree.is_some() {
+            if boxes || splice {
                 let roots = writes.log_since.take().filter(|log| !log.full).and_then(|log| {
                     let index = lay.rule_reads.borrow();
                     let trees = lay.tree_styles.borrow();
@@ -31286,11 +31644,15 @@ impl Engine {
                         index.as_deref().map(|ix| &ix.reads.invalidation),
                         Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
                     );
-                    (set.full.is_none() && !set.nodes.is_empty()).then(|| {
-                        let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
-                        roots.sort_unstable();
-                        roots
-                    })
+                    if set.full.is_some() || set.nodes.is_empty() {
+                        return None;
+                    }
+                    if let Some(child) = append {
+                        return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
+                    }
+                    let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
+                    roots.sort_unstable();
+                    Some(roots)
                 });
                 *lay.splice_roots.borrow_mut() = roots;
             }
@@ -31304,6 +31666,7 @@ impl Engine {
                 bounds,
             );
             drop(keep_tree);
+            let numbering = lay.forced_numbering.borrow_mut().take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
@@ -31317,9 +31680,8 @@ impl Engine {
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
-            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree {
-                tree: built.clone(),
-                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
+            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| {
+                let stamp = forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
                     if lay.container_unsettled.get() != unsettled_before.0 {
                         Some("miss:containers_unsettled")
                     } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
@@ -31327,7 +31689,11 @@ impl Engine {
                     } else {
                         None
                     },
-                ),
+                );
+                if let Some(numbers) = numbering.filter(|_| seed) {
+                    *lay.forced_splice_stamp.borrow_mut() = Some((stamp.clone(), numbers.current));
+                }
+                forced_reuse::ForcedTree { tree: built.clone(), stamp }
             });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {
@@ -35966,28 +36332,22 @@ pub(crate) fn sheet_document_order(
     order
 }
 
-/// The list the window drew for a page scrolled by `scroll_offset`, until
-/// the renderer took the scroll as an offset (threads plan P3): the page's
-/// own list, which stays in document coordinates, inside one translate. A
-/// `position: fixed` box does not move with the page, so its run
-/// (`PushViewportFixed` to `PopViewportFixed`) is drawn inside the opposite
-/// translate. Kept for tests, as the reference the offset must match pixel
-/// for pixel; nothing draws it.
-#[cfg(test)]
-pub(crate) fn scrolled_commands(
-    commands: &[rustkit_layout::DisplayCommand],
+/// A frame paints in its own viewport. Resolve its fixed and sticky runs
+/// here, before the containing page applies its independent window scroll.
+fn append_scrolled<'a>(
+    scrolled: &mut Vec<rustkit_layout::DisplayCommand>,
+    commands: impl Iterator<Item = &'a rustkit_layout::DisplayCommand>,
     scroll_offset: (f32, f32),
-) -> Vec<rustkit_layout::DisplayCommand> {
+) {
     use rustkit_layout::DisplayCommand;
     let translate = |x: f32, y: f32| DisplayCommand::PushTransform {
         matrix: [1.0, 0.0, 0.0, 1.0, x, y],
         origin: (0.0, 0.0),
     };
-    let mut scrolled = Vec::with_capacity(commands.len() + 2);
     // What the open sticky runs have moved things by, innermost last.
     let mut sticky: Vec<(f32, f32)> = Vec::new();
     scrolled.push(translate(-scroll_offset.0, -scroll_offset.1));
-    scrolled.extend(commands.iter().map(|command| match command {
+    scrolled.extend(commands.map(|command| match command {
         DisplayCommand::PushViewportFixed => {
             let around = *sticky.last().unwrap_or(&(0.0, 0.0));
             sticky.push((0.0, 0.0));
@@ -36010,6 +36370,16 @@ pub(crate) fn scrolled_commands(
         other => other.clone(),
     }));
     scrolled.push(DisplayCommand::PopTransform);
+}
+
+/// Reference for drawing a window via the renderer's scroll offset.
+#[cfg(test)]
+pub(crate) fn scrolled_commands(
+    commands: &[rustkit_layout::DisplayCommand],
+    scroll_offset: (f32, f32),
+) -> Vec<rustkit_layout::DisplayCommand> {
+    let mut scrolled = Vec::with_capacity(commands.len() + 2);
+    append_scrolled(&mut scrolled, commands.iter(), scroll_offset);
     scrolled
 }
 
@@ -37049,22 +37419,21 @@ fn style_box_index(root: &LayoutBox) -> HashMap<usize, (Vec<u32>, bool)> {
 /// SVG-CHILD-STYLE-READ-NO-BUILD: answer a forced style read that asked only for inline svgs'
 /// content (`HiddenStyles::svg_wanted`, from `style_hidden_if_unstyled`) with a restyle build of
 /// those svgs: their content's notes go into `lay.boxless_styles` as a full build would leave
-/// them, and the computed lines are the published layout's. `None` (and the svgs still wanted)
+/// them, and the computed lines are the current layout's. `None` (and the svgs still wanted)
 /// when the read must take the full style build instead: a write, a control value or another
-/// hidden subtree waits for it, no published layout is at hand, or an svg is not in a plan.
+/// hidden subtree waits for it, no current layout is at hand, or an svg is not in a plan.
 #[allow(clippy::too_many_arguments)]
 fn svg_content_restyle(
     lctx: &layout_ctx::LayoutCtx,
     lay: &Rc<layout_ctx::ViewLayout>,
     document: &Rc<Document>,
     building: &layout_ctx::BuildView,
-    published: Option<&std::rc::Weak<LayoutBox>>,
+    current_layout: impl FnOnce() -> Option<Rc<LayoutBox>>,
     writes: &rustkit_bindings::ControlWrites,
     sheets: &Rc<Vec<Stylesheet>>,
     javascript_enabled: bool,
 ) -> Option<rustkit_bindings::ForcedGeometry> {
     if writes.probe.cause != "hidden_style"
-        || writes.probe.other_write_pending
         || writes.probe.layout_write_pending
         || !writes.values.is_empty()
         || !writes.checked.is_empty()
@@ -37076,7 +37445,7 @@ fn svg_content_restyle(
     if svgs.is_empty() {
         return None;
     }
-    let layout = published?.upgrade()?;
+    let layout = current_layout()?;
     let RestylePlan { roots, path, pending } = restyle_plan(document, &svgs).ok()?;
     let started = std::time::Instant::now();
     let baseline = AnimationBaseline::save(lay);
@@ -47516,9 +47885,8 @@ mod pseudo_list_base_tests {
     }
 }
 
-// Real Engine (Compositor wants a device) — macOS only, like
-// element_identity_tests.
-#[cfg(all(test, target_os = "macos"))]
+// The cascade tests use a real Engine, also available in headless builds.
+#[cfg(all(test, any(target_os = "macos", feature = "headless")))]
 mod rule_prefilter_tests {
     use super::*;
 
@@ -47620,6 +47988,27 @@ mod rule_prefilter_tests {
         assert!(ancestor_filter_admits(&chain, &[ancestor_key_hash(b'<', "SECTION")]));
     }
 
+    #[test]
+    fn simple_selectors_leave_the_ancestor_filter_unbuilt() {
+        let chain = [ancestor("main", &["page"], None)];
+        let _scope = AncestorFilterScope::install(&chain);
+        let initialized = || ANCESTOR_FILTER.with(|c| c.borrow().as_ref().unwrap().filter.get().is_some());
+        let attributes = attrs(&[("class", "title")]);
+        let matches = |s| SelectorMatcher.selector_matches(s, "p", &attributes, &chain, &[], SiblingContext::SOLE);
+        assert!(matches("p.title"));
+        assert!(!matches(".other"));
+        assert!(!initialized());
+        assert!(matches(".page .title"));
+        assert!(initialized());
+        {
+            let _nested = AncestorFilterScope::install(&[]);
+            assert!(!initialized());
+            assert!(!ancestor_filter_admits(&[], &[ancestor_key_hash(b'.', "page")]));
+        }
+        assert!(initialized());
+        assert!(matches(".page .title"));
+    }
+
     // The filter answers for a suffix of the chain it was built from (its
     // key set is a subset), which is the chain a complex `:is()` member is
     // matched against. Not for a prefix, nor for a disjoint slice.
@@ -47633,6 +48022,9 @@ mod rule_prefilter_tests {
         let missing = [ancestor_key_hash(b'.', "missing")];
         let card = [ancestor_key_hash(b'.', "card")];
         let _scope = AncestorFilterScope::install(&chain);
+        // An early suffix query cannot seed the full filter without .card.
+        assert!(ancestor_filter_admits(&chain[1..], &missing));
+        assert!(ancestor_filter_admits(&chain, &card));
         assert!(!ancestor_filter_admits(&chain[1..], &missing));
         assert!(!ancestor_filter_admits(&chain[2..], &missing));
         assert!(!ancestor_filter_admits(&chain[3..], &missing));
@@ -50635,10 +51027,15 @@ impl AncestorFilter {
     }
 }
 
+struct CascadeAncestors {
+    base: usize,
+    len: usize,
+    filter: std::cell::OnceCell<AncestorFilter>,
+}
+
 thread_local! {
-    /// The filter for the element being styled, with the address and length
-    /// of the ancestor slice it was built from.
-    static ANCESTOR_FILTER: std::cell::RefCell<Option<(usize, usize, AncestorFilter)>> =
+    /// The chain being styled. Most simple rules never query the filter.
+    static ANCESTOR_FILTER: std::cell::RefCell<Option<CascadeAncestors>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -50646,11 +51043,15 @@ thread_local! {
 /// is styled. Dropping it (also on unwind) restores the previous one. The
 /// filter only answers for that slice and its suffixes, which are borrowed
 /// for the scope's whole life, so it can't describe a different chain.
-struct AncestorFilterScope(Option<(usize, usize, AncestorFilter)>);
+struct AncestorFilterScope(Option<CascadeAncestors>);
 
 impl AncestorFilterScope {
     fn install(ancestors: &[Ancestor]) -> Self {
-        let entry = (ancestors.as_ptr() as usize, ancestors.len(), AncestorFilter::of(ancestors));
+        let entry = CascadeAncestors {
+            base: ancestors.as_ptr() as usize,
+            len: ancestors.len(),
+            filter: Default::default(),
+        };
         AncestorFilterScope(ANCESTOR_FILTER.with(|c| c.replace(Some(entry))))
     }
 }
@@ -50671,15 +51072,21 @@ impl Drop for AncestorFilterScope {
 /// any other slice it always says true.
 fn ancestor_filter_admits(ancestors: &[Ancestor], keys: &[u32]) -> bool {
     ANCESTOR_FILTER.with(|c| match &*c.borrow() {
-        Some((base, len, f)) => {
+        Some(chain) => {
             let stride = std::mem::size_of::<Ancestor>();
-            let end = base + len * stride;
+            let end = chain.base + chain.len * stride;
             let ptr = ancestors.as_ptr() as usize;
-            if ptr >= *base && ptr + ancestors.len() * stride == end {
-                keys.iter().all(|&k| f.may_contain(k))
-            } else {
-                true
+            if ptr < chain.base || ptr + ancestors.len() * stride != end {
+                return true;
             }
+            // Only the full slice can seed the filter. A nested selector
+            // asking about a suffix first must take the ordinary walk.
+            let filter = if ptr == chain.base {
+                Some(chain.filter.get_or_init(|| AncestorFilter::of(ancestors)))
+            } else {
+                chain.filter.get()
+            };
+            filter.is_none_or(|f| keys.iter().all(|&k| f.may_contain(k)))
         }
         None => true,
     })
@@ -52776,15 +53183,17 @@ impl RuleBuckets {
     /// Candidate global rule indices for an element, ascending, no repeats.
     fn candidates(&self, tag_name: &str, attributes: &rustkit_dom::AttrMap) -> Vec<u32> {
         let mut out: Vec<u32> = self.universal.clone();
-        if let Some(id) = attributes.get("id") {
-            if let Some(v) = self.by_id.get(id.as_str()) {
+        if !self.by_id.is_empty() {
+            if let Some(v) = attributes.get("id").and_then(|id| self.by_id.get(id)) {
                 out.extend_from_slice(v);
             }
         }
-        if let Some(classes) = attributes.get("class") {
-            for c in classes.split_whitespace() {
-                if let Some(v) = self.by_class.get(c) {
-                    out.extend_from_slice(v);
+        if !self.by_class.is_empty() {
+            if let Some(classes) = attributes.get("class") {
+                for c in classes.split_whitespace() {
+                    if let Some(v) = self.by_class.get(c) {
+                        out.extend_from_slice(v);
+                    }
                 }
             }
         }
@@ -52795,8 +53204,17 @@ impl RuleBuckets {
                 }
             }
         }
-        if let Some(v) = self.by_tag.get(tag_name.to_ascii_lowercase().as_str()) {
-            out.extend_from_slice(v);
+        if !self.by_tag.is_empty() {
+            let folded;
+            let tag = if tag_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                folded = tag_name.to_ascii_lowercase();
+                &folded[..]
+            } else {
+                tag_name
+            };
+            if let Some(v) = self.by_tag.get(tag) {
+                out.extend_from_slice(v);
+            }
         }
         out.sort_unstable();
         out.dedup();
@@ -53829,9 +54247,42 @@ enum StyleShared {
     Check(StyleShareKey),
 }
 
+/// Cache keys, ancestor chains and cloned styles cost more than they save on
+/// heterogeneous trees. Sample each cache independently so a run of unique
+/// elements can still be followed by a long list of identical rows.
+#[derive(Default)]
+struct ShareWindow {
+    probes: usize,
+    initial_hits: usize,
+    remaining_skip: usize,
+}
+
+impl ShareWindow {
+    /// After a window with fewer than one hit in eight, bypass the next
+    /// four windows. Verification always probes the complete tree.
+    fn bypass(&mut self, hits: usize) -> bool {
+        const WINDOW: usize = 512;
+        if self.probes == WINDOW {
+            if hits - self.initial_hits < WINDOW / 8 {
+                self.remaining_skip = 4 * WINDOW;
+            }
+            self.initial_hits = hits;
+            self.probes = 0;
+        }
+        if self.remaining_skip > 0 {
+            self.remaining_skip -= 1;
+            true
+        } else {
+            self.probes += 1;
+            false
+        }
+    }
+}
+
 /// One build's shared styles.
 struct StyleShare {
     verify: bool,
+    window: ShareWindow,
     /// The styles computed so far, each with its share id.
     // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and the map's growth moved every one of them
@@ -53914,6 +54365,7 @@ enum MatchShared {
 /// One build's shared matches.
 struct MatchShare {
     verify: bool,
+    window: ShareWindow,
     /// `RuleIndex::source` of the index the entries' rule numbers belong to.
     source: Option<(usize, usize, usize)>,
     entries: HashMap<MatchShareKey, Rc<MatchShareEntry>>,
@@ -54567,7 +55019,9 @@ impl MatchShareChain {
             // to (its rest is unknown): its own id.
             share.next_chain += 1;
             let fresh = share.next_chain;
-            let id = match rest.filter(|_| child_chain.len() == parent_chain.len() + 1) {
+            // A skipped parent still gets a unique chain id. Its children may
+            // start probing again while the parent is on the stack.
+            let id = match rest.filter(|_| share.window.remaining_skip == 0 && child_chain.len() == parent_chain.len() + 1) {
                 Some(rest) => {
                     let (tag, classes, id, attributes) = &**nearest;
                     let named = id.clone().filter(|id| ix.reads.ids.contains(id));
@@ -54624,6 +55078,10 @@ fn match_share_lookup(
                 return MatchShared::Untracked;
             }
         };
+        if !share.verify && share.window.bypass(share.hits) {
+            share.untracked += 1;
+            return MatchShared::Untracked;
+        }
         let key = ix.reads.key(chain, tag_name, attributes);
         match share.entries.get(&key) {
             Some(entry) => {
@@ -54708,6 +55166,7 @@ impl StyleShareScope {
         }
         let share = StyleShare {
             verify: mode == StyleShareMode::Verify,
+            window: ShareWindow::default(),
             styles: Default::default(),
             parents: Vec::new(),
             parent_styles: Default::default(),
@@ -54720,6 +55179,7 @@ impl StyleShareScope {
             parent_mismatches: 0,
             matches: (mode != StyleShareMode::StyleOnly).then(|| MatchShare {
                 verify: mode == StyleShareMode::Verify,
+                window: ShareWindow::default(),
                 source: None,
                 entries: HashMap::new(),
                 chain_ids: HashMap::new(),
@@ -54856,6 +55316,13 @@ fn style_share_lookup(parent: &ComputedStyle, key: impl FnOnce() -> StyleShareKe
                 return StyleShared::Untracked;
             }
         };
+        // As with an unknown parent, give this style its own id so a
+        // descendant can resume sharing without conflating inherited styles.
+        if !share.verify && share.window.bypass(share.hits) {
+            share.untracked += 1;
+            share.last_id = Some(share.fresh_id());
+            return StyleShared::Untracked;
+        }
         let mut key = key();
         key.parent = parent_id;
         let found = share
@@ -54959,6 +55426,124 @@ fn animation_repaint_enabled() -> bool {
 /// the `::before`/`::after` it was generated for (CH2.E16).
 fn animation_key_of(b: &LayoutBox) -> Option<usize> {
     b.node_id.or(b.pseudo_animation_key)
+}
+
+/// Extra space around the viewport for glyph overhang and pixel rounding.
+const OUT_OF_VIEW_SLACK: f32 = 64.0;
+
+/// Whether every box an animation frame changes (`by_node`) paints wholly
+/// outside `viewport` (scroll x, scroll y, width, height), so the frame
+/// changes nothing on screen. A box inside an ancestor that clips its
+/// overflow is bounded by that ancestor's border box (railway's marquees).
+/// Conservative: a changed element with no box, a box under a transform or a
+/// fixed or sticky box (outside any clip), a positioned box under a clip, or
+/// a box whose subtree has a shadow or a filter, counts as in view.
+fn frame_out_of_view(
+    root: &LayoutBox,
+    by_node: &HashMap<usize, &layout_ctx::FrameChange>,
+    viewport: (f32, f32, f32, f32),
+) -> bool {
+    use rustkit_layout::Position;
+    let (vx, vy, vw, vh) = viewport;
+    let view = rustkit_layout::Rect::new(
+        vx - OUT_OF_VIEW_SLACK,
+        vy - OUT_OF_VIEW_SLACK,
+        vw + 2.0 * OUT_OF_VIEW_SLACK,
+        vh + 2.0 * OUT_OF_VIEW_SLACK,
+    );
+    // The subtree's border boxes, or `None` when something in it can paint
+    // past them or somewhere else.
+    fn subtree_bounds(b: &LayoutBox) -> Option<(f32, f32, f32, f32)> {
+        if matches!(b.position, Position::Fixed | Position::Sticky)
+            || b.style.outline.style != rustkit_css::OutlineStyle::None
+            || !b.style.box_shadows.is_empty()
+            || !b.style.filter.is_empty()
+            || !b.style.backdrop_filter.is_empty()
+        {
+            return None;
+        }
+        let r = b.dimensions.border_box();
+        if ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut out = (r.x, r.y, r.x + r.width, r.y + r.height);
+        for child in &b.children {
+            if !child.style.effective_transform().is_identity() {
+                return None;
+            }
+            let c = subtree_bounds(child)?;
+            out = (out.0.min(c.0), out.1.min(c.1), out.2.max(c.2), out.3.max(c.3));
+        }
+        Some(out)
+    }
+    // The bounds after the box's own translation.
+    fn painted_bounds(b: &LayoutBox) -> Option<(f32, f32, f32, f32)> {
+        let bounds = subtree_bounds(b)?;
+        let transform = b.style.effective_transform();
+        if transform.is_identity() {
+            return Some(bounds);
+        }
+        let border = b.dimensions.border_box();
+        let m = transform.to_matrix(border.width, border.height);
+        // Translations preserve the overhang allowance. Scaling, skew or
+        // rotation can magnify ink beyond it, so leave these to the painter.
+        if m[..4] != [1.0, 0.0, 0.0, 1.0] || !m[4].is_finite() || !m[5].is_finite() {
+            return None;
+        }
+        Some((bounds.0 + m[4], bounds.1 + m[5], bounds.2 + m[4], bounds.3 + m[5]))
+    }
+    // Every changed box. `unknown`: an ancestor moves it where its laid-out
+    // place does not say (a transform, fixed or sticky). `clip`: the border
+    // box of the nearest ancestor that clips its overflow, which bounds where
+    // anything in it paints however it is scrolled or transformed (unless it
+    // is positioned and may escape the clip).
+    fn walk(
+        b: &LayoutBox,
+        by_node: &HashMap<usize, &layout_ctx::FrameChange>,
+        unknown: bool,
+        clip: Option<(f32, f32, f32, f32)>,
+        view: &rustkit_layout::Rect,
+        found: &mut std::collections::HashSet<usize>,
+    ) -> bool {
+        let in_view = |(x0, y0, x1, y1): (f32, f32, f32, f32)| {
+            x1 > view.x && x0 < view.x + view.width && y1 > view.y && y0 < view.y + view.height
+        };
+        if let Some(key) = animation_key_of(b).filter(|key| by_node.contains_key(key)) {
+            found.insert(key);
+            let bounds = match clip {
+                Some(clip) => Some(clip),
+                None if unknown => None,
+                None => painted_bounds(b),
+            };
+            match bounds {
+                Some(bounds) if [bounds.0, bounds.1, bounds.2, bounds.3].iter().all(|v| v.is_finite()) && !in_view(bounds) => {}
+                _ => return false,
+            }
+        }
+        let transformed = !b.style.effective_transform().is_identity();
+        let clips = b.style.overflow_x.clips_content() && b.style.overflow_y.clips_content();
+        let (unknown, clip) = match clip {
+            // Under a clip, only a box that may escape it (positioned) loses the bound.
+            Some(_) => (unknown, clip),
+            None => (unknown || transformed || !b.style.filter.is_empty()
+                || matches!(b.position, Position::Fixed | Position::Sticky), clip),
+        };
+        // This box's own clip, when its border box is where it paints.
+        let clip = match clip {
+            None if clips && !unknown => {
+                let r = b.dimensions.border_box();
+                Some((r.x, r.y, r.x + r.width, r.y + r.height))
+            }
+            clip => clip,
+        };
+        b.children.iter().all(|child| {
+            let escapes = clip.is_some() && matches!(child.position, Position::Absolute | Position::Fixed | Position::Sticky);
+            let (unknown, clip) = if escapes { (true, None) } else { (unknown, clip) };
+            walk(child, by_node, unknown, clip, view, found)
+        })
+    }
+    let mut found = std::collections::HashSet::new();
+    walk(root, by_node, false, None, &view, &mut found) && by_node.keys().all(|key| found.contains(key))
 }
 
 /// Whether a box is an element's own (not a text run, an anonymous box or
@@ -55808,35 +56393,30 @@ fn root_scrollbar_bars(
     rustkit_layout::scroll::bar_geometry(port, (width, 0.0), (0.0, max.1), scroll)
 }
 
-/// The frame's list with the viewport's styled scrollbar over it, held
-/// against the window's scroll. A frame without one is the list as is.
-fn with_root_scrollbar(
-    list: Option<Arc<DisplayList>>,
+/// Only the thumb moves on a scroll. Keep the page's Arc intact and
+/// paint the viewport bars last, outside the page's scroll translation.
+fn root_scrollbar_overlay(
     layout: Option<&LayoutBox>,
     viewport: (u32, u32),
     scroll: (f32, f32),
     max: (f32, f32),
-) -> Option<Arc<DisplayList>> {
-    let (Some(base), Some(root)) = (list.as_ref(), layout) else {
-        return list;
-    };
-    let Some(look) = rustkit_layout::scroll::ScrollbarLook::of(&root.style) else {
-        return list;
-    };
+) -> Option<Arc<[rustkit_layout::DisplayCommand]>> {
+    use rustkit_layout::DisplayCommand;
+    let root = layout?;
+    let look = rustkit_layout::scroll::ScrollbarLook::of(&root.style)?;
     let bars = root_scrollbar_bars(root, viewport, scroll, max);
     if bars.is_empty() {
-        return list;
+        return None;
     }
-    let mut combined = DisplayList::clone(base);
-    combined.commands.push(rustkit_layout::DisplayCommand::PushViewportFixed);
-    combined.commands.extend(rustkit_layout::scroll::paint_bars(
+    let mut commands = rustkit_layout::scroll::paint_bars(
         look,
         &bars,
         root.scrollbar_thumb_hovered.get(),
         16.0,
-    ));
-    combined.commands.push(rustkit_layout::DisplayCommand::PopViewportFixed);
-    Some(Arc::new(combined))
+    );
+    commands.insert(0, DisplayCommand::PushViewportFixed);
+    commands.push(DisplayCommand::PopViewportFixed);
+    Some(commands.into())
 }
 
 /// The build a set of written elements needs: the topmost of them (`roots`), the elements above
@@ -55949,7 +56529,7 @@ fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]
         if let (Some(identity), Some(raw)) = (b.identity.as_mut(), b.node_id) {
             if let Some(selector) = selectors.get(&raw) {
                 if identity.selector != *selector {
-                    identity.selector = selector.clone();
+                    Arc::make_mut(identity).selector = selector.clone();
                 }
             }
         }
@@ -56054,7 +56634,7 @@ fn first_box_difference(a: &LayoutBox, b: &LayoutBox, path: &mut Vec<usize>) -> 
     let shallow = |x: &LayoutBox| {
         let mut x = x.clone();
         x.children.clear();
-        x.style = Box::new(ComputedStyle::new());
+        x.style = ComputedStyle::new().into();
         format!("{x:?}")
     };
     let (sa, sb) = (shallow(a), shallow(b));
@@ -56158,11 +56738,10 @@ fn differing_fields(a: &str, b: &str) -> String {
 /// renumbered, they read what a full build would give them. boxes-verify compares them.
 fn number_in_document_order(tree: &mut LayoutBox) {
     fn walk(b: &mut LayoutBox, seen: &mut HashMap<usize, usize>) {
-        if let Some(identity) = b.identity.as_mut() {
+        if let Some(identity) = b.identity() {
             let next = seen.len() + 1;
             let number = *seen.entry(identity.element_id).or_insert(next);
-            identity.element_id = number;
-            b.element_id = Some(number);
+            b.renumber(number);
         }
         for c in b.children.iter_mut() {
             walk(c, seen);
@@ -56184,19 +56763,13 @@ fn max_element_id(tree: &LayoutBox) -> usize {
 /// tree has.
 fn number_spliced_boxes(fresh: &mut LayoutBox, kept: Option<&LayoutBox>, next: &mut usize) {
     fn mark(b: &mut LayoutBox) {
-        if let Some(identity) = b.identity.as_mut() {
-            identity.element_id = usize::MAX;
-            b.element_id = Some(usize::MAX);
-        }
+        b.renumber(usize::MAX);
         b.children.iter_mut().for_each(mark);
     }
     fn fill(b: &mut LayoutBox, next: &mut usize) {
-        if let Some(identity) = b.identity.as_mut() {
-            if identity.element_id == usize::MAX {
-                identity.element_id = *next;
-                b.element_id = Some(*next);
-                *next += 1;
-            }
+        if b.identity().is_some_and(|identity| identity.element_id == usize::MAX) {
+            b.renumber(*next);
+            *next += 1;
         }
         for c in b.children.iter_mut() {
             fill(c, next);
@@ -56212,7 +56785,20 @@ fn number_spliced_boxes(fresh: &mut LayoutBox, kept: Option<&LayoutBox>, next: &
 /// Whether the kept tree has boxes of `root`'s element or its DOM descendants outside the first box
 /// of `root` (`box_of_node`): the pieces of an inline split around a block or a `<br>`, and the boxes
 /// hoisted between them. A node the document no longer has answers true (no splice).
-fn kept_boxes_outside_the_root(tree: &LayoutBox, document: &Document, root: usize) -> bool {
+fn kept_boxes_outside_the_root(
+    tree: &LayoutBox,
+    document: &Document,
+    root: usize,
+    counts: &mut Option<rustkit_layout::hashers::FxHashMap<usize, usize>>,
+) -> bool {
+    fn index(b: &LayoutBox, counts: &mut rustkit_layout::hashers::FxHashMap<usize, usize>) {
+        if let Some(raw) = b.node_id {
+            *counts.entry(raw).or_default() += 1;
+        }
+        for child in &b.children {
+            index(child, counts);
+        }
+    }
     fn collect(node: &rustkit_dom::Node, ids: &mut std::collections::HashSet<usize>) {
         ids.insert(node.id.raw());
         for child in node.children() {
@@ -56226,10 +56812,15 @@ fn kept_boxes_outside_the_root(tree: &LayoutBox, document: &Document, root: usiz
     let Some(node) = document.get_node(rustkit_dom::NodeId::new(root)) else {
         return true;
     };
+    let counts = counts.get_or_insert_with(|| {
+        let mut counts = Default::default();
+        index(tree, &mut counts);
+        counts
+    });
     let mut ids = std::collections::HashSet::new();
     collect(&node, &mut ids);
     let inside = box_of_node(tree, root).map_or(0, |k| count(k, &ids));
-    count(tree, &ids) != inside
+    ids.iter().filter_map(|id| counts.get(id)).sum::<usize>() != inside
 }
 
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
@@ -56381,8 +56972,8 @@ fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
         return;
     }
     fresh.element_id = kept.element_id;
-    if let (Some(f), Some(k)) = (fresh.identity.as_mut(), kept.identity.as_ref()) {
-        f.element_id = k.element_id;
+    if let Some(k) = kept.identity() {
+        fresh.renumber(k.element_id);
     }
     if fresh.children.len() == kept.children.len() {
         for (f, k) in fresh.children.iter_mut().zip(&kept.children) {
@@ -56632,7 +57223,7 @@ struct StyleMemo {
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and unboxed tables of them cost
     /// the recording build more in fresh pages and rehash copies than the
     /// replay saves (wikipedia: ~11k entries).
-    styles: HashMap<rustkit_dom::NodeId, Box<ComputedStyle>>,
+    styles: HashMap<rustkit_dom::NodeId, LayoutStyle>,
     /// `::before`/`::after` cascades; None records that no rule matched.
     pseudos: HashMap<(rustkit_dom::NodeId, Pseudo), Option<Box<ComputedStyle>>>,
     in_build: Option<MemoUse>,
@@ -56972,12 +57563,11 @@ fn absolutize_root_font_size(style: &mut ComputedStyle, viewport: Option<(f32, f
 
 /// The cascade for `node`, through the memo when the build in progress has
 /// one. `compute` is the full cascade; it runs outside the memo's borrow.
-/// Boxed, because that is what a `LayoutBox` holds: a replayed style is
-/// cloned once, straight into the box it ends up in.
+/// Share the memo entry with its layout box until a style write separates them.
 fn memoized_style(
     node: rustkit_dom::NodeId,
     compute: impl FnOnce() -> ComputedStyle,
-) -> Box<ComputedStyle> {
+) -> LayoutStyle {
     memoized_element_style(node, None, compute)
 }
 
@@ -56989,7 +57579,7 @@ fn memoized_element_style(
     node: rustkit_dom::NodeId,
     dom_parent: Option<rustkit_dom::NodeId>,
     compute: impl FnOnce() -> ComputedStyle,
-) -> Box<ComputedStyle> {
+) -> LayoutStyle {
     // In a retained build: Some(true) replays, Some(false) cascades and keeps.
     let retained = STYLE_MEMO.with(|m| {
         let slot = m.borrow();
@@ -57019,10 +57609,10 @@ fn memoized_element_style(
                 memo.hits += 1;
                 memo.styles.get(&node).cloned()
             });
-            hit.unwrap_or_else(|| Box::new(compute()))
+            hit.unwrap_or_else(|| LayoutStyle::from(compute()))
         }
         Some((false, serves)) => {
-            let fresh = Box::new(compute());
+            let fresh = LayoutStyle::from(compute());
             STYLE_MEMO.with(|m| {
                 if let Some(memo) = m.borrow_mut().as_mut() {
                     memo.stale.remove(&node);
@@ -57097,14 +57687,14 @@ impl Drop for RetainParent {
 fn memoized_style_through_memo(
     node: rustkit_dom::NodeId,
     compute: impl FnOnce() -> ComputedStyle,
-) -> Box<ComputedStyle> {
+) -> LayoutStyle {
     through_memo(
         |m| &mut m.styles,
         node,
         |s| s.clone(),
         |b| b.clone(),
         |b, s| same_computed_style(b, s),
-        || Box::new(compute()),
+        || LayoutStyle::from(compute()),
     )
 }
 
@@ -57568,6 +58158,30 @@ mod style_share_tests {
         assert!(!stored(&plain), "an id a rule names tells the chains apart");
         assert!(stored(&other), "an id no rule names does not");
         assert!(matches!(match_share_lookup(&ix, "li", &none, &top), MatchShared::Untracked));
+    }
+
+    #[test]
+    fn sharing_resumes_for_repeated_children_after_a_run_of_unique_elements() {
+        let e = engine();
+        let mut page = String::from("<!doctype html><style>.red span { color: red } .blue span { color: blue }</style>");
+        for i in 0..2100 {
+            page.push_str(&format!("<div class='v{i}' style='width:{i}px'></div>"));
+        }
+        // The first parent's children cross the end of the bypass window.
+        for class in ["red", "blue"] {
+            page.push_str(&format!("<div class='{class}'>"));
+            page.push_str(&"<span>x</span>".repeat(800));
+            page.push_str("</div>");
+        }
+        let (full, _) = paint_page(&e, &page, StyleShareMode::Off);
+        let (shared, (hits, misses, _, _)) = paint_page(&e, &page, StyleShareMode::Share);
+        let (match_hits, match_misses, _) = match_share_last();
+        assert!(hits > 1000 && misses < 600, "styles: {hits} hits, {misses} misses");
+        assert!(match_hits > 1000 && match_misses < 600, "matches: {match_hits} hits, {match_misses} misses");
+        assert_eq!(shared, full);
+        let (_, (_, misses, mismatches, parents)) = paint_page(&e, &page, StyleShareMode::Verify);
+        assert!(misses >= 2100 && match_share_last().1 >= 2100, "verify must check the whole tree");
+        assert_eq!((mismatches, parents, match_share_last().2), (0, 0, 0));
     }
 
     #[test]
@@ -59161,6 +59775,19 @@ mod windows_a_leg_pins {
         let body = &layout.children[0];
         let row = &body.children[0];
         assert_eq!(row.children.len(), 2, "row should have exactly two element children, got {}", row.children.len());
+    }
+
+    #[test]
+    fn joining_three_text_nodes_keeps_character_offsets_and_the_next_element() {
+        let e = engine();
+        let layout = layout_of(&e, "<body><div>é <!--a--> two <!--b--> 三<b>end</b></div></body>");
+        let row = &layout.children[0].children[0];
+        assert_eq!(row.children.len(), 2);
+        let run = &row.children[0];
+        assert!(matches!(&run.box_type, BoxType::Text(text) if text == "é two 三"));
+        let sources: Vec<_> = run.text_sources.iter().map(|s| (s.at, s.skip, s.len)).collect();
+        assert_eq!(sources, [(0, 0, 2), (2, 1, 4), (6, 1, 1)]);
+        assert!(matches!(&row.children[1].children[0].box_type, BoxType::Text(text) if text == "end"));
     }
 }
 

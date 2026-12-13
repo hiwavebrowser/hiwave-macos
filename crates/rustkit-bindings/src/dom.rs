@@ -451,7 +451,7 @@ pub(crate) struct DomHost {
     /// One of those can cancel it: a listener that is not passive, or a
     /// handler (never passive). Without one the engine does not ask which
     /// listeners are on the path; the wheel goes after the scroll.
-    wheel_blocking: std::cell::Cell<bool>,
+    wheel_blocking: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A wheel handler attribute (`onwheel`, `onmousewheel`) was parsed or
     /// written in this document: it can hear and cancel the wheel.
     wheel_handler_attribute: std::cell::Cell<bool>,
@@ -1157,7 +1157,11 @@ impl DomHost {
     }
 
     pub(crate) fn wheel_blocking(&self) -> bool {
-        self.wheel_blocking.get()
+        self.wheel_blocking.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn wheel_blocking_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.wheel_blocking.clone()
     }
 
     /// A wheel handler attribute was written or parsed: something can hear
@@ -1166,7 +1170,7 @@ impl DomHost {
         if name.eq_ignore_ascii_case("onwheel") || name.eq_ignore_ascii_case("onmousewheel") {
             self.wheel_handler_attribute.set(true);
             self.wants_wheel.set(true);
-            self.wheel_blocking.set(true);
+            self.wheel_blocking.store(true, std::sync::atomic::Ordering::Release);
         }
     }
 
@@ -1179,7 +1183,7 @@ impl DomHost {
         // A new document: what can hear the wheel is learned again, from
         // its handler attributes now and its listeners as they come.
         self.wants_wheel.set(false);
-        self.wheel_blocking.set(false);
+        self.wheel_blocking = Default::default();
         self.wheel_handler_attribute.set(false);
         let mut pending = vec![document.root().clone()];
         while let Some(node) = pending.pop() {
@@ -1459,6 +1463,11 @@ fn first_with_id(document: &Document, id: &str) -> Option<Rc<Node>> {
 /// or one of its ancestors, climbing from a shadow root to its host, so a
 /// host cannot be inserted into its own shadow tree?
 fn is_host_including_inclusive_ancestor(ancestor: &Rc<Node>, node: &Rc<Node>) -> bool {
+    // A new leaf cannot contain the destination. A childless host
+    // can still contain it through its shadow root.
+    if ancestor.first_child().is_none() && ancestor.shadow_root().is_none() {
+        return ancestor.id == node.id;
+    }
     let mut current = Some(node.clone());
     while let Some(n) = current {
         if n.id == ancestor.id {
@@ -1509,17 +1518,17 @@ fn pre_insert(
         other => other,
     };
     // Inserting a fragment inserts its children, in order, and empties it.
-    let nodes = if is_fragment(node) {
-        node.children()
-    } else {
-        vec![node.clone()]
-    };
-    for node in nodes {
+    let insert = |node: Rc<Node>| {
         node.remove_from_parent();
         match &child {
             Some(c) => parent.insert_before(node, c.clone()),
             None => parent.append_child(node),
         }
+    };
+    if is_fragment(node) {
+        node.children().into_iter().for_each(insert);
+    } else {
+        insert(node.clone());
     }
     Ok(())
 }
@@ -1628,9 +1637,10 @@ fn adopt_template_contents(
     }
 }
 
-/// `mutate(gen, op, parentId, nodeId, childId)`: one tree write. Answers
-/// null on success, else the DOMException name to throw.
-fn mutate(host: &DomHost, args: &[JsValue]) -> Result<(), &'static str> {
+/// Whether this insertion can skip the frame hook. The common element
+/// arrives empty or carrying just its text. Fragments need the hook even
+/// after they have emptied into their destination.
+fn mutate(host: &DomHost, args: &[JsValue]) -> Result<bool, &'static str> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Err("NotFoundError");
     };
@@ -1641,11 +1651,13 @@ fn mutate(host: &DomHost, args: &[JsValue]) -> Result<(), &'static str> {
                 Some(_) => Some(host.node_at(args, 4).ok_or("NotFoundError")?),
             };
             let replacing = matches!(args.get(5), Some(JsValue::Boolean(true)));
-            pre_insert(&parent, &node, child, replacing)
+            pre_insert(&parent, &node, child, replacing)?;
+            Ok(node.tag_name().is_some_and(|tag| !tag.eq_ignore_ascii_case("iframe"))
+                && node.first_child().is_none_or(|c| c.is_text() && c.next_sibling().is_none()))
         }
         Some("remove") if is_child_of(&node, &parent) => {
             node.remove_from_parent();
-            Ok(())
+            Ok(false)
         }
         Some("remove") => Err("NotFoundError"),
         _ => Err("NotSupportedError"),
@@ -3679,7 +3691,7 @@ pub(crate) fn install(
             let host = h.borrow();
             let attribute = host.wheel_handler_attribute.get();
             host.wants_wheel.set(matches!(args.first(), Some(JsValue::Boolean(true))) || attribute);
-            host.wheel_blocking.set(matches!(args.get(1), Some(JsValue::Boolean(true))) || attribute);
+            host.wheel_blocking.store(matches!(args.get(1), Some(JsValue::Boolean(true))) || attribute, std::sync::atomic::Ordering::Release);
             JsValue::Null
         }),
     )?;
@@ -3818,7 +3830,7 @@ pub(crate) fn install(
             let records = mutate_records(&host, args);
             let (reach, cause) = mutate_reach(&host, args, &d);
             match mutate(&host, args) {
-                Ok(()) => {
+                Ok(no_frames) => {
                     let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
                     let mut log = l.borrow_mut();
                     for record in records {
@@ -3831,7 +3843,7 @@ pub(crate) fn install(
                     });
                     // Pin §3.3: a structure insert/remove/move restyles.
                     reach.mark(&d, DomDirty::Style, cause, logged);
-                    JsValue::Null
+                    JsValue::Boolean(no_frames)
                 }
                 Err(name) => JsValue::String(name.to_string()),
             }
@@ -5148,22 +5160,28 @@ const WRAPPERS_JS: &str = r#"
     function write(op, parent, node, child, method, replacing) {
         var p = slotOf(parent), n = nodeArg(node, method);
         // DOM-NODE-TABLE: a tree held weakly goes back to strong before it changes.
-        promote(parent); promote(node); if (child != null) promote(child);
+        if (p.tok) promote(parent);
+        if (n.tok) promote(node);
+        if (child != null) promote(child);
         var c = child == null ? null : here(nodeArg(child, method));
         var isCharData = n.t === 3 || n.t === 8;
         var m = HOOKS.mutation && HOOKS.mutation.tree(op, parent, node, child);
-        var inserted = op === 'insert' && HOOKS.scripts && HOOKS.scripts.inserting(node, parent);
+        var inserted = op === 'insert' && HOOKS.freshScripts && HOOKS.scripts.inserting(node, parent);
         // A fragment's frames are read before it empties (web_frames.js `before`).
         var inside = op === 'insert' && n.t === 11 && HOOKS.frames ? HOOKS.frames.before(node) : null;
-        var err = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
-        if (err) throw new DOMException("Failed to execute '" + method + "' on 'Node'.", err);
+        var noFrames = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
+        if (typeof noFrames === 'string') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", noFrames);
         if (m) m();
         if (inserted) inserted();
-        if (!isCharData && HOOKS.frames) HOOKS.frames.tree(op, node, parent, inside, n.t);
+        // A callback could have added frames since the host's check.
+        if (!isCharData && (!noFrames || inserted || m) && HOOKS.frames) HOOKS.frames.tree(op, node, parent, inside, n.t);
         return node;
     }
     Node.prototype.appendChild = function (node) {
-        return write('insert', this, node, null, 'appendChild');
+        var after = HOOKS.appending && HOOKS.appending(node);
+        var result = write('insert', this, node, null, 'appendChild');
+        if (after) after();
+        return result;
     };
     Node.prototype.insertBefore = function (node, child) {
         if (arguments.length < 2) {
@@ -7232,9 +7250,11 @@ const WRAPPERS_JS: &str = r#"
         var s = node && node[SLOT], d = doc && doc[SLOT];
         if (s && d && s.gen === gen && d.gen === gen) N.write(gen, 'adoptTo', s.id, d.id);
     };
-    Document.prototype.createElement = function (tag) {
+    // The custom element constructor also needs to create an unupgraded
+    // element, without re-entering its own definition.
+    HOOKS.createPlain = function (doc, tag) {
         tag = typeof tag === 'string' ? tag : String(tag);
-        var d = this && this[SLOT];
+        var d = doc && doc[SLOT];
         var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
         var r = N.write(gen, 'create:element', tag, ownerId);
         if (typeof r === 'string') {
@@ -7254,6 +7274,10 @@ const WRAPPERS_JS: &str = r#"
         // Only a <script> is told of its creation (`created` answers for anything else with no change).
         if (lt === 'script' && HOOKS.scripts) HOOKS.scripts.created(el);
         return el;
+    };
+    Document.prototype.createElement = function (tag) {
+        var el = HOOKS.createPlain(this, tag);
+        return HOOKS.createdElement ? HOOKS.createdElement(el) : el;
     };
     Document.prototype.createTextNode = function (data) {
         var d = this && this[SLOT];

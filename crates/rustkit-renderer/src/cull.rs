@@ -181,6 +181,7 @@ pub(crate) fn paint_bounds(cmd: &DisplayCommand) -> Option<Rect> {
             reach = width.abs();
             points_box(points)?
         }
+        DisplayCommand::FillQuads { quads, .. } => points_box(quads.as_flattened())?,
         DisplayCommand::FillPolygon { points, .. } | DisplayCommand::GradientPolygon { points, .. } => {
             points_box(points)?
         }
@@ -309,6 +310,7 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
         | C::FillEllipse { .. }
         | C::Line { .. }
         | C::Polyline { .. }
+        | C::FillQuads { .. }
         | C::FillPolygon { .. }
         | C::GradientPolygon { .. }
         | C::StrokePolygon { .. } => (Batch::Image, None),

@@ -1518,6 +1518,218 @@ mod tests {
         assert!(page.exited(), "the page ignored the interrupt");
     }
 
+    // A dialog blocks the page thread until the window answers it. This
+    // checks ordering without a timing threshold or a busy loop in JS.
+    #[test]
+    fn window_receives_scroll_before_scroll_and_passive_wheel_script() {
+        for listener in ["scroll", "wheel"] {
+            let page = page();
+            let mut loaded = page.load_html(&format!(
+                "<body style='margin:0;height:4000px'><script>
+                 addEventListener('{listener}', function () {{
+                     confirm('paused');
+                     document.body.style.background = 'red';
+                 }}, {{passive:true,once:true}});
+                 </script></body>"
+            ));
+            assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+            page.input(PageInput::ScrollAt {
+                window: None, x: 40.0, y: 40.0, dx: 0.0, dy: -100.0, gesture: true, began: true,
+            });
+            let mut first = None;
+            let mut answered = false;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            'events: loop {
+                for event in page.poll() {
+                    match event {
+                        PageEvent::Commit(frame) if frame.scroll_offset.1 == 100.0 => {
+                            if let Some(generation) = first {
+                                assert!(answered && frame.generation > generation,
+                                    "{listener}: repeated the initial scroll commit");
+                                break 'events;
+                            }
+                            first = Some(frame.generation);
+                        }
+                        PageEvent::Dialog { reply, .. } => {
+                            reply.answer(crate::DialogAnswer::Accept);
+                            assert!(first.is_some(), "{listener} held up the scroll frame");
+                            answered = true;
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(Instant::now() < deadline, "{listener}: first={first:?}, answered={answered}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    fn window_page(body: &str) -> (ContentThread, crate::FrameCommit) {
+        let page = page();
+        let mut loaded = page.load_html(&format!(
+            "<!doctype html><body style='margin:0;height:4000px'>{body}</body>"
+        ));
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        let frame = next_scroll_frame(&page, 0.0);
+        (page, frame)
+    }
+
+    fn next_scroll_frame(page: &ContentThread, y: f32) -> crate::FrameCommit {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            for event in page.poll() {
+                if let PageEvent::Commit(frame) = event {
+                    if frame.scroll_offset.1 == y && frame.max_scroll_offset.1 > 0.0 {
+                        return frame;
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "no frame at {y}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn send_step(page: &ContentThread, window: crate::WheelStep, dy: f32, began: bool) {
+        page.input(PageInput::ScrollAt {
+            window: Some(window), x: 10.0, y: 10.0, dx: 0.0, dy, gesture: true, began,
+        });
+    }
+
+    #[test]
+    fn window_scroll_moves_during_a_page_stall_and_hit_tests_in_order() {
+        let (page, mut frame) = window_page(
+            "<div style='height:200px'></div><a href='https://example.org/target' style='display:block;height:50px'>link</a>
+            <script>var wheelSum=0, scrolled=0;
+            addEventListener('wheel',e=>wheelSum+=e.deltaY,{passive:true});
+            addEventListener('scroll',()=>scrolled=scrollY);</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        let mut blocked = page.eval("confirm('hold')");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let reply = 'wait: loop {
+            for event in page.poll() {
+                if let PageEvent::Dialog { reply, .. } = event {
+                    break 'wait reply;
+                }
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let list = frame.list.clone().unwrap();
+        for i in 0..4 {
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -50.0), i == 0, None);
+            assert!(step.moved());
+            send_step(&page, step, -50.0, i == 0);
+        }
+        assert_eq!(frame.scroll_offset.1, 200.0);
+        assert!(std::sync::Arc::ptr_eq(&list, frame.list.as_ref().unwrap()));
+        let (answer, mut link) = tokio::sync::oneshot::channel();
+        page.input(PageInput::LinkAt { x: 10.0, y: 10.0, reply: answer });
+        let last = window.step(&mut frame, (10.0, 10.0), (0.0, -75.0), false, None);
+        send_step(&page, last, -75.0, false);
+        assert_eq!(frame.scroll_offset.1, 275.0);
+        reply.answer(crate::DialogAnswer::Accept);
+        wait_recv(&mut blocked, Duration::from_secs(5)).unwrap().unwrap();
+        let hit = wait_recv(&mut link, Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(hit, "https://example.org/target");
+        let mut caught = next_scroll_frame(&page, 275.0);
+        window.reconcile(&mut caught);
+        assert_eq!(caught.scroll_offset.1, 275.0);
+        let mut probe = page.eval("[scrollY, wheelSum, scrolled].join(',')");
+        let seen = wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap();
+        assert!(seen.contains("275,275,275"), "{seen}");
+    }
+
+    #[test]
+    fn window_scroll_respects_live_blocking_listeners_and_inner_regions() {
+        let (page, mut frame) = window_page(
+            "<div style='width:100px;height:80px;overflow:auto'><div style='height:400px'></div></div>"
+        );
+        let mut window = crate::WindowScroll::default();
+        assert!(!window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), true, None).moved());
+        let mut outside = frame.clone();
+        assert!(window.step(&mut outside, (300.0, 100.0), (0.0, -20.0), true, None).moved());
+        let mut add = page.eval("addEventListener('wheel', e=>e.preventDefault(), {passive:false})");
+        wait_recv(&mut add, Duration::from_secs(5)).unwrap().unwrap();
+        let mut window = crate::WindowScroll::default();
+        let step = window.step(&mut frame, (300.0, 100.0), (0.0, -20.0), true, None);
+        assert!(!step.moved());
+        send_step(&page, step, -20.0, true);
+        let mut probe = page.eval("String(scrollY)");
+        assert_eq!(wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap(), "String(\"0\")");
+    }
+
+    #[test]
+    fn window_scroll_adopts_a_page_routed_start_and_ignores_older_offsets() {
+        let (page, mut frame) = window_page(
+            "<script>addEventListener('wheel',()=>{}, {passive:false})</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        let start = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), true, None);
+        assert!(!start.moved());
+        send_step(&page, start, -20.0, true);
+        let mut first = next_scroll_frame(&page, 20.0);
+        window.reconcile(&mut first);
+        let mut stale = first.clone();
+        let next = window.step(&mut first, (10.0, 10.0), (0.0, -50.0), false, None);
+        assert!(next.moved());
+        window.reconcile(&mut stale);
+        assert_eq!(stale.scroll_offset.1, 70.0);
+        let mut newer_doc = stale.clone();
+        newer_doc.nav_generation += 1;
+        newer_doc.scroll_offset.1 = 0.0;
+        window.reconcile(&mut newer_doc);
+        assert_eq!(newer_doc.scroll_offset.1, 0.0);
+    }
+
+    #[test]
+    fn window_scroll_clamps_at_edges_reverses_and_respects_frame_boundaries() {
+        let (_page, mut frame) = window_page("tall");
+        let mut window = crate::WindowScroll::default();
+        let origin = Instant::now();
+        let mut pending = Vec::new();
+        let max = frame.max_scroll_offset.1;
+        for (i, (ms, dy)) in [(0, -10.0), (5, -max), (7, 35.0), (20, 10.0)].into_iter().enumerate() {
+            let mark = crate::InputMark {
+                seq: i as u64, at: origin + Duration::from_millis(ms), kind: crate::InputClass::Wheel,
+            };
+            let step = window.step(&mut frame, (5.0, 5.0), (0.0, dy), i == 0, Some(mark));
+            assert!(step.moved());
+            assert_eq!(frame.inputs.last(), Some(&mark));
+            frame.presented();
+            pending.push(PageCmd::Input(PageInput::ScrollAt {
+                window: Some(step), x: 5.0, y: 5.0, dx: 0.0, dy, gesture: true, began: i == 0,
+            }));
+        }
+        let positions: Vec<_> = crate::page_protocol::coalesce(pending).into_iter().map(|cmd| {
+            let PageCmd::Input(PageInput::ScrollAt { window: Some(step), .. }) = cmd else { panic!() };
+            step.position.unwrap().1
+        }).collect();
+        assert_eq!(positions, [10.0, max - 35.0, max - 45.0]);
+        frame.max_scroll_offset.1 = 100.0;
+        window.reconcile(&mut frame);
+        assert_eq!(frame.scroll_offset.1, 100.0);
+        frame.modal_popup = true;
+        assert!(!window.step(&mut frame, (5.0, 5.0), (0.0, 20.0), true, None).moved());
+    }
+
+    #[test]
+    fn window_scroll_script_override_wins_over_queued_absolute_steps() {
+        let (page, mut frame) = window_page(
+            "<script>addEventListener('scroll',()=>window.scrollTo(0, 350), {once:true})</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        for i in 0..3 {
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -30.0), i == 0, None);
+            send_step(&page, step, -30.0, i == 0);
+        }
+        let mut corrected = next_scroll_frame(&page, 350.0);
+        window.reconcile(&mut corrected);
+        assert_eq!(corrected.scroll_offset.1, 350.0);
+        let mut probe = page.eval("String(scrollY)");
+        assert_eq!(wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap(), "String(\"350\")");
+    }
+
     #[test]
     fn a_scroll_commit_is_delivered() {
         let page = page();
@@ -1771,7 +1983,7 @@ mod tests {
     #[test]
     fn coalesce_merges_queued_wheel_steps_into_one_scroll() {
         let step = |dy: f32, gesture: bool, began: bool| {
-            PageCmd::Input(PageInput::ScrollAt { x: 10.0, y: dy.abs(), dx: 1.0, dy, gesture, began })
+            PageCmd::Input(PageInput::ScrollAt { window: None, x: 10.0, y: dy.abs(), dx: 1.0, dy, gesture, began })
         };
         let note = |seq| PageCmd::NoteInput { at: Instant::now(), seq, kind: crate::InputClass::Wheel };
         let scrolls = |out: &[PageCmd]| -> Vec<(f32, f32, f32, bool, bool)> {
@@ -1883,7 +2095,7 @@ mod tests {
         let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
         std::thread::sleep(Duration::from_millis(50));
         for i in 0..10 {
-            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: true, began: i == 0 });
+            page.input(PageInput::ScrollAt { window: None, x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: true, began: i == 0 });
         }
         assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -1924,9 +2136,9 @@ mod tests {
         assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
         let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
         std::thread::sleep(Duration::from_millis(50));
-        page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -10.0, gesture: true, began: true });
+        page.input(PageInput::ScrollAt { window: None, x: 100.0, y: 100.0, dx: 0.0, dy: -10.0, gesture: true, began: true });
         for _ in 0..3 {
-            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 1.0, dy: -10.0, gesture: true, began: false });
+            page.input(PageInput::ScrollAt { window: None, x: 100.0, y: 100.0, dx: 1.0, dy: -10.0, gesture: true, began: false });
         }
         assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
         std::thread::sleep(Duration::from_millis(100));
@@ -1954,7 +2166,7 @@ mod tests {
         let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
         std::thread::sleep(Duration::from_millis(50));
         for _ in 0..10 {
-            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+            page.input(PageInput::ScrollAt { window: None, x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
         }
         assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
         std::thread::sleep(Duration::from_millis(100));
@@ -1984,7 +2196,7 @@ mod tests {
         let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
         std::thread::sleep(Duration::from_millis(50));
         for _ in 0..40 {
-            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+            page.input(PageInput::ScrollAt { window: None, x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
         }
         assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
         std::thread::sleep(Duration::from_millis(100));
@@ -2019,7 +2231,7 @@ mod tests {
                 seq: 1000 + i,
                 kind: crate::InputClass::Wheel,
             });
-            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -10.0, gesture: true, began: i == 0 });
+            page.input(PageInput::ScrollAt { window: None, x: 100.0, y: 100.0, dx: 0.0, dy: -10.0, gesture: true, began: i == 0 });
         }
         assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
         std::thread::sleep(Duration::from_millis(100));

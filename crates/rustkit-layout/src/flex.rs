@@ -4806,7 +4806,7 @@ mod tests {
             let mut holder = grid_row.clone();
             holder.style.display = rustkit_css::Display::Flex;
             assert!(crate::fragment::in_l0_inline_class(&holder));
-            inner.style = Box::new(ComputedStyle::new());
+            inner.style = ComputedStyle::new().into();
             edit(&mut inner.style);
             holder.children.push(inner.clone());
             assert!(!crate::fragment::in_l0_inline_class(&holder));
