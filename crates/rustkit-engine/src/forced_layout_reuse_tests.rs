@@ -524,6 +524,58 @@ fn svg_style_after_append_does_not_build_the_page_twice() {
     }
 }
 
+fn theme_page(extra: &str) -> (Engine, EngineViewId) {
+    let page = format!(
+        "<!doctype html><style>body{{color:black}} .night .hot{{color:red}} \
+         .local .deep{{color:blue}} .fixed{{color:green}} {extra}</style>\
+         <main><div class='local'><div><div class='other deep' id=local>local</div></div></div>\
+         <div class='hot'><span id=inherit><b>red</b></span><div class=fixed id=fixed>{}</div></div>\
+         <div><span class=hot>red</span><span>black</span></div></main>",
+        "<span>green </span>".repeat(1100)
+    );
+    engine_with(&page)
+}
+
+const THEME: &str = "document.documentElement.className='night'; document.body.offsetHeight";
+
+#[test]
+fn root_theme_reuses_styles_after_inheritance_stops_and_preserves_the_next_build() {
+    let (mut engine, view) = theme_page("");
+    let before = cascades_for_test();
+    engine.execute_script(view, THEME).unwrap();
+    let cascades = cascades_for_test() - before;
+    assert!(cascades < 30, "the 1100 green spans need no cascade, got {cascades}");
+    let colours = engine.execute_script(view,
+        "['local','inherit','fixed'].map(id=>getComputedStyle(document.getElementById(id)).color).join()").unwrap();
+    assert_eq!(colours, "String(\"rgb(0, 0, 255),rgb(255, 0, 0),rgb(0, 128, 0)\")");
+    let v = &engine.views[&view];
+    let saved = v.lay.script_unlaid.borrow().clone().expect("saved build");
+    let full = engine.build_layout_for_view(view, v.document.as_ref().unwrap(), &v.external_stylesheets);
+    assert_eq!(first_box_difference(&saved, &full, &mut Vec::new()), None);
+    assert!(v.lay.forced_splice_stamp.borrow().is_some());
+}
+
+#[test]
+fn root_theme_rejects_a_second_write_outside_the_script_log() {
+    let (mut engine, view) = theme_page("");
+    let doc = engine.views[&view].document.as_ref().unwrap();
+    doc.root().set_adopted_styles(vec!["#fixed {width:87px}".into()]);
+    let before = cascades_for_test();
+    engine.execute_script(view, THEME).unwrap();
+    assert!(cascades_for_test() - before > 1100);
+    assert_eq!(width(&mut engine, view, "fixed"), 87.0);
+}
+
+#[test]
+fn root_theme_preserves_sibling_and_direct_child_matches() {
+    let (mut engine, view) = theme_page(".hot + span {width:71px} .fixed > span {color:purple}");
+    assert!(lay(&engine, view).root_styles.borrow().is_none());
+    engine.execute_script(view, THEME).unwrap();
+    let colour = engine.execute_script(view,
+        "getComputedStyle(document.getElementById('fixed').firstChild).color").unwrap();
+    assert_eq!(colour, "String(\"rgb(128, 0, 128)\")");
+}
+
 fn large_forced_page() -> (Engine, EngineViewId) {
     let page = format!(
         "<!doctype html><style>#rows > p:first-child {{ width: 73px }}</style>\

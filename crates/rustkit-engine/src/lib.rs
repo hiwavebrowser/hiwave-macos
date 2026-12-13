@@ -343,6 +343,7 @@ mod restyle_invalidation;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
+mod root_restyle;
 #[cfg(test)]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -13967,7 +13968,11 @@ impl Engine {
         let mut restyle_only = false;
         // FORCED-LAYOUT-REUSE: the task's forced layout's tree is this relayout's to take or drop.
         let mut forced = None;
+        // Any intervening publication (including a short path) retires
+        // the references to the previous frame's styles.
+        let mut root_styles = None;
         if let Some(view) = self.views.get_mut(&id) {
+            root_styles = view.lay.root_styles.borrow_mut().take();
             view.pointer_restyle = false;
             restyle_only = std::mem::take(&mut view.restyle_only);
             forced = view.lay.forced_tree.borrow_mut().take();
@@ -14030,6 +14035,10 @@ impl Engine {
         }
         // LPF1: script writes that change only paint build only the written elements.
         let script_roots = self.views.get(&id).and_then(|view| view.lay.script_roots.borrow_mut().take());
+        let root_styles = root_styles.filter(|_| script_roots.as_deref().is_some_and(|roots| {
+            self.views.get(&id).is_some_and(|v| v.lay.script_roots_declared.get())
+                && document.document_element().is_some_and(|html| roots == [html.id.raw()])
+        }));
         if let Some(written) = script_roots {
             if self.repaint_script_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height), written)? {
                 return Ok(true);
@@ -14084,6 +14093,9 @@ impl Engine {
                     *lay.forced_numbering.borrow_mut() = Some(Default::default());
                     (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
                 });
+                let styles = root_restyle::Publication::begin(
+                    &self.lctx, &building, &document, (bounds.width, bounds.height), root_styles,
+                );
                 let built = self.lctx.lay_out_document(
                     building.clone(),
                     &document,
@@ -14091,6 +14103,7 @@ impl Engine {
                     javascript_enabled,
                     (bounds.width, bounds.height),
                 );
+                drop(styles);
                 if let Some(lay) = tracking {
                     let numbers = lay.forced_numbering.borrow_mut().take();
                     if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
@@ -17137,6 +17150,9 @@ impl layout_ctx::LayoutCtx {
                 })
                 .into_iter()
                 .collect();
+            let styles = root_restyle::Walk::begin(
+                self, &stylesheets, !traced && !walk && style_memo.is_none() && _rule_index.is_some(),
+            );
             let body_box = self.build_layout_from_parent_style_and_path(
                 &body,
                 &stylesheets,
@@ -17149,6 +17165,7 @@ impl layout_ctx::LayoutCtx {
                 &element_ids,
                 false,
             );
+            drop(styles);
             self.with_building_lay(|lay| lay.last_build_elements.set(element_ids.get() as u32));
             // `<head>` generates no box and the walk starts at body, but
             // script appends elements to it and reads their style (yahoo's
@@ -17799,14 +17816,45 @@ impl layout_ctx::LayoutCtx {
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
 
-                // Rules of other trees that reach this element: its shadow
-                // tree's `:host` rules, its slot's `::slotted` rules.
-                let own_rules =
-                    shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
-                // Create computed style based on element, attributes, and stylesheets
-                let (mut style, share_id) = style_share_tracked(|| {
-                    memoized_element_style(node.id, node.parent().map(|p| p.id), || {
-                        self.compute_style_for_element(
+                let (mut style, share_id, may_animate) = if let Some(saved) =
+                    root_restyle::reuse(node.id.raw(), attributes.get("class").map(String::as_str))
+                {
+                    (saved, None, false)
+                } else {
+                    // Rules of other trees that reach this element: its shadow
+                    // tree's `:host` rules, its slot's `::slotted` rules.
+                    let own_rules =
+                        shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
+                    // Create computed style based on element, attributes, and stylesheets
+                    let (mut style, share_id) = style_share_tracked(|| {
+                        memoized_element_style(node.id, node.parent().map(|p| p.id), || {
+                            self.compute_style_for_element(
+                                tag_name,
+                                attributes,
+                                stylesheets,
+                                css_vars,
+                                ancestors,
+                                siblings_before,
+                                sib,
+                                parent_style,
+                            )
+                        })
+                    });
+                    drop(own_rules);
+                    // Transitions: start what this cascade's changes call for
+                    // and overlay the running ones (after the memo, so the
+                    // memo keeps the cascade's own result).
+                    let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
+                    // TRANS-F: a registered custom property moves. What reads
+                    // it (`var()` in this element's own declarations) is
+                    // cascaded again with the moving values; what the
+                    // animations set over the cascade is carried across.
+                    if let Some(values) = self.take_custom_overlay(node.id.raw()) {
+                        let cascaded = self.cascaded_style(node.id.raw());
+                        let _override = registered_props::OverrideScope::install(values);
+                        let own_rules =
+                            shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
+                        let mut fresh = self.compute_style_for_element(
                             tag_name,
                             attributes,
                             stylesheets,
@@ -17815,49 +17863,25 @@ impl layout_ctx::LayoutCtx {
                             siblings_before,
                             sib,
                             parent_style,
-                        )
-                    })
-                });
-                drop(own_rules);
-                // Transitions: start what this cascade's changes call for
-                // and overlay the running ones (after the memo, so the
-                // memo keeps the cascade's own result).
-                let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
-                // TRANS-F: a registered custom property moves. What reads
-                // it (`var()` in this element's own declarations) is
-                // cascaded again with the moving values; what the
-                // animations set over the cascade is carried across.
-                if let Some(values) = self.take_custom_overlay(node.id.raw()) {
-                    let cascaded = self.cascaded_style(node.id.raw());
-                    let _override = registered_props::OverrideScope::install(values);
-                    let own_rules =
-                        shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
-                    let mut fresh = self.compute_style_for_element(
-                        tag_name,
-                        attributes,
-                        stylesheets,
-                        css_vars,
-                        ancestors,
-                        siblings_before,
-                        sib,
-                        parent_style,
-                    );
-                    drop(own_rules);
-                    if let Some(cascaded) = cascaded {
-                        animations::carry_animated(&cascaded, &style, &mut fresh);
+                        );
+                        drop(own_rules);
+                        if let Some(cascaded) = cascaded {
+                            animations::carry_animated(&cascaded, &style, &mut fresh);
+                        }
+                        fresh.custom_properties = style.custom_properties.clone();
+                        *style = fresh;
                     }
-                    fresh.custom_properties = style.custom_properties.clone();
-                    *style = fresh;
-                }
-                // Its memo entry is the bare cascade, and transitions and animations are applied
-                // after it: an element that animates, or may (it names an animation or a
-                // transition), hands its children values its entry does not show. A retained
-                // build treats it as changed, so they cascade (#1246 R1 item 1).
-                if may_animate {
-                    note_retained_animating(node.id);
-                }
+                    // Its memo entry is the bare cascade, and transitions and animations are applied
+                    // after it: an element that animates, or may (it names an animation or a
+                    // transition), hands its children values its entry does not show. A retained
+                    // build treats it as changed, so they cascade (#1246 R1 item 1).
+                    if may_animate {
+                        note_retained_animating(node.id);
+                    }
 
-                self.resolve_computed_values(&mut style, parent_style);
+                    self.resolve_computed_values(&mut style, parent_style);
+                    (rustkit_layout::LayoutStyle::from(style), share_id, may_animate)
+                };
 
                 // Check for display: none. The element generates no box,
                 // but it and everything under it are styled:
@@ -17910,7 +17934,9 @@ impl layout_ctx::LayoutCtx {
                 }
                 // An inline-level abspos box keeps its static position on
                 // the line (CH2.B25), so layout is told what it was.
-                style.abspos_was_inline_level = out_of_flow && style.display.is_inline_level();
+                if out_of_flow {
+                    style.abspos_was_inline_level = style.display.is_inline_level();
+                }
                 if is_item || out_of_flow || floated || tag_lower == "html" {
                     style.display = style.display.blockified();
                 }
@@ -18586,13 +18612,15 @@ impl layout_ctx::LayoutCtx {
                     _ => unblockified,
                 };
 
-                Engine::attach_identity(
-                    &mut layout_box,
-                    selector_path,
-                    attributes,
-                    &tag_lower,
-                    element_ids,
-                );
+                if let Some(identity) = root_restyle::path(node.id.raw())
+                    .filter(|i| i.element_id == element_ids.get() + 1 && i.selector == selector_path)
+                {
+                    element_ids.set(identity.element_id);
+                    layout_box.element_id = Some(identity.element_id);
+                    layout_box.identity = Some(identity);
+                } else {
+                    Engine::attach_identity(&mut layout_box, selector_path, attributes, &tag_lower, element_ids);
+                }
 
                 // Every element box remembers which DOM node it came from.
                 // This is what lets a click resolve to an element (focus,
@@ -18713,8 +18741,11 @@ impl layout_ctx::LayoutCtx {
                     .count();
                 // Text and comments never match selectors. A shadow host still
                 // needs its light chain for :host-context() and assigned nodes.
+                // If the only combinators are simple class descendants,
+                // borrow the outer chain until a class the rules read occurs.
+                let chain = root_restyle::chain(attributes.get("class").map(String::as_str));
                 let mut child_ancestors = Vec::new();
-                if child_element_count != 0 || node.shadow_root().is_some() {
+                if (child_element_count != 0 && chain != root_restyle::Chain::Borrow) || node.shadow_root().is_some() {
                     // Only the document's index filters. Shadow tree elements
                     // keep all attributes for the chains other trees read.
                     let carried = match document_rule_index(stylesheets) {
@@ -18758,10 +18789,11 @@ impl layout_ctx::LayoutCtx {
                     match (&slot_scope, host_scope.sheets(), host_scope.chain()) {
                         (Some(slot), _, _) => (slot.sheets(), slot.chain()),
                         (None, Some(sheets), Some(chain)) => (sheets, chain),
+                        _ if chain == root_restyle::Chain::Borrow => (stylesheets, ancestors),
                         _ => (stylesheets, &child_ancestors),
                     };
                 let mut preceding_siblings: Vec<SiblingKey> =
-                    Vec::with_capacity(child_element_count);
+                    Vec::with_capacity(if chain == root_restyle::Chain::Full { child_element_count } else { 0 });
                 let children_are_foreign =
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
@@ -18798,6 +18830,13 @@ impl layout_ctx::LayoutCtx {
                     Some(s) => s,
                     None => &layout_box.style,
                 };
+                // Cache only the unchanged output of resolve_computed_values.
+                // A float, flex item or scrollbar can have a different box style.
+                let root_parent = root_restyle::Parent::enter(
+                    node.id.raw(), &layout_box,
+                    !may_animate && unblockified.is_none() && !out_of_flow && !floated && !is_item
+                        && !Self::may_show_scrollbars(&layout_box.style),
+                );
                 // Style sharing keys a child's cascade on its parent's style.
                 // Everything done to this style since the cascade (font-size,
                 // line-height, blockification) was a function of the style
@@ -18843,8 +18882,10 @@ impl layout_ctx::LayoutCtx {
                     // The child's selector segment, spelled as
                     // `child_selector_segments` does, for the children that
                     // are built (S22: not for the hundreds a restyle skips).
-                    let child_path = match &child.node_type {
-                        NodeType::Element { tag_name, attributes, .. } if !selector_path.is_empty() => {
+                    let previous = root_restyle::path(child.id.raw());
+                    let child_path: Cow<'_, str> = match (&child.node_type, previous.as_deref()) {
+                        (_, Some(identity)) => Cow::Borrowed(&identity.selector),
+                        (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
                             let segment = Engine::selector_segment(
                                 &t,
@@ -18853,9 +18894,9 @@ impl layout_ctx::LayoutCtx {
                                 type_totals.get(&*t).copied().unwrap_or(1),
                                 children_are_foreign || Engine::enters_foreign_content(&t),
                             );
-                            Engine::child_selector_path(selector_path, Some(&segment))
+                            Cow::Owned(Engine::child_selector_path(selector_path, Some(&segment)))
                         }
-                        _ => String::new(),
+                        _ => Cow::Borrowed(""),
                     };
                     let child_sib = match &child.node_type {
                         NodeType::Element { tag_name, .. } => {
@@ -18904,15 +18945,17 @@ impl layout_ctx::LayoutCtx {
                         }
                         let t = lower_tag(tag_name);
                         *type_seen.entry(t.clone()).or_insert(0) += 1;
-                        let live = self.live_attributes(child.id.raw(), &t, attributes);
-                        let child_classes = element_classes(&live);
-                        let state = ElementState::of(&t, &live);
-                        preceding_siblings.push((
-                            t.into_owned(),
-                            child_classes,
-                            attributes.get("id").cloned(),
-                            state,
-                        ));
+                        if chain == root_restyle::Chain::Full {
+                            let live = self.live_attributes(child.id.raw(), &t, attributes);
+                            let child_classes = element_classes(&live);
+                            let state = ElementState::of(&t, &live);
+                            preceding_siblings.push((
+                                t.into_owned(),
+                                child_classes,
+                                attributes.get("id").cloned(),
+                                state,
+                            ));
+                        }
                     }
 
                     // A restyle build keeps the boxes of its roots and none
@@ -19070,6 +19113,7 @@ impl layout_ctx::LayoutCtx {
                 drop(share_chain);
                 drop(retain_parent);
                 drop(share_parent);
+                drop(root_parent);
                 drop(slot_scope);
                 drop(host_scope);
 
@@ -19286,7 +19330,7 @@ impl layout_ctx::LayoutCtx {
                     LayoutBox::new(BoxType::Inline, ComputedStyle::new())
                 } else {
                     // Inherit font properties from parent style
-                    let style = if let Some(parent) = parent_style {
+                    let style = root_restyle::text_style(node.id.raw(), || if let Some(parent) = parent_style {
                         let mut s = ComputedStyle::new();
                         // Inherit text-related properties
                         s.font_family = parent.font_family.clone();
@@ -19331,7 +19375,7 @@ impl layout_ctx::LayoutCtx {
                         let mut s = ComputedStyle::new();
                         s.color = rustkit_css::Color::BLACK;
                         s
-                    };
+                    });
                     let len = content.chars().count();
                     // CH2.B6: text-transform changes the text that is laid
                     // out, not only the text that is painted. Paint applied
