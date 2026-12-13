@@ -1559,6 +1559,36 @@ impl SubresourceReferrer {
     }
 }
 
+/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
+/// Pack them once, so moving this list into a containing frame shares the
+/// points and the renderer can process a run with one transform and clip.
+/// Limit each run to keep batch growth and clipping at the edges bounded.
+fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
+    use rustkit_layout::DisplayCommand as Cmd;
+    let mut iter = paint.into_iter();
+    while let Some(cmd) = iter.next() {
+        if let Cmd::FillPolygon { points, color } = &cmd {
+            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
+                let rest = iter.as_slice().iter().take(127).take_while(|c| {
+                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
+                }).count();
+                if rest >= 7 {
+                    let mut quads = Vec::with_capacity(rest + 1);
+                    quads.push(first);
+                    for piece in iter.by_ref().take(rest) {
+                        if let Cmd::FillPolygon { points, .. } = piece {
+                            quads.push(points.as_slice().try_into().expect("four points"));
+                        }
+                    }
+                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
+                    continue;
+                }
+            }
+        }
+        out.push(cmd);
+    }
+}
+
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The
@@ -2146,6 +2176,7 @@ struct FrameState {
     /// child realm's bindings (Stage 3). Its display list is painted into
     /// the parent's at the iframe's content box.
     view: EngineViewId,
+    scroll_index: rustkit_renderer::ScrollIndex,
     #[allow(dead_code)]
     url: Url,
 }
@@ -8594,7 +8625,7 @@ impl Engine {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
             }
             if let Some(view) = self.views.get_mut(&id) {
-                view.frames.insert(request.node, FrameState { view: fid, url: target });
+                view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
             }
             // The initial about:blank of a frame nothing listened to at
             // its insertion: Chrome fired that `load` inside the insertion,
@@ -8984,6 +9015,9 @@ impl Engine {
             });
         }
         let _hold = wgate::hold("live_turn");
+        let image_inputs = self.views.get(&id).map(|v| {
+            (v.frame_generation, v.scroll_offset, rustkit_dom::mutation_generation())
+        });
         let mut out = LivePump::default();
         // The window's size as of this turn, laid out once, before the
         // page's timers run and see it.
@@ -9407,7 +9441,16 @@ impl Engine {
         // with no layout to show for it: the same value again, or an image
         // that is in no document.
         let rewritten = self.note_image_writes(id);
-        if out.relaid_out || unplanned || rewritten {
+        // A script scroll reports a visual change through relaid_out even
+        // when the page still uses the exact same DOM and display list.
+        // Reuse its image plan in that case. Observer writes, new layouts
+        // and explicit src writes still take the normal discovery path.
+        let scroll_only = image_inputs.is_some_and(|(generation, offset, dom)| {
+            self.views.get(&id).is_some_and(|v| {
+                offset != v.scroll_offset && generation == v.frame_generation && dom == rustkit_dom::mutation_generation()
+            })
+        });
+        if (out.relaid_out && !scroll_only) || unplanned || rewritten {
             if let Some(view) = self.views.get_mut(&id) {
                 view.images_planned_for = view.frame_generation;
             }
@@ -14320,14 +14363,16 @@ impl Engine {
                         .get(&id)
                         .and_then(|v| v.frames.get(&node))
                         .and_then(|f| self.views.get(&f.view))
-                        .and_then(|frame| frame.doc.display_list.clone());
-                    if let Some(list) = frame_list {
+                        .and_then(|frame| frame.doc.display_list.clone().map(|list| (list, frame.doc.scroll_offset)));
+                    let frame = self.views.get_mut(&id).and_then(|v| v.frames.get_mut(&node));
+                    if let (Some((list, scroll)), Some(frame)) = (frame_list, frame) {
+                        let parts = frame.scroll_index.visible(&list, scroll.1, dest_rect.height);
                         expanded.push(rustkit_layout::DisplayCommand::PushClip(*dest_rect));
                         expanded.push(rustkit_layout::DisplayCommand::PushTransform {
                             matrix: [1.0, 0.0, 0.0, 1.0, dest_rect.x, dest_rect.y],
                             origin: (0.0, 0.0),
                         });
-                        expanded.extend(list.commands.iter().cloned());
+                        append_scrolled(&mut expanded, parts.into_iter().flatten(), scroll);
                         expanded.push(rustkit_layout::DisplayCommand::PopTransform);
                         expanded.push(rustkit_layout::DisplayCommand::PopClip);
                     }
@@ -14382,7 +14427,7 @@ impl Engine {
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        expanded.extend(svg.render_with_color(
+                        append_svg_paint(&mut expanded, svg.render_with_color(
                             dest_rect.x,
                             dest_rect.y,
                             dest_rect.width,
@@ -30337,6 +30382,7 @@ impl Engine {
                 Cmd::Line { .. } => "line",
                 Cmd::Polyline { .. } => "polyline",
                 Cmd::FillPolygon { .. } => "fill_polygon",
+                Cmd::FillQuads { .. } => "fill_quads",
                 Cmd::GradientPolygon { .. } => "gradient_polygon",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
@@ -36243,28 +36289,22 @@ pub(crate) fn sheet_document_order(
     order
 }
 
-/// The list the window drew for a page scrolled by `scroll_offset`, until
-/// the renderer took the scroll as an offset (threads plan P3): the page's
-/// own list, which stays in document coordinates, inside one translate. A
-/// `position: fixed` box does not move with the page, so its run
-/// (`PushViewportFixed` to `PopViewportFixed`) is drawn inside the opposite
-/// translate. Kept for tests, as the reference the offset must match pixel
-/// for pixel; nothing draws it.
-#[cfg(test)]
-pub(crate) fn scrolled_commands(
-    commands: &[rustkit_layout::DisplayCommand],
+/// A frame paints in its own viewport. Resolve its fixed and sticky runs
+/// here, before the containing page applies its independent window scroll.
+fn append_scrolled<'a>(
+    scrolled: &mut Vec<rustkit_layout::DisplayCommand>,
+    commands: impl Iterator<Item = &'a rustkit_layout::DisplayCommand>,
     scroll_offset: (f32, f32),
-) -> Vec<rustkit_layout::DisplayCommand> {
+) {
     use rustkit_layout::DisplayCommand;
     let translate = |x: f32, y: f32| DisplayCommand::PushTransform {
         matrix: [1.0, 0.0, 0.0, 1.0, x, y],
         origin: (0.0, 0.0),
     };
-    let mut scrolled = Vec::with_capacity(commands.len() + 2);
     // What the open sticky runs have moved things by, innermost last.
     let mut sticky: Vec<(f32, f32)> = Vec::new();
     scrolled.push(translate(-scroll_offset.0, -scroll_offset.1));
-    scrolled.extend(commands.iter().map(|command| match command {
+    scrolled.extend(commands.map(|command| match command {
         DisplayCommand::PushViewportFixed => {
             let around = *sticky.last().unwrap_or(&(0.0, 0.0));
             sticky.push((0.0, 0.0));
@@ -36287,6 +36327,16 @@ pub(crate) fn scrolled_commands(
         other => other.clone(),
     }));
     scrolled.push(DisplayCommand::PopTransform);
+}
+
+/// Reference for drawing a window via the renderer's scroll offset.
+#[cfg(test)]
+pub(crate) fn scrolled_commands(
+    commands: &[rustkit_layout::DisplayCommand],
+    scroll_offset: (f32, f32),
+) -> Vec<rustkit_layout::DisplayCommand> {
+    let mut scrolled = Vec::with_capacity(commands.len() + 2);
+    append_scrolled(&mut scrolled, commands.iter(), scroll_offset);
     scrolled
 }
 

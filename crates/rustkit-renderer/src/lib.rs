@@ -57,6 +57,8 @@ pub mod dither;
 mod canvas_gpu;
 pub use canvas_gpu::{CanvasReplay, CANVAS_OVER_CAP_LIMIT, CANVAS_SCRATCH_BUDGET, CANVAS_TEXTURE_BUDGET, CANVAS_VERTEX_CAP};
 mod cull;
+mod scroll_index;
+pub use scroll_index::ScrollIndex;
 mod shadow_blur;
 mod frame_stats;
 mod glyph_grid;
@@ -147,8 +149,10 @@ fn is_decoration(cmd: &DisplayCommand) -> bool {
 }
 
 /// Preserve the local index for the text decoration lookahead in each part.
-fn frame_commands(parts: [&[DisplayCommand]; 2]) -> impl Iterator<Item = (&[DisplayCommand], usize, &DisplayCommand)> {
-    parts.into_iter().flat_map(|part| part.iter().enumerate().map(move |(i, cmd)| (part, i, cmd)))
+fn frame_commands<'a>(
+    parts: &'a [&'a [DisplayCommand]],
+) -> impl Iterator<Item = (&'a [DisplayCommand], usize, &'a DisplayCommand)> {
+    parts.iter().copied().flat_map(|part| part.iter().enumerate().map(move |(i, cmd)| (part, i, cmd)))
 }
 
 /// True when the decoration at `commands[i]` belongs to a `Text`: the
@@ -634,6 +638,7 @@ pub struct Renderer {
     /// Address and length of the last list `execute` drew, so a test can
     /// tell the list it handed over was drawn in place and not copied.
     last_list: (usize, usize),
+    scroll_index: ScrollIndex,
     /// Counters of the frame being drawn (see `FrameStats`).
     stats: FrameStats,
     submits: frame_stats::SubmitCounter,
@@ -947,6 +952,7 @@ impl Renderer {
             window_sticky_outer: Vec::new(),
             window_sticky_outside_fixed: (0.0, 0.0),
             last_list: (0, 0),
+            scroll_index: ScrollIndex::window(),
             stats: FrameStats::default(),
             submits: Default::default(),
             arena_bytes: Default::default(),
@@ -1534,9 +1540,42 @@ impl Renderer {
         overlay: &[DisplayCommand],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
+        self.execute_parts(commands, &[commands, overlay], 0, target)
+    }
+
+    /// Window scroll retains the same page across frames. Keep the page's
+    /// original identity and command count even when skipping offscreen runs.
+    pub fn execute_retained(
+        &mut self,
+        list: &Arc<rustkit_layout::DisplayList>,
+        overlay: &[DisplayCommand],
+        target: &wgpu::TextureView,
+    ) -> Result<(), RendererError> {
+        let commands = &list.commands;
+        #[cfg(test)]
+        if self.reference {
+            return self.execute_with_overlay(commands, overlay, target);
+        }
+        // Pay nothing on an initial draw at the top. When scrolling back
+        // to the top, use the same index as the preceding frames.
+        if self.measure || commands.len() < 256 || (!self.scrolled() && !self.scroll_index.tracks(list)) {
+            return self.execute_with_overlay(commands, overlay, target);
+        }
+        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, self.viewport_size.1 as f32);
+        let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
+        parts.push(overlay);
+        self.execute_parts(commands, &parts, skipped, target)
+    }
+
+    fn execute_parts(
+        &mut self,
+        commands: &[DisplayCommand],
+        parts: &[&[DisplayCommand]],
+        skipped: usize,
+        target: &wgpu::TextureView,
+    ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
-        let count = commands.len() + overlay.len();
-        let parts = [commands, overlay];
+        let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
         // And the sizes text was drawn at move back a frame.
@@ -1553,6 +1592,7 @@ impl Renderer {
         }
         let fresh_stats = |rebuilds: u64, per_pass: bool| FrameStats {
             commands: count as u64,
+            culled: skipped as u64,
             rebuilds,
             per_pass,
             ..FrameStats::default()
@@ -1653,9 +1693,10 @@ impl Renderer {
 
     fn execute_once(
         &mut self,
-        parts: [&[DisplayCommand]; 2],
+        parts: &[&[DisplayCommand]],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
+        let skipped = self.stats.culled;
         self.begin_frame_state();
         // Baked gradients: this walk's slots count from 0 (the glyph atlas can walk a frame twice).
         self.gradient_cache.begin_walk();
@@ -1663,7 +1704,7 @@ impl Renderer {
         // A `backdrop-filter` reads what is drawn under it, so the frame
         // is drawn into a texture the renderer can sample (the target may
         // only be a render attachment) and copied to the target at the end.
-        let has_backdrop = parts.into_iter().flatten()
+        let has_backdrop = parts.iter().copied().flatten()
             .any(|cmd| matches!(cmd, DisplayCommand::BackdropFilter { .. }));
 
         {
@@ -1690,13 +1731,13 @@ impl Renderer {
                 target.clone()
             };
             let target = &base;
-            let layered = parts.into_iter().flatten()
+            let layered = parts.iter().copied().flatten()
                 .filter(|cmd| {
                     matches!(cmd, DisplayCommand::PushOpacity(_) | DisplayCommand::PushFilter(_))
                 })
                 .count()
                 <= MAX_OPACITY_LAYERS;
-            let grouped = parts.into_iter().flatten()
+            let grouped = parts.iter().copied().flatten()
                 .any(|cmd| matches!(cmd, DisplayCommand::PushOpacity(_) | DisplayCommand::PushFilter(_) | DisplayCommand::PushClipPath { .. }));
             // Outlines no list drew in the last `CLIP_MASK_KEEP_FRAMES` are
             // dropped. Not just the last one: a fractional scroll cycles an
@@ -1724,6 +1765,7 @@ impl Renderer {
                 // this frame started in.
                 self.stats = FrameStats {
                     commands: self.stats.commands,
+                    culled: skipped,
                     rebuilds: self.stats.rebuilds,
                     per_pass: self.stats.per_pass,
                     ..FrameStats::default()
@@ -2093,7 +2135,7 @@ impl Renderer {
     /// was drawn and the caller draws the list a pass per layer instead.
     fn execute_deferred_layers(
         &mut self,
-        parts: [&[DisplayCommand]; 2],
+        parts: &[&[DisplayCommand]],
         target: &wgpu::TextureView,
     ) -> Result<bool, RendererError> {
         self.size_layer_slots();
@@ -3003,6 +3045,7 @@ impl Renderer {
         if matches!(
             cmd,
             DisplayCommand::Line { .. }
+                | DisplayCommand::FillQuads { .. }
                 | DisplayCommand::FillPolygon { .. }
                 | DisplayCommand::GradientPolygon { .. }
                 | DisplayCommand::FillCircle { .. }
@@ -3437,6 +3480,28 @@ impl Renderer {
                         color: *color,
                         width: *width,
                     });
+                }
+            }
+
+            DisplayCommand::FillQuads { quads, color } => {
+                let color = [
+                    color.r as f32 / 255.0,
+                    color.g as f32 / 255.0,
+                    color.b as f32 / 255.0,
+                    color.a,
+                ];
+                let m = self.current_transform();
+                self.color_vertices.reserve(quads.len() * 4);
+                self.color_indices.reserve(quads.len() * 6);
+                for quad in quads.iter() {
+                    let i = self.color_vertices.len() as u32;
+                    for &(x, y) in quad {
+                        self.color_vertices.push(ColorVertex {
+                            position: [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]],
+                            color,
+                        });
+                    }
+                    self.color_indices.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
                 }
             }
 

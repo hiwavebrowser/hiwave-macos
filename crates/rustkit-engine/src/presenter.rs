@@ -161,6 +161,7 @@ pub(crate) struct Presenter {
     renderer: Option<Renderer>,
     /// The newest commit of each view: what `present` draws.
     commits: HashMap<EngineViewId, FrameCommit>,
+    image_commands: ImageCommands,
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
     /// The frame log (SCROLL-LAG): each view's last presented frame, when it was drawn and which
@@ -180,6 +181,39 @@ pub(crate) struct Presenter {
     /// however often the frame is drawn).
     #[cfg(test)]
     pub(crate) images_uploaded: usize,
+}
+
+/// Image discovery depends on the display list, but texture readiness,
+/// video frames and canvas uploads can change between draws of that list.
+/// Keep only indices, in first-use order, without copying data URLs.
+#[derive(Default)]
+struct ImageCommands {
+    list: std::sync::Weak<DisplayList>,
+    indices: Vec<usize>,
+}
+
+impl ImageCommands {
+    fn sources<'a>(&'a mut self, list: &'a Arc<DisplayList>) -> impl Iterator<Item = (&'a String, bool)> {
+        use rustkit_layout::DisplayCommand as Cmd;
+        fn source(cmd: &Cmd) -> Option<(&String, bool)> {
+            match cmd {
+                Cmd::BackgroundImage { url, .. } | Cmd::Image { url, .. } => Some((url, false)),
+                Cmd::MaskedColor { url, .. } => Some((url, true)),
+                _ => None,
+            }
+        }
+        if self.list.as_ptr() != Arc::as_ptr(list) {
+            self.list = Arc::downgrade(list);
+            self.indices.clear();
+            let mut seen = HashSet::new();
+            for (i, cmd) in list.commands.iter().enumerate() {
+                if source(cmd).is_some_and(|key| seen.insert(key)) {
+                    self.indices.push(i);
+                }
+            }
+        }
+        self.indices.iter().filter_map(|&i| source(&list.commands[i]))
+    }
 }
 
 impl Presenter {
@@ -215,6 +249,7 @@ impl Presenter {
             compositor,
             renderer: Some(renderer),
             commits: HashMap::new(),
+            image_commands: ImageCommands::default(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
@@ -234,6 +269,7 @@ impl Presenter {
             compositor,
             renderer: None,
             commits: HashMap::new(),
+            image_commands: ImageCommands::default(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
@@ -621,7 +657,7 @@ impl Presenter {
         // paint shows the views below (CH3.A3c).
         let transparent = self.transparent.contains(&viewhost_id);
         let canvas = if transparent { [0.0; 4] } else { commit.canvas };
-        let display_list: Option<&DisplayList> = commit.list.as_deref();
+        let display_list = commit.list.as_ref();
         let generation = commit.generation;
         let scroll_offset = commit.scroll_offset;
         let overlay = commit.root_scrollbar.as_deref().unwrap_or_default();
@@ -653,7 +689,7 @@ impl Presenter {
 
         // Upload images from cache to renderer before drawing
         if let Some(display_list) = display_list {
-            missing_images = self.upload_display_list_images(images, &display_list.commands);
+            missing_images = self.upload_display_list_images(images, display_list);
         }
         let presented = PresentedFrame {
             generation,
@@ -740,20 +776,21 @@ impl Presenter {
     /// share. The list is borrowed, never copied.
     fn execute(
         renderer: &mut Renderer,
-        display_list: Option<&DisplayList>,
+        display_list: Option<&Arc<DisplayList>>,
         overlay: &[rustkit_layout::DisplayCommand],
         scroll_offset: (f32, f32),
         target: &wgpu::TextureView,
         canvas: [f64; 4],
         transparent: bool,
     ) -> Result<(), EngineError> {
-        let commands = display_list.map(|dl| dl.commands.as_slice()).unwrap_or(&[]);
         renderer.set_scroll_offset(scroll_offset);
         renderer.set_clear_color(canvas);
         renderer.set_transparent(transparent);
-        let drawn = renderer
-            .execute_with_overlay(commands, overlay, target)
-            .map_err(|e| EngineError::RenderError(e.to_string()));
+        let drawn = match display_list {
+            Some(list) => renderer.execute_retained(list, overlay, target),
+            None => renderer.execute_with_overlay(&[], overlay, target),
+        }
+        .map_err(|e| EngineError::RenderError(e.to_string()));
         renderer.set_scroll_offset((0.0, 0.0));
         drawn
     }
@@ -766,7 +803,7 @@ impl Presenter {
     pub(crate) fn draw_scrolled(
         &mut self,
         viewhost_id: ViewId,
-        display_list: &DisplayList,
+        display_list: &Arc<DisplayList>,
         scroll_offset: (f32, f32),
         path: Option<&str>,
     ) -> Result<(), EngineError> {
@@ -842,7 +879,7 @@ impl Presenter {
     fn upload_display_list_images(
         &mut self,
         images: &ImageManager,
-        commands: &[rustkit_layout::DisplayCommand],
+        list: &Arc<DisplayList>,
     ) -> Vec<Url> {
         use std::time::Duration;
 
@@ -861,17 +898,9 @@ impl Presenter {
         let mut video_uploads = Vec::new();
         let mut gpu_canvases: Vec<String> = Vec::new();
 
-        for cmd in commands {
-            // Extract URL from BackgroundImage, Image and MaskedColor commands
-            let (url, mask) = match cmd {
-                rustkit_layout::DisplayCommand::BackgroundImage { url, .. } => (url, false),
-                rustkit_layout::DisplayCommand::Image { url, .. } => (url, false),
-                rustkit_layout::DisplayCommand::MaskedColor { url, .. } => (url, true),
-                _ => continue,
-            };
-
-            if !urls_seen.insert((url.clone(), mask)) {
-                continue; // Already processed
+        for (url, mask) in self.image_commands.sources(list) {
+            if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
+                urls_seen.insert(url.as_str());
             }
 
             // GPU canvas A1: the canvas's own texture, brought up to date
@@ -939,7 +968,7 @@ impl Presenter {
         // So does a video's texture (its element or its player went).
         renderer.retain_images(|key| {
             !(crate::canvas_paint::is_bitmap_key(key) || crate::media::is_video_key(key))
-                || urls_seen.contains(&(key.to_string(), false))
+                || urls_seen.contains(key)
         });
 
         for key in gpu_canvases {

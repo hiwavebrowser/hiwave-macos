@@ -11932,6 +11932,12 @@ pub enum DisplayCommand {
         points: Vec<(f32, f32)>,
         color: Color,
     },
+    /// Consecutive same-colour convex quadrilaterals of a vector fill.
+    /// Each uses the same two triangles as a four-point FillPolygon.
+    FillQuads {
+        quads: std::sync::Arc<[[(f32, f32); 4]]>,
+        color: Color,
+    },
     /// Fill a convex polygon whose colour varies linearly across it: one
     /// colour per point (`colors[i]` at `points[i]`), blended between them
     /// as the renderer's triangles interpolate, non-premultiplied. An SVG
@@ -12265,6 +12271,7 @@ pub fn tint_mask_commands(commands: &mut [DisplayCommand], color: Color) {
             | DisplayCommand::Line { color: c, .. }
             | DisplayCommand::Polyline { color: c, .. }
             | DisplayCommand::FillPolygon { color: c, .. }
+            | DisplayCommand::FillQuads { color: c, .. }
             | DisplayCommand::StrokePolygon { color: c, .. }
             | DisplayCommand::MaskedColor { color: c, .. } => tint(c),
             DisplayCommand::LinearGradient { stops, .. }
@@ -12345,6 +12352,11 @@ pub fn clip_vector_command(
 
     match command {
         C::FillPolygon { points, color } => fill(points, color, out),
+        C::FillQuads { quads, color } => {
+            for quad in quads.iter() {
+                fill(quad.to_vec(), color, out);
+            }
+        }
         C::GradientPolygon { points, colors } => {
             let b = bounds(&points, 0.0);
             if points.len() < 3 || points.len() != colors.len() || misses(b) {

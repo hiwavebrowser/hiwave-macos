@@ -702,6 +702,9 @@ pub struct Document {
     nodes: RefCell<HashMap<NodeId, Weak<Node>>>,
     /// Inserts since the table last dropped its dead entries.
     nodes_since_prune: Cell<usize>,
+    /// Small resource queries repeated by the live pump, including empty results.
+    /// Weak entries never keep detached nodes or their wrappers alive.
+    resource_tags: RefCell<HashMap<&'static str, (u64, Vec<Weak<Node>>)>>,
     /// DOM-NODE-TABLE: the nodes made since the bindings' last sweep, held until then. A host
     /// call that makes a node answers its id, and the wrapper that takes a handle on it comes
     /// after the call returns; until the turn's end nothing else may be holding it.
@@ -1044,6 +1047,7 @@ impl Document {
             root,
             nodes: RefCell::new(nodes),
             nodes_since_prune: Cell::new(0),
+            resource_tags: RefCell::new(HashMap::new()),
             nursery: RefCell::new(Vec::new()),
             default_muted: RefCell::new(HashSet::new()),
             pinned: RefCell::new(HashMap::new()),
@@ -1299,6 +1303,18 @@ impl Document {
     /// extraction) silently depend on document order — CSS rule order breaks
     /// ties, so random sheet order made identical renders differ run-to-run.
     pub fn get_elements_by_tag_name(&self, tag_name: &str) -> Vec<Rc<Node>> {
+        // Bound both the vocabulary and the space per entry. Script can
+        // request arbitrary tag names, and some pages have thousands of images.
+        let resource = ["meta", "img", "base"].into_iter().find(|t| *t == tag_name);
+        if let Some(tag) = resource {
+            if let Some((generation, nodes)) = self.resource_tags.borrow().get(tag) {
+                if *generation == mutation_generation() {
+                    if let Some(result) = nodes.iter().map(Weak::upgrade).collect::<Option<Vec<_>>>() {
+                        return result;
+                    }
+                }
+            }
+        }
         let mut result = Vec::new();
         // Compared in place: lowercasing every element's tag allocated once
         // per node, on every build's walk for `<style>` elements.
@@ -1307,6 +1323,12 @@ impl Document {
                 result.push(n.clone());
             }
         });
+        if let Some(tag) = resource.filter(|_| result.len() <= 256) {
+            self.resource_tags.borrow_mut().insert(
+                tag,
+                (mutation_generation(), result.iter().map(Rc::downgrade).collect()),
+            );
+        }
         result
     }
 
@@ -1776,6 +1798,22 @@ mod tests {
         assert_eq!(body.tag_name(), Some("frameset"));
         assert_eq!(body.parent().and_then(|p| p.tag_name().map(str::to_string)), Some("html".to_string()));
         assert_eq!(doc.head().map(|h| h.tag_name() == Some("head")), Some(true));
+    }
+
+    #[test]
+    fn resource_tag_queries_follow_removal_and_reinsertion() {
+        let doc = Document::parse_html("<body><img id=a><img id=b></body>").unwrap();
+        let images = || doc.get_elements_by_tag_name("img");
+        let nodes = images();
+        let parent = nodes[0].parent().unwrap();
+        assert_eq!(images().len(), 2);
+        nodes[0].remove_from_parent();
+        assert_eq!(images()[0].id, nodes[1].id);
+        nodes[1].remove_from_parent();
+        assert!(images().is_empty());
+        parent.append_child(nodes[1].clone());
+        parent.append_child(nodes[0].clone());
+        assert_eq!(images()[1].id, nodes[0].id);
     }
 
     #[test]
