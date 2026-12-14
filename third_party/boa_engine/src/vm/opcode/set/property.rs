@@ -358,6 +358,29 @@ impl SetPropertyByValue {
             }
         }
 
+        // HIWAVE PATCH (computed-data): a computed string write to an
+        // existing writable own data property of a plain object. Look up
+        // the current shape each time, including after delete or freeze.
+        // An object key can run script during conversion, so leave it to
+        // the full operation, as well as additions and distinct receivers.
+        if let Some(name) = context.vm.get_register(key.into()).as_string()
+            && let Some(base) = context.vm.get_register(object.into()).as_object_ref()
+            && base.is_ordinary()
+            && context.vm.get_register(receiver.into()).as_object_ref()
+                .is_some_and(|r| JsObject::equals(&r, &base))
+            && let key @ PropertyKey::String(_) = PropertyKey::from(name)
+        {
+            let mut data = base.borrow_mut();
+            if let Some(slot) = data.shape().lookup(&key)
+                && slot.attributes.contains(SlotAttributes::WRITABLE)
+                && !slot.attributes.is_accessor_descriptor()
+                && let Some(cell) = data.properties_mut().storage.get_mut(slot.index as usize)
+            {
+                *cell = context.vm.get_register(value.into()).clone();
+                return Ok(());
+            }
+        }
+
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let receiver = context.vm.get_register(receiver.into()).clone();

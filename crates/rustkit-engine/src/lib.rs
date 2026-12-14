@@ -345,6 +345,7 @@ mod restyle_invalidation;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
+mod root_restyle;
 #[cfg(test)]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1570,6 +1571,36 @@ impl SubresourceReferrer {
     }
 }
 
+/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
+/// Pack them once, so moving this list into a containing frame shares the
+/// points and the renderer can process a run with one transform and clip.
+/// Limit each run to keep batch growth and clipping at the edges bounded.
+fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
+    use rustkit_layout::DisplayCommand as Cmd;
+    let mut iter = paint.into_iter();
+    while let Some(cmd) = iter.next() {
+        if let Cmd::FillPolygon { points, color } = &cmd {
+            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
+                let rest = iter.as_slice().iter().take(127).take_while(|c| {
+                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
+                }).count();
+                if rest >= 7 {
+                    let mut quads = Vec::with_capacity(rest + 1);
+                    quads.push(first);
+                    for piece in iter.by_ref().take(rest) {
+                        if let Cmd::FillPolygon { points, .. } = piece {
+                            quads.push(points.as_slice().try_into().expect("four points"));
+                        }
+                    }
+                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
+                    continue;
+                }
+            }
+        }
+        out.push(cmd);
+    }
+}
+
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The
@@ -2157,6 +2188,7 @@ struct FrameState {
     /// child realm's bindings (Stage 3). Its display list is painted into
     /// the parent's at the iframe's content box.
     view: EngineViewId,
+    scroll_index: rustkit_renderer::ScrollIndex,
     #[allow(dead_code)]
     url: Url,
 }
@@ -8639,7 +8671,7 @@ impl Engine {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
             }
             if let Some(view) = self.views.get_mut(&id) {
-                view.frames.insert(request.node, FrameState { view: fid, url: target });
+                view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
             }
             // The initial about:blank of a frame nothing listened to at
             // its insertion: Chrome fired that `load` inside the insertion,
@@ -9045,6 +9077,9 @@ impl Engine {
             });
         }
         let _hold = wgate::hold("live_turn");
+        let image_inputs = self.views.get(&id).map(|v| {
+            (v.frame_generation, v.scroll_offset, rustkit_dom::mutation_generation())
+        });
         let mut out = LivePump::default();
         // The window's size as of this turn, laid out once, before the
         // page's timers run and see it.
@@ -9468,7 +9503,16 @@ impl Engine {
         // with no layout to show for it: the same value again, or an image
         // that is in no document.
         let rewritten = self.note_image_writes(id);
-        if out.relaid_out || unplanned || rewritten {
+        // A script scroll reports a visual change through relaid_out even
+        // when the page still uses the exact same DOM and display list.
+        // Reuse its image plan in that case. Observer writes, new layouts
+        // and explicit src writes still take the normal discovery path.
+        let scroll_only = image_inputs.is_some_and(|(generation, offset, dom)| {
+            self.views.get(&id).is_some_and(|v| {
+                offset != v.scroll_offset && generation == v.frame_generation && dom == rustkit_dom::mutation_generation()
+            })
+        });
+        if (out.relaid_out && !scroll_only) || unplanned || rewritten {
             if let Some(view) = self.views.get_mut(&id) {
                 view.images_planned_for = view.frame_generation;
             }
@@ -14029,7 +14073,11 @@ impl Engine {
         let mut restyle_only = false;
         // FORCED-LAYOUT-REUSE: the task's forced layout's tree is this relayout's to take or drop.
         let mut forced = None;
+        // Any intervening publication (including a short path) retires
+        // the references to the previous frame's styles.
+        let mut root_styles = None;
         if let Some(view) = self.views.get_mut(&id) {
+            root_styles = view.lay.root_styles.borrow_mut().take();
             view.pointer_restyle = false;
             restyle_only = std::mem::take(&mut view.restyle_only);
             forced = view.lay.forced_tree.borrow_mut().take();
@@ -14092,6 +14140,10 @@ impl Engine {
         }
         // LPF1: script writes that change only paint build only the written elements.
         let script_roots = self.views.get(&id).and_then(|view| view.lay.script_roots.borrow_mut().take());
+        let root_styles = root_styles.filter(|_| script_roots.as_deref().is_some_and(|roots| {
+            self.views.get(&id).is_some_and(|v| v.lay.script_roots_declared.get())
+                && document.document_element().is_some_and(|html| roots == [html.id.raw()])
+        }));
         if let Some(written) = script_roots {
             if self.repaint_script_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height), written)? {
                 return Ok(true);
@@ -14146,6 +14198,9 @@ impl Engine {
                     *lay.forced_numbering.borrow_mut() = Some(Default::default());
                     (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
                 });
+                let styles = root_restyle::Publication::begin(
+                    &self.lctx, &building, &document, (bounds.width, bounds.height), root_styles,
+                );
                 let built = self.lctx.lay_out_document(
                     building.clone(),
                     &document,
@@ -14153,6 +14208,7 @@ impl Engine {
                     javascript_enabled,
                     (bounds.width, bounds.height),
                 );
+                drop(styles);
                 if let Some(lay) = tracking {
                     let numbers = lay.forced_numbering.borrow_mut().take();
                     if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
@@ -14315,7 +14371,8 @@ impl Engine {
         };
         // PASS-MEMO (TEXT-RELAYOUT): lines painted as in this view's last list are not shaped again.
         rustkit_layout::begin_paint_pass(id.0);
-        let mut dl = DisplayList::build_with_selection(root_box, selected, text_caret);
+        let previous = self.views.get(&id).and_then(|v| v.display_list.clone());
+        let mut dl = DisplayList::build_replacing(root_box, selected, text_caret, previous);
         // A host with no text where the caret is: the caret at the start of
         // its content box.
         if let Some(selection::CaretPaint::Box(host)) = caret {
@@ -14353,7 +14410,10 @@ impl Engine {
             None => (None, HashMap::new()),
         };
         let mut canvas_paints = HashMap::new();
-        for mut cmd in dl.commands.drain(..) {
+        let commands = std::mem::take(&mut dl.commands);
+        let mut relocate = dl.text_relocations();
+        for (index, mut cmd) in commands.into_iter().enumerate() {
+            relocate(index, expanded.len());
             // A canvas paints what script drew on it (canvas_paint), again
             // only when its recording or its box changed.
             if let rustkit_layout::DisplayCommand::Image { url, content_box: dest_rect, .. } = &cmd {
@@ -14365,14 +14425,16 @@ impl Engine {
                         .get(&id)
                         .and_then(|v| v.frames.get(&node))
                         .and_then(|f| self.views.get(&f.view))
-                        .and_then(|frame| frame.doc.display_list.clone());
-                    if let Some(list) = frame_list {
+                        .and_then(|frame| frame.doc.display_list.clone().map(|list| (list, frame.doc.scroll_offset)));
+                    let frame = self.views.get_mut(&id).and_then(|v| v.frames.get_mut(&node));
+                    if let (Some((list, scroll)), Some(frame)) = (frame_list, frame) {
+                        let parts = frame.scroll_index.visible(&list, scroll.1, dest_rect.height);
                         expanded.push(rustkit_layout::DisplayCommand::PushClip(*dest_rect));
                         expanded.push(rustkit_layout::DisplayCommand::PushTransform {
                             matrix: [1.0, 0.0, 0.0, 1.0, dest_rect.x, dest_rect.y],
                             origin: (0.0, 0.0),
                         });
-                        expanded.extend(list.commands.iter().cloned());
+                        append_scrolled(&mut expanded, parts.into_iter().flatten(), scroll);
                         expanded.push(rustkit_layout::DisplayCommand::PopTransform);
                         expanded.push(rustkit_layout::DisplayCommand::PopClip);
                     }
@@ -14427,7 +14489,7 @@ impl Engine {
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        expanded.extend(svg.render_with_color(
+                        append_svg_paint(&mut expanded, svg.render_with_color(
                             dest_rect.x,
                             dest_rect.y,
                             dest_rect.width,
@@ -14475,6 +14537,7 @@ impl Engine {
             }
             expanded.push(cmd);
         }
+        drop(relocate);
         dl.commands = expanded;
         if let Some(v) = self.views.get_mut(&id) {
             v.canvas_paints = canvas_paints;
@@ -17194,6 +17257,9 @@ impl layout_ctx::LayoutCtx {
                 })
                 .into_iter()
                 .collect();
+            let styles = root_restyle::Walk::begin(
+                self, &stylesheets, !traced && !walk && style_memo.is_none() && _rule_index.is_some(),
+            );
             let body_box = self.build_layout_from_parent_style_and_path(
                 &body,
                 &stylesheets,
@@ -17206,6 +17272,7 @@ impl layout_ctx::LayoutCtx {
                 &element_ids,
                 false,
             );
+            drop(styles);
             self.with_building_lay(|lay| lay.last_build_elements.set(element_ids.get() as u32));
             // `<head>` generates no box and the walk starts at body, but
             // script appends elements to it and reads their style (yahoo's
@@ -17856,14 +17923,45 @@ impl layout_ctx::LayoutCtx {
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
 
-                // Rules of other trees that reach this element: its shadow
-                // tree's `:host` rules, its slot's `::slotted` rules.
-                let own_rules =
-                    shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
-                // Create computed style based on element, attributes, and stylesheets
-                let (mut style, share_id) = style_share_tracked(|| {
-                    memoized_element_style(node.id, node.parent().map(|p| p.id), || {
-                        self.compute_style_for_element(
+                let (mut style, share_id, may_animate) = if let Some(saved) =
+                    root_restyle::reuse(node.id.raw(), attributes.get("class").map(String::as_str))
+                {
+                    (saved, None, false)
+                } else {
+                    // Rules of other trees that reach this element: its shadow
+                    // tree's `:host` rules, its slot's `::slotted` rules.
+                    let own_rules =
+                        shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
+                    // Create computed style based on element, attributes, and stylesheets
+                    let (mut style, share_id) = style_share_tracked(|| {
+                        memoized_element_style(node.id, node.parent().map(|p| p.id), || {
+                            self.compute_style_for_element(
+                                tag_name,
+                                attributes,
+                                stylesheets,
+                                css_vars,
+                                ancestors,
+                                siblings_before,
+                                sib,
+                                parent_style,
+                            )
+                        })
+                    });
+                    drop(own_rules);
+                    // Transitions: start what this cascade's changes call for
+                    // and overlay the running ones (after the memo, so the
+                    // memo keeps the cascade's own result).
+                    let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
+                    // TRANS-F: a registered custom property moves. What reads
+                    // it (`var()` in this element's own declarations) is
+                    // cascaded again with the moving values; what the
+                    // animations set over the cascade is carried across.
+                    if let Some(values) = self.take_custom_overlay(node.id.raw()) {
+                        let cascaded = self.cascaded_style(node.id.raw());
+                        let _override = registered_props::OverrideScope::install(values);
+                        let own_rules =
+                            shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
+                        let mut fresh = self.compute_style_for_element(
                             tag_name,
                             attributes,
                             stylesheets,
@@ -17872,49 +17970,25 @@ impl layout_ctx::LayoutCtx {
                             siblings_before,
                             sib,
                             parent_style,
-                        )
-                    })
-                });
-                drop(own_rules);
-                // Transitions: start what this cascade's changes call for
-                // and overlay the running ones (after the memo, so the
-                // memo keeps the cascade's own result).
-                let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
-                // TRANS-F: a registered custom property moves. What reads
-                // it (`var()` in this element's own declarations) is
-                // cascaded again with the moving values; what the
-                // animations set over the cascade is carried across.
-                if let Some(values) = self.take_custom_overlay(node.id.raw()) {
-                    let cascaded = self.cascaded_style(node.id.raw());
-                    let _override = registered_props::OverrideScope::install(values);
-                    let own_rules =
-                        shadow_tree::OwnRules::install(node, &tag_lower, attributes, ancestors, sib);
-                    let mut fresh = self.compute_style_for_element(
-                        tag_name,
-                        attributes,
-                        stylesheets,
-                        css_vars,
-                        ancestors,
-                        siblings_before,
-                        sib,
-                        parent_style,
-                    );
-                    drop(own_rules);
-                    if let Some(cascaded) = cascaded {
-                        animations::carry_animated(&cascaded, &style, &mut fresh);
+                        );
+                        drop(own_rules);
+                        if let Some(cascaded) = cascaded {
+                            animations::carry_animated(&cascaded, &style, &mut fresh);
+                        }
+                        fresh.custom_properties = style.custom_properties.clone();
+                        *style = fresh;
                     }
-                    fresh.custom_properties = style.custom_properties.clone();
-                    *style = fresh;
-                }
-                // Its memo entry is the bare cascade, and transitions and animations are applied
-                // after it: an element that animates, or may (it names an animation or a
-                // transition), hands its children values its entry does not show. A retained
-                // build treats it as changed, so they cascade (#1246 R1 item 1).
-                if may_animate {
-                    note_retained_animating(node.id);
-                }
+                    // Its memo entry is the bare cascade, and transitions and animations are applied
+                    // after it: an element that animates, or may (it names an animation or a
+                    // transition), hands its children values its entry does not show. A retained
+                    // build treats it as changed, so they cascade (#1246 R1 item 1).
+                    if may_animate {
+                        note_retained_animating(node.id);
+                    }
 
-                self.resolve_computed_values(&mut style, parent_style);
+                    self.resolve_computed_values(&mut style, parent_style);
+                    (rustkit_layout::LayoutStyle::from(style), share_id, may_animate)
+                };
 
                 // Check for display: none. The element generates no box,
                 // but it and everything under it are styled:
@@ -17967,7 +18041,9 @@ impl layout_ctx::LayoutCtx {
                 }
                 // An inline-level abspos box keeps its static position on
                 // the line (CH2.B25), so layout is told what it was.
-                style.abspos_was_inline_level = out_of_flow && style.display.is_inline_level();
+                if out_of_flow {
+                    style.abspos_was_inline_level = style.display.is_inline_level();
+                }
                 if is_item || out_of_flow || floated || tag_lower == "html" {
                     style.display = style.display.blockified();
                 }
@@ -18643,13 +18719,15 @@ impl layout_ctx::LayoutCtx {
                     _ => unblockified,
                 };
 
-                Engine::attach_identity(
-                    &mut layout_box,
-                    selector_path,
-                    attributes,
-                    &tag_lower,
-                    element_ids,
-                );
+                if let Some(identity) = root_restyle::path(node.id.raw())
+                    .filter(|i| i.element_id == element_ids.get() + 1 && i.selector == selector_path)
+                {
+                    element_ids.set(identity.element_id);
+                    layout_box.element_id = Some(identity.element_id);
+                    layout_box.identity = Some(identity);
+                } else {
+                    Engine::attach_identity(&mut layout_box, selector_path, attributes, &tag_lower, element_ids);
+                }
 
                 // Every element box remembers which DOM node it came from.
                 // This is what lets a click resolve to an element (focus,
@@ -18683,24 +18761,6 @@ impl layout_ctx::LayoutCtx {
                         }
                     }
                 }
-
-                // Build ancestors list for child elements with class and ID info
-                // Insert at beginning so ancestors[0] is always the immediate parent
-                let classes = element_classes(attributes);
-                let id = attributes.get("id").cloned();
-                let mut child_ancestors: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
-                // With the attributes an ancestor compound reads, so that
-                // `[data-x] > .y` and `.a:not([hidden]) .y` are tested
-                // against this element and not passed by every parent.
-                // Only the document's index filters: a shadow tree's
-                // elements keep all their attributes for the chains other
-                // trees read (`:host-context()`, slotted nodes).
-                let carried = match document_rule_index(stylesheets) {
-                    Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
-                    None => attributes.clone(),
-                };
-                child_ancestors.push(Rc::new((tag_lower.to_string(), classes, id, Some(Rc::new(carried)))));
-                child_ancestors.extend(ancestors.iter().cloned());
 
                 // The element's descendants and its own pseudo-elements ask
                 // `@container` queries of it and its ancestors.
@@ -18782,6 +18842,32 @@ impl layout_ctx::LayoutCtx {
                 // from a chain that starts at the shadow root; a slot's
                 // assigned nodes against their host's tree's.
                 let child_nodes = node.flat_children();
+                let child_element_count = child_nodes
+                    .iter()
+                    .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
+                    .count();
+                // Text and comments never match selectors. A shadow host still
+                // needs its light chain for :host-context() and assigned nodes.
+                // If the only combinators are simple class descendants,
+                // borrow the outer chain until a class the rules read occurs.
+                let chain = root_restyle::chain(attributes.get("class").map(String::as_str));
+                let mut child_ancestors = Vec::new();
+                if (child_element_count != 0 && chain != root_restyle::Chain::Borrow) || node.shadow_root().is_some() {
+                    // Only the document's index filters. Shadow tree elements
+                    // keep all attributes for the chains other trees read.
+                    let carried = match document_rule_index(stylesheets) {
+                        Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
+                        None => attributes.clone(),
+                    };
+                    child_ancestors.reserve_exact(ancestors.len() + 1);
+                    child_ancestors.push(Rc::new((
+                        tag_lower.to_string(),
+                        element_classes(attributes),
+                        attributes.get("id").cloned(),
+                        Some(Rc::new(carried)),
+                    )));
+                    child_ancestors.extend(ancestors.iter().cloned());
+                }
                 let host_scope =
                     shadow_tree::HostScope::enter(node, &tag_lower, attributes, sib, &child_ancestors);
                 // LAT22: the tree's own rules are indexed once per build
@@ -18810,14 +18896,11 @@ impl layout_ctx::LayoutCtx {
                     match (&slot_scope, host_scope.sheets(), host_scope.chain()) {
                         (Some(slot), _, _) => (slot.sheets(), slot.chain()),
                         (None, Some(sheets), Some(chain)) => (sheets, chain),
+                        _ if chain == root_restyle::Chain::Borrow => (stylesheets, ancestors),
                         _ => (stylesheets, &child_ancestors),
                     };
-                let child_element_count = child_nodes
-                    .iter()
-                    .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
-                    .count();
                 let mut preceding_siblings: Vec<SiblingKey> =
-                    Vec::with_capacity(child_element_count);
+                    Vec::with_capacity(if chain == root_restyle::Chain::Full { child_element_count } else { 0 });
                 let children_are_foreign =
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
@@ -18854,6 +18937,13 @@ impl layout_ctx::LayoutCtx {
                     Some(s) => s,
                     None => &layout_box.style,
                 };
+                // Cache only the unchanged output of resolve_computed_values.
+                // A float, flex item or scrollbar can have a different box style.
+                let root_parent = root_restyle::Parent::enter(
+                    node.id.raw(), &layout_box,
+                    !may_animate && unblockified.is_none() && !out_of_flow && !floated && !is_item
+                        && !Self::may_show_scrollbars(&layout_box.style),
+                );
                 // Style sharing keys a child's cascade on its parent's style.
                 // Everything done to this style since the cascade (font-size,
                 // line-height, blockification) was a function of the style
@@ -18899,8 +18989,10 @@ impl layout_ctx::LayoutCtx {
                     // The child's selector segment, spelled as
                     // `child_selector_segments` does, for the children that
                     // are built (S22: not for the hundreds a restyle skips).
-                    let child_path = match &child.node_type {
-                        NodeType::Element { tag_name, attributes, .. } if !selector_path.is_empty() => {
+                    let previous = root_restyle::path(child.id.raw());
+                    let child_path: Cow<'_, str> = match (&child.node_type, previous.as_deref()) {
+                        (_, Some(identity)) => Cow::Borrowed(&identity.selector),
+                        (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
                             let segment = Engine::selector_segment(
                                 &t,
@@ -18909,9 +19001,9 @@ impl layout_ctx::LayoutCtx {
                                 type_totals.get(&*t).copied().unwrap_or(1),
                                 children_are_foreign || Engine::enters_foreign_content(&t),
                             );
-                            Engine::child_selector_path(selector_path, Some(&segment))
+                            Cow::Owned(Engine::child_selector_path(selector_path, Some(&segment)))
                         }
-                        _ => String::new(),
+                        _ => Cow::Borrowed(""),
                     };
                     let child_sib = match &child.node_type {
                         NodeType::Element { tag_name, .. } => {
@@ -18960,15 +19052,17 @@ impl layout_ctx::LayoutCtx {
                         }
                         let t = lower_tag(tag_name);
                         *type_seen.entry(t.clone()).or_insert(0) += 1;
-                        let live = self.live_attributes(child.id.raw(), &t, attributes);
-                        let child_classes = element_classes(&live);
-                        let state = ElementState::of(&t, &live);
-                        preceding_siblings.push((
-                            t.into_owned(),
-                            child_classes,
-                            attributes.get("id").cloned(),
-                            state,
-                        ));
+                        if chain == root_restyle::Chain::Full {
+                            let live = self.live_attributes(child.id.raw(), &t, attributes);
+                            let child_classes = element_classes(&live);
+                            let state = ElementState::of(&t, &live);
+                            preceding_siblings.push((
+                                t.into_owned(),
+                                child_classes,
+                                attributes.get("id").cloned(),
+                                state,
+                            ));
+                        }
                     }
 
                     // A restyle build keeps the boxes of its roots and none
@@ -19082,6 +19176,12 @@ impl layout_ctx::LayoutCtx {
                         } else {
                             &mut layout_box.children
                         };
+                        // Vec's first push usually reserves four boxes. Most
+                        // text parents keep only one, and this buffer now
+                        // survives the text join. Reserve only on inclusion.
+                        if into.is_empty() && child_nodes.len() < 4 {
+                            into.reserve_exact(child_nodes.len());
+                        }
                         Engine::push_child_hoisting_line_breaks(into, child_box);
                     } else {
                         // A box the tree drops (an empty block with nothing
@@ -19120,6 +19220,7 @@ impl layout_ctx::LayoutCtx {
                 drop(share_chain);
                 drop(retain_parent);
                 drop(share_parent);
+                drop(root_parent);
                 drop(slot_scope);
                 drop(host_scope);
 
@@ -19173,27 +19274,16 @@ impl layout_ctx::LayoutCtx {
                 // text hoisted out of a `display: contents` element: it
                 // carries that element's style and `link_href`, so it only
                 // joins a neighbour with the same style and href.
-                let mut joined: Vec<LayoutBox> = Vec::with_capacity(layout_box.children.len());
-                for child in layout_box.children.drain(..) {
-                    let joins_previous = matches!(child.box_type, BoxType::Text(_))
-                        && joined.last().is_some_and(|last| {
-                            matches!(last.box_type, BoxType::Text(_))
-                                && last.link_href == child.link_href
-                                && last.style == child.style
-                        });
-                    if !joins_previous {
-                        joined.push(child);
-                        continue;
+                // Merge into the previous retained box in place. Most parents
+                // have no adjacent text runs and need no moves or allocation.
+                layout_box.children.dedup_by(|child, last| {
+                    let (BoxType::Text(next), BoxType::Text(run)) = (&child.box_type, &mut last.box_type) else {
+                        return false;
+                    };
+                    if last.link_href != child.link_href || last.style != child.style {
+                        return false;
                     }
-                    let next_sources = child.text_sources;
-                    let BoxType::Text(next) = child.box_type else {
-                        unreachable!("joins_previous requires a text box");
-                    };
-                    let last = joined.last_mut().expect("joins_previous requires a previous box");
-                    let at = match &last.box_type {
-                        BoxType::Text(run) => run.chars().count(),
-                        _ => 0,
-                    };
+                    let at = run.chars().count();
                     let collapsible = !matches!(
                         last.style.white_space,
                         rustkit_css::WhiteSpace::Pre
@@ -19201,18 +19291,12 @@ impl layout_ctx::LayoutCtx {
                             | rustkit_css::WhiteSpace::PreLine
                             | rustkit_css::WhiteSpace::BreakSpaces
                     );
-                    let mut dropped = 0;
-                    if let BoxType::Text(ref mut run) = last.box_type {
-                        if collapsible && run.ends_with(' ') && next.starts_with(' ') {
-                            run.push_str(&next[1..]);
-                            dropped = 1;
-                        } else {
-                            run.push_str(&next);
-                        }
-                    }
-                    last.append_text_sources(&next_sources, at, next.chars().count(), dropped);
-                }
-                layout_box.children = joined;
+                    let dropped = usize::from(collapsible && run.ends_with(' ') && next.starts_with(' '));
+                    run.push_str(&next[dropped..]);
+                    last.append_text_sources(&child.text_sources, at, next.chars().count(), dropped);
+                    true
+                });
+                layout_box.children.shrink_to_fit();
 
                 // css-text §4.2 phase 2: collapsed spaces at segment
                 // boundaries do not render. A text child's leading space is
@@ -19353,7 +19437,7 @@ impl layout_ctx::LayoutCtx {
                     LayoutBox::new(BoxType::Inline, ComputedStyle::new())
                 } else {
                     // Inherit font properties from parent style
-                    let style = if let Some(parent) = parent_style {
+                    let style = root_restyle::text_style(node.id.raw(), || if let Some(parent) = parent_style {
                         let mut s = ComputedStyle::new();
                         // Inherit text-related properties
                         s.font_family = parent.font_family.clone();
@@ -19398,7 +19482,7 @@ impl layout_ctx::LayoutCtx {
                         let mut s = ComputedStyle::new();
                         s.color = rustkit_css::Color::BLACK;
                         s
-                    };
+                    });
                     let len = content.chars().count();
                     // CH2.B6: text-transform changes the text that is laid
                     // out, not only the text that is painted. Paint applied
@@ -19408,7 +19492,9 @@ impl layout_ctx::LayoutCtx {
                     // Kept raw when the transform changes the character count
                     // (ß → SS): `text_sources` maps run characters 1:1 to the
                     // DOM text, and paint still transforms such a run.
-                    let content = {
+                    let content = if style.text_transform == rustkit_css::TextTransform::None {
+                        content
+                    } else {
                         let transformed =
                             rustkit_layout::apply_text_transform(&content, style.text_transform);
                         if transformed.chars().count() == len {
@@ -28271,7 +28357,9 @@ impl SelectorMatcher {
                 });
             }
             PreparedSelector::Complex { tokens, compounds, subject, ancestor_keys } => {
-                if !ancestor_keys.is_empty() && !ancestor_filter_admits(ancestors, ancestor_keys) {
+                // A compound such as :is(.a *) has no required keys of its
+                // own, but its members can query suffixes during the walk.
+                if tokens.len() > 1 && !ancestor_filter_admits(ancestors, ancestor_keys) {
                     #[cfg(test)]
                     ANCESTOR_FILTER_REJECTS.with(|n| n.set(n.get() + 1));
                     return false;
@@ -30352,6 +30440,7 @@ impl Engine {
                 Cmd::Line { .. } => "line",
                 Cmd::Polyline { .. } => "polyline",
                 Cmd::FillPolygon { .. } => "fill_polygon",
+                Cmd::FillQuads { .. } => "fill_quads",
                 Cmd::GradientPolygon { .. } => "gradient_polygon",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
@@ -36277,28 +36366,22 @@ pub(crate) fn sheet_document_order(
     order
 }
 
-/// The list the window drew for a page scrolled by `scroll_offset`, until
-/// the renderer took the scroll as an offset (threads plan P3): the page's
-/// own list, which stays in document coordinates, inside one translate. A
-/// `position: fixed` box does not move with the page, so its run
-/// (`PushViewportFixed` to `PopViewportFixed`) is drawn inside the opposite
-/// translate. Kept for tests, as the reference the offset must match pixel
-/// for pixel; nothing draws it.
-#[cfg(test)]
-pub(crate) fn scrolled_commands(
-    commands: &[rustkit_layout::DisplayCommand],
+/// A frame paints in its own viewport. Resolve its fixed and sticky runs
+/// here, before the containing page applies its independent window scroll.
+fn append_scrolled<'a>(
+    scrolled: &mut Vec<rustkit_layout::DisplayCommand>,
+    commands: impl Iterator<Item = &'a rustkit_layout::DisplayCommand>,
     scroll_offset: (f32, f32),
-) -> Vec<rustkit_layout::DisplayCommand> {
+) {
     use rustkit_layout::DisplayCommand;
     let translate = |x: f32, y: f32| DisplayCommand::PushTransform {
         matrix: [1.0, 0.0, 0.0, 1.0, x, y],
         origin: (0.0, 0.0),
     };
-    let mut scrolled = Vec::with_capacity(commands.len() + 2);
     // What the open sticky runs have moved things by, innermost last.
     let mut sticky: Vec<(f32, f32)> = Vec::new();
     scrolled.push(translate(-scroll_offset.0, -scroll_offset.1));
-    scrolled.extend(commands.iter().map(|command| match command {
+    scrolled.extend(commands.map(|command| match command {
         DisplayCommand::PushViewportFixed => {
             let around = *sticky.last().unwrap_or(&(0.0, 0.0));
             sticky.push((0.0, 0.0));
@@ -36321,6 +36404,16 @@ pub(crate) fn scrolled_commands(
         other => other.clone(),
     }));
     scrolled.push(DisplayCommand::PopTransform);
+}
+
+/// Reference for drawing a window via the renderer's scroll offset.
+#[cfg(test)]
+pub(crate) fn scrolled_commands(
+    commands: &[rustkit_layout::DisplayCommand],
+    scroll_offset: (f32, f32),
+) -> Vec<rustkit_layout::DisplayCommand> {
+    let mut scrolled = Vec::with_capacity(commands.len() + 2);
+    append_scrolled(&mut scrolled, commands.iter(), scroll_offset);
     scrolled
 }
 
@@ -47826,9 +47919,8 @@ mod pseudo_list_base_tests {
     }
 }
 
-// Real Engine (Compositor wants a device) — macOS only, like
-// element_identity_tests.
-#[cfg(all(test, target_os = "macos"))]
+// The cascade tests use a real Engine, also available in headless builds.
+#[cfg(all(test, any(target_os = "macos", feature = "headless")))]
 mod rule_prefilter_tests {
     use super::*;
 
@@ -47930,6 +48022,27 @@ mod rule_prefilter_tests {
         assert!(ancestor_filter_admits(&chain, &[ancestor_key_hash(b'<', "SECTION")]));
     }
 
+    #[test]
+    fn simple_selectors_leave_the_ancestor_filter_unbuilt() {
+        let chain = [ancestor("main", &["page"], None)];
+        let _scope = AncestorFilterScope::install(&chain);
+        let initialized = || ANCESTOR_FILTER.with(|c| c.borrow().as_ref().unwrap().filter.get().is_some());
+        let attributes = attrs(&[("class", "title")]);
+        let matches = |s| SelectorMatcher.selector_matches(s, "p", &attributes, &chain, &[], SiblingContext::SOLE);
+        assert!(matches("p.title"));
+        assert!(!matches(".other"));
+        assert!(!initialized());
+        assert!(matches(".page .title"));
+        assert!(initialized());
+        {
+            let _nested = AncestorFilterScope::install(&[]);
+            assert!(!initialized());
+            assert!(!ancestor_filter_admits(&[], &[ancestor_key_hash(b'.', "page")]));
+        }
+        assert!(initialized());
+        assert!(matches(".page .title"));
+    }
+
     // The filter answers for a suffix of the chain it was built from (its
     // key set is a subset), which is the chain a complex `:is()` member is
     // matched against. Not for a prefix, nor for a disjoint slice.
@@ -47943,6 +48056,9 @@ mod rule_prefilter_tests {
         let missing = [ancestor_key_hash(b'.', "missing")];
         let card = [ancestor_key_hash(b'.', "card")];
         let _scope = AncestorFilterScope::install(&chain);
+        // An early suffix query cannot seed the full filter without .card.
+        assert!(ancestor_filter_admits(&chain[1..], &missing));
+        assert!(ancestor_filter_admits(&chain, &card));
         assert!(!ancestor_filter_admits(&chain[1..], &missing));
         assert!(!ancestor_filter_admits(&chain[2..], &missing));
         assert!(!ancestor_filter_admits(&chain[3..], &missing));
@@ -50945,10 +51061,15 @@ impl AncestorFilter {
     }
 }
 
+struct CascadeAncestors {
+    base: usize,
+    len: usize,
+    filter: std::cell::OnceCell<AncestorFilter>,
+}
+
 thread_local! {
-    /// The filter for the element being styled, with the address and length
-    /// of the ancestor slice it was built from.
-    static ANCESTOR_FILTER: std::cell::RefCell<Option<(usize, usize, AncestorFilter)>> =
+    /// The chain being styled. Most simple rules never query the filter.
+    static ANCESTOR_FILTER: std::cell::RefCell<Option<CascadeAncestors>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -50956,11 +51077,15 @@ thread_local! {
 /// is styled. Dropping it (also on unwind) restores the previous one. The
 /// filter only answers for that slice and its suffixes, which are borrowed
 /// for the scope's whole life, so it can't describe a different chain.
-struct AncestorFilterScope(Option<(usize, usize, AncestorFilter)>);
+struct AncestorFilterScope(Option<CascadeAncestors>);
 
 impl AncestorFilterScope {
     fn install(ancestors: &[Ancestor]) -> Self {
-        let entry = (ancestors.as_ptr() as usize, ancestors.len(), AncestorFilter::of(ancestors));
+        let entry = CascadeAncestors {
+            base: ancestors.as_ptr() as usize,
+            len: ancestors.len(),
+            filter: Default::default(),
+        };
         AncestorFilterScope(ANCESTOR_FILTER.with(|c| c.replace(Some(entry))))
     }
 }
@@ -50981,15 +51106,21 @@ impl Drop for AncestorFilterScope {
 /// any other slice it always says true.
 fn ancestor_filter_admits(ancestors: &[Ancestor], keys: &[u32]) -> bool {
     ANCESTOR_FILTER.with(|c| match &*c.borrow() {
-        Some((base, len, f)) => {
+        Some(chain) => {
             let stride = std::mem::size_of::<Ancestor>();
-            let end = base + len * stride;
+            let end = chain.base + chain.len * stride;
             let ptr = ancestors.as_ptr() as usize;
-            if ptr >= *base && ptr + ancestors.len() * stride == end {
-                keys.iter().all(|&k| f.may_contain(k))
-            } else {
-                true
+            if ptr < chain.base || ptr + ancestors.len() * stride != end {
+                return true;
             }
+            // Only the full slice can seed the filter. A nested selector
+            // asking about a suffix first must take the ordinary walk.
+            let filter = if ptr == chain.base {
+                Some(chain.filter.get_or_init(|| AncestorFilter::of(ancestors)))
+            } else {
+                chain.filter.get()
+            };
+            filter.is_none_or(|f| keys.iter().all(|&k| f.may_contain(k)))
         }
         None => true,
     })
@@ -52813,15 +52944,17 @@ impl RuleBuckets {
     /// Candidate global rule indices for an element, ascending, no repeats.
     fn candidates(&self, tag_name: &str, attributes: &rustkit_dom::AttrMap) -> Vec<u32> {
         let mut out: Vec<u32> = self.universal.clone();
-        if let Some(id) = attributes.get("id") {
-            if let Some(v) = self.by_id.get(id.as_str()) {
+        if !self.by_id.is_empty() {
+            if let Some(v) = attributes.get("id").and_then(|id| self.by_id.get(id)) {
                 out.extend_from_slice(v);
             }
         }
-        if let Some(classes) = attributes.get("class") {
-            for c in classes.split_whitespace() {
-                if let Some(v) = self.by_class.get(c) {
-                    out.extend_from_slice(v);
+        if !self.by_class.is_empty() {
+            if let Some(classes) = attributes.get("class") {
+                for c in classes.split_whitespace() {
+                    if let Some(v) = self.by_class.get(c) {
+                        out.extend_from_slice(v);
+                    }
                 }
             }
         }
@@ -52832,8 +52965,17 @@ impl RuleBuckets {
                 }
             }
         }
-        if let Some(v) = self.by_tag.get(tag_name.to_ascii_lowercase().as_str()) {
-            out.extend_from_slice(v);
+        if !self.by_tag.is_empty() {
+            let folded;
+            let tag = if tag_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                folded = tag_name.to_ascii_lowercase();
+                &folded[..]
+            } else {
+                tag_name
+            };
+            if let Some(v) = self.by_tag.get(tag) {
+                out.extend_from_slice(v);
+            }
         }
         out.sort_unstable();
         out.dedup();
@@ -59413,6 +59555,19 @@ mod windows_a_leg_pins {
         let body = &layout.children[0];
         let row = &body.children[0];
         assert_eq!(row.children.len(), 2, "row should have exactly two element children, got {}", row.children.len());
+    }
+
+    #[test]
+    fn joining_three_text_nodes_keeps_character_offsets_and_the_next_element() {
+        let e = engine();
+        let layout = layout_of(&e, "<body><div>é <!--a--> two <!--b--> 三<b>end</b></div></body>");
+        let row = &layout.children[0].children[0];
+        assert_eq!(row.children.len(), 2);
+        let run = &row.children[0];
+        assert!(matches!(&run.box_type, BoxType::Text(text) if text == "é two 三"));
+        let sources: Vec<_> = run.text_sources.iter().map(|s| (s.at, s.skip, s.len)).collect();
+        assert_eq!(sources, [(0, 0, 2), (2, 1, 4), (6, 1, 1)]);
+        assert!(matches!(&row.children[1].children[0].box_type, BoxType::Text(text) if text == "end"));
     }
 }
 

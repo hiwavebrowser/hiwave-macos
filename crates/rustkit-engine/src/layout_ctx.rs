@@ -816,6 +816,8 @@ pub(crate) struct ViewLayout {
     pub(crate) forced_splice_stamp: RefCell<Option<(crate::forced_reuse::Stamp, crate::forced_reuse::Spans)>>,
     /// Element counts for a forced build, including boxes the parent drops.
     pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
+    /// Styles of ordinary elements from a published build, before layout edits them.
+    pub(crate) root_styles: RefCell<Option<crate::root_restyle::Snapshot>>,
     /// The kept tree is a forced layout's, not the one the view laid out and published. LPF1's short
     /// path compares written boxes with the kept tree and patches the published tree to match, which
     /// is right only when the two are the same tree: it does not take a forced read's.
@@ -881,6 +883,7 @@ impl ViewLayout {
     /// A navigation committed: the script restyle path starts the new document afresh. No kept
     /// tree (its node ids were the old document's), no cooldown, and no run of misses (LPF3 R1).
     pub(crate) fn forget_script_restyle(&self) {
+        self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
         self.script_unlaid_animated.set(false);
         self.forced_tree.borrow_mut().take();
