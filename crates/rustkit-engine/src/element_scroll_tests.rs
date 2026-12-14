@@ -410,3 +410,42 @@ fn a_script_in_the_load_scrolls_a_box() {
     let ppm = frame(&mut engine, view, "load");
     assert_eq!(pixel(&ppm, 100, 2), LIME, "the first frame is scrolled");
 }
+
+/// PANEL-FOLLOWUPS (1): a reader that only walks the commands (the window's region pass, on every
+/// present) must not build and keep a flat copy of a panel-edited list. `painted_boxes` walked
+/// `&list.commands`, which goes through `Deref` and flattens an edit.
+#[test]
+fn the_region_pass_reads_a_panel_edit_without_flattening_it() {
+    let (mut engine, view) = loaded();
+    engine.execute_script(view, "document.getElementById('s').scrollTo(0, 35)").unwrap();
+    let doc = &engine.views[&view];
+    let list = doc.display_list.clone().unwrap();
+    assert!(list.commands.is_panel_edit(), "a scrolled panel is an edit");
+    assert!(!list.commands.is_flattened(), "nothing has read the list as a vector yet");
+    let within = rustkit_layout::Rect::new(0.0, 0.0, 800.0, 600.0);
+    let walked = crate::painted_region::painted_boxes(&list, (0.0, 0.0), within);
+    assert!(!walked.is_empty());
+    assert!(!list.commands.is_flattened(), "the region pass left the edit as it was");
+    // Same boxes as the flat build of the same layout.
+    let flat = DisplayList::build(doc.layout.as_deref().unwrap());
+    assert_eq!(walked, crate::painted_region::painted_boxes(&flat, (0.0, 0.0), within));
+    // And a Deref read is what builds the copy, so the check above can fail.
+    assert_eq!(list.commands.len(), list.commands.iter().count());
+    assert!(list.commands.is_flattened());
+}
+
+/// PANEL-FOLLOWUPS (2): the recorder keeps at most as many panels as `scroll_panel` serves (128). It
+/// recorded a 129th, and `scroll_panel` refuses a list of more than 128: one scroller too many
+/// turned every panel edit off.
+#[test]
+fn a_page_of_129_scrollers_still_edits_the_first_128() {
+    let mut page = String::from("<!doctype html><style>body{margin:0}.p{overflow:auto;height:20px;width:100px}</style>");
+    for i in 0..129 {
+        page.push_str(&format!("<div class=p id=p{i}><div style='height:200px'>{i}</div></div>"));
+    }
+    let (mut engine, view) = loaded_page(&page);
+    engine.execute_script(view, "document.getElementById('p0').scrollTo(0, 30)").unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "the first panel is edited in place");
+    engine.execute_script(view, "document.getElementById('p128').scrollTo(0, 30)").unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "the 129th has no slot: a full build");
+}
