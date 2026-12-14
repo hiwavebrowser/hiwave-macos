@@ -1,21 +1,21 @@
 {
-  "timestamp": "2026-12-07T15:07:00.833004",
-  "commit": "9c0e21a22d681119ef1d1d79fb4d2ab0de6671b0",
+  "timestamp": "2026-12-14T20:49:51.800086",
+  "commit": "8ec569a5ba03ba81f397f6783f2298248c53b556",
   "branch": "develop",
   "total": 26,
   "passed": 26,
   "failed": 0,
   "not_measured": 0,
   "measured": 26,
-  "average_diff": 0.3861577928703784,
+  "average_diff": 0.3770827050214868,
   "worst_case": {
     "name": "article-typography",
-    "diff": 3.49482421875
+    "diff": 3.4947265625000004
   },
   "tests": [
     {
       "name": "article-typography",
-      "diff": 3.49482421875,
+      "diff": 3.4947265625000004,
       "threshold": 15,
       "passed": true,
       "type": "websuite",
@@ -25,7 +25,7 @@
     },
     {
       "name": "form-controls",
-      "diff": 2.6704166666666667,
+      "diff": 2.6290625000000003,
       "threshold": 12,
       "passed": true,
       "type": "micro",
@@ -65,7 +65,7 @@
     },
     {
       "name": "settings",
-      "diff": 0.24706522623697916,
+      "diff": 0.24731953938802084,
       "threshold": 15,
       "passed": true,
       "type": "builtins",
@@ -94,18 +94,8 @@
       "instrument_failure": null
     },
     {
-      "name": "gradient-no-radius",
-      "diff": 0.22,
-      "threshold": 15,
-      "passed": true,
-      "type": "micro",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
       "name": "css-selectors",
-      "diff": 0.21875000000000003,
+      "diff": 0.18760416666666668,
       "threshold": 15,
       "passed": true,
       "type": "websuite",
@@ -134,8 +124,18 @@
       "instrument_failure": null
     },
     {
+      "name": "gradient-no-radius",
+      "diff": 0.088125,
+      "threshold": 15,
+      "passed": true,
+      "type": "micro",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
       "name": "gradient-backgrounds",
-      "diff": 0.08583333333333333,
+      "diff": 0.08520833333333334,
       "threshold": 15,
       "passed": true,
       "type": "websuite",
@@ -214,16 +214,6 @@
       "instrument_failure": null
     },
     {
-      "name": "gradients",
-      "diff": 0.043333333333333335,
-      "threshold": 15,
-      "passed": true,
-      "type": "micro",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
       "name": "images-intrinsic",
       "diff": 0.039017857142857146,
       "threshold": 10,
@@ -244,9 +234,19 @@
       "instrument_failure": null
     },
     {
-      "name": "image-gallery",
-      "diff": 0.027929687499999998,
-      "threshold": 10,
+      "name": "gradients",
+      "diff": 0.021111111111111112,
+      "threshold": 15,
+      "passed": true,
+      "type": "micro",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
+      "name": "sticky-scroll",
+      "diff": 0.01904296875,
+      "threshold": 15,
       "passed": true,
       "type": "websuite",
       "error": null,
@@ -254,9 +254,9 @@
       "instrument_failure": null
     },
     {
-      "name": "sticky-scroll",
+      "name": "image-gallery",
       "diff": 0.01884765625,
-      "threshold": 15,
+      "threshold": 10,
       "passed": true,
       "type": "websuite",
       "error": null,
