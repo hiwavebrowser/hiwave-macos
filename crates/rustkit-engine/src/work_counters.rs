@@ -203,7 +203,9 @@ pub fn work_counters_final_collection() -> Option<u64> {
 /// `HIWAVE_BENCH_HOOKS=1` and the work counters on, the page gets `window.__hiwaveBench.snapshot()`,
 /// this thread's running totals as an object (numbers only). The bench page takes one between phases
 /// and keeps the deltas next to the times. Without the variable, or with the counters off, nothing is
-/// defined and the page sees no hook, as in any other browser.
+/// defined and the page sees no hook, as in any other browser. The counts are this thread's, so a
+/// page sharing its thread with other views (a frame, a second view) reads their work too: a bench
+/// page is one top-level view per run.
 pub(crate) fn bench_hook_wanted() -> bool {
     on() && std::env::var_os("HIWAVE_BENCH_HOOKS").is_some_and(|v| v == "1")
 }
@@ -236,6 +238,21 @@ pub(crate) fn force_on_for_this_thread(on: bool) {
 #[cfg(test)]
 mod bench_hook_tests {
     use super::*;
+
+    /// Off: without the variable the hook is not wanted even with the counters on, and a runtime
+    /// that never registered it has no `__hiwaveBench` and no host function.
+    #[test]
+    fn without_the_variable_the_page_has_no_bench_hook() {
+        assert_eq!(std::env::var_os("HIWAVE_BENCH_HOOKS"), None, "run this test without the variable in the environment");
+        force_on_for_this_thread(true);
+        assert!(!bench_hook_wanted(), "counters on is not enough");
+        let mut js = rustkit_js::JsRuntime::new().unwrap();
+        match js.evaluate_script("typeof __hiwaveBench + ',' + typeof __hiwave_bench_json").unwrap() {
+            rustkit_js::JsValue::String(s) => assert_eq!(s, "undefined,undefined"),
+            other => panic!("{other:?}"),
+        }
+        force_on_for_this_thread(false);
+    }
 
     #[test]
     fn the_page_reads_the_threads_counters_through_the_bench_hook() {
