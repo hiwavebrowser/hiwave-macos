@@ -41,7 +41,7 @@ fn the_frame_timestamp_and_event_time_stamps_share_performance_nows_clock_in_a_l
     let b = page();
     // Real time is a value (`__rk.testRealMs`) that moves 0.1 ms per read (the page's busy loop on
     // `performance.now()` ends), so a starved test thread cannot stretch the page's clock against
-    // the timeline (`timelineVsRaf`). `dateNowVsOrigin` is on the wall clock: the next test.
+    // the timeline (`timelineVsRaf`). `dateNowVsOrigin` is on the wall clock: the last test of this group.
     b.runtime
         .borrow_mut()
         .evaluate_host_bookkeeping("var fake = 0; __rk.testRealMs = function () { fake += 0.1; return fake; }; return 0")
@@ -54,24 +54,34 @@ fn the_frame_timestamp_and_event_time_stamps_share_performance_nows_clock_in_a_l
     same(&got, &want);
 }
 
-/// The page clock and `Date.now()` run at one rate: `performance.timeOrigin + performance.now()`
-/// is `Date.now()` plus one constant (the install's few ms between taking the origin and starting
-/// the clock). Each read of the page clock between two `Date.now()` reads bounds that constant to
-/// `[at - d1, at - d0]`; one constant fits all of them when the intervals share a point. A starved
-/// thread only widens an interval, so this holds at any load (the page's own relation, a fixed
-/// 50 ms bound on the wall clock, does not).
+/// The page clock and `Date.now()` run at one rate, also once timers have run: `performance.timeOrigin
+/// + performance.now()` is `Date.now()` plus one constant (the install's few ms between taking the
+/// origin and starting the clock). Each read of the page clock between two `Date.now()` reads bounds
+/// that constant to `[at - d1, at - d0]`; one constant fits all of them when the intervals share a
+/// point. Live turns run between the batches of reads, each a 16 ms step of the timers' clock with
+/// at least 20 ms of real time after it, so real time stays ahead of the timers' and the clock may
+/// not skew: a turn that moved the page clock off wall time (a skew, or a clock that ran fast or
+/// slow) leaves a batch whose interval misses the first one's. A starved thread only widens an
+/// interval, so this holds at any load (the page's own relation, a fixed 50 ms bound on the wall
+/// clock, does not).
 #[test]
-fn time_origin_plus_now_runs_at_the_wall_clock_rate() {
+fn time_origin_plus_now_runs_at_the_wall_clock_rate_through_live_turns() {
     let b = page();
+    b.evaluate("setInterval(function () {}, 7); requestAnimationFrame(function loop() { requestAnimationFrame(loop); });")
+        .unwrap();
     let n = |v: &str| ev(&b, &format!("String({v})")).parse::<f64>().unwrap();
     let (mut lo, mut hi) = (f64::MIN, f64::MAX);
-    for _ in 0..50 {
-        let (d0, at, d1) = (n("Date.now()"), n("performance.timeOrigin + performance.now()"), n("Date.now()"));
-        // One ms of slack: Date.now() truncates to whole ms.
-        lo = lo.max(at - d1 - 1.0);
-        hi = hi.min(at - d0 + 1.0);
+    for _ in 0..12 {
+        for _ in 0..10 {
+            let (d0, at, d1) = (n("Date.now()"), n("performance.timeOrigin + performance.now()"), n("Date.now()"));
+            // One ms of slack: Date.now() truncates to whole ms.
+            lo = lo.max(at - d1 - 1.0);
+            hi = hi.min(at - d0 + 1.0);
+        }
+        b.advance_timers(16, 100).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert!(lo <= hi, "no one offset fits every read: the page clock drifted from Date.now ({lo} > {hi})");
+    assert!(lo <= hi, "no one offset fits every read: the page clock left wall time ({lo} > {hi})");
 }
 
 /// The live loop: real time advances in turns; the same relations hold.
@@ -184,7 +194,7 @@ fn live(sleep_ms: u64) {
     // Checked above, against the turns.
     got["rafLoop"]["medianNearAFrame"] = want["rafLoop"]["medianNearAFrame"].clone();
     // Page clock against `Date.now()`: the page clock runs on the test's value of real time here
-    // and `Date.now()` on the wall clock, so that relation is the load test's (both real there).
+    // and `Date.now()` on the wall clock, so that relation is `time_origin_plus_now_runs_at_the_wall_clock_rate_through_live_turns`'s.
     got["dateNowVsOrigin"] = want["dateNowVsOrigin"].clone();
     same(&got, &want);
 }
