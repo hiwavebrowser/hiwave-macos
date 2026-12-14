@@ -12733,9 +12733,17 @@ impl Engine {
             })
             .map_err(|e| EngineError::JsError(e.to_string()))?;
             self.apply_host_reentry_limit(&mut js_runtime);
+            // Census2x's counter hook, only with HIWAVE_BENCH_HOOKS=1 and the work counters on.
+            let bench_hook = work_counters::bench_hook_wanted();
+            if bench_hook {
+                work_counters::register_bench_hook(&mut js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if bench_hook {
+                bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.
             if self.config.user_agent != identity::user_agent() {

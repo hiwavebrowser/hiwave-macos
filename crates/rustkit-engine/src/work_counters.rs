@@ -199,9 +199,64 @@ pub fn work_counters_final_collection() -> Option<u64> {
     Some(rustkit_js::gc_collect_live_bytes().unwrap_or(0))
 }
 
+/// Census2x's per-phase counters (docs/design/CENSUS2X_BENCH.md, "HiWave: counters per phase"): with
+/// `HIWAVE_BENCH_HOOKS=1` and the work counters on, the page gets `window.__hiwaveBench.snapshot()`,
+/// this thread's running totals as an object (numbers only). The bench page takes one between phases
+/// and keeps the deltas next to the times. Without the variable, or with the counters off, nothing is
+/// defined and the page sees no hook, as in any other browser.
+pub(crate) fn bench_hook_wanted() -> bool {
+    on() && std::env::var_os("HIWAVE_BENCH_HOOKS").is_some_and(|v| v == "1")
+}
+
+/// The bench hook's host function, before the runtime goes to the bindings. The page-visible wrapper
+/// is [`BENCH_HOOK_JS`], run in the page's realm once the bindings exist.
+pub(crate) fn register_bench_hook(js: &mut rustkit_js::JsRuntime) -> Result<(), rustkit_js::JsError> {
+    js.register_host_function(
+        "__hiwave_bench_json",
+        0,
+        Box::new(|_| {
+            let json = work_counters().and_then(|w| serde_json::to_string(&w).ok()).unwrap_or_else(|| "{}".into());
+            rustkit_js::JsValue::String(json)
+        }),
+    )
+}
+
+/// Takes the host function out of the page's globals and leaves `window.__hiwaveBench`.
+pub(crate) const BENCH_HOOK_JS: &str = "(function (g) { var raw = g.__hiwave_bench_json; \
+    try { delete g.__hiwave_bench_json; } catch (e) {} \
+    g.__hiwaveBench = { snapshot: function () { return JSON.parse(raw()); } }; })(globalThis); 0";
+
 /// Tests: the counters on for this thread, whatever the environment says (the flag is read once per
 /// process, and the engine's test binary runs without it).
 #[cfg(test)]
 pub(crate) fn force_on_for_this_thread(on: bool) {
     FORCED.with(|f| f.set(on));
+}
+
+#[cfg(test)]
+mod bench_hook_tests {
+    use super::*;
+
+    #[test]
+    fn the_page_reads_the_threads_counters_through_the_bench_hook() {
+        force_on_for_this_thread(true);
+        let mut js = rustkit_js::JsRuntime::new().unwrap();
+        register_bench_hook(&mut js).unwrap();
+        js.evaluate_script(BENCH_HOOK_JS).unwrap();
+        count(|c| c.layout_passes += 3);
+        let seen = |js: &mut rustkit_js::JsRuntime| match js
+            .evaluate_script("var s = __hiwaveBench.snapshot(); s.layout_passes + ',' + typeof s.style_recalcs + ',' + typeof __hiwave_bench_json")
+            .unwrap()
+        {
+            rustkit_js::JsValue::String(s) => s,
+            other => panic!("{other:?}"),
+        };
+        let first = seen(&mut js);
+        assert!(first.ends_with(",number,undefined"), "{first}");
+        let before: u64 = first.split(',').next().unwrap().parse().unwrap();
+        count(|c| c.layout_passes += 2);
+        let after: u64 = seen(&mut js).split(',').next().unwrap().parse().unwrap();
+        assert_eq!(after - before, 2, "a snapshot is the running total");
+        force_on_for_this_thread(false);
+    }
 }
