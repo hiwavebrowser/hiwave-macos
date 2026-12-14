@@ -67,6 +67,7 @@ on a stale index or a `## Patch` section here.
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
 - [scope-name-index](patches/scope-name-index.md): name lookups in a scope and in declaration instantiation are not scans (`scope-name-index`)
+- [shipped-builtins](patches/shipped-builtins.md): built-ins Chrome 148 ships, without `experimental` (`shipped-builtins`)
 - [sort-diff](patches/sort-diff.md): a comparator that is `a - b` is not called for two Numbers (`sort-diff`)
 - [sort-v8](patches/sort-v8.md): sort in V8's order (`sort-v8`)
 - [source-phase-import](patches/source-phase-import.md): static source phase imports parse and fail at link (`source-phase-import`)
