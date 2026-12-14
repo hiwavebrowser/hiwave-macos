@@ -94,7 +94,7 @@ fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::Fram
 
 fn list_of(commands: Vec<rustkit_layout::DisplayCommand>) -> Arc<rustkit_layout::DisplayList> {
     let mut list = rustkit_layout::DisplayList::new();
-    list.commands = commands;
+    list.commands = commands.into();
     Arc::new(list)
 }
 

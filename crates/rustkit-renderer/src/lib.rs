@@ -1556,6 +1556,18 @@ impl Renderer {
         if self.reference {
             return self.execute_with_overlay(commands, overlay, target);
         }
+        if !self.measure {
+            if let Some((base, range, replacement)) = commands.panel_edit() {
+                let indexed = self.scroll_index.tracks(base);
+                let mut parts = self.scroll_index.panel_parts(
+                    base, range, replacement, self.scroll_offset.1, self.viewport_size.1 as f32,
+                );
+                let rebuilt = !indexed && self.scroll_index.tracks(base);
+                let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
+                parts.push(overlay);
+                return self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+            }
+        }
         // Pay nothing on an initial draw at the top. When scrolling back
         // to the top, use the same index as the preceding frames.
         let indexed = self.scroll_index.tracks(list);

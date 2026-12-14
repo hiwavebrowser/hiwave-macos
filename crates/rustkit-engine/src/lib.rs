@@ -1917,8 +1917,9 @@ fn same_frame(
         && previous.root_scrollbar == next.root_scrollbar
         && previous.web_fonts.same_as(&next.web_fonts)
         && !shown.missing_images.iter().any(|url| arrived(url))
-        && (std::ptr::eq(old, new) || old.commands == new.commands)
-        && !new.commands.iter().any(names_live_content)
+        && (std::ptr::eq(old, new) || (!old.commands.is_panel_edit()
+            && !new.commands.is_panel_edit() && old.commands == new.commands))
+        && (new.commands.is_panel_edit() || !new.commands.iter().any(names_live_content))
 }
 
 /// A list command whose pixels live outside the list, under a key it names unchanged while they move.
@@ -14576,7 +14577,7 @@ impl Engine {
             expanded.push(cmd);
         }
         drop(relocate);
-        dl.commands = expanded;
+        dl.commands = expanded.into();
         if let Some(v) = self.views.get_mut(&id) {
             v.canvas_paints = canvas_paints;
         }
@@ -31413,8 +31414,8 @@ impl Engine {
         self.relayout(id).map(|_| true)
     }
 
-    /// An element scroll moves what is painted, not the layout, but it is
-    /// inside the list: the list is built again over the same boxes.
+    /// Patch only a pure element scroll. A combined canvas write, selection
+    /// or hover update needs its own new paint, even at the same offset.
     fn relist_after_element_scroll(&mut self, id: EngineViewId, source: ListBuild) {
         let Some(view) = self.views.get(&id) else {
             return;
@@ -31422,14 +31423,37 @@ impl Engine {
         let Some(layout) = view.layout.clone() else {
             return;
         };
-        stamp_element_scrolls(&layout, &view.lay.element_scrolls);
-        layout.stamp_sticky_shifts(view.scroll_offset);
-        let display_list = self.display_list_for(id, &layout, source);
+        let patch = if matches!(source, ListBuild::ElementScroll) && background_patch::eligible(view) {
+            let mut scrolls = view.lay.element_scrolls.borrow_mut();
+            if scrolls.offsets.len() == 1 {
+                let (&node, offset) = scrolls.offsets.iter_mut().next().unwrap();
+                view.display_list.as_ref().and_then(|list| list.scroll_panel(&layout, node, offset))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let patched = patch.is_some();
+        let display_list = if let Some(list) = patch {
+            view.lay.spare_paint.borrow_mut().take();
+            layout.stamp_sticky_shifts(view.scroll_offset);
+            list
+        } else {
+            stamp_element_scrolls(&layout, &view.lay.element_scrolls);
+            layout.stamp_sticky_shifts(view.scroll_offset);
+            self.display_list_for(id, &layout, source)
+        };
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
             view.animation_list_behind = false;
             view.frame_generation += 1;
-            view.relayout_stats.relists = view.relayout_stats.relists.saturating_add(1);
+            let stats = &mut view.relayout_stats;
+            if patched {
+                stats.panel_edits = stats.panel_edits.saturating_add(1);
+            } else {
+                stats.relists = stats.relists.saturating_add(1);
+            }
         }
     }
 

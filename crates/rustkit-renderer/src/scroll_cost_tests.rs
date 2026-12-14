@@ -241,6 +241,28 @@ fn read_frame(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
 }
 
 #[test]
+fn retained_panel_replaces_culled_content_and_preserves_both_neighbors() {
+    use DisplayCommand as Cmd;
+    let paint = |y| fill(0.0, y, 15.0, 15.0, Color::new(255, 0, 0, 1.0));
+    let mut base = rustkit_layout::DisplayList::new();
+    let mut index = ScrollIndex::default();
+    let clip = Cmd::PushClip(rustkit_layout::Rect::new(0.0, 0.0, 200.0, 100.0));
+    base.commands.extend((0..256).map(|_| paint(2000.0)));
+    base.commands.extend([paint(15.0), clip, paint(2000.0), Cmd::PopClip, paint(42.0)]);
+    base.commands.extend((0..256).map(|_| paint(2000.0)));
+    let base = Arc::new(base);
+    let moved = [paint(40.0), Cmd::PopClip];
+    for y in [0., 5., 0.] {
+        let parts = index.panel_parts(&base, 258..260, &moved, y, 100.0);
+        let actual = parts.concat();
+        assert!(actual.len() < 100);
+        let visible: Vec<_> = actual.into_iter().filter(|c| c != &paint(2000.0)).collect();
+        assert_eq!(visible, [paint(15.0), base.commands[257].clone(), paint(40.0), Cmd::PopClip, paint(42.0)]);
+        assert_eq!(base.commands[258], paint(2000.0));
+    }
+}
+
+#[test]
 fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
     let Some(gpu) = gpu() else {
         eprintln!("SKIP: no GPU adapter");
@@ -252,7 +274,7 @@ fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
     upload_images(&mut baseline);
     for mix in [Mix::Text, Mix::Backgrounds, Mix::Images] {
         let mut list = rustkit_layout::DisplayList::new();
-        list.commands = page(mix, 2000);
+        list.commands = page(mix, 2000).into();
         list.commands.extend(cull_hazards());
         list.commands.extend([
             DisplayCommand::PushViewportFixed,

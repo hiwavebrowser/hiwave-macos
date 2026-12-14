@@ -88,7 +88,7 @@ fn report_page_creates_both_charts_without_an_error() {
 use rustkit_layout::DisplayCommand;
 
 fn list(engine: &Engine, id: EngineViewId) -> Vec<DisplayCommand> {
-    engine.views[&id].display_list.as_ref().expect("a display list").commands.clone()
+    engine.views[&id].display_list.as_ref().expect("a display list").commands.to_vec()
 }
 
 fn pump(engine: &mut Engine, id: EngineViewId, total: u64) {

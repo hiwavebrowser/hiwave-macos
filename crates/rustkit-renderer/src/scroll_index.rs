@@ -66,6 +66,52 @@ impl ScrollIndex {
         parts
     }
 
+    /// The clip's contents move, so never cull them using their old bounds.
+    /// Only the unchanged prefix and suffix use the base list's index.
+    pub(super) fn panel_parts<'a>(
+        &mut self,
+        base: &'a Arc<DisplayList>,
+        range: Range<usize>,
+        replacement: &'a [Cmd],
+        y: f32,
+        height: f32,
+    ) -> Vec<&'a [Cmd]> {
+        let commands = &base.commands[..];
+        if commands.len() < 256 || !y.is_finite() || !(height > 0.0) {
+            return vec![&commands[..range.start], replacement, &commands[range.end..]];
+        }
+        if !self.tracks(base) {
+            self.list = Arc::downgrade(base);
+            self.rebuild(commands);
+        }
+        let mut parts = Vec::new();
+        let mut start = 0;
+        // Runs are in paint order. Ignore the entire old range, including
+        // any runs inside a clip that started at scroll position zero.
+        for segment in [0..range.start, range.end..commands.len()] {
+            if segment.start == range.end {
+                parts.push(replacement);
+                start = range.end;
+            }
+            let first = self.runs.partition_point(|r| r.commands.start < segment.start);
+            for run in &self.runs[first..] {
+                if run.commands.end > segment.end {
+                    break;
+                }
+                if run.bottom - y <= 0.0 || run.top - y >= height {
+                    if start < run.commands.start {
+                        parts.push(&commands[start..run.commands.start]);
+                    }
+                    start = run.commands.end;
+                }
+            }
+            if start < segment.end {
+                parts.push(&commands[start..segment.end]);
+            }
+        }
+        parts
+    }
+
     fn rebuild(&mut self, commands: &[Cmd]) {
         self.runs.clear();
         let mut depth = 0usize;

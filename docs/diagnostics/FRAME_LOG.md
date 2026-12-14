@@ -69,6 +69,11 @@ recolors. These overlap. None of them counts frames presented by the OS.
 See the [Aleph redraw trace](2026-12-14/GROUP_C_REDRAWS.md) for the
 callers and the reproduction steps.
 
+For an inner scroller, compare `RelayoutStats.panel_edits` (one range
+replaced) with `relists` (a new list over the same boxes). The latter
+also includes selection, scrollbar hover and canvas refreshes. The
+[panel replay](2026-12-14/GROUP_C_PANELS.md) checks both motion and pixels.
+
 ## Read it
 
 ```bash

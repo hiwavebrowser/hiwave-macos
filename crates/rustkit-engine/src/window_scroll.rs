@@ -81,6 +81,8 @@ impl WheelFrame {
         let previous = previous.filter(|p| p.nav_generation == view.nav_id);
         let mut next = previous.map(|p| p.wheel.clone()).unwrap_or_default();
         let same_regions = previous.is_some_and(|p| p.generation == view.frame_generation
+            || matches!((&p.list, &view.display_list),
+                (Some(old), Some(new)) if new.commands.keeps_wheel_regions(old))
             || matches!((&p.list, &view.display_list, &*view.lay.spare_paint.borrow()),
                 (Some(old), Some(new), Some(patch)) if patch.connects(old, new)));
         if !same_regions {

@@ -114,7 +114,8 @@ impl FrameCommit {
             return;
         }
         if let (Some(old), Some(new)) = (&previous.list, &mut self.list) {
-            if !Arc::ptr_eq(old, new) && old.commands == new.commands {
+            if !Arc::ptr_eq(old, new) && !old.commands.is_panel_edit()
+                && !new.commands.is_panel_edit() && old.commands == new.commands {
                 *new = Arc::clone(old);
             }
         }
@@ -912,6 +913,9 @@ impl Presenter {
         let mut video_uploads = Vec::new();
         let mut gpu_canvases: Vec<String> = Vec::new();
 
+        // Panel edits cannot add image resources. Keep the cached image
+        // positions relative to the original buffer.
+        let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
         for (url, mask) in self.image_commands.sources(list) {
             if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
                 urls_seen.insert(url.as_str());

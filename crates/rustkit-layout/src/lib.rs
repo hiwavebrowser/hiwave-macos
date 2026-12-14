@@ -31,6 +31,8 @@ pub mod scroll;
 pub mod table;
 mod pass_memo;
 mod retained_text;
+mod panel;
+pub use panel::PaintCommands;
 pub mod text;
 mod text_memo;
 
@@ -12990,7 +12992,8 @@ pub struct DisplayList {
     /// scroll offset set (`Renderer::set_scroll_offset`), which moves the
     /// list and holds the `PushViewportFixed` runs still; a point is
     /// tested with `LayoutBox::hit_test_scrolled`.
-    pub commands: Vec<DisplayCommand>,
+    pub commands: PaintCommands,
+    panels: Vec<panel::Slot>,
     /// Root element font size for rem unit calculations
     root_font_size: f32,
     /// Tree depth of the box being rendered (root = 0). The root's overflow
@@ -13143,7 +13146,8 @@ impl DisplayList {
         Self {
             retained_text: Default::default(),
             backgrounds: Default::default(),
-            commands: Vec::new(),
+            commands: PaintCommands::default(),
+            panels: Vec::new(),
             root_font_size: 16.0,
             depth: 0,
             root_overflow_visible: true,
@@ -13169,7 +13173,8 @@ impl DisplayList {
         DisplayList {
             retained_text: Default::default(),
             backgrounds: Default::default(),
-            commands: Vec::new(),
+            commands: PaintCommands::default(),
+            panels: Vec::new(),
             root_font_size,
             depth: 0,
             root_overflow_visible: root.style.overflow_x == rustkit_css::Overflow::Visible
@@ -13525,12 +13530,16 @@ impl DisplayList {
         // page's own scroll is one translate around the list.
         let overflow_clip = self.overflow_clip(layout_box);
         let element_scroll = layout_box.element_scroll.get();
+        let mut panel_start = None;
         if let Some((rect, radius)) = overflow_clip {
             if radius.is_zero() {
                 self.commands.push(DisplayCommand::PushClip(rect));
             } else {
                 self.commands
                     .push(DisplayCommand::PushClipRounded { rect, radius });
+            }
+            if layout_box.is_element_scroller() && self.panels.len() <= 128 {
+                panel_start = Some(self.commands.len());
             }
             self.open_scroll_of(element_scroll);
             if !positioned {
@@ -13621,7 +13630,17 @@ impl DisplayList {
         }
         // CH2.E7: a scroller's styled scrollbars, over its content, in the
         // border box but outside the padding-box clip.
+        let before_bars = self.commands.len();
         self.commands.extend(scroll::scrollbar_commands(layout_box));
+        if let Some(start) = panel_start {
+            self.panels.push(panel::Slot {
+                node: layout_box.node_id.unwrap(),
+                start,
+                close: before_bars - 1,
+                end: self.commands.len(),
+                offset: element_scroll,
+            });
+        }
         if let Some(outer) = outer_ellipsis {
             self.ellipsis = outer;
         }

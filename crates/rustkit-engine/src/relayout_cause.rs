@@ -292,6 +292,8 @@ pub struct RelayoutStats {
     /// Display lists built again over the same boxes for an element scroll,
     /// a canvas that drew or a scrollbar's hover (`relist_after_element_scroll`).
     pub relists: u32,
+    /// Element scrolls published by replacing only the scroller's command range.
+    pub panel_edits: u32,
     /// Time spent in them: the restyle, the patch and the display list
     /// (the commit to the presenter is not counted).
     pub animation_paint_ms: f64,
