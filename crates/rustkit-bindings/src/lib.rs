@@ -6195,6 +6195,13 @@ mod tests {
     #[test]
     fn a_live_turn_runs_one_round_of_animation_frames_however_long_it_took() {
         let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        // Real time is a value (`__rk.testRealMs`): none passes between the turns, so the stamps
+        // below are the grid times themselves, whatever the load on the test thread.
+        bindings
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping("var fake = 0; __rk.testRealMs = function () { return fake; }; return 0")
+            .unwrap();
         let read = |js: &str| match bindings.evaluate(js).unwrap() {
             JsValue::String(s) => s,
             other => panic!("{other:?}"),
