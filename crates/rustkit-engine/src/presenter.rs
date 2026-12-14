@@ -106,6 +106,21 @@ pub struct FrameCommit {
 }
 
 impl FrameCommit {
+    /// Only the drawing commands cross to the renderer. Equal commands
+    /// can share a buffer without merging input, wheel regions or geometry.
+    /// A pure scroll never compares the contents of two lists.
+    pub(crate) fn share_equal_paint(&mut self, previous: &Self) {
+        if self.nav_generation != previous.nav_generation || self.scroll_offset != previous.scroll_offset {
+            return;
+        }
+        if let (Some(old), Some(new)) = (&previous.list, &mut self.list) {
+            if !Arc::ptr_eq(old, new) && !old.commands.is_panel_edit()
+                && !new.commands.is_panel_edit() && old.commands == new.commands {
+                *new = Arc::clone(old);
+            }
+        }
+    }
+
     /// Take the inputs this commit carries (LAT1c), leaving none: the
     /// window calls it once the commit has been handed to its presenter,
     /// so a redraw of the same commit (a resize) does not measure them
@@ -898,6 +913,9 @@ impl Presenter {
         let mut video_uploads = Vec::new();
         let mut gpu_canvases: Vec<String> = Vec::new();
 
+        // Panel edits cannot add image resources. Keep the cached image
+        // positions relative to the original buffer.
+        let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
         for (url, mask) in self.image_commands.sources(list) {
             if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
                 urls_seen.insert(url.as_str());
@@ -1131,6 +1149,22 @@ pub(crate) fn present_choice(shown: Option<ShownFrame>, commit: &FrameCommit) ->
     }
 }
 
+/// Only the actual last successful draw can suppress a present. A resize,
+/// failed draw or surface clear invalidates that proof. Comparing the lists
+/// for equality is the page thread's job, never the window's.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+pub(crate) fn same_window_frame(
+    previous: &FrameCommit,
+    drawn: &PresentedFrame,
+    next: &FrameCommit,
+    arrived: impl Fn(&url::Url) -> bool,
+) -> bool {
+    previous.generation != next.generation
+        && matches!((&previous.list, &next.list), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+        && drawn.at.elapsed() < super::PRESENTED_FRAME_MAX_AGE
+        && super::same_frame(previous, drawn, next, arrived)
+}
+
 /// The window thread's surface for a page that lives on the content thread.
 ///
 /// The NSView, the GPU surface and the renderer are created here, on the
@@ -1143,6 +1177,7 @@ pub struct WindowSurface {
     viewhost_id: ViewId,
     id: super::EngineViewId,
     shown: Option<ShownFrame>,
+    drawn: Option<PresentedFrame>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1159,6 +1194,7 @@ impl WindowSurface {
             viewhost_id,
             id: super::EngineViewId::new(),
             shown: None,
+            drawn: None,
         })
     }
 
@@ -1212,6 +1248,19 @@ impl WindowSurface {
             generation: commit.generation,
             scroll_offset: commit.scroll_offset,
         };
+        if let (Some(_), Some(drawn), Some(previous)) =
+            (self.shown, self.drawn.as_mut(), self.presenter.latest(self.id))
+        {
+            if same_window_frame(previous, drawn, commit, |url| images.is_cached(url)) {
+                self.presenter.note_unpresented(commit);
+                let mut stored = commit.clone();
+                stored.presented();
+                self.presenter.commit(self.id, stored);
+                self.shown = Some(key);
+                drawn.generation = key.generation;
+                return Ok(());
+            }
+        }
         self.presenter.commit(self.id, commit.clone());
         let drawn = self.presenter.present(self.id, self.viewhost_id, false, images);
         let noted = match &drawn {
@@ -1219,12 +1268,18 @@ impl WindowSurface {
             Err(error) => Err(EngineError::RenderError(error.to_string())),
         };
         self.presenter.note_render_result(self.id, &noted);
-        if drawn.is_ok() {
-            self.shown = Some(key);
-        } else {
-            self.presenter.note_unpresented(commit);
+        match drawn {
+            Ok(presented) => {
+                self.shown = Some(key);
+                self.drawn = presented;
+                Ok(())
+            }
+            Err(error) => {
+                self.drawn = None;
+                self.presenter.note_unpresented(commit);
+                Err(error)
+            }
         }
-        drawn.map(|_| ())
     }
 }
 

@@ -234,7 +234,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
-pub use dom::{paint_property_reads, var_use_reads};
+pub use dom::{inline_size_change, paint_property_reads, var_use_reads};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -3109,6 +3109,12 @@ impl DomBindings {
         self.dirty.beyond_animation_layer()
     }
 
+    /// Inspect an observer's pending invalidation without consuming its
+    /// log coverage or replacing it with an untracked embedder write.
+    pub fn pending_dirty(&self) -> DomDirty {
+        self.dirty.get()
+    }
+
     /// The invalidation pending since the last call, which is reset to
     /// `Clean`. The engine calls this once when script settles.
     pub fn take_dirty(&self) -> DomDirty {
@@ -4000,13 +4006,18 @@ impl DomBindings {
     /// script read of geometry or computed style after this call, once. The
     /// maps of the previous layout are dropped here, so no read sees them.
     pub fn set_geometry_source(&self, source: GeometrySource) {
+        self.set_geometry_source_with_size(source, None);
+    }
+
+    /// Supply one element's offset size without materializing the maps.
+    pub fn set_geometry_source_with_size(&self, source: GeometrySource, offset_size: Option<(usize, f32, f32)>) {
         // A layout is built from the live DOM, so it has every write so far.
         self.dirty.laid_out();
         let mut host = self.dom_host.borrow_mut();
         host.geometry.clear();
         host.computed.borrow_mut().clear();
         host.computed_lines = None;
-        host.geometry_source = Some(source);
+        host.geometry_source = Some(dom::PendingGeometry { source, offset_size });
         host.renew_forced_budget();
     }
 

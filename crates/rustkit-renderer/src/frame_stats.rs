@@ -16,6 +16,10 @@ pub struct FrameStats {
     pub commands: u64,
     /// Commands skipped as wholly outside the viewport (see `cull`).
     pub culled: u64,
+    /// Of the culled commands, those skipped in runs by the window scroll index.
+    pub indexed_skipped: u64,
+    /// The window scroll index was built for this list during this draw.
+    pub index_rebuilt: bool,
     /// Solid fills that reached the glyph-overlap check with glyphs batched.
     pub overlap_checks: u64,
     /// Batched glyph quads those checks compared a fill against.

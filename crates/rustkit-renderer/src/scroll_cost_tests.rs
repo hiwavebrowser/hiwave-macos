@@ -241,6 +241,28 @@ fn read_frame(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
 }
 
 #[test]
+fn retained_panel_replaces_culled_content_and_preserves_both_neighbors() {
+    use DisplayCommand as Cmd;
+    let paint = |y| fill(0.0, y, 15.0, 15.0, Color::new(255, 0, 0, 1.0));
+    let mut base = rustkit_layout::DisplayList::new();
+    let mut index = ScrollIndex::default();
+    let clip = Cmd::PushClip(rustkit_layout::Rect::new(0.0, 0.0, 200.0, 100.0));
+    base.commands.extend((0..256).map(|_| paint(2000.0)));
+    base.commands.extend([paint(15.0), clip, paint(2000.0), Cmd::PopClip, paint(42.0)]);
+    base.commands.extend((0..256).map(|_| paint(2000.0)));
+    let base = Arc::new(base);
+    let moved = [paint(40.0), Cmd::PopClip];
+    for y in [0., 5., 0.] {
+        let parts = index.panel_parts(&base, 258..260, &moved, y, 100.0);
+        let actual = parts.concat();
+        assert!(actual.len() < 100);
+        let visible: Vec<_> = actual.into_iter().filter(|c| c != &paint(2000.0)).collect();
+        assert_eq!(visible, [paint(15.0), base.commands[257].clone(), paint(40.0), Cmd::PopClip, paint(42.0)]);
+        assert_eq!(base.commands[258], paint(2000.0));
+    }
+}
+
+#[test]
 fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
     let Some(gpu) = gpu() else {
         eprintln!("SKIP: no GPU adapter");
@@ -252,7 +274,7 @@ fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
     upload_images(&mut baseline);
     for mix in [Mix::Text, Mix::Backgrounds, Mix::Images] {
         let mut list = rustkit_layout::DisplayList::new();
-        list.commands = page(mix, 2000);
+        list.commands = page(mix, 2000).into();
         list.commands.extend(cull_hazards());
         list.commands.extend([
             DisplayCommand::PushViewportFixed,
@@ -266,15 +288,23 @@ fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
             DisplayCommand::PopTransform,
         ]);
         let list = Arc::new(list);
-        for y in [1.0, 8351.5, 2100.0, 1.0, 0.0] {
+        for (step, y) in [0.0, 1.0, 8351.5, 2100.0, 1.0, 0.0].into_iter().enumerate() {
             let expected = draw(&gpu, &mut baseline, &list.commands, (0.0, y));
             let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
             r.set_scroll_offset((0.0, y));
             r.execute_retained(&list, &[], &view).unwrap();
             let actual = read_frame(&gpu, &texture);
             assert!(actual == expected, "indexed {mix:?} at {y} differs");
-            assert_eq!(r.last_frame_stats().commands, list.commands.len() as u64);
+            let stats = r.last_frame_stats();
+            assert_eq!(stats.commands, list.commands.len() as u64);
+            assert_eq!(stats.index_rebuilt, step == 1);
+            assert!(stats.indexed_skipped <= stats.culled);
+            if step == 0 {
+                assert_eq!(stats.indexed_skipped, 0);
+                continue;
+            }
             let kept: usize = r.scroll_index.visible(&list, y, VIEW_H as f32).iter().map(|s| s.len()).sum();
+            assert_eq!(stats.indexed_skipped, (list.commands.len() - kept) as u64);
             assert!(kept < list.commands.len() / 2, "only skipped {} commands", list.commands.len() - kept);
         }
     }

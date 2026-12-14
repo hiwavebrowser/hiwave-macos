@@ -286,7 +286,8 @@ impl Engine {
         };
         let mut list = DisplayList::clone(list);
         let painted = view.lay.select_popup_painted.get();
-        list.commands.truncate(list.commands.len().saturating_sub(painted));
+        let keep = list.commands.len().saturating_sub(painted);
+        list.commands.truncate(keep);
         let commands = view.lay.select_popup.borrow().as_ref().map(SelectPopup::commands).unwrap_or_default();
         view.lay.select_popup_painted.set(commands.len());
         list.commands.extend(commands);
