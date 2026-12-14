@@ -6894,3 +6894,43 @@ TOP20 34/60   loads 17  readable 10  looks-right 7   (scorable 34/60)
 SCORABLE 40/72 on 24 sites
 trench/realsite/runs/20261214T0930Z-quiet-dev62aec1cfd
 ```
+
+## 2026-12-14 13:15 — daily QUIET board (quiet), develop 62aec1cfd
+
+**34/60 (loads 18, readable 10, looks-right 6; scorable 34/60) · full list 40/78 (loads 21, readable 11, looks-right 8; scorable 40/72)** (load at start: { 3.55 5.10 4.07 })
+
+```
+google     PASS PASS 100.0% PASS   1.0% (cc   0.8%)  3/3  
+youtube    PASS PASS 100.0% PASS   0.9% (cc   0.3%)  3/3  
+facebook   PASS PASS  94.9% fail  31.1% (cc   0.7%)  2/3  
+instagram  PASS PASS  95.7% PASS   8.7% (cc   8.1%)  3/3  
+wikipedia  PASS PASS  95.5% unst  13.0% (cc  41.8%)  2/3  
+lyft       PASS fail  75.6% PASS  10.3% (cc   0.0%)  2/3  
+reddit     fail fail   0.0% fail    -   (cc   0.8%)  0/3  blank frame (1.30% non-background)
+x          PASS PASS 100.0% fail  17.0% (cc   0.0%)  2/3  
+linkedin   PASS PASS 100.0% fail  18.3% (cc   0.0%)  2/3  
+yahoo      PASS fail  57.6% unst  78.4% (cc  89.3%)  1/3  
+bing       PASS fail  13.2% fail  30.7% (cc   5.8%)  1/3  
+walmart    PASS fail  51.6% fail  89.9% (cc  13.6%)  1/3  
+microsoft  fail fail   0.0% fail    -   (cc  11.4%)  0/3  blank frame (0.87% non-background)
+apple      PASS PASS 100.0% fail  31.8% (cc   0.0%)  2/3  
+netflix    PASS PASS 100.0% PASS   7.2% (cc   0.0%)  3/3  
+github     PASS fail  66.0% PASS   5.7% (cc   0.0%)  2/3  
+shopify    PASS PASS  94.3% fail  83.0% (cc   0.0%)  2/3  
+squarespace PASS fail  61.3% fail  79.4% (cc   3.9%)  1/3  
+cnn        PASS fail  57.3% fail  15.5% (cc   0.0%)  1/3  
+weather    PASS fail  48.2% unst  44.5% (cc  25.3%)  1/3  
+chrono24   fail fail   0.0% fail    -   (cc   0.0%)  0/3  blocked:cloudflare (HTTP 403) — painted the challenge page
+cargurus   PASS fail  60.0% PASS  12.8% (cc   0.0%)  2/3  
+autotrader PASS fail  78.6% fail  46.5% (cc  10.9%)  1/3  
+cars       fail fail   0.0% fail    -   (cc   0.1%)  0/3  blocked:cloudflare (HTTP 403) — painted the challenge page
+bringatrailer fail fail   0.0% fail    -   (cc  11.2%)  0/3  capture exceeded 30000 ms
+simonwillison PASS PASS 100.0% PASS  11.1% (cc   0.0%)  3/3  
+------------------------------------------------------------------------------
+POINTS 40/78   loads 21  readable 11  looks-right 8   unstable: wikipedia, yahoo, weather   oracle failed: none
+BLOCKED chrono24 (cloudflare/403), cars (cloudflare/403)
+ORACLE BLOCKED none
+TOP20 34/60   loads 18  readable 10  looks-right 6   (scorable 34/60)
+SCORABLE 40/72 on 24 sites
+trench/realsite/runs/20261214T1800Z-quiet-dev62aec1cfd
+```
