@@ -133,6 +133,34 @@ fn next_of(previous: &crate::presenter::FrameCommit) -> crate::presenter::FrameC
 
 const NOTHING_ARRIVED: fn(&Url) -> bool = |_| false;
 
+#[test]
+fn window_skips_only_the_paint_that_is_really_on_screen() {
+    use crate::presenter::same_window_frame;
+    let previous = commit_with(list_of(vec![image("https://x.test/a.png")]));
+    let mut next = next_of(&previous);
+    let mut drawn = shown(Vec::new());
+    assert!(!same_window_frame(&previous, &drawn, &next, NOTHING_ARRIVED));
+    next.share_equal_paint(&previous);
+    assert!(same_window_frame(&previous, &drawn, &next, NOTHING_ARRIVED));
+    let mut moved = next.clone();
+    moved.scroll_offset.1 += 25.0;
+    assert!(!same_window_frame(&previous, &drawn, &moved, NOTHING_ARRIVED));
+    let mut changed = next.clone();
+    changed.list = Some(list_of(vec![image("https://x.test/b.png")]));
+    changed.share_equal_paint(&previous);
+    assert!(!same_window_frame(&previous, &drawn, &changed, NOTHING_ARRIVED));
+    drawn.missing_images.push(Url::parse("https://x.test/a.png").unwrap());
+    assert!(!same_window_frame(&previous, &drawn, &next, |_| true));
+    drawn.at -= PRESENTED_FRAME_MAX_AGE;
+    assert!(!same_window_frame(&previous, &drawn, &next, NOTHING_ARRIVED));
+    for key in [format!("{}7", crate::media::VIDEO_KEY_PREFIX), "rustkit-canvas:7@g1".to_string()] {
+        let previous = commit_with(list_of(vec![image(&key)]));
+        let mut next = next_of(&previous);
+        next.share_equal_paint(&previous);
+        assert!(!same_window_frame(&previous, &shown(Vec::new()), &next, NOTHING_ARRIVED));
+    }
+}
+
 /// (a), Atlas 2026-12-06: an image that was still loading when the frame was presented has arrived.
 /// The list doesn't change when it does, so an equal list is not the same frame: draw. Still loading:
 /// the same frame (its arrival draws it, `frame_is_current`).

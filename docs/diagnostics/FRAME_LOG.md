@@ -38,11 +38,36 @@ their count and the slowest one's cause, duration, dirty node count,
 full invalidation reason, layout skip and forced layout reuse result.
 These details overlap the stage timings. Do not add them to the total.
 
+Look for `list_builds` on that same warning. For example,
+`list_builds=script:1,element_scroll:2` means one script restyle and
+two nested scroll operations each rebuilt a whole display list during
+the hold. The counts include nested calls across the entire hold.
+Only the slowest relayout contributes `slowest_cause`. The field is
+absent when no full list was built. Patching a color can still add to
+`display_list_ms`. No extra messages are emitted.
+
 In the frame summary, compare input wait, layout passes, raster time
 and the drawable wait. Frequent index builds during a scroll suggest
 display lists are being replaced. The number skipped by the index is a
 subset of all culled commands. Glyph atlas retries can add another walk
 of the list. A per-pass fallback means the glyphs did not fit in the atlas.
+
+## Distinguishing a layout request from a full redraw
+
+One `relayout` message can describe a small edit. Look for
+`local_resize=true` when a synchronous geometry read measured a single
+block and `paint_patch=background` when a restyle updated existing drawing
+commands. A later write in the same task can still require more work.
+The debug-level `Block resize needs full layout` message gives the reason
+a candidate failed the geometry checks.
+
+The headless `scroll_mutations` example prints changes in three cumulative
+`RelayoutStats` counters. `block_resizes` counts local measurements,
+`lists_reused` counts geometry updates that kept the same display list
+for a block with no paint, and `background_patches` counts successful
+recolors. These overlap. None of them counts frames presented by the OS.
+See the [Aleph redraw trace](2026-12-14/GROUP_C_REDRAWS.md) for the
+callers and the reproduction steps.
 
 ## Read it
 

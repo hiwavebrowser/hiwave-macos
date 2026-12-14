@@ -817,7 +817,12 @@ pub(crate) struct ViewLayout {
     pub(crate) keep_forced_tree_now: Cell<bool>,
     /// Inputs of the pre-layout tree in `script_unlaid` when saved by a large forced
     /// layout. Taken on the next layout, independently of the tree used for paint.
-    pub(crate) forced_splice_stamp: RefCell<Option<(crate::forced_reuse::Stamp, crate::forced_reuse::Spans)>>,
+    pub(crate) forced_splice_stamp: RefCell<Option<crate::forced_reuse::SpliceBase>>,
+    /// The published layout is available for exclusive reuse during a script turn.
+    pub(crate) layout_loan: RefCell<Option<Rc<rustkit_layout::LayoutBox>>>,
+    pub(crate) block_resizes: Cell<u64>,
+    pub(crate) background_patches: Cell<u64>,
+    pub(crate) spare_paint: RefCell<Option<crate::background_patch::Spare>>,
     /// Element counts for a forced build, including boxes the parent drops.
     pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
     /// A lone inline style measurement does not justify keeping a second tree.
@@ -891,6 +896,10 @@ impl ViewLayout {
     pub(crate) fn forget_script_restyle(&self) {
         self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
+        self.spare_paint.borrow_mut().take();
+        self.background_patches.set(0);
+        self.block_resizes.set(0);
+        self.last_measured_style.set(None);
         self.script_unlaid_animated.set(false);
         self.forced_tree.borrow_mut().take();
         self.forced_splice_stamp.borrow_mut().take();

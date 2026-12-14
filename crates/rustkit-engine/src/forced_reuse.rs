@@ -407,6 +407,8 @@ pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
 pub(crate) struct ForcedTree {
     pub(crate) tree: Rc<LayoutBox>,
     pub(crate) max_scroll_y: f32,
+    /// A single edit of the published tree changed no drawing commands.
+    pub(crate) unchanged_paint: bool,
     pub(crate) stamp: Stamp,
 }
 
@@ -513,8 +515,80 @@ pub(crate) fn append_is_local(
 /// display:contents wrappers. Indexed by DOM node, not by layout box.
 pub(crate) type Spans = rustkit_layout::hashers::FxHashMap<usize, usize>;
 
+/// The numbered spans belong to a specific pair of unlaid and laid trees.
+/// Keeping the weak reference lets a later size edit use only that exact layout.
+pub(crate) struct SpliceBase {
+    pub(crate) stamp: Stamp,
+    pub(crate) spans: Spans,
+    pub(crate) layout: std::rc::Weak<LayoutBox>,
+}
+
+/// Loan the published tree for the duration of a synchronous script call.
+/// Readers use weak references until a successful flush replaces all sources.
+/// Leave the old layout empty if it was consumed. The mandatory end-of-turn
+/// publication then uses the forced tree, or rebuilds after further writes.
+pub(crate) struct LayoutLoan<'a> {
+    slot: &'a mut Option<Rc<LayoutBox>>,
+    lay: &'a ViewLayout,
+}
+
+impl<'a> LayoutLoan<'a> {
+    pub(crate) fn new(slot: &'a mut Option<Rc<LayoutBox>>, lay: &'a ViewLayout) -> Self {
+        debug_assert!(lay.layout_loan.borrow().is_none());
+        *lay.layout_loan.borrow_mut() = slot.take();
+        Self { slot, lay }
+    }
+}
+
+impl Drop for LayoutLoan<'_> {
+    fn drop(&mut self) {
+        *self.slot = self.lay.layout_loan.borrow_mut().take();
+    }
+}
+
+/// Called only after the numbered subtree splice succeeded. Keep the newly
+/// built tree unlaid for the next read and patch the previous layout instead.
+/// A shared layout (e.g. an earlier read in this turn) costs one clone, as
+/// keeping the unlaid tree for a normal layout would have done.
+pub(crate) fn local_resize(lay: &ViewLayout, fresh: &LayoutBox) -> Option<LayoutBox> {
+    let mut numbers = lay.forced_numbering.borrow_mut();
+    let numbers = numbers.as_mut()?;
+    let node = numbers.resize?;
+    let previous = numbers.base.upgrade()?;
+    let _time = crate::time_stage(crate::Stage::Layout);
+    let change = rustkit_layout::incremental::prepare_resize(&previous, fresh, node)
+        .map_err(|why| tracing::debug!(node, why, "Block resize needs full layout")).ok()?;
+    let bb = change.replacement().dimensions.border_box();
+    let mut loan = lay.layout_loan.borrow_mut();
+    if loan.as_ref().is_some_and(|root| Rc::ptr_eq(root, &previous)) && Rc::strong_count(&previous) == 2 {
+        // Only the published tree qualifies. A second read within the
+        // same task can be based on a tree that was never painted.
+        let old = change.path().iter().fold(&*previous, |b, &index| &b.children[index]);
+        let blank = |b: &LayoutBox| {
+            b.children.is_empty()
+                && b.style.overflow_x == rustkit_css::Overflow::Visible
+                && b.style.overflow_y == rustkit_css::Overflow::Visible
+                && b.stacking_context.is_none()
+                && rustkit_layout::DisplayList::build(b).commands.is_empty()
+        };
+        numbers.unchanged_paint = blank(old) && blank(change.replacement());
+        loan.take();
+    }
+    let mut laid = Rc::unwrap_or_clone(previous);
+    change.apply(&mut laid);
+    numbers.measured = Some((node, crate::finite_f32(bb.width), crate::finite_f32(bb.height)));
+    lay.block_resizes.set(lay.block_resizes.get() + 1);
+    lay.layout_passes.set(lay.layout_passes.get() + 1);
+    lay.layout_builds.set(lay.layout_builds.get() + 1);
+    crate::work_counters::count(|c| c.layout_passes += 1);
+    Some(laid)
+}
+
 #[derive(Default)]
 pub(crate) struct Numbering {
+    pub(crate) base: std::rc::Weak<LayoutBox>,
+    pub(crate) measured: Option<(usize, f32, f32)>,
+    pub(crate) unchanged_paint: bool,
     pub(crate) previous: Spans,
     pub(crate) current: Spans,
     /// Only a terminal removal may shrink a numbered interval. A retained

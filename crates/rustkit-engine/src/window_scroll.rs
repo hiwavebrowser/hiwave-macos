@@ -80,7 +80,10 @@ impl WheelFrame {
     ) -> Self {
         let previous = previous.filter(|p| p.nav_generation == view.nav_id);
         let mut next = previous.map(|p| p.wheel.clone()).unwrap_or_default();
-        if previous.is_none_or(|p| p.generation != view.frame_generation) {
+        let same_regions = previous.is_some_and(|p| p.generation == view.frame_generation
+            || matches!((&p.list, &view.display_list, &*view.lay.spare_paint.borrow()),
+                (Some(old), Some(new), Some(patch)) if patch.connects(old, new)));
+        if !same_regions {
             next.regions = view.layout.as_deref().map(|layout| {
                 let mut regions = Regions::default();
                 regions.collect(layout, false);

@@ -285,17 +285,17 @@ fn an_unchanged_canvas_is_painted_once() {
          <script>document.getElementById('c').getContext('2d').fillRect(0, 0, 10, 10);</script></body>",
     );
     let root = engine.views[&id].layout.clone().expect("laid out");
-    engine.display_list_for(id, &root);
+    engine.display_list_for(id, &root, crate::wgate::ListBuild::Canvas);
     let before = canvas_paint::paints();
     for _ in 0..5 {
-        engine.display_list_for(id, &root);
+        engine.display_list_for(id, &root, crate::wgate::ListBuild::Canvas);
     }
     assert_eq!(canvas_paint::paints(), before, "five lists, the canvas unchanged");
     engine.execute_script(id, "document.getElementById('c').getContext('2d').fillRect(20, 0, 10, 10);").expect("script");
     let root = engine.views[&id].layout.clone().expect("laid out");
     let mid = canvas_paint::paints();
-    engine.display_list_for(id, &root);
-    engine.display_list_for(id, &root);
+    engine.display_list_for(id, &root, crate::wgate::ListBuild::Canvas);
+    engine.display_list_for(id, &root, crate::wgate::ListBuild::Canvas);
     assert!(canvas_paint::paints() <= mid + 1, "one paint for the change");
 }
 

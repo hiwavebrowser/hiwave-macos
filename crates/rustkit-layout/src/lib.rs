@@ -12984,6 +12984,7 @@ impl std::fmt::Debug for ListGen {
 #[derive(Debug, Clone)]
 pub struct DisplayList {
     retained_text: retained_text::RetainedText,
+    backgrounds: retained_text::BackgroundSlots,
     /// In document coordinates, for a page that is not scrolled. Whatever
     /// draws a scrolled page draws this same list with the renderer's
     /// scroll offset set (`Renderer::set_scroll_offset`), which moves the
@@ -13141,6 +13142,7 @@ impl DisplayList {
     pub fn new() -> Self {
         Self {
             retained_text: Default::default(),
+            backgrounds: Default::default(),
             commands: Vec::new(),
             root_font_size: 16.0,
             depth: 0,
@@ -13166,6 +13168,7 @@ impl DisplayList {
         let root_font_size = rustkit_css::root_font_px();
         DisplayList {
             retained_text: Default::default(),
+            backgrounds: Default::default(),
             commands: Vec::new(),
             root_font_size,
             depth: 0,
@@ -13219,15 +13222,17 @@ impl DisplayList {
         previous: Option<std::sync::Arc<Self>>,
     ) -> Self {
         let mut list = Self::for_root(root);
-        if selection.is_empty() && caret.is_none() && !paint0_probe()
-            && text::pass_memo_mode() == text::PassMemoMode::On
-        {
-            list.retained_text.begin(previous);
+        if selection.is_empty() && caret.is_none() && !paint0_probe() {
+            if text::pass_memo_mode() == text::PassMemoMode::On {
+                list.retained_text.begin(previous);
+            }
+            list.backgrounds.begin();
         }
         list.text_selection = selection;
         list.text_caret = caret;
         list.render_stacking_context(root, 0, &mut 0);
         list.retained_text.finish();
+        list.backgrounds.original_len = list.commands.len();
         list
     }
 
@@ -14735,6 +14740,9 @@ impl DisplayList {
         // This must be painted even if there's a gradient, as the gradient may be semi-transparent
         let color = s.background_color;
         if color.a > 0.0 {
+            if let Some(node) = layout_box.node_id {
+                self.backgrounds.record(node, self.commands.len());
+            }
             if radius.is_zero() || needs_clip {
                 // When clipping, use solid rect within the clipped area
                 self.commands
@@ -14826,6 +14834,7 @@ impl DisplayList {
             let size = self.convert_background_size(&layer.size, origin);
             let (position, offset) = self.convert_background_position(&layer.position);
             let repeat = self.convert_background_repeat(layer.repeat);
+            self.backgrounds.has_resources = true;
             self.commands.push(DisplayCommand::MaskedColor {
                 color,
                 url: url.clone(),
@@ -15023,6 +15032,7 @@ impl DisplayList {
                 let (position, offset) = self.convert_background_position(&layer.position);
                 let repeat = self.convert_background_repeat(layer.repeat);
 
+                self.backgrounds.has_resources = true;
                 self.commands.push(DisplayCommand::BackgroundImage {
                     url: url.clone(),
                     rect: container,
@@ -15741,6 +15751,7 @@ impl DisplayList {
                 };
 
                 // Generate image display command
+                self.backgrounds.has_resources = true;
                 let cmd = crate::images::render_image(
                     url,
                     container,

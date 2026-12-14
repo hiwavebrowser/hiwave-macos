@@ -22,23 +22,29 @@ fn run() {
         input.contains("<body>") && !input.contains("<script"),
         "use the static page without its harness"
     );
+    // Longer runs cross the eight-frame idle limit. Keep the default
+    // compatible with the original control executable.
+    let steps = std::env::args()
+        .nth(2)
+        .map_or(8, |n| n.parse::<usize>().unwrap());
+    assert!(steps > 0 && steps % 2 == 0);
     for (name, handler, expected) in [
         (
             "paint",
             "t.style.backgroundColor = n%2 ? 'red' : 'blue';",
-            "8/////blue/0",
+            format!("{steps}/////blue/0"),
         ),
         (
             "read",
             "t.style.width=(100+n)+'px'; window.check=t.offsetWidth;",
-            "8////108//0",
+            format!("{steps}////{}//0", 100 + steps),
         ),
         (
             "metadata",
             "t.setAttribute('aria-label',String(n));t.dataset.step=String(n);",
-            "8//8/8///0",
+            format!("{steps}//{steps}/{steps}///0"),
         ),
-        ("observer", "", "9/9/////0"),
+        ("observer", "", format!("{0}/{0}/////0", steps + 1)),
     ] {
         let mut e = Engine::new(EngineConfig::default()).unwrap();
         let v = e
@@ -59,7 +65,7 @@ fn run() {
         e.execute_script(v, &script).unwrap();
         let before = e.relayout_stats(v).unwrap().clone();
         let mut samples = Vec::new();
-        for i in 0..8 {
+        for i in 0..steps {
             let now = Instant::now();
             assert!(e
                 .scroll_view(v, 0., if i % 2 == 0 { -80. } else { 80. })
@@ -68,10 +74,13 @@ fn run() {
         }
         let s = e.relayout_stats(v).unwrap();
         println!(
-            "{name} relayouts={} layout_skips={} forced_reads={} ms={samples:?}",
+            "{name} relayouts={} layout_skips={} forced_reads={} block_resizes={} background_patches={} lists_reused={} ms={samples:?}",
             s.relayouts - before.relayouts,
             s.layouts_skipped - before.layouts_skipped,
-            s.forced_layouts - before.forced_layouts
+            s.forced_layouts - before.forced_layouts,
+            s.block_resizes - before.block_resizes,
+            s.background_patches - before.background_patches,
+            s.lists_reused - before.lists_reused
         );
         let state = e.execute_script(v,
             "[n, t.dataset.seen, t.dataset.step, t.getAttribute('aria-label'), window.check, t.style.backgroundColor, window.scrollY].join('/')",

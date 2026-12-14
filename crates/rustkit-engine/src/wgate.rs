@@ -184,6 +184,50 @@ pub struct HoldMs {
     script_stopped: u32,
     relayouts: u32,
     slowest: Option<RelayoutCost>,
+    list_builds: [u16; LIST_SOURCES.len()],
+}
+
+/// One entry per actual display-list build. A scroll that just changes
+/// the offset, reuses paint or patches a background records nothing.
+#[derive(Clone, Copy)]
+pub(crate) enum ListBuild {
+    Layout, Script, RootClass, Interaction, ElementScroll, Scrollbar,
+    Canvas, ScrollCanvas, Selection, ChildFrame, Animation, CatchUp,
+}
+
+impl ListBuild {
+    pub(crate) fn for_scroll_or_canvas(scrolled: bool, painted: bool) -> Option<Self> {
+        match (scrolled, painted) {
+            (true, true) => Some(Self::ScrollCanvas),
+            (true, false) => Some(Self::ElementScroll),
+            (false, true) => Some(Self::Canvas),
+            (false, false) => None,
+        }
+    }
+}
+
+const LIST_SOURCES: &[(ListBuild, &str)] = &[
+    (ListBuild::Layout, "layout"),
+    (ListBuild::Script, "script"),
+    (ListBuild::RootClass, "root_class"),
+    (ListBuild::Interaction, "interaction"),
+    (ListBuild::ElementScroll, "element_scroll"),
+    (ListBuild::Scrollbar, "scrollbar"),
+    (ListBuild::Canvas, "canvas"),
+    (ListBuild::ScrollCanvas, "scroll_canvas"),
+    (ListBuild::Selection, "selection"),
+    (ListBuild::ChildFrame, "child_frame"),
+    (ListBuild::Animation, "animation"),
+    (ListBuild::CatchUp, "catch_up"),
+];
+
+pub(crate) fn note_list_build(source: ListBuild) {
+    HOLD_MS.with(|cell| {
+        let mut stages = cell.get();
+        let count = &mut stages.list_builds[source as usize];
+        *count = count.saturating_add(1);
+        cell.set(stages);
+    });
 }
 
 /// A hold may enclose several layouts. Keep the slowest one's provenance
@@ -218,7 +262,7 @@ impl Default for HoldMs {
 const HOLD_MS_ZERO: HoldMs =
     HoldMs {
         ms: [0.0; STAGES], buckets: [0.0; BUCKETS], script_turns: 0, script_longest_ms: 0.0,
-        script_stopped: 0, relayouts: 0, slowest: None,
+        script_stopped: 0, relayouts: 0, slowest: None, list_builds: [0; LIST_SOURCES.len()],
     };
 
 /// Charges the time since the last charge to the bucket in progress.
@@ -796,6 +840,15 @@ pub(crate) fn hold_line(thread: &str, entry: &str, total_ms: f64, stages: &HoldM
             worst.full_reason.unwrap_or("-"), worst.skipped, worst.reuse,
         ));
     }
+    let mut prefix = " list_builds=";
+    for &(source, label) in LIST_SOURCES {
+        let count = stages.list_builds[source as usize];
+        if count != 0 {
+            use std::fmt::Write;
+            let _ = write!(line, "{prefix}{label}:{count}");
+            prefix = ",";
+        }
+    }
     Some(line)
 }
 
@@ -1047,6 +1100,26 @@ mod tests {
         let line = hold_line("Window", "scroll", 50.0, &HoldMs::default()).expect("reported");
         assert!(line.starts_with("Window thread hold entry=scroll ms=50 "), "{line}");
         assert!(line.ends_with(" other_ms=50.0"), "{line}");
+    }
+
+    #[test]
+    fn a_slow_hold_reports_the_sources_of_nested_full_list_builds_once() {
+        {
+            let _outer = hold("scroll");
+            note_list_build(ListBuild::ElementScroll);
+            {
+                let _nested = hold("script");
+                note_list_build(ListBuild::Script);
+                note_list_build(ListBuild::ElementScroll);
+            }
+            let stages = HOLD_MS.with(Cell::get);
+            assert!(hold_line("Content", "scroll", 20.0, &stages).is_none());
+            let line = hold_line("Content", "scroll", 60.0, &stages).unwrap();
+            assert!(line.ends_with(" list_builds=script:1,element_scroll:2"), "{line}");
+        }
+        let _next = hold("scroll");
+        let line = hold_line("Content", "scroll", 60.0, &HOLD_MS.with(Cell::get)).unwrap();
+        assert!(!line.contains("list_builds"), "{line}");
     }
 
     #[test]

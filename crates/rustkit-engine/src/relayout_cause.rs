@@ -280,6 +280,12 @@ pub struct RelayoutStats {
     /// Relayouts that kept the laid-out tree: the build changed only what
     /// is painted, so the layout pass was skipped.
     pub layouts_skipped: u32,
+    /// Synchronous reads that laid out only the resized block.
+    pub block_resizes: u64,
+    /// Published frames with background commands patched in the retained list.
+    pub background_patches: u64,
+    /// Measured edits with a new hit-test tree and the same display list.
+    pub lists_reused: u64,
     /// Animation frames painted without a relayout (LAT2): every value
     /// the frame moved was paint, copied onto the laid-out boxes.
     pub animation_frames_painted: u32,

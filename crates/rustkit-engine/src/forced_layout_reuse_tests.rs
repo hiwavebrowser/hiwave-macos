@@ -613,8 +613,10 @@ fn repeated_inline_width_reads_rebuild_only_the_measured_block() {
     let page = format!("<!doctype html><div id=t style='height:20px'>text</div><main>{}</main>",
         "<span>unchanged </span>".repeat(1100));
     let (mut engine, view) = engine_with(&page);
-    for px in 100..104 {
+    // Continue past the eight-frame idle limit of the script paint cache.
+    for px in 100..117 {
         let before = built_elements_for_test();
+        let visits = rustkit_layout::incremental::layout_visits();
         let got = number(&mut engine, view, &format!(
             "(document.getElementById('t').style.width='{px}px', document.getElementById('t').offsetWidth)"));
         assert_eq!(got, px as f64);
@@ -622,14 +624,64 @@ fn repeated_inline_width_reads_rebuild_only_the_measured_block() {
         if px == 100 {
             assert!(lay(&engine, view).forced_splice_stamp.borrow().is_none());
         } else if px > 101 {
-            assert!(built < 10, "restyled {built} elements for width {px}");
+            assert!(built < 10, "restyled {built} elements for width {px}, splice {:?}", splices_for_test());
+            let visited = rustkit_layout::incremental::layout_visits() - visits;
+            assert!(visited < 10, "laid out {visited} boxes for width {px}");
+            assert_eq!(engine.relayout_stats(view).unwrap().block_resizes, px - 101);
         }
     }
     // A non-size style change on that same node still takes the full path.
     let before = built_elements_for_test();
     engine.execute_script(view, "var t=document.getElementById('t'); t.style.paddingLeft='12px'; t.offsetWidth").unwrap();
     assert!(built_elements_for_test() - before > 1100);
-    assert_eq!(number(&mut engine, view, "t.offsetWidth"), 115.0);
+    assert_eq!(number(&mut engine, view, "t.offsetWidth"), 128.0);
+}
+
+#[test]
+fn blank_block_resizes_keep_the_list_but_update_hits_and_visible_boxes_repaint() {
+    for (css, blank) in [("", true), ("background:red", false), ("border:2px solid blue", false)] {
+        let page = format!("<!doctype html><style>body{{margin:0}}</style>\
+            <div id=t style='height:25px;{css}'></div><main>{}</main>", "<span>x </span>".repeat(1100));
+        let (mut engine, view) = engine_with(&page);
+        for px in [100, 110] {
+            run(&mut engine, view, &format!("var t=document.getElementById('t');t.style.width='{px}px';t.offsetWidth"));
+        }
+        let previous = engine.views[&view].display_list.clone().unwrap();
+        assert_eq!(run(&mut engine, view, "t.style.width='200px';t.offsetWidth"), HIT);
+        assert_eq!(lay(&engine, view).block_resizes.get(), 1);
+        let doc = &engine.views[&view];
+        let list = doc.display_list.as_ref().unwrap();
+        assert_eq!(Arc::ptr_eq(list, &previous), blank, "{css}");
+        assert_eq!(list.commands, DisplayList::build(doc.layout.as_deref().unwrap()).commands);
+        assert_eq!(number(&mut engine, view, "Number(document.elementFromPoint(150, 10) === t)"), 1.0);
+    }
+}
+
+#[test]
+fn localized_reads_verify_against_full_layout_and_recheck_later_writes() {
+    let page = format!("<!doctype html><style>body{{margin:0}}#t{{height:25px;background:green}}</style>\
+         <div id=t></div><div id=sibling style='height:10px'></div><main>{}</main>",
+        "<span>rest </span>".repeat(1100));
+    let (mut engine, view) = engine_with(&page);
+    for px in [90, 100] {
+        run(&mut engine, view, &format!("var t=document.getElementById('t');t.style.width='{px}px';t.offsetWidth"));
+    }
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Verify));
+    let result = run(&mut engine, view,
+        "t.style.width='150px'; var first=t.offsetWidth; var hit=document.elementFromPoint(125,10)===t;\
+         t.style.width='120px'; var second=t.getBoundingClientRect().width");
+    forced_reuse::set_mode_for_test(None);
+    assert_eq!(result, (0, "verify:same"));
+    assert_eq!(lay(&engine, view).block_resizes.get(), 2);
+    assert_eq!(number(&mut engine, view, "first"), 150.0);
+    assert_eq!(number(&mut engine, view, "Number(hit)"), 1.0);
+    assert_eq!(number(&mut engine, view, "second"), 120.0);
+    assert_eq!(width(&mut engine, view, "t"), 120.0);
+    // A height edit moves the next sibling, so the full layout must run.
+    let visits = rustkit_layout::incremental::layout_visits();
+    assert_eq!(number(&mut engine, view, "(t.style.height='55px',document.getElementById('sibling').getBoundingClientRect().top)"), 55.0);
+    assert!(rustkit_layout::incremental::layout_visits() - visits > 1000);
+    assert_eq!(lay(&engine, view).block_resizes.get(), 2);
 }
 
 const TEXT_BATCH: &str = "var spans = document.getElementById('edit').children;
