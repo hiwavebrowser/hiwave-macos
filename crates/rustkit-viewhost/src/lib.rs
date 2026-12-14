@@ -52,7 +52,7 @@ pub fn begin_key_equivalent(_token: u64) -> bool {
     true
 }
 #[cfg(target_os = "macos")]
-pub use macos::{raise_raw_view_above, raise_raw_view_to_front, set_raw_view_region, set_raw_view_transparent};
+pub use macos::{raise_raw_view_above, raise_raw_view_to_front, set_raw_view_hidden, set_raw_view_region, set_raw_view_transparent};
 pub use input_queue::{
     drain_input, drain_input_view, instant_of_native_event, retire_view_input, set_text_input_state,
     text_input_state, EditAction,

@@ -2585,6 +2585,7 @@ dependencies = [
 name = "hiwave-app"
 version = "0.1.0"
 dependencies = [
+ "block",
  "cocoa 0.25.0",
  "dirs",
  "hiwave-analytics",
@@ -2624,6 +2625,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "log",
+ "rustkit-common",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2640,6 +2642,20 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "hiwave-profile"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "rand 0.8.5",
+ "rusqlite",
+ "rustkit-http",
+ "security-framework",
+ "tempfile",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -3857,6 +3873,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.3",
+ "objc2-core-audio-types",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-av-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4057,6 +4085,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.3",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
+]
+
+[[package]]
 name = "objc2-web-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4209,6 +4252,7 @@ dependencies = [
  "base64",
  "clap",
  "hiwave-shield-intercept",
+ "libc",
  "png",
  "rustkit-engine",
  "rustkit-layout",
@@ -5325,6 +5369,7 @@ dependencies = [
  "rustkit-dom",
  "rustkit-flight",
  "rustkit-js",
+ "rustkit-media",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -5420,6 +5465,7 @@ dependencies = [
 name = "rustkit-dom"
 version = "0.1.0"
 dependencies = [
+ "rand 0.8.5",
  "rustkit-html",
  "rustkit-image",
  "string_cache",
@@ -5427,7 +5473,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "urlencoding",
 ]
 
 [[package]]
@@ -5498,6 +5543,7 @@ dependencies = [
  "httpdate",
  "native-tls",
  "psl",
+ "rustkit-common",
  "rustls",
  "rustls-native-certs",
  "thiserror 1.0.69",
@@ -5586,11 +5632,14 @@ dependencies = [
  "dispatch2",
  "hashbrown 0.14.5",
  "objc2 0.6.3",
+ "objc2-audio-toolbox",
  "objc2-av-foundation",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-video-toolbox",
  "rustkit-common",
  "rustkit-dom",
  "serde_json",

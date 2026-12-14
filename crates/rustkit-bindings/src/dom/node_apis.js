@@ -289,10 +289,31 @@
     // Nothing focused, or the focused element gone from the document,
     // answers the body.
     var focused = null, moved = false;
+    // A shadow root's host, once web_shadow.js is installed.
+    function hostOf(root) {
+        var f = __rk.shadowHost;
+        return typeof f === 'function' ? f(root) : null;
+    }
+    // Connected, through the shadow roots it is in (DOM "shadow-including root").
     function inDocument(el) {
         var n = el;
-        while (n.parentNode) n = n.parentNode;
-        return n === g.document;
+        for (;;) {
+            while (n.parentNode) n = n.parentNode;
+            var host = n === g.document ? null : hostOf(n);
+            if (!host) return n === g.document;
+            n = host;
+        }
+    }
+    // `el` retargeted against the document (DOM "retarget"): the host of the
+    // outermost shadow tree it is in, or itself.
+    function retarget(el) {
+        for (;;) {
+            var top = el;
+            while (top.parentNode) top = top.parentNode;
+            var host = top === g.document ? null : hostOf(top);
+            if (!host) return el;
+            el = host;
+        }
     }
     // HTML §6.6.2 "focusable area", for the cases a page reaches by script.
     function isFocusable(el) {
@@ -302,6 +323,7 @@
         if (tag === 'input') return (el.getAttribute('type') || '').toLowerCase() !== 'hidden';
         if (/^(select|textarea|button|iframe|summary)$/.test(tag)) return true;
         if ((tag === 'a' || tag === 'area') && el.hasAttribute('href')) return true;
+        if ((tag === 'video' || tag === 'audio') && el.hasAttribute('controls')) return true;
         var editable = el.getAttribute('contenteditable');
         if (editable !== null && /^(|true|plaintext-only)$/i.test(editable)) return true;
         return el.hasAttribute('tabindex') && !isNaN(parseInt(el.getAttribute('tabindex'), 10));
@@ -376,8 +398,12 @@
         C.prototype.focus = focus;
         C.prototype.blur = blur;
     });
+    // The focused element itself, in whatever tree it is (for the engine's
+    // key routing and ShadowRoot.activeElement).
+    __rk.focusedElement = current;
     getter(Document.prototype, 'activeElement', function () {
         var el = this === g.document ? current() : null;
+        if (el) el = retarget(el);
         return el || this.body || this.documentElement;
     });
 

@@ -381,7 +381,7 @@ impl Server {
     ) -> Result<Value, String> {
         let dir = self.scratch().map_err(|e| e.to_string())?;
         let out = dir.join(format!("diff.{stage}.json"));
-        let (engine, view_id) = build_view(html, width, height)?;
+        let (mut engine, view_id) = build_view(html, width, height)?;
         match stage {
             "layout" => engine.export_layout_json(view_id, out.to_str().unwrap()),
             _ => engine.export_display_list_json(view_id, out.to_str().unwrap()),

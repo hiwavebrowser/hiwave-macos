@@ -1,0 +1,11 @@
+<!doctype html><html><body><pre id=o></pre><script>
+const lin = ["red 10px","red 1e3px","red 1.5E-1em","red 10s","red 1fr","red 10foo","red 10dpi","red calc(1deg)","red calc(10px + 1s)","red calc(10px + 5%)",
+"red calc(10px * sin(30deg))","red calc(cos(0.5turn) * 50%)","red calc(10px * progress(5px from 0px to 10px))","red progress(5px from 0px to 10px)",
+"red calc(sibling-index() * 10px)","red sibling-count()","red sibling-index()","red calc(10)","red calc(sibling-index())","red atan2(10px, 20px)","red calc(sign(10px) * 10px)",
+"red calc(pow(2, 3) * 1px)","red calc(sqrt(4) * 1px)","red calc(hypot(3px, 4px))","red calc(abs(-5px))","red calc(10px * 2)","red calc(10px / 2)","red calc(10px / 2px)","red calc(10px * 2px)","red min(10px, 5%)","red max(1px, 2deg)","red clamp(1px, 5%, 9px)","red round(10px, 3px)","red round(up, 10px, 3px)","red calc(1px + 1)","red calc(e * 1px)","red calc(pi * 1px)","red 10Q","red 10cqw","red 10PX","red round(10px, 5px)","red 50","red foo","red foo 10%","red 10% foo","red 0"];
+const con = ["red calc(10% + 5%)","red calc(10%)","red calc(50% * 2)","red min(10%, 20%)","red min(10deg, 20%)","red calc(1turn - 10deg)","red calc(10deg + 0.5turn)","red calc(1px * 0)","red sign(1deg)","red calc(abs(10deg))","red calc(hypot(3deg, 4deg))","red round(10deg, 3deg)","red calc(sin(1) * 1deg)","red 10deg","red 0.5turn","red 1e3turn","red 10dppx","red 2em","red calc(10px)","red calc(10% + 5deg)","red calc(0.5turn)","red atan2(10px, 20px)","red calc(sign(10px) * 1turn)","red calc(progress(5px from 0px to 10px) * 1turn)","red calc(10deg * sin(30deg))","red calc(1turn * cos(0.5turn))","red sibling-count()","red calc(sibling-index() * 10deg)","red atan(1)","red calc(atan2(1px,2px) + 10%)","red calc(10)", "red 25%","red calc(1deg + 1px)"];
+let out=[];
+function t(kind,s){const d=document.createElement('div');d.style.backgroundImage=kind+'('+(kind=='linear-gradient'?'to right, ':kind=='radial-gradient'?'circle, ':'')+s+', blue)';out.push(kind[0]+'\t'+s+'\t'+(d.style.backgroundImage?'VALID':'invalid'));}
+lin.forEach(s=>t('linear-gradient',s)); lin.forEach(s=>t('radial-gradient',s)); con.forEach(s=>t('conic-gradient',s));
+document.getElementById('o').textContent=out.join('\n');
+</script></body></html>

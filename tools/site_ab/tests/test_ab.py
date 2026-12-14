@@ -27,6 +27,10 @@ AB = HERE.parent / 'ab.py'
 #   urlstall     like timeout, but the last script is an external URL with a query
 #   crash        exits 101 with nothing on stdout
 #   cnnonly      timeout for a URL containing 'cnn', ok-255 for any other
+#   cut-<byte>   like ok-<byte>, but its settle was cut short and fell back (BOARD-CUTSHORT)
+#                unless it runs with --deterministic-clock
+#   cutpin-<byte> cut short even on the pinned clock
+#   mem-<byte>   like ok-<byte>, but parity-capture's memory cap ended it (REPLAY-INTERRUPT-DEFAULT)
 # Every call appends its arguments, one JSON list a line, to <its own path>.argv.
 FAKE = textwrap.dedent("""\
     #!{python}
@@ -40,11 +44,25 @@ FAKE = textwrap.dedent("""\
     tmo = int(arg('--timeout-ms'))
     if mode == 'cnnonly':
         mode = 'timeout' if 'cnn' in arg('--url') else 'ok-255'
+    cut = None
+    mem = mode.startswith('mem-')
+    if mem:
+        mode = 'ok-' + mode.split('-')[1]
+    if mode.startswith('cut-') or mode.startswith('cutpin-'):
+        if mode.startswith('cutpin-') or '--deterministic-clock' not in args:
+            cut = {{'turns': 8, 'virtual_ms': 100, 'max_turn_ms': 2984, 'cut_short': True, 'fell_back': True}}
+        mode = 'ok-' + mode.split('-')[1]
     if mode.startswith('ok-'):
         level = int(mode[3:])
         pathlib.Path(arg('--dump-frame')).write_bytes(b'P6\\n4 4\\n255\\n' + bytes([level]) * 48)
         pathlib.Path(arg('--dump-scripts')).write_text(json.dumps({{'scripts': [{{'source': 'inline#1'}}]}}))
-        print(json.dumps({{'status': 'ok', 'elapsed_ms': 1200, 'script_stats': {{'threw': 0, 'elapsed_ms': 300}}}}))
+        out = {{'status': 'ok', 'elapsed_ms': 1200, 'script_stats': {{'threw': 0, 'elapsed_ms': 300}}}}
+        if cut:
+            out['settle_stats'] = cut
+        if mem:
+            out.update({{'status': 'cut', 'cut': 'memory', 'error': 'cut: memory (resident 4200 MB over the 4096 MB cap, --max-rss-mb)',
+                        'settle_stats': {{'cut_short': True, 'fell_back': False, 'cut': 'memory'}}}})
+        print(json.dumps(out))
         sys.exit(0)
     if mode in ('timeout', 'urlstall'):
         esc = '\\x1b[2m'
@@ -76,7 +94,7 @@ def wt(tmp_path):
     (tmp_path / 'websuite' / 'realsite-top20.json').write_text(json.dumps({'sites': SITES}))
     bins = tmp_path / 'bins'
     bins.mkdir()
-    for mode in ('ok-255', 'ok-0', 'timeout', 'urlstall', 'crash', 'cnnonly'):
+    for mode in ('ok-255', 'ok-0', 'timeout', 'urlstall', 'crash', 'cnnonly', 'cut-0', 'cutpin-0', 'cut-255', 'mem-255'):
         p = bins / mode
         p.write_text(FAKE.format(python=sys.executable))
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
@@ -207,3 +225,58 @@ def test_the_pinned_clock_option_pins_every_capture_on_both_arms(wt):
         assert all('--deterministic-clock' in args for args in runs), runs
     # The table says which clock it was taken on, so two tables are not compared across clocks.
     assert 'clock: pinned' in table.splitlines()[-1], table
+
+
+# BOARD-CUTSHORT (DO-POLY-DROP, 12-11): a capture whose settle was cut short and fell back to its
+# pre-settle frame differs for timing alone. Run by the gate's tool-test stage (tools/site_ab/tests).
+
+def test_a_cut_settle_is_retried_on_the_pinned_clock_and_then_compared(wt):
+    line = line_for(run_ab(wt, 'ok-255', 'cut-0', 'alpha'), 'alpha')
+    assert 'NOT COMPARABLE' not in line
+    assert 'across 100.00% 100.00% 100.00% 100.00%' in line
+    assert 'retried on the pinned clock (B1 settle cut short at 100 virtual ms' in line
+    argv = [json.loads(l) for l in (wt / 'bins' / 'cut-0.argv').read_text().splitlines()]
+    assert [('--deterministic-clock' in a) for a in argv] == [False, False, True, True]
+
+
+def test_a_settle_still_cut_on_the_pinned_clock_is_not_comparable_never_a_diff(wt):
+    table = run_ab(wt, 'ok-255', 'cutpin-0', 'alpha')
+    line = line_for(table, 'alpha')
+    assert line.startswith('alpha        NOT COMPARABLE (B1 settle cut short at 100 virtual ms'), line
+    assert 'fell back to the pre-settle frame' in line
+    assert 'across' not in line and '%' not in line
+    footer = table.strip().splitlines()[-1]
+    assert 'not comparable, settle cut short (1): alpha' in footer
+    assert 'candidate-only cut, possible slowdown (1): alpha' in footer
+
+
+def test_a_pinned_run_is_not_retried(wt):
+    line = line_for(run_ab(wt, 'ok-255', 'cut-0', 'alpha', extra=('--deterministic-clock',)), 'alpha')
+    assert 'across' in line and 'retried' not in line
+    assert len((wt / 'bins' / 'cut-0.argv').read_text().splitlines()) == 2
+
+
+def test_a_candidate_only_cut_is_named_and_counted_even_when_the_retry_settles(wt):
+    # R2 on #1871: a slowdown must leave a trace a reader of the footer sees.
+    table = run_ab(wt, 'ok-255', 'cut-255', 'alpha')
+    line = line_for(table, 'alpha')
+    assert 'across 0.00% 0.00% 0.00% 0.00%' in line
+    assert 'CANDIDATE-ONLY CUT (possible slowdown)' in line
+    footer = table.strip().splitlines()[-1]
+    assert 'retried on the pinned clock (1): alpha' in footer
+    assert 'candidate-only cut, possible slowdown (1): alpha' in footer
+
+
+def test_a_memory_cut_on_the_candidate_only_is_not_comparable_without_the_slowdown_mark(wt):
+    # REPLAY-INTERRUPT-DEFAULT: the memory cap is the tool's limit, not the candidate's speed.
+    table = run_ab(wt, 'ok-255', 'mem-255', 'alpha')
+    line = line_for(table, 'alpha')
+    assert 'NOT COMPARABLE' in line and 'cut: memory' in line, line
+    assert 'CANDIDATE-ONLY' not in table
+    assert 'candidate-only cut' not in table.strip().splitlines()[-1]
+
+
+def test_a_base_only_cut_is_retried_and_counted_without_the_slowdown_mark(wt):
+    table = run_ab(wt, 'cut-255', 'ok-255', 'alpha')
+    assert 'CANDIDATE-ONLY' not in table
+    assert 'retried on the pinned clock (1): alpha' in table.strip().splitlines()[-1]

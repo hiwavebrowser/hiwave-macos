@@ -1,0 +1,18 @@
+[
+{"name":"has_checkbox","html":"<div id=p><input id=i type=checkbox></div>","css":"#p:has(input:checked){color:rgb(8,8,8)}","target":"p","steps":["i.checked=true","i.checked=false","i.checked=true"]},
+{"name":"plain_checkbox","html":"<input id=i type=checkbox><span id=s></span>","css":"input:checked+span{color:rgb(8,8,8)}","target":"s","steps":["i.checked=true","i.checked=false"]},
+{"name":"has_radio_group","html":"<div id=p><input id=a type=radio name=g checked><input id=b type=radio name=g></div>","css":"#p:has(#a:checked){color:rgb(8,8,8)}","target":"p","steps":["b.checked=true","a.checked=true"]},
+{"name":"has_radio_second","html":"<div id=p><input id=a type=radio name=g checked><input id=b type=radio name=g></div>","css":"#p:has(#b:checked){color:rgb(8,8,8)}","target":"p","steps":["b.checked=true","a.checked=true"]},
+{"name":"plain_radio_sibling_unchecked","html":"<input id=a type=radio name=g checked><input id=b type=radio name=g><span id=s></span>","css":"#a:checked~span{color:rgb(8,8,8)}","target":"s","steps":["b.checked=true","a.checked=true"]},
+{"name":"has_reset","html":"<form id=f><div id=p><input id=i type=checkbox></div></form>","css":"#p:has(input:checked){color:rgb(8,8,8)}","target":"p","steps":["i.checked=true","f.reset()"]},
+{"name":"has_reset_default_checked","html":"<form id=f><div id=p><input id=i type=checkbox checked></div></form>","css":"#p:has(input:checked){color:rgb(8,8,8)}","target":"p","steps":["i.checked=false","f.reset()"]},
+{"name":"plain_reset","html":"<form id=f><input id=i type=checkbox><span id=s></span></form>","css":"input:checked+span{color:rgb(8,8,8)}","target":"s","steps":["i.checked=true","f.reset()"]},
+{"name":"has_click","html":"<div id=p><input id=i type=checkbox></div>","css":"#p:has(input:checked){color:rgb(8,8,8)}","target":"p","steps":["i.click()","i.click()"]},
+{"name":"has_indeterminate","html":"<div id=p><input id=i type=checkbox></div>","css":"#p:has(input:indeterminate){color:rgb(8,8,8)}","target":"p","steps":["i.indeterminate=true","i.indeterminate=false"]},
+{"name":"plain_indeterminate","html":"<input id=i type=checkbox><span id=s></span>","css":"input:indeterminate+span{color:rgb(8,8,8)}","target":"s","steps":["i.indeterminate=true","i.indeterminate=false"]},
+{"name":"has_option_value","html":"<div id=p><select id=sel><option id=o1 value=a>a<option id=o2 value=b>b</select></div>","css":"#p:has(#o2:checked){color:rgb(8,8,8)}","target":"p","steps":["sel.value='b'","sel.value='a'"]},
+{"name":"has_option_index","html":"<div id=p><select id=sel><option id=o1>a<option id=o2>b</select></div>","css":"#p:has(#o2:checked){color:rgb(8,8,8)}","target":"p","steps":["sel.selectedIndex=1","sel.selectedIndex=0"]},
+{"name":"plain_option_index","html":"<select id=sel><option id=o1>a<option id=o2>b</select>","css":"#o2:checked{color:rgb(8,8,8)}","target":"o2","steps":["sel.selectedIndex=1","sel.selectedIndex=0"]},
+{"name":"has_option_selected","html":"<div id=p><select id=sel><option id=o1>a<option id=o2>b</select></div>","css":"#p:has(#o2:checked){color:rgb(8,8,8)}","target":"p","steps":["o2.selected=true","o1.selected=true"]},
+{"name":"has_not_checked","html":"<div id=p><input id=i type=checkbox></div>","css":"#p:has(input:not(:checked)){color:rgb(8,8,8)}","target":"p","steps":["i.checked=true","i.checked=false"]}
+]

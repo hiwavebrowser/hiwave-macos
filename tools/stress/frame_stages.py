@@ -28,7 +28,7 @@ GAP_MS = 2000.0
 STEADY = (0.2, 0.8)
 
 HIWAVE_STAGES = ["script_ms", "host_ms", "canvas_raster_ms", "build_ms", "layout_ms", "display_list_ms", "snapshot_ms", "svg_ms",
-                 "render_ms", "acquire_ms", "execute_ms", "present_ms", "other_ms", "busy_ms", "wait_ms"]
+                 "paint_compare_ms", "render_ms", "acquire_ms", "execute_ms", "present_ms", "other_ms", "busy_ms", "wait_ms"]
 LINE = re.compile(r"Frame stages ((?:[a-z_]+=[-0-9.]+ ?)+)")
 # SCRIPT-SPLIT: parity-capture's running host call rows, every 5 turns and at the end:
 # `Host calls turn=N rows=name/op:calls:ms,...` (cumulative; names are host functions and operations).

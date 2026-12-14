@@ -1,7 +1,7 @@
 {
+  "_history": "Not current: the budgets of scripts/perf_check.py (2026-01), which nothing runs; see its docstring. Speed is judged by tools/stress.",
   "version": "1.0",
   "description": "Performance budgets for RustKit rendering pipeline",
-  
   "budgets": {
     "engine_init": {
       "description": "Engine initialization time",
@@ -53,7 +53,6 @@
       "fail_threshold": 1.5
     }
   },
-  
   "regression_detection": {
     "enabled": true,
     "baseline_file": "perf_baseline.json",
@@ -61,7 +60,6 @@
     "improvement_threshold": 0.8,
     "min_samples": 3
   },
-  
   "per_suite_overrides": {
     "builtins": {
       "total_first_paint": {
@@ -77,4 +75,3 @@
     }
   }
 }
-

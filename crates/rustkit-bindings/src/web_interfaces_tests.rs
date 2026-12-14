@@ -192,9 +192,11 @@ fn existing_singletons_get_their_interfaces_and_the_rest_are_interface_only() {
     // Constructors for features the engine does not have stay UNDEFINED, so
     // `typeof WebAssembly` style feature detection keeps working.
     assert_eq!(
-        ev(&b, "[typeof WebAssembly, typeof Notification, typeof AudioContext, typeof OffscreenCanvas, typeof BroadcastChannel].join()"),
-        "undefined,undefined,undefined,undefined,undefined"
+        ev(&b, "[typeof WebAssembly, typeof Notification, typeof AudioContext, typeof OffscreenCanvas].join()"),
+        "undefined,undefined,undefined,undefined"
     );
+    // BroadcastChannel is real now (web_broadcast.js, web_broadcast_tests.rs).
+    assert_eq!(ev(&b, "typeof BroadcastChannel"), "function");
 }
 
 #[test]

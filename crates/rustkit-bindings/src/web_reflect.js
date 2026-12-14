@@ -188,6 +188,8 @@
             if (!isNaN(n)) return n;
             var t = this.localName;
             if ((t === 'a' || t === 'area') && !this.hasAttribute('href')) return -1;
+            // A media element with controls (Chrome 148: 0).
+            if ((t === 'video' || t === 'audio') && this.hasAttribute('controls')) return 0;
             return FOCUSABLE[t] ? 0 : -1;
         }, function (v) { this.setAttribute('tabindex', String(Math.trunc(+v) || 0)); });
     });

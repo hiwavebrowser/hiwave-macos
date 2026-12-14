@@ -2,7 +2,7 @@
 //!
 //! A relayout lays the whole document out again and builds its display list again. Text that did
 //! not change wraps and shapes to the same lines, so its wrap ([`crate::text::TextShaper`]'s
-//! `wrap_text_lines`) and its painted line runs (`shape_line`) are kept here between passes. The
+//! `wrap_text_lines`) and its painted line data (`paint_line`) are kept here between passes. The
 //! bounded shaped-text memo below them cannot do this for a big page: a pass over more text than
 //! its budget laps it (census2x's 2.6M-character text page re-shaped everything on every change,
 //! about 18 s each).

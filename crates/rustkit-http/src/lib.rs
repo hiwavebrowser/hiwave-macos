@@ -27,9 +27,72 @@ use url::Url;
 mod addr;
 pub mod cookies;
 #[cfg(test)]
+mod cookies_persist_tests;
+#[cfg(test)]
 mod no_body_tests;
-pub use cookies::{CookieJar, CookieSource};
+#[cfg(test)]
+mod redirect_method_tests;
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
+
+/// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
+/// it (measured with a form POST, 2026-12-09).
+///
+/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD) and carries nothing else:
+///   the long-standing behaviour for page loads, unchanged here.
+/// - A POST after a 301 or 302, and any method but GET or HEAD after a 303, becomes a GET with
+///   no body, and drops the body's headers (Content-Type, Content-Length, Content-Encoding,
+///   Content-Language, Content-Location) and Origin.
+/// - Anything else (a 307 or 308, or a method the 301/302/303 rule leaves alone) keeps its method,
+///   body and headers.
+/// - The Cookie header is never carried (the jar sends each hop its own). Across origins
+///   Authorization goes too, the Referer shrinks to the origin alone (and goes on an https to
+///   http downgrade), and an Origin that is kept reads `null`.
+fn redirect_request(
+    method: &Method,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &Option<Bytes>,
+    from: &Url,
+    to: &Url,
+) -> (Method, HeaderMap, Option<Bytes>) {
+    use http::header::{
+        AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
+        ORIGIN, PROXY_AUTHORIZATION, REFERER,
+    };
+    if (method == Method::GET || method == Method::HEAD) && body.is_none() {
+        let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
+        return (next, HeaderMap::new(), None);
+    }
+    let code = status.as_u16();
+    let becomes_get = ((code == 301 || code == 302) && method == Method::POST) || code == 303;
+    let mut next = headers.clone();
+    next.remove(COOKIE);
+    let (next_method, next_body) = if becomes_get {
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION, ORIGIN] {
+            next.remove(name);
+        }
+        (Method::GET, None)
+    } else {
+        (method.clone(), body.clone())
+    };
+    if from.origin() != to.origin() {
+        next.remove(AUTHORIZATION);
+        next.remove(PROXY_AUTHORIZATION);
+        if next.contains_key(ORIGIN) {
+            next.insert(ORIGIN, HeaderValue::from_static("null"));
+        }
+        if let Some(referer) = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok()) {
+            let downgrade = referer.scheme() == "https" && to.scheme() == "http";
+            let origin = referer.origin();
+            match HeaderValue::from_str(&format!("{}/", origin.ascii_serialization())) {
+                Ok(value) if !downgrade && origin.is_tuple() => next.insert(REFERER, value),
+                _ => next.remove(REFERER),
+            };
+        }
+    }
+    (next_method, next, next_body)
+}
 
 /// HTTP client errors.
 #[derive(Error, Debug)]
@@ -119,21 +182,19 @@ impl Response {
     }
 }
 
-/// The honest HiWave user agent: real product, real engine, real platform.
+pub use rustkit_common::identity;
+
+/// HiWave's user agent: the one network identity profile
+/// (docs/NETWORK_IDENTITY.md, `rustkit_common::identity`).
 ///
-/// NEVER Chrome's UA — the network lane's constitution. The Mozilla/5.0
-/// prefix is the universal compatibility token every shipping browser keeps;
-/// everything after it says exactly what we are. amazon's WAF measurably
-/// scores UA/TLS coherence (diagnosis, exchange #276), so this string ships
-/// in the same change as the rustls profile, never separately.
+/// A Chromium-family compatibility string naming the pinned Chrome major,
+/// with HiWave as the product token, and the same identity everywhere: this
+/// header, its `Sec-CH-UA` client hints and the page's `navigator`. amazon's
+/// WAF measurably scores UA/TLS coherence (diagnosis, exchange #276), and the
+/// Safari 17.4 claim this replaced was incoherent with a rustls + h2 client
+/// and with a navigator that said "RustKit/1.0".
 pub fn default_user_agent() -> String {
-    #[cfg(target_os = "macos")]
-    let platform = "Macintosh; Intel Mac OS X 10_15_7";
-    #[cfg(target_os = "windows")]
-    let platform = "Windows NT 10.0; Win64; x64";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let platform = "X11; Linux x86_64";
-    format!("Mozilla/5.0 ({platform}) HiWave/1.0 RustKit/1.0")
+    identity::user_agent().to_string()
 }
 
 
@@ -653,15 +714,18 @@ impl Client {
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
                 debug!(from = %url, to = %redirect_url, "Following redirect");
-                // HEAD stays HEAD on every redirect, as in Chrome; other
-                // methods are replayed as GET here (the governed fetch path
-                // follows hops itself with full method rules). Known gap,
-                // a follow-up row: a 307/308 must keep a POST's method and
-                // body, which this follower does not do yet.
-                let next_method = if method == Method::HEAD { Method::HEAD } else { Method::GET };
-                let mut followed =
-                    Box::pin(self.request_url(next_method, redirect_url, HeaderMap::new(), None, redirect_count + 1))
-                        .await?;
+                // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
+                // `redirect_request`.
+                let (next_method, next_headers, next_body) =
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url);
+                let mut followed = Box::pin(self.request_url(
+                    next_method,
+                    redirect_url,
+                    next_headers,
+                    next_body,
+                    redirect_count + 1,
+                ))
+                .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
                 return Ok(followed);
             }
@@ -853,6 +917,13 @@ impl Client {
         writeln!(request, "Host: {}\r", host_header)?;
         writeln!(request, "Connection: keep-alive\r")?;
         writeln!(request, "User-Agent: {}\r", self.config.user_agent)?;
+        if identity::sends_client_hints(url.scheme(), host) {
+            for (name, value) in identity::client_hint_headers(&self.config.user_agent).into_iter().flatten() {
+                // Lowercase, as Chromium writes these on HTTP/1.1 (measured:
+                // Chromium 143 to a loopback server).
+                writeln!(request, "{}: {}\r", name, value)?;
+            }
+        }
 
         let canonical = |name: &str| -> String {
             // HTTP/1.1 browser casing: Title-Case per hyphenated segment,
@@ -904,7 +975,7 @@ image/avif,image/webp,*/*;q=0.8",
 
         // Remaining caller headers, canonical casing, after the known set.
         for (name, value) in headers.iter() {
-            if name.as_str() == "host" || written.contains(&name.as_str()) {
+            if name.as_str() == "host" || written.contains(&name.as_str()) || is_identity_header(name.as_str()) {
                 continue;
             }
             if let Ok(v) = value.to_str() {
@@ -1135,6 +1206,14 @@ fn h2_client_builder() -> h2::client::Builder {
     builder
 }
 
+/// Headers the client's identity owns (`User-Agent` and the UA client
+/// hints): a caller's copy is never sent, so a document's identity is the
+/// one its client was built with (docs/NETWORK_IDENTITY.md, frozen per
+/// document).
+fn is_identity_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("user-agent") || name.to_ascii_lowercase().starts_with("sec-ch-ua")
+}
+
 /// Header pairs `send_request_h2` writes onto the request, in emission order.
 /// Caller headers that are connection-specific, already emitted, or the
 /// user-agent (set from config) are dropped.
@@ -1163,6 +1242,14 @@ image/avif,image/webp,*/*;q=0.8",
         HeaderName::from_static("user-agent"),
         HeaderValue::from_str(user_agent).unwrap_or_else(|_| HeaderValue::from_static("")),
     ));
+    // h2 here is always TLS: a potentially trustworthy origin, so the
+    // profile's low-entropy client hints ride with its UA.
+    for (name, value) in identity::client_hint_headers(user_agent).into_iter().flatten() {
+        out.push((
+            HeaderName::from_static(name),
+            HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("")),
+        ));
+    }
     let mut written: Vec<&str> = vec![];
     for (name, default) in ORDERED_H2 {
         // Same as before the extract: a non-UTF-8 caller value falls through
@@ -1182,7 +1269,7 @@ image/avif,image/webp,*/*;q=0.8",
     }
     for (name, value) in headers.iter() {
         let n = name.as_str();
-        if written.contains(&n) || is_h2_illegal_request_header(n) || n == "user-agent" {
+        if written.contains(&n) || is_h2_illegal_request_header(n) || is_identity_header(n) {
             continue;
         }
         out.push((name.clone(), value.clone()));
@@ -1464,9 +1551,17 @@ impl Client {
         };
         let path = if path.is_empty() { "/" } else { &path };
 
+        // The same identity as every other request: UA, then its client
+        // hints to a potentially trustworthy origin.
+        let mut hints = String::new();
+        if identity::sends_client_hints(url.scheme(), host) {
+            for (name, value) in identity::client_hint_headers(&self.config.user_agent).into_iter().flatten() {
+                hints.push_str(&format!("{name}: {value}\r\n"));
+            }
+        }
         let request = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
-            path, host, self.config.user_agent
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\n{}Accept: */*\r\nConnection: close\r\n\r\n",
+            path, host, self.config.user_agent, hints
         );
 
         stream.write_all(request.as_bytes()).await?;
@@ -1570,6 +1665,29 @@ pub mod blocking {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The profile's UA travels with its client hints, right after it, and a
+    /// caller's own copies of either never reach the wire: the header and
+    /// the hints cannot disagree (docs/NETWORK_IDENTITY.md).
+    #[test]
+    fn h2_request_headers_carry_the_profile_client_hints() {
+        let ua = rustkit_common::identity::user_agent();
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", HeaderValue::from_static("Spoof/1.0"));
+        headers.insert("sec-ch-ua", HeaderValue::from_static("\"Spoof\";v=\"1\""));
+        let pairs = h2_request_headers(ua, &headers);
+        let names: Vec<&str> = pairs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(&names[..4], &["user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]);
+        assert_eq!(pairs[0].1.to_str().unwrap(), ua);
+        assert_eq!(pairs[1].1.to_str().unwrap(), rustkit_common::identity::sec_ch_ua());
+        assert_eq!(pairs[2].1.to_str().unwrap(), "?0");
+        assert_eq!(names.iter().filter(|n| **n == "sec-ch-ua").count(), 1);
+        assert_eq!(names.iter().filter(|n| **n == "user-agent").count(), 1);
+
+        // Any other UA (a test tool's) sends no hints at all.
+        let pairs = h2_request_headers("HiWave/test", &HeaderMap::new());
+        assert!(pairs.iter().all(|(n, _)| !n.as_str().starts_with("sec-ch-ua")));
+    }
 
     #[test]
     fn h2_request_headers_strip_connection_specific_fields() {
@@ -1892,6 +2010,44 @@ mod tests {
         enc.finish().unwrap()
     }
 
+    /// HTTP/1.1 to a potentially trustworthy origin (loopback) sends the
+    /// profile's UA once, with its client hints; a caller's `User-Agent`
+    /// is not sent beside it.
+    #[test]
+    fn http1_sends_the_profile_ua_and_client_hints_once() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            tx.send(String::from_utf8_lossy(&request).to_string()).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().build().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", HeaderValue::from_static("Spoof/1.0"));
+        rt.block_on(client.request(Method::GET, &format!("http://127.0.0.1:{port}/"), headers, None))
+            .unwrap();
+        let request = rx.recv().unwrap();
+        let lower = request.to_ascii_lowercase();
+        let ua = rustkit_common::identity::user_agent();
+        assert!(request.contains(&format!("\r\nUser-Agent: {ua}\r\n")), "{request}");
+        assert_eq!(lower.matches("\r\nuser-agent:").count(), 1, "{request}");
+        assert!(request.contains(&format!("\r\nsec-ch-ua: {}\r\n", rustkit_common::identity::sec_ch_ua())), "{request}");
+        assert!(request.contains("\r\nsec-ch-ua-mobile: ?0\r\n"), "{request}");
+        assert!(lower.contains("\r\nsec-ch-ua-platform: \""), "{request}");
+    }
+
     #[test]
     fn requests_gzip_and_decodes_it() {
         // Serves gzip only to a client that asks for it, as real sites do;
@@ -2114,10 +2270,11 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = ClientConfig2::default();
-        assert!(config.user_agent.starts_with("Mozilla/5.0 ("));
-        assert!(config.user_agent.contains("HiWave/1.0"));
-        assert!(config.user_agent.contains("RustKit/1.0"));
-        assert!(!config.user_agent.contains("Chrome"), "never Chrome\'s UA");
+        // The one network identity (docs/NETWORK_IDENTITY.md), never a
+        // Safari claim.
+        assert_eq!(config.user_agent, rustkit_common::identity::user_agent());
+        assert!(!config.user_agent.contains("Version/17"));
+        assert!(!config.user_agent.contains("605.1.15"));
         assert_eq!(config.timeout, Duration::from_secs(30));
         assert_eq!(config.max_redirects, 10);
         assert!(config.follow_redirects);

@@ -640,6 +640,10 @@ pub struct HandleGroup {
 /// The groups a [`JsRuntime::register_group_function`] call moves.
 pub type GroupFunction = Box<dyn Fn(&[JsValue]) -> Vec<HandleGroup>>;
 
+/// A [`HostFunction`] that is also handed the page's frames that led to the call,
+/// innermost first ([`JsRuntime::register_host_function_with_stack`]).
+pub type HostFunctionWithStack = Box<dyn Fn(&[JsValue], Vec<ScriptFrame>) -> JsValue>;
+
 /// A [`HostFunction`] that is also told where in the page's script it was
 /// called from ([`JsRuntime::register_host_function_with_caller`]).
 pub type HostFunctionWithCaller = Box<dyn Fn(&[JsValue], Option<ScriptPosition>) -> JsValue>;
@@ -779,6 +783,13 @@ impl ExecutionDeadline {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RealmId(usize);
 
+/// The most host-script bodies kept compiled for one realm (see
+/// `JsRuntime::host_fns`). The engine's fixed bodies are a few dozen; a body
+/// with a value written into it is compiled again for each value, and the
+/// cache starts over when it fills.
+#[cfg(feature = "boa")]
+const HOST_FN_CAP: usize = 256;
+
 impl RealmId {
     /// The realm the runtime was created with.
     pub const MAIN: RealmId = RealmId(0);
@@ -835,6 +846,16 @@ pub struct JsRuntime {
     /// needs its own.
     #[cfg(feature = "boa")]
     realm_hosts: Vec<Option<boa_engine::JsObject>>,
+    /// The host scripts compiled so far (`host_function`: host turns and
+    /// host bookkeeping), by realm index and wrapped source: each is
+    /// compiled once per realm, not once per turn.
+    /// The engine runs the same few bodies on every pump turn, and the parse
+    /// tree, source and bytecode of a script compiled for each turn are
+    /// malloc the collector does not count, so they piled up between its
+    /// collections (IDLE-GROWTH). Capped at `HOST_FN_CAP` bodies a realm
+    /// for callers that write values into the body; dropped with the realm.
+    #[cfg(feature = "boa")]
+    host_fns: std::collections::HashMap<usize, std::collections::HashMap<Box<str>, boa_engine::JsObject>>,
     /// Bytes left for the embedder's scripts to take by key (`__rk.takeBytes`):
     /// a response body crosses into script as one buffer, not as text.
     #[cfg(feature = "boa")]
@@ -846,6 +867,10 @@ pub struct JsRuntime {
     /// (`__rk.netSync`), shared by every realm of this runtime.
     #[cfg(feature = "boa")]
     sync_net: SyncNet,
+    /// DIALOGS: the embedder's handler for an alert, confirm or prompt
+    /// (`__rk.modal`), shared by every realm of this runtime.
+    #[cfg(feature = "boa")]
+    modal: Modal,
     /// What stands behind the page's blob URLs (see `bytes::Blobs`).
     #[cfg(feature = "boa")]
     blobs: bytes::Blobs,
@@ -854,6 +879,12 @@ pub struct JsRuntime {
     sources: source_context::ScriptSources,
     /// A test's view of every source handed to the engine (`tap_sources`).
     source_tap: Option<std::rc::Rc<dyn Fn(&str)>>,
+    /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
+    /// parsed from source text so far. A realm build installs the same sources in every realm.
+    embedder_parses: u64,
+    /// BINDINGS-PARSE-ONCE: whether embedder sources are parsed once per runtime (the default) or
+    /// every time (`HIWAVE_BINDINGS_PARSE_ONCE=0`, the rollback switch and the A/B arm).
+    parse_once: bool,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
@@ -947,9 +978,10 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         let pixel_slot = bytes::PixelSlot::default();
         let sync_net = SyncNet::default();
+        let modal = Modal::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         #[cfg(feature = "boa")]
-        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &deadline, &mut context);
+        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
         // what the documents of a frame tree must agree on (which events
         // are the engine's) is kept there, not once per realm. Like the
@@ -993,14 +1025,19 @@ impl JsRuntime {
             #[cfg(feature = "boa")]
             realm_hosts: vec![None],
             #[cfg(feature = "boa")]
+            host_fns: std::collections::HashMap::new(),
+            #[cfg(feature = "boa")]
             byte_stash,
             #[cfg(feature = "boa")]
             pixel_slot,
             sync_net,
+            modal,
             #[cfg(feature = "boa")]
             blobs,
             sources: source_context::ScriptSources::default(),
             source_tap: None,
+            embedder_parses: 0,
+            parse_once: std::env::var("HIWAVE_BINDINGS_PARSE_ONCE").ok().as_deref() != Some("0"),
             #[cfg(feature = "boa")]
             kept: Vec::new(),
             kept_owner: next_runtime_id(),
@@ -1033,7 +1070,7 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.deadline, &mut self.context);
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -1126,6 +1163,8 @@ impl JsRuntime {
             if let Some(host) = self.realm_hosts.get_mut(realm.0) {
                 *host = None;
             }
+            // Its compiled host scripts, which hold it.
+            self.host_fns.remove(&realm.0);
             let dropped = slot.take();
             self.diag.drop_realm(realm.0);
             if let Some(gone) = &dropped {
@@ -1590,8 +1629,50 @@ impl JsRuntime {
     /// `__rk.unsupported(interface, member)` an unimplemented member. The
     /// object is reachable only from the closures such a script builds, so
     /// page script cannot report, forge or read through it.
+    /// BINDINGS-PARSE-ONCE: embedder sources this runtime has parsed from source text so far
+    /// (`evaluate_with_host`, `evaluate_script`): what a realm build costs in parsing.
+    pub fn embedder_parses(&self) -> u64 {
+        self.embedder_parses
+    }
+
+    /// Every parse this runtime's context has begun, through any entry point (`parse-count` patch):
+    /// the sound count that `embedder_parses` is the install-path part of. A difference of two reads
+    /// is what ran between them.
+    pub fn total_parses(&self) -> u64 {
+        #[cfg(feature = "boa")]
+        {
+            u64::from(self.context.parses_begun())
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            0
+        }
+    }
+
+    /// BINDINGS-PARSE-ONCE: distinct sources this runtime's context keeps parsed for its life.
+    pub fn kept_parses(&self) -> usize {
+        #[cfg(feature = "boa")]
+        {
+            self.context.shared_script_count()
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            0
+        }
+    }
+
     pub fn evaluate_with_host(&mut self, source: &str) -> Result<JsValue, JsError> {
-        self.call_with_host(source, &[], false)
+        self.call_with_host(source, &[], false, false)
+    }
+
+    /// [`evaluate_with_host`](Self::evaluate_with_host) for one of the bindings' own install
+    /// scripts, the same text in every realm (BINDINGS-PARSE-ONCE): parsed once per runtime and
+    /// kept for its life, each realm analysing and compiling its own copy. Only a `'static` text,
+    /// so a source built per call (a host turn's arguments) cannot be kept by mistake. The text must
+    /// also be the same in every realm: a leaked or `OnceLock`-built string that differs per realm
+    /// would be kept once per variant, for the runtime's life.
+    pub fn install_with_host(&mut self, source: &'static str) -> Result<JsValue, JsError> {
+        self.call_with_host(source, &[], false, true)
     }
 
     /// Give the host object of the realm entered these names as own
@@ -1678,10 +1759,59 @@ impl JsRuntime {
     /// which is compiled, may be quoted in an error and may be captured
     /// for a log.
     pub fn evaluate_host_turn(&mut self, source: &str, args: &[&str]) -> Result<JsValue, JsError> {
-        self.call_with_host(source, args, true)
+        self.call_with_host(source, args, true, false)
     }
 
-    fn call_with_host(&mut self, source: &str, args: &[&str], turn: bool) -> Result<JsValue, JsError> {
+    /// The function `wrapped` (a function expression of one of the
+    /// embedder's own scripts) evaluates to in the realm entered: compiled
+    /// the first time, then the same function (`host_fns`).
+    #[cfg(feature = "boa")]
+    fn host_function(&mut self, wrapped: String, path: Option<&std::path::Path>) -> Result<boa_engine::JsObject, JsError> {
+        if let Some(function) = self.host_fns.get(&self.current_realm.0).and_then(|fns| fns.get(wrapped.as_str())) {
+            return Ok(function.clone());
+        }
+        let source = boa_engine::Source::from_bytes(wrapped.as_bytes());
+        let value = match path {
+            Some(path) => self.context.eval(source.with_path(path)),
+            None => self.context.eval(source),
+        }
+        .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+        let function = value
+            .as_object()
+            .filter(|f| f.is_callable())
+            .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))?;
+        let fns = self.host_fns.entry(self.current_realm.0).or_default();
+        if fns.len() >= HOST_FN_CAP {
+            fns.clear();
+        }
+        fns.insert(wrapped.into_boxed_str(), function.clone());
+        Ok(function)
+    }
+
+    /// One of the bindings' own install scripts (BINDINGS-PARSE-ONCE): parsed once per context
+    /// and given a compiled copy per realm. Not kept in `host_fns`: each realm installs it once.
+    /// Only for the fixed install-time sources; host turns and every other script go through
+    /// [`Self::host_function`] (the per-realm cache), so there is one mechanism for each kind.
+    #[cfg(feature = "boa")]
+    fn install_function(&mut self, wrapped: String) -> Result<boa_engine::JsObject, JsError> {
+        let embedder_path = std::path::Path::new(diag::EMBEDDER_PATH);
+        let value = boa_engine::Script::parse_shared(&wrapped, embedder_path, &mut self.context)
+            .and_then(|(script, parsed)| {
+                if parsed {
+                    self.embedder_parses += 1;
+                }
+                script.evaluate(&mut self.context)
+            })
+            .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+        value
+            .as_object()
+            .filter(|f| f.is_callable())
+            .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))
+    }
+
+    /// `install`: one of the bindings' own install scripts (`install_with_host`), parsed once per
+    /// runtime; any other source goes through the per-realm function cache.
+    fn call_with_host(&mut self, source: &str, args: &[&str], turn: bool, install: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         handle::release_collected();
@@ -1690,16 +1820,15 @@ impl JsRuntime {
         }
         #[cfg(feature = "boa")]
         {
-            use boa_engine::Source;
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
-            let function = self
-                .context
-                .eval(Source::from_bytes(wrapped.as_bytes()).with_path(std::path::Path::new(diag::EMBEDDER_PATH)))
-                .map_err(|e| JsError::ExecutionError(e.to_string()))?;
-            let function = function
-                .as_object()
-                .filter(|f| f.is_callable())
-                .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))?;
+            // BINDINGS-PARSE-ONCE: the install scripts are parsed once per context; everything
+            // else (a host turn carries its arguments in `__a`, the source repeats) is the
+            // per-realm function cache's.
+            let function = if install && self.parse_once {
+                self.install_function(wrapped)?
+            } else {
+                self.host_function(wrapped, Some(std::path::Path::new(diag::EMBEDDER_PATH)))?
+            };
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
             let strings = boa_engine::object::builtins::JsArray::from_iter(
@@ -1852,7 +1981,14 @@ impl JsRuntime {
     /// page's own scripts go through
     /// [`evaluate_script_named`](Self::evaluate_script_named)).
     pub fn evaluate_script(&mut self, source: &str) -> Result<JsValue, JsError> {
-        self.evaluate(source, None, false)
+        self.evaluate(source, None, false, false)
+    }
+
+    /// [`evaluate_script`](Self::evaluate_script) for one of the bindings' own install scripts
+    /// (BINDINGS-PARSE-ONCE), as [`install_with_host`](Self::install_with_host): a fixed text, the same
+    /// in every realm.
+    pub fn install_script(&mut self, source: &'static str) -> Result<JsValue, JsError> {
+        self.evaluate(source, None, false, true)
     }
 
     /// Evaluate JavaScript code as a script of the page's own with no name
@@ -1862,7 +1998,7 @@ impl JsRuntime {
     /// is the document's code, not the embedder's: what it rejects is
     /// announced to the page, and an error raised for its calls is its own.
     pub fn evaluate_document_script(&mut self, source: &str) -> Result<JsValue, JsError> {
-        self.evaluate(source, None, true)
+        self.evaluate(source, None, true, false)
     }
 
     /// Evaluate JavaScript code as the script `path`: error positions,
@@ -1870,7 +2006,7 @@ impl JsRuntime {
     /// as a URL (`inline#3`) leaves dynamic `import()` resolving against the
     /// document, as an unnamed script does.
     pub fn evaluate_script_named(&mut self, source: &str, path: &str) -> Result<JsValue, JsError> {
-        self.evaluate(source, Some(path), false)
+        self.evaluate(source, Some(path), false, false)
     }
 
     /// Hand every source this runtime evaluates from now on to `tap`, the
@@ -1882,7 +2018,7 @@ impl JsRuntime {
         self.source_tap = tap;
     }
 
-    fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool) -> Result<JsValue, JsError> {
+    fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool, install: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         handle::release_collected();
@@ -1914,10 +2050,25 @@ impl JsRuntime {
                 self.sources.remember(path, source);
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
+            // BINDINGS-PARSE-ONCE: only an install script (`install_script`) is kept parsed.
+            let embedder = install && self.parse_once;
+            if install && !self.parse_once {
+                self.embedder_parses += 1;
+            }
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {
-                    boa_engine::Script::parse(Source::from_bytes(source).with_path(source_path), None, &mut self.context)
+                    if embedder {
+                        // BINDINGS-PARSE-ONCE, as in `call_with_host`.
+                        boa_engine::Script::parse_shared(source, source_path, &mut self.context).map(|(script, parsed)| {
+                            if parsed {
+                                self.embedder_parses += 1;
+                            }
+                            script
+                        })
+                    } else {
+                        boa_engine::Script::parse(Source::from_bytes(source).with_path(source_path), None, &mut self.context)
+                    }
                 }).and_then(|script| {
                     script_phase("compile", source.len(), || script.codeblock(&mut self.context)).map(|_| script)
                 })
@@ -2214,17 +2365,18 @@ impl JsRuntime {
             let armed = self.deadline.armed.get();
             self.arm(false);
             let wrapped = format!("(function (__rk) {{\n{body}\n}})");
+            let function = match self.host_function(wrapped, None) {
+                Ok(function) => function,
+                Err(err) => {
+                    self.arm(armed);
+                    return Err(err);
+                }
+            };
             // The host object of the realm entered: each document of a
             // frame tree keeps its own entry points.
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
-            let result = self
-                .context
-                .eval(boa_engine::Source::from_bytes(wrapped.as_bytes()))
-                .and_then(|function| match function.as_callable() {
-                    Some(function) => function.call(&boa_engine::JsValue::undefined(), &[host], &mut self.context),
-                    None => Ok(boa_engine::JsValue::undefined()),
-                });
+            let result = function.call(&boa_engine::JsValue::undefined(), &[host], &mut self.context);
             self.arm(armed);
             match result {
                 Ok(value) => Ok(self.convert_boa_value(&value)),
@@ -2348,6 +2500,20 @@ impl JsRuntime {
         self.context
             .register_global_callable(js_string!("__rk_reenter"), 1, native)
             .expect("reentry probe");
+    }
+
+    /// DIALOGS: set the handler `__rk.modal(json)` calls for an alert, confirm or prompt, in every
+    /// realm of this runtime: it takes the calling document's origin as the embedder gave it
+    /// ([`Self::set_realm_origin`]; `null` if never given) and web_dialogs.js's request JSON, and
+    /// returns the answer's JSON, blocking, with the wait outside the script budget (as
+    /// `netSync`'s). `None` removes it (`modal` then returns `null`).
+    pub fn set_modal_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>) {
+        #[cfg(feature = "boa")]
+        {
+            *self.modal.borrow_mut() = handler;
+        }
+        #[cfg(not(feature = "boa"))]
+        let _ = handler;
     }
 
     /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request, in every
@@ -2657,6 +2823,46 @@ impl JsRuntime {
         self.register_native(name, length, function, true, None)
     }
 
+    /// [`register_host_function`](Self::register_host_function), also handing
+    /// `function` the page's frames that led to the call, innermost first, with their
+    /// function names: the embedder's own frames and those in no named script passed
+    /// over (`diag::page_stack_for_log`). One walk of the VM's frames per call; runs no script.
+    /// For rare calls whose origin is worth a log line (a navigation, NAV-FORMS).
+    pub fn register_host_function_with_stack(
+        &mut self,
+        name: &str,
+        length: usize,
+        function: HostFunctionWithStack,
+    ) -> Result<(), JsError> {
+        #[cfg(feature = "boa")]
+        {
+            use boa_engine::{JsString, NativeFunction};
+
+            let slot = host_calls::slot(name);
+            let deadline = self.deadline.clone();
+            // SAFETY: as in `register_native`: the closure sees and returns only the
+            // crate's own `JsValue` and `ScriptFrame`, which hold no GC-managed data.
+            let native = unsafe {
+                NativeFunction::from_closure(move |_this, args, context| {
+                    refuse_past_deadline(&deadline, context)?;
+                    let _call = host_calls::enter(slot);
+                    let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
+                    let stack = diag::page_stack_for_log(context);
+                    Ok(to_boa_value(function(&args, stack)))
+                })
+            };
+            self.context
+                .register_global_callable(JsString::from(name), length, native)
+                .map_err(|e| JsError::ExecutionError(e.to_string()))
+        }
+
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = (name, length, function);
+            Err(JsError::NotInitialized)
+        }
+    }
+
     fn register_native(
         &mut self,
         name: &str,
@@ -2903,6 +3109,30 @@ fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
 #[cfg(feature = "boa")]
 type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> String>>>>;
 
+/// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
+/// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are
+/// moved by it.
+#[cfg(feature = "boa")]
+fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
+    let stamp = open.stamp.borrow().clone();
+    let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
+    let began = std::time::Instant::now();
+    let answer = wait();
+    let waited = began.elapsed();
+    if let Some(stamp) = stamp.as_ref() {
+        stamp.resume_turn(paused, waited.as_micros() as u64);
+    }
+    if let Some(at) = open.at.get() {
+        open.at.set(Some(at + waited));
+    }
+    OUTSIDE_SCRIPT_US.with(|total| total.set(total.get().saturating_add(waited.as_micros() as u64)));
+    answer
+}
+
+/// DIALOGS: the slot behind `__rk.modal` (see [`JsRuntime::set_modal_handler`]).
+#[cfg(feature = "boa")]
+type Modal = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>>>;
+
 /// The host object [`JsRuntime::evaluate_with_host`] hands the embedder's
 /// scripts: natives that write into `diag`, built here, before any script.
 #[cfg(feature = "boa")]
@@ -2912,6 +3142,7 @@ fn host_object(
     blobs: &bytes::Blobs,
     pixels: &bytes::PixelSlot,
     sync_net: &SyncNet,
+    modal: &Modal,
     deadline: &std::rc::Rc<ExecutionDeadline>,
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsObject {
@@ -3004,8 +3235,6 @@ fn host_object(
     // handler and returns its answer (JSON), blocking until it has one; `null` when no handler is
     // set. The handler is cloned out of the slot first, so a handler that set a new one would not
     // be holding the slot's borrow.
-    // The wait is not script: the open turn's watchdog stamp is paused through it, and the
-    // execution's deadline and the engine's charge (`outside_script_us`) are moved by it.
     let slot = sync_net.clone();
     let open = deadline.clone();
     // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
@@ -3015,22 +3244,32 @@ fn host_object(
                 return Ok(boa_engine::JsValue::null());
             };
             let request = args.first().and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
-            let stamp = open.stamp.borrow().clone();
-            let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
-            let began = std::time::Instant::now();
-            let answer = handler(&request);
-            let waited = began.elapsed();
-            if let Some(stamp) = stamp.as_ref() {
-                stamp.resume_turn(paused, waited.as_micros() as u64);
-            }
-            if let Some(at) = open.at.get() {
-                open.at.set(Some(at + waited));
-            }
-            OUTSIDE_SCRIPT_US.with(|total| total.set(total.get().saturating_add(waited.as_micros() as u64)));
+            let answer = outside_script(&open, || handler(&request));
+            Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
+        })
+    };
+    // DIALOGS: `modal(realm, json)` hands an alert, confirm or prompt (web_dialogs.js's request
+    // JSON) to the embedder's handler with the origin the embedder gave `realm`'s document (never
+    // what the page says it is), and returns the answer (JSON), blocking as `netSync` does;
+    // `null` when no handler is set.
+    let slot = modal.clone();
+    let open = deadline.clone();
+    let origins = blobs.clone();
+    // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
+    let modal_wait = unsafe {
+        NativeFunction::from_closure(move |_this, args, _context| {
+            let Some(handler) = slot.borrow().clone() else {
+                return Ok(boa_engine::JsValue::null());
+            };
+            let realm = args.first().and_then(boa_engine::JsValue::as_number).filter(|n| *n >= 0.0).map_or(usize::MAX, |n| n as usize);
+            let origin = origins.borrow().origin_of(realm).to_string();
+            let request = args.get(1).and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
+            let answer = outside_script(&open, || handler(&origin, &request));
             Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
         })
     };
     host.function(net_sync, js_string!("netSync"), 1);
+    host.function(modal_wait, js_string!("modal"), 2);
     // FLIGHT-RECORDER: `fr(kind, a, b, now)` records a script-side event (kind: an index into
     // `rustkit_flight::Kind::ALL`; now: the page clock in ms). Present only while the recorder is
     // compiled in and switched on, so a call site guards with `if (__rk.fr)` and costs nothing else.

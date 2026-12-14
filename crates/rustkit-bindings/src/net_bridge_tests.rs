@@ -80,6 +80,7 @@ fn a_queued_request_is_taken_once_with_its_defaults() {
                 redirect: "follow".into(),
                 destination: "fetch".into(),
                 at_ms: 0,
+                beacon: false,
             },
             NetRequest {
                 id: 2,
@@ -92,6 +93,7 @@ fn a_queued_request_is_taken_once_with_its_defaults() {
                 redirect: "manual".into(),
                 destination: "xhr".into(),
                 at_ms: 0,
+                beacon: false,
             },
         ]
     );

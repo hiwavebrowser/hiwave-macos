@@ -70,6 +70,8 @@ hiwave-analytics = { workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 cocoa = "0.25"
+# DIALOGS: the page dialog sheet's completion handler (already in the tree through cocoa).
+block = "0.1"
 rustkit-engine = { workspace = true, optional = true }
 rustkit-viewhost = { workspace = true, optional = true }
 rustkit-text = { workspace = true, optional = true }

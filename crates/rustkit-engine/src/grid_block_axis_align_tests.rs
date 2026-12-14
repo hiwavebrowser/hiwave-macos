@@ -32,13 +32,12 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 ///   height the auto rows keep the track-sizing estimate (one line for the
 ///   paragraph that wraps to five); the repair by real heights only runs
 ///   for an auto-height grid.
-/// - `hero-height-place-content-center`: the block axis is right; on the
-///   inline axis `justify-content: center` does not shrink the auto column
-///   to its content.
+///
+/// (GRID-JUSTIFY-AUTO-STRETCH took `hero-height-place-content-center` off: `justify-content:
+/// center` keeps the auto column at its content.)
 const GAPS: &[&str] = &[
     "baseline",
     "content-center-auto-rows-of-wrapped-paragraphs",
-    "hero-height-place-content-center",
 ];
 
 fn boxes(html: &str, w: u64, h: u64) -> String {

@@ -69,10 +69,8 @@ impl Default for BrowserConfig {
                 .join("hiwave"),
             ad_blocking_enabled: true,
             javascript_enabled: true,
-            user_agent: format!(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HiWave/{} (KHTML, like Gecko)",
-                env!("CARGO_PKG_VERSION")
-            ),
+            // The network identity profile (docs/NETWORK_IDENTITY.md).
+            user_agent: rustkit_common::identity::user_agent().to_string(),
             max_connections: 6,
             workspaces: WorkspaceConfig::default(),
             focus_mode: FocusModeConfig::default(),

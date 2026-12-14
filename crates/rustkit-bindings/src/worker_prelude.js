@@ -214,7 +214,7 @@
         delete loc.ua;
         loc.toString = function () { return loc.href; };
         hide('location', loc);
-        hide('navigator', { userAgent: ua, hardwareConcurrency: 1, onLine: true, language: 'en-US', languages: ['en-US'] });
+        hide('navigator', { userAgent: ua, appVersion: ua.replace(/^Mozilla\//, ''), hardwareConcurrency: 1, onLine: true, language: 'en-US', languages: ['en-US'] });
     });
     hide('__rk_worker_dispatch', function (json) {
         if (closing) return;

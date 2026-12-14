@@ -307,6 +307,93 @@ fn flag(args: &[JsValue], i: usize) -> bool {
     matches!(args.get(i), Some(JsValue::Boolean(true)))
 }
 
+/// A `Path2D`'s commands as web_canvas.js hands them over: `;`-separated, each a letter and its
+/// numbers after commas (`M,x,y`, `L`, `Q`, `C`, `T` arcTo, `A` arc with a 0/1 anticlockwise
+/// flag, `E` ellipse likewise, `R` rect, `Z`). The script checked and dropped non-finite
+/// arguments and negative radii; a command that does not read is skipped. `None` without
+/// the argument, so the method uses the current path.
+fn path_arg(args: &[JsValue], i: usize, cache: &PathCache) -> Option<rustkit_canvas::Path2D> {
+    match args.get(i) {
+        // A Path2D the script keeps: the path parsed when it last changed (`pathPut`).
+        Some(JsValue::Number(id)) => Some(cache.get(*id as u64).unwrap_or_else(rustkit_canvas::Path2D::new)),
+        _ => None,
+    }
+}
+
+/// The commands of a Path2D as `M,x,y;L,x,y;...` (the script's record), parsed into a path.
+fn parse_path(list: &str) -> rustkit_canvas::Path2D {
+    PATH_PARSES.with(|n| n.set(n.get() + 1));
+    let mut path = rustkit_canvas::Path2D::new();
+    for cmd in list.split(';').filter(|c| !c.is_empty()) {
+        let mut parts = cmd.split(',');
+        let op = parts.next().unwrap_or("");
+        let n: Vec<f32> = parts.filter_map(|v| v.parse::<f32>().ok()).collect();
+        match (op, n.as_slice()) {
+            ("M", &[x, y]) => path.move_to(x, y),
+            ("L", &[x, y]) => path.line_to(x, y),
+            ("Q", &[a, b, c, d]) => path.quadratic_curve_to(a, b, c, d),
+            ("C", &[a, b, c, d, e, f]) => path.bezier_curve_to(a, b, c, d, e, f),
+            ("T", &[a, b, c, d, r]) => path.arc_to(a, b, c, d, r),
+            ("A", &[x, y, r, a0, a1, ccw]) => path.arc(x, y, r, a0, a1, ccw != 0.0),
+            ("E", &[x, y, rx, ry, rot, a0, a1, ccw]) => {
+                path.ellipse(x, y, rx, ry, rot, a0, a1, ccw != 0.0)
+            }
+            ("R", &[x, y, w, h]) => path.rect(x, y, w, h),
+            ("Z", &[]) => path.close_path(),
+            _ => {}
+        }
+    }
+    path
+}
+
+/// The Path2Ds scripts of this realm are using, parsed once: by the id the script gave the
+/// object, with the number of commands it held then (a path's commands only grow, so the count
+/// says whether this is still it). Bounded: an evicted path is sent again when it is next used.
+#[derive(Default)]
+struct PathCache {
+    entries: RefCell<HashMap<u64, (usize, rustkit_canvas::Path2D)>>,
+    order: RefCell<std::collections::VecDeque<u64>>,
+}
+
+impl PathCache {
+    const CAPACITY: usize = 512;
+
+    fn has(&self, id: u64, version: usize) -> bool {
+        self.entries.borrow().get(&id).is_some_and(|(v, _)| *v == version)
+    }
+
+    fn put(&self, id: u64, version: usize, path: rustkit_canvas::Path2D) {
+        let mut entries = self.entries.borrow_mut();
+        let mut order = self.order.borrow_mut();
+        if entries.insert(id, (version, path)).is_none() {
+            order.push_back(id);
+            while entries.len() > Self::CAPACITY {
+                match order.pop_front() {
+                    Some(old) => {
+                        entries.remove(&old);
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+
+    fn get(&self, id: u64) -> Option<rustkit_canvas::Path2D> {
+        self.entries.borrow().get(&id).map(|(_, path)| path.clone())
+    }
+}
+
+thread_local! {
+    /// How many times this thread turned a Path2D's command text into a path (the cost a chart
+    /// pays for every use of a cached path; PATH2D-NO-REPARSE).
+    static PATH_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of Path2D parses on this thread so far.
+pub fn path_parses() -> u64 {
+    PATH_PARSES.with(|n| n.get())
+}
+
 fn dimension(args: &[JsValue], i: usize, default: u32) -> u32 {
     let v = num(args, i);
     if v.is_finite() && v >= 0.0 {
@@ -330,6 +417,7 @@ pub(crate) fn install(
     let (s, h) = (store.clone(), host.clone());
     // Pixels cross in the runtime's slot, not as arguments.
     let pixels = runtime.pixel_slot();
+    let paths = PathCache::default();
     runtime.register_host_function_by_op(
         "__rustkit_canvas",
         12,
@@ -338,6 +426,17 @@ pub(crate) fn install(
             let Some(op) = text(args, 2) else {
                 return JsValue::Undefined;
             };
+            // A Path2D belongs to no canvas: whether the host holds this version of it, and
+            // the version's commands to hold (parsed here, once, not at every use).
+            if op == "pathHas" {
+                return JsValue::Boolean(paths.has(num(args, 3) as u64, num(args, 4) as usize));
+            }
+            if op == "pathPut" {
+                if let Some(list) = text(args, 5) {
+                    paths.put(num(args, 3) as u64, num(args, 4) as usize, parse_path(list));
+                }
+                return JsValue::Undefined;
+            }
             let mut store = s.borrow_mut();
             // A gradient stop belongs to no canvas: checked here, kept by
             // the script's CanvasGradient as the colour serialized.
@@ -412,15 +511,23 @@ pub(crate) fn install(
                     Err(_) => JsValue::String(String::new()),
                 };
             }
+            // (x, y, rule, path?) and (x, y, path?): with a Path2D's commands, that path.
             if matches!(op, "isPointInPath" | "isPointInStroke") {
-                let Some(ctx) = store.contexts.get(&node) else {
+                let Some(ctx) = store.contexts.get_mut(&node) else {
                     return JsValue::Boolean(false);
                 };
                 let (x, y) = (num(args, 3), num(args, 4));
-                return JsValue::Boolean(if op == "isPointInPath" {
-                    ctx.is_point_in_path(x, y, text(args, 5) == Some("evenodd"))
-                } else {
-                    ctx.is_point_in_stroke(x, y)
+                let hit = |ctx: &mut CanvasRenderingContext2D| {
+                    if op == "isPointInPath" {
+                        ctx.is_point_in_path(x, y, text(args, 5) == Some("evenodd"))
+                    } else {
+                        ctx.is_point_in_stroke(x, y)
+                    }
+                };
+                let given = path_arg(args, if op == "isPointInPath" { 6 } else { 5 }, &paths);
+                return JsValue::Boolean(match given {
+                    Some(path) => ctx.with_path(path, hit),
+                    None => hit(ctx),
                 });
             }
             if op == "measure" {
@@ -839,9 +946,26 @@ pub(crate) fn install(
                         pixels.put(d.data);
                     }
                 }
-                "fill" => ctx.fill_with_rule(text(args, 3) == Some("evenodd")),
-                "stroke" => ctx.stroke(),
-                "clip" => ctx.clip_with_rule(text(args, 3) == Some("evenodd")),
+                // fill(rule, path?), stroke(path?), clip(rule, path?): with a Path2D's commands,
+                // that path; the current path is left as it was.
+                "fill" | "clip" => {
+                    let even_odd = text(args, 3) == Some("evenodd");
+                    let run = |ctx: &mut CanvasRenderingContext2D| {
+                        if op == "fill" {
+                            ctx.fill_with_rule(even_odd)
+                        } else {
+                            ctx.clip_with_rule(even_odd)
+                        }
+                    };
+                    match path_arg(args, 4, &paths) {
+                        Some(path) => ctx.with_path(path, run),
+                        None => run(ctx),
+                    }
+                }
+                "stroke" => match path_arg(args, 3, &paths) {
+                    Some(path) => ctx.with_path(path, |ctx| ctx.stroke()),
+                    None => ctx.stroke(),
+                },
                 "fillText" | "strokeText" => {
                     if let (Some(t), Some([x, y])) = (text(args, 3), nums::<2>(args, 4)) {
                         let max = num(args, 6);
@@ -882,5 +1006,5 @@ pub(crate) fn install(
     if !script {
         return Ok(());
     }
-    runtime.evaluate_with_host(SCRIPT).map(|_| ())
+    runtime.install_with_host(SCRIPT).map(|_| ())
 }

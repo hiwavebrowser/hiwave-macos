@@ -211,13 +211,19 @@ async fn pump_with(
         //   by its own pump before the horizon (`a_load_handler_request_is_still_waited_for`).
         let taken_at = tokio::time::Instant::now();
         let outcomes = futures::future::join_all(requests.iter().map(|request| {
-            let cut = timers
-                .zip(live)
-                .map(|((horizon_ms, _), shared)| {
-                    let at = taken_at + std::time::Duration::from_millis(horizon_ms.saturating_sub(request.at_ms));
-                    (at, shared)
-                })
-                .filter(|(at, _)| *at < deadline);
+            // A beacon (`sendBeacon`) is fire-and-forget: handed to the live loop at once, so
+            // the load never waits for it (Chromium fires `load` while it is still out).
+            let cut = if request.beacon {
+                live.map(|shared| (taken_at, shared))
+            } else {
+                timers
+                    .zip(live)
+                    .map(|((horizon_ms, _), shared)| {
+                        let at = taken_at + std::time::Duration::from_millis(horizon_ms.saturating_sub(request.at_ms));
+                        (at, shared)
+                    })
+                    .filter(|(at, _)| *at < deadline)
+            };
             async move {
                 let Some((cut, (shared_policy, shared_loader))) = cut else {
                     return Some(execute(policy, loader, deadline, request, inspector, FailureStage::Timeout).await);
@@ -562,6 +568,7 @@ pub(crate) fn start_live(
     out: usize,
 ) -> LiveRequest {
     let id = request.id;
+    let beacon = request.beacon;
     let Some(net) = net_runtime() else {
         return Box::pin(async move {
             let outcome = execute(&policy, &loader, deadline, &request, &inspector, FailureStage::Timeout).await;
@@ -603,7 +610,14 @@ pub(crate) fn start_live(
             poke_live_turn();
         }
     }));
-    let task = AbortOnDrop(task);
+    // A beacon outlives its page (Beacon §3.2, keepalive): its task is detached, not aborted,
+    // when the page side is dropped by a navigation.
+    let task = if beacon {
+        drop(task);
+        None
+    } else {
+        Some(AbortOnDrop(task))
+    };
     Box::pin(async move {
         let _task = task;
         match outcome.await {

@@ -68,6 +68,8 @@ def stubs(over_budget, captures, blank_at_5s=False):
         return {"status": "ok", "script_stats": {"over_budget": 0 if app else over_budget}}, None, 0
 
     def fraction(path):
+        if str(path).endswith(".png"):  # Chrome's own frame of the site (the LOADS blank rule)
+            return 0.5
         return 0.001 if (blank_at_5s and "app-budget" not in str(path)) else 0.5
 
     return [

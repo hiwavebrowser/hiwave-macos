@@ -1,16 +1,21 @@
 #!/bin/bash
-# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into ~/gate-queue/lanes side by side on Aftermath (Pete 2026-12-04:
+# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (Pete 2026-12-04:
 # "start the Aftermath lanes now"; the machine sat at ~7% CPU with one job at a time).
 #
-# The serial runner (aftermath_runner.sh, ~/gate-queue/*.cmd) stays as it is: batch gates, timed runs and the real
+# The serial runner (aftermath_runner.sh, $GATE_QUEUE_DIR/*.cmd) stays as it is: batch gates, timed runs and the real
 # window go there. This runner takes everything that only checks right or wrong and does not time anything:
 # crate suites, verify sweeps, replays, WEB-1000 slices, diff-fuzz, WPT testharness runs, board captures.
 # A job that measures time must NOT be queued here: it goes to the serial queue and uses gate_timed_begin.
 #
-#   queue:   ~/gate-queue/lanes/<name>.cmd   a bash script; write it as <name>.cmd.tmp, then mv it to <name>.cmd
-#   running: ~/gate-queue/lanes/running/<name>.cmd
-#   output:  ~/gate-queue/done/<name>.log   stdout+stderr, then "EXIT <code> <time>"; the .cmd moves to done/ after
-#   log:     ~/gate-queue/lanes/lanes.log
+#   queue:   $GATE_QUEUE_DIR/lanes/<name>.cmd   a bash script; write it as <name>.cmd.tmp, then mv it to <name>.cmd
+#   running: $GATE_QUEUE_DIR/lanes/running/<name>.cmd
+#   output:  $GATE_QUEUE_DIR/done/<name>.log   stdout+stderr, then "EXIT <code> <time>"; the .cmd moves to done/ after
+#   log:     $GATE_QUEUE_DIR/lanes/lanes.log
+#
+# GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
+# writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
+# $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself
+# except the transition link ~/gate-queue -> $GATE_QUEUE_DIR (see gate_queue_legacy.sh).
 #
 # Rules, checked every 5 s before a job starts (a running job is never stopped):
 #   - at most AFTERMATH_LANES jobs at once (default 3);
@@ -18,17 +23,20 @@
 #     see gate_busy.sh): the lanes drain so the timed run gets its quiet window;
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
-# (e.g. CARGO_TARGET_DIR=$HOME/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
+# (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
 #
 # Start it on Aftermath with: nohup bash scripts/gate/aftermath_lanes.sh >/dev/null 2>&1 &
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
 # running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then
 # writes "EXIT unknown" (it cannot collect the exit code of a job it did not start) and moves the .cmd to done/.
 set -u
-Q="$HOME/gate-queue/lanes"; R="$Q/running"; D="$HOME/gate-queue/done"; L="$Q/lanes.log"
+export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
+export GATE_QUEUE_DIR="${GATE_QUEUE_DIR:-$GATE_STATE_DIR/queue}"
+export GATE_ARTIFACT_DIR="${GATE_ARTIFACT_DIR:-$GATE_STATE_DIR/artifacts}"
+Q="$GATE_QUEUE_DIR/lanes"; R="$Q/running"; D="$GATE_QUEUE_DIR/done"; L="$Q/lanes.log"
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
-mkdir -p "$R" "$D"
+mkdir -p "$R" "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine
@@ -87,10 +95,13 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
 free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { echo "$s"; return 0; }; done; return 1; }
 
 log "lanes start pid $$ slots $N load_max $LOAD_MAX"
+. "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
+legacy_queue_link
 adopt
 trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; exit 0' INT TERM
 said=""
 while :; do
+  legacy_queue_check
   reap
   next=$(ls -tr "$Q"/*.cmd 2>/dev/null | head -1)
   if [ -n "$next" ] && slot=$(free_slot); then

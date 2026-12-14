@@ -60,6 +60,15 @@ impl ShieldInterceptHandler {
         }
     }
 
+    /// Create with a shared counter and a shared on/off switch: the Settings "shield" switch, which
+    /// turns blocking off and on in a live view (SHIELD-SETTING-UNWIRED).
+    pub fn with_counter_and_switch(blocked_count: Arc<AtomicU64>, enabled: Arc<AtomicBool>) -> Self {
+        Self {
+            enabled,
+            ..Self::with_counter(blocked_count)
+        }
+    }
+
     /// Set whether blocking is enabled.
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Relaxed);
@@ -434,6 +443,17 @@ pub fn create_shield_interceptor_with_counter(
     interceptor
 }
 
+/// Create a request interceptor with a shared counter and a shared on/off switch.
+pub fn create_shield_interceptor_with_switch(
+    counter: Arc<AtomicU64>,
+    enabled: Arc<AtomicBool>,
+) -> rustkit_net::RequestInterceptor {
+    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled);
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(handler));
+    interceptor
+}
+
 /// Create a request interceptor with a blocked callback.
 pub fn create_shield_interceptor_with_callback<F>(
     on_blocked: F,
@@ -683,6 +703,27 @@ mod tests {
         let census = handler.census_snapshot();
         assert_eq!(census[2].0, 1, "attempts still counted while disabled");
         assert_eq!(census[2].1, 0);
+    }
+
+    /// SHIELD-SETTING-UNWIRED: the switch a view's handler is built with is the Settings switch, so
+    /// turning it off (or back on) reaches a handler that is already intercepting.
+    #[test]
+    fn a_shared_switch_turns_a_live_handler_off_and_on() {
+        let switch = Arc::new(AtomicBool::new(true));
+        let handler = ShieldInterceptHandler::with_counter_and_switch(Arc::new(AtomicU64::new(0)), switch.clone());
+        let tracker = || {
+            test_request_with(
+                "https://doubleclick.net/pagead.js",
+                RequestDestination::Script,
+                Some("https://news.example/"),
+            )
+        };
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::BlockedBy(_)), "on: blocked");
+        switch.store(false, Ordering::Relaxed);
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::Allow), "off: allowed");
+        switch.store(true, Ordering::Relaxed);
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::BlockedBy(_)), "on again: blocked");
+        assert_eq!(handler.blocked_count(), 2);
     }
 
     /// SH2: the pending floor and the compiled defaults say the same thing about the same request,

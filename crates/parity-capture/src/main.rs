@@ -86,9 +86,16 @@ struct Args {
     dump_layout: Option<String>,
 
     /// JSON string or path to JSON file defining interaction sequence
-    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`)
+    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`).
+    /// An `eval` step runs its text as page script: use trusted actions files only.
     #[arg(long)]
     actions: Option<String>,
+
+    /// Keep the query and fragment in a click's `navigate` and in
+    /// `navigation_requested` (stripped by default: they can carry tokens).
+    /// For a caller that loads them next and keeps its own output local.
+    #[arg(long)]
+    nav_keep_query: bool,
 
     /// Directory for action capture frames
     #[arg(long)]
@@ -127,11 +134,30 @@ struct Args {
     #[arg(long, requires = "interrupt_scripts", value_parser = clap::value_parser!(u64).range(1..=MAX_LIVE_TURN_BUDGET_MS))]
     live_turn_budget_ms: Option<u64>,
 
-    /// Stop a script that is still running when the script budget is spent, as the
-    /// live app does (off by default: the board lets a running script finish). A
-    /// capture taken with it is not comparable with the board and must be labelled.
+    /// The app's script budgets, whole: the load's budget in wall-clock time, as the live app
+    /// charges it, and a running script stopped at the app's live stop. For stress runs and the
+    /// board's app-budget arm; a capture taken with it is not comparable with the board and must
+    /// be labelled. A `--url` capture stops a runaway script without it (see
+    /// `--no-interrupt-scripts`).
     #[arg(long)]
     interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its HAR replays, census, the gate)
+    /// stops a script still running where the app does (`LIVE_SCRIPT_STOP_MS`, 30 s, with the
+    /// app's live turn budget), while its load budget stays in units of work. The machine is
+    /// protected from a runaway's memory by `--max-rss-mb`. This
+    /// turns that off and lets a running script run to the loop-iteration limit, as before.
+    /// An `--html-file` capture does not stop scripts unless `--interrupt-scripts`.
+    #[arg(long, conflicts_with = "interrupt_scripts")]
+    no_interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: the capture's memory cap, in MB of resident memory. A capture that
+    /// passes it ends at once with `{"status": "cut", "cut": "memory"}` on stdout (and
+    /// `settle_stats.cut_short`, as a timeout cut): not comparable, never a loss. wordpress's
+    /// board80 replay grew to 16 GB, the machine's whole memory. 0 turns the cap off. 6 GB: the
+    /// heaviest normal capture measured (digitalocean's board80 replay, 2967 MB) keeps 2x headroom.
+    #[arg(long, default_value_t = 6144)]
+    max_rss_mb: u64,
 
     /// After the load, turn the live loop as the app does for this many
     /// milliseconds of real time (timers, animation frames, observers,
@@ -178,6 +204,23 @@ struct Args {
     /// (`EngineConfig::post_load_requests_live`).
     #[arg(long)]
     post_load_live: bool,
+
+    /// Follow up to this many script navigations after a `--url` load, as the app does
+    /// (CAPTURE-FOLLOW-SCRIPT-NAV): `location.replace`/`href`, a form `submit()`, a meta refresh. A
+    /// navigation the page asked for by the end of its load (or within `--follow-wait-ms`) is loaded
+    /// in the same view, and the capture goes on from that document. Each hop is recorded in
+    /// `script_navigations` with its own load counters; the result's `script_stats` counters stay
+    /// the first document's load. A page that asks for nothing captures as without the flag. 0 (the
+    /// default) follows none, and a capture shows the first document, as before.
+    #[arg(long, default_value_t = 0)]
+    follow_script_navigation: u32,
+
+    /// With `--follow-script-navigation`: how long the live loop runs, after a load whose page has
+    /// not asked to navigate, for a timer or a response handler to ask. 0 (the default) waits for
+    /// nothing, so a page that does not navigate gets no extra live time (the real-site board relies
+    /// on this; NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
+    #[arg(long, default_value_t = 0)]
+    follow_wait_ms: u64,
 
     /// Run the page's CSS animations and transitions as the app does (the
     /// parity config holds them still so a frame is reproducible). For
@@ -353,6 +396,9 @@ struct CaptureResult {
     script_stats: Option<ScriptStats>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     live_stats: Option<LiveStats>,
+    /// `--follow-script-navigation`: each script navigation followed, in order; absent without the flag.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    script_navigations: Option<Vec<NavHop>>,
     /// P4 work counters for the whole capture (load, settle, live loop, actions), with
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -404,6 +450,14 @@ struct CaptureResult {
     /// `--live-ms`: milliseconds from the load's start to the window's end.
     #[serde(skip)]
     capture_ms: Option<f64>,
+    /// A `--url` capture: milliseconds the load took, from the request to the document loaded and
+    /// laid out (before any settle, live window or actions): the headless stand-in for time to
+    /// first paint (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    load_ms: Option<f64>,
+    /// With `--actions`: the navigation the page's script asked for during them, not followed.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    navigation_requested: Option<NavRequest>,
     /// True when this capture ran on the content thread (`HIWAVE_CONTENT_THREAD`).
     /// Absent means an older capture tool. `false` is the flag-off worker.
     #[serde(default)]
@@ -473,6 +527,13 @@ struct ActionResult {
     selector_used: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<String>,
+    /// `eval`: what the script returned, in `execute_script`'s debug form (`String("...")`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    /// `click`: the link the click follows (`ClickOutcome::navigate`: an `<a href>` was hit and no
+    /// listener called `preventDefault()`). The capture does not follow it (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    navigate: Option<String>,
     elapsed_ms: u64,
 }
 
@@ -490,6 +551,7 @@ impl CaptureResult {
             layout_stats: None,
             script_stats: None,
             live_stats: None,
+            script_navigations: None,
             work_counters: None,
             work_at_end: None,
             final_live_bytes: None,
@@ -508,6 +570,8 @@ impl CaptureResult {
             inspector: None,
             page_report: None,
             capture_ms: None,
+            load_ms: None,
+            navigation_requested: None,
             content_thread: false,
         }
     }
@@ -548,6 +612,96 @@ struct ScriptStats {
 // bindings' own startup script (about 124k ops on develop a6500714, the same on every page):
 // compare a page with itself across builds, not two pages by their totals.
 use rustkit_engine::WorkCounters;
+
+/// A navigation the page asked for (`Engine::take_script_navigation_with_replace`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavRequest {
+    url: String,
+    replace: bool,
+}
+
+/// `url` without its query and fragment, as `script_navigations` records hops (they can carry
+/// tokens). Text that is not an absolute URL is cut at the first `?` or `#`.
+fn without_query(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(mut u) => {
+            u.set_query(None);
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => url.split(['?', '#']).next().unwrap_or("").to_string(),
+    }
+}
+
+/// Drop the query and fragment from the navigations the actions report (unless
+/// `--nav-keep-query`; R2 6296971239).
+fn strip_nav_queries(result: &mut CaptureResult) {
+    for step in result.action_results.iter_mut().flatten() {
+        if let Some(url) = step.navigate.as_mut() {
+            *url = without_query(url);
+        }
+    }
+    if let Some(asked) = result.navigation_requested.as_mut() {
+        asked.url = without_query(&asked.url);
+    }
+}
+
+/// One script navigation `--follow-script-navigation` followed: where to (origin and path; the
+/// query is left out, as it can carry tokens), the document's HTTP status, whether the page
+/// asked to replace its history entry (`location.replace`), and the hop's own load counters (the
+/// same measures as `ScriptStats::work_units` / `forced_layout_elements`, for this hop's load only).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavHop {
+    url: String,
+    status: Option<u16>,
+    replace: bool,
+    #[serde(default)]
+    work_units: u64,
+    #[serde(default)]
+    forced_layout_elements: u64,
+}
+
+/// `--follow-script-navigation`: after a load, load what the page's script asked to navigate to,
+/// up to the flag's count of hops, as the app does (it loads the URL
+/// `Engine::take_script_navigation` gives it). A page that has not asked by the end of its load gets
+/// a live window of `--follow-wait-ms` to ask (a timer, a response handler), none by default. A hop
+/// whose load fails fails the capture, with the hop in the message.
+fn follow_script_navigations(
+    rt: &tokio::runtime::Runtime,
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    args: &Args,
+) -> Result<Vec<NavHop>, String> {
+    let mut hops = Vec::new();
+    for _ in 0..args.follow_script_navigation {
+        let asked = match engine.take_script_navigation_with_replace(view_id) {
+            Some(asked) => Some(asked),
+            None if args.follow_wait_ms > 0 => {
+                run_live(rt, engine, view_id, args.follow_wait_ms, LivePacing::of(args));
+                engine.take_script_navigation_with_replace(view_id)
+            }
+            None => None,
+        };
+        let Some((target, replace)) = asked else { break };
+        let base = engine.get_url(view_id);
+        let next = Url::parse(&target)
+            .or_else(|_| base.as_ref().ok_or(url::ParseError::RelativeUrlWithoutBase)?.join(&target))
+            .map_err(|e| format!("Script navigation {} is not a URL: {e}", hops.len() + 1))?;
+        let shown = format!("{}{}", next.origin().ascii_serialization(), next.path());
+        let units_before = rustkit_engine::js_work_units();
+        let elements_before = rustkit_engine::forced_layout_elements();
+        rt.block_on(engine.load_url(view_id, next))
+            .map_err(|e| format!("Failed to load script navigation {} ({shown}): {e:?}", hops.len() + 1))?;
+        hops.push(NavHop {
+            url: shown,
+            status: engine.http_status(view_id),
+            replace,
+            work_units: rustkit_engine::js_work_units().wrapping_sub(units_before),
+            forced_layout_elements: rustkit_engine::forced_layout_elements().wrapping_sub(elements_before),
+        });
+    }
+    Ok(hops)
+}
 
 /// What the live loop did after the load (`--live-ms`).
 #[derive(Serialize, Deserialize, Default)]
@@ -656,6 +810,82 @@ const STEPPED_SETTLE_MS: u64 = 5_000;
 /// unit, so the budget is set a little below the Windows median: on a median site it allows about
 /// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
 const SCRIPT_WORK_UNIT_NS: u64 = 500;
+
+/// The process's resident memory in bytes, or None where it cannot be read.
+fn resident_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_pidinfo fills at most `size` bytes of `info`, a plain C struct.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                &mut info as *mut libc::proc_taskinfo as *mut libc::c_void,
+                size,
+            )
+        };
+        (filled == size).then_some(info.pti_resident_size)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: sysconf has no preconditions.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        Some(pages * u64::try_from(page).ok()?)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// The line a capture cut at its memory cap prints: a cut, as a timeout cut, so a comparison
+/// reads it as not comparable (`settle_stats.cut_short`) and the board as not scorable.
+fn memory_cut_line(rss_mb: u64, cap_mb: u64) -> String {
+    serde_json::json!({
+        "status": "cut",
+        "cut": "memory",
+        "error": format!("cut: memory (resident {rss_mb} MB over the {cap_mb} MB cap, --max-rss-mb)"),
+        "rss_mb": rss_mb,
+        "max_rss_mb": cap_mb,
+        "settle_stats": { "cut_short": true, "fell_back": false, "cut": "memory" },
+    })
+    .to_string()
+}
+
+/// `--max-rss-mb`: a thread that reads the process's resident memory every 20 ms and, past the
+/// cap, prints [`memory_cut_line`] and ends the process. Whatever grows (a page script, the
+/// renderer), the machine keeps its memory.
+fn start_memory_cap(cap_mb: u64) {
+    if resident_bytes().is_none() {
+        eprintln!("WARNING: --max-rss-mb: this platform's resident memory cannot be read; no cap");
+        return;
+    }
+    let _ = std::thread::Builder::new().name("memory-cap".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let rss_mb = resident_bytes().unwrap_or(0) / (1024 * 1024);
+        if rss_mb >= cap_mb {
+            use std::io::Write as _;
+            let line = memory_cut_line(rss_mb, cap_mb);
+            eprintln!("parity-capture: cut: memory, resident {rss_mb} MB over the {cap_mb} MB cap");
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            std::process::exit(0);
+        }
+    });
+}
+
+/// Whether the capture stops a running script (`EngineConfig::interrupt_scripts_at_budget`):
+/// with `--interrupt-scripts`, and by default for a `--url` capture unless
+/// `--no-interrupt-scripts` (REPLAY-INTERRUPT-DEFAULT).
+fn interrupts_scripts(args: &Args) -> bool {
+    args.interrupt_scripts || (args.url.is_some() && !args.no_interrupt_scripts)
+}
 
 /// The most real time a stepped settle may take: the reference's own wait (5 s of real time). A settle
 /// whose turns are slow (a page that relays itself out on every step, at up to a second a turn) stops
@@ -948,6 +1178,9 @@ static FRAME_STAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 fn main() {
     let args = Args::parse();
+    if args.max_rss_mb > 0 {
+        start_memory_cap(args.max_rss_mb);
+    }
     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
     if let Some(budget) = args.live_turn_budget_ms {
         eprintln!(
@@ -1056,9 +1289,12 @@ fn capture_worker_spec(content_thread: bool) -> (&'static str, usize) {
 }
 
 /// The user agent the shipping RustKit content view sends
-/// (hiwave-app/src/webview_rustkit.rs). Live sites branch on it, so a URL
-/// capture must present as the product does, not as a test tool.
-const PRODUCT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0";
+/// (hiwave-app/src/webview_rustkit.rs): the network identity profile
+/// (docs/NETWORK_IDENTITY.md). Live sites branch on it, so a URL capture
+/// must present as the product does, not as a test tool.
+fn product_user_agent() -> &'static str {
+    rustkit_engine::identity::user_agent()
+}
 
 /// The capture, then its Inspector event log and summary, whichever way
 /// the capture ended.
@@ -1175,7 +1411,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
     // product's. URL mode runs the page's scripts, as the browser does;
     // fixture mode does not (the campaign fixtures are static pages).
     let user_agent = if url.is_some() {
-        PRODUCT_USER_AGENT
+        product_user_agent()
     } else {
         "ParityCapture/1.0"
     };
@@ -1274,8 +1510,18 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        // The first document's load: a followed script navigation (and its wait for one) is not in it.
+        result.load_ms = Some(load_began.elapsed().as_secs_f64() * 1000.0);
+        // The first document's load counters, read before any followed navigation (each hop carries
+        // its own in `script_navigations`).
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
         let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
+        if args.follow_script_navigation > 0 {
+            match follow_script_navigations(&rt, &mut engine, view_id, args) {
+                Ok(hops) => result.script_navigations = Some(hops),
+                Err(e) => return result.failed("error", e),
+            }
+        }
         // The engine shows a server's error page as the page, which is what
         // the app's user should see. A capture is of the site, not of its
         // error page: it fails as it did when the engine refused the
@@ -1425,12 +1671,13 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
                 return result.failed("error", e);
             }
         };
-        execute_actions(
+        execute_actions_live(
             &mut engine,
             view_id,
             &actions,
             args.actions_out_dir.as_deref(),
             &mut result,
+            Some((&rt, LivePacing::of(args))),
         );
         // What the actions left held for a frame, before the settle or the frame (#1361 R1).
         if let Err(e) = engine.run_held_observation_frame(view_id) {
@@ -1438,6 +1685,14 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         }
         if let Some(live_ms) = args.actions_live_ms {
             run_live(&rt, &mut engine, view_id, live_ms, LivePacing::of(args));
+        }
+        // A navigation the page's script asked for during the actions (a click handler's
+        // `location.href = ...`, a form submit). Recorded, not followed (IN-SITE-NAV-SWEEP).
+        result.navigation_requested = engine
+            .take_script_navigation_with_replace(view_id)
+            .map(|(url, replace)| NavRequest { url, replace });
+        if !args.nav_keep_query {
+            strip_nav_queries(&mut result);
         }
     }
 
@@ -1775,6 +2030,18 @@ fn execute_actions(
     actions_out_dir: Option<&str>,
     result: &mut CaptureResult,
 ) {
+    execute_actions_live(engine, view_id, actions, actions_out_dir, result, None)
+}
+
+/// [`execute_actions`], with the capture's runtime for `live` steps.
+fn execute_actions_live(
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    actions: &[ActionItem],
+    actions_out_dir: Option<&str>,
+    result: &mut CaptureResult,
+    live: Option<(&tokio::runtime::Runtime, LivePacing)>,
+) {
     let mut captures = Vec::new();
     let mut action_results = Vec::new();
 
@@ -1790,6 +2057,8 @@ fn execute_actions(
             label: a.label.clone(),
             selector_used: None,
             method: None,
+            value: None,
+            navigate: None,
             elapsed_ms: 0,
         };
 
@@ -1860,7 +2129,7 @@ fn execute_actions(
                             if let Some((cx, cy)) = parse_point(&eval_res) {
                                 engine.mouse_move_at_point(view_id, cx, cy);
                                 let _ = engine.mouse_down_at_point(view_id, cx, cy);
-                                let _ = engine.click_at_point(view_id, cx, cy);
+                                a_res.navigate = engine.click_at_point(view_id, cx, cy).navigate;
                                 let _ = engine.relayout(view_id);
                                 clicked = true;
                                 a_res.selector_used = Some(s.to_string());
@@ -1887,7 +2156,7 @@ fn execute_actions(
                 } else if let (Some(x), Some(y)) = (a.x, a.y) {
                     engine.mouse_move_at_point(view_id, x, y);
                     let _ = engine.mouse_down_at_point(view_id, x, y);
-                    let _ = engine.click_at_point(view_id, x, y);
+                    a_res.navigate = engine.click_at_point(view_id, x, y).navigate;
                     let _ = engine.relayout(view_id);
                     a_res.method = Some(format!("engine_point({:.1}, {:.1})", x, y));
                 } else {
@@ -2057,6 +2326,31 @@ fn execute_actions(
                     a_res.error = Some("resize requires width and height".to_string());
                 }
             }
+            // IN-SITE-NAV-SWEEP: run `text` as page script and keep what it returned.
+            "eval" => match a.text.as_deref() {
+                Some(js) => match engine.execute_script(view_id, js) {
+                    Ok(v) => a_res.value = Some(v),
+                    Err(e) => {
+                        a_res.status = "error".to_string();
+                        a_res.error = Some(format!("{e:?}"));
+                    }
+                },
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("eval action requires text".to_string());
+                }
+            },
+            // Turn the live loop for `ms` (default 1000) between actions, as `--actions-live-ms` does
+            // after them: what a click's handlers started (fetches, timers) runs before the next step.
+            "live" => match live {
+                Some((rt, pacing)) => {
+                    run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("live action needs the capture's runtime".to_string());
+                }
+            },
             "capture" => {
                 if let Some(ref frame) = a.frame {
                     let frame_path = match actions_out_dir {
@@ -2574,19 +2868,25 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     // The load's script budget in units of JavaScript work, not real time (CAPTURE-SCRIPT-BUDGET),
     // unless asked for real time: a capture's later scripts then run or not by what the earlier ones
     // did, whatever the machine's speed or load.
-    if !args.script_budget_wall {
+    // An explicit --interrupt-scripts is the app's budget whole: wall-clock time.
+    if !args.script_budget_wall && !args.interrupt_scripts {
         config.script_budget_unit_ns = Some(SCRIPT_WORK_UNIT_NS);
     }
     if let Some(budget) = args.live_turn_budget_ms {
         config.live_turn_budget_ms = budget;
     }
-    config.interrupt_scripts_at_budget = args.interrupt_scripts;
-    // As the app: a running live script is stopped at 30 s, apart from the
-    // turn's allowance (Pete, 2026-11-21).
-    if args.interrupt_scripts {
+    let interrupt = interrupts_scripts(args);
+    config.interrupt_scripts_at_budget = interrupt;
+    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (Pete,
+    // 2026-11-21). The tool draws no page the app would not: no shorter stop for a capture
+    // (coordinator 12-11; a runaway's memory is --max-rss-mb's).
+    if interrupt {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;
+    // As the app, when the capture follows the page: a load whose scripts asked to leave does not
+    // wait for what they added (CAPTURE-FOLLOW-SCRIPT-NAV).
+    config.follows_script_navigation = args.follow_script_navigation > 0;
     if args.animations {
         config.disable_animations = false;
     }
@@ -2813,6 +3113,183 @@ mod tests {
           requestAnimationFrame(f);\
         });\
         </script></body></html>";
+
+    /// A loopback server for `--url` captures: `routes` maps a path (query dropped) to an HTML body.
+    fn serve_pages(routes: &'static [(&'static str, &'static str)]) -> u16 {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let path = line.split_whitespace().nth(1).unwrap_or("/");
+                    let path = path.split('?').next().unwrap_or(path);
+                    let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+                        Some((_, body)) => ("200 OK", *body),
+                        None => ("404 Not Found", "<p>not found</p>"),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        port
+    }
+
+    /// CAPTURE-FOLLOW-SCRIPT-NAV: a page whose inline script replaces it (`/`, a 111 px box) and one
+    /// whose timer does (`/late`, 333 px, after 200 ms). Without the flag the capture shows the first
+    /// document; with it, the document the page went to (`/next`, 222 px), and the hop is recorded
+    /// (origin and path only, its status, and that it replaced the entry).
+    const FOLLOW_ROUTES: &[(&str, &str)] = &[
+        ("/", "<body style=margin:0><div style=height:111px></div><script>location.replace('/next?tok=1')</script></body>"),
+        // 5.3 s: past the load's 5 s timer horizon, so it runs on the live clock, not inside the load.
+        ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 5300)</script></body>"),
+        // 300k loop back-edges in its own load: a followed hop's work, not the first document's.
+        ("/next", "<body style=margin:0><div style=height:222px></div><script>for (var i = 0; i < 300000; i++) {}</script></body>"),
+        // No navigation; a timer past the load's 5 s horizon runs a million loop back-edges (work units).
+        ("/busy", "<body style=margin:0><div style=height:444px></div><script>addEventListener('load', function () {\
+            setTimeout(function () { for (var i = 0; i < 1000000; i++) {} }, 5300); })</script></body>"),
+    ];
+
+    /// The followed hops without their counters: (origin+path, status, replace).
+    fn hop_summary(result: &CaptureResult) -> Option<Vec<(String, Option<u16>, bool)>> {
+        result.script_navigations.as_ref().map(|hops| hops.iter().map(|h| (h.url.clone(), h.status, h.replace)).collect())
+    }
+
+    fn capture_url(name: &str, url: &str, extra: &[&str]) -> (CaptureResult, Vec<i64>) {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("parity-capture-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let layout = dir.join("layout.json");
+        let mut argv = vec!["parity-capture", "--url", url, "--dump-layout", layout.to_str().unwrap()];
+        argv.extend_from_slice(extra);
+        let result = run_capture(&Args::try_parse_from(argv).unwrap());
+        let heights = layout_heights(&fs::read_to_string(&layout).unwrap_or_default());
+        let _ = fs::remove_dir_all(&dir);
+        (result, heights)
+    }
+
+    #[test]
+    fn a_capture_follows_script_navigation_only_when_asked() {
+        let port = serve_pages(FOLLOW_ROUTES);
+        let root = format!("http://127.0.0.1:{port}/");
+        let (result, heights) = capture_url("follow-off", &root, &[]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&111) && !heights.contains(&222), "without the flag: {heights:?}");
+        assert!(result.script_navigations.is_none());
+
+        let (result, heights) = capture_url("follow-on", &root, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&222) && !heights.contains(&111), "with the flag: {heights:?}");
+        let next = format!("http://127.0.0.1:{port}/next");
+        assert_eq!(hop_summary(&result), Some(vec![(next.clone(), Some(200), true)]));
+
+        // A timer's navigation, due after the load's timer horizon: only a --follow-wait-ms window finds it. By
+        // default the capture waits for nothing (NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
+        let late = format!("http://127.0.0.1:{port}/late");
+        let (result, heights) = capture_url("follow-late-nowait", &late, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert_eq!(hop_summary(&result), Some(vec![]), "no wait by default");
+        assert!(heights.contains(&333), "the first document: {heights:?}");
+        let (result, heights) =
+            capture_url("follow-late", &late, &["--follow-script-navigation", "3", "--follow-wait-ms", "6000"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&222), "a timer's navigation: {heights:?}");
+        assert_eq!(hop_summary(&result), Some(vec![(next, Some(200), false)]));
+    }
+
+    /// NAV-FOLLOW-HOME-SCRIPT-NAV (R2 on #1849): following costs a page that does not navigate
+    /// nothing, and the load's work counters are the first document's, read before any follow: a
+    /// followed hop's work (`/next`'s 300k back-edges) is in the hop's own counters, not the load's.
+    #[test]
+    fn following_leaves_a_page_that_does_not_navigate_and_its_counters_alone() {
+        let port = serve_pages(FOLLOW_ROUTES);
+        let busy = format!("http://127.0.0.1:{port}/busy");
+        let units = |r: &CaptureResult| r.script_stats.as_ref().map(|s| s.work_units).unwrap_or(0);
+        let (off, _) = capture_url("busy-off", &busy, &[]);
+        let (on, heights) = capture_url("busy-on", &busy, &["--follow-script-navigation", "3"]);
+        assert_eq!(on.status, "ok", "{:?}", on.error);
+        assert!(heights.contains(&444));
+        assert_eq!(hop_summary(&on), Some(vec![]));
+        assert!(units(&off) < 500_000, "the timer is past the load's horizon: {}", units(&off));
+        assert!(units(&on) < 500_000, "a follow wait ran the timer into the load's counters: {}", units(&on));
+
+        let root = format!("http://127.0.0.1:{port}/");
+        let (followed, _) = capture_url("follow-counters", &root, &["--follow-script-navigation", "3"]);
+        assert_eq!(followed.status, "ok", "{:?}", followed.error);
+        assert!(units(&followed) < 200_000, "the load's counters took in the followed hop: {}", units(&followed));
+        let hops = followed.script_navigations.expect("followed");
+        assert_eq!(hops.len(), 1);
+        let hop_units = serde_json::to_value(&hops[0]).unwrap().get("work_units").and_then(|v| v.as_u64());
+        assert!(hop_units.is_some_and(|u| u >= 300_000), "a hop carries its own counters: {hop_units:?}");
+    }
+
+    /// IN-SITE-NAV-SWEEP: what a click does, recorded and not followed. A plain link's click
+    /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
+    /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
+    /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
+    /// Both URLs lose their query and fragment unless `--nav-keep-query` (R2 6296971239).
+    #[test]
+    fn a_click_reports_the_navigation_it_starts_without_following_it() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        const PAGE: &str = "<body style=margin:0>\
+            <a id=plain href='/next?token=t1#top' style='display:block;height:40px'>next</a>\
+            <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
+            <div id=dead style='height:40px'>dead</div>\
+            <script>document.getElementById('js').addEventListener('click', function (e) {\
+              e.preventDefault(); setTimeout(function () { location.href = '/by-script?sid=s1#x'; }, 50); });</script></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let run_with = |actions: &str, extra: &[&str]| {
+            let mut argv = vec!["parity-capture", "--url", url.as_str(), "--actions", actions];
+            argv.extend_from_slice(extra);
+            let args = Args::try_parse_from(argv).unwrap();
+            run_capture(&args)
+        };
+        let run = |actions: &str| run_with(actions, &[]);
+        let result = run(r##"[{"type":"eval","text":"String(document.links.length)"},{"type":"click","selector":"#plain"}]"##);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(result.load_ms.is_some_and(|ms| ms > 0.0));
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].value.as_deref(), Some("String(\"2\")"));
+        assert_eq!(steps[1].navigate.as_deref(), Some(format!("http://127.0.0.1:{port}/next").as_str()));
+        assert_eq!(result.navigation_requested, None);
+
+        let result = run(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##);
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].navigate, None, "the handler cancelled the link");
+        assert_eq!(steps[1].status, "ok", "{:?}", steps[1].error);
+        let asked = result.navigation_requested.expect("the handler's navigation");
+        assert_eq!(asked.url, format!("http://127.0.0.1:{port}/by-script"));
+
+        // The sweep follows them, so it asks for them whole.
+        let kept = run_with(r##"[{"type":"click","selector":"#plain"}]"##, &["--nav-keep-query"]);
+        assert_eq!(
+            kept.action_results.as_ref().unwrap()[0].navigate.as_deref(),
+            Some(format!("http://127.0.0.1:{port}/next?token=t1#top").as_str())
+        );
+        let kept = run_with(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##, &["--nav-keep-query"]);
+        assert_eq!(kept.navigation_requested.expect("asked").url, format!("http://127.0.0.1:{port}/by-script?sid=s1#x"));
+
+        let result = run(r##"[{"type":"click","selector":"#dead"},{"type":"live","ms":100}]"##);
+        assert_eq!(result.action_results.as_ref().unwrap()[0].navigate, None);
+        assert_eq!(result.navigation_requested, None);
+    }
 
     #[test]
     fn a_live_run_fires_no_timer_or_frame_after_load_ahead_of_real_time() {
@@ -3096,13 +3573,58 @@ mod tests {
         assert_eq!(most.live_turn_budget_ms, 3_600_000);
     }
 
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its replays, census, the gate) stops
+    /// a running script where the app does (its 30 s stop and live turn budget), unless
+    /// `--no-interrupt-scripts`. Its load budget stays in units of work (CAPTURE-SCRIPT-BUDGET),
+    /// so whether a later script runs does not depend on the machine. An explicit
+    /// `--interrupt-scripts` (stress, the board's app-budget arm) keeps the app's wall-clock load
+    /// budget, as before. An `--html-file` capture does not interrupt unless asked.
     #[test]
-    fn a_running_script_is_stopped_at_the_budget_only_with_the_flag() {
-        assert!(!capture_config(&parsed(&[]), None).interrupt_scripts_at_budget);
-        assert!(!capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
-        let config = capture_config(&parsed(&["--interrupt-scripts"]), None);
+    fn a_url_capture_stops_a_running_script_by_default() {
+        let app = EngineConfig::default().live_turn_budget_ms;
+        let config = capture_config(&parsed(&[]), None);
         assert!(config.interrupt_scripts_at_budget);
+        assert_eq!(config.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS));
+        assert_eq!(config.live_turn_budget_ms, app);
         assert_eq!(config.script_budget_ms, 5_000);
+        assert_eq!(config.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+        assert!(capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
+
+        let off = capture_config(&parsed(&["--no-interrupt-scripts"]), None);
+        assert!(!off.interrupt_scripts_at_budget);
+        assert_eq!(off.live_script_stop_ms, None);
+        assert_eq!(off.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+
+        let explicit = capture_config(&parsed(&["--interrupt-scripts"]), None);
+        assert!(explicit.interrupt_scripts_at_budget);
+        assert_eq!(explicit.script_budget_unit_ns, None, "the app's wall-clock load budget");
+        assert_eq!(explicit.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS), "the app's stop");
+
+        let file = Args::try_parse_from(["parity-capture", "--html-file", "a.html"]).unwrap();
+        assert!(!capture_config(&file, None).interrupt_scripts_at_budget);
+        assert!(Args::try_parse_from(["parity-capture", "--url", "http://a/", "--interrupt-scripts", "--no-interrupt-scripts"]).is_err());
+    }
+
+    /// REPLAY-INTERRUPT-DEFAULT (REPLAY-DRAW-MEM): a page whose script never ends (wordpress's
+    /// logo bar under display:none, a loop whose step is 0) ends its capture, bounded by the app's
+    /// stop, where it used to run until the capture was killed. Each outer turn is under the
+    /// loop-iteration limit, so nothing else stops it.
+    #[test]
+    fn an_endless_page_loop_ends_bounded() {
+        const PAGE: &str = "<body><p id=before>before</p><script>var n = 0; \
+            for (;;) { for (var i = 0; i < 100000; i++) { n++; } }</script><p>after</p></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
+            let _ = tx.send(run_capture(&args));
+        });
+        // The app's stop (30 s) and the rest of the capture, with room for a loaded machine.
+        let limit = std::time::Duration::from_millis(rustkit_engine::LIVE_SCRIPT_STOP_MS + 60_000);
+        let result = rx.recv_timeout(limit).expect("the capture ended");
+        assert_eq!(result.status, "ok", "{:?}", result.error);
     }
 
     #[test]
