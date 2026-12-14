@@ -267,6 +267,7 @@ impl Stamp {
         let (edit, extra) = match log.records.as_slice() {
             [r] if r.kind == MutationKind::ChildList && r.child.is_some() && r.gap.is_some() => (Edit::Local, 0),
             records if records.iter().all(|r| r.kind == MutationKind::Text) => (Edit::Local, 0),
+            [r] if r.kind == MutationKind::Style && r.attr.as_deref() == Some("style") => (Edit::Size(r.node), 0),
             records => append_edit(&self.document.0, records)?,
         };
         let writes = now.dom.wrapping_sub(self.dom);
@@ -405,6 +406,7 @@ pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
 /// A forced layout's tree, laid out, and what it was built from.
 pub(crate) struct ForcedTree {
     pub(crate) tree: Rc<LayoutBox>,
+    pub(crate) max_scroll_y: f32,
     pub(crate) stamp: Stamp,
 }
 
@@ -428,6 +430,7 @@ impl ForcedTree {
 #[derive(Clone, Copy)]
 pub(crate) enum Edit {
     Local,
+    Size(usize),
     Append(usize),
 }
 
@@ -518,11 +521,28 @@ pub(crate) struct Numbering {
     /// tree would also need its ancestors' spans adjusted for the next edit.
     pub(crate) terminal: bool,
     pub(crate) append: Option<usize>,
+    /// A single inline size write. Check the computed change against the
+    /// previous pre-layout box before admitting the replacement.
+    pub(crate) resize: Option<usize>,
     pub(crate) shrink: Option<(usize, usize)>,
 }
 
 impl Numbering {
     pub(crate) fn replace(&mut self, node: usize, kept: &LayoutBox, fresh: &mut LayoutBox) -> Option<()> {
+        if let Some(target) = self.resize {
+            if target != node || kept.node_id != Some(node) || fresh.node_id != Some(node)
+                || !matches!(kept.box_type, rustkit_layout::BoxType::Block)
+                || !matches!(fresh.box_type, rustkit_layout::BoxType::Block)
+            {
+                return None;
+            }
+            let mut expected = (*kept.style).clone();
+            expected.width = fresh.style.width.clone();
+            expected.height = fresh.style.height.clone();
+            if expected != *fresh.style {
+                return None;
+            }
+        }
         let old = *self.previous.get(&node)?;
         let new = *self.current.get(&node)?;
         let start = kept.identity.as_ref()?.element_id;

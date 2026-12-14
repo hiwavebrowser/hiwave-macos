@@ -1010,7 +1010,7 @@ pub enum Position {
 pub use rustkit_css::{Clear, Float};
 
 /// Offset values for positioned elements.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PositionOffsets {
     pub top: Option<f32>,
     pub right: Option<f32>,
@@ -1653,7 +1653,7 @@ impl Dimensions {
 }
 
 /// Type of layout box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BoxType {
     /// Block-level box.
     Block,
@@ -1795,7 +1795,7 @@ fn list_box_row_height(font_size: f32) -> f32 {
 }
 
 /// Stacking context for z-index ordering.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StackingContext {
     /// Z-index value (0 for auto).
     pub z_index: i32,
@@ -13558,19 +13558,7 @@ impl DisplayList {
             // and nested contexts. Without floats, the rest are precisely
             // the normal-flow entries of stack_entries, in child order.
             children if reached && !lifts && children.iter().all(|c| c.float == Float::None) => {
-                for child in children {
-                    if layout_box.child_paint_z(child).is_some() || layout_box.child_forms_stacking_context(child) {
-                        continue;
-                    }
-                    if Self::plain_text_leaf(child) {
-                        self.render_box_content(child);
-                    } else {
-                        self.next_stacking = (false, !child.clips_for_stacking());
-                        self.next_keeps_clips = false;
-                        self.painting_item = items_paint_as_units;
-                        self.render_stacking_context(child, z_index, layer);
-                    }
-                }
+                self.render_reached_children(layout_box, z_index, layer, items_paint_as_units);
                 Default::default()
             }
             _ => {
@@ -13691,6 +13679,49 @@ impl DisplayList {
                 }
             }
             self.escapable_clips = outer;
+        }
+    }
+
+    /// Paint children in flow once an enclosing stacking context has
+    /// collected the positioned descendants and nested contexts. Ordinary
+    /// inline wrappers keep the same clip, ellipsis and outline scopes, so
+    /// they can paint their own content and continue this walk directly.
+    fn render_reached_children(&mut self, parent: &LayoutBox, z_index: i32, layer: &mut u32, items: bool) {
+        for child in &parent.children {
+            if Self::plain_text_leaf(child) {
+                self.render_box_content(child);
+                continue;
+            }
+            if parent.child_paint_z(child).is_some() || parent.child_forms_stacking_context(child) {
+                continue;
+            }
+            let reached = !child.clips_for_stacking();
+            // child_forms_stacking_context already excludes transforms,
+            // filters and opacity. A named animation can still settle faded.
+            if reached && !items
+                && matches!(child.box_type, BoxType::Inline)
+                && child.style.display == rustkit_css::Display::Inline
+                && child.style.position == rustkit_css::Position::Static
+                && child.style.overflow_x == rustkit_css::Overflow::Visible
+                && child.style.overflow_y == rustkit_css::Overflow::Visible
+                && child.stacking_context.is_none()
+                && child.sticky_rule.get().is_none()
+                && child.style.backdrop_filter.is_empty()
+                && child.style.outline.style == rustkit_css::OutlineStyle::None
+                && Self::group_opacity(child) == 1.0
+                && child.children.iter().all(|c| c.float == Float::None)
+            {
+                self.render_box_content(child);
+                self.depth += 1;
+                *layer += child.children.len() as u32;
+                self.render_reached_children(child, z_index, layer, false);
+                self.depth -= 1;
+            } else {
+                self.next_stacking = (false, reached);
+                self.next_keeps_clips = false;
+                self.painting_item = items;
+                self.render_stacking_context(child, z_index, layer);
+            }
         }
     }
 
@@ -14620,12 +14651,21 @@ impl DisplayList {
     }
 
     fn render_background(&mut self, layout_box: &LayoutBox) {
+        let s = &layout_box.style;
+        // A transparent border-box background with no layers emits no
+        // commands. Other clip modes can still emit a clip pair.
+        if s.background_color.a <= 0.0
+            && s.background_layers.is_empty()
+            && s.background_gradient.is_none()
+            && s.background_clip == rustkit_css::BackgroundClip::BorderBox
+        {
+            return;
+        }
         if self.render_masked_background(layout_box) {
             return;
         }
         let d = &layout_box.dimensions;
         let border_rect = d.border_box();
-        let s = &layout_box.style;
 
         // Get font size for relative length calculations
         let font_size = match s.font_size {
@@ -15139,6 +15179,9 @@ impl DisplayList {
     /// Render borders.
     fn render_borders(&mut self, layout_box: &LayoutBox) {
         let d = &layout_box.dimensions;
+        if d.border == EdgeSizes::default() {
+            return;
+        }
         let radius = self.border_radius_px(layout_box);
         let widths = [d.border.top, d.border.right, d.border.bottom, d.border.left];
         self.paint_border_ring(&layout_box.style, d.border_box(), widths, radius);
@@ -24003,6 +24046,49 @@ mod tests {
         let display_list = DisplayList::build(&layout_box);
 
         assert!(!display_list.commands.is_empty());
+    }
+
+    #[test]
+    fn inline_wrappers_keep_text_clips_and_lifted_children_in_paint_order() {
+        let make = |kind| {
+            let mut b = LayoutBox::new(kind, ComputedStyle::new());
+            b.dimensions.content = Rect::new(0.0, 0.0, 90.0, 20.0);
+            b
+        };
+        let inline = || {
+            let mut b = make(BoxType::Inline);
+            b.style.display = rustkit_css::Display::Inline;
+            b
+        };
+        let mut nested = inline();
+        nested.style.background_color = Color::from_rgb(20, 30, 40);
+        nested.dimensions.border.bottom = 1.0;
+        nested.children.push(make(BoxType::Text("nested".into())));
+        let mut lifted = make(BoxType::Block);
+        lifted.position = Position::Absolute;
+        lifted.set_z_index(2);
+        lifted.style.background_color = Color::from_rgb(0, 0, 255);
+        nested.children.push(lifted);
+        let mut clipped = inline();
+        clipped.style.overflow_x = rustkit_css::Overflow::Hidden;
+        clipped.children.push(make(BoxType::Text("clipped".into())));
+        let mut wrapper = inline();
+        wrapper.children.extend([nested, clipped]);
+        let mut block = make(BoxType::Block);
+        block.children.push(wrapper);
+        let mut root = make(BoxType::Block);
+        root.children.push(block);
+
+        let commands = DisplayList::build(&root).commands;
+        assert_eq!(commands.iter().filter(|c| matches!(c, DisplayCommand::Text { .. })).count(), 2);
+        assert!(commands.iter().any(|c| matches!(c, DisplayCommand::PushClip(_))));
+        assert_eq!(commands.iter().filter(|c| matches!(c, DisplayCommand::PushStackingContext { .. })).count(), 1);
+        // An inactive stacking record forces the ordinary wrapper path
+        // without changing its paint or creating a stacking context.
+        let wrapper = &mut root.children[0].children[0];
+        wrapper.stacking_context = Some(StackingContext::default());
+        wrapper.children[0].stacking_context = Some(StackingContext::default());
+        assert_eq!(commands, DisplayList::build(&root).commands);
     }
 
     #[test]

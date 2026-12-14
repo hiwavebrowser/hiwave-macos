@@ -28,6 +28,11 @@ pub(crate) struct Snapshot {
 pub(crate) struct Publication(Rc<ViewLayout>);
 
 impl Publication {
+    /// Only the published, single-write root replay can supply a layout.
+    pub fn can_repaint(&self) -> bool {
+        replayed(&self.0) && !self.0.container_rules.get() && !self.0.cq_units_seen.get()
+    }
+
     pub fn begin(
         ctx: &LayoutCtx,
         build: &BuildView,
@@ -189,9 +194,9 @@ impl Drop for Walk {
                 text_reused = active.text_hits,
                 "Root styles"
             );
-            if !s.replay {
-                *self.lay.as_ref().unwrap().root_styles.borrow_mut() = Some(s);
-            }
+            // A successful walk leaves its snapshot until Publication ends.
+            // A rejected walk must not authorize reuse of laid-out boxes.
+            *self.lay.as_ref().unwrap().root_styles.borrow_mut() = Some(s);
         }
     }
 }
@@ -309,4 +314,51 @@ impl Drop for Parent {
     fn drop(&mut self) {
         ACTIVE.with_borrow_mut(|active| active.as_mut().unwrap().parent_same = self.0);
     }
+}
+
+pub(crate) fn replayed(lay: &ViewLayout) -> bool {
+    lay.root_styles.borrow().as_ref().is_some_and(|s| s.replay)
+}
+
+/// The old tree has already been laid out. Check the payload of every box
+/// as well as its style, including anonymous boxes not in the style map.
+/// Any layout-resolved style that differs beyond paint is a miss. The
+/// caller owns the old tree exclusively and discards it on the first miss.
+pub(crate) fn repaint(laid: &mut LayoutBox, fresh: &LayoutBox) -> bool {
+    if laid.node_id != fresh.node_id
+        || laid.element_id != fresh.element_id
+        || laid.identity.as_ref().map(|i| (i.element_id, &i.tag))
+            != fresh.identity.as_ref().map(|i| (i.element_id, &i.tag))
+        || laid.children.len() != fresh.children.len()
+        || laid.box_type != fresh.box_type
+        || laid.text_sources != fresh.text_sources
+        || laid.position != fresh.position
+        || laid.offsets != fresh.offsets
+        || laid.stacking_context != fresh.stacking_context
+        || laid.z_index != fresh.z_index
+        || laid.float != fresh.float
+        || laid.clear != fresh.clear
+        || laid.table_span != fresh.table_span
+        || laid.root_element_height != fresh.root_element_height
+        || laid.link_href != fresh.link_href
+        || laid.formatting_root != fresh.formatting_root
+        || laid.pseudo_animation_key != fresh.pseudo_animation_key
+    {
+        tracing::debug!(node = ?fresh.node_id, "Root paint box mismatch");
+        return false;
+    }
+    if !std::ptr::eq(&*laid.style, &*fresh.style) {
+        if !laid.style.differs_only_in_paint(&fresh.style) {
+            tracing::debug!(node = ?fresh.node_id, "Root paint style mismatch");
+            return false;
+        }
+        laid.style = fresh.style.clone();
+    }
+    laid.identity = fresh.identity.clone();
+    laid.focused_caret = fresh.focused_caret;
+    laid.focused_selection = fresh.focused_selection;
+    laid.children
+        .iter_mut()
+        .zip(&fresh.children)
+        .all(|(old, new)| repaint(old, new))
 }

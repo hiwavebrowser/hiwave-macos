@@ -182,6 +182,31 @@ pub struct HoldMs {
     script_turns: u32,
     script_longest_ms: f64,
     script_stopped: u32,
+    relayouts: u32,
+    slowest: Option<RelayoutCost>,
+}
+
+/// A hold may enclose several layouts. Keep the slowest one's provenance
+/// even when routine relayout messages are sampled on the desktop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RelayoutCost {
+    pub cause: &'static str,
+    pub ms: f64,
+    pub dirty_nodes: usize,
+    pub full_reason: Option<&'static str>,
+    pub skipped: bool,
+    pub reuse: &'static str,
+}
+
+pub(crate) fn note_relayout(cost: RelayoutCost) {
+    HOLD_MS.with(|cell| {
+        let mut stages = cell.get();
+        stages.relayouts = stages.relayouts.saturating_add(1);
+        if stages.slowest.is_none_or(|prev| prev.ms < cost.ms) {
+            stages.slowest = Some(cost);
+        }
+        cell.set(stages);
+    });
 }
 
 impl Default for HoldMs {
@@ -191,7 +216,10 @@ impl Default for HoldMs {
 }
 
 const HOLD_MS_ZERO: HoldMs =
-    HoldMs { ms: [0.0; STAGES], buckets: [0.0; BUCKETS], script_turns: 0, script_longest_ms: 0.0, script_stopped: 0 };
+    HoldMs {
+        ms: [0.0; STAGES], buckets: [0.0; BUCKETS], script_turns: 0, script_longest_ms: 0.0,
+        script_stopped: 0, relayouts: 0, slowest: None,
+    };
 
 /// Charges the time since the last charge to the bucket in progress.
 fn charge() {
@@ -756,11 +784,19 @@ pub(crate) fn hold_line(thread: &str, entry: &str, total_ms: f64, stages: &HoldM
     if total_ms < HOLD_THRESHOLD_MS {
         return None;
     }
-    Some(format!(
+    let mut line = format!(
         "{thread} thread hold entry={entry} ms={:.0} {stages} other_ms={:.1}",
         total_ms,
         stages.other_ms(total_ms)
-    ))
+    );
+    if let Some(worst) = stages.slowest {
+        line.push_str(&format!(
+            " relayouts={} slowest_cause={} slowest_ms={:.1} dirty_nodes={} full_reason={} layout_skipped={} forced_reuse={}",
+            stages.relayouts, worst.cause, worst.ms, worst.dirty_nodes,
+            worst.full_reason.unwrap_or("-"), worst.skipped, worst.reuse,
+        ));
+    }
+    Some(line)
 }
 
 /// What kind of input a mark stands for (LAT1c): the summary line's
@@ -1011,6 +1047,20 @@ mod tests {
         let line = hold_line("Window", "scroll", 50.0, &HoldMs::default()).expect("reported");
         assert!(line.starts_with("Window thread hold entry=scroll ms=50 "), "{line}");
         assert!(line.ends_with(" other_ms=50.0"), "{line}");
+    }
+
+    #[test]
+    fn a_slow_hold_keeps_the_most_expensive_layout() {
+        let _hold = hold("scroll");
+        let cost = RelayoutCost {
+            cause: "scroll", ms: 71.5, dirty_nodes: 5, full_reason: None,
+            skipped: false, reuse: "miss:dom",
+        };
+        note_relayout(cost);
+        note_relayout(RelayoutCost { cause: "timer", ms: 3.0, ..cost });
+        let line = hold_line("Content", "scroll", 78.0, &HOLD_MS.with(Cell::get)).unwrap();
+        assert!(line.contains("relayouts=2 slowest_cause=scroll slowest_ms=71.5 dirty_nodes=5"), "{line}");
+        assert!(line.contains("forced_reuse=miss:dom"), "{line}");
     }
 
     #[test]

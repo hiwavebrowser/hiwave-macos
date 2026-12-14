@@ -266,15 +266,23 @@ fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
             DisplayCommand::PopTransform,
         ]);
         let list = Arc::new(list);
-        for y in [1.0, 8351.5, 2100.0, 1.0, 0.0] {
+        for (step, y) in [0.0, 1.0, 8351.5, 2100.0, 1.0, 0.0].into_iter().enumerate() {
             let expected = draw(&gpu, &mut baseline, &list.commands, (0.0, y));
             let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
             r.set_scroll_offset((0.0, y));
             r.execute_retained(&list, &[], &view).unwrap();
             let actual = read_frame(&gpu, &texture);
             assert!(actual == expected, "indexed {mix:?} at {y} differs");
-            assert_eq!(r.last_frame_stats().commands, list.commands.len() as u64);
+            let stats = r.last_frame_stats();
+            assert_eq!(stats.commands, list.commands.len() as u64);
+            assert_eq!(stats.index_rebuilt, step == 1);
+            assert!(stats.indexed_skipped <= stats.culled);
+            if step == 0 {
+                assert_eq!(stats.indexed_skipped, 0);
+                continue;
+            }
             let kept: usize = r.scroll_index.visible(&list, y, VIEW_H as f32).iter().map(|s| s.len()).sum();
+            assert_eq!(stats.indexed_skipped, (list.commands.len() - kept) as u64);
             assert!(kept < list.commands.len() / 2, "only skipped {} commands", list.commands.len() - kept);
         }
     }

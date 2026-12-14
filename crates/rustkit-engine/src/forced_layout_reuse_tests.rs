@@ -542,7 +542,11 @@ const THEME: &str = "document.documentElement.className='night'; document.body.o
 fn root_theme_reuses_styles_after_inheritance_stops_and_preserves_the_next_build() {
     let (mut engine, view) = theme_page("");
     let before = cascades_for_test();
+    let passes = lay(&engine, view).layout_passes.get();
+    let skipped = engine.views[&view].relayout_stats.layouts_skipped;
     engine.execute_script(view, THEME).unwrap();
+    assert_eq!(lay(&engine, view).layout_passes.get(), passes);
+    assert_eq!(engine.views[&view].relayout_stats.layouts_skipped, skipped + 1);
     let cascades = cascades_for_test() - before;
     assert!(cascades < 30, "the 1100 green spans need no cascade, got {cascades}");
     let colours = engine.execute_script(view,
@@ -553,6 +557,18 @@ fn root_theme_reuses_styles_after_inheritance_stops_and_preserves_the_next_build
     let full = engine.build_layout_for_view(view, v.document.as_ref().unwrap(), &v.external_stylesheets);
     assert_eq!(first_box_difference(&saved, &full, &mut Vec::new()), None);
     assert!(v.lay.forced_splice_stamp.borrow().is_some());
+}
+
+#[test]
+fn root_theme_geometry_changes_still_run_layout() {
+    // Deliberately misclassify the rule to exercise the box comparison.
+    crate::restyle_invalidation::trust_paint_classes_for_test(true);
+    let (mut engine, view) = theme_page(".night .fixed {width:123px}");
+    let before = lay(&engine, view).layout_passes.get();
+    engine.execute_script(view, "document.documentElement.className='night'").unwrap();
+    crate::restyle_invalidation::trust_paint_classes_for_test(false);
+    assert!(lay(&engine, view).layout_passes.get() > before);
+    assert_eq!(width(&mut engine, view, "fixed"), 123.0);
 }
 
 #[test]
@@ -590,6 +606,30 @@ fn large_forced_page() -> (Engine, EngineViewId) {
     ), HIT);
     assert!(lay(&engine, view).forced_splice_stamp.borrow().is_some());
     (engine, view)
+}
+
+#[test]
+fn repeated_inline_width_reads_rebuild_only_the_measured_block() {
+    let page = format!("<!doctype html><div id=t style='height:20px'>text</div><main>{}</main>",
+        "<span>unchanged </span>".repeat(1100));
+    let (mut engine, view) = engine_with(&page);
+    for px in 100..104 {
+        let before = built_elements_for_test();
+        let got = number(&mut engine, view, &format!(
+            "(document.getElementById('t').style.width='{px}px', document.getElementById('t').offsetWidth)"));
+        assert_eq!(got, px as f64);
+        let built = built_elements_for_test() - before;
+        if px == 100 {
+            assert!(lay(&engine, view).forced_splice_stamp.borrow().is_none());
+        } else if px > 101 {
+            assert!(built < 10, "restyled {built} elements for width {px}");
+        }
+    }
+    // A non-size style change on that same node still takes the full path.
+    let before = built_elements_for_test();
+    engine.execute_script(view, "var t=document.getElementById('t'); t.style.paddingLeft='12px'; t.offsetWidth").unwrap();
+    assert!(built_elements_for_test() - before > 1100);
+    assert_eq!(number(&mut engine, view, "t.offsetWidth"), 115.0);
 }
 
 const TEXT_BATCH: &str = "var spans = document.getElementById('edit').children;

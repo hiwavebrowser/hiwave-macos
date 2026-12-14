@@ -221,6 +221,49 @@ impl PendingCauses {
     }
 }
 
+/// Desktop content threads write to a synchronous console. Sample routine
+/// detail there, leaving load, resize and the headless measurement tools
+/// intact. The frame logger and the per-document counters see every event.
+pub(crate) fn detail(
+    state: &std::cell::Cell<(Option<std::time::Instant>, u32)>,
+    cause: &'static str,
+    now: std::time::Instant,
+) -> Option<u32> {
+    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if matches!(cause, "initial_load" | "resize")
+        || *ALL.get_or_init(|| std::env::var("HIWAVE_RELAYOUT_LOG").is_ok_and(|v| v == "1"))
+        || super::frame_log::enabled()
+    {
+        return Some(0);
+    }
+    sample_detail(state, now)
+}
+
+fn sample_detail(
+    state: &std::cell::Cell<(Option<std::time::Instant>, u32)>,
+    now: std::time::Instant,
+) -> Option<u32> {
+    let (last, omitted) = state.get();
+    if last.is_some_and(|at| now.saturating_duration_since(at).as_secs() == 0) {
+        state.set((last, omitted.saturating_add(1)));
+        None
+    } else {
+        state.set((Some(now), 0));
+        Some(omitted)
+    }
+}
+
+#[test]
+fn routine_detail_counts_omitted_relayouts() {
+    let state = std::cell::Cell::default();
+    let now = std::time::Instant::now();
+    assert_eq!(sample_detail(&state, now), Some(0));
+    for _ in 0..60 {
+        assert_eq!(sample_detail(&state, now), None);
+    }
+    assert_eq!(sample_detail(&state, now + std::time::Duration::from_secs(1)), Some(60));
+}
+
 /// A view's relayouts since its current document was committed, by cause.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RelayoutStats {

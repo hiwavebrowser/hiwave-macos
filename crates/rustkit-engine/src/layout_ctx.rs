@@ -769,6 +769,10 @@ pub(crate) struct ViewLayout {
     /// build, or more while styled bars appear or go), and how many builds
     /// ran them. Read by tests to pin that a relayout takes one pass.
     pub(crate) layout_passes: Cell<u32>,
+    /// Time of the last routine desktop log and lines omitted since then.
+    pub(crate) relayout_log: Cell<(Option<std::time::Instant>, u32)>,
+    /// Changes to accessibility metadata that did not need a new frame.
+    pub(crate) aria_generation: Cell<u64>,
     pub(crate) layout_builds: Cell<u32>,
     /// INC5: this view's last layout, kept for the incremental path while
     /// `RUSTKIT_INCREMENTAL_LAYOUT` is not `off`, and what that path did.
@@ -816,6 +820,8 @@ pub(crate) struct ViewLayout {
     pub(crate) forced_splice_stamp: RefCell<Option<(crate::forced_reuse::Stamp, crate::forced_reuse::Spans)>>,
     /// Element counts for a forced build, including boxes the parent drops.
     pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
+    /// A lone inline style measurement does not justify keeping a second tree.
+    pub(crate) last_measured_style: Cell<Option<usize>>,
     /// Styles of ordinary elements from a published build, before layout edits them.
     pub(crate) root_styles: RefCell<Option<crate::root_restyle::Snapshot>>,
     /// The kept tree is a forced layout's, not the one the view laid out and published. LPF1's short
