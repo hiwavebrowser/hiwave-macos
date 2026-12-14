@@ -282,11 +282,20 @@ pub struct ForcedReadProbe {
     pub layout_write_pending: bool,
 }
 
+/// Keep the size hint and the lazy measurement together. Replacing or
+/// consuming the source always discards the old hint, too.
+pub(crate) struct PendingGeometry {
+    pub(crate) source: GeometrySource,
+    pub(crate) offset_size: Option<(usize, f32, f32)>,
+}
+
 /// A layout of the DOM as it is now: what a forced layout publishes.
 pub struct ForcedGeometry {
     /// Builds the geometry and computed-style maps of this layout, on the
     /// first read that needs them (as `DomBindings::set_geometry_source`).
     pub source: GeometrySource,
+    /// Node and untransformed border-box size of a known single box.
+    pub offset_size: Option<(usize, f32, f32)>,
     pub hit_tester: Option<HitTester>,
     /// The layout's text geometry, for `Range` rects.
     pub text_rects: Option<TextRects>,
@@ -358,7 +367,7 @@ pub(crate) struct DomHost {
     pub(crate) style_computed: RefCell<HashMap<usize, String>>,
     /// What builds `geometry` and `computed` from the last layout, until
     /// script first reads either (`DomBindings::set_geometry_source`).
-    pub(crate) geometry_source: Option<GeometrySource>,
+    pub(crate) geometry_source: Option<PendingGeometry>,
     /// How many times a pending source was built (`DomBindings::geometry_builds`).
     pub(crate) geometry_builds: u64,
     /// Lays out the document the engine last published a layout of.
@@ -559,7 +568,7 @@ impl DomHost {
     pub(crate) fn ensure_geometry(&mut self) {
         if let Some(source) = self.geometry_source.take() {
             let computed;
-            (self.geometry, computed) = source();
+            (self.geometry, computed) = (source.source)();
             // A source with `computed_lines` returns no styles: what was
             // formatted for this layout already stays.
             if !computed.is_empty() {
@@ -871,7 +880,7 @@ impl DomHost {
         h.computed.borrow_mut().clear();
         h.hidden_retried = false;
         h.computed_lines = laid.computed_lines;
-        h.geometry_source = Some(laid.source);
+        h.geometry_source = Some(PendingGeometry { source: laid.source, offset_size: laid.offset_size });
         h.hit_tester = laid.hit_tester;
         h.text_rects = laid.text_rects;
         // The document may have grown or shrunk: scrollTo clamps to the new
@@ -2211,6 +2220,24 @@ fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
     Some(declarations)
 }
 
+/// Cheap admission check for keeping a layout after repeated measurements.
+/// The engine still checks selector dependencies and the computed styles.
+pub fn inline_size_change(old: Option<&str>, new: Option<&str>) -> bool {
+    let (Some(old), Some(new)) = (plain_declarations(old.unwrap_or("")), plain_declarations(new.unwrap_or(""))) else {
+        return false;
+    };
+    let mut changed = false;
+    for name in old.keys().chain(new.keys()) {
+        if old.get(name) != new.get(name) {
+            if !matches!(name.as_str(), "width" | "height") {
+                return false;
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// The read bits of a write of `node`'s `style` attribute from `old` to `new` (`None`: removed)
 /// when every declaration it adds, removes or changes is a paint property
 /// (`PAINT_STYLE_PROPERTIES`); `None` when one may move a box, or when the page has a rule that
@@ -2416,7 +2443,7 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
                 None => (Reach::Seen, cause),
             }
         }
-        _ if cause == "attribute" && unread_data_attribute(host, &node, document, args) => (Reach::Unseen, cause),
+        _ if cause == "attribute" && unread_metadata_attribute(host, &node, document, args) => (Reach::Unseen, cause),
         _ => (Reach::Seen, cause),
     }
 }
@@ -2428,11 +2455,19 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
 /// `:host-context([..])` can read a light-tree element's attribute, and the probe knows the
 /// document's sheets only). cnn marks each article link `data-zion-processed` and then reads its
 /// `innerText`: every write forced a whole-page build.
-fn unread_data_attribute(host: &DomHost, node: &Rc<Node>, document: &Document, args: &[JsValue]) -> bool {
+fn unread_metadata_attribute(host: &DomHost, node: &Rc<Node>, document: &Document, args: &[JsValue]) -> bool {
     let Some(name) = string_arg(args, 3).map(str::to_ascii_lowercase) else {
         return false;
     };
-    if !name.starts_with("data-") || !node.is_element() || document.has_shadow_roots() {
+    if !node.is_element() || document.has_shadow_roots() {
+        return false;
+    }
+    // The accessibility tree observes ARIA independently of geometry.
+    // Do not leave a pending layout for the next observer's rect read.
+    if !name.starts_with("data-")
+        && !(name.starts_with("aria-") && is_in_html_content(node)
+            && node.get_attribute("style").is_none_or(|s| !s.contains(['(', '\\'])))
+    {
         return false;
     }
     host.attr_rules.as_ref().is_some_and(|reads| !reads(&name))
@@ -3361,7 +3396,7 @@ pub(crate) fn install(
                 None => (None, None),
             };
             let read = match (field, why) {
-                (Some("geom"), Some("offset")) => Some("offset"),
+                (Some("offsetWidth" | "offsetHeight"), _) | (Some("geom"), Some("offset")) => Some("offset"),
                 (Some("geom"), Some("client")) => Some("client"),
                 (Some("geom"), Some("scroll_size")) => Some("scroll_size"),
                 (Some("geom"), _) => Some("rect"),
@@ -3401,12 +3436,23 @@ pub(crate) fn install(
             }
             if let Some(read) = read {
                 // LAT22 probe: which element the read is of.
-                {
-                    let mut host = h.borrow_mut();
-                    host.forced_read_node = host.node(args).map(|n| n.id.raw());
+                let node = h.borrow().node(args).map(|n| n.id.raw());
+                h.borrow_mut().forced_read_node = node;
+                // The force consumes the probe, so retain the requesting node locally.
+                DomHost::force_layout_if_written(&h, &d, read);
+                let mut host = h.borrow_mut();
+                host.forced_read_node = None;
+                if matches!(field, Some("offsetWidth" | "offsetHeight")) {
+                    // A synchronous flush still runs above. A known single
+                    // box needs neither the scroller chain nor fragment unions.
+                    if let Some((id, width, height)) = host.geometry_source.as_ref().and_then(|p| p.offset_size) {
+                        if node == Some(id) {
+                            let size = if field == Some("offsetWidth") { width } else { height };
+                            return JsValue::Number(size as f64);
+                        }
+                    }
                 }
-                DomHost::ensure_fresh_geometry(&h, &d, read);
-                h.borrow_mut().forced_read_node = None;
+                host.ensure_geometry();
             }
             match field {
                 Some("computed") => DomHost::style_hidden_if_unstyled(&h, &d, args, false),
@@ -3449,6 +3495,12 @@ pub(crate) fn install(
                 (Some(node), Some("computed")) => JsValue::String(
                     host.computed_of(node.id.raw()).unwrap_or_default(),
                 ),
+                (Some(node), Some("offsetWidth" | "offsetHeight")) => {
+                    let value = host.geometry.get(&node.id.raw()).map_or(0.0, |g| {
+                        if field == Some("offsetWidth") { g.width } else { g.height }
+                    });
+                    JsValue::Number(value as f64)
+                }
                 (Some(node), Some("geom")) => match host.geometry.get(&node.id.raw()) {
                     Some(g) => {
                         // A non-finite edge would make getBoundingClientRect
@@ -6142,15 +6194,9 @@ const WRAPPERS_JS: &str = r#"
         var out = b ? [rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh)] : [];
         return out;
     };
-    function metric(name, pick) {
-        getter(HTMLElement.prototype, name, function () {
-            var b = geom(this, 'offset');
-            return b ? pick(b, this) : 0;
-        });
-    }
     function round(v) { return Math.round(v); }
-    metric('offsetWidth', function (b) { return round(b.w); });
-    metric('offsetHeight', function (b) { return round(b.h); });
+    getter(HTMLElement.prototype, 'offsetWidth', function () { return round(finite(info(this, 'offsetWidth'))); });
+    getter(HTMLElement.prototype, 'offsetHeight', function () { return round(finite(info(this, 'offsetHeight'))); });
     // offsetParent: the nearest positioned ancestor with a box, else body
     // (CSSOM View). A static element also stops at the nearest `td`, `th`
     // or `table` with a box: by element name, whatever its display, as

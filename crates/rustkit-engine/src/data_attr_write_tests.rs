@@ -46,6 +46,39 @@ fn unread_data_writes_reuse_the_published_frame() {
 }
 
 #[test]
+fn plain_inline_style_keeps_metadata_off_the_layout_path() {
+    for (style, css, changes_layout) in [
+        ("height:25px", "", false),
+        ("height:25px", "[aria-label=seen] {width:42px}", true),
+        ("--text:attr(data-step)", "", true),
+    ] {
+        let (mut engine, view) = engine_with(&format!("<style>{css}</style><div id=t style='{style}'>x</div>"));
+        let before = engine.views[&view].frame_generation;
+        engine.execute_script(view,
+            "var t=document.getElementById('t'); t.dataset.step='1'; t.setAttribute('aria-label','seen');").unwrap();
+        assert_eq!(engine.views[&view].frame_generation != before, changes_layout, "{css} {style}");
+        if !css.is_empty() {
+            assert_eq!(read(&mut engine, view, "t.offsetWidth"), "42");
+        }
+    }
+}
+
+#[test]
+fn aria_geometry_reads_respect_css_dependencies() {
+    for (css, expected) in [("", "40"), ("[aria-label=wide]{width:90px}", "90")] {
+        let (mut engine, view) = engine_with(&format!(
+            "<style>div{{width:40px}}{css}</style><div id=t style='height:10px'></div>"));
+        let before = forced(&engine, view);
+        let width = read(&mut engine, view,
+            "(document.getElementById('t').setAttribute('aria-label','wide'), document.getElementById('t').offsetWidth)");
+        assert_eq!(width, expected);
+        assert_eq!(forced(&engine, view) > before, !css.is_empty());
+        assert_eq!(read(&mut engine, view, "document.getElementById('t').getBoundingClientRect().width"), expected);
+        assert_eq!(forced(&engine, view) > before, !css.is_empty());
+    }
+}
+
+#[test]
 fn an_unread_write_still_delivers_observers() {
     let (mut engine, view) = engine_with("<div id=t>hello</div>");
     let before = engine.views[&view].frame_generation;

@@ -1540,7 +1540,7 @@ impl Renderer {
         overlay: &[DisplayCommand],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
-        self.execute_parts(commands, &[commands, overlay], 0, target)
+        self.execute_parts(commands, &[commands, overlay], 0, false, target)
     }
 
     /// Window scroll retains the same page across frames. Keep the page's
@@ -1556,15 +1556,29 @@ impl Renderer {
         if self.reference {
             return self.execute_with_overlay(commands, overlay, target);
         }
+        if !self.measure {
+            if let Some((base, range, replacement)) = commands.panel_edit() {
+                let indexed = self.scroll_index.tracks(base);
+                let mut parts = self.scroll_index.panel_parts(
+                    base, range, replacement, self.scroll_offset.1, self.viewport_size.1 as f32,
+                );
+                let rebuilt = !indexed && self.scroll_index.tracks(base);
+                let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
+                parts.push(overlay);
+                return self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+            }
+        }
         // Pay nothing on an initial draw at the top. When scrolling back
         // to the top, use the same index as the preceding frames.
-        if self.measure || commands.len() < 256 || (!self.scrolled() && !self.scroll_index.tracks(list)) {
+        let indexed = self.scroll_index.tracks(list);
+        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed) {
             return self.execute_with_overlay(commands, overlay, target);
         }
         let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, self.viewport_size.1 as f32);
+        let index_rebuilt = !indexed && self.scroll_index.tracks(list);
         let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
         parts.push(overlay);
-        self.execute_parts(commands, &parts, skipped, target)
+        self.execute_parts(commands, &parts, skipped, index_rebuilt, target)
     }
 
     fn execute_parts(
@@ -1572,6 +1586,7 @@ impl Renderer {
         commands: &[DisplayCommand],
         parts: &[&[DisplayCommand]],
         skipped: usize,
+        index_rebuilt: bool,
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
@@ -1593,6 +1608,8 @@ impl Renderer {
         let fresh_stats = |rebuilds: u64, per_pass: bool| FrameStats {
             commands: count as u64,
             culled: skipped as u64,
+            indexed_skipped: skipped as u64,
+            index_rebuilt,
             rebuilds,
             per_pass,
             ..FrameStats::default()
@@ -1696,7 +1713,6 @@ impl Renderer {
         parts: &[&[DisplayCommand]],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
-        let skipped = self.stats.culled;
         self.begin_frame_state();
         // Baked gradients: this walk's slots count from 0 (the glyph atlas can walk a frame twice).
         self.gradient_cache.begin_walk();
@@ -1765,7 +1781,9 @@ impl Renderer {
                 // this frame started in.
                 self.stats = FrameStats {
                     commands: self.stats.commands,
-                    culled: skipped,
+                    culled: self.stats.indexed_skipped,
+                    indexed_skipped: self.stats.indexed_skipped,
+                    index_rebuilt: self.stats.index_rebuilt,
                     rebuilds: self.stats.rebuilds,
                     per_pass: self.stats.per_pass,
                     ..FrameStats::default()

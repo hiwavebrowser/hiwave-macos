@@ -22,7 +22,7 @@ fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
 }
 
 fn commands(engine: &Engine, view: EngineViewId) -> Vec<DisplayCommand> {
-    engine.views[&view].display_list.as_ref().expect("display list").commands.clone()
+    engine.views[&view].display_list.as_ref().expect("display list").commands.to_vec()
 }
 
 /// The selection rects painted, as `(x, y, width, height)`.
