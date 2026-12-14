@@ -115,7 +115,7 @@ runs 103352  pass 97760 (94.59%)  not passing 5592
   test/language/statements                                 17830/18119   98.40%
   test/language/types                                        211/211    100.00%
   test/language/white-space                                  134/134    100.00%
-  test/staging                                                 10/8     125.00%
+  test/staging                                                 8/8      100.00%
   test/staging/Temporal                                        4/4      100.00%
   test/staging/Uint8Array                                      0/2        0.00%
   test/staging/built-ins                                      12/16      75.00%
