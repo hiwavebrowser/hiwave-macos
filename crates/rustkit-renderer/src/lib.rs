@@ -636,7 +636,8 @@ pub struct Renderer {
     /// `window_sticky` outside the open `PushViewportFixed` run.
     window_sticky_outside_fixed: (f32, f32),
     /// Address and length of the last list `execute` drew, so a test can
-    /// tell the list it handed over was drawn in place and not copied.
+    /// tell the list it handed over was drawn in place and not copied. For a panel edit the
+    /// address is its replacement's and the length the edited list's, what was presented.
     last_list: (usize, usize),
     scroll_index: ScrollIndex,
     /// Counters of the frame being drawn (see `FrameStats`).
@@ -1565,7 +1566,11 @@ impl Renderer {
                 let rebuilt = !indexed && self.scroll_index.tracks(base);
                 let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
                 parts.push(overlay);
-                return self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+                let drawn = self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+                // What was presented is the edit: its replacement and the whole list's length, not
+                // the base list it was drawn around.
+                self.last_list = (replacement.as_ptr() as usize, commands.len());
+                return drawn;
             }
         }
         // Pay nothing on an initial draw at the top. When scrolling back

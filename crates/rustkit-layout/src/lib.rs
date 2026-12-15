@@ -13538,7 +13538,7 @@ impl DisplayList {
                 self.commands
                     .push(DisplayCommand::PushClipRounded { rect, radius });
             }
-            if layout_box.is_element_scroller() && self.panels.len() <= 128 {
+            if layout_box.is_element_scroller() && self.panels.len() < panel::MAX_PANELS {
                 panel_start = Some(self.commands.len());
             }
             self.open_scroll_of(element_scroll);
