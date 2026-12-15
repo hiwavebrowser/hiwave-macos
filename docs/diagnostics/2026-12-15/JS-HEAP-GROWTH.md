@@ -35,9 +35,10 @@ run mostly climbs. Summed, the positive growth is 3250 MB, 58% of it in `multi-i
 
 ## Reading
 
-- `multi-inspector-code-load` evaluates the same 1.3 MB minified payload many times (each
-  `indirectEval` of a function wrapping it) and keeps nothing on purpose: +1.9 GB across one test is the
-  engine holding the compiled code or its source text for each evaluation. It is the first thing to look at.
+- `multi-inspector-code-load` evaluates the same 1.3 MB minified payload many times (each `indirectEval` of
+  a function wrapping it) and keeps nothing on purpose. Hypothesis, not shown: the engine holds the parsed or
+  compiled form (or the source text) of each evaluated script for a while after the script is dropped. It
+  is the first thing to look at (EVAL-FOOTPRINT).
 - `segmentation` and `uglify-js-wtb` are also string- and AST-heavy.
 - `ML` ran 477 s after `multi-inspector-code-load` (3.6 GB resident at its start) and `mandreel` ran into the
   600 s job-queue limit; whether that slowness is the memory or the tests is not known.
@@ -47,5 +48,20 @@ run mostly climbs. Summed, the positive growth is 3250 MB, 58% of it in `multi-i
 - Chrome comparison (report-only in the row): not measured. It needs the browser's whole process tree summed;
   the reading above is one process.
 - Live heap vs resident: needs the engine's own heap count, or a forced collection between tests.
-- The single-test run of `multi-inspector-code-load` on its own, to see whether +1.9 GB is the test or what
-  the 20 tests before it left.
+- (Done, below: the single-test run.)
+
+## `multi-inspector-code-load` on its own
+
+`--only multi-inspector-code-load`, same binary and flags, the engine's resident MB sampled every 5 s
+(scored 6.36, 91 s):
+
+| seconds | 0 | 5 | 10 | 15 | 20 | 31 | 41 to 81 |
+|---|---|---|---|---|---|---|---|
+| resident MB | 399 | 958 | 1461 | 1965 | 2408 | 2584 | 2613 to 2618 |
+
+It climbs about 100 MB a second for the first ~25 s, then **stays flat at about 2.6 GB** for the rest of the
+test. So the +2.2 GB is the test's own (it matches the +1.88 GB it added inside the suite, where it started from
+a higher base), and it is a ceiling, not a leak: later iterations reuse the memory, so the engine does collect,
+but only after about 2 GB has built up. Roughly 100 MB of engine memory per evaluation of a 1.3 MB payload.
+The nightly's 6 GB is plateaus like this stacking, since resident memory is not returned to the OS between
+tests. Two possible levers, both engine work: the per-evaluation footprint, and collecting earlier.

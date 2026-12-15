@@ -1292,3 +1292,11 @@ def test_process_rss_reads_this_process_and_none_for_a_missing_one():
     mine = run.process_rss_mb(os.getpid())
     assert isinstance(mine, float) and mine > 5, mine
     assert run.process_rss_mb(2 ** 22 + 12345) is None
+
+
+def test_the_resident_memory_probe_is_for_jetstream_runs_only():
+    # Atlas's R2 nit on #1924: a `ps` launch per progress event has no place inside a timed Speedometer run.
+    assert run.rss_probe_wanted("jetstream", "hiwave-headless") and run.rss_probe_wanted("jetstream", "hiwave")
+    for suite in ("speedometer", "motionmark", "census2x", "control"):
+        assert not run.rss_probe_wanted(suite, "hiwave-headless"), suite
+    assert not run.rss_probe_wanted("jetstream", "chrome")

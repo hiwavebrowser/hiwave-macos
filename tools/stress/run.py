@@ -1305,6 +1305,13 @@ def process_rss_mb(pid):
         return None
 
 
+def rss_probe_wanted(suite, engine):
+    """Whether this run reads the engine's resident memory on each progress event (one `ps` launch each):
+    JetStream's, whose `test` events are one per benchmark (a few dozen a run). Speedometer and MotionMark
+    post progress by the hundreds inside timed runs, so they get no probe; Chrome is several processes."""
+    return suite == "jetstream" and engine != "chrome"
+
+
 def rss_growth(progress):
     """JS-HEAP-GROWTH: per test, the engine's resident MB when it started and what it held onto: the
     next test's start minus this one's (the last test has no next start, so no growth). A test's own
@@ -1754,7 +1761,7 @@ def main():
                         trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
                         handle = start_chrome(binary, url, work, args.headed, sink, trace)
                     status = "running"
-                    if args.engine != "chrome":
+                    if rss_probe_wanted(args.suite, args.engine):
                         record.rss_probe = lambda pid=handle.proc.pid: process_rss_mb(pid)
                     # --until-exit (headless): parity-capture writes its event log
                     # when its live window (--timeout) ends, so let it end.
