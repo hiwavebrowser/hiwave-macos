@@ -71,8 +71,8 @@ read these as the whole picture:
   reaches the engine another way (module or shared parse, eval); I have not checked which. Their rows
   are left out of this table. `multi-inspector-code-load` is eval-driven, so its 27 ms parse is the same gap.
 - `compile_ms` is `Script::codeblock` only.
-- On `multi-inspector-code-load` compile is 680 ms of a 93 s run. The lazy change would fix the memory
-  of that test, not the 93 s. Where those 93 s go is not measured here.
+- The 680 ms of compile counted for `multi-inspector-code-load` is the non-eval path only. Its eval parse
+  and compile are timed in the next section: 75 s of the 93 s, so for that test the front end is the run.
 
 ## Where the 93 s of `multi-inspector-code-load` go
 
@@ -85,12 +85,18 @@ Counters added around the eval path (`builtins/eval`, `parse_eval` and the compi
 | eval parse | 120 evals, 485 MB of UTF-16 source | 32.8 s |
 | eval compile | the same 120 | 42.3 s |
 | garbage collection | 9 collections | 2.9 s |
-| everything else (script execution, the test's own work, DOM, harness) | | about 15.6 s, by subtraction |
+| everything else (script execution, the test's own work, DOM, harness) | | about 15.6 s, by subtraction (see below) |
 
 So about 80% of the run is the front end of eval: 75 s of 93.6 s. One eval of the payload alone, in a page
 with nothing else, takes 283 ms to parse and 244 ms to compile, so the 120 evals would be about 63 s on
 their own; the run spent 75 s, about 12 s more, and I have not separated that gap (a larger heap, the
 collections, or the run's other load). Garbage collection is 3%, so collecting earlier is not the lever.
+
+Two cautions on these figures. A collection that triggers inside an eval's parse or compile is counted in
+both the GC row and that eval row, so the 15.6 s remainder is understated by up to 2.9 s. And 120 evals at
+61 MB each would be 7.3 GB if every one stayed live, against the 2.6 GB resident plateau of the solo run
+(`JS-HEAP-GROWTH.md`): so the test does not keep all 120 alive at once, or freed memory is reused, or both. I
+have not separated those; the 61 MB figure is per eval whose function stays referenced.
 
 Here compile is 56% of the eval front end, against 23% to 28% on the board sites, and only 0.3% of the
 compiled functions ever run. For this test the lazy design pays on time as well as memory: the compile of
