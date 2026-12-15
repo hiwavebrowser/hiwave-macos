@@ -1227,7 +1227,7 @@ impl JsPromise {
         }
     }
 
-    #[cfg(feature = "experimental")]
+    // HIWAVE PATCH (shipped-builtins): `Array.fromAsync` awaits through this.
     pub(crate) fn await_native(
         &self,
         continuation: crate::native_function::NativeCoroutine,
