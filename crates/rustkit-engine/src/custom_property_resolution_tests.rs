@@ -294,3 +294,42 @@ fn raw_expansion_bounds_work_even_for_empty_values() {
     let _ = substitute_css_vars("var(--x17)", &vars, None, &mut invalid);
     assert!(invalid);
 }
+
+/// Blink's substitution limit counts tokens (65,536), not bytes: a `url()` or a string is one token however long.
+/// A data URI in a variable is valid in Chrome 148 at any size a page can send; only the output's memory is
+/// bounded, by a much larger byte ceiling.
+#[test]
+fn a_url_or_string_token_over_the_byte_budget_stays_valid() {
+    let data = "A".repeat(VAR_EXPANSION_BUDGET + 4096);
+    let url = format!("url(data:image/png;base64,{data})");
+    let quoted = format!("url(\"data:image/png;base64,{data}\")");
+    let string = format!("\"{data}\"");
+    let props = Engine::element_custom_properties(
+        &Arc::default(),
+        &[
+            ("--url", Some(&url)),
+            ("--quoted", Some(&quoted)),
+            ("--string", Some(&string)),
+            ("--use-url", Some("var(--url)")),
+            ("--use-quoted", Some("var(--quoted)")),
+            ("--use-string", Some("var(--string)")),
+        ],
+    );
+    assert_eq!(props.get("--use-url"), Some(url.as_str()));
+    assert_eq!(props.get("--use-quoted"), Some(quoted.as_str()));
+    assert_eq!(props.get("--use-string"), Some(string.as_str()));
+}
+
+/// The ceiling that replaces the byte budget for those tokens still stops fan-out: each level doubles a 70 KB url.
+#[test]
+fn fan_out_of_a_long_url_token_is_still_bounded() {
+    let url = format!("url(data:image/png;base64,{})", "A".repeat(70_000));
+    let mut vars = HashMap::from([("--v0".to_string(), url)]);
+    for i in 1..40 {
+        vars.insert(format!("--v{i}"), format!("var(--v{p}) var(--v{p})", p = i - 1));
+    }
+    let mut invalid = false;
+    let out = substitute_css_vars("var(--v39)", &vars, None, &mut invalid);
+    assert!(invalid, "2^39 copies of a 70 KB token must be invalid");
+    assert!(out.len() <= 64 * 1024 * 1024, "len {}", out.len());
+}
