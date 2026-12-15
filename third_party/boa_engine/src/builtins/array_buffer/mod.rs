@@ -368,6 +368,8 @@ impl ArrayBuffer {
                 .into());
         }
 
+        // An external buffer has no vector to hand back: the host's key detaches it for good.
+        self.external = None;
         Ok(self.data.take())
     }
 
@@ -850,6 +852,11 @@ impl ArrayBuffer {
         };
 
         // 5. If IsDetachedBuffer(arrayBuffer) is true, throw a TypeError exception.
+        if buf.borrow().data().live_external().is_some() {
+            return Err(JsNativeError::typ()
+                .with_message("cannot transfer a buffer whose bytes the host owns")
+                .into());
+        }
         let Some(mut bytes) = buf.borrow_mut().data_mut().data.take() else {
             return Err(JsNativeError::typ()
                 .with_message("cannot transfer a detached buffer")

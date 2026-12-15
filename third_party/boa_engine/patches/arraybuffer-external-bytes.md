@@ -13,7 +13,9 @@ detach_key, context)` (unsafe: the contract is on `ptr`, `len` and `live`). Ever
 `bytes`, `bytes_mut`, `bytes_with_len`, `data`, `is_detached`) checks the external bytes first; only
 a raw pointer is kept, and a slice is made per use. When the host clears `live` the buffer reads as
 detached (length 0), so the host may free the bytes while script holds the object. An external
-buffer is fixed-length (`resize` throws), and its detach key keeps script's `transfer()` a TypeError.
+buffer is fixed-length (`resize` throws); script's `transfer()` is a TypeError (the detach key, and a
+message that says the host owns the bytes); the host's `detach(key)` drops the view for good.
+rustkit-wasm gives a 0-page memory a maximum of 0, so wasm cannot grow it under an empty buffer.
 
 **Cost.** One `Option` test in each buffer accessor; none on an owned buffer's data path beyond it.
 

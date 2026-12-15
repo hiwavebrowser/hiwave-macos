@@ -899,6 +899,10 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
             if realm.memory_bytes.get().saturating_add(len) > MAX_REALM_MEMORY {
                 return Err(JsNativeError::range().with_message("WebAssembly.Memory(): could not allocate memory").into());
             }
+            // A memory with no pages is capped at none: the limiter lets any memory grow from 0 (module-defined
+            // ones need that), and wasm growing this one would leave script an empty buffer over pages wasm
+            // holds. JS `grow(n > 0)` is refused already (W1).
+            let maximum = if initial == 0 { Some(0) } else { maximum };
             let ty = wasmi::MemoryType::new(initial, maximum);
             // wasmi owns the bytes; the `ArrayBuffer` only views them (below).
             let memory = realm
@@ -914,7 +918,8 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
             let key = JsValue::from(boa_engine::JsSymbol::new(Some(js_string!("wasm memory"))).ok_or_else(JsNativeError::typ)?);
             // SAFETY (docs/design/WASM-W1.md, "Memory"): `ptr` is wasmi's own storage for this memory,
             // `size` bytes long. It does not move while the store lives: the store's `ResourceLimiter`
-            // refuses every growth of a memory that has pages, so wasmi never reallocates it. The store
+            // refuses every growth of a memory that has pages, and a memory made with none has a maximum of
+            // none (above), so wasmi never reallocates it. The store
             // is owned by the realm, and `WasmRealm::drop` clears `memory_live` before the store is
             // dropped, which detaches the buffer. The buffer holds the raw pointer only and no `&mut` of
             // ours covers these bytes, so script's writes and wasmi's accesses never invalidate each other.
