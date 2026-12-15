@@ -195,6 +195,9 @@ class Record:
         self.last = time.time()
         self.last_path = None
         self.progress = []
+        # JS-HEAP-GROWTH: a callable giving the engine process's resident MB (set once it runs), read on
+        # each progress event so a test's start carries what the engine held when it began.
+        self.rss_probe = None
         self.errors = []
         self.result = None
         self.done_score = None
@@ -280,6 +283,8 @@ def make_handler(root, record, inject_page, inject_html):
                 if str(data.get("event", "")).startswith("c2x-"):
                     # census2x's clock check compares the page's clock with this one, to the ms.
                     data["t_ms"] = round((arrived - record.t0) * 1000.0, 2)
+                if record.rss_probe is not None:
+                    data["rss_mb"] = record.rss_probe()
                 record.progress.append(data)
             elif path == "/__stress/error":
                 data["t"] = record.at()
@@ -1290,6 +1295,31 @@ def stage_split(engine, work):
         return {"error": "%s: %s" % (type(e).__name__, str(e)[:200])}
 
 
+def process_rss_mb(pid):
+    """Resident memory of `pid` in MB (a process this run started), or None. `ps -o rss=` reads KiB on
+    macOS and Linux alike; the engine is one process (its threads share the number)."""
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5).stdout
+        return round(int(out.split()[0]) / 1024.0, 1)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def rss_growth(progress):
+    """JS-HEAP-GROWTH: per test, the engine's resident MB when it started and what it held onto: the
+    next test's start minus this one's (the last test has no next start, so no growth). A test's own
+    growth is the difference between consecutive `test` events, so it includes what that test left
+    behind, not its peak. [{"test", "t", "rss_mb", "grew_mb"}] in run order; events without a reading
+    are left out."""
+    starts = [p for p in progress if p.get("event") == "test" and isinstance(p.get("rss_mb"), (int, float))]
+    rows = []
+    for i, p in enumerate(starts):
+        nxt = starts[i + 1]["rss_mb"] if i + 1 < len(starts) else None
+        rows.append({"test": str(p.get("test")), "t": p.get("t"), "rss_mb": p["rss_mb"],
+                     "grew_mb": None if nxt is None else round(nxt - p["rss_mb"], 1)})
+    return rows
+
+
 def frames_by_test(progress):
     """MotionMark: what each finished test measured (reporter.js `motionmarkFrames`), by test name."""
     return {str(p.get("test")): p["frames"] for p in progress if p.get("event") == "test-done" and p.get("frames")}
@@ -1724,6 +1754,8 @@ def main():
                         trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
                         handle = start_chrome(binary, url, work, args.headed, sink, trace)
                     status = "running"
+                    if args.engine != "chrome":
+                        record.rss_probe = lambda pid=handle.proc.pid: process_rss_mb(pid)
                     # --until-exit (headless): parity-capture writes its event log
                     # when its live window (--timeout) ends, so let it end.
                     until_exit = args.until_exit and args.engine == "hiwave-headless"
@@ -1858,6 +1890,7 @@ def main():
         "engine_errors_refused": log_console_refused(work / "app.log") if handle is not None else 0,
         # MotionMark: frames by complexity for each finished test.
         "frames": frames_by_test(record.progress),
+        "rss_by_test": rss_growth(record.progress),
         "off_machine": left,
         "discarded_score": discarded_score,
         # Every HIWAVE_ variable the engine was started with (the suite's own, --env, the shell's).
