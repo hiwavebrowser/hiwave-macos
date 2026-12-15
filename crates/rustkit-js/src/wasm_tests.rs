@@ -97,6 +97,40 @@ fn imports_their_errors_and_traps() {
     );
 }
 
+/// A panic in an imported function (here a host function of the embedder that panics) must reach the
+/// page as an error thrown from the import, not take the process down: wasmi's `call_imported` cannot
+/// unwind, so before the host closure caught it the panic aborted the whole process ("panic in a
+/// function that cannot unwind"). The realm is usable afterwards, and a nested call level is too.
+#[test]
+fn a_panic_in_an_imported_function_is_a_js_error_not_an_abort() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 1, Box::new(|_| panic!("boom from the host"))).expect("register");
+    assert_eq!(
+        eval(&mut rt, &format!("var m = new WebAssembly.Module({IMP}), r = []; \
+            var i = new WebAssembly.Instance(m, {{ env: {{ f: hostPanics }} }}); \
+            try {{ i.exports.g(1); r.push('no throw'); }} catch (e) {{ r.push(e.constructor.name + ':' + e.message); }} \
+            r.push(typeof WebAssembly.Instance); \
+            var ok = new WebAssembly.Instance(m, {{ env: {{ f: x => x + 1 }} }}); r.push(ok.exports.g(41)); \
+            try {{ i.exports.g(2); r.push('no throw'); }} catch (e) {{ r.push('again:' + (e instanceof Error)); }} \
+            r.join('|')")),
+        "Error:WebAssembly: an imported function panicked: boom from the host|function|42|again:true"
+    );
+}
+
+/// The same, through instantiation: a start function whose import panics throws from `new Instance`, and
+/// the contexts stack is back to empty after it (the next instantiation runs).
+#[test]
+fn a_panic_in_a_start_functions_import_is_a_js_error_from_the_constructor() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 0, Box::new(|_| panic!("boom in start"))).expect("register");
+    assert_eq!(
+        eval(&mut rt, "var bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,2,7,1,1,101,1,102,0,0,3,2,1,0,8,1,1,10,6,1,4,0,16,0,11]), calls = 0, r = []; \
+            try { new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f: hostPanics } }); r.push('no throw'); } catch (e) { r.push(e.constructor.name + ':' + e.message); } \
+            new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f: () => { calls++; } } }); r.push(calls); r.join('|')"),
+        "Error:WebAssembly: an imported function panicked: boom in start|1"
+    );
+}
+
 /// Chrome: instantiate(bytes) resolves {module, instance}; instantiate(module)
 /// resolves an Instance; compile resolves a Module.
 #[test]

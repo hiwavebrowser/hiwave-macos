@@ -552,6 +552,17 @@ impl Drop for PopCaller {
     }
 }
 
+/// The JS error a panic in an imported function becomes: an `Error` that says so, with the panic's
+/// own message when it is a string (the `&str` or `String` a `panic!` carries).
+fn host_panic_error(payload: &(dyn std::any::Any + Send)) -> boa_engine::JsError {
+    let what = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic".to_string());
+    JsNativeError::error().with_message(format!("WebAssembly: an imported function panicked: {what}")).into()
+}
+
 /// The host function for import `index` of type `ty`: calls the JS function
 /// in the context of the call level that started the wasm below us.
 fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, index: usize) -> wasmi::Func {
@@ -570,36 +581,45 @@ fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, ind
                 return Err(wasmi::Error::new("js"));
             }
         };
-        // This host function's `Caller` is the one a nested export call (or
-        // an instantiation) of this realm goes through, while the JS runs.
-        let raw = (&mut caller as *mut wasmi::Caller<'_, HostData>).cast::<Caller>();
-        // Popped when this scope ends by any path, an unwind included: the JS call below can
-        // panic, and an entry left behind points at a `Caller` that dies with this frame.
-        let live = push_caller(realm, raw);
-        let returned = function.call(&JsValue::undefined(), &args, context);
-        // Popped here on the normal path, as before: converting the result below can run page JS
-        // (`valueOf`), and that must not see this `Caller` as the live one. The guard still pops on
-        // an unwind out of the call above.
-        drop(live);
-        let converted = returned.and_then(|value| match result_types.len() {
-            0 => Ok(()),
-            1 => {
-                results[0] = to_wasm(&value, result_types[0], context)?;
-                Ok(())
-            }
-            n => {
-                // Several results: the JS function returns them as an iterable.
-                let list = value
-                    .as_object()
-                    .map(|o| JsArray::from_object(o.clone()))
-                    .transpose()?
-                    .ok_or_else(|| JsNativeError::typ().with_message("multi-value import must return an array"))?;
-                for i in 0..n {
-                    results[i] = to_wasm(&list.get(i as u64, context)?, result_types[i], context)?;
+        // A panic in the JS call (a host function of the embedder, the engine) must not unwind into
+        // wasmi: its `call_imported` cannot unwind, so it would abort the whole process. It is caught
+        // here and surfaces to the page as an error thrown from the import, like a JS `throw`.
+        // `AssertUnwindSafe`: what the closure touches is the store (`caller`, `results`) and the
+        // JS context. The store is left as the call found it (the guard pops its `Caller`, the pending
+        // error is set below), and the context is the embedder's, which owns its own state after a panic.
+        let converted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> JsResult<()> {
+            // This host function's `Caller` is the one a nested export call (or
+            // an instantiation) of this realm goes through, while the JS runs.
+            let raw = (&mut caller as *mut wasmi::Caller<'_, HostData>).cast::<Caller>();
+            // Popped when this scope ends by any path, an unwind included: the JS call below can
+            // panic, and an entry left behind points at a `Caller` that dies with this frame.
+            let live = push_caller(realm, raw);
+            let returned = function.call(&JsValue::undefined(), &args, context);
+            // Popped here on the normal path, as before: converting the result below can run page JS
+            // (`valueOf`), and that must not see this `Caller` as the live one. The guard still pops on
+            // an unwind out of the call above.
+            drop(live);
+            returned.and_then(|value| match result_types.len() {
+                0 => Ok(()),
+                1 => {
+                    results[0] = to_wasm(&value, result_types[0], context)?;
+                    Ok(())
                 }
-                Ok(())
-            }
-        });
+                n => {
+                    // Several results: the JS function returns them as an iterable.
+                    let list = value
+                        .as_object()
+                        .map(|o| JsArray::from_object(o.clone()))
+                        .transpose()?
+                        .ok_or_else(|| JsNativeError::typ().with_message("multi-value import must return an array"))?;
+                    for i in 0..n {
+                        results[i] = to_wasm(&list.get(i as u64, context)?, result_types[i], context)?;
+                    }
+                    Ok(())
+                }
+            })
+        }))
+        .unwrap_or_else(|payload| Err(host_panic_error(payload.as_ref())));
         converted.map_err(|e| {
             caller.data_mut().pending = Some(e);
             wasmi::Error::new("js")
