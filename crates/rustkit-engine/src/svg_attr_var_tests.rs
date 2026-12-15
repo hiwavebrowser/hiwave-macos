@@ -102,7 +102,7 @@ fn fill_var_from_an_ancestor_rule() {
     assert_eq!(computed(&html).0, "rgb(242, 245, 243)");
 }
 
-/// Chrome 159 agreed on the fill in CSSOM and the actual pixels. The
+/// Chrome for Testing 148.0.7778.216 agrees on the fill in CSSOM and the actual pixels. The
 /// stylesheet paint pass used to read only the document's raw root map.
 #[test]
 fn an_author_paint_rule_uses_the_same_variables_as_an_attribute() {

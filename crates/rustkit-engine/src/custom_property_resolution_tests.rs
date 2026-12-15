@@ -1,4 +1,5 @@
-//! Chrome 159.0.8154.58 widths from the same documents. Read geometry
+//! Chrome for Testing 148.0.7778.216 widths from the same documents (the batch lead re-read all 67
+//! pinned values on 148: all matched, PR comment 7750343084). Read geometry
 //! through script so the tests cover both the cascade and layout.
 
 use super::*;
@@ -209,7 +210,7 @@ fn important_revert_layer_does_not_select_a_later_important_layer() {
     assert_widths(&mut engine, view, &[("test", 45)]);
 }
 
-// Chrome 159.0.8154.59 gave the same widths for all six orders.
+// Chrome for Testing 148.0.7778.216 gives the same widths for all six orders.
 // A cycle may close through a dependency whose own frame already returned.
 // Only a selected fallback can introduce a new edge.
 #[test]
