@@ -513,9 +513,11 @@ fn with_context_pushed<R>(
 ///
 /// The push and the pop are one thing so a path cannot have one without the other. A host function
 /// whose JS call panicked used to leave its `*mut Caller` on the stack: the next `with_store` on this
-/// thread (a later call into the realm, after the panic was caught) built a `&mut Caller` from a pointer
-/// into a dead frame, a use-after-free (Miri, Tree Borrows: "constructing invalid value of type
-/// &mut Caller<HostData>: dangling reference").
+/// thread (a later call into the realm, after the panic was caught) would build a `&mut Caller` from a
+/// pointer into a frame that no longer exists, which is undefined behaviour (Miri, Tree Borrows,
+/// reports "constructing invalid value of type &mut Caller<HostData>: dangling reference"). Where
+/// wasmi cannot unwind through a host function the panic aborts first; the guard keeps the stack
+/// right for a build that can.
 fn push_caller(realm: u64, raw: *mut Caller) -> PopCaller {
     CALLERS.with(|c| c.borrow_mut().entry(realm).or_default().push(raw));
     PopCaller { realm, raw }
@@ -1127,7 +1129,7 @@ mod tests {
 
     const HEADER: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0];
 
-    /// WASM-CALLER-UNWIND. The host function's own panic cannot be driven through wasmi here (its
+    /// The host function's own panic cannot be driven through wasmi here (its
     /// `call_imported` handler cannot unwind, so a panic aborts the process in this build); the
     /// push/pop pair is tested as the unit it is, and Miri's host_func probe covers the whole path.
     fn live_callers(realm: u64) -> usize {
