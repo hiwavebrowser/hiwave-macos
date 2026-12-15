@@ -140,8 +140,9 @@ What it says:
   to about 20 s of parse. That would leave roughly 13 s to 33 s of the 75 s. An upper bound on the saving, not a
   prediction.
 
-Cautions: the timer adds two clock reads per token fill (523 thousand fills on the payload); the same eval
-parse measured 283 ms without the lexing timer, 292 ms with, so the overhead on the parse is small but is not
+Cautions: the timer adds two clock reads per token fill (523 thousand fills on the payload); the payload
+wrapped in a function parsed in 283 ms without the lexing timer and the bare payload in 292 ms with it: different
+inputs, so that is not a clean overhead measure, only a sign that it is small (at most a few percent); it is not
 zero in the lexing figure. A bare eval of the payload compiled in 127 ms here against 244 ms when it was wrapped
 in a function earlier; I have not explained the difference.
 
