@@ -380,6 +380,18 @@ fn a_stylesheet_link_in_the_markup_fires_load() {
     assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "markup:load");
 }
 
+#[test]
+fn a_combined_preload_and_stylesheet_fires_once() {
+    let (mut engine, view, server, rt) = served_page(
+        r#"<!doctype html><script>window.__ev=[]</script>
+        <link rel="preload stylesheet" as=style href=/s.css onload="__ev.push('combined:load')">
+        <div id=t></div>"#,
+    );
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "combined:load");
+    assert_eq!(width(&mut engine, view, "t"), "77");
+    assert_eq!(server.served("/s.css").len(), 1);
+}
+
 // ---- Pins for the once-per-URL bookkeeping (#1661 R1 nits). These pass on
 // the fix as Prometheus probed them against Chrome 148; they hold it there.
 
@@ -404,6 +416,45 @@ fn a_stylesheet_links_href_change_fires_again() {
     assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "l:load");
     engine.execute_script(view, "l.setAttribute('href', '/missing.css');").expect("re-point");
     assert_eq!(pump_until_events(&rt, &mut engine, view, 2), "l:error l:load");
+}
+
+/// Both markup links have outcomes when their events are queued. A's
+/// listener replaces B's resource before B's event can go out.
+#[test]
+fn an_earlier_listener_repointing_a_link_suppresses_its_old_load() {
+    let (mut engine, view, _server, rt) = served_page(PAGE_AB);
+    engine
+        .execute_script(
+            view,
+            "window.__ev = []; var b = document.getElementById('b'); \
+             document.getElementById('a').onload = function () { \
+                 __ev.push('a:load'); b.setAttribute('href', '/missing.css'); \
+             }; \
+             b.onload = b.onerror = function (e) { __ev.push('b:' + e.type); };",
+        )
+        .expect("listen");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 2), "a:load b:error");
+}
+
+/// Even when script keeps a reference to the detached owner, skip it
+/// without skipping or redelivering the next link in the batch.
+#[test]
+fn an_earlier_listener_removing_a_link_skips_only_that_link() {
+    let (mut engine, view, _server, rt) = served_page(PAGE_AB);
+    engine
+        .execute_script(
+            view,
+            &format!(
+                "window.__ev = []; var b = document.getElementById('b'); \
+                 document.getElementById('a').onload = function () {{ __ev.push('a:load'); b.remove(); }}; \
+                 b.onload = function () {{ __ev.push('b:load'); }}; {}",
+                noted("c", "/s.css")
+            ),
+        )
+        .expect("listen");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 2), "a:load c:load");
+    rt.block_on(engine.pump_live(view, 16));
+    assert_eq!(read(&mut engine, view, "__ev.join(' ')"), "a:load c:load");
 }
 
 /// A link removed before its sheet lands hears nothing.
