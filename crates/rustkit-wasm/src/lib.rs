@@ -421,9 +421,7 @@ fn call_func(realm: &WasmRealm, func: wasmi::Func, args: &[JsValue], context: &m
             return Err((None, Some(overflow())));
         }
         let context_ptr = context as *mut Context;
-        ctx.data_mut().contexts.push(context_ptr);
-        let r = run_in_slices(&mut ctx, func, &params, &mut results, context_ptr);
-        ctx.data_mut().contexts.pop();
+        let r = with_context_pushed(&mut ctx, context_ptr, |ctx| run_in_slices(ctx, func, &params, &mut results, context_ptr));
         r.map_err(|e| match e {
             Stop::Wasm(e) => (Some(e), ctx.data_mut().pending.take()),
             Stop::Interrupted(stop) => (None, Some(stop)),
@@ -492,6 +490,25 @@ fn run_in_slices(
     }
 }
 
+/// Runs `f` with `context` on the store's `contexts` stack (the JS context a host function calls back
+/// into) and takes it off again on every exit: when `f` panics the stack is popped and the panic goes on.
+/// The same hole as `CALLERS` had, with the same push-then-pop shape: a panic out of `f` left the
+/// pointer on the stack and counted it toward `MAX_NESTING` for good. The pointer is the one JS context
+/// of the runtime, so a stale entry was not dangling, only wrong.
+fn with_context_pushed<R>(
+    ctx: &mut wasmi::StoreContextMut<'_, HostData>,
+    context: *mut Context,
+    f: impl FnOnce(&mut wasmi::StoreContextMut<'_, HostData>) -> R,
+) -> R {
+    ctx.data_mut().contexts.push(context);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut *ctx)));
+    ctx.data_mut().contexts.pop();
+    match outcome {
+        Ok(r) => r,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
 /// Puts `raw` on this realm's `CALLERS` stack and returns the guard that takes it off again.
 ///
 /// The push and the pop are one thing so a path cannot have one without the other. A host function
@@ -501,23 +518,28 @@ fn run_in_slices(
 /// &mut Caller<HostData>: dangling reference").
 fn push_caller(realm: u64, raw: *mut Caller) -> PopCaller {
     CALLERS.with(|c| c.borrow_mut().entry(realm).or_default().push(raw));
-    PopCaller { realm }
+    PopCaller { realm, raw }
 }
 
-/// Pops this realm's innermost `CALLERS` entry when it goes out of scope, on every path.
+/// Takes its own entry off this realm's `CALLERS` stack when it goes out of scope, on every path.
 struct PopCaller {
     realm: u64,
+    raw: *mut Caller,
 }
 
 impl Drop for PopCaller {
     fn drop(&mut self) {
         // `try_with` and `try_borrow_mut`: this can run while the thread unwinds or exits, and a
-        // second panic there would abort. If the entry cannot be reached the realm's own drop
-        // removes the whole vector.
+        // second panic there would abort. The borrow is never held across a host call, so it is only
+        // contended if the realm's own drop is mid-removal, and that removes the whole vector.
         let _ = CALLERS.try_with(|c| {
             if let Ok(mut map) = c.try_borrow_mut() {
                 if let Some(v) = map.get_mut(&self.realm) {
-                    v.pop();
+                    // This guard's own entry, innermost first: with the guards nested as they run it
+                    // is the top one, and if it is not, the entry that is must not be the one removed.
+                    if let Some(at) = v.iter().rposition(|p| *p == self.raw) {
+                        v.remove(at);
+                    }
                 }
             }
         });
@@ -752,16 +774,17 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
                         }
                     }
                 }
-                ctx.data_mut().contexts.push(context_ptr);
                 // wasmi runs a start function with a plain call, which can't be
                 // resumed after a slice: it gets unlimited fuel, so a start
                 // function that never ends is not stopped (stated W1 gap; a
                 // wasm call already running around this one gets a fresh slice
                 // back below and is stopped at its next one).
-                let _ = ctx.set_fuel(u64::MAX);
-                let started = linker.instantiate_and_start(&mut ctx, &module);
-                let _ = ctx.set_fuel(FUEL_SLICE);
-                ctx.data_mut().contexts.pop();
+                let started = with_context_pushed(&mut ctx, context_ptr, |ctx| {
+                    let _ = ctx.set_fuel(u64::MAX);
+                    let started = linker.instantiate_and_start(&mut *ctx, &module);
+                    let _ = ctx.set_fuel(FUEL_SLICE);
+                    started
+                });
                 let instance = started.map_err(|e| match ctx.data_mut().pending.take() {
                     // The start function's JS import threw: that, unchanged.
                     Some(pending) => pending,
@@ -1123,6 +1146,47 @@ mod tests {
         }));
         assert!(unwound.is_err());
         assert_eq!(live_callers(realm), 0, "a panic left the entry behind: with_store would use a dangling Caller");
+    }
+
+    #[test]
+    fn a_guard_takes_off_its_own_entry_not_whatever_is_on_top() {
+        let realm = 9_000_003;
+        let (mut a, mut b) = (0u8, 0u8);
+        let (pa, pb) = ((&mut a as *mut u8).cast::<super::Caller>(), (&mut b as *mut u8).cast::<super::Caller>());
+        let first = super::push_caller(realm, pa);
+        let second = super::push_caller(realm, pb);
+        // Dropped out of order: `first` goes while `second` is on top. A bare pop() removed `second`'s.
+        drop(first);
+        let top = || super::CALLERS.with(|c| c.borrow().get(&realm).and_then(|v| v.last().copied()));
+        assert_eq!(top(), Some(pb), "the entry still in use is still there");
+        assert_eq!(live_callers(realm), 1);
+        drop(second);
+        assert_eq!(live_callers(realm), 0);
+    }
+
+    /// The contexts stack has the same push-then-pop shape: a panic out of the call must not leave the
+    /// pointer on it, where it would count toward MAX_NESTING for the life of the realm.
+    #[test]
+    fn a_context_pushed_for_a_call_is_popped_when_the_call_panics() {
+        let engine = wasmi::Engine::default();
+        let data = super::HostData { realm: 9_000_004, imports: Vec::new(), contexts: Vec::new(), pending: None, limits: super::Limits { allocated: 0 } };
+        let mut store = wasmi::Store::new(&engine, data);
+        let mut fake = 0u8;
+        let ptr = (&mut fake as *mut u8).cast::<boa_engine::Context>();
+        {
+            let mut ctx = wasmi::AsContextMut::as_context_mut(&mut store);
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::with_context_pushed(&mut ctx, ptr, |ctx| {
+                    assert_eq!(ctx.data().contexts.len(), 1, "it is on the stack while the call runs");
+                    panic!("the call panicked");
+                })
+            }));
+            assert!(unwound.is_err(), "the panic goes on");
+            assert_eq!(ctx.data().contexts.len(), 0, "a panic left its context on the stack");
+            let ok = super::with_context_pushed(&mut ctx, ptr, |ctx| ctx.data().contexts.len());
+            assert_eq!(ok, 1);
+            assert_eq!(ctx.data().contexts.len(), 0, "popped on the normal path too");
+        }
     }
 
     #[test]
