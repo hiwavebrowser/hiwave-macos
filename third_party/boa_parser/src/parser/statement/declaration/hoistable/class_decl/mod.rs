@@ -863,7 +863,8 @@ where
                 }
             }
             // HIWAVE PATCH (escaped-class-modifiers): Chrome 148 accepts an escaped `get`/`set` as a field name
-            // before `*` (a generator method) and rejects it before any other element name.
+            // before `*` on the next line (a generator method; on the same line the field's missing `;` is a
+            // SyntaxError) and rejects it before any other element name.
             TokenKind::IdentifierName((Sym::GET | Sym::SET, ContainsEscapeSequence(true)))
                 if is_keyword && !next_is_mul =>
             {

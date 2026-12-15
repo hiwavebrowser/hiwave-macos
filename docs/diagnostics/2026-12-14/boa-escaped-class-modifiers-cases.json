@@ -58,5 +58,9 @@
  "set_field_before_generator": {
   "setup": "",
   "read": "var B=String.fromCharCode(92); function E(s){ try { return String((0,eval)('(function(){'+s.split('@').join(B)+'})()')); } catch (e) { return e.name; } } return E('class C { static se@u0074\\n *g(){} } return Object.keys(C) + \"|\" + typeof C.prototype.g')"
+ },
+ "get_then_generator_same_line": {
+  "setup": "",
+  "read": "var B=String.fromCharCode(92); function E(s){ try { return String((0,eval)('(function(){'+s.split('@').join(B)+'})()')); } catch (e) { return e.name; } } return E('class C { ge@u0074 *g(){} } return typeof C')"
  }
 }

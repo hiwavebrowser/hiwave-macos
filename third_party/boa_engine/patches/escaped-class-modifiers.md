@@ -11,6 +11,6 @@ line is still a SyntaxError because no `;` separates the two elements. The escap
 when the next token is `*`. Chrome rejects an escaped `get`/`set` before an element name although the spec allows ASI
 there, so 20 test262 files (`escaped-get-*` and `escaped-set-*` ASI cases) keep failing, as they do in Chrome.
 
-**Tests.** `crates/rustkit-js/tests/escaped_class_modifiers.rs` (15 cases, Chrome for Testing 148.0.7778.216;
+**Tests.** `crates/rustkit-js/tests/escaped_class_modifiers.rs` (16 cases, Chrome for Testing 148.0.7778.216;
 `docs/diagnostics/2026-12-14/boa-escaped-class-modifiers-probe.mjs`), 4 of 15 differ before and all pass after.
 test262 (pin `2e58f87d8`): 56 runs flip to PASS, the 28 files Chrome passes.
