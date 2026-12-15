@@ -13632,9 +13632,10 @@ impl DisplayList {
         // border box but outside the padding-box clip.
         let before_bars = self.commands.len();
         self.commands.extend(scroll::scrollbar_commands(layout_box));
-        // Checked again here: a slot is pushed when its scroller closes, so a scroller nested in
-        // another that opened at the boundary has taken the last slot by the time the outer one
-        // closes. Checked only at open, 128 outer-and-inner pairs recorded 129.
+        // Checked again here: a slot is pushed when its scroller closes, and the inner of two nested
+        // scrollers closes first. With 127 slots taken, both open under the cap; the inner closes into
+        // the 128th and the outer, closing last, finds the list full and gets no slot (a change to the
+        // outer is a full build). Checked only at open, the outer recorded a 129th.
         if let Some(start) = panel_start.filter(|_| self.panels.len() < panel::MAX_PANELS) {
             self.panels.push(panel::Slot {
                 node: layout_box.node_id.unwrap(),
