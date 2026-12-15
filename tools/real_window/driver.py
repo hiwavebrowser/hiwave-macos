@@ -3459,8 +3459,16 @@ class Driver:
         # listener switches and cancels the key, so the menu never sees it (tab_shortcuts.rs: by
         # design). The page is given the keyboard again first, by a click in its content (not
         # e3_focus: the text field is on the keys page, and this tab is a blank one).
-        self.hw("click", pid, w * 0.7, h * 0.5)
+        # The blank tab shows the new-tab page (ABOUT_HTML), which has a link to ko-fi.com in its
+        # middle: a click there opened a sixth tab, so the last tab was the active one and Cmd+9
+        # rightly had nothing to select (tab_for_shortcut: "the active tab is not selected again").
+        # So the click goes in the left margin, outside the page's 720 px centred column (a quarter of the way into it), and the case says
+        # so if it still made a tab.
+        log_from = len(self.app.log_text())
+        self.hw("click", pid, max(4, (w - 720) / 4), h * 0.5)
         time.sleep(0.4)
+        self.expect(c, "the click that gives the page the keyboard opened no tab",
+                    not re.search(r"Created tab: TabId", self.app.log_text()[log_from:]))
         self.m1d_press(c, "Cmd+9 with the page focused", 25, ["cmd"], made[3], "select_last_tab")
         time.sleep(1.0)
         self.e3_focus(c, pid, w, h)
