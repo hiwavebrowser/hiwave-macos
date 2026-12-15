@@ -3454,7 +3454,14 @@ class Driver:
         if not self.e3_focus(c, pid, w, h):
             return
         self.m1d_press(c, "Cmd+3 in a page text field", 20, ["cmd"], made[1], "select_tab_3")
-        self.m1d_press(c, "Cmd+9", 25, ["cmd"], made[3], "select_last_tab")
+        # Cmd+3 lands on a tab Cmd+T made, and a new tab's address bar takes the keyboard
+        # (NEWTAB-URL-NO-LOAD). Cmd+9 pressed from there reaches the chrome, whose own Cmd+1..9
+        # listener switches and cancels the key, so the menu never sees it (tab_shortcuts.rs: by
+        # design). The page is given the keyboard again first, by a click in its content (not
+        # e3_focus: the text field is on the keys page, and this tab is a blank one).
+        self.hw("click", pid, w * 0.7, h * 0.5)
+        time.sleep(0.4)
+        self.m1d_press(c, "Cmd+9 with the page focused", 25, ["cmd"], made[3], "select_last_tab")
         time.sleep(1.0)
         self.e3_focus(c, pid, w, h)
         # Ctrl let go before Tab: the release carries no Ctrl (R1 nit 1).
