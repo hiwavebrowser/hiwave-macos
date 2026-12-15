@@ -4,8 +4,8 @@
 panel-edit path if the engine took that path, so a registry case with `expect_panel_edits` is not
 scored when the capture's `panel_edits` is 0 or absent: a pass would say nothing about the path.
 
-The case is not registered until its pinned Chrome baseline exists (the Mac-captured set), so this
-guard registers it in memory, as test_capture_args_reach_the_capture.py does for the Inspector.
+The case is registered (scope `coverage`, test_coverage_scope.py); these guards register it again in
+memory so they hold whatever the registry says.
 """
 
 import json
@@ -25,7 +25,7 @@ CASE = {
     "html": HTML,
     "width": 800,
     "height": 600,
-    "scope": "micro",
+    "scope": "coverage",
     "capture_args": ["--run-inline-scripts", "--live-ms", "400"],
     "expect_panel_edits": True,
 }
