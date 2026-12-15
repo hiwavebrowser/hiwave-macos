@@ -103,6 +103,15 @@ fn this_stack<T: StackData>(this: &JsValue, method: &str) -> JsResult<JsObject> 
         })
 }
 
+/// The data of a stack object `this_stack` has already checked (a TypeError, not a panic, if it is not).
+fn data_ref<T: StackData>(o: &JsObject) -> JsResult<impl std::ops::Deref<Target = T> + '_> {
+    o.downcast_ref::<T>().ok_or_else(|| js_error!(TypeError: "not a {}", T::STACK_NAME))
+}
+
+fn data_mut<T: StackData>(o: &JsObject) -> JsResult<impl std::ops::DerefMut<Target = T> + '_> {
+    o.downcast_mut::<T>().ok_or_else(|| js_error!(TypeError: "not a {}", T::STACK_NAME))
+}
+
 /// `GetDisposeMethod ( V, hint )`.
 fn get_dispose_method(v: &JsValue, hint: Hint, context: &mut Context) -> JsResult<Option<JsObject>> {
     match hint {
@@ -230,7 +239,7 @@ fn await_then(state: &Shared, value: JsValue, context: &mut Context) -> JsResult
         context.realm(),
         NativeFunction::from_copy_closure_with_captures(
             |_this, _args, state: &Shared, context| {
-                continue_dispose(state, context);
+                run_dispose(state, context);
                 Ok(JsValue::undefined())
             },
             state.clone(),
@@ -244,7 +253,7 @@ fn await_then(state: &Shared, value: JsValue, context: &mut Context) -> JsResult
         NativeFunction::from_copy_closure_with_captures(
             |_this, args, state: &Shared, context| {
                 record(state, args.get_or_undefined(0).clone(), context);
-                continue_dispose(state, context);
+                run_dispose(state, context);
                 Ok(JsValue::undefined())
             },
             state.clone(),
@@ -266,7 +275,7 @@ fn record(state: &Shared, error: JsValue, context: &mut Context) {
 }
 
 /// The loop of `DisposeResources` for an async stack, up to its next `Await`, or to the end.
-fn continue_dispose(state: &Shared, context: &mut Context) {
+fn continue_dispose(state: &Shared, context: &mut Context) -> JsResult<()> {
     loop {
         let next = state.borrow_mut().stack.pop();
         let Some(resource) = next else { break };
@@ -276,15 +285,15 @@ fn continue_dispose(state: &Shared, context: &mut Context) {
                     // The result is awaited; a throw there is a throw completion too.
                     state.borrow_mut().has_awaited = true;
                     match await_then(state, result, context) {
-                        Ok(()) => return,
+                        Ok(()) => return Ok(()),
                         Err(e) => {
-                            let error = e.into_opaque(context).unwrap_or_default();
+                            let error = e.into_opaque(context)?;
                             record(state, error, context);
                         }
                     }
                 }
                 Err(e) => {
-                    let error = e.into_opaque(context).unwrap_or_default();
+                    let error = e.into_opaque(context)?;
                     record(state, error, context);
                 }
             },
@@ -299,9 +308,9 @@ fn continue_dispose(state: &Shared, context: &mut Context) {
     if needs && !has {
         state.borrow_mut().has_awaited = true;
         match await_then(state, JsValue::undefined(), context) {
-            Ok(()) => return,
+            Ok(()) => return Ok(()),
             Err(e) => {
-                let error = e.into_opaque(context).unwrap_or_default();
+                let error = e.into_opaque(context)?;
                 record(state, error, context);
             }
         }
@@ -310,11 +319,22 @@ fn continue_dispose(state: &Shared, context: &mut Context) {
         let mut s = state.borrow_mut();
         (s.completion.take(), s.capability.clone())
     };
-    // A promise capability's resolving functions do not throw.
-    drop(match completion {
-        Some(error) => capability.reject().call(&JsValue::undefined(), &[error], context),
-        None => capability.resolve().call(&JsValue::undefined(), &[JsValue::undefined()], context),
-    });
+    match completion {
+        Some(error) => capability.reject().call(&JsValue::undefined(), &[error], context)?,
+        None => capability.resolve().call(&JsValue::undefined(), &[JsValue::undefined()], context)?,
+    };
+    Ok(())
+}
+
+/// `continue_dispose` where nothing can take its error: an engine error (not a script throw) rejects the
+/// promise `disposeAsync` returned, with that error.
+fn run_dispose(state: &Shared, context: &mut Context) {
+    if let Err(e) = continue_dispose(state, context) {
+        let capability = state.borrow().capability.clone();
+        if let Ok(reason) = e.into_opaque(context) {
+            drop(capability.reject().call(&JsValue::undefined(), &[reason], context));
+        }
+    }
 }
 
 // ---- the shared methods, generic over the two stacks ----
@@ -335,7 +355,7 @@ fn use_<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) -
     let value = args.get_or_undefined(0);
     let object = this_stack::<T>(this, "use")?;
     {
-        let data = object.downcast_ref::<T>().expect("checked");
+        let data = data_ref::<T>(&object)?;
         if data.disposed() {
             return Err(js_error!(ReferenceError: "{}.prototype.use: the stack is already disposed", T::STACK_NAME));
         }
@@ -343,7 +363,7 @@ fn use_<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) -
     // GetDisposeMethod can run script: build the record before borrowing the stack again.
     let mut added = Vec::new();
     add_value(&mut added, value, T::HINT, context)?;
-    object.downcast_mut::<T>().expect("checked").stack_mut().append(&mut added);
+    data_mut::<T>(&object)?.stack_mut().append(&mut added);
     Ok(value.clone())
 }
 
@@ -351,7 +371,7 @@ fn adopt<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) 
     let value = args.get_or_undefined(0).clone();
     let on_dispose = args.get_or_undefined(1);
     let object = this_stack::<T>(this, "adopt")?;
-    if object.downcast_ref::<T>().expect("checked").disposed() {
+    if data_ref::<T>(&object)?.disposed() {
         return Err(js_error!(ReferenceError: "{}.prototype.adopt: the stack is already disposed", T::STACK_NAME));
     }
     let callback = on_dispose
@@ -369,9 +389,7 @@ fn adopt<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) 
     .name(js_string!())
     .length(0)
     .build();
-    object
-        .downcast_mut::<T>()
-        .expect("checked")
+    data_mut::<T>(&object)?
         .stack_mut()
         .push(Resource { value: JsValue::undefined(), method: Some(method.into()) });
     Ok(value)
@@ -380,7 +398,7 @@ fn adopt<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) 
 fn defer<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let on_dispose = args.get_or_undefined(0);
     let object = this_stack::<T>(this, "defer")?;
-    if object.downcast_ref::<T>().expect("checked").disposed() {
+    if data_ref::<T>(&object)?.disposed() {
         return Err(js_error!(ReferenceError: "{}.prototype.defer: the stack is already disposed", T::STACK_NAME));
     }
     let callback = on_dispose
@@ -398,9 +416,7 @@ fn defer<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) 
     .name(js_string!())
     .length(0)
     .build();
-    object
-        .downcast_mut::<T>()
-        .expect("checked")
+    data_mut::<T>(&object)?
         .stack_mut()
         .push(Resource { value: JsValue::undefined(), method: Some(method.into()) });
     Ok(JsValue::undefined())
@@ -409,7 +425,7 @@ fn defer<T: StackData>(this: &JsValue, args: &[JsValue], context: &mut Context) 
 fn move_<T: StackData>(this: &JsValue, _args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let object = this_stack::<T>(this, "move")?;
     let stack = {
-        let mut data = object.downcast_mut::<T>().expect("checked");
+        let mut data = data_mut::<T>(&object)?;
         if data.disposed() {
             return Err(js_error!(ReferenceError: "{}.prototype.move: the stack is already disposed", T::STACK_NAME));
         }
@@ -429,7 +445,7 @@ fn move_<T: StackData>(this: &JsValue, _args: &[JsValue], context: &mut Context)
 
 fn disposed_getter<T: StackData>(this: &JsValue, _args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
     let object = this_stack::<T>(this, "disposed")?;
-    Ok(object.downcast_ref::<T>().expect("checked").disposed().into())
+    Ok(data_ref::<T>(&object)?.disposed().into())
 }
 
 fn proto_attrs() -> Attribute {
@@ -487,7 +503,7 @@ impl DisposableStack {
     fn dispose(this: &JsValue, _args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         let object = this_stack::<Self>(this, "dispose")?;
         let stack = {
-            let mut data = object.downcast_mut::<Self>().expect("checked");
+            let mut data = data_mut::<Self>(&object)?;
             // If the state is disposed, return undefined.
             if data.disposed() {
                 return Ok(JsValue::undefined());
@@ -563,7 +579,7 @@ impl AsyncDisposableStack {
             }
         };
         let stack = {
-            let mut data = object.downcast_mut::<Self>().expect("checked");
+            let mut data = data_mut::<Self>(&object)?;
             // 4. If the state is disposed, resolve with undefined and return the promise.
             if data.disposed() {
                 drop(data);
@@ -581,7 +597,7 @@ impl AsyncDisposableStack {
             has_awaited: false,
             capability,
         }));
-        continue_dispose(&state, context);
+        run_dispose(&state, context);
         Ok(promise)
     }
 }
