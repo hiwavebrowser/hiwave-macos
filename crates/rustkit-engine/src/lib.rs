@@ -343,6 +343,7 @@ mod restyle_invalidation;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
+mod background_patch;
 mod root_restyle;
 #[cfg(test)]
 mod restyle_invalidation_tests;
@@ -406,6 +407,7 @@ pub use content_thread::{
     content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError, PageAccessibility,
 };
 mod wgate;
+use wgate::ListBuild;
 pub use wgate::{InputClass, InputMark, VisitTag};
 mod web_storage;
 /// #1839 R2: the app closed tab `app_tab`; its `sessionStorage` goes
@@ -595,6 +597,8 @@ mod ua_control_margin_tests;
 mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ch_font_size_tests;
+#[cfg(test)]
+mod font_cascade_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_child_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -711,6 +715,8 @@ mod adopted_sheets_tests;
 mod named_collections_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unhandled_rejection_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+mod unicode_range_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
 mod style_media_disabled_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1306,6 +1312,8 @@ mod grid_percent_width_contribution_tests;
 mod grid_span_calc_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_sizing_matrix_tests;
+#[cfg(all(test, feature = "headless"))]
+mod indeterminate_default_pseudo_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_maximize_tracks_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1915,8 +1923,9 @@ fn same_frame(
         && previous.root_scrollbar == next.root_scrollbar
         && previous.web_fonts.same_as(&next.web_fonts)
         && !shown.missing_images.iter().any(|url| arrived(url))
-        && !new.commands.iter().any(names_live_content)
-        && (std::ptr::eq(old, new) || old.commands == new.commands)
+        && (std::ptr::eq(old, new) || (!old.commands.is_panel_edit()
+            && !new.commands.is_panel_edit() && old.commands == new.commands))
+        && (new.commands.is_panel_edit() || !new.commands.iter().any(names_live_content))
 }
 
 /// A list command whose pixels live outside the list, under a key it names unchanged while they move.
@@ -2419,13 +2428,13 @@ impl ViewState {
     }
 
     /// An empty selector invalidation set alone is insufficient. Only skip a
-    /// complete batch of unobserved HTML data attributes. No structural
+    /// complete batch of unobserved HTML data or ARIA attributes. No structural
     /// writes, lost records, shadow selectors, inline styles or forced tree
     /// can ride along. The caller still runs observers and follows focus.
-    fn only_unread_data(&self, log: &rustkit_bindings::MutationLog) -> bool {
+    fn only_unread_metadata(&self, log: &rustkit_bindings::MutationLog) -> bool {
         if log.full || log.records.is_empty()
             || !log.records.iter().all(|r| r.kind == rustkit_bindings::MutationKind::Attribute
-                && r.attr.as_deref().is_some_and(|name| name.starts_with("data-")))
+                && r.attr.as_deref().is_some_and(|name| name.starts_with("data-") || name.starts_with("aria-")))
             || self.layout.is_none() || self.display_list.is_none()
             || self.pending_dirty.is_some() || !self.relayout_pending.is_empty()
             || self.pointer_restyle || self.lay.forced_tree.borrow().is_some()
@@ -2445,7 +2454,10 @@ impl ViewState {
                 && document.get_node(rustkit_dom::NodeId::new(r.node)).is_some_and(|node| {
                     matches!(&node.node_type, NodeType::Element { namespace, .. }
                         if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
-                        && node.get_attribute("style").is_none()
+                        // Plain inline declarations cannot read an attribute.
+                        // Keep the conservative path for functions (attr,
+                        // var, ...), escapes and unknown substitutions.
+                        && node.get_attribute("style").is_none_or(|s| !s.contains(['(', '\\']))
                         && drawing_ancestor(document, r.node).is_none()
                 })
         })
@@ -3037,6 +3049,7 @@ struct ScriptFeed {
     /// Inspector kind, and its pass (0 classic or not runnable, 1 `defer`
     /// and module, 2 `async`).
     entries: Vec<(String, &'static str, u8)>,
+    parser_sheets: Rc<rustkit_dom::ParserSheets>,
     slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
     driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
     prefetch: module_prefetch::ModulePrefetch,
@@ -5736,10 +5749,13 @@ impl Engine {
         } else if self.presenter.is_none() {
             publish(self);
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
-            bindings.set_scroll_state(offset, max);
-            // The page hears the scroll, and its observers report.
-            bindings.notify_scrolled();
+        if let Some(doc) = self.views.get_mut(&id).map(|v| &mut v.doc) {
+            if let Some(bindings) = doc.bindings.as_ref() {
+                let _loan = forced_reuse::LayoutLoan::new(&mut doc.layout, &doc.lay);
+                bindings.set_scroll_state(offset, max);
+                // The page hears the scroll, and its observers report.
+                bindings.notify_scrolled();
+            }
         }
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
 
@@ -6043,7 +6059,7 @@ impl Engine {
             scrolls.offsets.insert(node, new);
             scrolls.generation += 1;
         }
-        self.relist_after_element_scroll(id);
+        self.relist_after_element_scroll(id, ListBuild::ElementScroll);
         if let Err(e) = self.render(id) {
             debug!(?id, ?e, "Render at the new element scroll failed; the next wake draws it");
         }
@@ -6213,7 +6229,7 @@ impl Engine {
         if let Some(view) = self.views.get_mut(&id) {
             view.scrollbar_hover = over;
         }
-        self.relist_after_element_scroll(id);
+        self.relist_after_element_scroll(id, ListBuild::Scrollbar);
         if let Err(e) = self.render(id) {
             debug!(?id, ?e, "Render of the thumb's hover failed; the next wake draws it");
         }
@@ -8805,7 +8821,7 @@ impl Engine {
         if self.views[&id].laid_with.as_ref().is_some_and(|w| w.size != size) {
             return Ok(false);
         }
-        let display_list = self.display_list_for(id, &laid);
+        let display_list = self.display_list_for(id, &laid, ListBuild::ChildFrame);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.display_list = Some(Arc::new(display_list));
         view.animation_list_behind = false;
@@ -10440,10 +10456,11 @@ impl layout_ctx::LayoutCtx {
     /// what makes them follow a click and the pointer.
     fn live_attributes<'a>(
         &self,
-        node_raw: usize,
+        node: &Rc<Node>,
         tag_lower: &str,
         attributes: &'a rustkit_dom::AttrMap,
     ) -> std::borrow::Cow<'a, rustkit_dom::AttrMap> {
+        let node_raw = node.id.raw();
         let read = self.with_building_lay(|lay| {
             let checked = match tag_lower {
                 "input" | "option" => lay
@@ -10468,12 +10485,23 @@ impl layout_ctx::LayoutCtx {
                     },
                 }
             };
-            (checked, hovered, active, focus)
+            // INDETERMINATE-DEFAULT-PSEUDO: `:indeterminate` and `:default` from the tree and the live state.
+            let form_state = form_state_marks(
+                node,
+                tag_lower,
+                attributes,
+                &|other, own| {
+                    let live = lay.checked_states.borrow().get(&other.id.raw()).copied();
+                    live.unwrap_or_else(|| own.contains_key("checked"))
+                },
+                lay.checked_states.borrow().get(&(node_raw | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true),
+            );
+            (checked, hovered, active, focus, form_state)
         });
-        let Some((checked, hovered, active, focus)) = read else {
+        let Some((checked, hovered, active, focus, form_state)) = read else {
             return std::borrow::Cow::Borrowed(attributes);
         };
-        if checked.is_none() && !hovered && !active && !focus.within {
+        if checked.is_none() && !hovered && !active && !focus.within && form_state == (false, false) {
             return std::borrow::Cow::Borrowed(attributes);
         }
         let mut attributes = attributes.clone();
@@ -10485,6 +10513,12 @@ impl layout_ctx::LayoutCtx {
                 attributes.remove(checkedness_attribute(tag_lower));
             }
             None => {}
+        }
+        if form_state.0 {
+            attributes.insert(INDETERMINATE_MARK.to_string(), String::new());
+        }
+        if form_state.1 {
+            attributes.insert(DEFAULT_MARK.to_string(), String::new());
         }
         if hovered {
             attributes.insert(HOVER_MARK.to_string(), String::new());
@@ -10686,7 +10720,9 @@ impl Engine {
         // `<script src>` before the `<base>` is fetched from the address, one after it
         // from the base; NAV-FORMS-2). This is `document_base_url` frozen at the script.
         let mut frozen_base: Option<Url> = None;
+        let mut parser_sheets = rustkit_dom::ParserSheets::default();
         document.traverse(|node| {
+            record_parser_sheet(&mut parser_sheets, node, entries.len());
             if frozen_base.is_none() && node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("base")) {
                 if let Some(href) = node.get_attribute("href") {
                     frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
@@ -10967,7 +11003,7 @@ impl Engine {
             futures::join!(fill, walk);
         }
         .boxed_local();
-        Some(ScriptFeed { entries: meta, slots, driver: Some(driver), prefetch })
+        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch })
     }
 
     /// Fetch and run external scripts the page inserted.
@@ -11728,7 +11764,11 @@ impl Engine {
                 let name = external.as_deref().unwrap_or(label);
                 // `document.currentScript` is this element while it runs.
                 let _ = bindings.set_current_script(Some(node_id));
-                let result = bindings.evaluate_named(&text, name).map(|_| ()).map_err(strip);
+                let evaluate = || bindings.evaluate_named(&text, name).map(|_| ()).map_err(strip);
+                let result = match view_document.as_deref() {
+                    Some(doc) if parser_blocking => bindings.with_parser_sheets(doc, &feed.parser_sheets, position, evaluate),
+                    _ => evaluate(),
+                };
                 let _ = bindings.set_current_script(None);
                 result
             });
@@ -12731,9 +12771,17 @@ impl Engine {
             })
             .map_err(|e| EngineError::JsError(e.to_string()))?;
             self.apply_host_reentry_limit(&mut js_runtime);
+            // Census2x's counter hook, only with HIWAVE_BENCH_HOOKS=1 and the work counters on.
+            let bench_hook = work_counters::bench_hook_wanted();
+            if bench_hook {
+                work_counters::register_bench_hook(&mut js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if bench_hook {
+                bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.
             if self.config.user_agent != identity::user_agent() {
@@ -13445,8 +13493,10 @@ impl Engine {
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
         // the same element on either path.
         let mut scripts: Vec<(String, usize, Result<String, ScriptOutcome>)> = Vec::new();
+        let mut parser_sheets = rustkit_dom::ParserSheets::default();
         let mut index = 0usize;
         document.traverse(|node| {
+            record_parser_sheet(&mut parser_sheets, node, scripts.len());
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
@@ -13497,11 +13547,10 @@ impl Engine {
         let _ = bindings.set_ready_state("loading");
         let mut carried: Vec<String> = Vec::new();
         let mut cancelled = false;
+        let parser_sheets = Rc::new(parser_sheets);
         for (index, (label, node_id, body)) in scripts.into_iter().enumerate() {
             #[cfg(test)]
             load_phase(&format!("html-script:{index}"));
-            #[cfg(not(test))]
-            let _ = index;
             if nav_cancel::cancelled(Some(watch)) {
                 debug!(source = %label, "Navigation cancelled: the rest of its scripts do not run");
                 cancelled = true;
@@ -13531,7 +13580,9 @@ impl Engine {
                 let _ = bindings.set_current_script(Some(node_id));
                 // An inline script of markup the host loaded: the page's own.
                 bindings.register_script(&label, bindings.document_url().as_ref().map_or("", |url| url.as_str()), false);
-                let result = bindings.evaluate_named(&text, &label).map(|_| ()).map_err(strip);
+                let result = bindings.with_parser_sheets(&document, &parser_sheets, index, || {
+                    bindings.evaluate_named(&text, &label).map(|_| ()).map_err(strip)
+                });
                 let _ = bindings.set_current_script(None);
                 result
             });
@@ -13710,14 +13761,15 @@ impl Engine {
             .get(&id)
             .is_some_and(|view| view.lay.scrolled_in_task.replace(false));
         // FORCED-LAYOUT-REUSE: only a relayout that a script's own writes asked for may paint the
-        // tree the task's forced layout built. A scroll in the task places sticky boxes again.
+        // tree the task's forced layout built. A native scroll is already applied
+        // before listeners run. Any further scroll in the task still refuses reuse.
         if let Some(view) = self.views.get(&id) {
             if view.lay.forced_tree.borrow().is_some() {
                 let script_only = !causes.counts.is_empty()
                     && causes
                         .counts
                         .iter()
-                        .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "observer_callback" | "input"));
+                        .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "observer_callback" | "input" | "scroll"));
                 let refused = if pointer_restyle.is_some() {
                     Some("miss:pointer_restyle")
                 } else if scrolled_in_task {
@@ -13768,7 +13820,11 @@ impl Engine {
                     script_note = format!("refused:{why}");
                     // No script paint write in a row of relayouts: the kept tree is let go.
                     if let Some(view) = self.views.get(&id) {
-                        let idle = view.lay.script_idle.get() + 1;
+                        // A measured edit still uses the same retained tree. Counting
+                        // it as idle evicted that tree on every frame after the eighth.
+                        let measured = view.lay.forced_tree.borrow().is_some()
+                            && view.lay.forced_splice_stamp.borrow().is_some();
+                        let idle = if measured { 0 } else { view.lay.script_idle.get().saturating_add(1) };
                         view.lay.script_idle.set(idle);
                         if idle >= SCRIPT_RESTYLE_IDLE {
                             view.lay.want_script_unlaid.set(false);
@@ -13783,7 +13839,9 @@ impl Engine {
         } else if cooling {
             script_note = "cooling".to_string();
         }
-        let tried = self.views.get(&id).is_some_and(|view| view.lay.script_roots.borrow().is_some());
+        let tried = self.views.get(&id).is_some_and(|view| {
+            view.lay.script_roots.borrow().is_some() && view.lay.forced_tree.borrow().is_none()
+        });
         let retained = self.enter_retained_styles(id, &causes, dirty.as_ref());
         // PR 3: a relayout whose styles were kept may splice what its writes built into the
         // kept box tree; every full build keeps its tree for the next.
@@ -13841,6 +13899,14 @@ impl Engine {
             })
         });
         let mut would = format!("dirty_nodes={} would_path={}", dirty.nodes.len(), dirty.would_path());
+        if let Some(view) = self.views.get(&id) {
+            if view.lay.background_patches.get() != view.relayout_stats.background_patches {
+                would.push_str(" paint_patch=background");
+            }
+            if view.lay.block_resizes.get() != view.relayout_stats.block_resizes {
+                would.push_str(" local_resize=true");
+            }
+        }
         // RETAINED-STYLES-SPLICE: what the kept-boxes splice did, in `boxes` modes.
         if retained_styles_mode().keeps_boxes() {
             let outcome = SPLICE_OUTCOME.with(|o| std::mem::take(&mut *o.borrow_mut()));
@@ -13872,32 +13938,50 @@ impl Engine {
                 would.push_str(&format!(" anim_miss={why:?}"));
             }
         }
-        let cause = causes
-            .first
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        info!(
-            ?id,
-            "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={}",
-            cause,
-            causes.counts,
-            causes.mutations,
-            tree_reused,
-            took_ms,
-            stages,
-            extract_ms,
-            layout_skipped,
-            would,
-            script_note,
-            forced_reuse::take_last()
-        );
+        let kind = causes.first.as_ref().map_or("unknown", RelayoutCause::kind);
+        let reuse = forced_reuse::take_last();
+        wgate::note_relayout(wgate::RelayoutCost {
+            cause: kind, ms: took_ms, dirty_nodes: dirty.nodes.len(),
+            full_reason: dirty.full, skipped: layout_skipped, reuse,
+        });
+        let detail = if self.presenter.is_none() {
+            self.views.get(&id).and_then(|v| {
+                relayout_cause::detail(&v.lay.relayout_log, kind, std::time::Instant::now())
+            })
+        } else {
+            Some(0)
+        };
+        if let Some(omitted) = detail {
+            let cause = causes
+                .first
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            info!(
+                ?id,
+                "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={} omitted={}",
+                cause,
+                causes.counts,
+                causes.mutations,
+                tree_reused,
+                took_ms,
+                stages,
+                extract_ms,
+                layout_skipped,
+                would,
+                script_note,
+                reuse,
+                omitted
+            );
+        }
         if let Some(view) = self.views.get_mut(&id) {
             view.last_dirty = Some(dirty);
             view.relayout_stats.record(&causes, tree_reused, took_ms);
             view.relayout_stats.last_build_ms = stages.build;
             view.relayout_stats.last_svg_ms = stages.svg;
             view.relayout_stats.last_layout_ms = stages.layout;
+            view.relayout_stats.block_resizes = view.lay.block_resizes.get();
+            view.relayout_stats.background_patches = view.lay.background_patches.get();
             view.inspector.relayout(causes.first.as_ref(), took_ms);
             if layout_skipped {
                 view.relayout_stats.layouts_skipped =
@@ -14082,7 +14166,11 @@ impl Engine {
             self.views.get(&id).is_some_and(|v| v.lay.script_roots_declared.get())
                 && document.document_element().is_some_and(|html| roots == [html.id.raw()])
         }));
-        if let Some(written) = script_roots {
+        // A synchronous read already built the mutated document. A
+        // speculative paint build here would overwrite last_build_elements
+        // with a partial count and prevent the next measured edit from
+        // retaining a large tree. Validate the forced tree first instead.
+        if let Some(written) = script_roots.filter(|_| forced.is_none()) {
             if self.repaint_script_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height), written)? {
                 return Ok(true);
             }
@@ -14104,18 +14192,28 @@ impl Engine {
             let view = self.views.get(&id)?;
             let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, (bounds.width, bounds.height));
             forced_reuse::note(outcome);
-            (outcome == "hit").then_some(forced.tree)
+            (outcome == "hit").then_some(forced)
         });
+        let mut repainted = false;
+        let mut measured_scroll = None;
+        let mut retained_list = None;
         let root_box: Rc<LayoutBox> = match reuse {
-            Some(tree) if !forced_reuse::verifies() => {
+            Some(forced) if !forced_reuse::verifies() => {
                 if let Some(view) = self.views.get(&id) {
+                    if forced.unchanged_paint && background_patch::eligible(view) {
+                        retained_list = view.display_list.as_ref().filter(|list| list.patchable_paint()).cloned();
+                    }
                     view.lay.forced_reuses.set(view.lay.forced_reuses.get() + 1);
                     // As the build this stands for would have (`LayoutCtx::with_building`): the
                     // clock it was built at. Nothing animates, so nothing was captured.
                     let mut anims = view.lay.animations.borrow_mut();
                     anims.last_build_clock = Some(anims.clock_ms);
                 }
-                tree
+                // The geometry read already stamped the element offsets and sticky
+                // constraints and measured the document. The stamp covers the viewport
+                // and element scroll generation. Window scroll can still have changed.
+                measured_scroll = Some(forced.max_scroll_y);
+                forced.tree
             }
             reuse => {
                 // LPF1: this build is the one the view publishes, so it is the one kept for script
@@ -14139,21 +14237,30 @@ impl Engine {
                 let styles = root_restyle::Publication::begin(
                     &self.lctx, &building, &document, (bounds.width, bounds.height), root_styles,
                 );
+                let prior = styles.as_ref().filter(|p| p.can_repaint()).and_then(|_| {
+                    let layout = self.views.get_mut(&id)?.layout.take()?;
+                    Rc::try_unwrap(layout).ok()
+                });
                 let built = self.lctx.lay_out_document(
                     building.clone(),
+                    prior,
                     &document,
                     &external_stylesheets,
                     javascript_enabled,
                     (bounds.width, bounds.height),
                 );
+                repainted = retaining.as_ref().is_some_and(|lay| lay.script_walked.get().is_some());
                 drop(styles);
+                let built = Rc::new(built);
                 if let Some(lay) = tracking {
                     let numbers = lay.forced_numbering.borrow_mut().take();
                     if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
                         && forced_reuse::animations_refuse(lay).is_none() && lay.script_unlaid.borrow().is_some()
                     {
                         let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, (bounds.width, bounds.height));
-                        *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| (stamp, n.current));
+                        *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| forced_reuse::SpliceBase {
+                            stamp, spans: n.current, layout: Rc::downgrade(&built),
+                        });
                     }
                 }
                 drop(retain);
@@ -14161,7 +14268,7 @@ impl Engine {
                 if let (Some(kept), Some(view)) = (reuse, self.views.get(&id)) {
                     stamp_element_scrolls(&built, &view.lay.element_scrolls);
                     built.stamp_sticky((bounds.width as f32, bounds.height as f32));
-                    match first_box_difference(&kept, &built, &mut Vec::new()) {
+                    match first_box_difference(&kept.tree, &built, &mut Vec::new()) {
                         None => forced_reuse::note("verify:same"),
                         Some(difference) => {
                             forced_reuse::note("verify:differs");
@@ -14174,7 +14281,7 @@ impl Engine {
                         }
                     }
                 }
-                Rc::new(built)
+                built
             }
         };
 
@@ -14204,12 +14311,16 @@ impl Engine {
                 debug_layout_box(child, depth + 1);
             }
         }
-        debug_layout_box(&root_box, 0);
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            debug_layout_box(&root_box, 0);
+        }
 
         // Element scroll offsets carry over to the new boxes, clamped to them.
         if let Some(view) = self.views.get(&id) {
-            stamp_element_scrolls(&root_box, &view.lay.element_scrolls);
-            root_box.stamp_sticky((bounds.width as f32, bounds.height as f32));
+            if measured_scroll.is_none() {
+                stamp_element_scrolls(&root_box, &view.lay.element_scrolls);
+                root_box.stamp_sticky((bounds.width as f32, bounds.height as f32));
+            }
             root_box.stamp_sticky_shifts(view.scroll_offset);
         }
 
@@ -14219,8 +14330,10 @@ impl Engine {
         // the generation this starts.
         root_box.forget_hit_overflow();
 
-        // Generate display list
-        let display_list = self.display_list_for(id, &root_box);
+        // A geometry-only change still publishes a new hit-test tree.
+        // An empty block that painted nothing before or after needs no new commands.
+        let reused_list = retained_list.is_some();
+        let display_list = retained_list.unwrap_or_else(|| Arc::new(self.display_list_for(id, &root_box, ListBuild::Layout)));
 
         debug!(
             ?id,
@@ -14234,10 +14347,10 @@ impl Engine {
         }
 
         // Update max scroll offset based on content size
-        let html_clips = self.views.get(&id).is_some_and(|v| v.lay.html_clips.get());
-        let content_height = scrollable_bottom(&root_box, html_clips);
-        let viewport_height = bounds.height as f32;
-        let max_scroll_y = (content_height - viewport_height).max(0.0);
+        let max_scroll_y = measured_scroll.unwrap_or_else(|| {
+            let html_clips = self.views.get(&id).is_some_and(|v| v.lay.html_clips.get());
+            (scrollable_bottom(&root_box, html_clips) - bounds.height as f32).max(0.0)
+        });
 
         // Store
         let view = self
@@ -14263,7 +14376,11 @@ impl Engine {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
-        view.display_list = Some(Arc::new(display_list));
+        view.display_list = Some(display_list);
+        if reused_list {
+            view.relayout_stats.lists_reused += 1;
+            view.lay.spare_paint.borrow_mut().take();
+        }
         view.animation_list_behind = false;
         view.frame_generation += 1;
         view.max_scroll_offset = (0.0, max_scroll_y); // Update max scroll
@@ -14286,11 +14403,12 @@ impl Engine {
         // Render
         self.render(id)?;
 
-        Ok(false)
+        Ok(repainted)
     }
 
     /// The display list of a laid-out tree, as the renderer takes it.
-    fn display_list_for(&mut self, id: EngineViewId, root_box: &LayoutBox) -> DisplayList {
+    fn display_list_for(&mut self, id: EngineViewId, root_box: &LayoutBox, source: ListBuild) -> DisplayList {
+        wgate::note_list_build(source);
         let _display_list_span = tracing::info_span!("build_display_list").entered();
         let _display_list_time = time_stage(Stage::DisplayList);
         // The list shapes every line of text, and shaping resolves family
@@ -14307,6 +14425,10 @@ impl Engine {
             Some(selection::CaretPaint::Text(node, offset)) => Some((node, offset)),
             _ => None,
         };
+        // Any full paint ends the sequence of command patches.
+        if let Some(view) = self.views.get(&id) {
+            view.lay.spare_paint.borrow_mut().take();
+        }
         // PASS-MEMO (TEXT-RELAYOUT): lines painted as in this view's last list are not shaped again.
         rustkit_layout::begin_paint_pass(id.0);
         let previous = self.views.get(&id).and_then(|v| v.display_list.clone());
@@ -14326,6 +14448,27 @@ impl Engine {
                     color: b.style.color,
                 });
             }
+        }
+        self.expand_resources(id, &mut dl);
+        // An open `<select>` drop-down paints over the page.
+        self.append_select_popup(id, &mut dl);
+        work_counters::count(|c| {
+            c.display_lists += 1;
+            c.display_items += dl.commands.len() as u64;
+        });
+        dl
+    }
+
+    fn expand_resources(&mut self, id: EngineViewId, dl: &mut DisplayList) {
+        use rustkit_layout::DisplayCommand;
+        // Keep the original command buffer and text slots for HTML-only pages.
+        if !dl.commands.iter().any(|c| matches!(c,
+            DisplayCommand::Image { .. } | DisplayCommand::BackgroundImage { .. } | DisplayCommand::MaskedColor { .. }
+        )) {
+            if let Some(v) = self.views.get_mut(&id) {
+                v.canvas_paints.clear();
+            }
+            return;
         }
         // Splice cached SVG documents in place of their Image commands.
         // Done once per layout (not per frame): the renderer only speaks
@@ -14476,17 +14619,10 @@ impl Engine {
             expanded.push(cmd);
         }
         drop(relocate);
-        dl.commands = expanded;
+        dl.commands = expanded.into();
         if let Some(v) = self.views.get_mut(&id) {
             v.canvas_paints = canvas_paints;
         }
-        // An open `<select>` drop-down paints over the page.
-        self.append_select_popup(id, &mut dl);
-        work_counters::count(|c| {
-            c.display_lists += 1;
-            c.display_items += dl.commands.len() as u64;
-        });
-        dl
     }
 
     /// LPF1: a relayout asked for by script writes that marked their elements for a new style
@@ -14542,12 +14678,18 @@ impl Engine {
                 return self.repaint_declared_paint(id, document, external_stylesheets);
             }
         }
-        let Some(mut unlaid) = view.lay.script_unlaid.borrow_mut().take() else {
+        // A single background edit can be checked against the actual
+        // published box, even before a second pre-layout tree exists.
+        let mut unlaid = view.lay.script_unlaid.borrow_mut().take();
+        if unlaid.is_none() && (written.len() != 1 || !background_patch::eligible(view)
+            || document.has_shadow_roots() || view.lay.hidden_styles.wanted.get()
+            || !view.lay.hidden_styles.svg_wanted.borrow().is_empty())
+        {
             return miss("no kept tree");
-        };
+        }
         // A forced read's tree is not the published one this path patches (TREE-REUSE step (1)).
         if view.lay.script_unlaid_unpublished.get() {
-            *view.lay.script_unlaid.borrow_mut() = Some(unlaid);
+            *view.lay.script_unlaid.borrow_mut() = unlaid;
             return miss("the kept tree is a forced read's");
         }
         // The topmost written elements, and the elements above them: the build walks down those
@@ -14557,7 +14699,7 @@ impl Engine {
         let RestylePlan { roots, path, pending } = match restyle_plan(document, &written) {
             Ok(plan) => plan,
             Err(why) => {
-                *view.lay.script_unlaid.borrow_mut() = Some(unlaid);
+                *view.lay.script_unlaid.borrow_mut() = unlaid;
                 return miss(why);
             }
         };
@@ -14587,8 +14729,9 @@ impl Engine {
         // a few elements numbers them from the start. They take the numbers the full build gave
         // them, which the laid-out boxes keep.
         let mut found = found;
+        let baseline = unlaid.as_ref().unwrap_or_else(|| view.layout.as_deref().unwrap());
         for root in &roots {
-            if let (Some(fresh), Some(kept)) = (found.get_mut(root), box_of_node(&unlaid, *root)) {
+            if let (Some(fresh), Some(kept)) = (found.get_mut(root), box_of_node(baseline, *root)) {
                 adopt_build_ids(fresh, kept);
             }
         }
@@ -14597,9 +14740,10 @@ impl Engine {
             return Ok(false);
         };
         let Some(mut laid) = view.layout.take() else {
-            *view.lay.script_unlaid.borrow_mut() = Some(unlaid);
+            *view.lay.script_unlaid.borrow_mut() = unlaid;
             return miss("no layout");
         };
+        let mut colors = Vec::new();
         let mut boxed = Vec::with_capacity(roots.len());
         let mut why = None;
         for root in &roots {
@@ -14607,7 +14751,7 @@ impl Engine {
                 why = Some("a written element was not reached".to_string());
                 break;
             };
-            match (box_of_node(&unlaid, *root), fresh.node_id.is_some()) {
+            match (box_of_node(unlaid.as_ref().unwrap_or(&laid), *root), fresh.node_id.is_some()) {
                 // No box before or now (`display: none`): nothing is painted.
                 (None, false) => continue,
                 (None, true) | (Some(_), false) => {
@@ -14619,17 +14763,24 @@ impl Engine {
                         why = Some(needs);
                         break;
                     }
-                    if !box_of_node(&laid, *root).is_some_and(|laid| same_shape(laid, fresh)) {
+                    let Some(old) = box_of_node(&laid, *root).filter(|old| same_shape(old, fresh)) else {
                         why = Some("layout moved boxes".to_string());
                         break;
+                    };
+                    if background_patch::color_only(old, fresh) {
+                        colors.push((*root, old.style.background_color, fresh.style.background_color));
                     }
                     boxed.push(*root);
                 }
             }
         }
+        if unlaid.is_none() && (why.is_some() || colors.len() != 1 || !background_patch::eligible(view)) {
+            view.layout = Some(laid);
+            return miss("no kept tree");
+        }
         if let Some(why) = why {
             view.layout = Some(laid);
-            *view.lay.script_unlaid.borrow_mut() = Some(unlaid);
+            *view.lay.script_unlaid.borrow_mut() = unlaid;
             // More than paint changed. A one-off miss sits out nothing: the full build that follows
             // keeps its tree, and the next paint-only write takes the short path again (LPF3: a
             // tile coming or going on the Mac's MotionMark cost 60 full-build relayouts and a
@@ -14656,9 +14807,6 @@ impl Engine {
         {
             let laid = Rc::make_mut(&mut laid);
             for root in &boxed {
-                if box_of_node(&unlaid, *root).is_none() {
-                    continue;
-                }
                 // Moved, not copied: `found` is done with after this (RESTYLE-CHECK-CLONES).
                 let Some(fresh) = found.remove(root) else {
                     continue;
@@ -14667,15 +14815,22 @@ impl Engine {
                     copy_all_paint(laid, &fresh);
                     copy_transform_and_opacity(laid, &fresh);
                 }
-                if let Some(kept) = box_of_node_mut(&mut unlaid, *root) {
+                if let Some(kept) = unlaid.as_mut().and_then(|tree| box_of_node_mut(tree, *root)) {
                     *kept = fresh;
                 }
             }
         }
-        *view.lay.script_unlaid.borrow_mut() = Some(unlaid);
+        *view.lay.script_unlaid.borrow_mut() = unlaid;
         view.lay.script_last_cooldown.set(None);
-        laid.forget_hit_overflow();
-        let display_list = self.display_list_for(id, &laid);
+        let patched = if colors.len() == boxed.len() {
+            background_patch::patch(view, &colors)
+        } else {
+            None
+        };
+        let display_list = patched.unwrap_or_else(|| {
+            laid.forget_hit_overflow();
+            Arc::new(self.display_list_for(id, &laid, ListBuild::Script))
+        });
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
         // Script reads of computed style answer from the restyled boxes.
@@ -14683,7 +14838,7 @@ impl Engine {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
-        view.display_list = Some(Arc::new(display_list));
+        view.display_list = Some(display_list);
         view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(walked));
@@ -14775,7 +14930,7 @@ impl Engine {
             *view.lay.script_unlaid.borrow_mut() = Some(fresh);
         }
         laid.forget_hit_overflow();
-        let display_list = self.display_list_for(id, &laid);
+        let display_list = self.display_list_for(id, &laid, ListBuild::RootClass);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
         if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
@@ -15043,7 +15198,7 @@ impl Engine {
         }
         let patched = started.elapsed();
         laid.forget_hit_overflow();
-        let display_list = self.display_list_for(id, &laid);
+        let display_list = self.display_list_for(id, &laid, ListBuild::Interaction);
         let listed = started.elapsed();
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
@@ -15742,7 +15897,7 @@ impl Engine {
                 view.layout = Some(laid);
                 view.animation_list_behind = true;
             } else {
-                let display_list = self.display_list_for(id, &laid);
+                let display_list = self.display_list_for(id, &laid, ListBuild::Animation);
                 let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
                 view.layout = Some(laid);
                 view.display_list = Some(Arc::new(display_list));
@@ -15819,10 +15974,18 @@ impl Engine {
         }
     }
 
-    /// Drops the rules (and `@layer` statements) whose `@media` queries do
-    /// not match `viewport`; with no viewport, every conditional one.
+    /// Drop rules, layer statements and keyframes outside the viewport's
+    /// media conditions. Without a viewport, keep only unconditional ones.
     fn keep_rules_for_viewport(stylesheets: &mut [Stylesheet], viewport: Option<(f32, f32)>) {
         for sheet in stylesheets.iter_mut() {
+            // Both running animations and static captures use the last
+            // applicable definition of a name. Preserve their source order.
+            sheet.keyframes.retain(|frames| {
+                frames.media.is_empty()
+                    || viewport.is_some_and(|(w, h)| {
+                        frames.media.iter().all(|m| rustkit_css::media_query_list_matches(m, w, h))
+                    })
+            });
             // A layer named inside an `@media` block that doesn't apply is
             // not declared, so its statement goes too. A statement's position
             // counts the rules before it, so re-count over the rules kept.
@@ -15899,6 +16062,7 @@ impl layout_ctx::LayoutCtx {
     fn lay_out_document(
         &self,
         building: layout_ctx::BuildView,
+        prior: Option<LayoutBox>,
         document: &Document,
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
@@ -15923,6 +16087,7 @@ impl layout_ctx::LayoutCtx {
         rustkit_css::take_cq_unresolved();
         let mut root_box = self.lay_out_document_pass(
             building.clone(),
+            prior,
             document,
             external_stylesheets,
             javascript_enabled,
@@ -15988,6 +16153,7 @@ impl layout_ctx::LayoutCtx {
                 // reads the same focus; it keeps the rule in one place.
                 root_box = self.lay_out_document_pass(
                     building.for_build(),
+                    None,
                     document,
                     external_stylesheets,
                     javascript_enabled,
@@ -16165,6 +16331,11 @@ impl layout_ctx::LayoutCtx {
             }
         }
         let mut numbering = lay.forced_numbering.borrow_mut();
+        if let Some(target) = numbering.as_ref().and_then(|numbers| numbers.resize) {
+            if plan.roots.as_slice() != [target] {
+                return miss("a size write also affected other boxes");
+            }
+        }
         for root in &plan.roots {
             let fresh = found.remove(root).filter(|f| f.node_id.is_some());
             // Either side: a contents box's children are boxes of its parent, which the splice of
@@ -16284,6 +16455,7 @@ impl layout_ctx::LayoutCtx {
     fn lay_out_document_pass(
         &self,
         building: layout_ctx::BuildView,
+        prior: Option<LayoutBox>,
         document: &Document,
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
@@ -16291,11 +16463,14 @@ impl layout_ctx::LayoutCtx {
         skip_hint: bool,
     ) -> LayoutBox {
         let lay = building.lay.clone();
+        // The document element itself has no box to compare for rem changes.
+        let prior_root_font = lay.as_ref().and_then(|l| l.root_font_px.get());
         // Build layout tree from DOM with tracing
         // PR 3: the relayout's own build may build only what its script writes reached and splice
         // it into the tree the last build kept.
         // A removal may consume the saved tree without retaining a new one.
         let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
+        let mut spliced_single = false;
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
             let _build_time = time_stage(Stage::Build);
@@ -16352,7 +16527,10 @@ impl layout_ctx::LayoutCtx {
                         }
                         full
                     }
-                    Some(spliced) => spliced,
+                    Some(spliced) => {
+                        spliced_single = true;
+                        spliced
+                    }
                     None => full_build(),
                 }
             })
@@ -16364,12 +16542,36 @@ impl layout_ctx::LayoutCtx {
             let forced = lay.keep_forced_tree_now.get();
             lay.forced_splice_stamp.borrow_mut().take();
             let keep = forced || (lay.want_script_unlaid.get() && lay.retain_script_unlaid_now.get());
-            *lay.script_unlaid.borrow_mut() = keep.then(|| root_box.clone());
             lay.script_unlaid_unpublished.set(keep && forced);
             lay.script_unlaid_animated
                 .set(keep && (lay.animations.borrow().running() || lay.animations.borrow().svg_moving()));
             lay.script_unlaid_generation.set(lay.animated.borrow().generation);
             lay.script_unlaid_images.set(self.image_generation());
+            if forced && spliced_single && prior_root_font == lay.root_font_px.get()
+                && !lay.container_rules.get() && !lay.cq_units_seen.get()
+                && incremental_layout::mode() == incremental_layout::Mode::Off
+                && forced_reuse::animations_refuse(lay).is_none()
+            {
+                if let Some(laid) = forced_reuse::local_resize(lay, &root_box) {
+                    *lay.script_unlaid.borrow_mut() = Some(root_box);
+                    return laid;
+                }
+            }
+            if let Some(mut laid) = prior {
+                if keep && !forced && !lay.container_rules.get() && !lay.cq_units_seen.get()
+                    && root_restyle::replayed(lay) && prior_root_font == lay.root_font_px.get()
+                    && forced_reuse::animations_refuse(lay).is_none()
+                    && root_restyle::repaint(&mut laid, &root_box)
+                {
+                    // Keep the new pre-layout tree for the next subtree edit.
+                    // The old layout already has the final viewport dimensions.
+                    *lay.script_unlaid.borrow_mut() = Some(root_box);
+                    lay.layout_builds.set(lay.layout_builds.get() + 1);
+                    lay.script_walked.set(Some(lay.last_build_elements.get() as usize));
+                    return laid;
+                }
+            }
+            *lay.script_unlaid.borrow_mut() = keep.then(|| root_box.clone());
         }
 
         // Layout computation
@@ -16848,6 +17050,7 @@ impl layout_ctx::LayoutCtx {
             &inline_owned,
             external_stylesheets.len(),
             &self.building_external_sheet_owners(),
+            javascript_enabled,
         );
         let mut parsed = match sheet_cache_enabled() {
             true => self.take_sheets_parsed(),
@@ -17013,10 +17216,14 @@ impl layout_ctx::LayoutCtx {
         // styles from the memo and skips building it; a node the recording
         // missed still cascades correctly, by the unindexed scan.
         let retained_replay = STYLE_MEMO.with(|m| m.borrow().as_ref().is_some_and(|memo| memo.retained));
+        let mut form_state_used = false;
         let _rule_index = match style_memo.as_ref().is_some_and(StyleMemoBuild::replays) && !retained_replay {
             true => None,
             false => {
                 let index = self.shared_rule_index(&stylesheets, fingerprint);
+                // `:indeterminate` / `:default` marks are computed only for a document whose sheets name them.
+                let pseudos = &index.reads.invalidation.pseudos;
+                form_state_used = pseudos.contains_key("indeterminate") || pseudos.contains_key("default");
                 if let Some(lay) = self.building_lay() {
                     *lay.rule_reads.borrow_mut() = Some(index.clone());
                 }
@@ -17032,6 +17239,7 @@ impl layout_ctx::LayoutCtx {
         });
         // `:has()` answers for this build's DOM.
         let _has_memo = HasMemoScope::install();
+        let _form_state = FormStateScope::enter(form_state_used);
 
         let walk_started = mark();
 
@@ -17054,8 +17262,8 @@ impl layout_ctx::LayoutCtx {
             extract_us: (extract_ms * 1000.0) as u64,
         });
         info!(
-            inline_count = stylesheets.len() - external_stylesheets.len(),
-            external_count = external_stylesheets.len(),
+            inline_count = inline_owned.len(),
+            external_count = order.len() - inline_owned.len(),
             css_var_count = css_vars.len(),
             reused,
             parsed,
@@ -17843,7 +18051,7 @@ impl layout_ctx::LayoutCtx {
                 // A checkbox or radio button is styled and painted from its
                 // live checkedness, not from its `checked` attribute; the
                 // elements under the pointer are styled as hovered.
-                let live = self.live_attributes(node.id.raw(), &tag_lower, attributes);
+                let live = self.live_attributes(node, &tag_lower, attributes);
                 let attributes = &*live;
                 // `:has()` reads this element's subtree and siblings.
                 let _relational = RelationalNodeScope::enter(Some(node.clone()));
@@ -18912,7 +19120,7 @@ impl layout_ctx::LayoutCtx {
                         if let NodeType::Element { tag_name, attributes, .. } = &child.node_type {
                             let t = lower_tag(tag_name);
                             *type_seen.entry(t.clone()).or_insert(0) += 1;
-                            let live = self.live_attributes(child.id.raw(), &t, attributes);
+                            let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
                             let state = ElementState::of(&t, &live);
                             preceding_siblings.push((
@@ -18991,7 +19199,7 @@ impl layout_ctx::LayoutCtx {
                         let t = lower_tag(tag_name);
                         *type_seen.entry(t.clone()).or_insert(0) += 1;
                         if chain == root_restyle::Chain::Full {
-                            let live = self.live_attributes(child.id.raw(), &t, attributes);
+                            let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
                             let state = ElementState::of(&t, &live);
                             preceding_siblings.push((
@@ -21102,9 +21310,12 @@ impl layout_ctx::LayoutCtx {
         let recording = self.style_trace.borrow().is_some();
         let mut records: Vec<DeclarationRecord> = Vec::new();
         let mut order = 0usize;
-        // `ch` resolves against this element's own font, which is not final
-        // until the whole cascade has run — collect, then replay below.
-        let mut ch_pending = ChPending::default();
+        // Only an element using `ch` needs a look ahead at its final font.
+        let mut ch = ChMetrics {
+            rules: [rules_for(false), rules_for(true)],
+            inline: &inline_decls,
+            advance: None,
+        };
 
         // `direction` and `writing-mode` decide which physical side a flow-relative
         // box property (`margin-inline-end`) lands on, by their cascaded values:
@@ -21213,7 +21424,6 @@ impl layout_ctx::LayoutCtx {
                             "Resolved CSS variable"
                         );
                     }
-                    ch_pending.note(&decl.property, &resolved_value);
                     // What the author's `!important` rules set of the border:
                     // an important `revert-layer` in the style attribute
                     // rolls back to these (`revert_border`).
@@ -21222,7 +21432,9 @@ impl layout_ctx::LayoutCtx {
                             AUTHOR_IMPORTANT_BORDER_MASK.with(|m| m.set(m.get() | border_longhand_mask(sides, parts)));
                         }
                     }
-                    self.apply_cascaded(&mut style, parent_style, &decl.property, &resolved_value);
+                    self.apply_with_ch(
+                        &mut style, parent_style, &decl.property, &resolved_value, css_vars, &mut ch,
+                    );
                     if recording {
                         records.push(DeclarationRecord {
                             property: decl.property.clone(),
@@ -21246,7 +21458,7 @@ impl layout_ctx::LayoutCtx {
                     parent_style,
                     style_attr,
                     css_vars,
-                    &mut ch_pending,
+                    &mut ch,
                     important_pass,
                 );
                 if recording {
@@ -21260,10 +21472,6 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
-
-        // The font is final now; `ch` lengths that the cascade dropped for
-        // want of a font can finally be applied.
-        self.resolve_ch_lengths(&mut style, parent_style, &ch_pending);
 
         // MEDIA-AVF (#1332 R1): Chrome's UA sheet has `audio:not([controls]) { display:
         // none !important }`, which no author declaration beats (an `!important` UA
@@ -21436,7 +21644,7 @@ impl layout_ctx::LayoutCtx {
         parent_style: Option<&ComputedStyle>,
         style_attr: &str,
         css_vars: &dyn VarSource,
-        ch_pending: &mut ChPending,
+        ch: &mut ChMetrics<'_>,
         important_pass: bool,
     ) {
         // The author stylesheets have applied: `revert-layer` in the
@@ -21450,7 +21658,7 @@ impl layout_ctx::LayoutCtx {
         }
         let was_inline = INLINE_STYLE_PASS.with(|c| c.replace(true));
         let was_important = INLINE_IMPORTANT_PASS.with(|c| c.replace(important_pass));
-        self.apply_inline_declarations(style, parent_style, style_attr, css_vars, ch_pending, important_pass);
+        self.apply_inline_declarations(style, parent_style, style_attr, css_vars, ch, important_pass);
         INLINE_STYLE_PASS.with(|c| c.set(was_inline));
         INLINE_IMPORTANT_PASS.with(|c| c.set(was_important));
     }
@@ -21462,7 +21670,7 @@ impl layout_ctx::LayoutCtx {
         parent_style: Option<&ComputedStyle>,
         style_attr: &str,
         css_vars: &dyn VarSource,
-        ch_pending: &mut ChPending,
+        ch: &mut ChMetrics<'_>,
         important_pass: bool,
     ) {
         for declaration in rustkit_css::split_declaration_list(style_attr) {
@@ -21480,8 +21688,7 @@ impl layout_ctx::LayoutCtx {
                     self.apply_invalid_at_computed_value_time(style, parent_style, &property);
                     continue;
                 };
-                ch_pending.note(&property, &resolved_value);
-                self.apply_cascaded(style, parent_style, &property, &resolved_value);
+                self.apply_with_ch(style, parent_style, &property, &resolved_value, css_vars, ch);
             }
         }
     }
@@ -21513,47 +21720,86 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
-        self.apply_style_property(style, property, value);
+        // Relative font weights (including those inside `font`) depend on
+        // the parent, even after a UA default or a lower-priority declaration.
+        let inherited = parent_style.map_or(rustkit_css::FontWeight::NORMAL, |p| p.font_weight);
+        self.apply_style_property_with_weight(style, property, value, inherited);
     }
 
-    /// Re-apply the cascade's `ch`-bearing winners now that the font is known.
-    ///
-    /// CSS Values 3 §5.1.1: `1ch` is the advance of the "0" glyph in the
-    /// ELEMENT'S OWN font, so it cannot be resolved while declarations are
-    /// still being applied — font-family and font-size may not have landed
-    /// yet. `parse_length` has no font context, returns None for "1ch", and
-    /// the caller's `if let Some(length)` then drops the ENTIRE declaration
-    /// on the floor: `width: 1ch` silently computed to `auto`.
-    ///
-    /// So resolve it in a second pass over the winners only, substituting
-    /// `<n>ch` -> `<n * advance>px` and re-applying through the same funnel,
-    /// which makes every length property support `ch` at once rather than
-    /// one arm at a time.
-    ///
-    /// Ledgered limitation: the winner is tracked per property NAME, so a
-    /// `margin: 1ch` followed by a later `margin-left: 2px` re-applies the
-    /// shorthand and clobbers the longhand. Both are dropped entirely today,
-    /// so this is strictly less wrong — but it is not the cascade.
-    fn resolve_ch_lengths(
+    /// Resolve `ch` in place. Replaying declarations by name after the cascade
+    /// let `margin: 1ch` overwrite a later `margin-left`, and `width: 1ch`
+    /// overwrite `inline-size` or an invalid-at-computed-value-time winner.
+    fn apply_with_ch(
         &self,
         style: &mut ComputedStyle,
         parent_style: Option<&ComputedStyle>,
-        ch_pending: &ChPending,
+        property: &str,
+        value: &str,
+        css_vars: &dyn VarSource,
+        ch: &mut ChMetrics<'_>,
     ) {
-        if ch_pending.is_empty() {
-            return;
+        if !has_ch_unit(value) {
+            return self.apply_cascaded(style, parent_style, property, value);
         }
-        // The parent's font-size as it computes: handed down in px, or a root-relative size.
-        let parent_font_px = match parent_style.map(|p| &p.font_size) {
-            Some(rustkit_css::Length::Px(px)) => *px,
-            Some(rustkit_css::Length::Rem(v)) => v * rustkit_css::root_font_px(),
-            _ => 16.0,
+        let size_resolved;
+        let value = if matches!(property, "font-size" | "font") {
+            size_resolved = resolve_font_size_ch(property, value, parent_style);
+            if !has_ch_unit(&size_resolved) {
+                return self.apply_cascaded(style, parent_style, property, &size_resolved);
+            }
+            &size_resolved
+        } else {
+            value
         };
-        let advance = ch_advance_px(style, parent_font_px);
-        for (property, value) in ch_pending.winners() {
-            let substituted = substitute_ch_units(value, advance);
-            self.apply_style_property(style, property, &substituted);
-        }
+        let advance = ch.advance.get_or_insert_with(|| {
+            // CSS Values §5.1.1: the element's own final "0" advance.
+            // Only font declarations affect the measurement. The normal
+            // cascade remains the sole writer of the actual style.
+            let mut font = ComputedStyle::new();
+            font.copy_font_size_from(style);
+            font.font_family = style.font_family.clone();
+            font.font_style = style.font_style;
+            font.font_weight = style.font_weight;
+            let mut apply = |property: &str, value: &str| {
+                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight") {
+                    return;
+                }
+                let Some(mut resolved) = self.resolve_css_variables_or_invalid(value, css_vars) else {
+                    return self.apply_invalid_at_computed_value_time(&mut font, parent_style, property);
+                };
+                if matches!(property, "font-size" | "font") && has_ch_unit(&resolved) {
+                    resolved = resolve_font_size_ch(property, &resolved, parent_style);
+                }
+                self.apply_cascaded(&mut font, parent_style, property, &resolved);
+            };
+            for (important, rules) in [(false, ch.rules[0]), (true, ch.rules[1])] {
+                let reverted = reverted_layer_properties(rules.iter().map(|r| r.0), important);
+                for (rule, _, _) in rules {
+                    for decl in &rule.declarations {
+                        if decl.important == important
+                            && !reverted.contains(&(rule.layer_order, decl.property.as_str()))
+                        {
+                            if let rustkit_css::PropertyValue::Specified(v) = &decl.value {
+                                apply(&decl.property, v);
+                            }
+                        }
+                    }
+                }
+                for declaration in ch.inline {
+                    if let Some((property, value)) = declaration.split_once(':') {
+                        let (value, is_important) = split_important(value.trim());
+                        if is_important == important {
+                            apply(&property.trim().to_ascii_lowercase(), value);
+                        }
+                    }
+                }
+            }
+            // Use the same relative sizes, viewport and fixed-font defaults
+            // that the layout walk will use for the real element.
+            self.resolve_computed_values(&mut font, parent_style);
+            ch_advance_px(&font)
+        });
+        self.apply_cascaded(style, parent_style, property, &substitute_ch_units(value, *advance));
     }
 }
 
@@ -21723,6 +21969,17 @@ impl Engine {
 
 impl layout_ctx::LayoutCtx {
     fn apply_style_property(&self, style: &mut ComputedStyle, property: &str, value: &str) {
+        let inherited = style.font_weight;
+        self.apply_style_property_with_weight(style, property, value, inherited);
+    }
+
+    fn apply_style_property_with_weight(
+        &self,
+        style: &mut ComputedStyle,
+        property: &str,
+        value: &str,
+        inherited_weight: rustkit_css::FontWeight,
+    ) {
         let value = value.trim();
 
         // Logical properties (css-logical-1) had no arms, so Tailwind's
@@ -21828,6 +22085,10 @@ impl layout_ctx::LayoutCtx {
             return;
         }
         match value {
+            "inherit" | "unset" if property == "font-weight" => {
+                style.font_weight = inherited_weight;
+                return;
+            }
             "inherit" => {
                 // Skip - the property will keep its inherited value
                 return;
@@ -22048,10 +22309,10 @@ impl layout_ctx::LayoutCtx {
                                 self.apply_style_property(style, "font-style", "italic")
                             }
                             "bold" | "bolder" | "lighter" => {
-                                self.apply_style_property(style, "font-weight", tok)
+                                self.apply_style_property_with_weight(style, "font-weight", tok, inherited_weight)
                             }
                             t if t.parse::<f32>().is_ok() => {
-                                self.apply_style_property(style, "font-weight", tok)
+                                self.apply_style_property_with_weight(style, "font-weight", tok, inherited_weight)
                             }
                             // normal / small-caps / stretch keywords: no
                             // computed representation to set.
@@ -22093,12 +22354,9 @@ impl layout_ctx::LayoutCtx {
             }
             "font-weight" => {
                 // css-fonts-4 §2.2: keywords, any <number> in [1,1000], and the
-                // lighter/bolder relative table. `style.font_weight` holds the
-                // inherited weight at apply time, so relative keywords resolve
-                // against it. The old arm accepted only bold/700/800/900 and
-                // normal/400 — 100..300, 500, 600 and lighter/bolder were
-                // silently dropped, so `font-weight: 300` text shaped Regular.
-                let inherited = style.font_weight.0;
+                // lighter/bolder relative table. The shorthand resets
+                // style.font_weight before its prefix is applied.
+                let inherited = inherited_weight.0;
                 let resolved = match value {
                     "normal" => Some(400),
                     "bold" => Some(700),
@@ -24017,11 +24275,11 @@ impl layout_ctx::LayoutCtx {
     ) -> Vec<(NodeId, Rc<Stylesheet>)> {
         let mut texts = Vec::new();
         for style_el in document.get_elements_by_tag_name("style") {
-            if !sheet_element_counts(javascript_enabled, &style_el) {
+            if !sheet_element_counts(javascript_enabled, &style_el) || !style_el.has_css_type() {
                 continue;
             }
             // `sheet.disabled = true` from script (CH2.E17).
-            if document.style_sheet_disabled(&style_el) {
+            if document.sheet_waits_for_parser(style_el.id) || document.style_sheet_disabled(&style_el) {
                 continue;
             }
             let css_text = rustkit_dom::style_element_text(&style_el);
@@ -24184,6 +24442,50 @@ fn sheet_element_counts(javascript_enabled: bool, element: &Rc<Node>) -> bool {
     true
 }
 
+/// Track markup sheets during the existing script traversal. Script
+/// positions are the original feed indices, before defer/async scheduling.
+fn record_parser_sheet(order: &mut rustkit_dom::ParserSheets, node: &Node, scripts_before: usize) {
+    if scripts_before == 0 {
+        return;
+    }
+    let Some(tag) = node.tag_name() else { return };
+    // Even a disabled or alternate link can appear in the CSSOM.
+    if tag.eq_ignore_ascii_case("style")
+        || (tag.eq_ignore_ascii_case("link")
+            && node.get_attribute("rel").is_some_and(|rel| {
+                rel.split_ascii_whitespace().any(|token| token.eq_ignore_ascii_case("stylesheet"))
+            }))
+    {
+        order.record(node.id, scripts_before);
+    }
+}
+
+/// Use the same eligibility test at discovery and at a synchronous layout
+/// read. The latter can happen before the next live turn updates sheet_links.
+/// Alternate style sets are not selected by default.
+fn stylesheet_href(link: &Node) -> Option<&str> {
+    let mut stylesheet = false;
+    for token in link.get_attribute("rel")?.split_ascii_whitespace() {
+        if token.eq_ignore_ascii_case("alternate") {
+            return None;
+        }
+        stylesheet |= token.eq_ignore_ascii_case("stylesheet");
+    }
+    if !stylesheet || link.get_attribute("disabled").is_some() {
+        return None;
+    }
+    link.get_attribute("href").filter(|href| !href.trim().is_empty())
+}
+
+/// The style preloads whose fetches also deliver link events.
+fn style_preload_href(link: &Node) -> Option<&str> {
+    let preload = link.get_attribute("rel")?.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("preload"));
+    if !preload || !link.get_attribute("as")?.trim().eq_ignore_ascii_case("style") {
+        return None;
+    }
+    link.get_attribute("href")
+}
+
 impl Engine {
 
     /// The URLs of the document's stylesheet links, in document order.
@@ -24208,15 +24510,7 @@ impl Engine {
             if !self.sheet_element_counts(&link_el) {
                 continue;
             }
-            let NodeType::Element { attributes, .. } = &link_el.node_type else { continue };
-            let preload = attributes
-                .get("rel")
-                .is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("preload")));
-            let style = attributes.get("as").is_some_and(|v| v.trim().eq_ignore_ascii_case("style"));
-            if !preload || !style {
-                continue;
-            }
-            let Some(href) = attributes.get("href") else { continue };
+            let Some(href) = style_preload_href(&link_el) else { continue };
             let resolved = match base_url {
                 Some(base) => base.join(href).ok(),
                 None => Url::parse(href).ok(),
@@ -24235,34 +24529,18 @@ impl Engine {
     fn discover_stylesheet_links(&self, document: &Document, base_url: Option<&Url>) -> Vec<SheetLink> {
         let mut links = Vec::new();
 
-        // Find all <link rel="stylesheet"> elements
-        let link_elements = document.get_elements_by_tag_name("link");
-
-        for link_el in link_elements {
+        for link_el in document.get_elements_by_tag_name("link") {
             if !self.sheet_element_counts(&link_el) {
                 continue;
             }
-            if let NodeType::Element { attributes, .. } = &link_el.node_type {
-                // Check if this is a stylesheet link
-                let rel = attributes.get("rel").map(|s| s.to_lowercase());
-                if rel.as_deref() != Some("stylesheet") || attributes.contains_key("disabled") {
-                    continue;
-                }
-
-                // Get href
-                if let Some(href) = attributes.get("href") {
-                    // Resolve relative URL
-                    let resolved = if let Some(base) = base_url {
-                        base.join(href).ok()
-                    } else {
-                        Url::parse(href).ok()
-                    };
-
-                    if let Some(url) = resolved {
-                        debug!(url = %url_for_log(&url), "Discovered external stylesheet");
-                        links.push(SheetLink { owner: link_el.id, url });
-                    }
-                }
+            let Some(href) = stylesheet_href(&link_el) else { continue };
+            let resolved = match base_url {
+                Some(base) => base.join(href).ok(),
+                None => Url::parse(href).ok(),
+            };
+            if let Some(url) = resolved {
+                debug!(url = %url_for_log(&url), "Discovered external stylesheet");
+                links.push(SheetLink { owner: link_el.id, url });
             }
         }
 
@@ -24649,7 +24927,7 @@ impl layout_ctx::LayoutCtx {
         // The same sheet list the cascade builds (#984 third HOLD): `<style>`
         // and `<link>` sheets in document order, each link under its media.
         let inline_owned = self.inline_sheets(document, lay, javascript_enabled);
-        let order = sheet_document_order(document, &inline_owned, external.len(), owners);
+        let order = sheet_document_order(document, &inline_owned, external.len(), owners, javascript_enabled);
         let inline: Vec<Rc<Stylesheet>> = inline_owned.into_iter().map(|(_, sheet)| sheet).collect();
         let rules = self.svg_paint_rules(inline, external, &order, viewport);
         let sheet_rule = |source: SheetRef, rule: usize| -> &rustkit_css::Rule {
@@ -25603,23 +25881,21 @@ impl Engine {
     /// Declared divergence: a link the markup had fires on the first live
     /// turn, after the window's `load`; Chrome fires it before.
     fn fire_sheet_link_events(&mut self, id: EngineViewId) -> bool {
-        let due: Vec<(NodeId, Url, bool)> = match self.views.get(&id) {
-            Some(view) => view
-                .sheet_links
-                .iter()
-                .chain(view.style_preloads.iter())
-                .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
-                .filter_map(|link| {
-                    let outcome = view.fetched_sheets.get(&link.url)?;
-                    Some((link.owner, link.url.clone(), outcome.is_some()))
-                })
-                .collect(),
-            None => return false,
-        };
+        let Some(view) = self.views.get_mut(&id) else { return false };
+        let due: Vec<(NodeId, Url, bool)> = view
+            .sheet_links
+            .iter()
+            .chain(view.style_preloads.iter())
+            .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
+            .filter_map(|link| {
+                let outcome = view.fetched_sheets.get(&link.url)?;
+                Some((link.owner, link.url.clone(), outcome.is_some()))
+            })
+            .collect();
         if due.is_empty() {
             return false;
         }
-        let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) else {
+        let (Some(bindings), Some(document)) = (view.doc.bindings.as_ref(), view.doc.document.as_ref()) else {
             return false;
         };
         // A link counts as fired once its event went out, so one is never
@@ -25628,7 +25904,25 @@ impl Engine {
         // next turn. Marking them all first left those links silent for
         // good, the hang this exists to end (#1661 R1 hazard 1).
         let mut fired = 0;
-        for (owner, _, loaded) in &due {
+        for (owner, url, loaded) in &due {
+            // A preceding listener can detach or repoint this link, or change
+            // the document's base URL. Only dispatch the resource it still
+            // names. A link that is also a preload occurs twice in `due`.
+            if view.doc.sheet_link_events.get(owner) == Some(url) || !Self::node_connected(document, owner.raw()) {
+                continue;
+            }
+            let Some(link) = document.get_node(*owner) else { continue };
+            if !sheet_element_counts(self.config.javascript_enabled, &link) {
+                continue;
+            }
+            let Some(href) = stylesheet_href(&link).or_else(|| style_preload_href(&link)) else { continue };
+            let current = match view.base_url() {
+                Some(base) => base.join(href).ok(),
+                None => Url::parse(href).ok(),
+            };
+            if current.as_ref() != Some(url) {
+                continue;
+            }
             let event = if *loaded { "load" } else { "error" };
             let (caught, _) = with_script_js(bindings, || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -25638,17 +25932,14 @@ impl Engine {
                     sent
                 }))
             });
+            view.doc.sheet_link_events.insert(*owner, url.clone());
             fired += 1;
             if caught.is_err() {
                 warn!(?id, "A stylesheet link listener's turn panicked; its other links fire on the next turn");
                 break;
             }
         }
-        if let Some(view) = self.views.get_mut(&id) {
-            view.sheet_link_events
-                .extend(due[..fired].iter().map(|(owner, url, _)| (*owner, url.clone())));
-        }
-        debug!(?id, count = fired, left = due.len() - fired, "Fired load/error at stylesheet links");
+        debug!(?id, count = fired, skipped = due.len() - fired, "Fired load/error at stylesheet links");
         match self.flush_script_dom_writes(id, Some(RelayoutCause::Other("link_event"))) {
             Ok(wrote) => wrote,
             Err(e) => {
@@ -25708,13 +25999,16 @@ impl Engine {
             view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
         }
         view.style_preloads = preloads;
-        if links == view.sheet_links {
+        // A move past an inline sheet (or a remove and reinsert) can
+        // keep the same link list but still needs a fresh association.
+        let reconnect = view.document.as_ref().is_some_and(|doc| {
+            links.iter().any(|link| doc.get_node(link.owner).is_some_and(|node| doc.link_sheet_needs_refresh(&node)))
+        });
+        if !reconnect && links == view.sheet_links {
             return false;
         }
-        // The links whose sheets the cascade sees, in order: only their
-        // change is a restyle (a new link's sheet restyles when it lands; a
-        // move against a `<style>` or a `media` change is placed by the
-        // build the DOM change itself causes).
+        // New links restyle when their sheets land. Media changes already
+        // took effect in the build triggered by the DOM change itself.
         let effective = |links: &[SheetLink], fetched: &std::collections::HashMap<Url, Option<Stylesheet>>| {
             links
                 .iter()
@@ -25724,7 +26018,7 @@ impl Engine {
         };
         let before = effective(&view.sheet_links, &view.fetched_sheets);
         view.sheet_links = links;
-        if effective(&view.sheet_links, &view.fetched_sheets) == before {
+        if !reconnect && effective(&view.sheet_links, &view.fetched_sheets) == before {
             return false;
         }
         view.rebuild_link_sheets();
@@ -28161,6 +28455,22 @@ impl SelectorMatcher {
                 marked.insert(mark.to_string(), String::new());
             }
         }
+        // `:indeterminate` and `:default` on the element itself, for a query whose selector names them.
+        let _form_state = FormStateScope::enter(FORM_STATE_ON.with(|f| f.get()) || mentions_form_state(selector));
+        let query_checked = |other: &Node, own: &rustkit_dom::AttrMap| {
+            checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
+        };
+        let scripted = checked.get(&(node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true);
+        let (indeterminate, default) = form_state_marks(node, &tag, attributes, &query_checked, scripted);
+        if indeterminate || default {
+            let marked = live_own.get_or_insert_with(|| attributes.clone());
+            if indeterminate {
+                marked.insert(INDETERMINATE_MARK.to_string(), String::new());
+            }
+            if default {
+                marked.insert(DEFAULT_MARK.to_string(), String::new());
+            }
+        }
         let attributes = live_own.as_ref().unwrap_or(attributes);
         let _relational = RelationalNodeScope::enter(Some(node.clone()));
         // A selector that reads neither the ancestors nor the siblings (`.a`,
@@ -29379,7 +29689,9 @@ impl SelectorMatcher {
                 s.control && !s.disabled
             }
             "checked" => ElementState::of(tag, attributes).checked,
-            "indeterminate" | "default" | "autofill" | "user-valid" | "user-invalid" => false,
+            "indeterminate" => attributes.contains_key(INDETERMINATE_MARK),
+            "default" => attributes.contains_key(DEFAULT_MARK),
+            "autofill" | "user-valid" | "user-invalid" => false,
             "required" => is_control && attributes.contains_key("required"),
             "optional" => is_control && !attributes.contains_key("required"),
             "read-write" => {
@@ -29948,7 +30260,7 @@ impl Engine {
         let Some(laid) = self.views.get(&id).and_then(|view| view.layout.clone()) else {
             return;
         };
-        let display_list = self.display_list_for(id, &laid);
+        let display_list = self.display_list_for(id, &laid, ListBuild::CatchUp);
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
             view.animation_list_behind = false;
@@ -30819,6 +31131,12 @@ impl Engine {
                 view.inputs_unpresented = view.inputs_unpresented.saturating_add(n);
             }
         } else if self.presenter.is_none() {
+            // Compare command buffers on the page thread. The window can
+            // then recognize equivalent paint by identity, even if it missed
+            // intermediate commits. Keep the view's own list for node slots.
+            if let Some(previous) = self.page_commits.get(&id) {
+                commit.share_equal_paint(previous);
+            }
             // The window thread presents. This thread only publishes.
             // The event is how a load still in progress hands the frame
             // over: the load future holds this engine, and the poll loop
@@ -30948,9 +31266,9 @@ impl Engine {
         // IPC path, a toolbar's `history.back()`): a W-gate entry, so a
         // listener that spins without writing to the DOM is still seen.
         let _hold = wgate::hold("script");
-        let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
+        let doc = &mut self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?.doc;
 
-        let bindings = view
+        let bindings = doc
             .bindings
             .as_ref()
             .ok_or(EngineError::JsError("JavaScript not initialized".into()))?;
@@ -30962,7 +31280,10 @@ impl Engine {
         // only bound on a `while (true) {}` typed into the devtools console
         // (or sent by the chrome) is the loop-iteration cap (JS1).
         let armed = arm_live_turn(&self.config, bindings);
-        let result = run(bindings);
+        let result = {
+            let _loan = forced_reuse::LayoutLoan::new(&mut doc.layout, &doc.lay);
+            run(bindings)
+        };
         let stopped = end_live_turn(&self.config, armed, bindings, "eval");
         drop(turn);
         #[cfg(test)]
@@ -31052,7 +31373,7 @@ impl Engine {
         id: EngineViewId,
         trigger: Option<RelayoutCause>,
     ) -> Result<bool, EngineError> {
-        let mut laid = self.flush_script_dom_writes_once(id, trigger.clone())?;
+        let mut laid = self.flush_script_dom_writes_once(id, trigger.clone(), false)?;
         // Observers report from the layout as it now stands. A callback that
         // changes the page gets one more flush and one more report, bounded.
         for _ in 0..3 {
@@ -31062,15 +31383,12 @@ impl Engine {
             if bindings.tick_observers() == 0 {
                 break;
             }
-            if bindings.take_dirty() == DomDirty::Clean {
+            // Consuming and re-marking here erased the callback's mutation
+            // coverage, forcing even a data attribute through a full layout.
+            if bindings.pending_dirty() == DomDirty::Clean {
                 break;
             }
-            bindings.mark_dirty(DomDirty::Layout);
-            if let Some(trigger) = trigger.clone() {
-                self.note_relayout_cause(id, trigger);
-            }
-            self.note_relayout_cause(id, RelayoutCause::ObserverCallback);
-            laid |= self.flush_script_dom_writes_once(id, None)?;
+            laid |= self.flush_script_dom_writes_once(id, trigger.clone(), true)?;
         }
         // The focused control paints its caret, and focus rules restyle,
         // so a focus script moved is a restyle: a pointer one, which keeps
@@ -31152,6 +31470,7 @@ impl Engine {
         &mut self,
         id: EngineViewId,
         trigger: Option<RelayoutCause>,
+        observer: bool,
     ) -> Result<bool, EngineError> {
         let Some(view) = self.views.get_mut(&id) else {
             return Ok(false);
@@ -31205,35 +31524,35 @@ impl Engine {
         let Some(bindings) = view.doc.bindings.as_ref() else {
             return Ok(false);
         };
-        if scrolled || element_scrolled {
-            view.doc.lay.scrolled_in_task.set(true);
-        }
-        if dirty != DomDirty::Clean {
+        let mut needs_relayout = dirty != DomDirty::Clean;
+        if needs_relayout {
             // A mark with no log record behind it: the set from the log is not the whole.
             let set = if unlogged {
                 restyle_invalidation::DirtySet::full("unlogged_mark")
             } else {
                 view.dirty_set(&log)
             };
-            if set.full.is_none() && set.nodes.is_empty() && !scrolled && !element_scrolled
-                && !canvas_painted && view.only_unread_data(&log)
-            {
+            if set.full.is_none() && set.nodes.is_empty() && view.only_unread_metadata(&log) {
                 bindings.take_script_mutations();
-                // A skipped relayout would otherwise leave the preceding build's
-                // dirty set in the diagnostics for this mutation.
                 view.doc.last_dirty = Some(set);
-                return Ok(false);
+                if log.records.iter().any(|r| r.attr.as_deref().is_some_and(|a| a.starts_with("aria-"))) {
+                    let generation = &view.doc.lay.aria_generation;
+                    generation.set(generation.get().wrapping_add(1));
+                }
+                // Still apply a simultaneous scroll or canvas paint below.
+                needs_relayout = false;
+            } else {
+                view.doc.pending_dirty = Some(set);
+                // Both sets describe this flush's log and must travel together.
+                view.doc.pending_identity = identity_roots(&log);
+                // Only the relayout consuming these writes needs this flag.
+                view.doc.lay.scrolled_in_task.set(scrolled || element_scrolled);
             }
-            view.doc.pending_dirty = Some(set);
-            // Assigned with `pending_dirty`, not merged, and for the same reason: both describe
-            // this flush's log. If two flushes ever reach one relayout, merge both or neither, or
-            // the first flush's class and id writes drop out of the identity refresh.
-            view.doc.pending_identity = identity_roots(&log);
         }
-        if dirty == DomDirty::Clean {
+        if !needs_relayout {
             // A canvas that drew is listed again over the same boxes.
-            if element_scrolled || canvas_painted {
-                self.relist_after_element_scroll(id);
+            if let Some(source) = ListBuild::for_scroll_or_canvas(element_scrolled, canvas_painted) {
+                self.relist_after_element_scroll(id, source);
             }
             // A scroll alone moves what is painted, not the layout.
             if scrolled || element_scrolled || canvas_painted {
@@ -31243,27 +31562,58 @@ impl Engine {
         }
         debug!(?id, ?dirty, "Script wrote to the DOM; relayout");
         let writes = bindings.take_script_mutations();
-        view.relayout_pending.note_script(trigger, writes);
+        if observer {
+            if let Some(trigger) = trigger {
+                view.relayout_pending.note(trigger);
+            }
+            view.relayout_pending.note(RelayoutCause::ObserverCallback);
+            view.relayout_pending.note_script(None, writes);
+        } else {
+            view.relayout_pending.note_script(trigger, writes);
+        }
         self.relayout(id).map(|_| true)
     }
 
-    /// An element scroll moves what is painted, not the layout, but it is
-    /// inside the list: the list is built again over the same boxes.
-    fn relist_after_element_scroll(&mut self, id: EngineViewId) {
+    /// Patch only a pure element scroll. A combined canvas write, selection
+    /// or hover update needs its own new paint, even at the same offset.
+    fn relist_after_element_scroll(&mut self, id: EngineViewId, source: ListBuild) {
         let Some(view) = self.views.get(&id) else {
             return;
         };
         let Some(layout) = view.layout.clone() else {
             return;
         };
-        stamp_element_scrolls(&layout, &view.lay.element_scrolls);
-        layout.stamp_sticky_shifts(view.scroll_offset);
-        let display_list = self.display_list_for(id, &layout);
+        let patch = if matches!(source, ListBuild::ElementScroll) && background_patch::eligible(view) {
+            let mut scrolls = view.lay.element_scrolls.borrow_mut();
+            if scrolls.offsets.len() == 1 {
+                let (&node, offset) = scrolls.offsets.iter_mut().next().unwrap();
+                view.display_list.as_ref().and_then(|list| list.scroll_panel(&layout, node, offset))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let patched = patch.is_some();
+        let display_list = if let Some(list) = patch {
+            view.lay.spare_paint.borrow_mut().take();
+            layout.stamp_sticky_shifts(view.scroll_offset);
+            list
+        } else {
+            stamp_element_scrolls(&layout, &view.lay.element_scrolls);
+            layout.stamp_sticky_shifts(view.scroll_offset);
+            self.display_list_for(id, &layout, source)
+        };
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
             view.animation_list_behind = false;
             view.frame_generation += 1;
-            view.relayout_stats.relists = view.relayout_stats.relists.saturating_add(1);
+            let stats = &mut view.relayout_stats;
+            if patched {
+                stats.panel_edits = stats.panel_edits.saturating_add(1);
+            } else {
+                stats.relists = stats.relists.saturating_add(1);
+            }
         }
     }
 
@@ -31487,6 +31837,7 @@ impl Engine {
                 );
                 let styled = Rc::new(styled);
                 return Some(rustkit_bindings::ForcedGeometry {
+                    offset_size: None,
                     source: Box::new(|| (HashMap::new(), HashMap::new())),
                     text_rects: None,
                     hit_tester: None,
@@ -31562,26 +31913,62 @@ impl Engine {
                 && !lay.hidden_styles.wanted.get()
                 && lay.hidden_styles.svg_wanted.borrow().is_empty()
                 && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
+            // Repeated reads after resizing the same block can rebuild only
+            // that subtree. Independent blocks can also keep the rest of the layout.
+            let style = writes.log_since.as_ref().filter(|_| eligible).and_then(|log| {
+                let [r] = log.records.as_slice() else { return None };
+                if r.kind != rustkit_bindings::MutationKind::Style || r.attr.as_deref() != Some("style")
+                    || lay.container_rules.get() || lay.cq_units_seen.get()
+                {
+                    return None;
+                }
+                let index = lay.rule_reads.borrow();
+                let rules = &index.as_ref()?.reads.invalidation;
+                if rules.has || rules.attributes.contains_key("style")
+                    || lay.attr_reads.borrow().as_ref().as_ref()?.iter().any(|a| a == "style")
+                {
+                    return None;
+                }
+                let node = document.get_node(rustkit_dom::NodeId::new(r.node))?;
+                if matches!(node.tag_name(), None | Some("html" | "body"))
+                    || !rustkit_bindings::inline_size_change(r.old.as_deref(), node.get_attribute("style"))
+                    || !matches!(&node.node_type, NodeType::Element { namespace, .. }
+                        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
+                {
+                    return None;
+                }
+                Some(r.node)
+            });
+            let last_style = lay.last_measured_style.replace(style);
+            let resize = style.filter(|_| previous.is_some() || style == last_style);
             let seed = eligible
-                && matches!(writes.probe.cause, "insert" | "text")
+                && (matches!(writes.probe.cause, "insert" | "text") || resize.is_some())
                 && (previous.is_some() || lay.last_build_elements.get() >= 1024);
             let mut append = None;
-            let spans = previous.filter(|_| eligible).and_then(|(stamp, spans)| {
+            let mut base = std::rc::Weak::new();
+            let spans = previous.filter(|_| eligible).and_then(|previous| {
                 let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
-                if let forced_reuse::Edit::Append(child) = stamp.edits(&now, writes.log_since.as_ref()?)? {
-                    let index = lay.rule_reads.borrow();
-                    let rules = &index.as_ref()?.reads.invalidation;
-                    if rules.positional || rules.has {
-                        return None;
+                match previous.stamp.edits(&now, writes.log_since.as_ref()?)? {
+                    forced_reuse::Edit::Append(child) => {
+                        let index = lay.rule_reads.borrow();
+                        let rules = &index.as_ref()?.reads.invalidation;
+                        if rules.positional || rules.has {
+                            return None;
+                        }
+                        append = Some(child);
                     }
-                    append = Some(child);
+                    forced_reuse::Edit::Size(node) if resize != Some(node) => return None,
+                    forced_reuse::Edit::Size(_) => base = previous.layout,
+                    _ => {}
                 }
-                Some(spans)
+                Some(previous.spans)
             });
             let splice = spans.is_some();
             *lay.forced_numbering.borrow_mut() = (seed || splice).then(|| forced_reuse::Numbering {
                 previous: spans.unwrap_or_default(),
+                base,
                 append,
+                resize,
                 terminal: !seed,
                 ..Default::default()
             });
@@ -31607,6 +31994,11 @@ impl Engine {
                     if let Some(child) = append {
                         return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
                     }
+                    if let Some(node) = resize {
+                        if set.nodes.len() != 1 || !set.nodes.contains_key(&node) {
+                            return None;
+                        }
+                    }
                     let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
                     roots.sort_unstable();
                     Some(roots)
@@ -31617,6 +32009,7 @@ impl Engine {
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
             let built = lctx.lay_out_document(
                 build_as.clone(),
+                None,
                 &document,
                 &sheets,
                 javascript_enabled,
@@ -31624,6 +32017,7 @@ impl Engine {
             );
             drop(keep_tree);
             let numbering = lay.forced_numbering.borrow_mut().take();
+            let measured = numbering.as_ref().and_then(|n| n.measured);
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
@@ -31647,10 +32041,13 @@ impl Engine {
                         None
                     },
                 );
+                let unchanged_paint = numbering.as_ref().is_some_and(|n| n.unchanged_paint);
                 if let Some(numbers) = numbering.filter(|_| seed) {
-                    *lay.forced_splice_stamp.borrow_mut() = Some((stamp.clone(), numbers.current));
+                    *lay.forced_splice_stamp.borrow_mut() = Some(forced_reuse::SpliceBase {
+                        stamp: stamp.clone(), spans: numbers.current, layout: Rc::downgrade(&built),
+                    });
                 }
-                forced_reuse::ForcedTree { tree: built.clone(), stamp }
+                forced_reuse::ForcedTree { tree: built.clone(), stamp, max_scroll_y: max_scroll.1, unchanged_paint }
             });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {
@@ -31667,7 +32064,9 @@ impl Engine {
             // FORCED-SUBTREE-BUILD: a spliced build styled `cost.elements` but laid out the whole
             // tree, whose boxes are charged at 1/8 of an element each (layout is about an eighth
             // of a full forced build: #2925); a full build's charge is its elements, as before.
-            let charged = {
+            let charged = if measured.is_some() {
+                u64::from(cost.elements)
+            } else {
                 fn element_boxes(b: &LayoutBox) -> u64 {
                     u64::from(b.identity.is_some()) + b.children.iter().map(element_boxes).sum::<u64>()
                 }
@@ -31676,7 +32075,7 @@ impl Engine {
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
-            debug!(?id, ms = cost.took_ms, "Forced layout");
+            debug!(?id, ms = cost.took_ms, local_resize = measured.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
             // `max_scroll`. Each element's computed style is formatted on
@@ -31685,6 +32084,8 @@ impl Engine {
             let styled = lay.clone();
             let styles_of = built.clone();
             Some(rustkit_bindings::ForcedGeometry {
+                offset_size: measured.filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
+                    .or_else(|| body_offset_size(&built)),
                 source: Box::new(move || {
                     let _snapshot_time = time_stage(Stage::Snapshot);
                     set_root_font_for(&snapshot_of, root_element, &styled);
@@ -31742,8 +32143,8 @@ impl Engine {
         }
         let canvas_painted = bindings.take_canvas_painted();
         if dirty == DomDirty::Clean {
-            if element_scrolled || canvas_painted {
-                self.relist_after_element_scroll(id);
+            if let Some(source) = ListBuild::for_scroll_or_canvas(element_scrolled, canvas_painted) {
+                self.relist_after_element_scroll(id, source);
             }
             return;
         }
@@ -33631,33 +34032,33 @@ fn parse_size_length(value: &str) -> Option<rustkit_css::Length> {
     }
 }
 
-/// The `ch`-bearing declarations that won their property in the cascade.
-///
-/// Recorded during style application and replayed by `resolve_ch_lengths`
-/// once the element's font is final. A later non-`ch` declaration for the
-/// same property REMOVES the entry — otherwise `width: 5ch; width: 100px`
-/// would replay the loser and undo the winner.
+/// The same normal and important rule order as the primary cascade. Only
+/// the first resolved value containing `ch` needs to visit these again.
 #[derive(Default)]
-pub(crate) struct ChPending {
-    /// (property, value) in application order; at most one entry per property.
-    entries: Vec<(String, String)>,
+struct ChMetrics<'a> {
+    rules: [&'a [(&'a Rule, (usize, usize, usize), usize)]; 2],
+    inline: &'a [String],
+    advance: Option<f32>,
 }
 
-impl ChPending {
-    fn note(&mut self, property: &str, value: &str) {
-        self.entries.retain(|(p, _)| p != property);
-        if has_ch_unit(value) {
-            self.entries.push((property.to_string(), value.to_string()));
-        }
+/// Font-relative units in `font-size` use inherited font metrics. The
+/// optional line-height after the slash still uses the element's own font.
+fn resolve_font_size_ch(property: &str, value: &str, parent: Option<&ComputedStyle>) -> String {
+    let (size, rest) = if property == "font" {
+        value.split_at(value.find('/').unwrap_or(value.len()))
+    } else {
+        (value, "")
+    };
+    if !has_ch_unit(size) {
+        return value.to_string();
     }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn winners(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.entries.iter().map(|(p, v)| (p.as_str(), v.as_str()))
-    }
+    let advance = match parent {
+        Some(style) => ch_advance_px(style),
+        None => ch_advance_px(&ComputedStyle::new()),
+    };
+    let mut resolved = substitute_ch_units(size, advance);
+    resolved.push_str(rest);
+    resolved
 }
 
 /// Does this value contain a `<number>ch` token?
@@ -33740,17 +34141,10 @@ fn substitute_ch_units(value: &str, advance: f32) -> String {
 /// The spec's fallback when the font has no "0" glyph is 0.5em; we use the
 /// same fallback if measurement returns nothing, so a missing font degrades
 /// to a defined value instead of collapsing the length to zero.
-fn ch_advance_px(style: &ComputedStyle, parent_font_px: f32) -> f32 {
-    // CH-REM-FONT-SIZE: the cascade has not absolutized this element's font-size yet, so a rem,
-    // em or % size is resolved here the way it will compute (rem against the root font, em and %
-    // against the parent's). Reading only px and falling back to 16px measured `16ch` at
-    // `font-size: 3.5rem` with a 16px "0" (GitHub's hero heading, Chrome 148: equal widths).
+fn ch_advance_px(style: &ComputedStyle) -> f32 {
+    // The caller has run resolve_computed_values on the measurement style.
     let font_size = match style.font_size {
         rustkit_css::Length::Px(px) => px,
-        rustkit_css::Length::Rem(v) => v * rustkit_css::root_font_px(),
-        rustkit_css::Length::Em(v) => v * parent_font_px,
-        rustkit_css::Length::Percent(p) => p / 100.0 * parent_font_px,
-        rustkit_css::Length::Zero => 0.0,
         _ => 16.0,
     };
     let measured = rustkit_layout::measure_text_advanced(
@@ -36193,12 +36587,6 @@ pub(crate) fn sheets_in_link_order<T: Clone>(
         .collect()
 }
 
-/// `sheet` as a `<link media=...>` contributes it: every rule (and layer
-/// statement) under the link's serialized media list as its outermost
-/// condition (`""` for none or `all`; a list Chrome rejects serializes to
-/// `not all`), so `media=print` applies nowhere on screen and `(min-width:
-/// 900px)` follows the viewport (`Rule::applies_at`). An empty list is the
-/// sheet itself.
 /// SHEET-ADD-SCOPED-RESTYLE B: whether `sheet` can change no element's
 /// style at `viewport` (the one a build's `@media` filter uses): each of its
 /// rules is an `@font-face` outside any `@layer`, or sits under an `@media`
@@ -36217,6 +36605,8 @@ fn sheet_styles_nothing(sheet: &Stylesheet, viewport: Option<(f32, f32)>) -> boo
         })
 }
 
+/// Apply a link's serialized media list as the outermost condition on
+/// its rules, layer statements and keyframes. An empty list applies everywhere.
 pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
     let mut sheet = sheet.clone();
     if media.is_empty() {
@@ -36227,6 +36617,9 @@ pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
     }
     for statement in &mut sheet.layer_statements {
         statement.media.insert(0, media.to_string());
+    }
+    for frames in &mut sheet.keyframes {
+        frames.media.insert(0, media.to_string());
     }
     sheet
 }
@@ -36246,18 +36639,18 @@ fn link_sheets(
 /// sheet the serialized `media` list its element carries now (`""` for a
 /// `<style>` sheet or no list). `inline` is the parsed `<style>` sheets
 /// with their elements, in tree order; `owners` the link that owns each
-/// external sheet. A sheet whose owner the walk does not meet (an ad-hoc
-/// build hands sheets with no owners) follows the rest in its own list's
-/// order, which is the order builds used before.
+/// external sheet. Only ad-hoc sheets without an owner follow the walk.
+/// A known owner missing from the walk has left the document. Appending
+/// its sheet here would give a removed sheet the highest source order.
 pub(crate) fn sheet_document_order(
     document: &Document,
     inline: &[(NodeId, Rc<Stylesheet>)],
     external_count: usize,
     owners: &[NodeId],
+    javascript_enabled: bool,
 ) -> Vec<(SheetRef, String)> {
     let mut order = Vec::with_capacity(inline.len() + external_count);
     let mut next_inline = 0;
-    let mut external_used = vec![false; external_count];
     document.traverse(|node| {
         let Some(tag) = node.tag_name() else { return };
         if tag.eq_ignore_ascii_case("style") {
@@ -36267,8 +36660,13 @@ pub(crate) fn sheet_document_order(
             }
         } else if tag.eq_ignore_ascii_case("link") {
             if let Some(i) = owners.iter().position(|owner| *owner == node.id) {
-                if i < external_count && !external_used[i] {
-                    external_used[i] = true;
+                if i < external_count
+                    && stylesheet_href(node).is_some()
+                    && sheet_element_counts(javascript_enabled, node)
+                    && !document.sheet_waits_for_parser(node.id)
+                    && !document.link_sheet_needs_refresh(node)
+                    && !document.style_sheet_disabled(node)
+                {
                     let media = node
                         .get_attribute("media")
                         .map(rustkit_css::media_query_list_serialize)
@@ -36279,13 +36677,7 @@ pub(crate) fn sheet_document_order(
         }
     });
     order.extend((next_inline..inline.len()).map(|i| (SheetRef::Inline(i), String::new())));
-    order.extend(
-        external_used
-            .iter()
-            .enumerate()
-            .filter(|(_, used)| !**used)
-            .map(|(i, _)| (SheetRef::External(i), String::new())),
-    );
+    order.extend((owners.len()..external_count).map(|i| (SheetRef::External(i), String::new())));
     order
 }
 
@@ -36585,6 +36977,7 @@ fn publish_geometry(
     bindings.set_container_rules_probe(Some(Rc::new(move || {
         reads.upgrade().is_none_or(|lay| lay.container_rules.get())
     })));
+    let offset_size = body_offset_size(layout);
     let layout = Rc::downgrade(layout);
     let hit_layout = layout.clone();
     bindings.set_hit_tester(Some(layout_hit_tester(move || hit_layout.upgrade(), lay.element_scrolls.clone())));
@@ -36593,7 +36986,7 @@ fn publish_geometry(
     let styles_layout = layout.clone();
     let styles = computed_lines_source(move || styles_layout.upgrade(), root_element, lay.clone());
     let hidden_styles = lay.hidden_styles.clone();
-    bindings.set_geometry_source(Box::new(move || {
+    bindings.set_geometry_source_with_size(Box::new(move || {
         let Some(layout) = layout.upgrade() else {
             return Default::default();
         };
@@ -36607,7 +37000,7 @@ fn publish_geometry(
             "Geometry snapshot built on first read"
         );
         snapshot
-    }));
+    }), offset_size);
     // LAT8: each element's computed style is formatted on its first read.
     bindings.set_computed_lines(Some(styles));
     // YAHOO-Y1: a read of an unstyled hidden element asks the next build to style it.
@@ -37064,7 +37457,7 @@ impl layout_ctx::LayoutCtx {
                 continue;
             };
             let t = lower_tag(tag_name).into_owned();
-            let live = self.live_attributes(child.id.raw(), &t, attributes);
+            let live = self.live_attributes(child, &t, attributes);
             // Metadata elements read `display: none` from the no-style
             // fallback, as in Chrome; a site's `<head>` holds hundreds, and
             // styling them would cost every build. They still count as
@@ -37459,6 +37852,7 @@ fn svg_content_restyle(
     );
     let root_element = document.document_element().map(|e| e.id.raw());
     Some(rustkit_bindings::ForcedGeometry {
+        offset_size: None,
         source: Box::new(|| (HashMap::new(), HashMap::new())),
         text_rects: None,
         hit_tester: None,
@@ -37553,6 +37947,18 @@ fn computed_lines_source(
         }
         Some(lines)
     })
+}
+
+/// The document build attaches body directly under the viewport. A block
+/// body has one border box, unlike an inline split across several fragments.
+/// Its offset size is independent of transforms, sticky shifts and scroll.
+fn body_offset_size(layout: &LayoutBox) -> Option<(usize, f32, f32)> {
+    let [body] = layout.children.as_slice() else { return None };
+    if !matches!(body.box_type, BoxType::Block) || body.identity.as_ref()?.tag != "body" {
+        return None;
+    }
+    let bb = body.dimensions.border_box();
+    Some((body.node_id?, finite_f32(bb.width), finite_f32(bb.height)))
 }
 
 /// The geometry of every element of `layout`, with the root element's
@@ -51262,8 +51668,231 @@ const FOCUS_MARK: &str = "\u{1}focus";
 const FOCUS_WITHIN_MARK: &str = "\u{1}focus-within";
 /// CH2.E22: the focused element when it matches `:focus-visible`.
 const FOCUS_VISIBLE_MARK: &str = "\u{1}focus-visible";
+/// INDETERMINATE-DEFAULT-PSEUDO: the element matches `:indeterminate` / `:default`. Decided by the build from the
+/// tree and the control's live state (`form_state_marks`), because the matcher sees an element's attributes only.
+const INDETERMINATE_MARK: &str = "\u{1}indeterminate";
+const DEFAULT_MARK: &str = "\u{1}default";
+thread_local! {
+    /// Whether the build (or script query) running on this thread reads `:indeterminate` or `:default`:
+    /// the tree walks behind their marks run only then (`FormStateScope`), and only for that document.
+    static FORM_STATE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// One [`FormScan`] per tree root for one build (installed with [`HAS_MEMO`]).
+    static FORM_SCANS: std::cell::RefCell<Option<HashMap<usize, Rc<FormScan>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Elements visited by [`FormScan::build`] and the scans built, for the test that bounds them.
+    static FORM_SCAN_COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+/// Turns the `:indeterminate` / `:default` marks on for its lifetime (or off), then puts the previous
+/// setting back.
+struct FormStateScope(bool);
+
+impl FormStateScope {
+    fn enter(on: bool) -> Self {
+        FormStateScope(FORM_STATE_ON.with(|f| f.replace(on)))
+    }
+}
+
+impl Drop for FormStateScope {
+    fn drop(&mut self) {
+        FORM_STATE_ON.with(|f| f.set(self.0));
+    }
+}
+
+/// Whether `selector` names `:indeterminate` or `:default` (ASCII case-insensitive; no allocation, it is asked
+/// of every node a query visits).
+fn mentions_form_state(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    ["indeterminate", "default"].iter().any(|name| {
+        let n = name.len() + 1;
+        bytes.windows(n).any(|w| w[0] == b':' && w[1..].eq_ignore_ascii_case(name.as_bytes()))
+    })
+}
+
+fn element_attributes(node: &Node) -> Option<&rustkit_dom::AttrMap> {
+    match &node.node_type {
+        NodeType::Element { attributes, .. } => Some(attributes),
+        _ => None,
+    }
+}
+
+fn node_addr(node: &Rc<Node>) -> usize {
+    Rc::as_ptr(node) as usize
+}
+
+/// A submit button by tag and `type` (HTML 4.10.18.3): `<button>` unless typed `button` or `reset`; an `<input>`
+/// typed `submit` or `image`.
+fn is_submit_button(tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
+    let kind = attributes.get("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    match tag {
+        "button" => !matches!(kind.as_str(), "button" | "reset"),
+        "input" => matches!(kind.as_str(), "submit" | "image"),
+        _ => false,
+    }
+}
+
+/// What one pass over a tree says about its forms, for one build: the first submit button of each form (its
+/// default button) and, per form owner and name, whether any radio button of the group is checked. Built once
+/// per tree and build, so a lookup per element is O(1) and a page costs O(elements), not O(elements x form).
+struct FormScan {
+    /// The first element carrying each id, with whether it is a `<form>` (a `form` attribute names its owner by id).
+    ids: HashMap<String, (usize, bool)>,
+    /// Form address -> the address of its first submit button in tree order.
+    first_button: HashMap<usize, usize>,
+    /// (form address or 0, lowercased name) -> some radio button of the group is checked.
+    radios: HashMap<(usize, String), bool>,
+}
+
+fn for_each_element(root: &Rc<Node>, visit: &mut dyn FnMut(&Rc<Node>)) {
+    let mut stack: Vec<Rc<Node>> = root.children().into_iter().rev().collect();
+    while let Some(n) = stack.pop() {
+        if n.is_element() {
+            visit(&n);
+        }
+        stack.extend(n.children().into_iter().rev());
+    }
+}
+
+impl FormScan {
+    fn build(root: &Rc<Node>, checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool) -> FormScan {
+        let mut scan = FormScan { ids: HashMap::new(), first_button: HashMap::new(), radios: HashMap::new() };
+        for_each_element(root, &mut |n| {
+            #[cfg(test)]
+            FORM_SCAN_COUNTS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+            if let Some(id) = element_attributes(n).and_then(|a| a.get("id")).filter(|id| !id.is_empty()) {
+                let is_form = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form"));
+                scan.ids.entry(id.clone()).or_insert((node_addr(n), is_form));
+            }
+        });
+        let mut found: Vec<(usize, String, bool)> = Vec::new();
+        let mut buttons: Vec<(usize, usize)> = Vec::new();
+        for_each_element(root, &mut |n| {
+            #[cfg(test)]
+            FORM_SCAN_COUNTS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+            let Some(attrs) = element_attributes(n) else {
+                return;
+            };
+            let tag = n.tag_name().unwrap_or_default().to_ascii_lowercase();
+            if is_submit_button(&tag, attrs) {
+                let owner = scan.owner_of(n);
+                if owner != 0 {
+                    buttons.push((owner, node_addr(n)));
+                }
+            } else if tag == "input" && attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio")) {
+                let name = attrs.get("name").map(String::as_str).unwrap_or_default();
+                if !name.is_empty() {
+                    found.push((scan.owner_of(n), name.to_ascii_lowercase(), checked_of(n, attrs)));
+                }
+            }
+        });
+        for (owner, button) in buttons {
+            scan.first_button.entry(owner).or_insert(button);
+        }
+        for (owner, name, checked) in found {
+            *scan.radios.entry((owner, name)).or_default() |= checked;
+        }
+        #[cfg(test)]
+        FORM_SCAN_COUNTS.with(|c| c.set((c.get().0, c.get().1 + 1)));
+        scan
+    }
+
+    /// The address of `node`'s form owner, 0 for none (HTML 4.10.18.3): a `form` attribute names it by id (and
+    /// no form when the id is missing or not a form's); else the nearest form ancestor.
+    fn owner_of(&self, node: &Rc<Node>) -> usize {
+        if let Some(id) = element_attributes(node).and_then(|a| a.get("form")) {
+            return match self.ids.get(id.as_str()) {
+                Some((addr, true)) => *addr,
+                _ => 0,
+            };
+        }
+        let mut up = node.parent();
+        while let Some(n) = up {
+            if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")) {
+                return node_addr(&n);
+            }
+            up = n.parent();
+        }
+        0
+    }
+}
+
+/// The scan of `node`'s tree for this build (kept in [`FORM_SCANS`] while a build runs; built fresh for a
+/// script query outside one).
+fn form_scan(node: &Rc<Node>, checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool) -> Rc<FormScan> {
+    let mut root = node.clone();
+    while let Some(up) = root.parent() {
+        root = up;
+    }
+    let key = node_addr(&root);
+    if let Some(hit) = FORM_SCANS.with(|m| m.borrow().as_ref().and_then(|m| m.get(&key).cloned())) {
+        return hit;
+    }
+    let scan = Rc::new(FormScan::build(&root, checked_of));
+    FORM_SCANS.with(|m| {
+        if let Some(m) = m.borrow_mut().as_mut() {
+            m.insert(key, scan.clone());
+        }
+    });
+    scan
+}
+
+/// (`:indeterminate`, `:default`) for `node`, from its own attributes `own` (not the live overlay: `:default` reads
+/// the content attribute) and its tree. Chrome 148: a checkbox is indeterminate when script says so, a radio
+/// button when its group has none checked, a `<progress>` without a `value`; `:default` is a checkbox or radio with
+/// `checked`, an `<option>` with `selected`, a form's first submit button.
+fn form_state_marks(
+    node: &Rc<Node>,
+    tag: &str,
+    own: &rustkit_dom::AttrMap,
+    checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool,
+    scripted_indeterminate: bool,
+) -> (bool, bool) {
+    if !FORM_STATE_ON.with(|f| f.get()) {
+        return (false, false);
+    }
+    let kind = || own.get("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    match tag {
+        "progress" => (!own.contains_key("value"), false),
+        "option" => (false, own.contains_key("selected")),
+        "button" | "input" if is_submit_button(tag, own) => {
+            let scan = form_scan(node, checked_of);
+            let owner = scan.owner_of(node);
+            (false, owner != 0 && scan.first_button.get(&owner) == Some(&node_addr(node)))
+        }
+        "input" => match kind().as_str() {
+            "checkbox" => (scripted_indeterminate, own.contains_key("checked")),
+            "radio" => {
+                let name = own.get("name").map(String::as_str).unwrap_or_default();
+                let indeterminate = if name.is_empty() {
+                    // An unnamed radio button is its own group: indeterminate while it is unchecked.
+                    !checked_of(node, own)
+                } else {
+                    let scan = form_scan(node, checked_of);
+                    let checked = scan.radios.get(&(scan.owner_of(node), name.to_ascii_lowercase()));
+                    !checked.copied().unwrap_or(false)
+                };
+                (indeterminate, own.contains_key("checked"))
+            }
+            _ => (false, false),
+        },
+        _ => (false, false),
+    }
+}
+
 /// Every element-state mark.
-const STATE_MARKS: [&str; 5] = [HOVER_MARK, ACTIVE_MARK, FOCUS_MARK, FOCUS_WITHIN_MARK, FOCUS_VISIBLE_MARK];
+const STATE_MARKS: [&str; 7] = [
+    HOVER_MARK,
+    ACTIVE_MARK,
+    FOCUS_MARK,
+    FOCUS_WITHIN_MARK,
+    FOCUS_VISIBLE_MARK,
+    INDETERMINATE_MARK,
+    DEFAULT_MARK,
+];
 
 thread_local! {
     /// The DOM element the compound under test is matched against, for
@@ -51514,7 +52143,7 @@ fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
     };
     let tag = lower_tag(tag_name).into_owned();
     let live = WALK.with(|w| w.borrow().checked.get(&node.id.raw()).copied());
-    let state = match live {
+    let mut state = match live {
         Some(on) if tag == "input" && on != attributes.contains_key("checked") => {
             let mut attributes = attributes.clone();
             if on {
@@ -51526,6 +52155,13 @@ fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
         }
         _ => ElementState::of(&tag, attributes),
     };
+    // `:indeterminate` and `:default` of an earlier sibling read from the DOM, as the build marks them.
+    let checked_of = |other: &Node, own: &rustkit_dom::AttrMap| {
+        WALK.with(|w| w.borrow().checked.get(&other.id.raw()).copied()).unwrap_or_else(|| own.contains_key("checked"))
+    };
+    let scripted_key = node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT;
+    let scripted = WALK.with(|w| w.borrow().checked.get(&scripted_key).copied()) == Some(true);
+    (state.indeterminate, state.default) = form_state_marks(node, &tag, attributes, &checked_of, scripted);
     let mut classes = element_classes(attributes);
     for mark in walk_marks(node.id.raw()) {
         if !classes.iter().any(|c| c == mark) {
@@ -51581,6 +52217,7 @@ impl HasMemoScope {
             if fresh {
                 *m = Some(Default::default());
                 STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(Default::default()));
+                FORM_SCANS.with(|c| *c.borrow_mut() = Some(Default::default()));
             }
             fresh
         }))
@@ -51592,6 +52229,7 @@ impl Drop for HasMemoScope {
         if self.0 {
             HAS_MEMO.with(|m| *m.borrow_mut() = None);
             STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = None);
+            FORM_SCANS.with(|c| *c.borrow_mut() = None);
         }
     }
 }
@@ -51786,13 +52424,31 @@ fn has_compound_matches(node: &Rc<Node>, compound: &str) -> bool {
             .filter(|on| *on != attributes.contains_key(checkedness_attribute(&tag))),
         _ => None,
     };
+    // `:indeterminate` and `:default`, from the tree and the same live checkedness.
+    let form_state = form_state_marks(
+        node,
+        &tag,
+        attributes,
+        &|other, own| {
+            let live = WALK.with(|w| w.borrow().checked.get(&other.id.raw()).copied());
+            live.unwrap_or_else(|| own.contains_key("checked"))
+        },
+        WALK.with(|w| w.borrow().checked.get(&(node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)).copied())
+            == Some(true),
+    );
     let marked;
-    let attributes = match marks.is_empty() && checked.is_none() {
+    let attributes = match marks.is_empty() && checked.is_none() && form_state == (false, false) {
         true => attributes,
         false => {
             let mut live = attributes.clone();
             for mark in marks {
                 live.insert(mark.to_string(), String::new());
+            }
+            if form_state.0 {
+                live.insert(INDETERMINATE_MARK.to_string(), String::new());
+            }
+            if form_state.1 {
+                live.insert(DEFAULT_MARK.to_string(), String::new());
             }
             match checked {
                 Some(true) => {
@@ -52086,7 +52742,12 @@ impl SiblingKeys {
             *seen += 1;
             at.insert(Rc::as_ptr(&c) as usize, keys.len());
             let live = query_live_attributes(c.id.raw(), attributes, attr, checked);
-            let state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
+            let mut state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
+            let checked_of = |other: &Node, own: &rustkit_dom::AttrMap| {
+                checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
+            };
+            let scripted = checked.get(&(c.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true);
+            (state.indeterminate, state.default) = form_state_marks(&c, &t, attributes, &checked_of, scripted);
             keys.push((t, query_marked_classes(c.id.raw(), attributes), attributes.get("id").cloned(), state));
         }
         let type_count = keys.iter().map(|k| per_tag[&k.0]).collect();
@@ -52134,6 +52795,8 @@ struct ElementState {
     checked: bool,
     control: bool,
     disabled: bool,
+    indeterminate: bool,
+    default: bool,
 }
 
 impl ElementState {
@@ -52146,6 +52809,8 @@ impl ElementState {
                 || (tag_lower == "option" && attributes.contains_key("selected")),
             control: SelectorMatcher::is_form_control_tag(tag_lower),
             disabled: attributes.contains_key("disabled"),
+            indeterminate: attributes.contains_key(INDETERMINATE_MARK),
+            default: attributes.contains_key(DEFAULT_MARK),
         }
     }
 }
@@ -52154,8 +52819,10 @@ impl ElementState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum StatePseudo {
     Checked,
+    Default,
     Disabled,
     Enabled,
+    Indeterminate,
 }
 
 /// What a compound left of a combinator requires of an ancestor or earlier
@@ -52307,6 +52974,14 @@ impl AncestorCompound {
                                 out.state.push(StatePseudo::Checked);
                                 out.undecided = true;
                             }
+                            ("default", None) => {
+                                out.state.push(StatePseudo::Default);
+                                out.undecided = true;
+                            }
+                            ("indeterminate", None) => {
+                                out.state.push(StatePseudo::Indeterminate);
+                                out.undecided = true;
+                            }
                             ("disabled", None) => {
                                 out.state.push(StatePseudo::Disabled);
                                 out.undecided = true;
@@ -52338,6 +53013,8 @@ impl AncestorCompound {
                                 for member in SelectorMatcher::split_top_level_commas(a) {
                                     let lone_state = match member.trim().to_ascii_lowercase().as_str() {
                                         ":checked" => Some(StatePseudo::Checked),
+                                        ":default" => Some(StatePseudo::Default),
+                                        ":indeterminate" => Some(StatePseudo::Indeterminate),
                                         ":disabled" => Some(StatePseudo::Disabled),
                                         ":enabled" => Some(StatePseudo::Enabled),
                                         _ => None,
@@ -52613,6 +53290,8 @@ impl AncestorCompound {
     fn matches_sibling(&self, (tag, classes, id, state): &SiblingKey) -> bool {
         let holds = |want: &StatePseudo| match want {
             StatePseudo::Checked => state.checked,
+            StatePseudo::Default => state.default,
+            StatePseudo::Indeterminate => state.indeterminate,
             StatePseudo::Disabled => state.control && state.disabled,
             StatePseudo::Enabled => state.control && !state.disabled,
         };
@@ -55378,6 +56057,7 @@ fn forced_animation_frame(
     let styled = lay.clone();
     let styles_of = built.clone();
     Ok(rustkit_bindings::ForcedGeometry {
+        offset_size: body_offset_size(&built),
         source: Box::new(move || {
             let _snapshot_time = time_stage(Stage::Snapshot);
             set_root_font_for(&snapshot_of, root_element, &styled);
@@ -55595,7 +56275,7 @@ fn script_restyle_roots(
         || !causes
             .counts
             .iter()
-            .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "observer_callback"))
+            .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "observer_callback" | "scroll"))
     {
         return Err("cause");
     }

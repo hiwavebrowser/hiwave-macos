@@ -399,6 +399,11 @@ struct CaptureResult {
     /// `--follow-script-navigation`: each script navigation followed, in order; absent without the flag.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     script_navigations: Option<Vec<NavHop>>,
+    /// Scroll-panel edits the view took (`RelayoutStats::panel_edits`): a scrolled overflow box
+    /// whose list was edited in place instead of rebuilt. Always present on a capture that got a
+    /// view, so a gate can tell 0 from not measured.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    panel_edits: Option<u32>,
     /// P4 work counters for the whole capture (load, settle, live loop, actions), with
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -553,6 +558,7 @@ impl CaptureResult {
             live_stats: None,
             script_navigations: None,
             work_counters: None,
+            panel_edits: None,
             work_at_end: None,
             final_live_bytes: None,
             settle_held_open: None,
@@ -1781,6 +1787,8 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         result.work_at_end = Some(at_end);
         result.final_live_bytes = rustkit_engine::work_counters_final_collection();
     }
+
+    result.panel_edits = engine.relayout_stats(view_id).map(|s| s.panel_edits);
 
     // Clean up
     let _ = engine.destroy_view(view_id);
@@ -3090,6 +3098,23 @@ mod tests {
         let live = result.live_stats.as_ref().expect("a file capture with --live-ms reports live_stats");
         assert!(live.timer_callbacks >= 2, "timer + frame callbacks: {}", live.timer_callbacks);
         assert!(result.capture_ms.is_some_and(|ms| ms > 0.0), "{:?}", result.capture_ms);
+    }
+
+    /// PANEL-COVERAGE: `websuite/micro/panel-scroll` scrolls an overflow panel from timers, each a
+    /// task that does nothing else, so the engine edits the list in place (`panel_edits`). That needs
+    /// the live loop (`--live-ms`) and the page's script (`--run-inline-scripts`), which is what the
+    /// case's `capture_args` ask for; a static capture runs no script and takes none. At least one
+    /// edit rather than all three: a starved test thread can end the live window early.
+    const PANEL_SCROLL_PAGE: &str = include_str!("../../../websuite/micro/panel-scroll/index.html");
+
+    #[test]
+    fn the_panel_scroll_page_takes_its_scrolls_as_panel_edits_in_the_live_loop() {
+        let (live, _) = capture_html("panel-scroll", PANEL_SCROLL_PAGE, &["--run-inline-scripts", "--live-ms", "400"]);
+        assert_eq!(live.status, "ok", "{:?}", live.error);
+        assert!(live.panel_edits.is_some_and(|n| n >= 1), "panel_edits {:?}", live.panel_edits);
+        let (fixture, _) = capture_html("panel-scroll-static", PANEL_SCROLL_PAGE, &[]);
+        assert_eq!(fixture.status, "ok", "{:?}", fixture.error);
+        assert_eq!(fixture.panel_edits, Some(0), "a static capture runs no script, so no scroll");
     }
 
     /// TOPLEVEL-CLOCK-REAL (`docs/diagnostics/2026-12-03/toplevel_clock_real`): from `load`, a page

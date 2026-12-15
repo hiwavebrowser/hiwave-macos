@@ -1552,7 +1552,8 @@ def main():
                 return 2
             return census2x_ab(args)
         if args.counters:
-            args.env = list(args.env) + ["HIWAVE_BENCH_HOOKS=1"]
+            # The hook reads the work counters, which are on only with RUSTKIT_WORK_COUNTERS=1.
+            args.env = list(args.env) + ["HIWAVE_BENCH_HOOKS=1", "RUSTKIT_WORK_COUNTERS=1"]
     if not args.binary:
         sys.exit("--binary is required")
 

@@ -22,6 +22,58 @@ made until a frame is logged. The live log also has a line
 `Frame log: writing one line per presented frame path=...` with the file's path.
 `HIWAVE_FRAME_LOG_DIR=<dir>` writes the file somewhere else.
 
+## Diagnosing a long scroll
+
+The desktop content thread normally prints one routine relayout per view
+per second. `omitted` counts intervening messages. Load and resize events
+still print individually. Set `HIWAVE_RELAYOUT_LOG=1` for the full stream.
+Frame logging also enables the full stream. Headless captures keep their
+existing detail.
+
+A `rustkit_engine::wgate` warning marks a hold of at least 50 ms.
+Check whether it names the content thread or the window. A content
+hold can delay the next page update while the window continues to
+scroll a previous frame. A hold that completed any relayouts includes
+their count and the slowest one's cause, duration, dirty node count,
+full invalidation reason, layout skip and forced layout reuse result.
+These details overlap the stage timings. Do not add them to the total.
+
+Look for `list_builds` on that same warning. For example,
+`list_builds=script:1,element_scroll:2` means one script restyle and
+two nested scroll operations each rebuilt a whole display list during
+the hold. The counts include nested calls across the entire hold.
+Only the slowest relayout contributes `slowest_cause`. The field is
+absent when no full list was built. Patching a color can still add to
+`display_list_ms`. No extra messages are emitted.
+
+In the frame summary, compare input wait, layout passes, raster time
+and the drawable wait. Frequent index builds during a scroll suggest
+display lists are being replaced. The number skipped by the index is a
+subset of all culled commands. Glyph atlas retries can add another walk
+of the list. A per-pass fallback means the glyphs did not fit in the atlas.
+
+## Distinguishing a layout request from a full redraw
+
+One `relayout` message can describe a small edit. Look for
+`local_resize=true` when a synchronous geometry read measured a single
+block and `paint_patch=background` when a restyle updated existing drawing
+commands. A later write in the same task can still require more work.
+The debug-level `Block resize needs full layout` message gives the reason
+a candidate failed the geometry checks.
+
+The headless `scroll_mutations` example prints changes in three cumulative
+`RelayoutStats` counters. `block_resizes` counts local measurements,
+`lists_reused` counts geometry updates that kept the same display list
+for a block with no paint, and `background_patches` counts successful
+recolors. These overlap. None of them counts frames presented by the OS.
+See the [Aleph redraw trace](2026-12-14/GROUP_C_REDRAWS.md) for the
+callers and the reproduction steps.
+
+For an inner scroller, compare `RelayoutStats.panel_edits` (one range
+replaced) with `relists` (a new list over the same boxes). The latter
+also includes selection, scrollbar hover and canvas refreshes. The
+[panel replay](2026-12-14/GROUP_C_PANELS.md) checks both motion and pixels.
+
 ## Read it
 
 ```bash
@@ -58,7 +110,7 @@ There is one JSON object per presented frame, after a header line. The format is
 | `phases_ms` | `dispatch` (time inside input handlers no other phase claims), `script`, `style`, `layout`, `paint` (the page side); `raster` (the renderer's draw, with image uploads), `present`. Logs from before `acquire_wait_ms` had a `composite` phase (the acquire) inside `frame_ms`; `summarize.py` takes it out |
 | `threads` | `page`: the thread that did the page phases (`main` unless `HIWAVE_CONTENT_THREAD=1`); `present`: the thread that drew |
 | `counters` | `elements_restyled`, `boxes_laid_out`, `display_items` (what was painted), `layout_passes`, `style_builds`, `full_rebuilds` and `full_rebuild` (the whole box tree was rebuilt) |
-| `raster` | display-list commands, how many were culled as off-screen, and GPU quads |
+| `raster` | command and draw counts, total culled, `indexed_skipped`, `index_rebuilt`, glyph atlas `rebuilds` and `per_pass` fallback |
 | `frame_ms`, `over_16ms`, `over_50ms` | the frame's work (the phases summed) and the long-frame marks |
 
 How the phases are counted:

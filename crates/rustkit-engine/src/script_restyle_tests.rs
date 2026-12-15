@@ -48,6 +48,54 @@ fn frame(engine: &mut Engine, view: EngineViewId) {
     rt().block_on(engine.pump_live(view, 17));
 }
 
+#[test]
+fn background_patches_match_full_paint_and_keep_in_flight_frames_immutable() {
+    let mut engine = Engine::new(EngineConfig::default()).unwrap();
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 400 }).unwrap();
+    engine.load_html(view, "<!doctype html><style>div{position:absolute;left:10px;top:0;width:72px;height:34px;background:red;border-radius:8px}</style><div id=a></div><div id=b></div>").unwrap();
+    let first = engine.views[&view].display_list.clone().unwrap();
+    let saved = first.commands.clone();
+    for (index, (node, color)) in [("a", "blue"), ("b", "green"), ("a", "orange"), ("b", "purple")].iter().enumerate() {
+        engine.execute_script(view,
+            &format!("document.getElementById('{node}').style.backgroundColor = '{color}'")).unwrap();
+        let doc = &engine.views[&view];
+        assert_eq!(doc.relayout_stats.background_patches, index as u64 + 1);
+        let rebuilt = DisplayList::build(doc.layout.as_deref().unwrap());
+        assert_eq!(doc.display_list.as_ref().unwrap().commands, rebuilt.commands);
+        assert_eq!(first.commands, saved);
+    }
+    // Removing a command and changing the stacking order require a new list.
+    for script in [
+        "document.getElementById('a').style.backgroundColor = 'transparent'",
+        "document.getElementById('a').style.backgroundColor = 'pink'",
+        "document.getElementById('b').style.backgroundColor = 'blue'; document.getElementById('b').style.opacity = '0.5'",
+    ] {
+        engine.execute_script(view, script).unwrap();
+        let doc = &engine.views[&view];
+        assert_eq!(doc.relayout_stats.background_patches, 4);
+        assert!(doc.lay.spare_paint.borrow().is_none());
+        assert_eq!(doc.display_list.as_ref().unwrap().commands, DisplayList::build(doc.layout.as_deref().unwrap()).commands);
+    }
+}
+
+#[test]
+fn background_patches_handle_multiple_nodes_and_refuse_inherited_text_changes() {
+    let mut engine = Engine::new(EngineConfig::default()).unwrap();
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 400 }).unwrap();
+    engine.load_html(view, "<style>div{height:30px;background:green}</style><div id=a></div><div id=b></div><div id=c>text</div>").unwrap();
+    engine.execute_script(view, "var a=document.getElementById('a'),b=document.getElementById('b'),c=document.getElementById('c'); a.style.backgroundColor='red'; b.style.backgroundColor='red'").unwrap();
+    for (script, count) in [
+        ("a.style.backgroundColor='blue'; b.style.backgroundColor='lime'", 1),
+        ("a.style.backgroundColor='pink'; b.style.backgroundColor='purple'", 2),
+        ("a.style.backgroundColor='red'; c.style.color='blue'", 2),
+    ] {
+        engine.execute_script(view, script).unwrap();
+        let doc = &engine.views[&view];
+        assert_eq!(doc.relayout_stats.background_patches, count);
+        assert_eq!(doc.display_list.as_ref().unwrap().commands, DisplayList::build(doc.layout.as_deref().unwrap()).commands);
+    }
+}
+
 const BACKGROUND: &str = "el.style.backgroundColor = 'hsl(' + (n * 37 % 360) + ',60%,50%)';";
 
 /// RESTYLE-CHECK-CLONES: MotionMark Design's shape. Each frame writes the colour and transform of

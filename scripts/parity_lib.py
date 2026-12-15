@@ -74,6 +74,43 @@ def capture_args_for(html_path: str) -> List[str]:
     return []
 
 
+def expects_panel_edits(html_path: str) -> bool:
+    """Whether a registry case asks the capture to report scroll-panel edits (`expect_panel_edits`).
+
+    PANEL-COVERAGE: a page that scrolls an overflow panel only tests the engine's panel-edit path if
+    the engine took that path. A case that sets this is refused when the capture reports none.
+    """
+    for c in CASE_REGISTRY["cases"].values():
+        if c["html"] == html_path:
+            return bool(c.get("expect_panel_edits", False))
+    return False
+
+
+def panel_edits_problem(html_path: str, stdout: str) -> Optional[str]:
+    """The refusal for a case that expects panel edits and did not get any, else None.
+
+    Reads `panel_edits` from the capture's JSON result (the last line of its stdout that is an
+    object). Absent counts as not measured, which is a refusal too: a capture that did not say is not
+    one that took the path.
+    """
+    if not expects_panel_edits(html_path):
+        return None
+    edits = None
+    for line in reversed((stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                edits = json.loads(line).get("panel_edits")
+            except ValueError:
+                edits = None
+            break
+    if not isinstance(edits, int) or isinstance(edits, bool):
+        return "PANEL: the capture did not report panel_edits, so the case did not test the panel-edit path"
+    if edits < 1:
+        return f"PANEL: panel_edits={edits}, expected at least 1: the page's scroll did not take the panel-edit path"
+    return None
+
+
 def _cases_for_scope(scope: str) -> List[Tuple[str, str, int, int]]:
     return [
         (cid, c["html"], c["width"], c["height"])
@@ -476,6 +513,9 @@ def run_rustkit_capture(
         elapsed_ms = int((time.time() - start) * 1000)
         
         if result.returncode == 0 and frame_output.exists():
+            problem = panel_edits_problem(html_path, result.stdout)
+            if problem:
+                return {"success": False, "error": problem, "elapsed_ms": elapsed_ms}
             return {"success": True, "elapsed_ms": elapsed_ms}
         else:
             err = result.stderr[:300] if result.stderr else "No frame output"

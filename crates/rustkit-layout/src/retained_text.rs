@@ -1,10 +1,54 @@
-//! Reuse single-line text from the last display list. The DOM node is
-//! only a lookup hint. The old command supplies the strings and font
+//! Retain single-line text and solid background paint positions.
+//! For text reuse the DOM node is only a lookup hint.
+//! The old command supplies the strings and font
 //! fields to compare, and each slot keeps the remaining inputs.
 
 use super::{style_spacing_px, ComputedStyle, DisplayCommand, DisplayList, GlyphRun, LayoutBox};
 use rustkit_css::{FontStretch, FontStyle, LineHeight, TextTransform};
 use std::sync::{Arc, Weak};
+
+/// A bounded list in paint order, so expanding resources can move both
+/// text and background positions in one pass. A full index costs 64 KiB
+/// on 64-bit systems. On overflow refuse the entire list since a later
+/// command could paint another fragment of an earlier node.
+const MAX_BACKGROUNDS: usize = 4096;
+
+#[derive(Clone, Default)]
+pub(super) struct BackgroundSlots {
+    slots: Vec<(usize, usize)>,
+    source: Option<(std::thread::ThreadId, u64)>,
+    pub(super) original_len: usize,
+    pub(super) has_resources: bool,
+}
+
+impl std::fmt::Debug for BackgroundSlots {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("BackgroundSlots")
+            .field(&self.slots.len())
+            .finish()
+    }
+}
+
+impl BackgroundSlots {
+    pub(super) fn begin(&mut self) {
+        self.source = Some((
+            std::thread::current().id(),
+            rustkit_text::webfonts::generation(),
+        ));
+    }
+
+    pub(super) fn record(&mut self, node: usize, index: usize) {
+        if self.source.is_none() {
+            return;
+        }
+        if self.slots.len() == MAX_BACKGROUNDS {
+            self.source = None;
+            self.slots = Vec::new();
+            return;
+        }
+        self.slots.push((node, index));
+    }
+}
 
 // Bound the extra index on very long documents. On 64-bit targets
 // 65,536 slots at 40 bytes each use 2.5 MiB per published list.
@@ -49,10 +93,63 @@ impl DisplayList {
     /// position in order. A single SVG can shift thousands of later lines.
     pub fn text_relocations(&mut self) -> impl FnMut(usize, usize) + '_ {
         let mut slots = self.retained_text.slots.iter_mut().peekable();
+        let mut backgrounds = self.backgrounds.slots.iter_mut().peekable();
         move |before, after| {
             if let Some(slot) = slots.next_if(|s| s.index == before) {
                 slot.index = after;
             }
+            if let Some(slot) = backgrounds.next_if(|s| s.1 == before) {
+                slot.1 = after;
+            }
+        }
+    }
+
+    /// Only an ordinary, unselected paint with current fonts is eligible.
+    /// Resource expansion can consume an image entirely (canvas, frame,
+    /// SVG), so we check what was emitted before expansion. A caret or
+    /// menu appended by the engine changes the original length.
+    pub fn patchable_backgrounds(&self) -> bool {
+        !self.backgrounds.slots.is_empty() && self.patchable_paint()
+    }
+
+    /// Replacing a box that generated no commands may keep an empty list too.
+    pub fn patchable_paint(&self) -> bool {
+        !self.backgrounds.has_resources
+            && self.backgrounds.original_len == self.commands.len()
+            && self.backgrounds.source
+                == Some((
+                    std::thread::current().id(),
+                    rustkit_text::webfonts::generation(),
+                ))
+    }
+
+    /// Find the unique painted background of a node. Two fragments of
+    /// one node are ambiguous even if only one has the expected color.
+    /// The caller must also check `patchable_backgrounds` on the source.
+    pub fn background_slot(&self, node: usize, before: rustkit_css::Color) -> Option<usize> {
+        let mut matches = self.backgrounds.slots.iter().filter(|s| s.0 == node);
+        let index = matches.next()?.1;
+        if matches.next().is_some() {
+            return None;
+        }
+        match self.commands.get(index)? {
+            DisplayCommand::SolidColor(color, _) | DisplayCommand::RoundedRect { color, .. }
+                if *color == before =>
+            {
+                Some(index)
+            }
+            _ => None,
+        }
+    }
+
+    /// Replace the color at a validated position without changing the
+    /// command count, bounds, clipping, corner radii or stacking order.
+    pub fn set_background_slot(&mut self, index: usize, color: rustkit_css::Color) {
+        match &mut self.commands[index] {
+            DisplayCommand::SolidColor(c, _) | DisplayCommand::RoundedRect { color: c, .. } => {
+                *c = color
+            }
+            _ => unreachable!("validated background command"),
         }
     }
 }
@@ -246,6 +343,106 @@ mod tests {
         assert_eq!(list.commands, DisplayList::build(root).commands);
         assert!(list.retained_text.previous.is_none());
         list
+    }
+
+    fn background(node: usize, color: Color) -> LayoutBox {
+        let mut b = block(Vec::new());
+        b.node_id = Some(node);
+        b.style.background_color = color;
+        b
+    }
+
+    #[test]
+    fn background_slots_patch_only_the_emitting_box_and_keep_rounded_clipped_paint() {
+        let mut root = block(vec![
+            background(1, Color::BLACK),
+            background(2, Color::BLACK),
+        ]);
+        root.children[0].style.background_clip = rustkit_css::BackgroundClip::PaddingBox;
+        root.children[1].style.border_top_left_radius =
+            rustkit_css::CornerRadius::circular(Length::Px(5.0));
+        let old = paint(&root, None);
+        assert!(old.patchable_backgrounds());
+        assert_eq!(old.background_slot(1, Color::WHITE), None);
+        assert_eq!(old.background_slot(3, Color::BLACK), None);
+        let a = old.background_slot(1, Color::BLACK).unwrap();
+        let b = old.background_slot(2, Color::BLACK).unwrap();
+        assert!(matches!(old.commands[a], DisplayCommand::SolidColor(..)));
+        assert!(matches!(
+            old.commands[b],
+            DisplayCommand::RoundedRect { .. }
+        ));
+        let mut patched = old.clone();
+        for (i, slot) in [a, b].into_iter().enumerate() {
+            patched.set_background_slot(slot, Color::WHITE);
+            root.children[i].style.background_color = Color::WHITE;
+            assert_eq!(patched.commands, DisplayList::build(&root).commands);
+        }
+        assert_eq!(old.background_slot(1, Color::BLACK), Some(a));
+        assert_eq!(patched.background_slot(1, Color::WHITE), Some(a));
+    }
+
+    #[test]
+    fn background_slots_reject_fragments_overflow_and_interactive_paint() {
+        let both = block(vec![
+            background(1, Color::BLACK),
+            background(1, Color::WHITE),
+        ]);
+        assert_eq!(paint(&both, None).background_slot(1, Color::BLACK), None);
+        let root = background(1, Color::BLACK);
+        let mut list = paint(&root, None);
+        for i in 1..=MAX_BACKGROUNDS {
+            list.backgrounds.record(1 + i, i);
+        }
+        assert!(!list.patchable_backgrounds());
+        assert_eq!(list.background_slot(1, Color::BLACK), None);
+        let mut invalid = paint(&root, None);
+        invalid.backgrounds.source.as_mut().unwrap().1 ^= 1;
+        assert!(!invalid.patchable_backgrounds());
+        let mut extra = paint(&root, None);
+        extra.commands.push(DisplayCommand::Caret {
+            x: 0.0,
+            y: 0.0,
+            height: 10.0,
+            color: Color::BLACK,
+        });
+        assert!(!extra.patchable_backgrounds());
+        let selection = std::collections::HashMap::from([(1, (0, 2))]);
+        assert!(!DisplayList::build_replacing(&root, selection, None, None).patchable_backgrounds());
+        assert!(
+            !DisplayList::build_replacing(&root, Default::default(), Some((1, 0)), None)
+                .patchable_backgrounds()
+        );
+    }
+
+    #[test]
+    fn background_slots_relocate_but_an_expanded_resource_still_blocks_patching() {
+        let mut image = block(Vec::new());
+        image.box_type = BoxType::Image {
+            url: "image.svg".into(),
+            natural_width: 40.0,
+            natural_height: 40.0,
+        };
+        let root = block(vec![image, background(2, Color::BLACK)]);
+        let mut list = paint(&root, None);
+        assert!(!list.patchable_backgrounds());
+        let before = list.background_slot(2, Color::BLACK).unwrap();
+        let n = list.commands.len();
+        {
+            let mut relocate = list.text_relocations();
+            for i in 0..n {
+                relocate(i, if i == 0 { 0 } else { i + 1 });
+            }
+        }
+        list.commands.splice(
+            0..1,
+            [
+                DisplayCommand::PushClip(Rect::default()),
+                DisplayCommand::PopClip,
+            ],
+        );
+        assert_eq!(list.background_slot(2, Color::BLACK), Some(before + 1));
+        assert!(!list.patchable_backgrounds());
     }
 
     #[test]

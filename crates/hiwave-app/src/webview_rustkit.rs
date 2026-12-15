@@ -2008,8 +2008,9 @@ impl RustKitView {
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
             latest.presented();
         }
-        if let Err(error) = presented {
-            warn!(%error, "content frame was not presented");
+        // The presenter reports the first failure and the recovery. Logging
+        // every retry here would block the window on console output.
+        if presented.is_err() {
             return;
         }
         // The region follows the frame just presented, on this same turn.

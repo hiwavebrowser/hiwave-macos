@@ -100,6 +100,17 @@
     }
     accessor(Input, 'checked', function () { return isChecked(this); }, function (v) { check(this, v); });
 
+    // `indeterminate` (HTML §4.10.5.1.15): a checkbox's own flag, script's alone. The engine styles
+    // `:indeterminate` from what it is told here.
+    var indeterminates = new WeakMap();
+    var noteIndeterminate = internals.noteIndeterminate || function () {};
+    function setIndeterminate(el, v) {
+        indeterminates.set(el, v);
+        noteIndeterminate(el, v);
+    }
+    accessor(Input, 'indeterminate', function () { return indeterminates.get(this) === true; },
+        function (v) { setIndeterminate(this, !!v); });
+
     // ---- activation behaviour of a click (HTML §4.10.5.1.15 checkbox,
     // §4.10.5.1.16 radio button, §4.10.4 label, §4.11.2 summary). dom.rs's
     // dispatch asks before the listeners run and calls the answer after them.
@@ -171,10 +182,14 @@
         // when the click's listeners run, and a cancelled click undoes it.
         var was = isChecked(el), radio = el.type === 'radio';
         var before = radio ? radioGroup(el).filter(isChecked)[0] : null;
+        // A checkbox click clears `indeterminate`, and a cancelled one puts it back.
+        var wasIndeterminate = !radio && indeterminates.get(el) === true;
+        if (wasIndeterminate) setIndeterminate(el, false);
         check(el, radio ? true : !was);
         return function (ok) {
             if (!ok) {
                 check(el, was);
+                if (wasIndeterminate) setIndeterminate(el, true);
                 if (before) check(before, true);
                 return;
             }
