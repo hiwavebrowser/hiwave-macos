@@ -781,9 +781,10 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
                 // back below and is stopped at its next one).
                 let started = with_context_pushed(&mut ctx, context_ptr, |ctx| {
                     let _ = ctx.set_fuel(u64::MAX);
-                    let started = linker.instantiate_and_start(&mut *ctx, &module);
+                    // Fuel goes back to a slice on a panic out of the start function too.
+                    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| linker.instantiate_and_start(&mut *ctx, &module)));
                     let _ = ctx.set_fuel(FUEL_SLICE);
-                    started
+                    started.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
                 });
                 let instance = started.map_err(|e| match ctx.data_mut().pending.take() {
                     // The start function's JS import threw: that, unchanged.
