@@ -61,11 +61,9 @@ pub struct HostData {
 }
 
 /// The store's `ResourceLimiter`. W1 memories do not grow
-/// (docs/design/WASM-W1.md): a JS-made memory runs over a static buffer of its
-/// initial pages, and wasmi 2.0.0 PANICS when `memory.grow` asks a static
-/// buffer for more than it holds ("tried to use too small static buffer").
-/// Denied here instead, before the buffer is asked, which wasm sees as -1:
-/// any growth past the current size is refused; a memory's first allocation
+/// (docs/design/WASM-W1.md): the `ArrayBuffer` script holds views a JS-made
+/// memory's bytes by pointer, and those must not move while the store lives.
+/// Any growth past the current size is refused, which wasm sees as -1; a memory's first allocation
 /// (from 0) is allowed within the realm's cap (`MAX_REALM_MEMORY`), which so
 /// also bounds the memories wasmi allocates for module-defined memories.
 struct Limits {
@@ -130,14 +128,17 @@ pub struct WasmRealm {
     modules: RefCell<Vec<(wasmi::Module, HashMap<String, u32>)>>,
     funcs: RefCell<Vec<wasmi::Func>>,
     /// Memories by id: the wasmi memory and, for one made in JS, the
-    /// `ArrayBuffer` whose storage it runs over (`Memory::new_static`). Held
-    /// here so the bytes can never be freed while this store, and so any
-    /// instance using them, lives; dropped with the realm (Rust ownership,
+    /// `ArrayBuffer` that views its bytes (`from_external_bytes`; wasmi owns
+    /// them). The buffer reads as detached once `memory_live` is cleared at
+    /// the realm's drop; the memory is dropped with the store (Rust ownership,
     /// not a root inside the GC graph). A module-defined memory has no
     /// buffer in W1 (its exported `buffer` is a TypeError, stated).
     memories: RefCell<Vec<(wasmi::Memory, Option<boa_engine::JsObject>)>>,
     /// Bytes of linear memory allocated in this realm (`MAX_REALM_MEMORY`).
     memory_bytes: Cell<usize>,
+    /// True while the store (and so every memory's bytes) lives: the `ArrayBuffer`s over wasmi's memory
+    /// read as detached once it is cleared, at `drop`.
+    memory_live: Rc<Cell<bool>>,
     /// Tables and globals by id.
     tables: RefCell<Vec<wasmi::Table>>,
     globals: RefCell<Vec<wasmi::Global>>,
@@ -188,6 +189,7 @@ impl WasmRealm {
             funcs: RefCell::default(),
             memories: RefCell::default(),
             memory_bytes: Cell::new(0),
+            memory_live: Rc::new(Cell::new(true)),
             tables: RefCell::default(),
             globals: RefCell::default(),
             func_ids: RefCell::default(),
@@ -216,6 +218,8 @@ impl WasmRealm {
 
 impl Drop for WasmRealm {
     fn drop(&mut self) {
+        // Before the store goes: every `ArrayBuffer` over a memory's bytes now reads as detached.
+        self.memory_live.set(false);
         CALLERS.with(|c| {
             c.borrow_mut().remove(&self.id);
         });
@@ -895,31 +899,26 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
             if realm.memory_bytes.get().saturating_add(len) > MAX_REALM_MEMORY {
                 return Err(JsNativeError::range().with_message("WebAssembly.Memory(): could not allocate memory").into());
             }
-            let mut block = boa_engine::object::builtins::AlignedVec::<u8>::new(64);
-            block
-                .try_reserve_exact(len)
-                .map_err(|_| JsNativeError::range().with_message("WebAssembly.Memory(): could not allocate memory"))?;
-            block.resize(len, 0);
+            let ty = wasmi::MemoryType::new(initial, maximum);
+            // wasmi owns the bytes; the `ArrayBuffer` only views them (below).
+            let memory = realm
+                .with_store(|s| wasmi::Memory::new(s.ctx(), ty))
+                .map_err(|e| JsNativeError::range().with_message(format!("WebAssembly.Memory(): {e}")))?;
+            let (ptr, size) = realm.with_store(|s| {
+                let ctx = s.ctx();
+                (memory.data_ptr(&ctx), memory.size(&ctx) as usize * PAGE)
+            });
             // A detach key nothing outside this crate has: script cannot
             // detach the buffer (`transfer()` is a TypeError), and the engine
             // never does while the store lives.
             let key = JsValue::from(boa_engine::JsSymbol::new(Some(js_string!("wasm memory"))).ok_or_else(JsNativeError::typ)?);
-            let buffer = JsArrayBuffer::from_byte_block_with_detach_key(block, key, context)?;
-            let (ptr, size) = {
-                let mut data = buffer.data_mut().ok_or_else(JsNativeError::typ)?;
-                (data.as_mut_ptr(), data.len())
-            };
-            // SAFETY (the `&'static mut` invariant, docs/design/WASM-W1.md):
-            // the slice is the `ArrayBuffer`'s storage, which never moves or
-            // frees while this realm's store lives: the realm holds the buffer
-            // object in `memories` (dropped with the store), the detach key
-            // keeps script from taking the storage, and the buffer is not
-            // resizable. Only the store reads or writes through it.
-            let bytes: &'static mut [u8] = std::slice::from_raw_parts_mut(ptr, size);
-            let ty = wasmi::MemoryType::new(initial, maximum);
-            let memory = realm
-                .with_store(|s| wasmi::Memory::new_static(s.ctx(), ty, bytes))
-                .map_err(|e| JsNativeError::range().with_message(format!("WebAssembly.Memory(): {e}")))?;
+            // SAFETY (docs/design/WASM-W1.md, "Memory"): `ptr` is wasmi's own storage for this memory,
+            // `size` bytes long. It does not move while the store lives: the store's `ResourceLimiter`
+            // refuses every growth of a memory that has pages, so wasmi never reallocates it. The store
+            // is owned by the realm, and `WasmRealm::drop` clears `memory_live` before the store is
+            // dropped, which detaches the buffer. The buffer holds the raw pointer only and no `&mut` of
+            // ours covers these bytes, so script's writes and wasmi's accesses never invalidate each other.
+            let buffer = JsArrayBuffer::from_external_bytes(ptr, size, realm.memory_live.clone(), key, context)?;
             realm.memory_bytes.set(realm.memory_bytes.get() + len);
             let buffer_object: boa_engine::JsObject = buffer.into();
             let mut memories = realm.memories.borrow_mut();
