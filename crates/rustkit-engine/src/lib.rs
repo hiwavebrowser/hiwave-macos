@@ -26111,7 +26111,7 @@ impl Engine {
     fn discover_background_images(display_list: Option<&DisplayList>) -> Vec<(String, Url)> {
         let mut seen = std::collections::HashSet::new();
         let mut images = Vec::new();
-        for cmd in display_list.map(|dl| dl.commands.as_slice()).unwrap_or(&[]) {
+        for cmd in display_list.into_iter().flat_map(|dl| dl.commands.walk()) {
             // A mask image (`MaskedColor`) is fetched like a background.
             let (rustkit_layout::DisplayCommand::BackgroundImage { url, .. }
             | rustkit_layout::DisplayCommand::MaskedColor { url, .. }) = cmd
