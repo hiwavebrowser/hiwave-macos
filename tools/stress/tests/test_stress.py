@@ -1271,3 +1271,32 @@ def test_the_memory_cap_can_be_set_for_a_run_and_is_the_engines_own_otherwise(tm
     argv = run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None, max_rss_mb=12288)
     assert argv[argv.index("--max-rss-mb") + 1] == "12288", argv
     assert argv[:len(base)] == base
+
+
+# JS-HEAP-GROWTH: which tests hold on to memory. Each `test` progress event carries the engine's resident MB at that
+# moment; a test's growth is the next test's start minus its own.
+def test_rss_growth_is_the_difference_between_consecutive_test_starts():
+    progress = [{"event": "reporter-loaded", "rss_mb": 100.0}, {"event": "test", "test": "a", "t": 5, "rss_mb": 200.0},
+                {"event": "test", "test": "b", "t": 9, "rss_mb": 260.5}, {"event": "test-done", "test": "b", "rss_mb": 999.0},
+                {"event": "test", "test": "c", "t": 20, "rss_mb": 250.0}]
+    assert run.rss_growth(progress) == [
+        {"test": "a", "t": 5, "rss_mb": 200.0, "grew_mb": 60.5},
+        {"test": "b", "t": 9, "rss_mb": 260.5, "grew_mb": -10.5},
+        {"test": "c", "t": 20, "rss_mb": 250.0, "grew_mb": None}]
+    # An event with no reading is skipped, and nothing at all is an empty list.
+    assert run.rss_growth([{"event": "test", "test": "x", "rss_mb": None}, {"event": "test", "test": "y"}]) == []
+    assert run.rss_growth([]) == []
+
+
+def test_process_rss_reads_this_process_and_none_for_a_missing_one():
+    mine = run.process_rss_mb(os.getpid())
+    assert isinstance(mine, float) and mine > 5, mine
+    assert run.process_rss_mb(2 ** 22 + 12345) is None
+
+
+def test_the_resident_memory_probe_is_for_jetstream_runs_only():
+    # Atlas's R2 nit on #1924: a `ps` launch per progress event has no place inside a timed Speedometer run.
+    assert run.rss_probe_wanted("jetstream", "hiwave-headless") and run.rss_probe_wanted("jetstream", "hiwave")
+    for suite in ("speedometer", "motionmark", "census2x", "control"):
+        assert not run.rss_probe_wanted(suite, "hiwave-headless"), suite
+    assert not run.rss_probe_wanted("jetstream", "chrome")
