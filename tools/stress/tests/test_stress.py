@@ -734,9 +734,12 @@ def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_
     # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on a Linux lane machine, without the flag, a
     # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
     # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
-    for framed in ("motionmark", "speedometer"):
+    # JetStream runs each test in a frame made inside a frame (`magic` > `magicframe`, document.open/write);
+    # without the flag a headless run reports `test <name>` and then sits idle at 0% CPU (legion5, 2026-12-15:
+    # every test, V1.7.0 to develop). The nightly passed the flag itself with --env.
+    for framed in ("motionmark", "speedometer", "jetstream"):
         assert run.suite_env(framed, {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}, framed
-    for other in ("jetstream", "control"):
+    for other in ("control",):
         assert run.suite_env(other, {}) == {}, other
     # The caller's --env is applied over the suite's (a run that looks at the suite without frames) ...
     assert run.suite_env("motionmark", {"HIWAVE_NESTED_CONTEXTS": "0", "KEEP": "me"}) == \
@@ -784,12 +787,11 @@ def test_a_motionmark_run_starts_the_engine_with_the_frames_flag_and_records_it(
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1" and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
     assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=1"]
-    # a suite that is not framed (jetstream): not set, and the record says so by not listing it
-    # (Prometheus's #1548 nit: the end-to-end test keeps a run without the flag).
+    # jetstream (frames made inside frames, JETSTREAM-EXIT, 2026-12-15): on as well, with no --env from the caller.
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "js", FLAG_ECHO, suite_name="jetstream", more_argv=("--keep",))
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
-    assert "HIWAVE_NESTED_CONTEXTS" not in rec["engine_flags"] and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
-    assert engine_saw(tmp_path / "js") == ["fake engine sees nested=unset"]
+    assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1" and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
+    assert engine_saw(tmp_path / "js") == ["fake engine sees nested=1"]
     # motionmark with the flag switched off by the caller: off, and recorded as off.
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "off", FLAG_ECHO, suite_name="motionmark",
                                      more_argv=("--keep", "--env", "HIWAVE_NESTED_CONTEXTS=0"))
@@ -1240,3 +1242,32 @@ def test_census2x_ab_refuses_arms_or_rounds_on_other_pages(monkeypatch, tmp_path
     err = capsys.readouterr().err
     assert rc == 2 and len(calls) == 4 and "page_set_tree" in err and "not compared" in err, err
     assert not list((tmp_path / "out").glob("census2x_ab_*.json"))
+
+
+# MEMORY-CUT-NAMED (2026-12-15): parity-capture ends itself at --max-rss-mb (default 6144) with a `cut: memory`
+# line on stdout and exit code 0. The 12-15 nightly's JetStream arm "exited" at 1481 s, rc 0, no engine errors, max
+# resident 6461800448 bytes (6162 MiB, 18 over the cap): a run that looked like the app quitting.
+MEMORY_CUT_LINE = ('{"cut":"memory","error":"cut: memory (resident 6162 MB over the 6144 MB cap, --max-rss-mb)",'
+                   '"max_rss_mb":6144,"rss_mb":6162,"settle_stats":{"cut":"memory","cut_short":true,"fell_back":false},'
+                   '"status":"cut"}')
+
+
+def test_a_run_ended_by_the_engines_memory_cap_says_so(tmp_path):
+    log = tmp_path / "app.log"
+    log.write_text("2026-12-15T04:20:01Z  INFO hiwave::console: net end GET http://127.0.0.1:1/x status=200\n"
+                   "parity-capture: cut: memory, resident 6162 MB over the 6144 MB cap\n" + MEMORY_CUT_LINE + "\n")
+    assert run.log_memory_cut(log) == {"rss_mb": 6162, "max_rss_mb": 6144}
+    # A log with no such line, a page that prints the words, and a missing log are not a cut.
+    log.write_text('2026-12-15T04:20:01Z  INFO hiwave::console: {"cut":"memory"} is what the cap prints\n')
+    assert run.log_memory_cut(log) is None
+    log.write_text("")
+    assert run.log_memory_cut(log) is None
+    assert run.log_memory_cut(tmp_path / "missing.log") is None
+
+
+def test_the_memory_cap_can_be_set_for_a_run_and_is_the_engines_own_otherwise(tmp_path):
+    base = run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)
+    assert "--max-rss-mb" not in base, base
+    argv = run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None, max_rss_mb=12288)
+    assert argv[argv.index("--max-rss-mb") + 1] == "12288", argv
+    assert argv[:len(base)] == base
