@@ -40,6 +40,52 @@ fn check(script: &str, want: &str) {
 }
 
 #[test]
+fn scrolling_one_panel_keeps_prior_frames_and_skips_full_list_builds() {
+    let (mut engine, view) = loaded();
+    let mut frames = Vec::new();
+    for (x, y) in [(0, 35), (12, 70), (0, 0), (43, 170)] {
+        engine.execute_script(view, &format!(
+            "document.getElementById('s').scrollTo({x},{y})")).unwrap();
+        let line = wgate::hold_line("Content", "script", 60.0, &wgate::last_stages()).unwrap();
+        assert!(!line.contains("list_builds="), "{line}");
+        let doc = &engine.views[&view];
+        let expected = DisplayList::build(doc.layout.as_deref().unwrap()).commands;
+        let list = doc.display_list.clone().unwrap();
+        assert_eq!(list.commands, expected);
+        frames.push((list, expected));
+    }
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 4);
+    // Interleave a paint mutation and a write to a second scroller.
+    for js in ["document.getElementById('a').style.backgroundColor='black'",
+               "document.getElementById('s').scrollTop=19",
+               "document.getElementById('h').scrollTop=45;document.getElementById('s').scrollTop=99"] {
+        engine.execute_script(view, js).unwrap();
+        let doc = &engine.views[&view];
+        assert_eq!(doc.display_list.as_ref().unwrap().commands,
+            DisplayList::build(doc.layout.as_deref().unwrap()).commands);
+    }
+    assert_eq!(engine.relayout_stats(view).unwrap().relists, 1);
+    for (frame, expected) in frames {
+        assert_eq!(frame.commands, expected);
+    }
+}
+
+#[test]
+fn panel_scroll_rebuilds_sticky_descendants_even_when_laid_out_static() {
+    let (mut engine, view) = loaded_page(
+        "<!doctype html><style>body{margin:0}#p{overflow:auto;height:100px}\
+         #r{position:sticky;top:0;height:40px;background:green}</style>\
+         <div id=p><div id=r></div><div style='height:540px;background:blue'></div></div>",
+    );
+    engine.execute_script(view, "document.getElementById('p').scrollTop=70").unwrap();
+    let doc = &engine.views[&view];
+    assert_eq!(doc.relayout_stats.panel_edits, 0);
+    assert_eq!(doc.relayout_stats.relists, 1);
+    assert_eq!(doc.display_list.as_ref().unwrap().commands,
+        DisplayList::build(doc.layout.as_deref().unwrap()).commands);
+}
+
+#[test]
 fn the_extents_before_any_scroll() {
     check(
         "var s = $('s'); [s.scrollTop, s.scrollLeft, s.scrollHeight, s.scrollWidth, \
@@ -363,4 +409,74 @@ fn a_script_in_the_load_scrolls_a_box() {
     assert_eq!(got, "String(\"70 -20\")");
     let ppm = frame(&mut engine, view, "load");
     assert_eq!(pixel(&ppm, 100, 2), LIME, "the first frame is scrolled");
+}
+
+/// PANEL-FOLLOWUPS (1): a reader that only walks the commands (the window's region pass, on every
+/// present) must not build and keep a flat copy of a panel-edited list. `painted_boxes` walked
+/// `&list.commands`, which goes through `Deref` and flattens an edit.
+#[test]
+fn the_region_pass_reads_a_panel_edit_without_flattening_it() {
+    let (mut engine, view) = loaded();
+    engine.execute_script(view, "document.getElementById('s').scrollTo(0, 35)").unwrap();
+    let doc = &engine.views[&view];
+    let list = doc.display_list.clone().unwrap();
+    assert!(list.commands.is_panel_edit(), "a scrolled panel is an edit");
+    assert!(!list.commands.is_flattened(), "nothing has read the list as a vector yet");
+    let within = rustkit_layout::Rect::new(0.0, 0.0, 800.0, 600.0);
+    let walked = crate::painted_region::painted_boxes(&list, (0.0, 0.0), within);
+    assert!(!walked.is_empty());
+    assert!(!list.commands.is_flattened(), "the region pass left the edit as it was");
+    // Same boxes as the flat build of the same layout.
+    let flat = DisplayList::build(doc.layout.as_deref().unwrap());
+    assert_eq!(walked, crate::painted_region::painted_boxes(&flat, (0.0, 0.0), within));
+    // And a Deref read is what builds the copy, so the check above can fail.
+    assert_eq!(list.commands.len(), list.commands.iter().count());
+    assert!(list.commands.is_flattened());
+}
+
+/// PANEL-FOLLOWUPS (2): the recorder keeps at most as many panels as `scroll_panel` serves (128). It
+/// recorded a 129th, and `scroll_panel` refuses a list of more than 128: one scroller too many
+/// turned every panel edit off.
+#[test]
+fn a_page_of_129_scrollers_still_edits_the_first_128() {
+    let mut page = String::from("<!doctype html><style>body{margin:0}.p{overflow:auto;height:20px;width:100px}</style>");
+    for i in 0..129 {
+        page.push_str(&format!("<div class=p id=p{i}><div style='height:200px'>{i}</div></div>"));
+    }
+    let (mut engine, view) = loaded_page(&page);
+    engine.execute_script(view, "document.getElementById('p0').scrollTo(0, 30)").unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "the first panel is edited in place");
+    engine.execute_script(view, "document.getElementById('p128').scrollTo(0, 30)").unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "the 129th has no slot: a full build");
+}
+
+/// The cap is checked where the slot is pushed too. A scroller records its slot when it closes, so with
+/// 127 slots taken an outer scroller and the one inside it both open under the cap, the inner closes
+/// into the 128th, and the outer closed into a 129th: `scroll_panel` refuses such a list, and every
+/// panel edit on the page went back to a full build.
+#[test]
+fn a_scroller_nested_at_the_boundary_does_not_record_a_129th_slot() {
+    let mut page = String::from("<!doctype html><style>body{margin:0}.p{overflow:auto;height:20px;width:100px}</style>");
+    for i in 0..127 {
+        page.push_str(&format!("<div class=p id=p{i}><div style='height:200px'>{i}</div></div>"));
+    }
+    page.push_str("<div class=p id=outer style='height:60px'><div class=p id=inner><div style='height:200px'>in</div></div><div style='height:300px'></div></div>");
+    let (mut engine, view) = loaded_page(&page);
+    engine.execute_script(view, "document.getElementById('p0').scrollTo(0, 30)").unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "a list of 128 slots still serves its edits");
+}
+
+/// PANEL-FOLLOWUPS (c): planning image loads reads the list's background and mask urls once per
+/// plan. It went through `as_slice()`, which builds and keeps the flat copy of an edit.
+#[test]
+fn planning_image_loads_reads_a_panel_edit_without_flattening_it() {
+    let (mut engine, view) = loaded();
+    engine.execute_script(view, "document.getElementById('s').scrollTo(0, 35)").unwrap();
+    assert!(engine.views[&view].display_list.as_ref().unwrap().commands.is_panel_edit());
+    assert!(!engine.views[&view].display_list.as_ref().unwrap().commands.is_flattened());
+    engine.plan_image_loads(view, true).unwrap();
+    assert!(
+        !engine.views[&view].display_list.as_ref().unwrap().commands.is_flattened(),
+        "planning left the edit as it was"
+    );
 }

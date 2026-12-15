@@ -1,0 +1,245 @@
+[
+{
+"name": "ind_checkbox_prop",
+"html": "<input id=i type=checkbox><span id=s></span>",
+"css": "input:indeterminate+span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "ind_has",
+"html": "<div id=p><input id=i type=checkbox></div>",
+"css": "#p:has(input:indeterminate){color:rgb(8,8,8)}",
+"target": "p",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "ind_click_clears",
+"html": "<input id=i type=checkbox><span id=s></span>",
+"css": "input:indeterminate+span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true",
+"i.click()"
+]
+},
+{
+"name": "ind_radio_none",
+"html": "<input id=a type=radio name=g><input id=b type=radio name=g><span id=s></span>",
+"css": "#a:indeterminate~span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"b.checked=true",
+"b.checked=false"
+]
+},
+{
+"name": "ind_radio_preset",
+"html": "<input id=a type=radio name=g checked><input id=b type=radio name=g><span id=s></span>",
+"css": "#b:indeterminate~span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"a.checked=false",
+"b.checked=true"
+]
+},
+{
+"name": "ind_radio_unnamed",
+"html": "<input id=a type=radio><span id=s></span>",
+"css": "#a:indeterminate~span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": []
+},
+{
+"name": "ind_progress",
+"html": "<progress id=i></progress><span id=s></span>",
+"css": "progress:indeterminate+span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.setAttribute('value','1')",
+"i.removeAttribute('value')"
+]
+},
+{
+"name": "ind_text_never",
+"html": "<input id=i><span id=s></span>",
+"css": "input:indeterminate+span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true"
+]
+},
+{
+"name": "def_checked_attr",
+"html": "<input id=i type=checkbox checked><span id=s></span>",
+"css": "input:default+span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.checked=false",
+"i.removeAttribute('checked')",
+"i.setAttribute('checked','')"
+]
+},
+{
+"name": "def_option",
+"html": "<div id=p><select id=sel><option id=o1>a<option id=o2 selected>b</select></div>",
+"css": "#p:has(#o2:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": [
+"sel.value='a'",
+"o2.removeAttribute('selected')"
+]
+},
+{
+"name": "def_submit_first",
+"html": "<form id=f><div id=p><button id=a></button><button id=b></button></div></form>",
+"css": "#p:has(#a:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": [
+"a.type='button'"
+]
+},
+{
+"name": "def_submit_second",
+"html": "<form id=f><div id=p><button id=a></button><button id=b></button></div></form>",
+"css": "#p:has(#b:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": [
+"a.type='button'"
+]
+},
+{
+"name": "def_submit_input",
+"html": "<form id=f><div id=p><input id=a type=text><input id=b type=submit></div></form>",
+"css": "#p:has(#b:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": []
+},
+{
+"name": "def_no_form",
+"html": "<div id=p><button id=a></button></div>",
+"css": "#p:has(#a:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": []
+},
+{
+"name": "def_radio",
+"html": "<input id=a type=radio name=g checked><input id=b type=radio name=g><span id=s></span>",
+"css": "#a:default~span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"b.checked=true"
+]
+},
+{
+"name": "def_text_checked",
+"html": "<input id=i checked><span id=s></span>",
+"css": "input:default+span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": []
+},
+{
+"name": "ind_checkbox_subject",
+"html": "<input id=i type=checkbox>",
+"css": "input:indeterminate{color:rgb(8,8,8)}",
+"target": "i",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "ind_radio_subject",
+"html": "<input id=a type=radio name=g><input id=b type=radio name=g>",
+"css": "#a:indeterminate{color:rgb(8,8,8)}",
+"target": "a",
+"steps": [
+"b.checked=true",
+"b.checked=false"
+]
+},
+{
+"name": "def_submit_subject",
+"html": "<form id=f><button id=a></button><button id=b></button></form>",
+"css": "#b:default{color:rgb(8,8,8)}",
+"target": "b",
+"steps": [
+"a.type='button'"
+]
+},
+{
+"name": "ind_far_sibling_descendant",
+"html": "<input id=i type=checkbox><div id=d><span id=s></span></div>",
+"css": "#i:indeterminate ~ #d span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "ind_far_sibling_child",
+"html": "<input id=i type=checkbox><div id=d><span id=s></span></div>",
+"css": "#i:indeterminate ~ #d > span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "def_far_sibling",
+"html": "<form id=f><button id=a></button><div id=d><span id=s></span></div></form>",
+"css": "#a:default ~ #d span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": []
+},
+{
+"name": "def_button_form_missing",
+"html": "<div id=p><form id=f><button id=a form=nope></button></form></div>",
+"css": "#p:has(#a:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": []
+},
+{
+"name": "def_button_form_other",
+"html": "<div id=p><form id=f><button id=a form=g></button><button id=b></button></form></div><form id=g></form>",
+"css": "#p:has(#b:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": []
+},
+{
+"name": "ind_radio_outside_member",
+"html": "<div id=p><form id=f><input id=a type=radio name=g></form></div><input id=b type=radio name=g form=f checked>",
+"css": "#p:has(#a:indeterminate){color:rgb(8,8,8)}",
+"target": "p",
+"steps": [
+"b.checked=false"
+]
+},
+{
+"name": "ind_radio_unnamed_checked_at_load",
+"html": "<input id=a type=radio checked>",
+"css": "#a:indeterminate{color:rgb(8,8,8)}",
+"target": "a",
+"steps": [
+"a.checked=false",
+"a.checked=true"
+]
+},
+{
+"name": "ind_radio_unnamed_subject",
+"html": "<input id=a type=radio>",
+"css": "#a:indeterminate{color:rgb(8,8,8)}",
+"target": "a",
+"steps": [
+"a.checked=true"
+]
+}
+]

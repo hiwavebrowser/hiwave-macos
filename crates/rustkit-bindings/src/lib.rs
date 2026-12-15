@@ -238,7 +238,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
-pub use dom::{paint_property_reads, var_use_reads};
+pub use dom::{inline_size_change, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -1555,6 +1555,9 @@ pub enum DomDirty {
 /// read inside the task asks, to lay the page out first (forced layout).
 #[derive(Debug, Default)]
 pub(crate) struct DirtyMark {
+    /// A parser script has a restricted sheet list. Invalidate lazily on
+    /// its first style or geometry read, so other scripts add no layout.
+    parser_sheets_pending: Cell<bool>,
     bucket: Cell<DomDirty>,
     since_layout: Cell<bool>,
     /// The kind of the write that first dirtied the published layout
@@ -1612,6 +1615,12 @@ pub const LAYER_TRANSFORM: u8 = 2;
 pub const LAYER_STACKING: u8 = 4;
 
 impl DirtyMark {
+    pub(crate) fn check_parser_sheets(&self) {
+        if self.parser_sheets_pending.replace(false) {
+            self.mark(DomDirty::Style, "sheet", Logged::No);
+        }
+    }
+
     /// A script write of kind `kind` that invalidated `bucket`.
     pub(crate) fn mark(&self, bucket: DomDirty, kind: &'static str, logged: Logged) {
         if bucket != DomDirty::Clean {
@@ -3087,6 +3096,35 @@ impl DomBindings {
         self.canvases.borrow().measure_font(font, text)
     }
 
+    /// Limit markup sheets during one synchronous classic script. Restore
+    /// the full list even on an exception or an unwind out of evaluation.
+    pub fn with_parser_sheets<R>(
+        &self,
+        document: &Document,
+        sheets: &Rc<rustkit_dom::ParserSheets>,
+        index: usize,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        if !sheets.has_later_sheets(index) {
+            return run();
+        }
+        struct Restore<'a>(&'a Document, &'a DirtyMark);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.set_parser_sheets(None);
+                if !self.1.parser_sheets_pending.replace(false) {
+                    // A read installed geometry or computed style using the
+                    // restricted list. Later reads and paint need all sheets.
+                    self.1.mark(DomDirty::Style, "sheet", Logged::No);
+                }
+            }
+        }
+        document.set_parser_sheets(Some((sheets.clone(), index)));
+        self.dirty.parser_sheets_pending.set(true);
+        let _restore = Restore(document, &self.dirty);
+        run()
+    }
+
     /// Record that script invalidated `bucket`. Marks combine: the pending
     /// bucket only grows until `take_dirty`.
     pub fn mark_dirty(&self, bucket: DomDirty) {
@@ -3117,6 +3155,12 @@ impl DomBindings {
     /// paints an animation frame without a layout only when this is false.
     pub fn dirty_beyond_animation_layer(&self) -> bool {
         self.dirty.beyond_animation_layer()
+    }
+
+    /// Inspect an observer's pending invalidation without consuming its
+    /// log coverage or replacing it with an untracked embedder write.
+    pub fn pending_dirty(&self) -> DomDirty {
+        self.dirty.get()
     }
 
     /// The invalidation pending since the last call, which is reset to
@@ -4010,13 +4054,18 @@ impl DomBindings {
     /// script read of geometry or computed style after this call, once. The
     /// maps of the previous layout are dropped here, so no read sees them.
     pub fn set_geometry_source(&self, source: GeometrySource) {
+        self.set_geometry_source_with_size(source, None);
+    }
+
+    /// Supply one element's offset size without materializing the maps.
+    pub fn set_geometry_source_with_size(&self, source: GeometrySource, offset_size: Option<(usize, f32, f32)>) {
         // A layout is built from the live DOM, so it has every write so far.
         self.dirty.laid_out();
         let mut host = self.dom_host.borrow_mut();
         host.geometry.clear();
         host.computed.borrow_mut().clear();
         host.computed_lines = None;
-        host.geometry_source = Some(source);
+        host.geometry_source = Some(dom::PendingGeometry { source, offset_size });
         host.renew_forced_budget();
     }
 
@@ -6205,6 +6254,13 @@ mod tests {
     #[test]
     fn a_live_turn_runs_one_round_of_animation_frames_however_long_it_took() {
         let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        // Real time is a value (`__rk.testRealMs`): none passes between the turns, so the stamps
+        // below are the grid times themselves, whatever the load on the test thread.
+        bindings
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping("var fake = 0; __rk.testRealMs = function () { return fake; }; return 0")
+            .unwrap();
         let read = |js: &str| match bindings.evaluate(js).unwrap() {
             JsValue::String(s) => s,
             other => panic!("{other:?}"),

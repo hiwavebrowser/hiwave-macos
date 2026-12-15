@@ -31,6 +31,8 @@ pub mod scroll;
 pub mod table;
 mod pass_memo;
 mod retained_text;
+mod panel;
+pub use panel::PaintCommands;
 pub mod text;
 mod text_memo;
 
@@ -1014,7 +1016,7 @@ pub enum Position {
 pub use rustkit_css::{Clear, Float};
 
 /// Offset values for positioned elements.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PositionOffsets {
     pub top: Option<f32>,
     pub right: Option<f32>,
@@ -1657,7 +1659,7 @@ impl Dimensions {
 }
 
 /// Type of layout box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BoxType {
     /// Block-level box.
     Block,
@@ -1799,7 +1801,7 @@ fn list_box_row_height(font_size: f32) -> f32 {
 }
 
 /// Stacking context for z-index ordering.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StackingContext {
     /// Z-index value (0 for auto).
     pub z_index: i32,
@@ -12988,12 +12990,14 @@ impl std::fmt::Debug for ListGen {
 #[derive(Debug, Clone)]
 pub struct DisplayList {
     retained_text: retained_text::RetainedText,
+    backgrounds: retained_text::BackgroundSlots,
     /// In document coordinates, for a page that is not scrolled. Whatever
     /// draws a scrolled page draws this same list with the renderer's
     /// scroll offset set (`Renderer::set_scroll_offset`), which moves the
     /// list and holds the `PushViewportFixed` runs still; a point is
     /// tested with `LayoutBox::hit_test_scrolled`.
-    pub commands: Vec<DisplayCommand>,
+    pub commands: PaintCommands,
+    panels: Vec<panel::Slot>,
     /// Root element font size for rem unit calculations
     root_font_size: f32,
     /// Tree depth of the box being rendered (root = 0). The root's overflow
@@ -13145,7 +13149,9 @@ impl DisplayList {
     pub fn new() -> Self {
         Self {
             retained_text: Default::default(),
-            commands: Vec::new(),
+            backgrounds: Default::default(),
+            commands: PaintCommands::default(),
+            panels: Vec::new(),
             root_font_size: 16.0,
             depth: 0,
             root_overflow_visible: true,
@@ -13170,7 +13176,9 @@ impl DisplayList {
         let root_font_size = rustkit_css::root_font_px();
         DisplayList {
             retained_text: Default::default(),
-            commands: Vec::new(),
+            backgrounds: Default::default(),
+            commands: PaintCommands::default(),
+            panels: Vec::new(),
             root_font_size,
             depth: 0,
             root_overflow_visible: root.style.overflow_x == rustkit_css::Overflow::Visible
@@ -13223,15 +13231,17 @@ impl DisplayList {
         previous: Option<std::sync::Arc<Self>>,
     ) -> Self {
         let mut list = Self::for_root(root);
-        if selection.is_empty() && caret.is_none() && !paint0_probe()
-            && text::pass_memo_mode() == text::PassMemoMode::On
-        {
-            list.retained_text.begin(previous);
+        if selection.is_empty() && caret.is_none() && !paint0_probe() {
+            if text::pass_memo_mode() == text::PassMemoMode::On {
+                list.retained_text.begin(previous);
+            }
+            list.backgrounds.begin();
         }
         list.text_selection = selection;
         list.text_caret = caret;
         list.render_stacking_context(root, 0, &mut 0);
         list.retained_text.finish();
+        list.backgrounds.original_len = list.commands.len();
         list
     }
 
@@ -13524,12 +13534,16 @@ impl DisplayList {
         // page's own scroll is one translate around the list.
         let overflow_clip = self.overflow_clip(layout_box);
         let element_scroll = layout_box.element_scroll.get();
+        let mut panel_start = None;
         if let Some((rect, radius)) = overflow_clip {
             if radius.is_zero() {
                 self.commands.push(DisplayCommand::PushClip(rect));
             } else {
                 self.commands
                     .push(DisplayCommand::PushClipRounded { rect, radius });
+            }
+            if layout_box.is_element_scroller() && self.panels.len() < panel::MAX_PANELS {
+                panel_start = Some(self.commands.len());
             }
             self.open_scroll_of(element_scroll);
             if !positioned {
@@ -13562,19 +13576,7 @@ impl DisplayList {
             // and nested contexts. Without floats, the rest are precisely
             // the normal-flow entries of stack_entries, in child order.
             children if reached && !lifts && children.iter().all(|c| c.float == Float::None) => {
-                for child in children {
-                    if layout_box.child_paint_z(child).is_some() || layout_box.child_forms_stacking_context(child) {
-                        continue;
-                    }
-                    if Self::plain_text_leaf(child) {
-                        self.render_box_content(child);
-                    } else {
-                        self.next_stacking = (false, !child.clips_for_stacking());
-                        self.next_keeps_clips = false;
-                        self.painting_item = items_paint_as_units;
-                        self.render_stacking_context(child, z_index, layer);
-                    }
-                }
+                self.render_reached_children(layout_box, z_index, layer, items_paint_as_units);
                 Default::default()
             }
             _ => {
@@ -13632,7 +13634,20 @@ impl DisplayList {
         }
         // CH2.E7: a scroller's styled scrollbars, over its content, in the
         // border box but outside the padding-box clip.
+        let before_bars = self.commands.len();
         self.commands.extend(scroll::scrollbar_commands(layout_box));
+        // Checked again here: a slot is pushed when its scroller closes, so a scroller nested in
+        // another that opened at the boundary has taken the last slot by the time the outer one
+        // closes. Checked only at open, 128 outer-and-inner pairs recorded 129.
+        if let Some(start) = panel_start.filter(|_| self.panels.len() < panel::MAX_PANELS) {
+            self.panels.push(panel::Slot {
+                node: layout_box.node_id.unwrap(),
+                start,
+                close: before_bars - 1,
+                end: self.commands.len(),
+                offset: element_scroll,
+            });
+        }
         if let Some(outer) = outer_ellipsis {
             self.ellipsis = outer;
         }
@@ -13695,6 +13710,49 @@ impl DisplayList {
                 }
             }
             self.escapable_clips = outer;
+        }
+    }
+
+    /// Paint children in flow once an enclosing stacking context has
+    /// collected the positioned descendants and nested contexts. Ordinary
+    /// inline wrappers keep the same clip, ellipsis and outline scopes, so
+    /// they can paint their own content and continue this walk directly.
+    fn render_reached_children(&mut self, parent: &LayoutBox, z_index: i32, layer: &mut u32, items: bool) {
+        for child in &parent.children {
+            if Self::plain_text_leaf(child) {
+                self.render_box_content(child);
+                continue;
+            }
+            if parent.child_paint_z(child).is_some() || parent.child_forms_stacking_context(child) {
+                continue;
+            }
+            let reached = !child.clips_for_stacking();
+            // child_forms_stacking_context already excludes transforms,
+            // filters and opacity. A named animation can still settle faded.
+            if reached && !items
+                && matches!(child.box_type, BoxType::Inline)
+                && child.style.display == rustkit_css::Display::Inline
+                && child.style.position == rustkit_css::Position::Static
+                && child.style.overflow_x == rustkit_css::Overflow::Visible
+                && child.style.overflow_y == rustkit_css::Overflow::Visible
+                && child.stacking_context.is_none()
+                && child.sticky_rule.get().is_none()
+                && child.style.backdrop_filter.is_empty()
+                && child.style.outline.style == rustkit_css::OutlineStyle::None
+                && Self::group_opacity(child) == 1.0
+                && child.children.iter().all(|c| c.float == Float::None)
+            {
+                self.render_box_content(child);
+                self.depth += 1;
+                *layer += child.children.len() as u32;
+                self.render_reached_children(child, z_index, layer, false);
+                self.depth -= 1;
+            } else {
+                self.next_stacking = (false, reached);
+                self.next_keeps_clips = false;
+                self.painting_item = items;
+                self.render_stacking_context(child, z_index, layer);
+            }
         }
     }
 
@@ -14624,12 +14682,21 @@ impl DisplayList {
     }
 
     fn render_background(&mut self, layout_box: &LayoutBox) {
+        let s = &layout_box.style;
+        // A transparent border-box background with no layers emits no
+        // commands. Other clip modes can still emit a clip pair.
+        if s.background_color.a <= 0.0
+            && s.background_layers.is_empty()
+            && s.background_gradient.is_none()
+            && s.background_clip == rustkit_css::BackgroundClip::BorderBox
+        {
+            return;
+        }
         if self.render_masked_background(layout_box) {
             return;
         }
         let d = &layout_box.dimensions;
         let border_rect = d.border_box();
-        let s = &layout_box.style;
 
         // Get font size for relative length calculations
         let font_size = match s.font_size {
@@ -14699,6 +14766,9 @@ impl DisplayList {
         // This must be painted even if there's a gradient, as the gradient may be semi-transparent
         let color = s.background_color;
         if color.a > 0.0 {
+            if let Some(node) = layout_box.node_id {
+                self.backgrounds.record(node, self.commands.len());
+            }
             if radius.is_zero() || needs_clip {
                 // When clipping, use solid rect within the clipped area
                 self.commands
@@ -14790,6 +14860,7 @@ impl DisplayList {
             let size = self.convert_background_size(&layer.size, origin);
             let (position, offset) = self.convert_background_position(&layer.position);
             let repeat = self.convert_background_repeat(layer.repeat);
+            self.backgrounds.has_resources = true;
             self.commands.push(DisplayCommand::MaskedColor {
                 color,
                 url: url.clone(),
@@ -14987,6 +15058,7 @@ impl DisplayList {
                 let (position, offset) = self.convert_background_position(&layer.position);
                 let repeat = self.convert_background_repeat(layer.repeat);
 
+                self.backgrounds.has_resources = true;
                 self.commands.push(DisplayCommand::BackgroundImage {
                     url: url.clone(),
                     rect: container,
@@ -15143,6 +15215,9 @@ impl DisplayList {
     /// Render borders.
     fn render_borders(&mut self, layout_box: &LayoutBox) {
         let d = &layout_box.dimensions;
+        if d.border == EdgeSizes::default() {
+            return;
+        }
         let radius = self.border_radius_px(layout_box);
         let widths = [d.border.top, d.border.right, d.border.bottom, d.border.left];
         self.paint_border_ring(&layout_box.style, d.border_box(), widths, radius);
@@ -15702,6 +15777,7 @@ impl DisplayList {
                 };
 
                 // Generate image display command
+                self.backgrounds.has_resources = true;
                 let cmd = crate::images::render_image(
                     url,
                     container,
@@ -18651,6 +18727,7 @@ mod tests {
                 weight: 400,
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                unicode_range: Vec::new(),
             }],
         );
         measure();
@@ -24007,6 +24084,49 @@ mod tests {
         let display_list = DisplayList::build(&layout_box);
 
         assert!(!display_list.commands.is_empty());
+    }
+
+    #[test]
+    fn inline_wrappers_keep_text_clips_and_lifted_children_in_paint_order() {
+        let make = |kind| {
+            let mut b = LayoutBox::new(kind, ComputedStyle::new());
+            b.dimensions.content = Rect::new(0.0, 0.0, 90.0, 20.0);
+            b
+        };
+        let inline = || {
+            let mut b = make(BoxType::Inline);
+            b.style.display = rustkit_css::Display::Inline;
+            b
+        };
+        let mut nested = inline();
+        nested.style.background_color = Color::from_rgb(20, 30, 40);
+        nested.dimensions.border.bottom = 1.0;
+        nested.children.push(make(BoxType::Text("nested".into())));
+        let mut lifted = make(BoxType::Block);
+        lifted.position = Position::Absolute;
+        lifted.set_z_index(2);
+        lifted.style.background_color = Color::from_rgb(0, 0, 255);
+        nested.children.push(lifted);
+        let mut clipped = inline();
+        clipped.style.overflow_x = rustkit_css::Overflow::Hidden;
+        clipped.children.push(make(BoxType::Text("clipped".into())));
+        let mut wrapper = inline();
+        wrapper.children.extend([nested, clipped]);
+        let mut block = make(BoxType::Block);
+        block.children.push(wrapper);
+        let mut root = make(BoxType::Block);
+        root.children.push(block);
+
+        let commands = DisplayList::build(&root).commands;
+        assert_eq!(commands.iter().filter(|c| matches!(c, DisplayCommand::Text { .. })).count(), 2);
+        assert!(commands.iter().any(|c| matches!(c, DisplayCommand::PushClip(_))));
+        assert_eq!(commands.iter().filter(|c| matches!(c, DisplayCommand::PushStackingContext { .. })).count(), 1);
+        // An inactive stacking record forces the ordinary wrapper path
+        // without changing its paint or creating a stacking context.
+        let wrapper = &mut root.children[0].children[0];
+        wrapper.stacking_context = Some(StackingContext::default());
+        wrapper.children[0].stacking_context = Some(StackingContext::default());
+        assert_eq!(commands, DisplayList::build(&root).commands);
     }
 
     #[test]

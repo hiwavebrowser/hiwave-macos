@@ -282,11 +282,20 @@ pub struct ForcedReadProbe {
     pub layout_write_pending: bool,
 }
 
+/// Keep the size hint and the lazy measurement together. Replacing or
+/// consuming the source always discards the old hint, too.
+pub(crate) struct PendingGeometry {
+    pub(crate) source: GeometrySource,
+    pub(crate) offset_size: Option<(usize, f32, f32)>,
+}
+
 /// A layout of the DOM as it is now: what a forced layout publishes.
 pub struct ForcedGeometry {
     /// Builds the geometry and computed-style maps of this layout, on the
     /// first read that needs them (as `DomBindings::set_geometry_source`).
     pub source: GeometrySource,
+    /// Node and untransformed border-box size of a known single box.
+    pub offset_size: Option<(usize, f32, f32)>,
     pub hit_tester: Option<HitTester>,
     /// The layout's text geometry, for `Range` rects.
     pub text_rects: Option<TextRects>,
@@ -358,7 +367,7 @@ pub(crate) struct DomHost {
     pub(crate) style_computed: RefCell<HashMap<usize, String>>,
     /// What builds `geometry` and `computed` from the last layout, until
     /// script first reads either (`DomBindings::set_geometry_source`).
-    pub(crate) geometry_source: Option<GeometrySource>,
+    pub(crate) geometry_source: Option<PendingGeometry>,
     /// How many times a pending source was built (`DomBindings::geometry_builds`).
     pub(crate) geometry_builds: u64,
     /// Lays out the document the engine last published a layout of.
@@ -521,6 +530,10 @@ pub(crate) type SharedDomHost = Rc<RefCell<DomHost>>;
 /// How many elements' inline declarations `DomHost::style_decls` keeps (then it starts again).
 const STYLE_DECLS_KEPT: usize = 4096;
 
+/// A node id with this bit set, in the checkedness writes (`DomBindings::take_checked_writes`) and the engine's
+/// `checked_states`, is a checkbox's `indeterminate` flag, not its checkedness. Raw NodeIds are small counters.
+pub const INDETERMINATE_KEY_BIT: usize = 1 << 62;
+
 impl DomHost {
     /// The inline declarations of element `node` whose `style` attribute is `text`: parsed once per
     /// text, then kept (NATIVE-SETPROPERTY; `inline_style::parse_decls`).
@@ -555,7 +568,7 @@ impl DomHost {
     pub(crate) fn ensure_geometry(&mut self) {
         if let Some(source) = self.geometry_source.take() {
             let computed;
-            (self.geometry, computed) = source();
+            (self.geometry, computed) = (source.source)();
             // A source with `computed_lines` returns no styles: what was
             // formatted for this layout already stays.
             if !computed.is_empty() {
@@ -796,6 +809,7 @@ impl DomHost {
     /// need the layout current but not the geometry maps (the scroll
     /// maximum).
     pub(crate) fn force_layout_if_written(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str) {
+        dirty.check_parser_sheets();
         if !dirty.needs_layout_for(read) {
             return;
         }
@@ -867,7 +881,7 @@ impl DomHost {
         h.computed.borrow_mut().clear();
         h.hidden_retried = false;
         h.computed_lines = laid.computed_lines;
-        h.geometry_source = Some(laid.source);
+        h.geometry_source = Some(PendingGeometry { source: laid.source, offset_size: laid.offset_size });
         h.hit_tester = laid.hit_tester;
         h.text_rects = laid.text_rects;
         // The document may have grown or shrunk: scrollTo clamps to the new
@@ -908,6 +922,7 @@ impl DomHost {
     /// `scope` is the element read (and, for `innerText`, its subtree): a container query that
     /// could reach it makes the read lay out (`DomHost::container_reach`).
     pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, scope: &StyleScope) {
+        dirty.check_parser_sheets();
         if dirty.style_fresh() {
             // A style-only build has every write, but it answered container queries with the
             // last layout's sizes: under a query container this read needs the layout.
@@ -2207,6 +2222,24 @@ fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
     Some(declarations)
 }
 
+/// Cheap admission check for keeping a layout after repeated measurements.
+/// The engine still checks selector dependencies and the computed styles.
+pub fn inline_size_change(old: Option<&str>, new: Option<&str>) -> bool {
+    let (Some(old), Some(new)) = (plain_declarations(old.unwrap_or("")), plain_declarations(new.unwrap_or(""))) else {
+        return false;
+    };
+    let mut changed = false;
+    for name in old.keys().chain(new.keys()) {
+        if old.get(name) != new.get(name) {
+            if !matches!(name.as_str(), "width" | "height") {
+                return false;
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// The read bits of a write of `node`'s `style` attribute from `old` to `new` (`None`: removed)
 /// when every declaration it adds, removes or changes is a paint property
 /// (`PAINT_STYLE_PROPERTIES`); `None` when one may move a box, or when the page has a rule that
@@ -2412,7 +2445,7 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
                 None => (Reach::Seen, cause),
             }
         }
-        _ if cause == "attribute" && unread_data_attribute(host, &node, document, args) => (Reach::Unseen, cause),
+        _ if cause == "attribute" && unread_metadata_attribute(host, &node, document, args) => (Reach::Unseen, cause),
         _ => (Reach::Seen, cause),
     }
 }
@@ -2424,11 +2457,19 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
 /// `:host-context([..])` can read a light-tree element's attribute, and the probe knows the
 /// document's sheets only). cnn marks each article link `data-zion-processed` and then reads its
 /// `innerText`: every write forced a whole-page build.
-fn unread_data_attribute(host: &DomHost, node: &Rc<Node>, document: &Document, args: &[JsValue]) -> bool {
+fn unread_metadata_attribute(host: &DomHost, node: &Rc<Node>, document: &Document, args: &[JsValue]) -> bool {
     let Some(name) = string_arg(args, 3).map(str::to_ascii_lowercase) else {
         return false;
     };
-    if !name.starts_with("data-") || !node.is_element() || document.has_shadow_roots() {
+    if !node.is_element() || document.has_shadow_roots() {
+        return false;
+    }
+    // The accessibility tree observes ARIA independently of geometry.
+    // Do not leave a pending layout for the next observer's rect read.
+    if !name.starts_with("data-")
+        && !(name.starts_with("aria-") && is_in_html_content(node)
+            && node.get_attribute("style").is_none_or(|s| !s.contains(['(', '\\'])))
+    {
         return false;
     }
     host.attr_rules.as_ref().is_some_and(|reads| !reads(&name))
@@ -2597,6 +2638,20 @@ fn control_checked(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
         Some(checked) => host.checked.insert(node.id.raw(), checked),
         None => host.checked.remove(&node.id.raw()),
     };
+    DomDirty::Style
+}
+
+/// `indeterminate(gen, id, v)`: a checkbox's `indeterminate` property became `v` (HTML §4.10.5.1.15). Script keeps
+/// the state. The engine takes it with the checkedness writes, under [`INDETERMINATE_KEY_BIT`] so one side table
+/// (its fingerprint, snapshots and per-document clear) carries both.
+fn control_indeterminate(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
+    let Some(node) = host.node(args) else {
+        return DomDirty::Clean;
+    };
+    let on = matches!(args.get(2), Some(JsValue::Boolean(true)));
+    host.checked_writes.push((node.id.raw() | INDETERMINATE_KEY_BIT, Some(on)));
+    // Script queries (`matches`, `querySelector`) read the same table.
+    host.checked.insert(node.id.raw() | INDETERMINATE_KEY_BIT, on);
     DomDirty::Style
 }
 
@@ -2928,6 +2983,9 @@ fn node_info(
         "parent" => node_id(node.parent()),
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
+        "sheetGen" if page.is_some_and(|d| d.sheet_waits_for_parser(node.id) || d.link_sheet_needs_refresh(node)) => {
+            JsValue::Null
+        }
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
         // web_forms.js: the generation of what can move a form control
         // (`rustkit_dom::form_generation`), for `form.elements`' cached walk.
@@ -3343,7 +3401,7 @@ pub(crate) fn install(
                 None => (None, None),
             };
             let read = match (field, why) {
-                (Some("geom"), Some("offset")) => Some("offset"),
+                (Some("offsetWidth" | "offsetHeight"), _) | (Some("geom"), Some("offset")) => Some("offset"),
                 (Some("geom"), Some("client")) => Some("client"),
                 (Some("geom"), Some("scroll_size")) => Some("scroll_size"),
                 (Some("geom"), _) => Some("rect"),
@@ -3383,12 +3441,23 @@ pub(crate) fn install(
             }
             if let Some(read) = read {
                 // LAT22 probe: which element the read is of.
-                {
-                    let mut host = h.borrow_mut();
-                    host.forced_read_node = host.node(args).map(|n| n.id.raw());
+                let node = h.borrow().node(args).map(|n| n.id.raw());
+                h.borrow_mut().forced_read_node = node;
+                // The force consumes the probe, so retain the requesting node locally.
+                DomHost::force_layout_if_written(&h, &d, read);
+                let mut host = h.borrow_mut();
+                host.forced_read_node = None;
+                if matches!(field, Some("offsetWidth" | "offsetHeight")) {
+                    // A synchronous flush still runs above. A known single
+                    // box needs neither the scroller chain nor fragment unions.
+                    if let Some((id, width, height)) = host.geometry_source.as_ref().and_then(|p| p.offset_size) {
+                        if node == Some(id) {
+                            let size = if field == Some("offsetWidth") { width } else { height };
+                            return JsValue::Number(size as f64);
+                        }
+                    }
                 }
-                DomHost::ensure_fresh_geometry(&h, &d, read);
-                h.borrow_mut().forced_read_node = None;
+                host.ensure_geometry();
             }
             match field {
                 Some("computed") => DomHost::style_hidden_if_unstyled(&h, &d, args, false),
@@ -3431,6 +3500,12 @@ pub(crate) fn install(
                 (Some(node), Some("computed")) => JsValue::String(
                     host.computed_of(node.id.raw()).unwrap_or_default(),
                 ),
+                (Some(node), Some("offsetWidth" | "offsetHeight")) => {
+                    let value = host.geometry.get(&node.id.raw()).map_or(0.0, |g| {
+                        if field == Some("offsetWidth") { g.width } else { g.height }
+                    });
+                    JsValue::Number(value as f64)
+                }
                 (Some(node), Some("geom")) => match host.geometry.get(&node.id.raw()) {
                     Some(g) => {
                         // A non-finite edge would make getBoundingClientRect
@@ -3972,6 +4047,28 @@ pub(crate) fn install(
     let m = mutations.clone();
     let l = log.clone();
     runtime.register_host_function(
+        "__rustkit_dom_indeterminate",
+        3,
+        Box::new(move |args| {
+            let bucket = control_indeterminate(&mut h.borrow_mut(), args);
+            let mut logged = crate::Logged::No;
+            if let Some(node) = h.borrow().node(args).filter(|_| bucket != DomDirty::Clean) {
+                l.borrow_mut().push(control_record(node.id.raw(), Some("indeterminate")));
+                logged = crate::Logged::Yes;
+            }
+            note_mutation(&m, bucket, MutationKind::FormValue, || {
+                node_label(&h.borrow(), args, 1)
+            });
+            d.mark(bucket, "form", logged);
+            JsValue::Null
+        }),
+    )?;
+
+    let h = host.clone();
+    let d = dirty.clone();
+    let m = mutations.clone();
+    let l = log.clone();
+    runtime.register_host_function(
         "__rustkit_dom_checked",
         3,
         Box::new(move |args| {
@@ -4132,9 +4229,8 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `set_sheet_disabled(gen, id, on)`: `<style>.sheet.disabled`. The
-    // engine leaves the element's sheet out of the cascade while its text
-    // is the text it had now (web_cssom.js calls again after a CSSOM edit).
+    // `set_sheet_disabled(gen, id, on)`: an owned sheet's disabled flag.
+    // The engine excludes this generation of the style or link sheet.
     let h = host.clone();
     let d = dirty.clone();
     runtime.register_host_function(
@@ -4174,7 +4270,7 @@ const WRAPPERS_JS: &str = r#"
         attr: __rustkit_dom_attr, mutate: __rustkit_dom_mutate,
         write: __rustkit_dom_write, matches: __rustkit_dom_matches,
         value: __rustkit_dom_value, resolve: __rustkit_dom_resolve,
-        checked: __rustkit_dom_checked, submit: __rustkit_dom_submit,
+        checked: __rustkit_dom_checked, indeterminate: __rustkit_dom_indeterminate, submit: __rustkit_dom_submit,
         navigate: __rustkit_dom_navigate, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
         hit: __rustkit_dom_hit, svgHit: __rustkit_dom_svg_hit, noteWheel: __rustkit_dom_note_wheel,
         wheelAttribute: __rustkit_dom_wheel_attribute,
@@ -4190,7 +4286,7 @@ const WRAPPERS_JS: &str = r#"
     };
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
-    ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'submit', 'navigate', 'stop',
+    ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'indeterminate', 'submit', 'navigate', 'stop',
         'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
         'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
@@ -6102,15 +6198,9 @@ const WRAPPERS_JS: &str = r#"
         var out = b ? [rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh)] : [];
         return out;
     };
-    function metric(name, pick) {
-        getter(HTMLElement.prototype, name, function () {
-            var b = geom(this, 'offset');
-            return b ? pick(b, this) : 0;
-        });
-    }
     function round(v) { return Math.round(v); }
-    metric('offsetWidth', function (b) { return round(b.w); });
-    metric('offsetHeight', function (b) { return round(b.h); });
+    getter(HTMLElement.prototype, 'offsetWidth', function () { return round(finite(info(this, 'offsetWidth'))); });
+    getter(HTMLElement.prototype, 'offsetHeight', function () { return round(finite(info(this, 'offsetHeight'))); });
     // offsetParent: the nearest positioned ancestor with a box, else body
     // (CSSOM View). A static element also stops at the nearest `td`, `th`
     // or `table` with a box: by element name, whatever its display, as
@@ -9520,6 +9610,10 @@ const WRAPPERS_JS: &str = r#"
         noteChecked: function (el, v) {
             var s = el != null ? el[SLOT] : undefined;
             if (s && s.gen === gen) N.checked(s.gen, s.id, v);
+        },
+        noteIndeterminate: function (el, v) {
+            var s = el != null ? el[SLOT] : undefined;
+            if (s && s.gen === gen) N.indeterminate(s.gen, s.id, !!v);
         },
         noteSubmit: function (form, submitter) {
             var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;

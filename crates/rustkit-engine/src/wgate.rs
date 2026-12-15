@@ -182,6 +182,75 @@ pub struct HoldMs {
     script_turns: u32,
     script_longest_ms: f64,
     script_stopped: u32,
+    relayouts: u32,
+    slowest: Option<RelayoutCost>,
+    list_builds: [u16; LIST_SOURCES.len()],
+}
+
+/// One entry per actual display-list build. A scroll that just changes
+/// the offset, reuses paint or patches a background records nothing.
+#[derive(Clone, Copy)]
+pub(crate) enum ListBuild {
+    Layout, Script, RootClass, Interaction, ElementScroll, Scrollbar,
+    Canvas, ScrollCanvas, Selection, ChildFrame, Animation, CatchUp,
+}
+
+impl ListBuild {
+    pub(crate) fn for_scroll_or_canvas(scrolled: bool, painted: bool) -> Option<Self> {
+        match (scrolled, painted) {
+            (true, true) => Some(Self::ScrollCanvas),
+            (true, false) => Some(Self::ElementScroll),
+            (false, true) => Some(Self::Canvas),
+            (false, false) => None,
+        }
+    }
+}
+
+const LIST_SOURCES: &[(ListBuild, &str)] = &[
+    (ListBuild::Layout, "layout"),
+    (ListBuild::Script, "script"),
+    (ListBuild::RootClass, "root_class"),
+    (ListBuild::Interaction, "interaction"),
+    (ListBuild::ElementScroll, "element_scroll"),
+    (ListBuild::Scrollbar, "scrollbar"),
+    (ListBuild::Canvas, "canvas"),
+    (ListBuild::ScrollCanvas, "scroll_canvas"),
+    (ListBuild::Selection, "selection"),
+    (ListBuild::ChildFrame, "child_frame"),
+    (ListBuild::Animation, "animation"),
+    (ListBuild::CatchUp, "catch_up"),
+];
+
+pub(crate) fn note_list_build(source: ListBuild) {
+    HOLD_MS.with(|cell| {
+        let mut stages = cell.get();
+        let count = &mut stages.list_builds[source as usize];
+        *count = count.saturating_add(1);
+        cell.set(stages);
+    });
+}
+
+/// A hold may enclose several layouts. Keep the slowest one's provenance
+/// even when routine relayout messages are sampled on the desktop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RelayoutCost {
+    pub cause: &'static str,
+    pub ms: f64,
+    pub dirty_nodes: usize,
+    pub full_reason: Option<&'static str>,
+    pub skipped: bool,
+    pub reuse: &'static str,
+}
+
+pub(crate) fn note_relayout(cost: RelayoutCost) {
+    HOLD_MS.with(|cell| {
+        let mut stages = cell.get();
+        stages.relayouts = stages.relayouts.saturating_add(1);
+        if stages.slowest.is_none_or(|prev| prev.ms < cost.ms) {
+            stages.slowest = Some(cost);
+        }
+        cell.set(stages);
+    });
 }
 
 impl Default for HoldMs {
@@ -191,7 +260,10 @@ impl Default for HoldMs {
 }
 
 const HOLD_MS_ZERO: HoldMs =
-    HoldMs { ms: [0.0; STAGES], buckets: [0.0; BUCKETS], script_turns: 0, script_longest_ms: 0.0, script_stopped: 0 };
+    HoldMs {
+        ms: [0.0; STAGES], buckets: [0.0; BUCKETS], script_turns: 0, script_longest_ms: 0.0,
+        script_stopped: 0, relayouts: 0, slowest: None, list_builds: [0; LIST_SOURCES.len()],
+    };
 
 /// Charges the time since the last charge to the bucket in progress.
 fn charge() {
@@ -756,11 +828,28 @@ pub(crate) fn hold_line(thread: &str, entry: &str, total_ms: f64, stages: &HoldM
     if total_ms < HOLD_THRESHOLD_MS {
         return None;
     }
-    Some(format!(
+    let mut line = format!(
         "{thread} thread hold entry={entry} ms={:.0} {stages} other_ms={:.1}",
         total_ms,
         stages.other_ms(total_ms)
-    ))
+    );
+    if let Some(worst) = stages.slowest {
+        line.push_str(&format!(
+            " relayouts={} slowest_cause={} slowest_ms={:.1} dirty_nodes={} full_reason={} layout_skipped={} forced_reuse={}",
+            stages.relayouts, worst.cause, worst.ms, worst.dirty_nodes,
+            worst.full_reason.unwrap_or("-"), worst.skipped, worst.reuse,
+        ));
+    }
+    let mut prefix = " list_builds=";
+    for &(source, label) in LIST_SOURCES {
+        let count = stages.list_builds[source as usize];
+        if count != 0 {
+            use std::fmt::Write;
+            let _ = write!(line, "{prefix}{label}:{count}");
+            prefix = ",";
+        }
+    }
+    Some(line)
 }
 
 /// What kind of input a mark stands for (LAT1c): the summary line's
@@ -1011,6 +1100,40 @@ mod tests {
         let line = hold_line("Window", "scroll", 50.0, &HoldMs::default()).expect("reported");
         assert!(line.starts_with("Window thread hold entry=scroll ms=50 "), "{line}");
         assert!(line.ends_with(" other_ms=50.0"), "{line}");
+    }
+
+    #[test]
+    fn a_slow_hold_reports_the_sources_of_nested_full_list_builds_once() {
+        {
+            let _outer = hold("scroll");
+            note_list_build(ListBuild::ElementScroll);
+            {
+                let _nested = hold("script");
+                note_list_build(ListBuild::Script);
+                note_list_build(ListBuild::ElementScroll);
+            }
+            let stages = HOLD_MS.with(Cell::get);
+            assert!(hold_line("Content", "scroll", 20.0, &stages).is_none());
+            let line = hold_line("Content", "scroll", 60.0, &stages).unwrap();
+            assert!(line.ends_with(" list_builds=script:1,element_scroll:2"), "{line}");
+        }
+        let _next = hold("scroll");
+        let line = hold_line("Content", "scroll", 60.0, &HOLD_MS.with(Cell::get)).unwrap();
+        assert!(!line.contains("list_builds"), "{line}");
+    }
+
+    #[test]
+    fn a_slow_hold_keeps_the_most_expensive_layout() {
+        let _hold = hold("scroll");
+        let cost = RelayoutCost {
+            cause: "scroll", ms: 71.5, dirty_nodes: 5, full_reason: None,
+            skipped: false, reuse: "miss:dom",
+        };
+        note_relayout(cost);
+        note_relayout(RelayoutCost { cause: "timer", ms: 3.0, ..cost });
+        let line = hold_line("Content", "scroll", 78.0, &HOLD_MS.with(Cell::get)).unwrap();
+        assert!(line.contains("relayouts=2 slowest_cause=scroll slowest_ms=71.5 dirty_nodes=5"), "{line}");
+        assert!(line.contains("forced_reuse=miss:dom"), "{line}");
     }
 
     #[test]
