@@ -276,6 +276,9 @@ impl JsArrayBuffer {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// A buffer whose bytes the host owns ([`from_external_bytes`](Self::from_external_bytes)) is detached
+    /// too, but there is no vector to hand back, so this returns the "already detached" error for it.
     #[inline]
     pub fn detach(&self, detach_key: &JsValue) -> JsResult<AlignedVec<u8>> {
         self.inner

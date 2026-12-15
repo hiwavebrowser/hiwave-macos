@@ -139,7 +139,8 @@ move while the store lives.
 
 - **The pointer invariant**, stated where the code makes it: the pointer is wasmi's own storage
   for the memory (`Memory::data_ptr`), `initial` pages long. It does not move because the store's
-  `ResourceLimiter` refuses every growth of a memory that has pages. The store belongs to the
+  `ResourceLimiter` refuses every growth of a memory that has pages, and a memory made with none
+  gets a maximum of none, so wasm's `memory.grow` returns -1 there too. The store belongs to the
   realm; `WasmRealm::drop` clears the `live` flag before the store goes, so a buffer script still
   holds reads as detached (length 0) rather than as freed memory. The detach key stops script
   from taking the storage (`transfer()` is a TypeError).

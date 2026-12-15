@@ -923,6 +923,9 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
             // is owned by the realm, and `WasmRealm::drop` clears `memory_live` before the store is
             // dropped, which detaches the buffer. The buffer holds the raw pointer only and no `&mut` of
             // ours covers these bytes, so script's writes and wasmi's accesses never invalidate each other.
+            // A memory of 0 pages has a dangling, non-null `data_ptr` and `size` 0 in wasmi; a null one would
+            // make `from_external_bytes` fail, and `new WebAssembly.Memory({initial: 0})` a TypeError
+            // (`a_memory_with_no_pages_...` in tests/memory_sync.rs pins it).
             let buffer = JsArrayBuffer::from_external_bytes(ptr, size, realm.memory_live.clone(), key, context)?;
             realm.memory_bytes.set(realm.memory_bytes.get() + len);
             let buffer_object: boa_engine::JsObject = buffer.into();
