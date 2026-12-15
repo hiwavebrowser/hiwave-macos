@@ -128,3 +128,27 @@ fn the_buffer_reads_as_detached_once_the_realm_is_gone_and_script_cannot_transfe
     let v = eval(&mut context, after).unwrap();
     assert_eq!(v.to_string(&mut context).unwrap().to_std_string_escaped(), "0:TypeError");
 }
+
+/// (module (import "m" "mem" (memory 0)) (func (export "grow") (result i32) i32.const 1 memory.grow))
+const GROW: &str = "0,97,115,109,1,0,0,0, 1,5,1,0x60,0,1,0x7f, 2,10,1,1,0x6d,3,0x6d,0x65,0x6d,2,0,0, \
+    3,2,1,0, 7,8,1,4,0x67,0x72,0x6f,0x77,0,0, 10,8,1,6,0,0x41,1,0x40,0,0x0b";
+
+#[test]
+fn a_memory_with_no_pages_cannot_be_grown_by_wasm_so_its_buffer_stays_the_memory() {
+    let (mut context, _realm) = setup();
+    let v = eval(
+        &mut context,
+        &format!(
+            r#"
+        const bytes = new Uint8Array([{GROW}]).buffer;
+        const [memId, buf] = W.memoryNew(0, -1);
+        const rows = W.instantiate(W.compile(bytes), [["m", "mem", memId]]);
+        const grown = W.call(rows.find(r => r[0] === "grow")[1], []);
+        grown + ":" + buf.byteLength + ":" + W.memoryGrow(memId, 0);
+        "#
+        ),
+    )
+    .unwrap();
+    // wasm's memory.grow answers -1 (refused); the buffer and the memory are both still 0 pages.
+    assert_eq!(v.to_string(&mut context).unwrap().to_std_string_escaped(), "-1:0:0");
+}
