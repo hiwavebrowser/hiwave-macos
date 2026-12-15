@@ -1,7 +1,7 @@
-//! Escaped class-element modifiers: Chrome 148 reads `st\u0061tic`, `a\u0073ync` (and `get`/`set` before `*`) as a field or
-//! method name, not the modifier, so ASI separates it from the next element; Boa threw "keyword must not contain
-//! escaped characters" (48 test262 runs). Chrome still rejects an escaped `get`/`set` before another element name, as
-//! does Boa; that part of test262 stays failing, as it does in Chrome.
+//! Escaped class-element modifiers: Chrome 148 reads `st\u0061tic`, `a\u0073ync` (and `get`/`set` before `*`) as a
+//! field or method name, not the modifier, so ASI separates it from the next element; Boa threw "keyword must not
+//! contain escaped characters" (96 test262 runs, 56 of which Chrome passes). Chrome still rejects an escaped
+//! `get`/`set` before another element name, as does Boa; that part of test262 stays failing, as it does in Chrome.
 //!
 //! Expected values: Chrome for Testing 148.0.7778.216
 //! (`docs/diagnostics/2026-12-14/boa-escaped-class-modifiers-probe.mjs`). Run by `cargo test -p rustkit-js --test
