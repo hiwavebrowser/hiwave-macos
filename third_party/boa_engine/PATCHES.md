@@ -22,6 +22,7 @@ on a stale index or a `## Patch` section here.
 - [array-length-ic](patches/array-length-ic.md): a write to an array's `length` is never inline-cached (`array-length-ic`)
 - [array-like-length](patches/array-like-length.md): an array-like's length does not size a reservation (`array-like-length`)
 - [arraybuffer-detach-key](patches/arraybuffer-detach-key.md): an ArrayBuffer made by the host can carry a detach key (`arraybuffer-detach-key`)
+- [arraybuffer-external-bytes](patches/arraybuffer-external-bytes.md): an ArrayBuffer can view bytes the host owns (`arraybuffer-external-bytes`)
 - [arraybuffer-transfer](patches/arraybuffer-transfer.md): ArrayBuffer transfer without `experimental` (arraybuffer transfer)
 - [arrow-this](patches/arrow-this.md): `boa_ast` `this` through nested arrow functions (arrow this)
 - [bindings-parse-once](patches/bindings-parse-once.md): an embedder's own script is parsed once per context, analysed and compiled per realm (`bindings-parse-once`)
