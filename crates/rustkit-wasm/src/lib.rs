@@ -547,8 +547,12 @@ fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, ind
         let raw = (&mut caller as *mut wasmi::Caller<'_, HostData>).cast::<Caller>();
         // Popped when this scope ends by any path, an unwind included: the JS call below can
         // panic, and an entry left behind points at a `Caller` that dies with this frame.
-        let _live = push_caller(realm, raw);
+        let live = push_caller(realm, raw);
         let returned = function.call(&JsValue::undefined(), &args, context);
+        // Popped here on the normal path, as before: converting the result below can run page JS
+        // (`valueOf`), and that must not see this `Caller` as the live one. The guard still pops on
+        // an unwind out of the call above.
+        drop(live);
         let converted = returned.and_then(|value| match result_types.len() {
             0 => Ok(()),
             1 => {
