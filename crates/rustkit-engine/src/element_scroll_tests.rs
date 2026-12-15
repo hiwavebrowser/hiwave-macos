@@ -464,6 +464,15 @@ fn a_scroller_nested_at_the_boundary_does_not_record_a_129th_slot() {
     let (mut engine, view) = loaded_page(&page);
     engine.execute_script(view, "document.getElementById('p0').scrollTo(0, 30)").unwrap();
     assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "a list of 128 slots still serves its edits");
+    // Which of the two keeps the slot: the inner (it closes first). Each is scrolled on a fresh page, as a
+    // full build leaves the list unable to edit until it has been painted. The relayout stat holds the last
+    // edit's count and cannot tell the two apart; whether the list is an edit can.
+    for (id, edits) in [("inner", true), ("outer", false)] {
+        let (mut engine, view) = loaded_page(&page);
+        engine.execute_script(view, &format!("document.getElementById('{id}').scrollTo(0, 30)")).unwrap();
+        let is_edit = engine.views[&view].display_list.as_ref().unwrap().commands.is_panel_edit();
+        assert_eq!(is_edit, edits, "{id}: {}", if edits { "the inner scroller kept the 128th slot, so its scroll is an edit" } else { "the outer scroller has no slot, so its scroll is a full build" });
+    }
 }
 
 /// PANEL-FOLLOWUPS (c): planning image loads reads the list's background and mask urls once per
