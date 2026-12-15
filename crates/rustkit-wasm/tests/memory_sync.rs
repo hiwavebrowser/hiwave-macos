@@ -121,6 +121,10 @@ fn the_buffer_reads_as_detached_once_the_realm_is_gone_and_script_cannot_transfe
     assert_eq!(v.to_string(&mut context).unwrap().to_std_string_escaped(), "TypeError:131072");
     // The store (and wasmi's bytes) go with the realm; the buffer script still holds must not read them.
     drop(realm);
-    let v = eval(&mut context, "buf.byteLength + ':' + (() => { try { new Uint8Array(buf); return 'ok'; } catch (e) { return e.constructor.name; } })()").unwrap();
+    let after = r#"
+        const view = () => { try { new Uint8Array(buf); return 'ok'; } catch (e) { return e.constructor.name; } };
+        buf.byteLength + ':' + view();
+    "#;
+    let v = eval(&mut context, after).unwrap();
     assert_eq!(v.to_string(&mut context).unwrap().to_std_string_escaped(), "0:TypeError");
 }
