@@ -1,3 +1,15 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index ccf6522d1..16635926f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4250,6 +4250,7 @@ name = "parity-capture"
+ version = "0.1.0"
+ dependencies = [
+  "base64",
++ "boa_engine",
+  "clap",
+  "hiwave-shield-intercept",
+  "libc",
 diff --git a/crates/parity-capture/Cargo.toml b/crates/parity-capture/Cargo.toml
 index c1d7bc4b2..63eb91596 100644
 --- a/crates/parity-capture/Cargo.toml
@@ -43,6 +55,29 @@ index 3a2f67b17..384bc3477 100644
          CodeBlock {
              length: self.length,
              register_count,
+diff --git a/third_party/boa_engine/src/fnstats.rs b/third_party/boa_engine/src/fnstats.rs
+new file mode 100644
+index 000000000..c69aa1265
+--- /dev/null
++++ b/third_party/boa_engine/src/fnstats.rs
+@@ -0,0 +1,17 @@
++//! MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): counters for functions compiled and called.
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++pub static COMPILED_FNS: AtomicU64 = AtomicU64::new(0);
++pub static COMPILED_BYTES: AtomicU64 = AtomicU64::new(0);
++pub static CALLED_FNS: AtomicU64 = AtomicU64::new(0);
++pub static CALLED_BYTES: AtomicU64 = AtomicU64::new(0);
++pub static PARSE_NS: AtomicU64 = AtomicU64::new(0);
++pub static COMPILE_NS: AtomicU64 = AtomicU64::new(0);
++pub static SOURCE_BYTES: AtomicU64 = AtomicU64::new(0);
++/// One line: functions compiled / called, bytecode bytes compiled / called, parse and compile milliseconds, source bytes parsed.
++pub fn report() -> String {
++    format!(
++        "fnstats compiled_fns={} called_fns={} compiled_bytes={} called_bytes={} parse_ms={:.1} compile_ms={:.1} source_bytes={}",
++        COMPILED_FNS.load(Relaxed), CALLED_FNS.load(Relaxed), COMPILED_BYTES.load(Relaxed), CALLED_BYTES.load(Relaxed),
++        PARSE_NS.load(Relaxed) as f64 / 1e6, COMPILE_NS.load(Relaxed) as f64 / 1e6, SOURCE_BYTES.load(Relaxed)
++    )
++}
 diff --git a/third_party/boa_engine/src/lib.rs b/third_party/boa_engine/src/lib.rs
 index bba801683..02df07838 100644
 --- a/third_party/boa_engine/src/lib.rs

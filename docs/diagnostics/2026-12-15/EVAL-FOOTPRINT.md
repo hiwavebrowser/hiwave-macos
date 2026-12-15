@@ -5,7 +5,8 @@ Measurement and plan only. No engine change is in this PR.
 ## Finding
 
 `function testN() { <2 MB body> }` costs about 61 MB of live heap per evaluation that nothing frees,
-against a few KB in V8. Boa compiles every nested function body as soon as its enclosing code is
+against an expected few KB in V8 (an expectation about lazy compilation, not measured here; the only
+Chrome figure I have is the whole-browser peak for the test, 318 MB, not a per-function cost). Boa compiles every nested function body as soon as its enclosing code is
 compiled (`bytecompiler/mod.rs`, `ByteCompiler::function`), and the global `testN` keeps the result alive.
 
 Stage by stage, one evaluation of the 2.0 MB `multi-inspector-code-load` payload wrapped in a function
@@ -17,9 +18,18 @@ Stage by stage, one evaluation of the 2.0 MB `multi-inspector-code-load` payload
 | compile (bytecode of about 1,700 nested functions) | +61 MB | kept: 60.8 MB in each of 3 runs |
 
 It is not the interner (a second parse of the same text costs the same) and not a leak (the global
-holds it). Source: about 37 KB of live heap per nested function, about 30 bytes per source byte.
+holds it). That is about 37 KB of live heap per nested function (60.8 MiB over about 1,700 functions by
+`function` and `=>` count) and about 30 bytes per source byte. The payload here is the 2,119,392-byte file
+I fetched (448,007 bytes gzipped); #1924's JS-HEAP-GROWTH.md calls the payload 1.3 MB, a figure I have
+not reconciled with this file.
 
 ## How much of the compiled code ever runs
+
+`bytecode MB` below is the length of the bytecode only. It is not the memory a function keeps: on
+`multi-inspector-code-load` it is about 384 bytes per function (388 MB / 1,009,173), against about 37 KB
+retained per function in the heap stage, so bytecode is roughly 1% of what the compile keeps (constants,
+scopes, the source map, the `Gc` objects and their inline caches are the rest, and are not counted).
+The function count is the better proxy for retained memory, and is the one the conclusion uses.
 
 Counters in a local build (`eval-footprint-fnstats.patch`, measurement only): functions compiled at the
 end of `ByteCompiler::finish`, functions entered at least once at `push_frame`. Replay of each site's
@@ -64,7 +74,11 @@ read these as the whole picture:
 
 ## What this says about the proposal
 
-The memory case is strong: 44% to 70% of bytecode bytes on the replayed sites, 99.5% on the JetStream test.
+The memory case is strong if the stub keeps almost nothing: 59% to 79% of functions never run on the
+replayed sites (function count, the proxy for retained memory), and 99.7% on the JetStream test. The
+bytecode-byte shares (44% to 70%) are a weaker proxy and are not used for the conclusion. The saving is
+the retained memory of the never-called functions minus whatever the stub keeps, and minus the source text,
+which must stay alive for every stub.
 
 The time case is weak, and may be negative. The lazy design that actually saves memory keeps only the
 source span and scope information and re-parses a function's text on its first call. Estimate from the
@@ -82,9 +96,11 @@ pre-parser that skips bodies, which is a larger change), or a cache of the calle
 ## Plan, if it is wanted (tier full, `third_party/boa`)
 
 1. A parser entry that parses one function from a source span with a given strictness and outer scope.
-2. In `ByteCompiler::function`, for an eligible nested function, emit a stub code block holding the span
-   and the scope handles instead of compiling the body; the syntax tree is dropped after the enclosing
-   compile, as today.
+2. In `ByteCompiler::function`, for an eligible nested function, emit a stub code block instead of
+   compiling the body; the syntax tree is dropped after the enclosing compile, as today. The stub keeps
+   exactly: the source span, strictness, the name, the parameter count (`length`), the kind flags, and the
+   compile-time variable and lexical scope handles. It keeps no constants, no bytecode, no source map and
+   no inline caches until the first call. Whether the scope handles themselves are large is not measured.
 3. The first call or construct compiles it once and caches it in the code block.
 
 Kinds to leave eager at first: generators and async functions (their handler setup is compiled with the
@@ -102,10 +118,17 @@ Correctness points to settle before writing it, each with a test that fails firs
   the one the compile would have used.
 - Stack traces and `Function.prototype.toString` need the same span; the stub already holds it.
 - A function that throws during its deferred compile reports the same error as today.
+- Arrow functions, and methods that use `super` or `new.target` or capture `this`, resolve those through
+  the enclosing function's environment; the deferred compile must rebuild the same home object and `this`
+  binding. Leave these eager until a test shows they work.
+- The re-parse interns into the same interner, so `Sym`s match the outer compile.
+- The source text must stay alive for as long as any stub does; count it in the saving.
 
 ## Reproduce
 
 - Heap stages: `crates/rustkit-js/examples/eval_footprint.rs` is not in this PR; the counting allocator
   is the whole of it (a global allocator adding and subtracting `Layout::size`).
-- Counters: `git apply eval-footprint-fnstats.patch` to a throwaway checkout, build `parity-capture`,
+- Counters: `git apply eval-footprint-fnstats.patch` to a throwaway checkout (it adds
+  `third_party/boa_engine/src/fnstats.rs`; checked with `git apply --check` on a clean tree and
+  `cargo check -p parity-capture`), build `parity-capture`,
   run `HIWAVE_FN_STATS=<file> scripts/realsite_har.py replay ...`. The file holds the latest line.
