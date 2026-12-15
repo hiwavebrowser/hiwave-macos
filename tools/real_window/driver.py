@@ -3462,13 +3462,17 @@ class Driver:
         # The blank tab shows the new-tab page (ABOUT_HTML), which has a link to ko-fi.com in its
         # middle: a click there opened a sixth tab, so the last tab was the active one and Cmd+9
         # rightly had nothing to select (tab_for_shortcut: "the active tab is not selected again").
-        # So the click goes in the left margin, outside the page's 720 px centred column (a quarter of the way into it), and the case says
-        # so if it still made a tab.
+        # The click goes at the page's left edge instead: the window opens with the 220 px sidebar
+        # (HIWAVE_TEST_SIDEBAR=open), so the page starts at x=220, and a click inside the sidebar
+        # would hand the keyboard back to the chrome. 6 px in is the page's margin or the column's
+        # padding, never its link. A tab the click made shows up in the log within a moment, so
+        # the check waits for one rather than looking once.
         log_from = len(self.app.log_text())
-        self.hw("click", pid, max(4, (w - 720) / 4), h * 0.5)
+        self.hw("click", pid, 220 + 6, h * 0.5)
+        made_by_click = self.app.wait_log(r"Created tab: TabId", 1.5, log_from)
+        self.expect(c, "the click that gives the page the keyboard opened no tab", not made_by_click,
+                    made_by_click.group(0) if made_by_click else "")
         time.sleep(0.4)
-        self.expect(c, "the click that gives the page the keyboard opened no tab",
-                    not re.search(r"Created tab: TabId", self.app.log_text()[log_from:]))
         self.m1d_press(c, "Cmd+9 with the page focused", 25, ["cmd"], made[3], "select_last_tab")
         time.sleep(1.0)
         self.e3_focus(c, pid, w, h)
