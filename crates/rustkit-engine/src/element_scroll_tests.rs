@@ -449,3 +449,34 @@ fn a_page_of_129_scrollers_still_edits_the_first_128() {
     engine.execute_script(view, "document.getElementById('p128').scrollTo(0, 30)").unwrap();
     assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "the 129th has no slot: a full build");
 }
+
+/// The cap is checked where the slot is pushed too. A scroller records its slot when it closes, so with
+/// 127 slots taken an outer scroller and the one inside it both open under the cap, the inner closes
+/// into the 128th, and the outer closed into a 129th: `scroll_panel` refuses such a list, and every
+/// panel edit on the page went back to a full build.
+#[test]
+fn a_scroller_nested_at_the_boundary_does_not_record_a_129th_slot() {
+    let mut page = String::from("<!doctype html><style>body{margin:0}.p{overflow:auto;height:20px;width:100px}</style>");
+    for i in 0..127 {
+        page.push_str(&format!("<div class=p id=p{i}><div style='height:200px'>{i}</div></div>"));
+    }
+    page.push_str("<div class=p id=outer style='height:60px'><div class=p id=inner><div style='height:200px'>in</div></div><div style='height:300px'></div></div>");
+    let (mut engine, view) = loaded_page(&page);
+    engine.execute_script(view, "document.getElementById('p0').scrollTo(0, 30)").unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().panel_edits, 1, "a list of 128 slots still serves its edits");
+}
+
+/// PANEL-FOLLOWUPS (c): planning image loads reads the list's background and mask urls once per
+/// plan. It went through `as_slice()`, which builds and keeps the flat copy of an edit.
+#[test]
+fn planning_image_loads_reads_a_panel_edit_without_flattening_it() {
+    let (mut engine, view) = loaded();
+    engine.execute_script(view, "document.getElementById('s').scrollTo(0, 35)").unwrap();
+    assert!(engine.views[&view].display_list.as_ref().unwrap().commands.is_panel_edit());
+    assert!(!engine.views[&view].display_list.as_ref().unwrap().commands.is_flattened());
+    engine.plan_image_loads(view, true).unwrap();
+    assert!(
+        !engine.views[&view].display_list.as_ref().unwrap().commands.is_flattened(),
+        "planning left the edit as it was"
+    );
+}
