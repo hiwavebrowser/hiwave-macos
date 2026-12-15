@@ -246,6 +246,16 @@ fn live_length(ta: &JsObject<TypedArray>) -> JsResult<usize> {
     Ok(usize::try_from(array.data().array_length(bytes.len())).unwrap_or(usize::MAX))
 }
 
+/// `byte_offset..byte_offset + length` as a range, or a TypeError if it does not fit in `usize`.
+fn window_range(byte_offset: u64, length: usize) -> JsResult<std::ops::Range<usize>> {
+    let start = usize::try_from(byte_offset).ok();
+    let end = start.and_then(|start| start.checked_add(length));
+    match (start, end) {
+        (Some(start), Some(end)) => Ok(start..end),
+        _ => Err(JsNativeError::typ().with_message("typed array is outside the bounds of its inner buffer").into()),
+    }
+}
+
 fn read_bytes(ta: &JsObject<TypedArray>) -> JsResult<Vec<u8>> {
     let length = live_length(ta)?;
     let array = ta.borrow();
@@ -253,8 +263,8 @@ fn read_bytes(ta: &JsObject<TypedArray>) -> JsResult<Vec<u8>> {
     let Some(bytes) = buffer.bytes(Ordering::SeqCst) else {
         return Err(JsNativeError::typ().with_message("typed array is detached").into());
     };
-    let start = usize::try_from(array.data().byte_offset()).unwrap_or(usize::MAX);
-    let window = bytes.subslice(start..start + length);
+    let window = window_range(array.data().byte_offset(), length)?;
+    let window = bytes.subslice(window);
     Ok(match window {
         SliceRef::Slice(s) => s.to_vec(),
         SliceRef::AtomicSlice(a) => a.iter().map(|b| b.load(Ordering::Relaxed)).collect(),
@@ -269,8 +279,8 @@ fn write_bytes(ta: &JsObject<TypedArray>, bytes: &[u8]) -> JsResult<()> {
     let Some(mut all) = buffer.bytes(Ordering::SeqCst) else {
         return Err(JsNativeError::typ().with_message("typed array is detached").into());
     };
-    let start = usize::try_from(array.data().byte_offset()).unwrap_or(usize::MAX);
-    match all.subslice_mut(start..start + bytes.len()) {
+    let window = window_range(array.data().byte_offset(), bytes.len())?;
+    match all.subslice_mut(window) {
         SliceRefMut::Slice(s) => s.copy_from_slice(bytes),
         SliceRefMut::AtomicSlice(a) => {
             for (cell, byte) in a.iter().zip(bytes) {
