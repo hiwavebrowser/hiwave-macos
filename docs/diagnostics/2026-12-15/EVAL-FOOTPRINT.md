@@ -104,6 +104,47 @@ the never-called functions is up to about 42 s of 93 s, and the re-parse it woul
 Treat that as an upper bound, not a prediction: the stub still costs something per function and the first
 call of the 3,172 that run compiles then.
 
+## How much of the parse a body-skipping pre-parser could avoid
+
+Method: a timer around the parser's token-buffer fill (`BufferedLexer::fill`: all lexer work, including
+interning identifiers and strings) against the eval parse that contains it. Each file is fetched by XHR and
+indirectly eval'd in an otherwise empty page; the same page with no eval gives the baseline fill time, which is
+subtracted. Three runs each for the three big files; the others one run.
+
+| file | source MB | eval parse ms | lexing ms | lexing share of parse | tokens (thousand) |
+|---|---|---|---|---|---|
+| multi-inspector payload | 2.00 | 292 / 293 / 306 | 124 / 125 / 129 | 42% | 523 |
+| squarespace main bundle | 2.55 | 527 / 526 / 529 | 188 / 187 / 190 | 36% | 944 |
+| walmart main bundle | 3.00 | 624 / 633 / 635 | 238 / 243 / 241 | 38% | 1,176 |
+| reddit recaptcha | 0.80 | 324 | 53 | 16% | 536 |
+| walmart second bundle | 0.60 | 133 | 19 | 14% | 248 |
+| squarespace second | 0.95 | 190 | 142 | 74% | 908 |
+
+The reddit concat chunk file failed to parse at once (0 ms) and is excluded. The small files are noisy: the
+baseline subtraction is large against them, and the squarespace second file's 908 thousand tokens for 0.95 MB
+says it is not ordinary code. The three big files agree to a few percent across runs and are the ones to read.
+
+What it says:
+
+- Lexing is 36% to 42% of parse on the big bundles. Any pre-parser pays it, since a function body cannot be
+  skipped without tokenizing it (a `/` is a regex or a divide, and a template or string can hold a brace).
+- Early errors rule out a plain brace-matching skipper. A syntax error in a never-called function must still
+  be reported when the script is parsed, so a skipper has to validate the grammar. It can drop the syntax tree
+  and some of the interning; it cannot drop the lexing or the grammar check. The grammar-check share is not
+  measured here, so the saving is bounded, not predicted.
+- Upper bound on parse avoided: (1 minus the lexing share) times the share of source in never-called
+  bodies. For the payload that is at most 58% of 292 ms, about 170 ms per eval and about 20 s of the 32.8 s
+  over 120 evals. For the board sites, with 44% to 70% of bytes never run and 36% to 38% lexing, at most 27% to
+  43% of parse. If the validating pass costs half of the non-lexing work, halve those.
+- Together with the lazy stub on this test: the 75 s eval front end loses up to about 42 s of compile, and up
+  to about 20 s of parse. That would leave roughly 13 s to 33 s of the 75 s. An upper bound on the saving, not a
+  prediction.
+
+Cautions: the timer adds two clock reads per token fill (523 thousand fills on the payload); the same eval
+parse measured 283 ms without the lexing timer, 292 ms with, so the overhead on the parse is small but is not
+zero in the lexing figure. A bare eval of the payload compiled in 127 ms here against 244 ms when it was wrapped
+in a function earlier; I have not explained the difference.
+
 ## What this says about the proposal
 
 The memory case is strong if the stub keeps almost nothing: 59% to 79% of functions never run on the

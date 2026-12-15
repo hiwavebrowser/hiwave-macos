@@ -94,10 +94,10 @@ index 3a2f67b17..384bc3477 100644
              register_count,
 diff --git a/third_party/boa_engine/src/fnstats.rs b/third_party/boa_engine/src/fnstats.rs
 new file mode 100644
-index 000000000..29ebb6791
+index 000000000..bc6b6ff2b
 --- /dev/null
 +++ b/third_party/boa_engine/src/fnstats.rs
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,26 @@
 +//! MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): counters for functions compiled and called.
 +use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 +pub static COMPILED_FNS: AtomicU64 = AtomicU64::new(0);
@@ -114,12 +114,14 @@ index 000000000..29ebb6791
 +/// One line: functions compiled / called, bytecode bytes compiled / called, parse and compile milliseconds, source bytes parsed.
 +pub fn report() -> String {
 +    format!(
-+        "fnstats compiled_fns={} called_fns={} compiled_bytes={} called_bytes={} parse_ms={:.1} compile_ms={:.1} source_bytes={} eval_count={} eval_source_mb={:.1} eval_parse_ms={:.1} eval_compile_ms={:.1} gc_count={} gc_ms={:.1}",
++        "fnstats compiled_fns={} called_fns={} compiled_bytes={} called_bytes={} parse_ms={:.1} compile_ms={:.1} source_bytes={} eval_count={} eval_source_mb={:.1} eval_parse_ms={:.1} eval_compile_ms={:.1} gc_count={} gc_ms={:.1} lex_fills={} lex_ms={:.1}",
 +        COMPILED_FNS.load(Relaxed), CALLED_FNS.load(Relaxed), COMPILED_BYTES.load(Relaxed), CALLED_BYTES.load(Relaxed),
 +        PARSE_NS.load(Relaxed) as f64 / 1e6, COMPILE_NS.load(Relaxed) as f64 / 1e6, SOURCE_BYTES.load(Relaxed),
 +        EVAL_COUNT.load(Relaxed), EVAL_SOURCE_BYTES.load(Relaxed) as f64 / 1048576.0,
 +        EVAL_PARSE_NS.load(Relaxed) as f64 / 1e6, EVAL_COMPILE_NS.load(Relaxed) as f64 / 1e6,
-+        boa_gc::FN_STATS_GC_COUNT.load(Relaxed), boa_gc::FN_STATS_GC_NS.load(Relaxed) as f64 / 1e6
++        boa_gc::FN_STATS_GC_COUNT.load(Relaxed), boa_gc::FN_STATS_GC_NS.load(Relaxed) as f64 / 1e6,
++        boa_parser::FN_STATS_LEX_COUNT.load(Relaxed),
++        boa_parser::FN_STATS_LEX_NS.load(Relaxed) as f64 / 1e6
 +    )
 +}
 diff --git a/third_party/boa_engine/src/lib.rs b/third_party/boa_engine/src/lib.rs
@@ -227,3 +229,41 @@ index 28e19fe79..149eabbca 100644
          gc.runtime.collections += 1;
          // HIWAVE PATCH (gc-epoch): before anything can be freed. A reader compares epochs on the
          // same thread as the collection that could free what it holds, so program order suffices;
+diff --git a/third_party/boa_parser/src/lib.rs b/third_party/boa_parser/src/lib.rs
+index c74a90cbf..19375b55b 100644
+--- a/third_party/boa_parser/src/lib.rs
++++ b/third_party/boa_parser/src/lib.rs
+@@ -76,3 +76,8 @@ mod stack_budget {
+ }
+ pub use stack_budget::set_stack_probe;
+ pub(crate) use stack_budget::{over_stack_budget, stack_addr};
++
++/// MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): nanoseconds spent filling the token buffer.
++pub static FN_STATS_LEX_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++/// MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): number of token fills.
++pub static FN_STATS_LEX_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+diff --git a/third_party/boa_parser/src/parser/cursor/buffered_lexer/mod.rs b/third_party/boa_parser/src/parser/cursor/buffered_lexer/mod.rs
+index 67ba7aee5..90b73c876 100644
+--- a/third_party/boa_parser/src/parser/cursor/buffered_lexer/mod.rs
++++ b/third_party/boa_parser/src/parser/cursor/buffered_lexer/mod.rs
+@@ -127,6 +127,15 @@ where
+     ///
+     /// It will not fill two line terminators one after the other.
+     fn fill(&mut self, interner: &mut Interner) -> ParseResult<()> {
++        // MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): time and count of token fills.
++        let t = std::time::Instant::now();
++        let r = self.fill_inner(interner);
++        crate::FN_STATS_LEX_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        crate::FN_STATS_LEX_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        r
++    }
++
++    fn fill_inner(&mut self, interner: &mut Interner) -> ParseResult<()> {
+         debug_assert!(
+             self.write_index < PEEK_BUF_SIZE,
+             "write index went out of bounds"
+@@ -277,3 +286,4 @@ where
+         self.lexer.take_source()
+     }
+ }
++
