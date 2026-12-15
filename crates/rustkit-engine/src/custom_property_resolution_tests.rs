@@ -333,3 +333,17 @@ fn fan_out_of_a_long_url_token_is_still_bounded() {
     assert!(invalid, "2^39 copies of a 2 KB token must be invalid");
     assert!(out.len() <= 4 * 1024 * 1024, "len {}", out.len());
 }
+
+/// `next_var` finds a `var(` in any case and outside strings, comments and names, and skips the tokenizer for values
+/// that cannot contain one (the byte prefilter).
+#[test]
+fn next_var_finds_only_real_var_calls() {
+    assert_eq!(next_var("rgb(1, 2, 3)"), None);
+    assert_eq!(next_var("calc(1px + 2px)"), None);
+    assert_eq!(next_var("var(--a)"), Some(0));
+    assert_eq!(next_var("1px VAR(--a)"), Some(4));
+    assert_eq!(next_var("\"var(--a)\""), None);
+    assert_eq!(next_var("/* var(--a) */ 1px"), None);
+    assert_eq!(next_var("my-var(--a)"), None);
+    assert_eq!(next_var("calc(1px + var(--a))"), Some(11));
+}

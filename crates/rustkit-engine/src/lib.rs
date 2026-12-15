@@ -24682,7 +24682,8 @@ impl layout_ctx::LayoutCtx {
     /// in the document tree take document rules: those do not reach into a
     /// shadow tree.
     ///
-    /// Not modelled: cascade layers (ranked as unlayered), element-scoped
+    /// Not modelled: cascade layers for the paint rules (ranked as unlayered; custom-property
+    /// rules are layered, `SvgPaintRules::layered`), element-scoped
     /// custom properties, shadow-tree sheets, `initial` and `revert*` (left
     /// out, so the presentation attribute or the inherited value stands
     /// where Chrome would use the initial or user-agent value).
@@ -25142,9 +25143,13 @@ impl layout_ctx::LayoutCtx {
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
-                let rule = match *source {
-                    SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
-                    SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                let rule = if rules.layered.is_empty() {
+                    match *source {
+                        SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
+                        SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                    }
+                } else {
+                    rules.layered.iter().find(|(at, _)| at == source).and_then(|(_, s)| s.rules.get(*index))
                 };
                 let Some(rule) = rule else { continue };
                 let specificity = members
@@ -25235,6 +25240,16 @@ impl layout_ctx::LayoutCtx {
                 SheetRef::External(i) => (SheetRef::External(i), &external[i]),
             })
         });
+        let sources: Vec<(SheetRef, &Stylesheet)> = sources.collect();
+        // Cascade layers, for the custom-property rules only (paint rules still rank as unlayered): copies of the
+        // sheets with their layers ranked as the main cascade does, made only when some sheet has a layer.
+        let layered = if sources.iter().any(|(_, s)| !s.layer_statements.is_empty() || s.rules.iter().any(|r| r.layer.is_some())) {
+            let mut copies: Vec<Stylesheet> = sources.iter().map(|(_, s)| Stylesheet::clone(s)).collect();
+            rustkit_css::assign_layer_order(&mut copies);
+            sources.iter().map(|(source, _)| *source).zip(copies).collect()
+        } else {
+            Vec::new()
+        };
         let mut order = 0;
         for (source, sheet) in sources {
             for (index, rule) in sheet.rules.iter().enumerate() {
@@ -25307,6 +25322,7 @@ impl layout_ctx::LayoutCtx {
             external: Rc::downgrade(external),
             viewport: viewport_bits,
             order: sheet_order.to_vec(),
+            layered,
             paint,
             vars,
             local,
@@ -25366,6 +25382,9 @@ pub(crate) struct SvgPaintRules {
     viewport: Option<(u32, u32)>,
     /// The sheets' cascade order and link media (`sheet_document_order`).
     order: Vec<(SheetRef, String)>,
+    /// The sheets that count, copied with their `@layer` ranks assigned (`Rule::layer_order`); empty when no
+    /// sheet has a layer, and the rules are then the sheets' own.
+    layered: Vec<(SheetRef, Stylesheet)>,
     /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
     paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// SVG-ATTR-VAR: the rules that declare a custom property, as `paint`.
@@ -60606,7 +60625,9 @@ fn css_syntax(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
 }
 
 fn next_var(value: &str) -> Option<usize> {
-    if !value.contains('(') {
+    // The cheap byte test first (the old `contains("var(")`, without its case): most values with a `(` (`rgb()`,
+    // `calc()`, `url()`) have no `var(` and skip the tokenizer scan below.
+    if !value.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"var(")) {
         return None;
     }
     css_syntax(value).find_map(|(at, byte)| {
