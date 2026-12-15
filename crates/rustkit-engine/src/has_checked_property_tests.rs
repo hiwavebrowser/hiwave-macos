@@ -127,7 +127,7 @@ const CASES: &[Case] = &[
 
 /// The colours of `target` at load and after each step, as `on` / `off`. Every read is its own script
 /// call after the write, the way a page's next frame reads it.
-fn run(markup: &str, css: &str, target: &str, steps: &[&str]) -> String {
+pub(super) fn run(markup: &str, css: &str, target: &str, steps: &[&str]) -> String {
     let html = format!("<!doctype html><html><head><style>{css}</style></head><body>{markup}</body></html>");
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");

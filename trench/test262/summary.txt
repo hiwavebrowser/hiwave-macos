@@ -1,10 +1,10 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 97594 (94.43%)  not passing 5758
+runs 103352  pass 97873 (94.70%)  not passing 5479
   test/annexB/built-ins                                      414/482     85.89%
   test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
   test/built-ins/AggregateError                               50/50     100.00%
-  test/built-ins/Array                                      5931/6119    96.93%
+  test/built-ins/Array                                      6117/6119    99.97%
   test/built-ins/ArrayBuffer                                 388/442     87.78%
   test/built-ins/ArrayIteratorPrototype                       46/46     100.00%
   test/built-ins/AsyncDisposableStack                          0/208      0.00%
@@ -13,14 +13,14 @@ runs 103352  pass 97594 (94.43%)  not passing 5758
   test/built-ins/AsyncGeneratorFunction                       46/46     100.00%
   test/built-ins/AsyncGeneratorPrototype                      96/96     100.00%
   test/built-ins/AsyncIteratorPrototype                        8/26      30.77%
-  test/built-ins/Atomics                                     512/778     65.81%
+  test/built-ins/Atomics                                     522/778     67.10%
   test/built-ins/BigInt                                      154/154    100.00%
   test/built-ins/Boolean                                     101/101    100.00%
   test/built-ins/DataView                                   1086/1120    96.96%
   test/built-ins/Date                                       1220/1220   100.00%
   test/built-ins/DisposableStack                               0/186      0.00%
-  test/built-ins/Error                                       134/186     72.04%
-  test/built-ins/FinalizationRegistry                         90/94      95.74%
+  test/built-ins/Error                                       158/186     84.95%
+  test/built-ins/FinalizationRegistry                         94/94     100.00%
   test/built-ins/Function                                    868/893     97.20%
   test/built-ins/GeneratorFunction                            46/46     100.00%
   test/built-ins/GeneratorPrototype                          122/122    100.00%
@@ -52,9 +52,9 @@ runs 103352  pass 97594 (94.43%)  not passing 5758
   test/built-ins/TypedArray                                 2866/2890    99.17%
   test/built-ins/TypedArrayConstructors                     1442/1446    99.72%
   test/built-ins/Uint8Array                                   16/140     11.43%
-  test/built-ins/WeakMap                                     248/281     88.26%
-  test/built-ins/WeakRef                                      54/58      93.10%
-  test/built-ins/WeakSet                                     156/170     91.76%
+  test/built-ins/WeakMap                                     281/281    100.00%
+  test/built-ins/WeakRef                                      58/58     100.00%
+  test/built-ins/WeakSet                                     170/170    100.00%
   test/built-ins/decodeURI                                   110/110    100.00%
   test/built-ins/decodeURIComponent                          112/112    100.00%
   test/built-ins/encodeURI                                    62/62     100.00%
@@ -122,6 +122,6 @@ runs 103352  pass 97594 (94.43%)  not passing 5758
   test/staging/decorators                                     10/14      71.43%
   test/staging/explicit-resource-management                   16/105     15.24%
   test/staging/set-methods                                     6/6      100.00%
-  test/staging/sm                                           2485/2631    94.45%
+  test/staging/sm                                           2489/2631    94.60%
   test/staging/source-phase-imports                            2/4       50.00%
   test/staging/top-level-await                                 1/1      100.00%

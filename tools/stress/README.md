@@ -373,7 +373,7 @@ python3 tools/stress/run.py --suite census2x --engine hiwave-headless --ab <base
 ```
 
 - `--quick` (the default): 1x and 2x, 3 iterations. `--full`: every scale, 10 iterations.
-  `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1`; a counter pass,
+  `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1` and `RUSTKIT_WORK_COUNTERS=1` (the engine's `window.__hiwaveBench.snapshot()` reads the work counters); a counter pass,
   never scored. `--only svg-inline` (or a page file stem) runs part of the set.
 - The result opens with a flat `summary` block whose keys are a contract (`census2x.py` lists them;
   the Aftermath c2x job reads them): `score`, `totals`, `cold`, `status`, `broken`, `flags`, the
