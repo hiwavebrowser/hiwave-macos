@@ -25160,7 +25160,16 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
             }
-            matched.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+            // As the main cascade: layers in order, reversed for `!important`; `custom_properties::declarations`
+            // reads `revert-layer` against input sorted this way.
+            matched.sort_by(|a, b| {
+                let layers = if a.0 {
+                    b.3.layer_order.cmp(&a.3.layer_order)
+                } else {
+                    a.3.layer_order.cmp(&b.3.layer_order)
+                };
+                a.0.cmp(&b.0).then(layers).then((a.1, a.2).cmp(&(b.1, b.2)))
+            });
             let inline_decls: Vec<String> = attributes
                 .get("style")
                 .map(|s| rustkit_css::split_declaration_list(s))
@@ -60424,9 +60433,17 @@ mod aspect_ratio_empty_block_tests {
 /// a data URI is one token however long it is, so it must not count by its length.
 const VAR_EXPANSION_BUDGET: usize = 64 * 1024;
 
-/// The memory ceiling behind [`VAR_EXPANSION_BUDGET`]: no frame's output is ever longer than this many bytes,
-/// whatever its tokens cost, so a fan-out of long `url()` tokens still stops.
-const VAR_EXPANSION_BYTES: usize = 4 * 1024 * 1024;
+/// The ceiling behind [`VAR_EXPANSION_BUDGET`]: the bytes one substitution may copy in all, over every frame
+/// and every splice, whatever its tokens cost, so a fan-out of long `url()` tokens (one token each) still
+/// stops, and a stack of nested frames cannot each hold a large output.
+const VAR_EXPANSION_BYTES: usize = 8 * 1024 * 1024;
+
+/// What is left of a substitution's budgets: `tokens` is [`VAR_EXPANSION_BUDGET`]'s (a local declaration has its
+/// own), `bytes` is [`VAR_EXPANSION_BYTES`]'s (one for the whole substitution).
+struct Budget {
+    tokens: usize,
+    bytes: usize,
+}
 
 /// What `s` costs against [`VAR_EXPANSION_BUDGET`]: one per byte, except that a quoted string and an unquoted
 /// `url(...)` token cost one each (they are one CSS token), as in Blink's token-counted substitution limit.
@@ -60440,11 +60457,13 @@ fn budget_cost(s: &str) -> usize {
         match b[i] {
             q @ (b'"' | b'\'') => {
                 i += 1;
+                let start = i;
                 while i < b.len() && b[i] != q {
                     i += if b[i] == b'\\' { 2 } else { 1 };
                 }
+                // An unterminated string is not a token yet: its bytes count.
+                cost += if i < b.len() { 1 } else { b.len() - start };
                 i += 1;
-                cost += 1;
             }
             b'u' | b'U' if b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"url("))
                 && !(i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'-' | b'_'))) =>
@@ -60458,11 +60477,13 @@ fn budget_cost(s: &str) -> usize {
                     cost += j - i;
                     i = j;
                 } else {
+                    let start = i;
                     while j < b.len() && b[j] != b')' {
                         j += if b[j] == b'\\' { 2 } else { 1 };
                     }
+                    // An unterminated `url(` is bytes, not a token.
+                    cost += if j < b.len() { 1 } else { b.len() - start };
                     i = (j + 1).min(b.len());
-                    cost += 1;
                 }
             }
             _ => {
@@ -60619,19 +60640,24 @@ fn substitute_css_vars<'v>(
 ) -> String {
     use custom_properties::Read;
     let mut raw_steps = VAR_EXPANSION_BUDGET;
-    let mut budget = VAR_EXPANSION_BUDGET;
-    fn push(frame: &mut Frame<'_>, s: &str, budget: &mut usize) {
-        // A spent budget (or the ceiling) stays spent: nothing more is costed, scanned or copied.
-        if *budget == 0 {
+    let mut budget = Budget { tokens: VAR_EXPANSION_BUDGET, bytes: VAR_EXPANSION_BYTES };
+    fn push(frame: &mut Frame<'_>, s: &str, budget: &mut Budget) {
+        // A spent budget stays spent: nothing more is costed, scanned or copied.
+        if budget.tokens == 0 || budget.bytes == 0 {
             frame.invalid |= !s.is_empty();
             return;
         }
-        if let Some(left) = budget.checked_sub(budget_cost(s)).filter(|_| frame.out.len() + s.len() <= VAR_EXPANSION_BYTES) {
-            *budget = left;
-            frame.out.push_str(s);
-        } else {
-            frame.invalid = true;
-            *budget = 0;
+        match (budget.tokens.checked_sub(budget_cost(s)), budget.bytes.checked_sub(s.len())) {
+            (Some(tokens), Some(bytes)) => {
+                budget.tokens = tokens;
+                budget.bytes = bytes;
+                frame.out.push_str(s);
+            }
+            _ => {
+                frame.invalid = true;
+                budget.tokens = 0;
+                budget.bytes = 0;
+            }
         }
     }
     /// Would these two neighbouring characters run together into one token
@@ -60712,7 +60738,7 @@ fn substitute_css_vars<'v>(
     /// (CSS Variables 1 §3): a substituted value never fuses with the text beside it. Tailwind v4
     /// writes `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as text, `0` and
     /// `-200%` became the single invalid `0-200%`. Its bytes were charged where they were made.
-    fn splice(parent: &mut Frame<'_>, piece: &str, budget: &mut usize, computed: bool) {
+    fn splice(parent: &mut Frame<'_>, piece: &str, budget: &mut Budget, computed: bool) {
         if piece.is_empty() {
             return;
         }
@@ -60758,7 +60784,7 @@ fn substitute_css_vars<'v>(
     let mut sources: Vec<Source<'v>> = Vec::new();
     let top_source = source(&mut sources, value);
     let mut top = frame(value, Role::Top, top_source);
-    top.out.reserve(value.len().min(budget));
+    top.out.reserve(value.len().min(budget.tokens));
     let mut frames = vec![top];
     // Only legacy raw maps can re-enter an already expanded source.
     let mut raw_sources = HashMap::<&str, (usize, bool)>::new();
@@ -60769,7 +60795,7 @@ fn substitute_css_vars<'v>(
     fn accept<'v>(
         frames: &mut Vec<Frame<'v>>,
         sources: &mut Vec<Source<'v>>,
-        budget: &mut usize,
+        budget: &mut Budget,
         read: Read<'v, '_>,
         fallback: Option<&'v str>,
     ) {
@@ -60782,7 +60808,7 @@ fn substitute_css_vars<'v>(
             Read::BackEdge => parent.invalid = true,
             Read::Expand(key, raw) => {
                 let index = source(sources, raw);
-                let outer_budget = std::mem::replace(budget, VAR_EXPANSION_BUDGET);
+                let outer_budget = std::mem::replace(&mut budget.tokens, VAR_EXPANSION_BUDGET);
                 frames.push(frame(
                     raw,
                     Role::Local {
@@ -60815,7 +60841,7 @@ fn substitute_css_vars<'v>(
                         break;
                     };
                     let read = resolver.finish(key, done.out, done.invalid);
-                    budget = outer_budget;
+                    budget.tokens = outer_budget;
                     accept(&mut frames, &mut sources, &mut budget, read, fallback);
                 }
                 Role::Raw { key, fallback } => {
