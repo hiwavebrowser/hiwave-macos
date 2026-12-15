@@ -50,3 +50,20 @@ def test_the_pixel_gate_holds_it_to_the_micro_cap():
     assert parity_lib.GATE_SCOPE_CAPS["coverage"] == parity_lib.GATE_SCOPE_CAPS["micro"]
     gates = parity_gate.load_case_gates()
     assert CASE in gates and gates[CASE]["threshold"] <= parity_lib.GATE_SCOPE_CAPS["coverage"]
+
+
+if __name__ == "__main__":
+    # CI's guard loop runs `python3 <file>`: run every test_* function and
+    # fail loudly (see test_worst_first_is_worst.py).
+    failed = 0
+    for _name, _fn in sorted(globals().items()):
+        if _name.startswith("test_") and callable(_fn):
+            try:
+                _fn()
+                print(f"ok {_name}")
+            except AssertionError:
+                import traceback
+                traceback.print_exc()
+                print(f"FAIL {_name}")
+                failed = 1
+    raise SystemExit(failed)

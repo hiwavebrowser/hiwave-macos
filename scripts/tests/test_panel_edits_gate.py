@@ -9,7 +9,6 @@ memory so they hold whatever the registry says.
 """
 
 import json
-import pytest
 import subprocess
 import sys
 import tempfile
@@ -31,31 +30,47 @@ CASE = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _registered(monkeypatch):
-    """The case exists for each test and is gone after it: other guards read the real registry."""
-    monkeypatch.setitem(parity_lib.CASE_REGISTRY["cases"], "panel-scroll", CASE)
+def _registered(test):
+    """Run `test` with the case in the registry, and take it out again: other guards read the real one."""
+
+    def run():
+        had = parity_lib.CASE_REGISTRY["cases"].get("panel-scroll")
+        parity_lib.CASE_REGISTRY["cases"]["panel-scroll"] = CASE
+        try:
+            test()
+        finally:
+            if had is None:
+                parity_lib.CASE_REGISTRY["cases"].pop("panel-scroll", None)
+            else:
+                parity_lib.CASE_REGISTRY["cases"]["panel-scroll"] = had
+
+    run.__name__ = test.__name__
+    return run
 
 
 def _result(**fields):
     return json.dumps({"status": "ok", **fields})
 
 
+@_registered
 def test_a_case_that_got_panel_edits_is_not_refused():
     assert parity_lib.panel_edits_problem(HTML, _result(panel_edits=3)) is None
     assert parity_lib.panel_edits_problem(HTML, "noise\n" + _result(panel_edits=1) + "\n") is None
 
 
+@_registered
 def test_a_case_with_no_panel_edits_is_refused_and_says_why():
     problem = parity_lib.panel_edits_problem(HTML, _result(panel_edits=0))
     assert problem and problem.startswith("PANEL:") and "panel_edits=0" in problem
 
 
+@_registered
 def test_a_capture_that_does_not_say_is_refused_too():
     for out in ("", "not json", _result(), _result(panel_edits=None), _result(panel_edits=True)):
         assert parity_lib.panel_edits_problem(HTML, out), out
 
 
+@_registered
 def test_a_case_that_does_not_ask_is_never_refused():
     assert parity_lib.panel_edits_problem("websuite/micro/bg-solid/index.html", _result(panel_edits=0)) is None
     assert parity_lib.panel_edits_problem("not/a/case.html", "") is None
@@ -79,6 +94,7 @@ def _runner_with(stdout, run):
         subprocess.run = real
 
 
+@_registered
 def test_both_runners_refuse_a_case_without_panel_edits_and_pass_one_with():
     with tempfile.TemporaryDirectory() as tmp:
         for edits, ok in ((0, False), (3, True)):
@@ -101,3 +117,20 @@ def test_both_runners_refuse_a_case_without_panel_edits_and_pass_one_with():
             assert test["success"] is ok, test
             if not ok:
                 assert test["error"].startswith("PANEL:"), test
+
+
+if __name__ == "__main__":
+    # CI's guard loop runs `python3 <file>`: run every test_* function and
+    # fail loudly (see test_worst_first_is_worst.py).
+    failed = 0
+    for _name, _fn in sorted(globals().items()):
+        if _name.startswith("test_") and callable(_fn):
+            try:
+                _fn()
+                print(f"ok {_name}")
+            except AssertionError:
+                import traceback
+                traceback.print_exc()
+                print(f"FAIL {_name}")
+                failed = 1
+    raise SystemExit(failed)

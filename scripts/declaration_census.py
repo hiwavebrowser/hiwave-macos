@@ -253,13 +253,21 @@ def declarations_in_html(html: str) -> List[str]:
     return names
 
 
+def _non_gating_scopes() -> frozenset:
+    """The scopes outside the 26 finish-line cases: Gate A's own rule, read, not re-listed here."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from layout_oracle_gate import NON_GATING_SCOPES  # noqa: E402
+
+    return NON_GATING_SCOPES
+
+
 def load_registry(include_holdout: bool) -> List[Tuple[str, Dict[str, Any]]]:
     with open(REGISTRY_PATH) as handle:
         cases = json.load(handle)["cases"]
     return [
         (case_id, case)
         for case_id, case in sorted(cases.items())
-        if include_holdout or case["scope"] != "holdout"
+        if include_holdout or case["scope"] not in _non_gating_scopes()
     ]
 
 
