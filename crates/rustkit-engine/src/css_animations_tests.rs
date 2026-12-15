@@ -109,6 +109,15 @@ fn page(css: &str) -> String {
 
 const FADE: &str = "@keyframes fade{from{opacity:0}to{opacity:1}}";
 
+#[test]
+fn print_only_keyframes_do_not_override_the_running_fade() {
+    let mut html = page(&format!("#h{{opacity:0;animation:fade 100ms forwards}}{FADE}"));
+    html.push_str("<style media=print>@keyframes fade{from{opacity:0}to{opacity:0}}</style>");
+    let (mut engine, view, _server) = load(&html);
+    pump(&mut engine, view, 200, 10);
+    assert!(hero_painted(&engine, view), "the screen fade must finish visibly");
+}
+
 /// `opacity: 0` + `animation: fade 200ms forwards` paints once the timers
 /// pass, holding the end state; `animationstart` and `animationend` fire
 /// once each.

@@ -512,6 +512,11 @@ impl Node {
         }
     }
 
+    /// HTML style blocks with a non-CSS type do not own a stylesheet.
+    pub fn has_css_type(&self) -> bool {
+        self.get_attribute("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"))
+    }
+
     /// Get the text content.
     pub fn text_content(&self) -> String {
         let mut result = String::new();
@@ -689,6 +694,36 @@ impl Node {
     }
 }
 
+struct PublishedLinkSheet {
+    serial: u64,
+    text: Option<std::sync::Arc<str>>,
+    generation: u64,
+    // Opaque sheets have no text object to compare when href changes.
+    opaque_href: Option<String>,
+}
+
+/// Original stylesheet positions relative to the scripts in the markup.
+/// Collected during script discovery. A node a script creates has no entry
+/// and participates immediately, wherever the script inserts it.
+#[derive(Default)]
+pub struct ParserSheets {
+    after: HashMap<NodeId, usize>,
+    last: usize,
+}
+
+impl ParserSheets {
+    pub fn record(&mut self, owner: NodeId, scripts_before: usize) {
+        if scripts_before > 0 {
+            self.after.insert(owner, scripts_before);
+            self.last = scripts_before;
+        }
+    }
+
+    pub fn has_later_sheets(&self, script_index: usize) -> bool {
+        script_index < self.last
+    }
+}
+
 /// A complete DOM document.
 pub struct Document {
     /// Root node of the document.
@@ -743,19 +778,21 @@ pub struct Document {
     /// The names that settle found present and undefined, minus any
     /// defined since: `:defined` for the cascade only.
     settled_custom_elements: RefCell<std::collections::HashSet<String>>,
-    /// `<style>` elements whose sheet script disabled
+    /// `<style>` and `<link>` elements whose sheet script disabled
     /// (`sheet.disabled = true`), each with the [`Node::sheet_generation`]
     /// of the sheet that was. New children or a move make a new, enabled
     /// sheet (CSSOM: "update a style block"), so the flag holds only while
     /// the generation is the same. Keyed by the text instead, a sheet came
     /// back disabled when its text did (A -> B -> A; #964 R1 HOLD).
     disabled_style_sheets: RefCell<HashMap<NodeId, u64>>,
+    /// Present only while a parser-blocking script runs before a stylesheet.
+    parser_sheets: RefCell<Option<(Rc<ParserSheets>, usize)>>,
     /// The sheet each `<link rel=stylesheet>` has loaded, for the CSSOM
     /// (`cssRules`): a number that changes when the sheet does, and its
     /// text, `None` when script may not read it (another origin's sheet).
     /// The engine publishes them ([`Document::set_link_sheets`]); a link
     /// with no loaded sheet has no entry.
-    link_sheets: RefCell<HashMap<NodeId, (u64, Option<std::sync::Arc<str>>)>>,
+    link_sheets: RefCell<HashMap<NodeId, PublishedLinkSheet>>,
     link_sheet_serial: Cell<u64>,
     /// `CSS.registerProperty()` registrations, each as `@property` rule
     /// text, in call order (TRANS-F). The cascade reads them after the
@@ -1061,13 +1098,28 @@ impl Document {
             custom_element_definitions_settled: Cell::new(false),
             settled_custom_elements: RefCell::new(std::collections::HashSet::new()),
             disabled_style_sheets: RefCell::new(HashMap::new()),
+            parser_sheets: RefCell::new(None),
             link_sheets: RefCell::new(HashMap::new()),
             link_sheet_serial: Cell::new(0),
             registered_properties: RefCell::new(Vec::new()),
         }
     }
 
-    /// Set the `disabled` flag of `<style>` element `element`'s sheet: the
+    /// The engine parses the entire document before running its scripts.
+    /// A blocking script can see only earlier markup sheets in its cascade.
+    pub fn set_parser_sheets(&self, scope: Option<(Rc<ParserSheets>, usize)>) {
+        // A forced layout made in this scope must not be reused outside it.
+        note_mutation();
+        *self.parser_sheets.borrow_mut() = scope;
+    }
+
+    pub fn sheet_waits_for_parser(&self, owner: NodeId) -> bool {
+        self.parser_sheets.borrow().as_ref().is_some_and(|(order, index)| {
+            order.after.get(&owner).is_some_and(|scripts_before| scripts_before > index)
+        })
+    }
+
+    /// Set the `disabled` flag of a style or link element's sheet: the
     /// one the element owns now ([`Node::sheet_generation`]). A CSSOM edit
     /// rewrites the text, which ends that sheet, so web_cssom.js calls
     /// again after one.
@@ -1091,19 +1143,33 @@ impl Document {
         let mut map = self.link_sheets.borrow_mut();
         let mut next = HashMap::with_capacity(sheets.len());
         for (owner, text) in sheets {
-            let kept = map.get(&owner).filter(|(_, was)| match (was, &text) {
+            let Some(node) = self.get_node(owner) else { continue };
+            let opaque_href = if text.is_none() { node.get_attribute("href").map(str::to_owned) } else { None };
+            let kept = map.get(&owner).filter(|was| match (&was.text, &text) {
                 (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-                (None, None) => true,
+                (None, None) => was.opaque_href == opaque_href,
                 _ => false,
             });
             let serial = match kept {
-                Some((serial, _)) => *serial,
+                Some(sheet) => sheet.serial,
                 None => {
+                    if map.contains_key(&owner) {
+                        node.end_sheet();
+                    }
                     self.link_sheet_serial.set(self.link_sheet_serial.get() + 1);
                     self.link_sheet_serial.get()
                 }
             };
-            next.insert(owner, (serial, text));
+            next.insert(owner, PublishedLinkSheet { serial, text, generation: node.sheet_generation(), opaque_href });
+        }
+        // A removed or replaced sheet leaves its CSSOM wrapper (and its
+        // disabled flag) behind. Republishing the same sheet keeps both.
+        for owner in map.keys() {
+            if !next.contains_key(owner) {
+                if let Some(node) = self.get_node(*owner) {
+                    node.end_sheet();
+                }
+            }
         }
         *map = next;
     }
@@ -1112,7 +1178,16 @@ impl Document {
     /// [`Document::set_link_sheets`]: its number (never 0) and its text,
     /// `None` when script may not read it. `None` when it has none.
     pub fn link_sheet(&self, element: &Node) -> Option<(u64, Option<std::sync::Arc<str>>)> {
-        self.link_sheets.borrow().get(&element.id).cloned()
+        let sheets = self.link_sheets.borrow();
+        let sheet = sheets.get(&element.id)?;
+        (sheet.generation == element.sheet_generation()).then(|| (sheet.serial, sheet.text.clone()))
+    }
+
+    /// Moving a link (or its parent) or disabling it ends the association
+    /// immediately. Reusing the fetched resource waits for link discovery,
+    /// even if its URL and position among the other links are unchanged.
+    pub fn link_sheet_needs_refresh(&self, element: &Node) -> bool {
+        self.link_sheets.borrow().get(&element.id).is_some_and(|s| s.generation != element.sheet_generation())
     }
 
     /// Record a `CSS.registerProperty()` registration of `name` as `rule`
@@ -1134,7 +1209,7 @@ impl Document {
         self.registered_properties.borrow().iter().map(|(_, r)| r.as_str()).collect()
     }
 
-    /// Whether `<style>` element `element`'s sheet is disabled: script set
+    /// Whether the style or link element's sheet is disabled: script set
     /// the flag on this very sheet (its children and place in the tree are
     /// unchanged since).
     pub fn style_sheet_disabled(&self, element: &Node) -> bool {
@@ -1483,6 +1558,16 @@ impl Document {
         // child ends its parent's.
         new.sheet_generation.set(old.sheet_generation.get());
         new.connection_generation.set(old.connection_generation.get());
+        if old.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("style"))
+            && old.has_css_type() != new.has_css_type()
+        {
+            new.end_sheet();
+        }
+        if old.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("link"))
+            && old.get_attribute("disabled").is_some() != new.get_attribute("disabled").is_some()
+        {
+            new.end_sheet();
+        }
         // A data write keeps the node's document.
         new.owner.set(old.owner.get());
         // DOM-NODE-TABLE: and its wrapper (made once; a later wrap takes the cache), so the sweep

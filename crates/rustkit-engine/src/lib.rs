@@ -597,6 +597,8 @@ mod ua_control_margin_tests;
 mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ch_font_size_tests;
+#[cfg(test)]
+mod font_cascade_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_child_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3045,6 +3047,7 @@ struct ScriptFeed {
     /// Inspector kind, and its pass (0 classic or not runnable, 1 `defer`
     /// and module, 2 `async`).
     entries: Vec<(String, &'static str, u8)>,
+    parser_sheets: Rc<rustkit_dom::ParserSheets>,
     slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
     driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
     prefetch: module_prefetch::ModulePrefetch,
@@ -10697,7 +10700,9 @@ impl Engine {
         // `<script src>` before the `<base>` is fetched from the address, one after it
         // from the base; NAV-FORMS-2). This is `document_base_url` frozen at the script.
         let mut frozen_base: Option<Url> = None;
+        let mut parser_sheets = rustkit_dom::ParserSheets::default();
         document.traverse(|node| {
+            record_parser_sheet(&mut parser_sheets, node, entries.len());
             if frozen_base.is_none() && node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("base")) {
                 if let Some(href) = node.get_attribute("href") {
                     frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
@@ -10978,7 +10983,7 @@ impl Engine {
             futures::join!(fill, walk);
         }
         .boxed_local();
-        Some(ScriptFeed { entries: meta, slots, driver: Some(driver), prefetch })
+        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch })
     }
 
     /// Fetch and run external scripts the page inserted.
@@ -11739,7 +11744,11 @@ impl Engine {
                 let name = external.as_deref().unwrap_or(label);
                 // `document.currentScript` is this element while it runs.
                 let _ = bindings.set_current_script(Some(node_id));
-                let result = bindings.evaluate_named(&text, name).map(|_| ()).map_err(strip);
+                let evaluate = || bindings.evaluate_named(&text, name).map(|_| ()).map_err(strip);
+                let result = match view_document.as_deref() {
+                    Some(doc) if parser_blocking => bindings.with_parser_sheets(doc, &feed.parser_sheets, position, evaluate),
+                    _ => evaluate(),
+                };
                 let _ = bindings.set_current_script(None);
                 result
             });
@@ -13456,8 +13465,10 @@ impl Engine {
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
         // the same element on either path.
         let mut scripts: Vec<(String, usize, Result<String, ScriptOutcome>)> = Vec::new();
+        let mut parser_sheets = rustkit_dom::ParserSheets::default();
         let mut index = 0usize;
         document.traverse(|node| {
+            record_parser_sheet(&mut parser_sheets, node, scripts.len());
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
@@ -13508,11 +13519,10 @@ impl Engine {
         let _ = bindings.set_ready_state("loading");
         let mut carried: Vec<String> = Vec::new();
         let mut cancelled = false;
+        let parser_sheets = Rc::new(parser_sheets);
         for (index, (label, node_id, body)) in scripts.into_iter().enumerate() {
             #[cfg(test)]
             load_phase(&format!("html-script:{index}"));
-            #[cfg(not(test))]
-            let _ = index;
             if nav_cancel::cancelled(Some(watch)) {
                 debug!(source = %label, "Navigation cancelled: the rest of its scripts do not run");
                 cancelled = true;
@@ -13542,7 +13552,9 @@ impl Engine {
                 let _ = bindings.set_current_script(Some(node_id));
                 // An inline script of markup the host loaded: the page's own.
                 bindings.register_script(&label, bindings.document_url().as_ref().map_or("", |url| url.as_str()), false);
-                let result = bindings.evaluate_named(&text, &label).map(|_| ()).map_err(strip);
+                let result = bindings.with_parser_sheets(&document, &parser_sheets, index, || {
+                    bindings.evaluate_named(&text, &label).map(|_| ()).map_err(strip)
+                });
                 let _ = bindings.set_current_script(None);
                 result
             });
@@ -15934,10 +15946,18 @@ impl Engine {
         }
     }
 
-    /// Drops the rules (and `@layer` statements) whose `@media` queries do
-    /// not match `viewport`; with no viewport, every conditional one.
+    /// Drop rules, layer statements and keyframes outside the viewport's
+    /// media conditions. Without a viewport, keep only unconditional ones.
     fn keep_rules_for_viewport(stylesheets: &mut [Stylesheet], viewport: Option<(f32, f32)>) {
         for sheet in stylesheets.iter_mut() {
+            // Both running animations and static captures use the last
+            // applicable definition of a name. Preserve their source order.
+            sheet.keyframes.retain(|frames| {
+                frames.media.is_empty()
+                    || viewport.is_some_and(|(w, h)| {
+                        frames.media.iter().all(|m| rustkit_css::media_query_list_matches(m, w, h))
+                    })
+            });
             // A layer named inside an `@media` block that doesn't apply is
             // not declared, so its statement goes too. A statement's position
             // counts the rules before it, so re-count over the rules kept.
@@ -17002,6 +17022,7 @@ impl layout_ctx::LayoutCtx {
             &inline_owned,
             external_stylesheets.len(),
             &self.building_external_sheet_owners(),
+            javascript_enabled,
         );
         let mut parsed = match sheet_cache_enabled() {
             true => self.take_sheets_parsed(),
@@ -17208,8 +17229,8 @@ impl layout_ctx::LayoutCtx {
             extract_us: (extract_ms * 1000.0) as u64,
         });
         info!(
-            inline_count = stylesheets.len() - external_stylesheets.len(),
-            external_count = external_stylesheets.len(),
+            inline_count = inline_owned.len(),
+            external_count = order.len() - inline_owned.len(),
             css_var_count = css_vars.len(),
             reused,
             parsed,
@@ -21256,9 +21277,12 @@ impl layout_ctx::LayoutCtx {
         let recording = self.style_trace.borrow().is_some();
         let mut records: Vec<DeclarationRecord> = Vec::new();
         let mut order = 0usize;
-        // `ch` resolves against this element's own font, which is not final
-        // until the whole cascade has run — collect, then replay below.
-        let mut ch_pending = ChPending::default();
+        // Only an element using `ch` needs a look ahead at its final font.
+        let mut ch = ChMetrics {
+            rules: [rules_for(false), rules_for(true)],
+            inline: &inline_decls,
+            advance: None,
+        };
 
         // `direction` and `writing-mode` decide which physical side a flow-relative
         // box property (`margin-inline-end`) lands on, by their cascaded values:
@@ -21367,7 +21391,6 @@ impl layout_ctx::LayoutCtx {
                             "Resolved CSS variable"
                         );
                     }
-                    ch_pending.note(&decl.property, &resolved_value);
                     // What the author's `!important` rules set of the border:
                     // an important `revert-layer` in the style attribute
                     // rolls back to these (`revert_border`).
@@ -21376,7 +21399,9 @@ impl layout_ctx::LayoutCtx {
                             AUTHOR_IMPORTANT_BORDER_MASK.with(|m| m.set(m.get() | border_longhand_mask(sides, parts)));
                         }
                     }
-                    self.apply_cascaded(&mut style, parent_style, &decl.property, &resolved_value);
+                    self.apply_with_ch(
+                        &mut style, parent_style, &decl.property, &resolved_value, css_vars, &mut ch,
+                    );
                     if recording {
                         records.push(DeclarationRecord {
                             property: decl.property.clone(),
@@ -21400,7 +21425,7 @@ impl layout_ctx::LayoutCtx {
                     parent_style,
                     style_attr,
                     css_vars,
-                    &mut ch_pending,
+                    &mut ch,
                     important_pass,
                 );
                 if recording {
@@ -21414,10 +21439,6 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
-
-        // The font is final now; `ch` lengths that the cascade dropped for
-        // want of a font can finally be applied.
-        self.resolve_ch_lengths(&mut style, parent_style, &ch_pending);
 
         // MEDIA-AVF (#1332 R1): Chrome's UA sheet has `audio:not([controls]) { display:
         // none !important }`, which no author declaration beats (an `!important` UA
@@ -21590,7 +21611,7 @@ impl layout_ctx::LayoutCtx {
         parent_style: Option<&ComputedStyle>,
         style_attr: &str,
         css_vars: &dyn VarSource,
-        ch_pending: &mut ChPending,
+        ch: &mut ChMetrics<'_>,
         important_pass: bool,
     ) {
         // The author stylesheets have applied: `revert-layer` in the
@@ -21604,7 +21625,7 @@ impl layout_ctx::LayoutCtx {
         }
         let was_inline = INLINE_STYLE_PASS.with(|c| c.replace(true));
         let was_important = INLINE_IMPORTANT_PASS.with(|c| c.replace(important_pass));
-        self.apply_inline_declarations(style, parent_style, style_attr, css_vars, ch_pending, important_pass);
+        self.apply_inline_declarations(style, parent_style, style_attr, css_vars, ch, important_pass);
         INLINE_STYLE_PASS.with(|c| c.set(was_inline));
         INLINE_IMPORTANT_PASS.with(|c| c.set(was_important));
     }
@@ -21616,7 +21637,7 @@ impl layout_ctx::LayoutCtx {
         parent_style: Option<&ComputedStyle>,
         style_attr: &str,
         css_vars: &dyn VarSource,
-        ch_pending: &mut ChPending,
+        ch: &mut ChMetrics<'_>,
         important_pass: bool,
     ) {
         for declaration in rustkit_css::split_declaration_list(style_attr) {
@@ -21634,8 +21655,7 @@ impl layout_ctx::LayoutCtx {
                     self.apply_invalid_at_computed_value_time(style, parent_style, &property);
                     continue;
                 };
-                ch_pending.note(&property, &resolved_value);
-                self.apply_cascaded(style, parent_style, &property, &resolved_value);
+                self.apply_with_ch(style, parent_style, &property, &resolved_value, css_vars, ch);
             }
         }
     }
@@ -21667,47 +21687,86 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
-        self.apply_style_property(style, property, value);
+        // Relative font weights (including those inside `font`) depend on
+        // the parent, even after a UA default or a lower-priority declaration.
+        let inherited = parent_style.map_or(rustkit_css::FontWeight::NORMAL, |p| p.font_weight);
+        self.apply_style_property_with_weight(style, property, value, inherited);
     }
 
-    /// Re-apply the cascade's `ch`-bearing winners now that the font is known.
-    ///
-    /// CSS Values 3 §5.1.1: `1ch` is the advance of the "0" glyph in the
-    /// ELEMENT'S OWN font, so it cannot be resolved while declarations are
-    /// still being applied — font-family and font-size may not have landed
-    /// yet. `parse_length` has no font context, returns None for "1ch", and
-    /// the caller's `if let Some(length)` then drops the ENTIRE declaration
-    /// on the floor: `width: 1ch` silently computed to `auto`.
-    ///
-    /// So resolve it in a second pass over the winners only, substituting
-    /// `<n>ch` -> `<n * advance>px` and re-applying through the same funnel,
-    /// which makes every length property support `ch` at once rather than
-    /// one arm at a time.
-    ///
-    /// Ledgered limitation: the winner is tracked per property NAME, so a
-    /// `margin: 1ch` followed by a later `margin-left: 2px` re-applies the
-    /// shorthand and clobbers the longhand. Both are dropped entirely today,
-    /// so this is strictly less wrong — but it is not the cascade.
-    fn resolve_ch_lengths(
+    /// Resolve `ch` in place. Replaying declarations by name after the cascade
+    /// let `margin: 1ch` overwrite a later `margin-left`, and `width: 1ch`
+    /// overwrite `inline-size` or an invalid-at-computed-value-time winner.
+    fn apply_with_ch(
         &self,
         style: &mut ComputedStyle,
         parent_style: Option<&ComputedStyle>,
-        ch_pending: &ChPending,
+        property: &str,
+        value: &str,
+        css_vars: &dyn VarSource,
+        ch: &mut ChMetrics<'_>,
     ) {
-        if ch_pending.is_empty() {
-            return;
+        if !has_ch_unit(value) {
+            return self.apply_cascaded(style, parent_style, property, value);
         }
-        // The parent's font-size as it computes: handed down in px, or a root-relative size.
-        let parent_font_px = match parent_style.map(|p| &p.font_size) {
-            Some(rustkit_css::Length::Px(px)) => *px,
-            Some(rustkit_css::Length::Rem(v)) => v * rustkit_css::root_font_px(),
-            _ => 16.0,
+        let size_resolved;
+        let value = if matches!(property, "font-size" | "font") {
+            size_resolved = resolve_font_size_ch(property, value, parent_style);
+            if !has_ch_unit(&size_resolved) {
+                return self.apply_cascaded(style, parent_style, property, &size_resolved);
+            }
+            &size_resolved
+        } else {
+            value
         };
-        let advance = ch_advance_px(style, parent_font_px);
-        for (property, value) in ch_pending.winners() {
-            let substituted = substitute_ch_units(value, advance);
-            self.apply_style_property(style, property, &substituted);
-        }
+        let advance = ch.advance.get_or_insert_with(|| {
+            // CSS Values §5.1.1: the element's own final "0" advance.
+            // Only font declarations affect the measurement. The normal
+            // cascade remains the sole writer of the actual style.
+            let mut font = ComputedStyle::new();
+            font.copy_font_size_from(style);
+            font.font_family = style.font_family.clone();
+            font.font_style = style.font_style;
+            font.font_weight = style.font_weight;
+            let mut apply = |property: &str, value: &str| {
+                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight") {
+                    return;
+                }
+                let Some(mut resolved) = self.resolve_css_variables_or_invalid(value, css_vars) else {
+                    return self.apply_invalid_at_computed_value_time(&mut font, parent_style, property);
+                };
+                if matches!(property, "font-size" | "font") && has_ch_unit(&resolved) {
+                    resolved = resolve_font_size_ch(property, &resolved, parent_style);
+                }
+                self.apply_cascaded(&mut font, parent_style, property, &resolved);
+            };
+            for (important, rules) in [(false, ch.rules[0]), (true, ch.rules[1])] {
+                let reverted = reverted_layer_properties(rules.iter().map(|r| r.0), important);
+                for (rule, _, _) in rules {
+                    for decl in &rule.declarations {
+                        if decl.important == important
+                            && !reverted.contains(&(rule.layer_order, decl.property.as_str()))
+                        {
+                            if let rustkit_css::PropertyValue::Specified(v) = &decl.value {
+                                apply(&decl.property, v);
+                            }
+                        }
+                    }
+                }
+                for declaration in ch.inline {
+                    if let Some((property, value)) = declaration.split_once(':') {
+                        let (value, is_important) = split_important(value.trim());
+                        if is_important == important {
+                            apply(&property.trim().to_ascii_lowercase(), value);
+                        }
+                    }
+                }
+            }
+            // Use the same relative sizes, viewport and fixed-font defaults
+            // that the layout walk will use for the real element.
+            self.resolve_computed_values(&mut font, parent_style);
+            ch_advance_px(&font)
+        });
+        self.apply_cascaded(style, parent_style, property, &substitute_ch_units(value, *advance));
     }
 }
 
@@ -21877,6 +21936,17 @@ impl Engine {
 
 impl layout_ctx::LayoutCtx {
     fn apply_style_property(&self, style: &mut ComputedStyle, property: &str, value: &str) {
+        let inherited = style.font_weight;
+        self.apply_style_property_with_weight(style, property, value, inherited);
+    }
+
+    fn apply_style_property_with_weight(
+        &self,
+        style: &mut ComputedStyle,
+        property: &str,
+        value: &str,
+        inherited_weight: rustkit_css::FontWeight,
+    ) {
         let value = value.trim();
 
         // Logical properties (css-logical-1) had no arms, so Tailwind's
@@ -21982,6 +22052,10 @@ impl layout_ctx::LayoutCtx {
             return;
         }
         match value {
+            "inherit" | "unset" if property == "font-weight" => {
+                style.font_weight = inherited_weight;
+                return;
+            }
             "inherit" => {
                 // Skip - the property will keep its inherited value
                 return;
@@ -22202,10 +22276,10 @@ impl layout_ctx::LayoutCtx {
                                 self.apply_style_property(style, "font-style", "italic")
                             }
                             "bold" | "bolder" | "lighter" => {
-                                self.apply_style_property(style, "font-weight", tok)
+                                self.apply_style_property_with_weight(style, "font-weight", tok, inherited_weight)
                             }
                             t if t.parse::<f32>().is_ok() => {
-                                self.apply_style_property(style, "font-weight", tok)
+                                self.apply_style_property_with_weight(style, "font-weight", tok, inherited_weight)
                             }
                             // normal / small-caps / stretch keywords: no
                             // computed representation to set.
@@ -22247,12 +22321,9 @@ impl layout_ctx::LayoutCtx {
             }
             "font-weight" => {
                 // css-fonts-4 §2.2: keywords, any <number> in [1,1000], and the
-                // lighter/bolder relative table. `style.font_weight` holds the
-                // inherited weight at apply time, so relative keywords resolve
-                // against it. The old arm accepted only bold/700/800/900 and
-                // normal/400 — 100..300, 500, 600 and lighter/bolder were
-                // silently dropped, so `font-weight: 300` text shaped Regular.
-                let inherited = style.font_weight.0;
+                // lighter/bolder relative table. The shorthand resets
+                // style.font_weight before its prefix is applied.
+                let inherited = inherited_weight.0;
                 let resolved = match value {
                     "normal" => Some(400),
                     "bold" => Some(700),
@@ -24171,11 +24242,11 @@ impl layout_ctx::LayoutCtx {
     ) -> Vec<(NodeId, Rc<Stylesheet>)> {
         let mut texts = Vec::new();
         for style_el in document.get_elements_by_tag_name("style") {
-            if !sheet_element_counts(javascript_enabled, &style_el) {
+            if !sheet_element_counts(javascript_enabled, &style_el) || !style_el.has_css_type() {
                 continue;
             }
             // `sheet.disabled = true` from script (CH2.E17).
-            if document.style_sheet_disabled(&style_el) {
+            if document.sheet_waits_for_parser(style_el.id) || document.style_sheet_disabled(&style_el) {
                 continue;
             }
             let css_text = rustkit_dom::style_element_text(&style_el);
@@ -24338,6 +24409,50 @@ fn sheet_element_counts(javascript_enabled: bool, element: &Rc<Node>) -> bool {
     true
 }
 
+/// Track markup sheets during the existing script traversal. Script
+/// positions are the original feed indices, before defer/async scheduling.
+fn record_parser_sheet(order: &mut rustkit_dom::ParserSheets, node: &Node, scripts_before: usize) {
+    if scripts_before == 0 {
+        return;
+    }
+    let Some(tag) = node.tag_name() else { return };
+    // Even a disabled or alternate link can appear in the CSSOM.
+    if tag.eq_ignore_ascii_case("style")
+        || (tag.eq_ignore_ascii_case("link")
+            && node.get_attribute("rel").is_some_and(|rel| {
+                rel.split_ascii_whitespace().any(|token| token.eq_ignore_ascii_case("stylesheet"))
+            }))
+    {
+        order.record(node.id, scripts_before);
+    }
+}
+
+/// Use the same eligibility test at discovery and at a synchronous layout
+/// read. The latter can happen before the next live turn updates sheet_links.
+/// Alternate style sets are not selected by default.
+fn stylesheet_href(link: &Node) -> Option<&str> {
+    let mut stylesheet = false;
+    for token in link.get_attribute("rel")?.split_ascii_whitespace() {
+        if token.eq_ignore_ascii_case("alternate") {
+            return None;
+        }
+        stylesheet |= token.eq_ignore_ascii_case("stylesheet");
+    }
+    if !stylesheet || link.get_attribute("disabled").is_some() {
+        return None;
+    }
+    link.get_attribute("href").filter(|href| !href.trim().is_empty())
+}
+
+/// The style preloads whose fetches also deliver link events.
+fn style_preload_href(link: &Node) -> Option<&str> {
+    let preload = link.get_attribute("rel")?.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("preload"));
+    if !preload || !link.get_attribute("as")?.trim().eq_ignore_ascii_case("style") {
+        return None;
+    }
+    link.get_attribute("href")
+}
+
 impl Engine {
 
     /// The URLs of the document's stylesheet links, in document order.
@@ -24362,15 +24477,7 @@ impl Engine {
             if !self.sheet_element_counts(&link_el) {
                 continue;
             }
-            let NodeType::Element { attributes, .. } = &link_el.node_type else { continue };
-            let preload = attributes
-                .get("rel")
-                .is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("preload")));
-            let style = attributes.get("as").is_some_and(|v| v.trim().eq_ignore_ascii_case("style"));
-            if !preload || !style {
-                continue;
-            }
-            let Some(href) = attributes.get("href") else { continue };
+            let Some(href) = style_preload_href(&link_el) else { continue };
             let resolved = match base_url {
                 Some(base) => base.join(href).ok(),
                 None => Url::parse(href).ok(),
@@ -24389,34 +24496,18 @@ impl Engine {
     fn discover_stylesheet_links(&self, document: &Document, base_url: Option<&Url>) -> Vec<SheetLink> {
         let mut links = Vec::new();
 
-        // Find all <link rel="stylesheet"> elements
-        let link_elements = document.get_elements_by_tag_name("link");
-
-        for link_el in link_elements {
+        for link_el in document.get_elements_by_tag_name("link") {
             if !self.sheet_element_counts(&link_el) {
                 continue;
             }
-            if let NodeType::Element { attributes, .. } = &link_el.node_type {
-                // Check if this is a stylesheet link
-                let rel = attributes.get("rel").map(|s| s.to_lowercase());
-                if rel.as_deref() != Some("stylesheet") || attributes.contains_key("disabled") {
-                    continue;
-                }
-
-                // Get href
-                if let Some(href) = attributes.get("href") {
-                    // Resolve relative URL
-                    let resolved = if let Some(base) = base_url {
-                        base.join(href).ok()
-                    } else {
-                        Url::parse(href).ok()
-                    };
-
-                    if let Some(url) = resolved {
-                        debug!(url = %url_for_log(&url), "Discovered external stylesheet");
-                        links.push(SheetLink { owner: link_el.id, url });
-                    }
-                }
+            let Some(href) = stylesheet_href(&link_el) else { continue };
+            let resolved = match base_url {
+                Some(base) => base.join(href).ok(),
+                None => Url::parse(href).ok(),
+            };
+            if let Some(url) = resolved {
+                debug!(url = %url_for_log(&url), "Discovered external stylesheet");
+                links.push(SheetLink { owner: link_el.id, url });
             }
         }
 
@@ -24803,7 +24894,7 @@ impl layout_ctx::LayoutCtx {
         // The same sheet list the cascade builds (#984 third HOLD): `<style>`
         // and `<link>` sheets in document order, each link under its media.
         let inline_owned = self.inline_sheets(document, lay, javascript_enabled);
-        let order = sheet_document_order(document, &inline_owned, external.len(), owners);
+        let order = sheet_document_order(document, &inline_owned, external.len(), owners, javascript_enabled);
         let inline: Vec<Rc<Stylesheet>> = inline_owned.into_iter().map(|(_, sheet)| sheet).collect();
         let rules = self.svg_paint_rules(inline, external, &order, viewport);
         let sheet_rule = |source: SheetRef, rule: usize| -> &rustkit_css::Rule {
@@ -25757,23 +25848,21 @@ impl Engine {
     /// Declared divergence: a link the markup had fires on the first live
     /// turn, after the window's `load`; Chrome fires it before.
     fn fire_sheet_link_events(&mut self, id: EngineViewId) -> bool {
-        let due: Vec<(NodeId, Url, bool)> = match self.views.get(&id) {
-            Some(view) => view
-                .sheet_links
-                .iter()
-                .chain(view.style_preloads.iter())
-                .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
-                .filter_map(|link| {
-                    let outcome = view.fetched_sheets.get(&link.url)?;
-                    Some((link.owner, link.url.clone(), outcome.is_some()))
-                })
-                .collect(),
-            None => return false,
-        };
+        let Some(view) = self.views.get_mut(&id) else { return false };
+        let due: Vec<(NodeId, Url, bool)> = view
+            .sheet_links
+            .iter()
+            .chain(view.style_preloads.iter())
+            .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
+            .filter_map(|link| {
+                let outcome = view.fetched_sheets.get(&link.url)?;
+                Some((link.owner, link.url.clone(), outcome.is_some()))
+            })
+            .collect();
         if due.is_empty() {
             return false;
         }
-        let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) else {
+        let (Some(bindings), Some(document)) = (view.doc.bindings.as_ref(), view.doc.document.as_ref()) else {
             return false;
         };
         // A link counts as fired once its event went out, so one is never
@@ -25782,7 +25871,25 @@ impl Engine {
         // next turn. Marking them all first left those links silent for
         // good, the hang this exists to end (#1661 R1 hazard 1).
         let mut fired = 0;
-        for (owner, _, loaded) in &due {
+        for (owner, url, loaded) in &due {
+            // A preceding listener can detach or repoint this link, or change
+            // the document's base URL. Only dispatch the resource it still
+            // names. A link that is also a preload occurs twice in `due`.
+            if view.doc.sheet_link_events.get(owner) == Some(url) || !Self::node_connected(document, owner.raw()) {
+                continue;
+            }
+            let Some(link) = document.get_node(*owner) else { continue };
+            if !sheet_element_counts(self.config.javascript_enabled, &link) {
+                continue;
+            }
+            let Some(href) = stylesheet_href(&link).or_else(|| style_preload_href(&link)) else { continue };
+            let current = match view.base_url() {
+                Some(base) => base.join(href).ok(),
+                None => Url::parse(href).ok(),
+            };
+            if current.as_ref() != Some(url) {
+                continue;
+            }
             let event = if *loaded { "load" } else { "error" };
             let (caught, _) = with_script_js(bindings, || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -25792,17 +25899,14 @@ impl Engine {
                     sent
                 }))
             });
+            view.doc.sheet_link_events.insert(*owner, url.clone());
             fired += 1;
             if caught.is_err() {
                 warn!(?id, "A stylesheet link listener's turn panicked; its other links fire on the next turn");
                 break;
             }
         }
-        if let Some(view) = self.views.get_mut(&id) {
-            view.sheet_link_events
-                .extend(due[..fired].iter().map(|(owner, url, _)| (*owner, url.clone())));
-        }
-        debug!(?id, count = fired, left = due.len() - fired, "Fired load/error at stylesheet links");
+        debug!(?id, count = fired, skipped = due.len() - fired, "Fired load/error at stylesheet links");
         match self.flush_script_dom_writes(id, Some(RelayoutCause::Other("link_event"))) {
             Ok(wrote) => wrote,
             Err(e) => {
@@ -25862,13 +25966,16 @@ impl Engine {
             view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
         }
         view.style_preloads = preloads;
-        if links == view.sheet_links {
+        // A move past an inline sheet (or a remove and reinsert) can
+        // keep the same link list but still needs a fresh association.
+        let reconnect = view.document.as_ref().is_some_and(|doc| {
+            links.iter().any(|link| doc.get_node(link.owner).is_some_and(|node| doc.link_sheet_needs_refresh(&node)))
+        });
+        if !reconnect && links == view.sheet_links {
             return false;
         }
-        // The links whose sheets the cascade sees, in order: only their
-        // change is a restyle (a new link's sheet restyles when it lands; a
-        // move against a `<style>` or a `media` change is placed by the
-        // build the DOM change itself causes).
+        // New links restyle when their sheets land. Media changes already
+        // took effect in the build triggered by the DOM change itself.
         let effective = |links: &[SheetLink], fetched: &std::collections::HashMap<Url, Option<Stylesheet>>| {
             links
                 .iter()
@@ -25878,7 +25985,7 @@ impl Engine {
         };
         let before = effective(&view.sheet_links, &view.fetched_sheets);
         view.sheet_links = links;
-        if effective(&view.sheet_links, &view.fetched_sheets) == before {
+        if !reconnect && effective(&view.sheet_links, &view.fetched_sheets) == before {
             return false;
         }
         view.rebuild_link_sheets();
@@ -33874,33 +33981,33 @@ fn parse_size_length(value: &str) -> Option<rustkit_css::Length> {
     }
 }
 
-/// The `ch`-bearing declarations that won their property in the cascade.
-///
-/// Recorded during style application and replayed by `resolve_ch_lengths`
-/// once the element's font is final. A later non-`ch` declaration for the
-/// same property REMOVES the entry — otherwise `width: 5ch; width: 100px`
-/// would replay the loser and undo the winner.
+/// The same normal and important rule order as the primary cascade. Only
+/// the first resolved value containing `ch` needs to visit these again.
 #[derive(Default)]
-pub(crate) struct ChPending {
-    /// (property, value) in application order; at most one entry per property.
-    entries: Vec<(String, String)>,
+struct ChMetrics<'a> {
+    rules: [&'a [(&'a Rule, (usize, usize, usize), usize)]; 2],
+    inline: &'a [String],
+    advance: Option<f32>,
 }
 
-impl ChPending {
-    fn note(&mut self, property: &str, value: &str) {
-        self.entries.retain(|(p, _)| p != property);
-        if has_ch_unit(value) {
-            self.entries.push((property.to_string(), value.to_string()));
-        }
+/// Font-relative units in `font-size` use inherited font metrics. The
+/// optional line-height after the slash still uses the element's own font.
+fn resolve_font_size_ch(property: &str, value: &str, parent: Option<&ComputedStyle>) -> String {
+    let (size, rest) = if property == "font" {
+        value.split_at(value.find('/').unwrap_or(value.len()))
+    } else {
+        (value, "")
+    };
+    if !has_ch_unit(size) {
+        return value.to_string();
     }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn winners(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.entries.iter().map(|(p, v)| (p.as_str(), v.as_str()))
-    }
+    let advance = match parent {
+        Some(style) => ch_advance_px(style),
+        None => ch_advance_px(&ComputedStyle::new()),
+    };
+    let mut resolved = substitute_ch_units(size, advance);
+    resolved.push_str(rest);
+    resolved
 }
 
 /// Does this value contain a `<number>ch` token?
@@ -33983,17 +34090,10 @@ fn substitute_ch_units(value: &str, advance: f32) -> String {
 /// The spec's fallback when the font has no "0" glyph is 0.5em; we use the
 /// same fallback if measurement returns nothing, so a missing font degrades
 /// to a defined value instead of collapsing the length to zero.
-fn ch_advance_px(style: &ComputedStyle, parent_font_px: f32) -> f32 {
-    // CH-REM-FONT-SIZE: the cascade has not absolutized this element's font-size yet, so a rem,
-    // em or % size is resolved here the way it will compute (rem against the root font, em and %
-    // against the parent's). Reading only px and falling back to 16px measured `16ch` at
-    // `font-size: 3.5rem` with a 16px "0" (GitHub's hero heading, Chrome 148: equal widths).
+fn ch_advance_px(style: &ComputedStyle) -> f32 {
+    // The caller has run resolve_computed_values on the measurement style.
     let font_size = match style.font_size {
         rustkit_css::Length::Px(px) => px,
-        rustkit_css::Length::Rem(v) => v * rustkit_css::root_font_px(),
-        rustkit_css::Length::Em(v) => v * parent_font_px,
-        rustkit_css::Length::Percent(p) => p / 100.0 * parent_font_px,
-        rustkit_css::Length::Zero => 0.0,
         _ => 16.0,
     };
     let measured = rustkit_layout::measure_text_advanced(
@@ -36436,12 +36536,6 @@ pub(crate) fn sheets_in_link_order<T: Clone>(
         .collect()
 }
 
-/// `sheet` as a `<link media=...>` contributes it: every rule (and layer
-/// statement) under the link's serialized media list as its outermost
-/// condition (`""` for none or `all`; a list Chrome rejects serializes to
-/// `not all`), so `media=print` applies nowhere on screen and `(min-width:
-/// 900px)` follows the viewport (`Rule::applies_at`). An empty list is the
-/// sheet itself.
 /// SHEET-ADD-SCOPED-RESTYLE B: whether `sheet` can change no element's
 /// style at `viewport` (the one a build's `@media` filter uses): each of its
 /// rules is an `@font-face` outside any `@layer`, or sits under an `@media`
@@ -36460,6 +36554,8 @@ fn sheet_styles_nothing(sheet: &Stylesheet, viewport: Option<(f32, f32)>) -> boo
         })
 }
 
+/// Apply a link's serialized media list as the outermost condition on
+/// its rules, layer statements and keyframes. An empty list applies everywhere.
 pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
     let mut sheet = sheet.clone();
     if media.is_empty() {
@@ -36470,6 +36566,9 @@ pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
     }
     for statement in &mut sheet.layer_statements {
         statement.media.insert(0, media.to_string());
+    }
+    for frames in &mut sheet.keyframes {
+        frames.media.insert(0, media.to_string());
     }
     sheet
 }
@@ -36489,18 +36588,18 @@ fn link_sheets(
 /// sheet the serialized `media` list its element carries now (`""` for a
 /// `<style>` sheet or no list). `inline` is the parsed `<style>` sheets
 /// with their elements, in tree order; `owners` the link that owns each
-/// external sheet. A sheet whose owner the walk does not meet (an ad-hoc
-/// build hands sheets with no owners) follows the rest in its own list's
-/// order, which is the order builds used before.
+/// external sheet. Only ad-hoc sheets without an owner follow the walk.
+/// A known owner missing from the walk has left the document. Appending
+/// its sheet here would give a removed sheet the highest source order.
 pub(crate) fn sheet_document_order(
     document: &Document,
     inline: &[(NodeId, Rc<Stylesheet>)],
     external_count: usize,
     owners: &[NodeId],
+    javascript_enabled: bool,
 ) -> Vec<(SheetRef, String)> {
     let mut order = Vec::with_capacity(inline.len() + external_count);
     let mut next_inline = 0;
-    let mut external_used = vec![false; external_count];
     document.traverse(|node| {
         let Some(tag) = node.tag_name() else { return };
         if tag.eq_ignore_ascii_case("style") {
@@ -36510,8 +36609,13 @@ pub(crate) fn sheet_document_order(
             }
         } else if tag.eq_ignore_ascii_case("link") {
             if let Some(i) = owners.iter().position(|owner| *owner == node.id) {
-                if i < external_count && !external_used[i] {
-                    external_used[i] = true;
+                if i < external_count
+                    && stylesheet_href(node).is_some()
+                    && sheet_element_counts(javascript_enabled, node)
+                    && !document.sheet_waits_for_parser(node.id)
+                    && !document.link_sheet_needs_refresh(node)
+                    && !document.style_sheet_disabled(node)
+                {
                     let media = node
                         .get_attribute("media")
                         .map(rustkit_css::media_query_list_serialize)
@@ -36522,13 +36626,7 @@ pub(crate) fn sheet_document_order(
         }
     });
     order.extend((next_inline..inline.len()).map(|i| (SheetRef::Inline(i), String::new())));
-    order.extend(
-        external_used
-            .iter()
-            .enumerate()
-            .filter(|(_, used)| !**used)
-            .map(|(i, _)| (SheetRef::External(i), String::new())),
-    );
+    order.extend((owners.len()..external_count).map(|i| (SheetRef::External(i), String::new())));
     order
 }
 
