@@ -15,19 +15,21 @@ Stage by stage, one evaluation of the 2.0 MB `multi-inspector-code-load` payload
 | stage | live heap | after the Script is dropped and a collection runs |
 |---|---|---|
 | parse (syntax tree) | +66 MB | freed |
-| compile (bytecode of about 1,700 nested functions) | +61 MB | kept: 60.8 MB in each of 3 runs |
+| compile (bytecode of 8,253 functions, counted) | +61 MB | kept: 60.8 MB in each of 3 runs |
 
 It is not the interner (a second parse of the same text costs the same) and not a leak (the global
-holds it). That is about 37 KB of live heap per nested function (60.8 MiB over about 1,700 functions by
-`function` and `=>` count) and about 30 bytes per source byte. The payload here is the 2,119,392-byte file
+holds it). That is about 7.7 KB of live heap per compiled function (60.8 MiB over 8,253 functions: 11,814 compiled
+with one eval of the payload minus 3,561 compiled by the page without it) and about 30 bytes per source byte.
+An earlier version of this note divided by about 1,700, a count of `function` and `=>` tokens that misses
+methods and shorthand members; that gave 37 KB and was wrong. The payload here is the 2,119,392-byte file
 I fetched (448,007 bytes gzipped); #1924's JS-HEAP-GROWTH.md calls the payload 1.3 MB, a figure I have
 not reconciled with this file.
 
 ## How much of the compiled code ever runs
 
 `bytecode MB` below is the length of the bytecode only. It is not the memory a function keeps: on
-`multi-inspector-code-load` it is about 384 bytes per function (388 MB / 1,009,173), against about 37 KB
-retained per function in the heap stage, so bytecode is roughly 1% of what the compile keeps (constants,
+`multi-inspector-code-load` it is about 385 bytes per function (3.18 MB / 8,253 for one eval), against about
+7.7 KB retained per function in the heap stage, so bytecode is roughly 5% of what the compile keeps (constants,
 scopes, the source map, the `Gc` objects and their inline caches are the rest, and are not counted).
 The function count is the better proxy for retained memory, and is the one the conclusion uses.
 
@@ -72,6 +74,30 @@ read these as the whole picture:
 - On `multi-inspector-code-load` compile is 680 ms of a 93 s run. The lazy change would fix the memory
   of that test, not the 93 s. Where those 93 s go is not measured here.
 
+## Where the 93 s of `multi-inspector-code-load` go
+
+Counters added around the eval path (`builtins/eval`, `parse_eval` and the compile that follows) and around
+`Collector::collect`, one run alone, nightly flags, develop fa798a8a8 plus the patch (score 6.26, wall
+93.6 s; the wall time is report-only):
+
+| | count | time |
+|---|---|---|
+| eval parse | 120 evals, 485 MB of UTF-16 source | 32.8 s |
+| eval compile | the same 120 | 42.3 s |
+| garbage collection | 9 collections | 2.9 s |
+| everything else (script execution, the test's own work, DOM, harness) | | about 15.6 s, by subtraction |
+
+So about 80% of the run is the front end of eval: 75 s of 93.6 s. One eval of the payload alone, in a page
+with nothing else, takes 283 ms to parse and 244 ms to compile, so the 120 evals would be about 63 s on
+their own; the run spent 75 s, about 12 s more, and I have not separated that gap (a larger heap, the
+collections, or the run's other load). Garbage collection is 3%, so collecting earlier is not the lever.
+
+Here compile is 56% of the eval front end, against 23% to 28% on the board sites, and only 0.3% of the
+compiled functions ever run. For this test the lazy design pays on time as well as memory: the compile of
+the never-called functions is up to about 42 s of 93 s, and the re-parse it would add is for the 0.3% that run.
+Treat that as an upper bound, not a prediction: the stub still costs something per function and the first
+call of the 3,172 that run compiles then.
+
 ## What this says about the proposal
 
 The memory case is strong if the stub keeps almost nothing: 59% to 79% of functions never run on the
@@ -89,8 +115,9 @@ tables above (bytes as the proxy for time, which I have not verified):
 - Added: a second parse of every function that does run. Parse is 72% to 77% of the front-end time and
   30% to 56% of the bytes run, so about 22% to 43%.
 
-On these numbers the added re-parse is larger than the compile saved. The change as described is a memory
-fix that is probably slightly slower to load. A time win needs a cheaper path than a full re-parse (a
+On these numbers the added re-parse is larger than the compile saved on a page load. As described, the
+change is a memory fix that is probably slightly slower to load a typical page, and a clear win on a
+workload like the JetStream test, where almost nothing that is compiled runs (see above). A time win needs a cheaper path than a full re-parse (a
 pre-parser that skips bodies, which is a larger change), or a cache of the called functions' trees.
 
 ## Plan, if it is wanted (tier full, `third_party/boa`)

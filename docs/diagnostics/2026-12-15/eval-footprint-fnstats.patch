@@ -40,6 +40,43 @@ index 7ffc81bdd..b01027c9e 100644
      if let Some(budget) = args.live_turn_budget_ms {
          eprintln!(
              "WARNING: the live turn's script watchdog is {budget} ms, not the engine's {} ms \
+diff --git a/third_party/boa_engine/src/builtins/eval/mod.rs b/third_party/boa_engine/src/builtins/eval/mod.rs
+index 7ddb968d6..9af2e52df 100644
+--- a/third_party/boa_engine/src/builtins/eval/mod.rs
++++ b/third_party/boa_engine/src/builtins/eval/mod.rs
+@@ -129,7 +129,12 @@ impl Eval {
+         if strict {
+             parser.set_strict();
+         }
+-        let (mut body, source) = parser.parse_eval(direct, context.interner_mut())?;
++        let __t = std::time::Instant::now(); // MEASUREMENT ONLY (EVAL-FOOTPRINT)
++        let parsed = parser.parse_eval(direct, context.interner_mut());
++        crate::fnstats::EVAL_PARSE_NS.fetch_add(__t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        crate::fnstats::EVAL_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        crate::fnstats::EVAL_SOURCE_BYTES.fetch_add(x.len() as u64 * 2, std::sync::atomic::Ordering::Relaxed);
++        let (mut body, source) = parsed?;
+ 
+         // 6. Let inFunction be false.
+         // 7. Let inMethod be false.
+@@ -278,6 +283,7 @@ impl Eval {
+         // flag of the code that made it.
+         let _detail = crate::vm::ErrorDetailScope::enter(context.vm.frame().code_block.error_detail());
+         // END HIWAVE PATCH
++        let __tc = std::time::Instant::now(); // MEASUREMENT ONLY (EVAL-FOOTPRINT)
+         let mut compiler = ByteCompiler::new(
+             js_string!("<eval>"),
+             body.strict(),
+@@ -324,7 +330,9 @@ impl Eval {
+ 
+         compiler.compile_statement_list(body.statements(), true, false);
+ 
+-        let code_block = Gc::new(compiler.finish());
++        let finished = compiler.finish();
++        crate::fnstats::EVAL_COMPILE_NS.fetch_add(__tc.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        let code_block = Gc::new(finished);
+ 
+         // Strict calls don't need extensions, since all strict eval calls push a new
+         // function environment before evaluating.
 diff --git a/third_party/boa_engine/src/bytecompiler/mod.rs b/third_party/boa_engine/src/bytecompiler/mod.rs
 index 3a2f67b17..384bc3477 100644
 --- a/third_party/boa_engine/src/bytecompiler/mod.rs
@@ -57,10 +94,10 @@ index 3a2f67b17..384bc3477 100644
              register_count,
 diff --git a/third_party/boa_engine/src/fnstats.rs b/third_party/boa_engine/src/fnstats.rs
 new file mode 100644
-index 000000000..c69aa1265
+index 000000000..29ebb6791
 --- /dev/null
 +++ b/third_party/boa_engine/src/fnstats.rs
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,24 @@
 +//! MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): counters for functions compiled and called.
 +use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 +pub static COMPILED_FNS: AtomicU64 = AtomicU64::new(0);
@@ -69,13 +106,20 @@ index 000000000..c69aa1265
 +pub static CALLED_BYTES: AtomicU64 = AtomicU64::new(0);
 +pub static PARSE_NS: AtomicU64 = AtomicU64::new(0);
 +pub static COMPILE_NS: AtomicU64 = AtomicU64::new(0);
++pub static EVAL_PARSE_NS: AtomicU64 = AtomicU64::new(0);
++pub static EVAL_COMPILE_NS: AtomicU64 = AtomicU64::new(0);
++pub static EVAL_COUNT: AtomicU64 = AtomicU64::new(0);
++pub static EVAL_SOURCE_BYTES: AtomicU64 = AtomicU64::new(0);
 +pub static SOURCE_BYTES: AtomicU64 = AtomicU64::new(0);
 +/// One line: functions compiled / called, bytecode bytes compiled / called, parse and compile milliseconds, source bytes parsed.
 +pub fn report() -> String {
 +    format!(
-+        "fnstats compiled_fns={} called_fns={} compiled_bytes={} called_bytes={} parse_ms={:.1} compile_ms={:.1} source_bytes={}",
++        "fnstats compiled_fns={} called_fns={} compiled_bytes={} called_bytes={} parse_ms={:.1} compile_ms={:.1} source_bytes={} eval_count={} eval_source_mb={:.1} eval_parse_ms={:.1} eval_compile_ms={:.1} gc_count={} gc_ms={:.1}",
 +        COMPILED_FNS.load(Relaxed), CALLED_FNS.load(Relaxed), COMPILED_BYTES.load(Relaxed), CALLED_BYTES.load(Relaxed),
-+        PARSE_NS.load(Relaxed) as f64 / 1e6, COMPILE_NS.load(Relaxed) as f64 / 1e6, SOURCE_BYTES.load(Relaxed)
++        PARSE_NS.load(Relaxed) as f64 / 1e6, COMPILE_NS.load(Relaxed) as f64 / 1e6, SOURCE_BYTES.load(Relaxed),
++        EVAL_COUNT.load(Relaxed), EVAL_SOURCE_BYTES.load(Relaxed) as f64 / 1048576.0,
++        EVAL_PARSE_NS.load(Relaxed) as f64 / 1e6, EVAL_COMPILE_NS.load(Relaxed) as f64 / 1e6,
++        boa_gc::FN_STATS_GC_COUNT.load(Relaxed), boa_gc::FN_STATS_GC_NS.load(Relaxed) as f64 / 1e6
 +    )
 +}
 diff --git a/third_party/boa_engine/src/lib.rs b/third_party/boa_engine/src/lib.rs
@@ -156,3 +200,30 @@ index a8ba2b0c8..e68e38edb 100644
          // Each function call starts with an implicit `undefined` return value.
          self.return_value = JsValue::undefined();
  
+diff --git a/third_party/boa_gc/src/lib.rs b/third_party/boa_gc/src/lib.rs
+index 28e19fe79..149eabbca 100644
+--- a/third_party/boa_gc/src/lib.rs
++++ b/third_party/boa_gc/src/lib.rs
+@@ -396,9 +396,22 @@ struct Unreachables {
+ /// Mark -> Sweep -> Finalize
+ struct Collector;
+ 
++/// MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): time spent in collections.
++pub static FN_STATS_GC_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++/// MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): number of collections.
++pub static FN_STATS_GC_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ impl Collector {
+     /// Run a collection on the full heap.
+     fn collect(gc: &mut BoaGc) {
++        // MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge).
++        let t = std::time::Instant::now();
++        Self::collect_inner(gc);
++        FN_STATS_GC_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        FN_STATS_GC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    }
++
++    fn collect_inner(gc: &mut BoaGc) {
+         gc.runtime.collections += 1;
+         // HIWAVE PATCH (gc-epoch): before anything can be freed. A reader compares epochs on the
+         // same thread as the collection that could free what it holds, so program order suffices;
