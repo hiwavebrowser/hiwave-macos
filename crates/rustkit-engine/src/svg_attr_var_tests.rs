@@ -102,6 +102,23 @@ fn fill_var_from_an_ancestor_rule() {
     assert_eq!(computed(&html).0, "rgb(242, 245, 243)");
 }
 
+/// Chrome 159 agreed on the fill in CSSOM and the actual pixels. The
+/// stylesheet paint pass used to read only the document's raw root map.
+#[test]
+fn an_author_paint_rule_uses_the_same_variables_as_an_attribute() {
+    for (css, rect, expected) in [
+        ("rect{fill:var(--c,red)}", "", (242, 245, 243, 100)),
+        ("rect{--alias:var(--c);fill:var(--alias,red)}", "", (242, 245, 243, 100)),
+        ("rect{--c:lime;fill:var(--c,red)}", "style='--c:orange'", (255, 165, 0, 100)),
+        (":root{--ink:var(--ink,red)}rect{fill:var(--ink,green)}", "", (0, 128, 0, 100)),
+    ] {
+        let html = page(css, &format!("{RECT} {rect}/>"));
+        assert_eq!(painted(&html).0, vec![expected], "{css}");
+        let (r, g, b, _) = expected;
+        assert_eq!(computed(&html).0, format!("rgb({r}, {g}, {b})"), "{css}");
+    }
+}
+
 #[test]
 fn stroke_var_from_an_ancestor_rule() {
     // Chrome 148: rgb(10, 20, 30).

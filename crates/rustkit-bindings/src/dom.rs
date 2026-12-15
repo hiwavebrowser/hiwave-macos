@@ -2200,7 +2200,7 @@ pub fn var_use_reads(property: &str) -> Option<u8> {
     }
 }
 
-/// An inline style's declarations as `name -> value` (names ASCII-lowercased, the last of a name
+/// An inline style's declarations as `name -> value` (ordinary names ASCII-lowercased, the last of a name
 /// wins), or `None` when the text holds anything a split on `;` and `:` could misread: a quote, an
 /// escape, a comment, a brace, or brackets left open across a `;`.
 fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
@@ -2217,7 +2217,11 @@ fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
             return None;
         }
         let (name, value) = declaration.split_once(':')?;
-        declarations.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        // Keep case-distinct declarations separate until their changes are
+        // classified. Otherwise a later --a can hide a write to --A.
+        let name = name.trim();
+        let name = if name.starts_with("--") { name.to_owned() } else { name.to_ascii_lowercase() };
+        declarations.insert(name, value.trim().to_string());
     }
     Some(declarations)
 }
@@ -3939,8 +3943,8 @@ pub(crate) fn install(
             let decls = host.style_decls(node.id.raw(), raw.as_deref().unwrap_or(""));
             match string_arg(args, 2).unwrap_or("") {
                 "value" | "priority" => {
-                    let name = crate::inline_style::js_trim(string_arg(args, 3).unwrap_or("")).to_lowercase();
-                    let found = decls.iter().find(|d| d.name == name);
+                    let name = crate::inline_style::property_name(string_arg(args, 3).unwrap_or(""));
+                    let found = decls.iter().find(|d| d.name == name.as_ref());
                     JsValue::String(match (string_arg(args, 2), found) {
                         (Some("value"), Some(d)) => d.value.clone(),
                         (_, Some(d)) if d.important => "important".to_string(),
@@ -6513,6 +6517,10 @@ const WRAPPERS_JS: &str = r#"
             }
             for (var i = 0; i < inline.length; i++) {
                 var name = inline.item(i);
+                // Computed custom properties come from the published set,
+                // including the empty set for invalid or cyclic values.
+                // Inline text can contain var() or lose to !important.
+                if (raw && !stale && name.indexOf('--') === 0) continue;
                 var v = inline.getPropertyValue(name);
                 if (lastOf) {
                     // An earlier declaration of the same size is overridden; a flow-relative one
@@ -6619,6 +6627,8 @@ const WRAPPERS_JS: &str = r#"
                 for (var k in COMPUTED_INITIAL) {
                     if (!(k in seen) && initialOf(m, k) !== undefined) add(k);
                 }
+                var vars = publishedVars();
+                if (vars) Object.keys(vars).forEach(add);
             }
             var webkit = [], plain = [];
             list.forEach(function (x) { (x.charCodeAt(0) === 45 ? webkit : plain).push(x); });
@@ -6626,21 +6636,25 @@ const WRAPPERS_JS: &str = r#"
             return sorted;
         }
         var cache = Object.create(null);
-        function read(n) {
+        function read(n, vars) {
             var v = cache[n];
             if (v !== undefined) return v;
             // A flow-relative size reads its physical property (horizontal-tb; LOGICAL-SIZE).
             var name = hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n;
             v = computedValue(mapFor(name), name);
-            if (v === undefined) return customValue(n);
+            if (v === undefined) return customValue(n, vars);
             return (cache[n] = v);
         }
         var decl = Object.create(CSSStyleDeclaration.prototype);
         function ro() { throw new DOMException('These styles are computed, and therefore read-only.', 'NoModificationAllowedError'); }
-        // A custom property not set inline: the cascaded (inherited) value.
-        function customValue(n) {
+        // A retained getComputedStyle object can outlive the current
+        // publication. Only share the set within one serialization.
+        function publishedVars() {
+            return mapOf('style').__vars || customVars(el);
+        }
+        function customValue(n, vars) {
             if (pseudo === null || n.indexOf('--') !== 0) return '';
-            var vars = mapOf('style').__vars || customVars(el);
+            if (vars === undefined) vars = publishedVars();
             return vars && Object.prototype.hasOwnProperty.call(vars, n) ? vars[n] : '';
         }
         var own = {
@@ -6656,7 +6670,10 @@ const WRAPPERS_JS: &str = r#"
             Object.defineProperty(decl, k, { value: own[k], writable: false, configurable: true, enumerable: false });
         });
         Object.defineProperty(decl, 'cssText', { configurable: true, enumerable: false,
-            get: function () { return names().map(function (n) { return n + ': ' + read(n) + ';'; }).join(' '); } });
+            get: function () {
+                var list = names(), vars = publishedVars();
+                return list.map(function (n) { return n + ': ' + read(n, vars) + ';'; }).join(' ');
+            } });
         Object.defineProperty(decl, 'length', { configurable: true, enumerable: false,
             get: function () { return names().length; } });
         return new Proxy(decl, {
@@ -6783,7 +6800,10 @@ const WRAPPERS_JS: &str = r#"
     var urlCode = uncurry(String.prototype.charCodeAt);
     // A property name or priority as the declaration methods compare it, with the same taken built-ins.
     var cssTrim = uncurry(String.prototype.trim), toDOMString = String;
-    function propertyName(name) { return urlLower(cssTrim(toDOMString(name))); }
+    function propertyName(name) {
+        name = cssTrim(toDOMString(name));
+        return urlCode(name, 0) === 45 && urlCode(name, 1) === 45 ? name : urlLower(name);
+    }
     function cssNewline(c) { return c === 10 || c === 13 || c === 12; }
     function cssSpace(c) { return c === 32 || c === 9 || cssNewline(c); }
     // A value without its leading and trailing CSS whitespace (space, tab, newlines; not NBSP or the other
@@ -7015,7 +7035,7 @@ const WRAPPERS_JS: &str = r#"
         splitDecls(text).forEach(function (d) {
             var i = d.indexOf(':');
             if (i < 0) return;
-            var name = d.slice(0, i).trim().toLowerCase(), value = cssTrimValue(d.slice(i + 1));
+            var name = propertyName(d.slice(0, i)), value = cssTrimValue(d.slice(i + 1));
             var important = /!\s*important$/i.test(value);
             if (important) value = value.replace(/\s*!\s*important$/i, '');
             if (!name || !value) return;
@@ -7038,7 +7058,7 @@ const WRAPPERS_JS: &str = r#"
             if (n === 2) return false;
             for (i = 2; i < n; i++) {
                 var k = strCode(name, i);
-                if (!isLowerAlpha(k) && !isDigit(k) && k !== 45 && k !== 95) return false;
+                if (!isLowerAlpha(k) && !(k >= 65 && k <= 90) && !isDigit(k) && k !== 45 && k !== 95) return false;
             }
             return true;
         }
@@ -7095,6 +7115,7 @@ const WRAPPERS_JS: &str = r#"
     }
     function cssNameOf(prop) {
         if (prop === 'cssFloat') return 'float';
+        if (strCode(prop, 0) === 45 && strCode(prop, 1) === 45) return prop;
         var out = '', dash = false, i;
         for (i = 0; i < prop.length; i++) if (strCode(prop, i) === 45) { dash = true; break; }
         if (dash) return strLower(prop);

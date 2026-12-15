@@ -1,0 +1,296 @@
+//! Chrome 159.0.8154.58 widths from the same documents. Read geometry
+//! through script so the tests cover both the cascade and layout.
+
+use super::*;
+
+fn load(page: &str) -> (Engine, EngineViewId) {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds::new(0, 0, 800, 600))
+        .expect("headless view");
+    engine.load_html(view, page).expect("load HTML");
+    (engine, view)
+}
+
+fn assert_widths(engine: &mut Engine, view: EngineViewId, cases: &[(&str, u32)]) {
+    for (id, width) in cases {
+        let script = format!("String(document.getElementById('{id}').offsetWidth)");
+        let got = engine.execute_script(view, &script).expect("read width");
+        assert_eq!(got, format!("String(\"{width}\")"), "#{id}");
+    }
+}
+
+#[test]
+fn css_wide_keywords_replace_earlier_values_and_the_root_has_no_parent() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>
+    :root { --root: 64px; --root: inherit }
+    body { --x: 45px; --base: 19px; --alias: var(--base) }
+    div { width: var(--x, 28px) }
+    #inherit { --x: 33px; --x: INHERIT }
+    #initial { --x: initial }
+    #revert { --x: 31px; --x: revert }
+    #root { width: var(--root, 23px) }
+    #alias { --base: 88px; width: var(--alias) }
+    </style>
+    <div id=inherit></div><div id=initial></div><div id=revert></div>
+    <div id=unset style="--x:31px;--x:unset"></div>
+    <div id=root></div><div id=alias></div>"#,
+    );
+    assert_widths(
+        &mut engine,
+        view,
+        &[
+            ("inherit", 45),
+            ("initial", 28),
+            ("revert", 45),
+            ("unset", 45),
+            ("root", 23),
+            ("alias", 19),
+        ],
+    );
+}
+
+#[test]
+fn revert_layer_removes_the_winning_layer_and_keeps_lower_layers() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>
+    @layer base, theme;
+    @layer base { div { --x: 22px } }
+    @layer theme {
+        #normal { --x: 11px; --x: revert-layer }
+        #important { --x: 12px; --x: revert-layer !important }
+        #later { --x: revert-layer; --x: 33px }
+    }
+    div { width: var(--x, 44px) }
+    </style>
+    <div id=normal></div><div id=important></div><div id=later></div>
+    <div id=inline style="--x:14px;--x:revert-layer"></div>"#,
+    );
+    assert_widths(
+        &mut engine,
+        view,
+        &[
+            ("normal", 22),
+            ("important", 22),
+            ("later", 33),
+            ("inline", 22),
+        ],
+    );
+}
+
+#[test]
+fn aliases_see_registered_defaults_and_invalid_values_before_substitution() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>
+    @property --x { syntax: "<length>"; inherits: false; initial-value: 12px }
+    body { --x: 45px }
+    div { --alias: var(--x, 34px); width: var(--alias, 56px) }
+    #invalid { --x: bogus }
+    #cycle { --x: var(--x) }
+    #inherit { --x: inherit }
+    </style>
+    <div id=default></div><div id=invalid></div><div id=cycle></div>
+    <div id=inherit></div><div id=unset style="--x:unset"></div>"#,
+    );
+    assert_widths(
+        &mut engine,
+        view,
+        &[
+            ("default", 12),
+            ("invalid", 12),
+            ("cycle", 12),
+            ("inherit", 45),
+            ("unset", 12),
+        ],
+    );
+}
+
+#[test]
+fn only_cycle_members_are_invalid_and_a_script_can_break_the_cycle() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>
+    body { --a: 41px }
+    div { --alias: var(--a, 27px); width: var(--alias, 28px) }
+    #self { --a: var(--a, 12px) }
+    #mutual { --a: var(--b); --b: var(--a, 11px) }
+    #nested { --a: var(--b); --b: var(--b); --alias: var(--a, var(--b, 39px)) }
+    </style>
+    <div id=self></div><div id=mutual></div><div id=nested></div>"#,
+    );
+    assert_widths(
+        &mut engine,
+        view,
+        &[("self", 27), ("mutual", 27), ("nested", 39)],
+    );
+
+    let got = engine
+        .execute_script(
+            view,
+            r#"var el = document.getElementById('mutual');
+            el.style.setProperty('--b', '52px');
+            var resolved = el.offsetWidth;
+            el.style.removeProperty('--b');
+            [resolved, el.offsetWidth].join('|')"#,
+        )
+        .expect("break and restore cycle");
+    assert_eq!(got, "String(\"52|27\")");
+}
+
+#[test]
+fn changing_color_with_an_uppercase_variable_still_invalidates_width() {
+    // The lower-case declaration used to hide the first change. Color then
+    // kept the entire mutation on the paint-only path, leaving width at 20.
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>#t { width:var(--A) }</style>
+        <div id=t style="--A:20px;--a:10px;color:red"></div>"#,
+    );
+    assert_widths(&mut engine, view, &[("t", 20)]);
+    let got = engine
+        .execute_script(
+            view,
+            r#"var el = document.getElementById("t");
+            el.setAttribute("style", "--A:60px;--a:10px;color:blue");
+            String(el.offsetWidth)"#,
+        )
+        .expect("synchronous geometry after a mixed edit");
+    assert_eq!(got, "String(\"60\")");
+}
+
+#[test]
+fn invalid_sizes_after_substitution_reset_an_earlier_size() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>
+        body{width:500px}
+        div{width:35px;width:var(--a,28px)}
+        #bad{--a:bogus} #empty{--a: }
+        #inline{width:35px}
+        </style><div id=bad></div><div id=empty></div>
+        <div id=inline style="--a:bogus;width:var(--a)"></div>"#,
+    );
+    assert_widths(
+        &mut engine,
+        view,
+        &[("bad", 500), ("empty", 500), ("inline", 500)],
+    );
+}
+
+#[test]
+fn var_functions_ignore_strings_and_only_visit_a_selected_fallback() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>
+        body{width:500px;--b:64px} div{width:var(--a,28px)}
+        #quoted{--x:"var(--x)";--a:var(--x,27px)}
+        #upper{--a:VAR(--b)}
+        #conditional{--a:var(--b,var(--a))}
+        #required{--a:var(--absent,var(--a))}
+        </style><div id=quoted></div><div id=upper></div>
+        <div id=conditional></div><div id=required></div>"#,
+    );
+    assert_widths(
+        &mut engine,
+        view,
+        &[
+            ("quoted", 500),
+            ("upper", 64),
+            ("conditional", 64),
+            ("required", 28),
+        ],
+    );
+}
+
+#[test]
+fn important_revert_layer_does_not_select_a_later_important_layer() {
+    let (mut engine, view) = load(
+        r#"<!doctype html><style>body{--x:45px}div{width:var(--x,28px)}
+        @layer first{div{--x:54px!important;--x:revert-layer!important}}
+        @layer last{div{--x:31px!important}}</style><div id=test></div>"#,
+    );
+    assert_widths(&mut engine, view, &[("test", 45)]);
+}
+
+// Chrome 159.0.8154.59 gave the same widths for all six orders.
+// A cycle may close through a dependency whose own frame already returned.
+// Only a selected fallback can introduce a new edge.
+#[test]
+fn overlapping_cycles_are_independent_of_declaration_order() {
+    for (a, b, c, expected) in [
+        ("var(--b) var(--c)", "var(--a)", "var(--b,27px)", "28px"),
+        ("var(--a) var(--c)", "var(--a)", "var(--b,27px)", "28px"),
+        ("var(--b,var(--c))", "var(--a)", "var(--a,27px)", "27px"),
+        ("var(--b,var(--c))", "var(--b)", "var(--a,27px)", "28px"),
+        (
+            "var(--missing,var(--b)) var(--c)",
+            "var(--a)",
+            "var(--b,27px)",
+            "28px",
+        ),
+    ] {
+        let a = ("--a", Some(a));
+        let b = ("--b", Some(b));
+        let c = ("--c", Some(c));
+        for order in [
+            [a, b, c],
+            [a, c, b],
+            [b, a, c],
+            [b, c, a],
+            [c, a, b],
+            [c, b, a],
+        ] {
+            let mut declarations = Vec::from(order);
+            declarations.push(("--width", Some("var(--c,28px)")));
+            let values = Engine::element_custom_properties(&Arc::default(), &declarations);
+            assert_eq!(values.get("--width"), Some(expected), "{order:?}");
+        }
+    }
+}
+
+#[test]
+fn a_deep_local_chain_does_not_poison_independent_reads_of_its_tail() {
+    let n = VAR_MAX_NESTING + 2;
+    let chain: Vec<_> = (0..n)
+        .map(|i| (format!("--x{i}"), format!("var(--x{})", i + 1)))
+        .collect();
+    let end = format!("--x{n}");
+    let mut refs: Vec<_> = chain
+        .iter()
+        .map(|(k, v)| (k.as_str(), Some(v.as_str())))
+        .collect();
+    refs.push((&end, Some("42px")));
+    let values = Engine::element_custom_properties(&Arc::default(), &refs);
+    assert_eq!(values.get(&format!("--x{VAR_MAX_NESTING}")), Some("42px"));
+    assert_eq!(values.get("--x0"), Some("42px"));
+}
+
+#[test]
+fn the_output_limit_is_inclusive_and_counts_token_separators() {
+    let full = "x".repeat(VAR_EXPANSION_BUDGET);
+    let almost = "x".repeat(VAR_EXPANSION_BUDGET - 1);
+    let props = Engine::element_custom_properties(
+        &Arc::default(),
+        &[
+            ("--full", Some(&full)),
+            ("--almost", Some(&almost)),
+            ("--at", Some("var(--full)")),
+            ("--over", Some("var(--almost)x")),
+            ("--missing", Some("var(--over,32px)")),
+        ],
+    );
+    assert_eq!(props.get("--at").map(str::len), Some(VAR_EXPANSION_BUDGET));
+    assert_eq!(props.get("--missing"), Some("32px"));
+    let vars = HashMap::from([("--x".to_string(), full)]);
+    let mut invalid = false;
+    let _ = substitute_css_vars("var(--x)é", &vars, None, &mut invalid);
+    assert!(invalid);
+}
+
+#[test]
+fn raw_expansion_bounds_work_even_for_empty_values() {
+    let mut vars = HashMap::from([("--x0".to_string(), String::new())]);
+    for i in 0..17 {
+        vars.insert(format!("--x{}", i + 1), format!("var(--x{i})var(--x{i})"));
+    }
+    let mut invalid = false;
+    let _ = substitute_css_vars("var(--x17)", &vars, None, &mut invalid);
+    assert!(invalid);
+}
