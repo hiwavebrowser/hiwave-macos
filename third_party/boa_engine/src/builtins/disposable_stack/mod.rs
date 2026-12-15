@@ -239,7 +239,7 @@ fn await_then(state: &Shared, value: JsValue, context: &mut Context) -> JsResult
         context.realm(),
         NativeFunction::from_copy_closure_with_captures(
             |_this, _args, state: &Shared, context| {
-                run_dispose(state, context);
+                continue_dispose(state, context)?;
                 Ok(JsValue::undefined())
             },
             state.clone(),
@@ -253,7 +253,7 @@ fn await_then(state: &Shared, value: JsValue, context: &mut Context) -> JsResult
         NativeFunction::from_copy_closure_with_captures(
             |_this, args, state: &Shared, context| {
                 record(state, args.get_or_undefined(0).clone(), context);
-                run_dispose(state, context);
+                continue_dispose(state, context)?;
                 Ok(JsValue::undefined())
             },
             state.clone(),
@@ -324,17 +324,6 @@ fn continue_dispose(state: &Shared, context: &mut Context) -> JsResult<()> {
         None => capability.resolve().call(&JsValue::undefined(), &[JsValue::undefined()], context)?,
     };
     Ok(())
-}
-
-/// `continue_dispose` where nothing can take its error: an engine error (not a script throw) rejects the
-/// promise `disposeAsync` returned, with that error.
-fn run_dispose(state: &Shared, context: &mut Context) {
-    if let Err(e) = continue_dispose(state, context) {
-        let capability = state.borrow().capability.clone();
-        if let Ok(reason) = e.into_opaque(context) {
-            drop(capability.reject().call(&JsValue::undefined(), &[reason], context));
-        }
-    }
 }
 
 // ---- the shared methods, generic over the two stacks ----
@@ -597,7 +586,7 @@ impl AsyncDisposableStack {
             has_awaited: false,
             capability,
         }));
-        run_dispose(&state, context);
+        continue_dispose(&state, context)?;
         Ok(promise)
     }
 }
