@@ -207,7 +207,10 @@ impl WasmRealm {
         match self.top_caller() {
             // SAFETY: the pointer is the `Caller` of a host function running
             // below us on this thread; it lives until that host function
-            // returns, which is after `f` (the host function called us).
+            // returns, which is after `f` (the host function called us). It
+            // is on `CALLERS` only while that host function runs: `push_caller`'s
+            // guard takes it off on every exit, an unwind included, so a pointer
+            // read here never outlives its frame.
             Some(caller) => f(unsafe { &mut *caller }),
             None => f(&mut *self.store.borrow_mut()),
         }
@@ -489,6 +492,38 @@ fn run_in_slices(
     }
 }
 
+/// Puts `raw` on this realm's `CALLERS` stack and returns the guard that takes it off again.
+///
+/// The push and the pop are one thing so a path cannot have one without the other. A host function
+/// whose JS call panicked used to leave its `*mut Caller` on the stack: the next `with_store` on this
+/// thread (a later call into the realm, after the panic was caught) built a `&mut Caller` from a pointer
+/// into a dead frame, a use-after-free (Miri, Tree Borrows: "constructing invalid value of type
+/// &mut Caller<HostData>: dangling reference").
+fn push_caller(realm: u64, raw: *mut Caller) -> PopCaller {
+    CALLERS.with(|c| c.borrow_mut().entry(realm).or_default().push(raw));
+    PopCaller { realm }
+}
+
+/// Pops this realm's innermost `CALLERS` entry when it goes out of scope, on every path.
+struct PopCaller {
+    realm: u64,
+}
+
+impl Drop for PopCaller {
+    fn drop(&mut self) {
+        // `try_with` and `try_borrow_mut`: this can run while the thread unwinds or exits, and a
+        // second panic there would abort. If the entry cannot be reached the realm's own drop
+        // removes the whole vector.
+        let _ = CALLERS.try_with(|c| {
+            if let Ok(mut map) = c.try_borrow_mut() {
+                if let Some(v) = map.get_mut(&self.realm) {
+                    v.pop();
+                }
+            }
+        });
+    }
+}
+
 /// The host function for import `index` of type `ty`: calls the JS function
 /// in the context of the call level that started the wasm below us.
 fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, index: usize) -> wasmi::Func {
@@ -510,13 +545,10 @@ fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, ind
         // This host function's `Caller` is the one a nested export call (or
         // an instantiation) of this realm goes through, while the JS runs.
         let raw = (&mut caller as *mut wasmi::Caller<'_, HostData>).cast::<Caller>();
-        CALLERS.with(|c| c.borrow_mut().entry(realm).or_default().push(raw));
+        // Popped when this scope ends by any path, an unwind included: the JS call below can
+        // panic, and an entry left behind points at a `Caller` that dies with this frame.
+        let _live = push_caller(realm, raw);
         let returned = function.call(&JsValue::undefined(), &args, context);
-        CALLERS.with(|c| {
-            if let Some(v) = c.borrow_mut().get_mut(&realm) {
-                v.pop();
-            }
-        });
         let converted = returned.and_then(|value| match result_types.len() {
             0 => Ok(()),
             1 => {
@@ -1066,6 +1098,43 @@ mod tests {
     use super::export_func_indices;
 
     const HEADER: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0];
+
+    /// WASM-CALLER-UNWIND. The host function's own panic cannot be driven through wasmi here (its
+    /// `call_imported` handler cannot unwind, so a panic aborts the process in this build); the
+    /// push/pop pair is tested as the unit it is, and Miri's host_func probe covers the whole path.
+    fn live_callers(realm: u64) -> usize {
+        super::CALLERS.with(|c| c.borrow().get(&realm).map_or(0, Vec::len))
+    }
+
+    #[test]
+    fn a_pushed_caller_is_popped_when_its_scope_unwinds() {
+        let realm = 9_000_001;
+        let mut fake = 0u8;
+        let raw = (&mut fake as *mut u8).cast::<super::Caller>();
+        // The raw pointer is never dereferenced; only the stack of pointers is under test.
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _live = super::push_caller(realm, raw);
+            assert_eq!(live_callers(realm), 1, "the entry is there while the host function runs");
+            panic!("the JS call panicked");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(live_callers(realm), 0, "a panic left the entry behind: with_store would use a dangling Caller");
+    }
+
+    #[test]
+    fn nested_callers_pop_in_order_on_the_normal_path() {
+        let realm = 9_000_002;
+        let (mut a, mut b) = (0u8, 0u8);
+        let (pa, pb) = ((&mut a as *mut u8).cast::<super::Caller>(), (&mut b as *mut u8).cast::<super::Caller>());
+        let outer = super::push_caller(realm, pa);
+        let inner = super::push_caller(realm, pb);
+        let top = || super::CALLERS.with(|c| c.borrow().get(&realm).and_then(|v| v.last().copied()));
+        assert_eq!(top(), Some(pb));
+        drop(inner);
+        assert_eq!(top(), Some(pa), "the outer host function is the top again");
+        drop(outer);
+        assert_eq!(live_callers(realm), 0);
+    }
 
     fn with_sections(sections: &[(u8, &[u8])]) -> Vec<u8> {
         let mut out = HEADER.to_vec();
