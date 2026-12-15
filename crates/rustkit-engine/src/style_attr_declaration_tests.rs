@@ -33,7 +33,7 @@ fn an_inline_data_url_reaches_the_computed_style() {
     let attr = format!("background-image:url({url});mask-image:url('{url}');color:rgb(0, 128, 0)");
     let mut style = ComputedStyle::default();
     let vars: HashMap<String, String> = HashMap::new();
-    engine.lctx.apply_inline_style(&mut style, None, &attr, &vars, &mut ChPending::default(), false);
+    engine.lctx.apply_inline_style(&mut style, None, &attr, &vars, &mut ChMetrics::default(), false);
     let lines = computed_style_lines(&LayoutBox::new(rustkit_layout::BoxType::Block, style));
     let row = |name: &str| {
         lines
@@ -61,7 +61,7 @@ fn an_inline_bad_url_is_dropped_and_the_next_declaration_applies() {
     ] {
         let mut style = ComputedStyle::default();
         let vars: HashMap<String, String> = HashMap::new();
-        engine.lctx.apply_inline_style(&mut style, None, attr, &vars, &mut ChPending::default(), false);
+        engine.lctx.apply_inline_style(&mut style, None, attr, &vars, &mut ChMetrics::default(), false);
         assert!(style.background_layers.is_empty(), "{attr}");
         let lines = computed_style_lines(&LayoutBox::new(rustkit_layout::BoxType::Block, style));
         assert!(lines.contains("\ncolor\trgb(0, 128, 0)"), "{attr}");
@@ -88,7 +88,7 @@ fn a_missing_var_without_fallback_unsets_the_declaration() {
          background-color:red;background-color:var(--missing);\
          color:red;color:var(--missing)",
         &vars,
-        &mut ChPending::default(),
+        &mut ChMetrics::default(),
         false,
     );
     assert!(
@@ -110,7 +110,7 @@ fn a_missing_var_without_fallback_unsets_the_declaration() {
         None,
         "width:10px;width:var(--missing, 40px);background-color:var(--missing, rgb(0, 0, 255))",
         &vars,
-        &mut ChPending::default(),
+        &mut ChMetrics::default(),
         false,
     );
     assert_eq!(style.width, rustkit_css::Length::Px(40.0));
@@ -130,7 +130,7 @@ fn a_rejected_background_image_keeps_the_earlier_image() {
             let attr = format!("background-image:url({url});{property}:{bad}");
             let mut style = ComputedStyle::default();
             let vars: HashMap<String, String> = HashMap::new();
-            engine.lctx.apply_inline_style(&mut style, None, &attr, &vars, &mut ChPending::default(), false);
+            engine.lctx.apply_inline_style(&mut style, None, &attr, &vars, &mut ChMetrics::default(), false);
             let lines = computed_style_lines(&LayoutBox::new(rustkit_layout::BoxType::Block, style));
             assert!(lines.contains(&format!("\nbackground-image\turl(\"{url}\")")), "{attr}");
         }

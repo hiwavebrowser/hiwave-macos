@@ -64,6 +64,112 @@ fn pump_for(rt: &Runtime, engine: &mut Engine, view: EngineViewId, ms: u64) {
     }
 }
 
+/// A synchronous read must not wait for the next live turn to drop a sheet.
+/// An earlier removed link used to win over B as an unmatched external.
+#[test]
+fn a_script_read_uses_only_current_stylesheet_owners() {
+    for (tail, edit, expected) in [
+        ("<link rel=stylesheet href=/b.css>", "a.remove()", "55"),
+        ("", "a.remove()", "10"),
+        ("", "a.disabled=true", "10"),
+        ("", "a.setAttribute('disabled','')", "10"),
+        ("", "a.sheet.disabled=true", "10"),
+        ("", "a.rel='preload'", "10"),
+        ("", "a.removeAttribute('href')", "10"),
+    ] {
+        let head = format!("<style>#t{{width:10px}}</style><link id=a rel=stylesheet href=/a.css>{tail}");
+        let (mut engine, view, _server, rt) = served(&head, "");
+        let result = engine
+            .execute_script(
+                view,
+                &format!("var a=document.getElementById('a'); {edit}; String(document.getElementById('t').offsetWidth)"),
+            )
+            .expect("mutate and force layout");
+        assert_eq!(result, format!("String(\"{expected}\")"), "same task after {edit}");
+        assert_eq!(width(&mut engine, view), expected, "next script after {edit}");
+        rt.block_on(engine.pump_live(view, 16));
+        assert_eq!(width(&mut engine, view), expected, "after link sync for {edit}");
+    }
+}
+
+#[test]
+fn a_moved_link_rejoins_at_its_new_position_after_the_current_script() {
+    for (tail, edit, during) in [
+        ("", "document.head.appendChild(a)", "10"),
+        ("", "a.remove(); document.head.appendChild(a)", "10"),
+        ("", "a.disabled=true; a.disabled=false", "10"),
+        ("<link rel=stylesheet href=/b.css>", "document.head.appendChild(a)", "55"),
+    ] {
+        let head = format!("<style>#t{{width:10px}}</style><link id=a rel=stylesheet href=/a.css>{tail}");
+        let (mut engine, view, server, rt) = served(&head, "");
+        let value = engine
+            .execute_script(
+                view,
+                &format!("var a=document.getElementById('a'); {edit}; [document.getElementById('t').offsetWidth, a.sheet===null].join('|')"),
+            )
+            .unwrap();
+        assert_eq!(value, format!("String(\"{during}|true\")"), "{edit}");
+        assert_eq!(pump_until(&rt, &mut engine, view, "77"), "77", "{edit}");
+        assert_eq!(server.served("/a.css").len(), 1, "the cached resource is reused");
+    }
+}
+
+#[test]
+fn linked_sheet_disabled_belongs_only_to_the_current_sheet() {
+    let (mut engine, view, server, rt) =
+        served("<style>#t{width:10px}</style><link id=a rel=stylesheet href=/a.css>", "");
+    engine.execute_script(view, "var a=document.getElementById('a'), old=a.sheet; old.disabled=true").unwrap();
+    assert_eq!(width(&mut engine, view), "10");
+    engine.execute_script(view, "old.disabled=false").unwrap();
+    assert_eq!(width(&mut engine, view), "77");
+    engine.execute_script(view, "old.disabled=true; a.href='/b.css'").unwrap();
+    assert_eq!(pump_until(&rt, &mut engine, view, "55"), "55");
+    assert_eq!(
+        engine.execute_script(view, "old.ownerNode === null && old !== a.sheet && old.cssRules.length === 1").unwrap(),
+        "Boolean(true)"
+    );
+    engine.execute_script(view, "old.disabled=false; old.disabled=true").unwrap();
+    assert_eq!(width(&mut engine, view), "55", "detached wrapper cannot disable B");
+    assert_eq!(server.served("/a.css").len(), 1);
+}
+
+#[test]
+fn a_style_reactivated_after_a_type_change_owns_a_fresh_sheet() {
+    let (mut engine, view, _server, _rt) =
+        served("<style>#t{width:10px}</style><style id=a>#t{width:77px}</style>", "");
+    engine.execute_script(view, "var a=document.getElementById('a'), old=a.sheet; old.disabled=true").unwrap();
+    assert_eq!(width(&mut engine, view), "10");
+    engine.execute_script(view, "a.setAttribute('type','text/plain'); a.setAttribute('type','text/css')").unwrap();
+    assert_eq!(width(&mut engine, view), "77");
+    engine.execute_script(view, "old.disabled=false; old.disabled=true").unwrap();
+    assert_eq!(width(&mut engine, view), "77");
+}
+
+#[test]
+fn stylesheet_rel_is_a_token_list_and_inert_styles_do_not_win() {
+    for (markup, want) in [
+        ("<link rel='  StYlEsHeEt  ' href=/a.css>", "77"),
+        ("<link rel='preload stylesheet' as=style href=/a.css>", "77"),
+        ("<link rel='alternate stylesheet' title=Other href=/a.css>", "10"),
+        ("<link rel='not-stylesheet' href=/a.css>", "10"),
+        ("<style type=text/plain>#t{width:77px}</style>", "10"),
+        ("<style type=TEXT/CSS>#t{width:77px}</style>", "77"),
+    ] {
+        let head = format!("<style>#t{{width:10px}}</style>{markup}");
+        let (mut engine, view, _server, _rt) = served(&head, "");
+        assert_eq!(width(&mut engine, view), want, "{markup}");
+    }
+}
+
+#[test]
+fn an_ownerless_external_still_follows_the_document_sheets() {
+    let doc = Document::parse_html("<style>#t{width:10px}</style>").unwrap();
+    let style = doc.get_elements_by_tag_name("style")[0].id;
+    let inline = vec![(style, Rc::new(Stylesheet::parse("#t{width:10px}").unwrap()))];
+    let order = sheet_document_order(&doc, &inline, 1, &[], true);
+    assert_eq!(order, vec![(SheetRef::Inline(0), String::new()), (SheetRef::External(0), String::new())]);
+}
+
 #[test]
 fn style_and_link_sheets_cascade_in_document_order() {
     let cases = [

@@ -103,6 +103,63 @@ fn a_script_after_a_linked_sheet_reads_the_box_the_sheet_sized() {
     assert_eq!(out(&mut engine, view), "R:256 46 256 46 250px");
 }
 
+const BEFORE_STYLE: &str = r#"<!doctype html><style>#box{width:10px;color:rgb(10,20,30)}</style>
+    <div id=box></div><div id=out></div><script>
+    var box=document.getElementById('box'), out=document.getElementById('out');
+    var value=[document.styleSheets.length, getComputedStyle(box).color, box.offsetWidth];
+    box.style.height=box.offsetWidth+'px';
+    </script><style>#box{width:77px;color:rgb(40,50,60)}</style>
+    <script>out.textContent=value.concat(document.styleSheets.length,box.offsetWidth,box.offsetHeight).join('|')</script>"#;
+
+#[test]
+fn parser_reads_see_only_earlier_sheets_and_later_scripts_see_the_rest() {
+    let want = "1|rgb(10, 20, 30)|10|2|77|10";
+    let (mut engine, view) = load_html(BEFORE_STYLE);
+    assert_eq!(out(&mut engine, view), want, "inline load");
+
+    let server = serve_routes(vec![("/", "text/html", BEFORE_STYLE.to_string())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = view_of(&mut engine);
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    runtime().block_on(engine.load_url(view, url)).expect("load_url");
+    assert_eq!(out(&mut engine, view), want, "URL load");
+}
+
+#[test]
+fn between_links_a_classic_script_can_add_its_own_sheet_and_defer_sees_both_links() {
+    let page = r#"<!doctype html><link rel=stylesheet href=a.css>
+        <script defer src=deferred.js></script><div id=box></div><div id=out></div>
+        <script>
+        var box=document.getElementById('box'), out=document.getElementById('out');
+        var before=[document.styleSheets.length,box.offsetWidth];
+        var added=document.createElement('style');
+        added.textContent='#box{width:33px}';
+        document.head.appendChild(added);
+        before.push(box.offsetWidth);
+        </script><link rel=stylesheet href=b.css>"#;
+    let server = serve_routes(vec![
+        ("/", "text/html", page.to_string()),
+        ("/a.css", "text/css", "#box{width:77px}".to_string()),
+        ("/b.css", "text/css", "#box{width:55px}".to_string()),
+        ("/deferred.js", "text/javascript",
+         "out.textContent=before.concat(document.styleSheets.length,box.offsetWidth).join('|')".to_string()),
+    ]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = view_of(&mut engine);
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    runtime().block_on(engine.load_url(view, url)).expect("load_url");
+    assert_eq!(out(&mut engine, view), "1|77|33|3|55");
+}
+
+#[test]
+fn parser_view_is_restored_after_a_read_only_script_throws() {
+    let (mut engine, view) = load_html(r#"<!doctype html><style>#box{width:10px}</style>
+        <div id=box></div><script>var box=document.getElementById('box');
+        var early=box.offsetWidth; throw Error('intentional');</script><style>#box{width:77px}</style>"#);
+    let got = engine.execute_script(view, "[early,box.offsetWidth,document.styleSheets.length].join('|')").unwrap();
+    assert_eq!(got, "String(\"10|77|2\")");
+}
+
 #[test]
 fn a_resize_observer_callback_writes_and_reads_once_without_recursing() {
     // The callback writes the box's width and reads it back (a forced layout
