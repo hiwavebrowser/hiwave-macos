@@ -226,3 +226,25 @@ fn timing_of_render_and_scroll_on_a_large_page() {
         median_ms(copy)
     );
 }
+
+/// PANEL-FOLLOWUPS (4): the renderer's record of what it drew is the edit when a panel edit was
+/// drawn: the replacement's address and the edited list's length. It recorded the base list the edit
+/// was drawn around, so a test could not tell an edit's frame from its base's.
+#[test]
+fn a_panel_edit_is_recorded_as_the_edit_not_the_list_it_was_drawn_around() {
+    let (mut engine, view, _server) = load(
+        "<div id=s style='overflow:auto;width:200px;height:100px'><div style='height:900px;background:#08f'>panel</div></div>",
+    );
+    let base = list_ptr(&engine, view);
+    engine.execute_script(view, "document.getElementById('s').scrollTo(0, 60)").unwrap();
+    let list = engine.views[&view].display_list.clone().unwrap();
+    let (edit_base, _, replacement) = list.commands.panel_edit().expect("a scrolled panel is an edit");
+    let (replacement_ptr, base_ptr) = (replacement.as_ptr(), edit_base.commands.as_ptr());
+    assert_eq!(base_ptr, base.0, "the edit is around the page's list");
+    let viewhost_id = engine.views[&view].viewhost_id;
+    engine.presenter.as_mut().expect("window presenter").draw_scrolled(viewhost_id, &list, (0.0, 0.0), None).expect("draw");
+    let (drawn, len) = last_drawn(&mut engine);
+    assert_eq!(drawn, replacement_ptr, "the edit's replacement was presented");
+    assert_ne!(drawn, base_ptr, "not the list under it");
+    assert_eq!(len, list.commands.len(), "and the edited list's length");
+}
