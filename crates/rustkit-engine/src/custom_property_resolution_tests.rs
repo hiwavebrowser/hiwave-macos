@@ -320,16 +320,16 @@ fn a_url_or_string_token_over_the_byte_budget_stays_valid() {
     assert_eq!(props.get("--use-string"), Some(string.as_str()));
 }
 
-/// The ceiling that replaces the byte budget for those tokens still stops fan-out: each level doubles a 70 KB url.
+/// The ceiling that replaces the byte budget for those tokens still stops fan-out: each level doubles a 2 KB url.
 #[test]
 fn fan_out_of_a_long_url_token_is_still_bounded() {
-    let url = format!("url(data:image/png;base64,{})", "A".repeat(70_000));
+    let url = format!("url(data:image/png;base64,{})", "A".repeat(2_000));
     let mut vars = HashMap::from([("--v0".to_string(), url)]);
     for i in 1..40 {
         vars.insert(format!("--v{i}"), format!("var(--v{p}) var(--v{p})", p = i - 1));
     }
     let mut invalid = false;
     let out = substitute_css_vars("var(--v39)", &vars, None, &mut invalid);
-    assert!(invalid, "2^39 copies of a 70 KB token must be invalid");
-    assert!(out.len() <= 64 * 1024 * 1024, "len {}", out.len());
+    assert!(invalid, "2^39 copies of a 2 KB token must be invalid");
+    assert!(out.len() <= 4 * 1024 * 1024, "len {}", out.len());
 }

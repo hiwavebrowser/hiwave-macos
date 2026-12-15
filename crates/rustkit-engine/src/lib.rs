@@ -60418,10 +60418,61 @@ mod aspect_ratio_empty_block_tests {
     }
 }
 
-/// Upper bound on the bytes a single `var()` expansion may produce. Real
-/// pages stay far below it (a long box-shadow chain is a few hundred bytes);
-/// it only stops pathological exponential fan-out.
+/// Upper bound on what a single `var()` expansion may produce, in bytes, where a quoted string and an
+/// unquoted `url()` count as one (see [`budget_cost`]). Real pages stay far below it (a long box-shadow chain is
+/// a few hundred bytes); it only stops pathological exponential fan-out. Blink's own limit is 65,536 tokens, and
+/// a data URI is one token however long it is, so it must not count by its length.
 const VAR_EXPANSION_BUDGET: usize = 64 * 1024;
+
+/// The memory ceiling behind [`VAR_EXPANSION_BUDGET`]: no frame's output is ever longer than this many bytes,
+/// whatever its tokens cost, so a fan-out of long `url()` tokens still stops.
+const VAR_EXPANSION_BYTES: usize = 4 * 1024 * 1024;
+
+/// What `s` costs against [`VAR_EXPANSION_BUDGET`]: one per byte, except that a quoted string and an unquoted
+/// `url(...)` token cost one each (they are one CSS token), as in Blink's token-counted substitution limit.
+fn budget_cost(s: &str) -> usize {
+    if !s.contains(['"', '\'']) && !s.contains('(') {
+        return s.len();
+    }
+    let b = s.as_bytes();
+    let (mut i, mut cost) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != q {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                cost += 1;
+            }
+            b'u' | b'U' if b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"url("))
+                && !(i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'-' | b'_'))) =>
+            {
+                let mut j = i + 4;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if matches!(b.get(j), Some(b'"' | b'\'')) || j >= b.len() {
+                    // `url("...")`: the string is the one token, the rest are bytes.
+                    cost += j - i;
+                    i = j;
+                } else {
+                    while j < b.len() && b[j] != b')' {
+                        j += if b[j] == b'\\' { 2 } else { 1 };
+                    }
+                    i = (j + 1).min(b.len());
+                    cost += 1;
+                }
+            }
+            _ => {
+                i += 1;
+                cost += 1;
+            }
+        }
+    }
+    cost
+}
 
 /// Replace each `light-dark(<light>, <dark>)` with its light argument (CSS
 /// Color 5 §8.1). RustKit renders the light scheme and does not track
@@ -60570,7 +60621,12 @@ fn substitute_css_vars<'v>(
     let mut raw_steps = VAR_EXPANSION_BUDGET;
     let mut budget = VAR_EXPANSION_BUDGET;
     fn push(frame: &mut Frame<'_>, s: &str, budget: &mut usize) {
-        if let Some(left) = budget.checked_sub(s.len()) {
+        // A spent budget (or the ceiling) stays spent: nothing more is costed, scanned or copied.
+        if *budget == 0 {
+            frame.invalid |= !s.is_empty();
+            return;
+        }
+        if let Some(left) = budget.checked_sub(budget_cost(s)).filter(|_| frame.out.len() + s.len() <= VAR_EXPANSION_BYTES) {
             *budget = left;
             frame.out.push_str(s);
         } else {
