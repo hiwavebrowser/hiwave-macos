@@ -1551,6 +1551,9 @@ pub enum DomDirty {
 /// read inside the task asks, to lay the page out first (forced layout).
 #[derive(Debug, Default)]
 pub(crate) struct DirtyMark {
+    /// A parser script has a restricted sheet list. Invalidate lazily on
+    /// its first style or geometry read, so other scripts add no layout.
+    parser_sheets_pending: Cell<bool>,
     bucket: Cell<DomDirty>,
     since_layout: Cell<bool>,
     /// The kind of the write that first dirtied the published layout
@@ -1608,6 +1611,12 @@ pub const LAYER_TRANSFORM: u8 = 2;
 pub const LAYER_STACKING: u8 = 4;
 
 impl DirtyMark {
+    pub(crate) fn check_parser_sheets(&self) {
+        if self.parser_sheets_pending.replace(false) {
+            self.mark(DomDirty::Style, "sheet", Logged::No);
+        }
+    }
+
     /// A script write of kind `kind` that invalidated `bucket`.
     pub(crate) fn mark(&self, bucket: DomDirty, kind: &'static str, logged: Logged) {
         if bucket != DomDirty::Clean {
@@ -3075,6 +3084,35 @@ impl DomBindings {
     /// Measure `text` in the canvas `font` the way the canvas does.
     pub fn measure_canvas_text(&self, font: &str, text: &str) -> CanvasTextExtent {
         self.canvases.borrow().measure_font(font, text)
+    }
+
+    /// Limit markup sheets during one synchronous classic script. Restore
+    /// the full list even on an exception or an unwind out of evaluation.
+    pub fn with_parser_sheets<R>(
+        &self,
+        document: &Document,
+        sheets: &Rc<rustkit_dom::ParserSheets>,
+        index: usize,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        if !sheets.has_later_sheets(index) {
+            return run();
+        }
+        struct Restore<'a>(&'a Document, &'a DirtyMark);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.set_parser_sheets(None);
+                if !self.1.parser_sheets_pending.replace(false) {
+                    // A read installed geometry or computed style using the
+                    // restricted list. Later reads and paint need all sheets.
+                    self.1.mark(DomDirty::Style, "sheet", Logged::No);
+                }
+            }
+        }
+        document.set_parser_sheets(Some((sheets.clone(), index)));
+        self.dirty.parser_sheets_pending.set(true);
+        let _restore = Restore(document, &self.dirty);
+        run()
     }
 
     /// Record that script invalidated `bucket`. Marks combine: the pending

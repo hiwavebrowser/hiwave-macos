@@ -40,7 +40,7 @@ OUTPUT_DIR = REPO_ROOT / "parity-baseline"
 # (gradient-no-radius / gradient-radius-only existed only here). Edit the
 # registry, not a table.
 sys.path.insert(0, str(Path(__file__).parent))
-from parity_lib import BUILTINS, WEBSUITE, MICRO_TESTS, capture_args_for  # noqa: E402
+from parity_lib import BUILTINS, WEBSUITE, MICRO_TESTS, capture_args_for, panel_edits_problem  # noqa: E402
 
 # Thresholds live in parity_lib (single source, next to the registry) —
 # this file carried a divergence-prone copy until the T6 collapse.
@@ -105,6 +105,9 @@ def run_rustkit_capture(case_id: str, html_path: str, width: int, height: int) -
         if result.returncode == 0:
             # Check if files were created
             if frame_path.exists():
+                problem = panel_edits_problem(html_path, result.stdout)
+                if problem:
+                    return {"success": False, "error": problem}
                 return {"success": True, "output_dir": str(output_dir)}
             else:
                 return {"success": False, "error": "No frame output"}

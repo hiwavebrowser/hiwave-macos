@@ -809,6 +809,7 @@ impl DomHost {
     /// need the layout current but not the geometry maps (the scroll
     /// maximum).
     pub(crate) fn force_layout_if_written(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str) {
+        dirty.check_parser_sheets();
         if !dirty.needs_layout_for(read) {
             return;
         }
@@ -921,6 +922,7 @@ impl DomHost {
     /// `scope` is the element read (and, for `innerText`, its subtree): a container query that
     /// could reach it makes the read lay out (`DomHost::container_reach`).
     pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, scope: &StyleScope) {
+        dirty.check_parser_sheets();
         if dirty.style_fresh() {
             // A style-only build has every write, but it answered container queries with the
             // last layout's sizes: under a query container this read needs the layout.
@@ -2981,6 +2983,9 @@ fn node_info(
         "parent" => node_id(node.parent()),
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
+        "sheetGen" if page.is_some_and(|d| d.sheet_waits_for_parser(node.id) || d.link_sheet_needs_refresh(node)) => {
+            JsValue::Null
+        }
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
         // web_forms.js: the generation of what can move a form control
         // (`rustkit_dom::form_generation`), for `form.elements`' cached walk.
@@ -4224,9 +4229,8 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `set_sheet_disabled(gen, id, on)`: `<style>.sheet.disabled`. The
-    // engine leaves the element's sheet out of the cascade while its text
-    // is the text it had now (web_cssom.js calls again after a CSSOM edit).
+    // `set_sheet_disabled(gen, id, on)`: an owned sheet's disabled flag.
+    // The engine excludes this generation of the style or link sheet.
     let h = host.clone();
     let d = dirty.clone();
     runtime.register_host_function(
