@@ -1,5 +1,5 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 97538 (94.37%)  not passing 5814
+runs 103352  pass 97662 (94.49%)  not passing 5690
   test/annexB/built-ins                                      414/482     85.89%
   test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
@@ -51,7 +51,7 @@ runs 103352  pass 97538 (94.37%)  not passing 5814
   test/built-ins/ThrowTypeError                               28/28     100.00%
   test/built-ins/TypedArray                                 2866/2890    99.17%
   test/built-ins/TypedArrayConstructors                     1442/1446    99.72%
-  test/built-ins/Uint8Array                                   16/140     11.43%
+  test/built-ins/Uint8Array                                  136/140     97.14%
   test/built-ins/WeakMap                                     248/281     88.26%
   test/built-ins/WeakRef                                      54/58      93.10%
   test/built-ins/WeakSet                                     156/170     91.76%
@@ -117,11 +117,11 @@ runs 103352  pass 97538 (94.37%)  not passing 5814
   test/language/white-space                                  134/134    100.00%
   test/staging                                                 8/8      100.00%
   test/staging/Temporal                                        4/4      100.00%
-  test/staging/Uint8Array                                      0/2        0.00%
+  test/staging/Uint8Array                                      2/2      100.00%
   test/staging/built-ins                                      12/16      75.00%
   test/staging/decorators                                     10/14      71.43%
   test/staging/explicit-resource-management                   16/105     15.24%
   test/staging/set-methods                                     6/6      100.00%
-  test/staging/sm                                           2485/2631    94.45%
+  test/staging/sm                                           2487/2631    94.53%
   test/staging/source-phase-imports                            2/4       50.00%
   test/staging/top-level-await                                 1/1      100.00%

@@ -77,6 +77,7 @@ on a stale index or a `## Patch` section here.
 - [switch-tdz](patches/switch-tdz.md): a dead zone for `let`/`const`/`class` declared in a `switch` case (`switch-tdz`)
 - [tdz-assign](patches/tdz-assign.md): assigning a `let` or `const` in its temporal dead zone (`tdz-assign`)
 - [typed-array-conversion](patches/typed-array-conversion.md): typed array element conversion wraps (ToInt8 ... ToUint32) and rounds half to even (ToUint8Clamp)
+- [uint8array-base64](patches/uint8array-base64.md): `Uint8Array` base64 and hex (`uint8array-base64`)
 - [update-conversion](patches/update-conversion.md): `++`/`--` convert their operand, and a throwing conversion keeps it (`update-conversion`)
 - [using-bindings](patches/using-bindings.md): `using` declarations outside a block are bound (`using-bindings`)
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
