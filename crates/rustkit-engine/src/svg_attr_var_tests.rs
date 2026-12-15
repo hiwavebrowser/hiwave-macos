@@ -228,3 +228,24 @@ fn opacity_var() {
     );
     assert_eq!(painted(&html).0, vec![(0, 0, 255, 50)]);
 }
+
+/// Custom properties declared in cascade layers resolve in layer order in SVG paint, as in the main cascade: the
+/// later layer wins, `!important` reverses the layers, and `revert-layer` falls back to the layer below. Expected
+/// values are Chrome for Testing 148.0.7778.216's `getComputedStyle(rect).fill`. The rules are written in source
+/// order opposite to the layer order, so a sort by source order alone gets them wrong.
+#[test]
+fn svg_custom_properties_follow_layer_order() {
+    for (css, expected) in [
+        ("@layer base,top;@layer top{rect{--c:red}}@layer base{rect{--c:lime}}rect{fill:var(--c)}", (255, 0, 0, 100)),
+        (
+            "@layer base,top;@layer top{rect{--c:red!important}}@layer base{rect{--c:lime!important}}rect{fill:var(--c)}",
+            (0, 255, 0, 100),
+        ),
+        ("@layer base,top;@layer top{rect{--c:revert-layer}}@layer base{rect{--c:lime}}rect{fill:var(--c)}", (0, 255, 0, 100)),
+    ] {
+        let html = page(css, &format!("{RECT} />"));
+        assert_eq!(painted(&html).0, vec![expected], "{css}");
+        let (r, g, b, _) = expected;
+        assert_eq!(computed(&html).0, format!("rgb({r}, {g}, {b})"), "{css}");
+    }
+}
