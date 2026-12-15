@@ -1,0 +1,123 @@
+diff --git a/crates/parity-capture/Cargo.toml b/crates/parity-capture/Cargo.toml
+index c1d7bc4b2..63eb91596 100644
+--- a/crates/parity-capture/Cargo.toml
++++ b/crates/parity-capture/Cargo.toml
+@@ -15,6 +15,7 @@ rustkit-viewhost = { path = "../rustkit-viewhost" }
+ rustkit-layout = { path = "../rustkit-layout" }
+ hiwave-shield-intercept = { path = "../hiwave-shield-intercept" }
+ rustkit-net = { path = "../rustkit-net" }
++boa_engine = "0.22"
+ 
+ clap = { version = "4", features = ["derive"] }
+ tokio = { version = "1.42", features = ["rt"] }
+diff --git a/crates/parity-capture/src/main.rs b/crates/parity-capture/src/main.rs
+index 7ffc81bdd..b01027c9e 100644
+--- a/crates/parity-capture/src/main.rs
++++ b/crates/parity-capture/src/main.rs
+@@ -1188,6 +1188,13 @@ fn main() {
+         start_memory_cap(args.max_rss_mb);
+     }
+     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
++    if let Some(path) = std::env::var_os("HIWAVE_FN_STATS") {
++        // MEASUREMENT ONLY (EVAL-FOOTPRINT, not for merge): the file holds the latest line.
++        std::thread::spawn(move || loop {
++            std::thread::sleep(std::time::Duration::from_millis(500));
++            let _ = std::fs::write(&path, boa_engine::fnstats::report());
++        });
++    }
+     if let Some(budget) = args.live_turn_budget_ms {
+         eprintln!(
+             "WARNING: the live turn's script watchdog is {budget} ms, not the engine's {} ms \
+diff --git a/third_party/boa_engine/src/bytecompiler/mod.rs b/third_party/boa_engine/src/bytecompiler/mod.rs
+index 3a2f67b17..384bc3477 100644
+--- a/third_party/boa_engine/src/bytecompiler/mod.rs
++++ b/third_party/boa_engine/src/bytecompiler/mod.rs
+@@ -3160,6 +3160,10 @@ impl<'ctx> ByteCompiler<'ctx> {
+ 
+         let source_map_entries = self.source_map_builder.build(final_bytecode_len.as_u32());
+ 
++        // MEASUREMENT ONLY (EVAL-FOOTPRINT).
++        crate::fnstats::COMPILED_FNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        crate::fnstats::COMPILED_BYTES.fetch_add(u64::from(final_bytecode_len.as_u32()), std::sync::atomic::Ordering::Relaxed);
++
+         CodeBlock {
+             length: self.length,
+             register_count,
+diff --git a/third_party/boa_engine/src/lib.rs b/third_party/boa_engine/src/lib.rs
+index bba801683..02df07838 100644
+--- a/third_party/boa_engine/src/lib.rs
++++ b/third_party/boa_engine/src/lib.rs
+@@ -82,6 +82,7 @@ pub use boa_gc as gc;
+ pub use boa_interner as interner;
+ pub use boa_parser as parser;
+ 
++pub mod fnstats;
+ pub mod bigint;
+ pub mod builtins;
+ pub mod bytecompiler;
+diff --git a/third_party/boa_engine/src/script.rs b/third_party/boa_engine/src/script.rs
+index bf3fcbcba..1ad9fe69f 100644
+--- a/third_party/boa_engine/src/script.rs
++++ b/third_party/boa_engine/src/script.rs
+@@ -97,7 +97,10 @@ impl Script {
+             parser.set_strict();
+         }
+         let scope = context.realm().scope().clone();
+-        let (mut code, source) = parser.parse_script_with_source(&scope, context.interner_mut())?;
++        let __t = std::time::Instant::now(); // MEASUREMENT ONLY (EVAL-FOOTPRINT)
++        let parsed = parser.parse_script_with_source(&scope, context.interner_mut());
++        crate::fnstats::PARSE_NS.fetch_add(__t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        let (mut code, source) = parsed?;
+         if !context.optimizer_options().is_empty() {
+             context.optimize_statement_list(code.statements_mut());
+         }
+@@ -208,10 +211,13 @@ impl Script {
+                 compiler.annex_b_function_names = annex_b_function_names;
+             }
+ 
++            let __t = std::time::Instant::now(); // MEASUREMENT ONLY (EVAL-FOOTPRINT)
+             compiler.global_declaration_instantiation(source);
+             compiler.compile_statement_list(source.statements(), true, false);
+ 
+-            Gc::new(compiler.finish())
++            let finished = compiler.finish();
++            crate::fnstats::COMPILE_NS.fetch_add(__t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++            Gc::new(finished)
+         };
+ 
+         *self.inner.phase.borrow_mut() = ScriptPhase::Codeblock(cb.clone());
+diff --git a/third_party/boa_engine/src/vm/code_block.rs b/third_party/boa_engine/src/vm/code_block.rs
+index 53a2701d9..dff9c2e0f 100644
+--- a/third_party/boa_engine/src/vm/code_block.rs
++++ b/third_party/boa_engine/src/vm/code_block.rs
+@@ -67,6 +67,9 @@ bitflags! {
+         const ERROR_DETAIL_EMBEDDER = 0b1_0000_0000_0000;
+         // END HIWAVE PATCH
+ 
++        /// MEASUREMENT ONLY: this code block has been entered at least once.
++        const CALLED = 0b100_0000_0000_0000;
++
+         /// Trace instruction execution to `stdout`.
+         #[cfg(feature = "trace")]
+         const TRACEABLE = 0b1000_0000_0000_0000;
+diff --git a/third_party/boa_engine/src/vm/mod.rs b/third_party/boa_engine/src/vm/mod.rs
+index a8ba2b0c8..e68e38edb 100644
+--- a/third_party/boa_engine/src/vm/mod.rs
++++ b/third_party/boa_engine/src/vm/mod.rs
+@@ -750,6 +750,16 @@ impl Vm {
+     }
+ 
+     pub(crate) fn push_frame(&mut self, mut frame: CallFrame) {
++        {
++            // MEASUREMENT ONLY (EVAL-FOOTPRINT).
++            use crate::vm::code_block::CodeBlockFlags;
++            let flags = frame.code_block.flags.get();
++            if !flags.contains(CodeBlockFlags::CALLED) {
++                frame.code_block.flags.set(flags | CodeBlockFlags::CALLED);
++                crate::fnstats::CALLED_FNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                crate::fnstats::CALLED_BYTES.fetch_add(frame.code_block.bytecode.bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
++            }
++        }
+         // Each function call starts with an implicit `undefined` return value.
+         self.return_value = JsValue::undefined();
+ 
