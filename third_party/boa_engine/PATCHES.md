@@ -32,6 +32,7 @@ on a stale index or a `## Patch` section here.
 - [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
+- [escaped-class-modifiers](patches/escaped-class-modifiers.md): escaped class-element modifiers are names (`escaped-class-modifiers`)
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)
 - [eval-order](patches/eval-order.md): a left operand is read before the right one can assign (`eval-order`)
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
@@ -78,6 +79,7 @@ on a stale index or a `## Patch` section here.
 - [switch-tdz](patches/switch-tdz.md): a dead zone for `let`/`const`/`class` declared in a `switch` case (`switch-tdz`)
 - [tdz-assign](patches/tdz-assign.md): assigning a `let` or `const` in its temporal dead zone (`tdz-assign`)
 - [typed-array-conversion](patches/typed-array-conversion.md): typed array element conversion wraps (ToInt8 ... ToUint32) and rounds half to even (ToUint8Clamp)
+- [uint8array-base64](patches/uint8array-base64.md): `Uint8Array` base64 and hex (`uint8array-base64`)
 - [update-conversion](patches/update-conversion.md): `++`/`--` convert their operand, and a throwing conversion keeps it (`update-conversion`)
 - [using-bindings](patches/using-bindings.md): `using` declarations outside a block are bound (`using-bindings`)
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
