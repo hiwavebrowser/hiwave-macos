@@ -62,7 +62,7 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 | Speedometer 3.1, headless (higher is better) | 1.88 (median of 5) | 44.99 (median of 3, 2026-11-12/13) | not measured | yes | 2026-12-16 / `116c462f2` |
 | MotionMark 1.3.2, headless (higher is better) | 285.6 and 286.6 (2 runs) | 8,082 (median of 3, 2026-11-12/13) | not measured | yes | 2026-12-16 / `116c462f2` |
 | JetStream 2.2 | no score: the last run stopped at `first-inspector-code-load` | 433.89 (median of 3, 2026-11-12/13) | not measured | no HiWave score to compare | 2026-12-15 / `8ad46e977` |
-| Census2x, our own benchmark (100 = Chrome's speed) | 22.5 (3 runs: 22.1, 23.5, 21.9) | 100 by definition | not measured | yes | 2026-12-16 / `6a24dea01` |
+| Census2x, our own benchmark (100 = Chrome's speed) | 25.67 (per-run scores 25.46, 25.41, 25.48; spread 0.9%) | 100 by definition | not measured | yes | 2026-12-16 / `153990ebf` |
 | Everyday tasks, replayed (home-page tasks only) | 7 / 11 | 10 / 11 | not measured | yes | 2026-12-16 / PR #1950 branch build |
 | HiWave UI pages vs Chrome's rendering of them (42 page/state/size rows) | 42 / 42 rows within the pixel gate | is the reference | n/a | n/a | 2026-12-16 / `822b990a8` |
 | Real-window checks (the built app driven by mouse and keyboard) | 605 / 605 pass | n/a | n/a | n/a | 2026-12-16 / `822b990a8` |
