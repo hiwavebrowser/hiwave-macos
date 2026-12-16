@@ -749,18 +749,22 @@ def ab_replay_pass(ctx, sites, A, B, set_dir, man):
         if har is None:
             live_why[s["id"]] = why
             continue
-        shots, misses, cuts = [], [], []
+        shots, misses, cuts, errors = [], [], [], []
         for i, binary in enumerate([A, B, A, B]):
             ctx.check_cancel()
             out = X / s["id"] / str(i)
-            res = realsite_har.replay_site(har, None, binary, out, ctx.store.replay_server)
+            res = realsite_har.replay_site(har, None, binary, Path(out).resolve(), Path(ctx.store.replay_server).resolve())
             frame = out / "rustkit.ppm"
             shots.append(ppm_pixels(frame) if frame.exists() else None)
             misses.append(int(res.get("misses") or 0))
             cuts.append(res.get("not_comparable"))
+            if not frame.exists():
+                errors.append("%s%d %s" % ("ABAB"[i], i, str(res.get("error") or res.get("status") or "no frame")[:80]))
         line = ab_line(s["id"], shots, cuts)
         rows = parse.ab_rows(line)
         verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts))
+        if errors:   # say why a capture has no frame, so a failed replay is never a bare NOT COMPARABLE
+            verdicts[s["id"]] = (verdicts[s["id"]][0], verdicts[s["id"]][1] + " (" + "; ".join(errors) + ")")
         with open(table, "a") as f:
             f.write("%s  misses %s\n" % (line, "/".join(map(str, misses))))
         ctx.note("%s  -> %s" % (line, verdicts[s["id"]][1]))
