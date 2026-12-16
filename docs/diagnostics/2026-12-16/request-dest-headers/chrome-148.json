@@ -11,7 +11,8 @@
   "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "image"
+  "sec-fetch-dest": "image",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/form": {
   "upgrade-insecure-requests": "1",
@@ -21,7 +22,55 @@
   "sec-fetch-user": "?1",
   "sec-fetch-dest": "document"
  },
+ "/form-noref": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "none",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/form-post-noref": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "none",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
  "/link": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "none",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/link-meta-nrp": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "none",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/link-noref": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "none",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/link-nrp": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "none",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/link-origin": {
   "upgrade-insecure-requests": "1",
   "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
   "sec-fetch-site": "none",
@@ -49,7 +98,8 @@
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "script"
+  "sec-fetch-dest": "script",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/click-nav.html": {
   "upgrade-insecure-requests": "1",
@@ -57,45 +107,52 @@
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "navigate",
   "sec-fetch-user": "?1",
-  "sec-fetch-dest": "document"
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/click"
  },
  "/r/cors.js": {
-  "origin": "http://127.0.0.1:63615",
+  "origin": "http://127.0.0.1:59876",
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "script"
+  "sec-fetch-dest": "script",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/fetch-accept": {
   "accept": "application/json",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/fetch-default": {
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/fetch-no-cors": {
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/fetch-same-origin": {
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "same-origin",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/font.woff2": {
-  "origin": "http://127.0.0.1:63615",
+  "origin": "http://127.0.0.1:59876",
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "font"
+  "sec-fetch-dest": "font",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/form-nav.html": {
   "upgrade-insecure-requests": "1",
@@ -103,22 +160,44 @@
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "navigate",
   "sec-fetch-user": "?1",
-  "sec-fetch-dest": "document"
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/form"
+ },
+ "/r/form-noref-nav.html": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/form-noref"
+ },
+ "/r/form-post-noref-nav.html": {
+  "upgrade-insecure-requests": "1",
+  "origin": "http://127.0.0.1:59876",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/form-post-noref"
  },
  "/r/frame.html": {
   "upgrade-insecure-requests": "1",
   "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "navigate",
-  "sec-fetch-dest": "iframe"
+  "sec-fetch-dest": "iframe",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/img.png": {
   "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "image"
+  "sec-fetch-dest": "image",
+  "referer": "http://127.0.0.1:59876/page"
  },
- "/r/link-nav.html": {
+ "/r/link-meta-nrp-nav.html": {
   "upgrade-insecure-requests": "1",
   "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
   "sec-fetch-site": "same-origin",
@@ -126,67 +205,111 @@
   "sec-fetch-user": "?1",
   "sec-fetch-dest": "document"
  },
+ "/r/link-nav.html": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/link"
+ },
+ "/r/link-noref-nav.html": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/r/link-nrp-nav.html": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document"
+ },
+ "/r/link-origin-nav.html": {
+  "upgrade-insecure-requests": "1",
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-user": "?1",
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/"
+ },
  "/r/module.js": {
-  "origin": "http://127.0.0.1:63615",
+  "origin": "http://127.0.0.1:59876",
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "script"
+  "sec-fetch-dest": "script",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/script-nav.html": {
   "upgrade-insecure-requests": "1",
   "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "navigate",
-  "sec-fetch-dest": "document"
+  "sec-fetch-dest": "document",
+  "referer": "http://127.0.0.1:59876/nav"
  },
  "/r/style.css": {
   "accept": "text/css,*/*;q=0.1",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "style"
+  "sec-fetch-dest": "style",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/xhr-accept": {
   "accept": "application/json",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/xhr-async": {
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "/r/xhr-sync": {
   "accept": "*/*",
   "sec-fetch-site": "same-origin",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/page"
  },
  "x:/r/x-classic.js": {
   "accept": "*/*",
   "sec-fetch-site": "cross-site",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "script"
+  "sec-fetch-dest": "script",
+  "referer": "http://127.0.0.1:59876/"
  },
  "x:/r/x-fetch": {
   "accept": "*/*",
-  "origin": "http://127.0.0.1:63615",
+  "origin": "http://127.0.0.1:59876",
   "sec-fetch-site": "cross-site",
   "sec-fetch-mode": "cors",
-  "sec-fetch-dest": "empty"
+  "sec-fetch-dest": "empty",
+  "referer": "http://127.0.0.1:59876/"
  },
  "x:/r/x-img.png": {
   "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
   "sec-fetch-site": "cross-site",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "image"
+  "sec-fetch-dest": "image",
+  "referer": "http://127.0.0.1:59876/"
  },
  "x:/r/x-style.css": {
   "accept": "text/css,*/*;q=0.1",
   "sec-fetch-site": "cross-site",
   "sec-fetch-mode": "no-cors",
-  "sec-fetch-dest": "style"
+  "sec-fetch-dest": "style",
+  "referer": "http://127.0.0.1:59876/"
  }
 }

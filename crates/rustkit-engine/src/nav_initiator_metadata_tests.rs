@@ -16,6 +16,12 @@
 //! probe's; the server answers each `/r/*-nav.html` with the headers it saw. The Referer is the page's
 //! full URL (same origin, the default policy).
 //!
+//! The element's referrer policy (#1964 R1; the same probe's `/link-noref`, `/link-nrp`, `/link-origin`,
+//! `/link-meta-nrp`, `/form-noref` and `/form-post-noref`): a link's `rel=noreferrer` or
+//! `referrerpolicy=no-referrer` sends no Referer, `referrerpolicy=origin` sends the page's origin, and the
+//! page's `<meta name=referrer>` holds for a plain link. Sec-Fetch-Site stays `same-origin` in each: the
+//! initiator is still the page. A form's `rel=noreferrer` changes nothing in Chrome 148 (GET or POST).
+//!
 //! Runs in the engine headless lib suite (gate stage 1).
 
 use super::*;
@@ -34,8 +40,24 @@ fn page(path: &str) -> Option<String> {
         "/form" => format!(
             r#"<!doctype html><body style="margin:0"><form action="/r/form-nav.html"><input type=hidden name=q value=1><button style="{BLOCK}">go</button></form>"#
         ),
+        "/link-noref" => link(r#"rel=noreferrer href="/r/link-noref-nav.html""#),
+        "/link-nrp" => link(r#"referrerpolicy=no-referrer href="/r/link-nrp-nav.html""#),
+        "/link-origin" => link(r#"referrerpolicy=origin href="/r/link-origin-nav.html""#),
+        "/link-meta-nrp" => format!(
+            r#"<!doctype html><meta name=referrer content=no-referrer><body style="margin:0"><a href="/r/link-meta-nrp-nav.html" style="{BLOCK}">link</a>"#
+        ),
+        "/form-noref" => format!(
+            r#"<!doctype html><body style="margin:0"><form rel=noreferrer action="/r/form-noref-nav.html"><input type=hidden name=q value=1><button style="{BLOCK}">go</button></form>"#
+        ),
+        "/form-post-noref" => format!(
+            r#"<!doctype html><body style="margin:0"><form method=post rel=noreferrer action="/r/form-post-noref-nav.html"><input type=hidden name=q value=1><button style="{BLOCK}">go</button></form>"#
+        ),
         _ => return None,
     })
+}
+
+fn link(attrs: &str) -> String {
+    format!(r#"<!doctype html><body style="margin:0"><a {attrs} style="{BLOCK}">link</a>"#)
 }
 
 fn serve() -> u16 {
@@ -161,4 +183,42 @@ fn a_get_form_the_user_submitted_reads_its_relation_and_user() {
     p.load(page.clone());
     p.click();
     assert_eq!(p.follow(), format!("site=same-origin user=?1 referer={page}"));
+}
+
+/// Load `path`, click it as the user, follow, and return what the server saw.
+fn clicked(path: &str) -> (String, Url) {
+    let mut p = Probe::new();
+    let page = p.url(path);
+    p.load(page.clone());
+    p.click();
+    (p.follow(), page)
+}
+
+#[test]
+fn a_noreferrer_link_sends_no_referer_and_keeps_its_relation() {
+    assert_eq!(clicked("/link-noref").0, "site=same-origin user=?1 referer=-");
+}
+
+#[test]
+fn a_no_referrer_policy_link_sends_no_referer_and_keeps_its_relation() {
+    assert_eq!(clicked("/link-nrp").0, "site=same-origin user=?1 referer=-");
+}
+
+#[test]
+fn an_origin_policy_link_sends_the_pages_origin() {
+    let (got, page) = clicked("/link-origin");
+    assert_eq!(got, format!("site=same-origin user=?1 referer={}", page.join("/").unwrap()));
+}
+
+#[test]
+fn a_pages_no_referrer_meta_holds_for_a_plain_link() {
+    assert_eq!(clicked("/link-meta-nrp").0, "site=same-origin user=?1 referer=-");
+}
+
+#[test]
+fn a_forms_noreferrer_rel_changes_nothing_as_in_chrome_148() {
+    for path in ["/form-noref", "/form-post-noref"] {
+        let (got, page) = clicked(path);
+        assert_eq!(got, format!("site=same-origin user=?1 referer={page}"), "{path}");
+    }
 }

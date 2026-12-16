@@ -27,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KEEP = ("accept", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user",
-        "upgrade-insecure-requests", "origin")
+        "upgrade-insecure-requests", "origin", "referer")
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 
@@ -65,6 +65,21 @@ CLICKS = {
                'onclick="location.href=\'/r/click-nav.html\'">go</button>' % BLOCK).encode(),
     "/form": ('<!doctype html><body style="margin:0"><form action="/r/form-nav.html"><input type=hidden name=q '
               'value=1><button style="%s">go</button></form>' % BLOCK).encode(),
+    # The element's referrer policy (#1964 R1): rel=noreferrer and referrerpolicy on a link, rel=noreferrer on
+    # a GET and a POST form, and the page's own <meta name=referrer> under a plain link.
+    "/link-noref": ('<!doctype html><body style="margin:0"><a rel=noreferrer href="/r/link-noref-nav.html" '
+                    'style="%s">link</a>' % BLOCK).encode(),
+    "/link-nrp": ('<!doctype html><body style="margin:0"><a referrerpolicy=no-referrer href="/r/link-nrp-nav.html" '
+                  'style="%s">link</a>' % BLOCK).encode(),
+    "/link-origin": ('<!doctype html><body style="margin:0"><a referrerpolicy=origin href="/r/link-origin-nav.html" '
+                     'style="%s">link</a>' % BLOCK).encode(),
+    "/form-noref": ('<!doctype html><body style="margin:0"><form rel=noreferrer action="/r/form-noref-nav.html">'
+                    '<input type=hidden name=q value=1><button style="%s">go</button></form>' % BLOCK).encode(),
+    "/form-post-noref": ('<!doctype html><body style="margin:0"><form method=post rel=noreferrer '
+                         'action="/r/form-post-noref-nav.html"><input type=hidden name=q value=1>'
+                         '<button style="%s">go</button></form>' % BLOCK).encode(),
+    "/link-meta-nrp": ('<!doctype html><meta name=referrer content=no-referrer><body style="margin:0">'
+                       '<a href="/r/link-meta-nrp-nav.html" style="%s">link</a>' % BLOCK).encode(),
 }
 TYPES = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".woff2": "font/woff2",
          ".html": "text/html"}
@@ -99,6 +114,10 @@ def serve():
             self.send_header("access-control-allow-origin", "*")
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.do_GET()
 
         def log_message(self, *a):
             pass
