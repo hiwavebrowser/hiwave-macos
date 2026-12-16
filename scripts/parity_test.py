@@ -436,11 +436,13 @@ def main():
     from parity_lib import _cases_for_scope
 
     HOLDOUT = _cases_for_scope("holdout")
+    COVERAGE = _cases_for_scope("coverage")
     scope_groups = [
         ("builtins", BUILTINS),
         ("websuite", WEBSUITE),
         ("micro", MICRO_TESTS),
         ("holdout", HOLDOUT),
+        ("coverage", COVERAGE),
     ]
     cases = []
     if single_case:
@@ -456,7 +458,7 @@ def main():
             wanted = (
                 scope == case_type
                 or scope == "everything"
-                or (scope == "all" and case_type != "holdout")
+                or (scope == "all" and case_type not in ("holdout", "coverage"))
             )
             if wanted:
                 cases.extend([(c[0], c[1], c[2], c[3], case_type) for c in group])

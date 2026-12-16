@@ -122,6 +122,7 @@ def _cases_for_scope(scope: str) -> List[Tuple[str, str, int, int]]:
 BUILTINS = _cases_for_scope("builtins")
 WEBSUITE = _cases_for_scope("websuite")
 MICRO_TESTS = _cases_for_scope("micro")
+COVERAGE = _cases_for_scope("coverage")
 
 # Iterations required before a stability verdict means anything — finish-line
 # condition 3, "stable across 3 iterations" (plan §2, §3.3).
@@ -169,6 +170,9 @@ GATE_SCOPE_CAPS = {
     "micro": 8.0,
     "websuite": 15.0,
     "holdout": 15.0,
+    # PANEL-COVERAGE: a page that exists to exercise one engine path. Scored by the pixel gate at the
+    # micro cap; not one of the 26 finish-line cases (NON_GATING_SCOPES in the two oracle gates).
+    "coverage": 8.0,
 }
 
 # Blank frame detection threshold (>99.9% background = blank)
@@ -298,6 +302,8 @@ def get_case_type(case_id: str) -> str:
         return "builtins"
     if any(c[0] == case_id for c in MICRO_TESTS):
         return "micro"
+    if any(c[0] == case_id for c in COVERAGE):
+        return "coverage"
     return "websuite"
 
 
@@ -310,6 +316,8 @@ def get_all_cases() -> Dict[str, Tuple[str, str, int, int, str]]:
         result[c[0]] = (c[0], c[1], c[2], c[3], "websuite")
     for c in MICRO_TESTS:
         result[c[0]] = (c[0], c[1], c[2], c[3], "micro")
+    for c in COVERAGE:
+        result[c[0]] = (c[0], c[1], c[2], c[3], "coverage")
     return result
 
 

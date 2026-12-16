@@ -22,6 +22,7 @@ on a stale index or a `## Patch` section here.
 - [array-length-ic](patches/array-length-ic.md): a write to an array's `length` is never inline-cached (`array-length-ic`)
 - [array-like-length](patches/array-like-length.md): an array-like's length does not size a reservation (`array-like-length`)
 - [arraybuffer-detach-key](patches/arraybuffer-detach-key.md): an ArrayBuffer made by the host can carry a detach key (`arraybuffer-detach-key`)
+- [arraybuffer-external-bytes](patches/arraybuffer-external-bytes.md): an ArrayBuffer can view bytes the host owns (`arraybuffer-external-bytes`)
 - [arraybuffer-transfer](patches/arraybuffer-transfer.md): ArrayBuffer transfer without `experimental` (arraybuffer transfer)
 - [arrow-this](patches/arrow-this.md): `boa_ast` `this` through nested arrow functions (arrow this)
 - [bindings-parse-once](patches/bindings-parse-once.md): an embedder's own script is parsed once per context, analysed and compiled per realm (`bindings-parse-once`)
@@ -31,6 +32,7 @@ on a stale index or a `## Patch` section here.
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
 - [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
+- [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [escaped-class-modifiers](patches/escaped-class-modifiers.md): escaped class-element modifiers are names (`escaped-class-modifiers`)
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)

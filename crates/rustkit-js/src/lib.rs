@@ -719,6 +719,17 @@ fn next_runtime_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Whether an error `run_jobs` handed back from a script's jobs fails the script that drained them: an engine
+/// runtime limit (loop iterations, recursion, stack size, the interrupt), found by its kind, and the executor's
+/// own job-queue limit and timeout, which are range errors it words itself. Matching the text for "limit"
+/// missed `RuntimeLimitError: reached the maximum number of iteration loops`, so a runaway job after an
+/// `await` came back as success.
+#[cfg(feature = "boa")]
+fn job_error_fails_the_script(err: &boa_engine::JsError) -> bool {
+    matches!(err.as_engine(), Some(boa_engine::error::EngineError::RuntimeLimit(_)))
+        || err.to_string().contains("Job queue")
+}
+
 /// JavaScript runtime configuration.
 #[derive(Clone, Debug)]
 pub struct JsRuntimeConfig {
@@ -1854,10 +1865,10 @@ impl JsRuntime {
             match result {
                 Ok(value) => {
                     if let (true, Err(job_err)) = (turn, job_result) {
-                        // As `evaluate`: only a job-queue limit or timeout
-                        // fails a turn whose own value completed.
+                        // As `evaluate`: only a runtime limit or a job-queue
+                        // limit or timeout fails a turn whose own value completed.
                         let msg = job_err.to_string();
-                        if msg.contains("Job queue") || msg.contains("limit") || msg.contains("timeout") {
+                        if job_error_fails_the_script(&job_err) {
                             if self.diag.on.get() {
                                 let report = self.diag.describe_error(&job_err, &mut self.context);
                                 self.diag.push(report);
@@ -2105,10 +2116,10 @@ impl JsRuntime {
                 self.flush_console_logs();
                 if let Err(job_err) = job_result {
                     let msg = job_err.to_string();
-                    // Only promote job queue limit or timeout breaches (runaway RangeError policy)
+                    // Only promote a runtime limit or a job queue limit or timeout (runaway RangeError policy)
                     // to script failure; ordinary microtask rejections are handled by Promise rejection events
                     // and do not fail the synchronous script value that already completed successfully.
-                    if msg.contains("Job queue") || msg.contains("limit") || msg.contains("timeout") {
+                    if job_error_fails_the_script(&job_err) {
                         if self.diag.on.get() {
                             let report = self.diag.describe_error(&job_err, &mut self.context);
                             self.diag.push(report);

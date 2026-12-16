@@ -94,7 +94,10 @@ SUITE = {
                     "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     "motionmark": {"page": "/MotionMark/index.html", "timeout": 900, "stall": 180,
                    "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
-    "jetstream": {"page": "/index.html", "timeout": 3600, "stall": 600},
+    # JetStream runs each test in a frame made inside a frame (`magic` > `magicframe`, written with
+    # document.open/write): without the flag a headless run says `test <name>` and idles at 0% CPU.
+    "jetstream": {"page": "/index.html", "timeout": 3600, "stall": 600,
+                  "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     # Not a benchmark: tools/stress/control/index.html tries one off-machine
     # fetch and then reports a score. A run of it must end `invalid` on
     # every engine; `ok` means the offline check is blind there.
@@ -192,6 +195,9 @@ class Record:
         self.last = time.time()
         self.last_path = None
         self.progress = []
+        # JS-HEAP-GROWTH: a callable giving the engine process's resident MB (set once it runs), read on
+        # each progress event so a test's start carries what the engine held when it began.
+        self.rss_probe = None
         self.errors = []
         self.result = None
         self.done_score = None
@@ -277,6 +283,8 @@ def make_handler(root, record, inject_page, inject_html):
                 if str(data.get("event", "")).startswith("c2x-"):
                     # census2x's clock check compares the page's clock with this one, to the ms.
                     data["t_ms"] = round((arrived - record.t0) * 1000.0, 2)
+                if record.rss_probe is not None:
+                    data["rss_mb"] = record.rss_probe()
                 record.progress.append(data)
             elif path == "/__stress/error":
                 data["t"] = record.at()
@@ -979,7 +987,7 @@ def timer_horizon_ms(engine):
     return {"hiwave-headless": HEADLESS_TIMER_HORIZON_MS, "hiwave": APP_TIMER_HORIZON_MS}.get(engine)
 
 
-def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
+def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False, max_rss_mb=None):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
             "--post-load-live", "--animations", "--script-budget-ms", str(script_budget_ms(turn_budget)),
@@ -994,6 +1002,9 @@ def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False,
         argv += ["--live-turn-budget-ms", str(turn_budget)]
     if frame_stages:
         argv.append("--frame-stages")
+    if max_rss_mb is not None:
+        # parity-capture's own cap (--max-rss-mb, default 6144) ends the process with exit 0.
+        argv += ["--max-rss-mb", str(max_rss_mb)]
     if flight:
         # FLIGHT-RECORDER: the engine's timeline, summarised into the record (`flight_summary`).
         argv += ["--flight-log", str(work / "flight.jsonl")]
@@ -1052,13 +1063,13 @@ def keep_work(work, out, name, keep):
     return kept
 
 
-def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False):
+def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False, max_rss_mb=None):
     forced, dropped = engine_env(extra_env)
     env = dict(os.environ)
     for name in dropped:
         env.pop(name, None)
     env.update(forced)
-    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages, flight_on(env))
+    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages, flight_on(env), max_rss_mb)
     return Proc(argv, work / "app.log", env=env, cwd=str(work))
 
 
@@ -1188,6 +1199,28 @@ def log_spares(path):
     return {"built": int(last.group(1)), "ms": round(float(last.group(2)), 1)}
 
 
+def log_memory_cut(path):
+    """parity-capture's memory cap (`--max-rss-mb`, default 6144 MB) ends the process with exit code 0 and
+    prints one JSON line, `{"status": "cut", "cut": "memory", "rss_mb": .., "max_rss_mb": ..}`, on stdout
+    (this run's app.log). Without this the run reads as the app quitting: "exited", rc 0, no errors.
+    {"rss_mb", "max_rss_mb"} from that line, or None. The line is the whole physical line: the same
+    words inside a console record are the page's."""
+    try:
+        text = pathlib.Path(path).read_text(errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and doc.get("status") == "cut" and doc.get("cut") == "memory":
+            return {"rss_mb": doc.get("rss_mb"), "max_rss_mb": doc.get("max_rss_mb")}
+    return None
+
+
 def log_findings(path):
     """Lines of the app's log that say why a page stopped (shapes only)."""
     try:
@@ -1260,6 +1293,38 @@ def stage_split(engine, work):
         return frame_stages.hiwave_summary((work / "app.log").read_text(errors="replace"))
     except (OSError, ValueError, KeyError) as e:
         return {"error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+
+
+def process_rss_mb(pid):
+    """Resident memory of `pid` in MB (a process this run started), or None. `ps -o rss=` reads KiB on
+    macOS and Linux alike; the engine is one process (its threads share the number)."""
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5).stdout
+        return round(int(out.split()[0]) / 1024.0, 1)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def rss_probe_wanted(suite, engine):
+    """Whether this run reads the engine's resident memory on each progress event (one `ps` launch each):
+    JetStream's, whose `test` events are one per benchmark (a few dozen a run). Speedometer and MotionMark
+    post progress by the hundreds inside timed runs, so they get no probe; Chrome is several processes."""
+    return suite == "jetstream" and engine != "chrome"
+
+
+def rss_growth(progress):
+    """JS-HEAP-GROWTH: per test, the engine's resident MB when it started and what it held onto: the
+    next test's start minus this one's (the last test has no next start, so no growth). A test's own
+    growth is the difference between consecutive `test` events, so it includes what that test left
+    behind, not its peak. [{"test", "t", "rss_mb", "grew_mb"}] in run order; events without a reading
+    are left out."""
+    starts = [p for p in progress if p.get("event") == "test" and isinstance(p.get("rss_mb"), (int, float))]
+    rows = []
+    for i, p in enumerate(starts):
+        nxt = starts[i + 1]["rss_mb"] if i + 1 < len(starts) else None
+        rows.append({"test": str(p.get("test")), "t": p.get("t"), "rss_mb": p["rss_mb"],
+                     "grew_mb": None if nxt is None else round(nxt - p["rss_mb"], 1)})
+    return rows
 
 
 def frames_by_test(progress):
@@ -1507,6 +1572,9 @@ def main():
     ap.add_argument("--complexity", type=int,
                     help="motionmark --only: hold the subtest at this complexity (the suite's fixed controller) "
                          "instead of the ramp; partial")
+    ap.add_argument("--max-rss-mb", type=int,
+                    help="hiwave-headless: parity-capture's memory cap in MB (its own default is 6144; 0 = off). Past "
+                         "it the engine ends itself with exit 0; the record's `engine_cut` says so")
     ap.add_argument("--frame-stages", action="store_true",
                     help="per-frame stage split: hiwave-headless prints a stage line per live turn, chrome writes "
                          "its own trace; the record's `stage_split` has the per-frame medians (frame_stages.py)")
@@ -1687,12 +1755,14 @@ def main():
                         if census is None or census.launches == 0:
                             record.t0 = record.last = started = time.time()
                     elif args.engine == "hiwave-headless":
-                        handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
+                        handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages, args.max_rss_mb)
                         watch.add(handle.proc.pid)
                     else:
                         trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
                         handle = start_chrome(binary, url, work, args.headed, sink, trace)
                     status = "running"
+                    if rss_probe_wanted(args.suite, args.engine):
+                        record.rss_probe = lambda pid=handle.proc.pid: process_rss_mb(pid)
                     # --until-exit (headless): parity-capture writes its event log
                     # when its live window (--timeout) ends, so let it end.
                     until_exit = args.until_exit and args.engine == "hiwave-headless"
@@ -1819,12 +1889,15 @@ def main():
         "log_findings": findings,
         # Uncaught exceptions and rejections in the engine's own log (the app's console log).
         "engine_errors": log_uncaught(work / "app.log") if handle is not None else [],
+        # The engine's own memory cap ended the process (exit 0): not the app quitting, not the page's end.
+        "engine_cut": log_memory_cut(work / "app.log") if handle is not None and args.engine == "hiwave-headless" else None,
         "frame_spares": log_spares(work / "app.log") if handle is not None and args.engine != "chrome" else None,
         # Console lines that read like such a record but not behind the engine's own prefix: left out
         # of `engine_errors`, counted here. Not zero = a record was dropped or imitated; read the log.
         "engine_errors_refused": log_console_refused(work / "app.log") if handle is not None else 0,
         # MotionMark: frames by complexity for each finished test.
         "frames": frames_by_test(record.progress),
+        "rss_by_test": rss_growth(record.progress),
         "off_machine": left,
         "discarded_score": discarded_score,
         # Every HIWAVE_ variable the engine was started with (the suite's own, --env, the shell's).
@@ -1875,9 +1948,12 @@ def main():
         print("INVALID: this run was not offline: %s" % json.dumps(left), file=sys.stderr)
     keep_work(work, out, name, args.keep or status != "ok" or args.frame_stages)
     shutil.rmtree(work, ignore_errors=True)
-    print("%s %s %s: %s%s%s score=%s wall=%ss errors=%d engine_errors=%d%s -> %s"
+    cut = run.get("engine_cut")
+    cut_note = "" if not cut else (" (ENGINE MEMORY CAP: resident %s MB over the %s MB cap; raise it with --max-rss-mb)"
+                                   % (cut["rss_mb"], cut["max_rss_mb"]))
+    print("%s %s %s: %s%s%s%s score=%s wall=%ss errors=%d engine_errors=%d%s -> %s"
           % (args.suite, args.engine, label, status, "" if run["load_valid"] else " (load %.1f: score not valid)" % load_before[0],
-             "" if turn_budget is None else " (TURN BUDGET RAISED to %d ms: not a default-engine score)" % turn_budget,
+             "" if turn_budget is None else " (TURN BUDGET RAISED to %d ms: not a default-engine score)" % turn_budget, cut_note,
              "%.2f" % score if isinstance(score, (int, float)) else score, wall, len(record.errors),
              len(run["engine_errors"]),
              " engine_errors_refused=%d" % run["engine_errors_refused"] if run["engine_errors_refused"] else "", path))

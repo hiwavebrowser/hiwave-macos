@@ -125,23 +125,28 @@ the store mutably. So:
 - **Red test:** a JS import that calls back into another export, three levels deep (JS → wasm →
   JS → wasm → JS → wasm), with values checked at each level, plus the depth-bound `RangeError`.
 
-### Memory: one copy, owned by the ArrayBuffer (memories created in JS)
+### Memory: one copy, owned by wasmi, viewed by the ArrayBuffer (memories created in JS)
 
-A `WebAssembly.Memory` created in JS allocates **`initial`** pages as an `ArrayBuffer` that script
-cannot detach. That's Boa's existing `from_byte_block_with_detach_key`
-patch (PATCHES.md "arraybuffer-detach-key"). wasmi runs over the same bytes with
-`Memory::new_static`, so there's no copy and no sync at call boundaries. The `ArrayBuffer`'s
-storage must never move while the store lives.
+A `WebAssembly.Memory` created in JS is a wasmi `Memory::new` of **`initial`** pages. Its
+`ArrayBuffer` is a *view* over wasmi's bytes: Boa's `arraybuffer-external-bytes` patch
+(`JsArrayBuffer::from_external_bytes`) keeps a raw pointer, a length and a shared `live` flag, and
+makes a slice per access. There's no copy and no sync at call boundaries, and no `&mut` over the
+bytes lives on either side, so script's writes and wasmi's accesses do not invalidate each other.
+(Until the 2026-12-14 unsafe audit the buffer owned the bytes and wasmi ran over them through
+`Memory::new_static`'s `&'static mut [u8]`: Miri showed script's write disabling that reference,
+and wasmi's next access was undefined behaviour. `memory_sync.rs` pins it.) The bytes must never
+move while the store lives.
 
-- **The `&'static mut` invariant**, stated where the code makes it: `new_static` wants
-  `&'static mut [u8]`. The slice really lives as long as the `ArrayBuffer`'s storage. The store
-  owns a handle that keeps that `ArrayBuffer` alive, the detach key stops script from taking the
-  storage, and nothing in the engine detaches it while the store lives. The store is dropped with
-  the realm's bindings (Rust ownership, not a GC root), so the lifetime is the store's. A
-  navigation-release test pins that no realm is kept alive by it (#1440's lesson).
+- **The pointer invariant**, stated where the code makes it: the pointer is wasmi's own storage
+  for the memory (`Memory::data_ptr`), `initial` pages long. It does not move because the store's
+  `ResourceLimiter` refuses every growth of a memory that has pages, and a memory made with none
+  gets a maximum of none, so wasm's `memory.grow` returns -1 there too. The store belongs to the
+  realm; `WasmRealm::drop` clears the `live` flag before the store goes, so a buffer script still
+  holds reads as detached (length 0) rather than as freed memory. The detach key stops script
+  from taking the storage (`transfer()` is a TypeError).
 - **Resident cost** is `initial` pages per memory from the start: 52–134 MB for each JetStream
-  test. wasmi's `new_static` zero-fills the slice, and `AlignedVec` has no zeroed constructor, so
-  there's no lazy zeroing.
+  test. wasmi's `Memory::new` reserves the bytes and zero-fills them (`Vec::resize`), so there's
+  no lazy zeroing; the same cost as before.
 
 - **byteLength** is `initial × 64 KiB`, as in Chrome, whatever the maximum.
 - **No grow in W1.** `memory.grow(n)` with `n > 0` throws `RangeError` from JS and returns −1 to

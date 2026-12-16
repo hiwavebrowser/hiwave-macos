@@ -223,7 +223,16 @@ fn observer_metadata_on_scroll_does_not_redraw_or_leak_a_pending_cause() {
 #[test]
 fn a_scroll_listener_reuses_a_forced_layout_and_keeps_further_scroll_guarded() {
     // The reuse itself is under test, whatever RUSTKIT_FORCED_REUSE says (`verify` builds in full).
+    // Reset on drop, so a failed assertion below does not leave `On` set for the next test on
+    // this thread.
+    struct ForcedReuseOn;
+    impl Drop for ForcedReuseOn {
+        fn drop(&mut self) {
+            crate::forced_reuse::set_mode_for_test(None);
+        }
+    }
     crate::forced_reuse::set_mode_for_test(Some(crate::forced_reuse::Mode::On));
+    let _reset = ForcedReuseOn;
     let (mut engine, view, _server, _rt) = load(tall(
         "window.addEventListener('scroll', function () { var t = document.getElementById('t'); \
             t.style.width = scrollY + 'px'; window.readWidth = t.offsetWidth; \
@@ -236,7 +245,6 @@ fn a_scroll_listener_reuses_a_forced_layout_and_keeps_further_scroll_guarded() {
     assert!(engine.scroll_view(view, 0.0, -50.0).unwrap());
     assert_eq!(engine.views[&view].lay.forced_reuses.get(), before + 1);
     assert_eq!(engine.get_scroll_offset(view).unwrap().1, 115.0);
-    crate::forced_reuse::set_mode_for_test(None);
 }
 
 #[test]

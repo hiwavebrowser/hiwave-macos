@@ -49,6 +49,8 @@ def has_loadavg():
 class RunnerCase(unittest.TestCase):
     script = RUNNER
     sub = ""             # queue subdir the runner takes jobs from ("" serial, "lanes" for the lanes runner)
+    job = JOB
+    start_fd = None      # the open-file limit of the shell that starts the runner (None: inherited)
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="gate_state_"))
@@ -65,7 +67,10 @@ class RunnerCase(unittest.TestCase):
         env.update(env_extra)
         state = Path(env.get("GATE_STATE_DIR", self.home / "repos/gate-state"))
         queue = Path(env.get("GATE_QUEUE_DIR", state / "queue"))
-        p = subprocess.Popen(["bash", str(self.script)], env=env, cwd=str(self.tmp),
+        cmd = ["bash", str(self.script)]
+        if self.start_fd:
+            cmd = ["bash", "-c", 'ulimit -Sn %d && exec bash "$0"' % self.start_fd, str(self.script)]
+        p = subprocess.Popen(cmd, env=env, cwd=str(self.tmp),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             qdir = queue / self.sub if self.sub else queue
@@ -73,7 +78,7 @@ class RunnerCase(unittest.TestCase):
             while not qdir.is_dir() and time.time() < deadline:
                 time.sleep(0.1)
             self.assertTrue(qdir.is_dir(), "the runner never made its queue dir %s" % qdir)
-            (qdir / "j1.cmd.tmp").write_text(JOB)
+            (qdir / "j1.cmd.tmp").write_text(self.job)
             os.rename(qdir / "j1.cmd.tmp", qdir / "j1.cmd")
             log, moved = queue / "done/j1.log", queue / "done/j1.cmd"
             finished = lambda: log.exists() and "EXIT 0" in log.read_text() and moved.exists()
@@ -129,6 +134,13 @@ class RunnerCase(unittest.TestCase):
 class LanesCase(RunnerCase):
     script = LANES
     sub = "lanes"
+
+    def test_jobs_get_a_raised_open_file_limit(self):
+        """LANE-FD-LIMIT: started from a shell with macOS's 256 open files, a lane job still gets 10240 (the
+        engine's loopback tests need more than 256; 227 failed with EMFILE on develop ad8d3e8ab, 2026-12-15)."""
+        self.start_fd, self.job = 256, JOB + 'echo "nofile $(ulimit -n)"\n'
+        _, queue = self.run_one_job({})
+        self.assertIn("nofile 10240", (queue / "done/j1.log").read_text())
 
 
 if __name__ == "__main__":

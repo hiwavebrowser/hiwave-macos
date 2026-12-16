@@ -38,6 +38,11 @@ N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
 mkdir -p "$R" "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
+# LANE-FD-LIMIT: jobs inherit this runner's open-file limit. A macOS login shell has 256, and the engine's loopback
+# tests open more at once: develop ad8d3e8ab's headless engine tests failed 227 times with "Too many open files"
+# at 256 and passed 552/552 at 10240 (2026-12-15). AFTERMATH_LANES_NOFILE overrides it.
+NOFILE=${AFTERMATH_LANES_NOFILE:-10240}
+ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $NOFILE (it is $(ulimit -n))"
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine
   local m p
@@ -94,7 +99,7 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
 
 free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { echo "$s"; return 0; }; done; return 1; }
 
-log "lanes start pid $$ slots $N load_max $LOAD_MAX"
+log "lanes start pid $$ slots $N load_max $LOAD_MAX nofile $(ulimit -n)"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
 adopt
