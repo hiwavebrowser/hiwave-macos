@@ -2218,11 +2218,11 @@ mod tests {
         assert!(decode(vec![0xff; 16]).is_err());
         assert!(decode(BROTLI_HELLO[..20].to_vec()).is_err());
 
-        // We still do not ask for it.
-        assert!(!ACCEPT_ENCODING.contains("br"));
+        // ACCEPT-ENCODING (4a): we ask for it now, as Chrome 148 does (its string adds zstd, 4b).
+        assert_eq!(ACCEPT_ENCODING, "gzip, deflate, br");
     }
 
-    /// The same over a socket: the request asks for gzip and deflate only,
+    /// The same over a socket: the request asks for brotli (ACCEPT-ENCODING 4a),
     /// the server answers in brotli, the caller gets the text.
     #[test]
     fn a_brotli_response_to_a_request_that_did_not_ask_is_decoded() {
@@ -2262,7 +2262,7 @@ mod tests {
             .unwrap();
 
         let request = server.join().unwrap();
-        assert!(request.contains("\r\naccept-encoding: gzip, deflate\r\n"), "{request}");
+        assert!(request.contains("\r\naccept-encoding: gzip, deflate, br\r\n"), "{request}");
         assert_eq!(response.text().unwrap(), "hello hello hello hello world".repeat(50));
         assert!(response.headers.get("content-encoding").is_none());
     }
