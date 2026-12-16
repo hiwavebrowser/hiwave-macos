@@ -1,7 +1,7 @@
 """EVERYDAY-TASKS runner: the task list's contract and the table. No browser, no network.
 
-Run by the batch gate's script-guard stage (`python3 -m pytest tools/everyday_tasks/test_run.py`) and
-by `python3 tools/everyday_tasks/test_run.py`.
+Run by the script guards through scripts/tests/test_everyday_tasks.py (CI's python3 loop and pytest,
+the gate's scripts stage), and by `python3 tools/everyday_tasks/test_run.py`.
 """
 import json
 import sys

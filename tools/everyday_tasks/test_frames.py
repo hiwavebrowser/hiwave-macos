@@ -1,7 +1,7 @@
 """SCROLL-FRAMES: the dropped-frame count, the same definition on HiWave's frame log and Chrome's trace.
 
-Run by the batch gate's script-guard stage (`python3 -m pytest tools/everyday_tasks/test_frames.py`)
-and by `python3 tools/everyday_tasks/test_frames.py`.
+Run by the script guards through scripts/tests/test_everyday_tasks.py (CI's python3 loop and pytest,
+the gate's scripts stage), and by `python3 tools/everyday_tasks/test_frames.py`.
 """
 import sys
 from pathlib import Path
