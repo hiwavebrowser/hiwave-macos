@@ -57,3 +57,46 @@ fn trusted_types_answers_as_chrome_148_does() {
     }
     assert!(wrong.is_empty(), "{} of {} differ:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
 }
+
+/// `eval` and `Function` run a TrustedScript as its string (Chrome for Testing 148.0.7778.216, same pin run as
+/// above, probe `tte.mjs` values): YouTube's anti-abuse code does `eval(policy.createScript(code))`, and an
+/// engine that hands the object back never starts it, so the page stops before it renders. A TrustedHTML and a
+/// plain object stay what `eval` always returned for a non-string: the object itself.
+#[test]
+fn eval_and_function_run_a_trusted_script_as_its_string() {
+    let b = page();
+    let cases = [
+        ("var p=trustedTypes.createPolicy('e1',{createScript:s=>s}); String(eval(p.createScript('1+2')))", "3"),
+        ("var p=trustedTypes.createPolicy('e2',{createScript:s=>s}); String((0,eval)(p.createScript('3+4')))", "7"),
+        (
+            "var p=trustedTypes.createPolicy('e3',{createScript:s=>s}); \
+             String(eval(p.createScript('(function(){return 7})'))())",
+            "7",
+        ),
+        (
+            "var p=trustedTypes.createPolicy('e4',{createScript:s=>s}); \
+             String(new Function(p.createScript('return 8'))())",
+            "8",
+        ),
+        (
+            "var p=trustedTypes.createPolicy('e5',{createScript:s=>s}); \
+             String(Function('a', p.createScript('return a+1'))(9))",
+            "10",
+        ),
+        (
+            "var p=trustedTypes.createPolicy('e6',{createScript:s=>s}); \
+             (function(){var loc=11; return String(eval(p.createScript('loc+1')))})()",
+            "12",
+        ),
+        ("var p=trustedTypes.createPolicy('e7',{createHTML:s=>s}); typeof eval(p.createHTML('2+2'))", "object"),
+        ("typeof eval({toString(){return '5'}})", "object"),
+    ];
+    let mut wrong = Vec::new();
+    for (src, chrome) in cases {
+        let got = run_case(&b, src);
+        if got != chrome {
+            wrong.push(format!("{src}\n   chrome {chrome}, ours {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
