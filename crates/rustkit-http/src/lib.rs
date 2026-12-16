@@ -1528,19 +1528,30 @@ impl Client {
         // incremental h2 streaming is the follow-up.
         let (tls_stream, negotiated) = self.connect_tls(host, &addr, stream).await?;
         if negotiated == NegotiatedProtocol::H2 {
-            let raw = self
-                .send_request_h2(tls_stream, &Method::GET, url, &HeaderMap::new(), &None)
-                .await?;
-            let len = raw.body.len() as u64;
-            return Ok(StreamingResponse {
-                status: raw.status,
-                headers: raw.headers,
-                content_length: Some(len),
-                reader: Box::new(std::io::Cursor::new(raw.body)),
-            });
+            return self.h2_download(tls_stream, url).await;
         }
 
         self.send_streaming_request(tls_stream, host, url).await
+    }
+
+    /// The h2 branch of a streaming download: buffered, and with no ceiling, as the HTTP/1.1 streaming path has
+    /// none (a download may be any size). Page fetches keep [`DECODED_BODY_MAX`] (#1957 R1).
+    async fn h2_download<S>(&self, stream: S, url: &Url) -> Result<StreamingResponse, HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let raw = self
+            .clone()
+            .with_max_body(usize::MAX)
+            .send_request_h2(stream, &Method::GET, url, &HeaderMap::new(), &None)
+            .await?;
+        let len = raw.body.len() as u64;
+        Ok(StreamingResponse {
+            status: raw.status,
+            headers: raw.headers,
+            content_length: Some(len),
+            reader: Box::new(std::io::Cursor::new(raw.body)),
+        })
     }
 
     async fn streaming_http(
