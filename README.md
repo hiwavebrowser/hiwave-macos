@@ -54,6 +54,8 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 |---|---|---|---|---|---|
 | test262, our gate (all files, sloppy and strict runs, test262 pin `2e58f87`) | 98,473 / 103,352 runs pass (95.28%) | not measured | not measured | n/a | 2026-12-16 / `822b990a8` |
 | test262, test262.fyi rules, test262 `e4a5a93` | 51,380 / 53,999 files (95.15%) | V8 16.1.168: 52,705 / 53,999 (97.60%), from test262.fyi | no run at this revision | yes (V8 is Chrome's JS engine, not Chrome 148) | 2026-12-16 / `ad8d3e8ab` |
+| test262.fyi rules, `e4a5a93`, `language/` only (core syntax and semantics) | 23,642 / 23,979 (98.59%) | V8: 23,335 / 23,979 (97.31%) | no per-directory data | yes | 2026-12-16 / `ad8d3e8ab` |
+| test262.fyi rules, `e4a5a93`, all except `intl402/` | 49,404 / 50,578 (97.68%) | V8: 49,327 / 50,578 (97.53%) | no per-directory data | yes | 2026-12-16 / `ad8d3e8ab` |
 | test262, test262.fyi rules, test262 `e4fbf57` | 51,211 / 53,790 files (95.21%) | not measured | LibJS: 52,958 / 53,790 (98.45%), test262.fyi run of 2026-11-10 | yes | 2026-12-16 / `ad8d3e8ab` |
 | WPT, our gate (349 CSS reftests, exact-pixel rule) | 103 pass, 143 fail, 59 unproven, 25 skip, 19 error | Chrome 159 (wpt.fyi stable): 315 / 347 of these tests pass | wpt.fyi nightly: 292 / 346 pass | same tests, different runner and pass rule; not strictly comparable | 2026-12-16 / `822b990a8` |
 | WPT, full suite | not measured | Chrome 159 (wpt.fyi stable): 97.2% of subtests | wpt.fyi nightly: 96.8% of subtests | no | wpt.fyi runs of 2026-12-16 |
@@ -70,7 +72,10 @@ Notes on the table:
 
 - **test262.** Our gate counts each run (a file can run sloppy and strict).
   test262.fyi counts a file as passed only if every run passes; the two
-  `fyi` rows apply that rule to our engine. test262.fyi has listed Ladybird
+  `fyi` rows apply that rule to our engine. The overall gap to V8 is almost
+  entirely internationalisation: `intl402/` is 1,976 / 3,421 for HiWave and
+  3,378 / 3,421 for V8. Upstream Boa, for reference, passes 51,541 / 53,999
+  (95.45%) at `e4a5a93`. test262.fyi has listed Ladybird
   at 0 since 2026-11-11, so its last real run (test262 `e4fbf57`) is used and
   HiWave is counted at the same revision. Method and per-directory numbers:
   [docs/diagnostics/2026-12-16/TEST262-FYI-COUNT.md](docs/diagnostics/2026-12-16/TEST262-FYI-COUNT.md).
