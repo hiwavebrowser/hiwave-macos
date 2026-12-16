@@ -209,13 +209,11 @@
         if (DIRNAME_TYPES.test(type) && el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el, v)]);
         return out;
     }
-    // A colour input's value as submitted: lowercase #rrggbb ("#abc" expands); anything else is black. CSS colour
-    // names, which Chrome 148 also takes, are not parsed here.
+    // A colour input's value as submitted: the colour (any CSS colour Chrome 148 takes, through the engine's own
+    // parser) as lowercase #rrggbb; anything else, or a translucent colour, is black.
     function sanitizeColor(v) {
-        var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v);
-        if (!m) return '#000000';
-        var h = m[1].toLowerCase();
-        return '#' + (h.length === 3 ? h.replace(/./g, '$&$&') : h);
+        var c = typeof __rk.parseColor === 'function' ? __rk.parseColor(v) : null;
+        return typeof c === 'string' ? c : '#000000';
     }
     // A range input's value as submitted: clamped to [min, max] and stepped from min (ties up, never past max); the
     // midpoint when it is not a number; step=any does not round; a value on the grid goes out as it came.

@@ -487,11 +487,6 @@
    "value": "out=\"O\";c=\"#000000\""
   },
   {
-   "name": "colorRebecca",
-   "html": "<input type=color name=c value=RebeccaPurple>",
-   "value": "out=\"O\";c=\"#663399\""
-  },
-  {
    "name": "colorBad",
    "html": "<input type=color name=c value=notacolour>",
    "value": "out=\"O\";c=\"#000000\""

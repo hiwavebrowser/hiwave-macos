@@ -4024,6 +4024,17 @@ pub(crate) fn install(
         Box::new(move |_| JsValue::Boolean(d.get() != DomDirty::Clean)),
     )?;
 
+    // `__rustkit_parse_color(text)`: the colour as lowercase `#rrggbb` through the engine's CSS colour parser, or
+    // null when it is not an opaque colour (the colour input's value sanitization, web_blob.js).
+    runtime.register_host_function(
+        "__rustkit_parse_color",
+        1,
+        Box::new(|args| match string_arg(args, 0).and_then(rustkit_css::parse_color) {
+            Some(c) if c.a >= 1.0 => JsValue::String(format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)),
+            _ => JsValue::Null,
+        }),
+    )?;
+
     let h = host.clone();
     let d = dirty.clone();
     let m = mutations.clone();
@@ -4298,6 +4309,8 @@ const WRAPPERS_JS: &str = r#"
     // The DOM's dirty flag (a native registered as a global), for
     // web_observers_live.js.
     __rk.domDirty = g.__rustkit_dom_dirty;
+    __rk.parseColor = g.__rustkit_parse_color;
+    delete g.__rustkit_parse_color;
     // The frame tree's top window as the engine knows it: this window,
     // until it is attached as a frame (`DomBindings::attach_frame`).
     __rk.realTop = g;
