@@ -2258,6 +2258,34 @@ mod tests {
         assert_eq!(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
     }
 
+    /// `"checksummed zstd body, as Chrome verifies it"`, as Node 25's `zlib.zstdCompressSync` encodes it
+    /// with `ZSTD_c_checksumFlag` on (descriptor 0x24): the last four bytes are the content checksum.
+    const ZSTD_CHECKSUMMED: [u8; 57] = [
+        0x28, 0xb5, 0x2f, 0xfd, 0x24, 0x2c, 0x61, 0x01, 0x00, 0x63, 0x68, 0x65, 0x63, 0x6b, 0x73, 0x75, 0x6d,
+        0x6d, 0x65, 0x64, 0x20, 0x7a, 0x73, 0x74, 0x64, 0x20, 0x62, 0x6f, 0x64, 0x79, 0x2c, 0x20, 0x61, 0x73,
+        0x20, 0x43, 0x68, 0x72, 0x6f, 0x6d, 0x65, 0x20, 0x76, 0x65, 0x72, 0x69, 0x66, 0x69, 0x65, 0x73, 0x20,
+        0x69, 0x74, 0xbd, 0x2b, 0x73, 0x11,
+    ];
+
+    /// Chrome 148 verifies the zstd content checksum (libzstd's default): a wrong one fails the resource
+    /// (net::ERR_CONTENT_DECODING_FAILED, nothing shown), while a frame cut off before its checksum bytes
+    /// shows what decoded (docs/diagnostics/2026-12-16/accept-encoding/chrome-148-zstd-checksum.json).
+    /// Run by `cargo test -p rustkit-http --lib content_encoding`.
+    #[test]
+    fn content_encoding_zstd_checksum_is_verified_like_chrome() {
+        let text = b"checksummed zstd body, as Chrome verifies it";
+        assert_eq!(&zstd(ZSTD_CHECKSUMMED.to_vec(), None).unwrap()[..], &text[..]);
+        let mut bad = ZSTD_CHECKSUMMED.to_vec();
+        *bad.last_mut().unwrap() ^= 0xff;
+        match zstd(bad, None) {
+            Err(HttpError::InvalidResponse(m)) => assert!(m.contains("checksum"), "{m}"),
+            other => panic!("a wrong checksum must fail the body, got {other:?}"),
+        }
+        // Cut off before the checksum: what decoded is kept, as for the other codings and as Chrome does.
+        let cut = ZSTD_CHECKSUMMED[..ZSTD_CHECKSUMMED.len() - 4].to_vec();
+        assert_eq!(&zstd(cut, None).unwrap()[..], &text[..]);
+    }
+
     /// `"hello hello hello hello world"` fifty times (1450 bytes), as Node's
     /// `zlib.brotliCompressSync` encodes it.
     const BROTLI_HELLO: [u8; 26] = [
