@@ -11498,6 +11498,13 @@ impl Engine {
                     log.append(&mut view.script_log);
                 }
                 *slot = self.views.get_mut(&id).and_then(|view| view.bindings.take());
+                // The other way round: a command served here panicked (a timer's turn) and its catch site
+                // retired the view. The load's own cell follows, or its next parser script runs in the
+                // panicked context.
+                self.spread_retirement(id);
+                if self.script_retired(id) {
+                    poisoned.set(true);
+                }
             }
             _ => tokio::task::yield_now().await,
         }
