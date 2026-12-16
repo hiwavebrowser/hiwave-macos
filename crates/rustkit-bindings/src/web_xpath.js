@@ -2,9 +2,9 @@
 // XPathEvaluator, XPathExpression, XPathResult. Pure JS over the node wrappers: an expression is parsed once into
 // closures, node-sets are arrays in document order, and the order of a tree is read from one walk per evaluation.
 // Stated limits: no namespace axis; no variables (`$x`); attribute nodes are the DOM's Attr objects; `lang()` reads
-// only `xml:lang` (Chrome's answer for HTML pages); an iterator is invalidated by any change a MutationObserver of
-// the context's tree reports.
+// only `xml:lang` (Chrome's answer for HTML pages); an iterator is invalidated by any write to the document (a DOM version counter, as Blink); the document reports.
 (function (g) {
+    var HOOKS = __rk.domHooks;
     if (g.XPathEvaluator || !g.Node || !g.Document) return;
     var XHTML = 'http://www.w3.org/1999/xhtml';
 
@@ -27,16 +27,14 @@
         if (typeof v === 'number') return numToString(v);
         return String(v);
     }
+    // Blink prints a number with six significant digits: exponent form (zeros kept) below 1e-6 and from 1e6 up.
     function numToString(x) {
         if (x !== x) return 'NaN';
         if (x === Infinity) return 'Infinity';
         if (x === -Infinity) return '-Infinity';
         if (x === 0) return '0';
-        var s = String(x);
-        if (s.indexOf('e') < 0) return s;
-        var t = x.toFixed(20);
-        if (t.indexOf('.') >= 0) t = t.replace(/0+$/, '').replace(/\.$/, '');
-        return t;
+        var t = x.toPrecision(6);
+        return t.indexOf('e') < 0 && t.indexOf('.') >= 0 ? t.replace(/0+$/, '').replace(/\.$/, '') : t;
     }
     var NUM = /^[ \t\r\n]*-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[ \t\r\n]*$/;
     function strToNum(s) { return NUM.test(s) ? parseFloat(s) : NaN; }
@@ -65,15 +63,18 @@
         var map = this.orders.get(root);
         if (!map) {
             map = new Map();
-            var i = 0;
-            (function walk(x) {
+            var i = 0, x = root;
+            for (;;) {
                 map.set(x, i++);
                 if (x.nodeType === 1 && x.attributes) {
                     var at = x.attributes;
                     for (var a = 0; a < at.length; a++) map.set(at[a], i++);
                 }
-                for (var c = x.firstChild; c; c = c.nextSibling) walk(c);
-            })(root);
+                if (x.firstChild) { x = x.firstChild; continue; }
+                while (x !== root && !x.nextSibling) x = x.parentNode;
+                if (x === root) break;
+                x = x.nextSibling;
+            }
             this.orders.set(root, map);
         }
         var o = map.get(n);
@@ -95,7 +96,14 @@
     function attrsOf(n) { return n.nodeType === 1 ? Array.prototype.slice.call(n.attributes) : []; }
     function descendants(n, self, out) {
         if (self) out.push(n);
-        for (var c = n.firstChild; c; c = c.nextSibling) descendants(c, true, out);
+        var x = n.firstChild;
+        while (x) {
+            out.push(x);
+            if (x.firstChild) { x = x.firstChild; continue; }
+            while (x !== n && !x.nextSibling) x = x.parentNode;
+            if (x === n) break;
+            x = x.nextSibling;
+        }
         return out;
     }
     function parentOf(n) { return n.nodeType === 2 ? n.ownerElement : n.parentNode; }
@@ -585,27 +593,21 @@
     });
     meth(XPathResult.prototype, 'snapshotItem', function snapshotItem(index) {
         var r = slotOf(this);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'snapshotItem' on 'XPathResult': 1 argument required, but only 0 present.");
         if (r.type !== 6 && r.type !== 7) throw new TypeError("Failed to execute 'snapshotItem' on 'XPathResult': The result type is not a snapshot.");
-        var k = Math.trunc(Number(index));
-        return k >= 0 && k < r.nodes.length ? r.nodes[k] : null;
+        var k = Number(index) >>> 0;
+        return k < r.nodes.length ? r.nodes[k] : null;
     });
     Object.defineProperty(XPathResult.prototype, Symbol.toStringTag, { value: 'XPathResult', configurable: true });
     Object.defineProperty(XPathExpression.prototype, Symbol.toStringTag, { value: 'XPathExpression', configurable: true });
     Object.defineProperty(XPathEvaluator.prototype, Symbol.toStringTag, { value: 'XPathEvaluator', configurable: true });
 
-    // An iterator is invalid once its tree has changed: a MutationObserver's pending records say so, synchronously.
-    function watch(ctx) {
-        if (typeof g.MutationObserver !== 'function') return function () { return false; };
-        var mo, dead = false;
-        try {
-            mo = new g.MutationObserver(function () {});
-            mo.observe(rootOf(ctx), { childList: true, attributes: true, characterData: true, subtree: true });
-        } catch (_) { return function () { return false; }; }
-        return function () {
-            if (dead) return true;
-            if (mo.takeRecords().length) { dead = true; mo.disconnect(); }
-            return dead;
-        };
+    // An iterator is invalid once the document has been written to (any tree, attribute or text write), as in Blink.
+    function watch() {
+        var version = HOOKS && HOOKS.version;
+        if (typeof version !== 'function') return function () { return false; };
+        var at = version();
+        return function () { return version() !== at; };
     }
     function makeResult(value, type, ctxNode) {
         var t = type;
@@ -617,7 +619,7 @@
         else {
             if (!isSet(value)) throw new TypeError("Failed to execute 'evaluate' on 'XPathExpression': The result is not a node set, and therefore cannot be converted to the desired type.");
             rec.nodes = value;
-            if (t === 4 || t === 5) { rec.at = 0; rec.invalid = watch(ctxNode); }
+            if (t === 4 || t === 5) { rec.at = 0; rec.invalid = watch(); }
         }
         slots.set(r, rec);
         return r;
