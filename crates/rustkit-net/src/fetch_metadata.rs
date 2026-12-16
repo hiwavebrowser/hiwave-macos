@@ -243,8 +243,10 @@ mod tests {
                 Some(PAGE),
                 RequestDestination::Fetch
             )),
+            // A cross-origin fetch() sends the page's Origin (chrome-148.json `x:/r/x-fetch`).
             pairs(&[
                 ("accept", "*/*"),
+                ("origin", "https://www.example.com"),
                 ("sec-fetch-dest", "empty"),
                 ("sec-fetch-mode", "cors"),
                 ("sec-fetch-site", "cross-site")
