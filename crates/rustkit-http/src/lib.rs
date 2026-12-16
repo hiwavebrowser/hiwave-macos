@@ -1352,6 +1352,34 @@ fn decode_content_encoding_capped(
 /// Chrome does. The window is the decoder's allocation, so it is checked before any is made.
 const ZSTD_MAX_WINDOW: u64 = 8 * 1024 * 1024;
 
+/// A frame that carries a content checksum but was cut off before its four checksum bytes: ruzstd reads
+/// them right after the last block, before that block's output can be drained, so up to a window of
+/// output would be lost. Chrome 148 shows all of it. Decode the frame again with the checksum flag
+/// cleared; when that decodes cleanly the only thing missing was the checksum, so `out` keeps the whole
+/// frame and the body ends as cut off (the caller keeps the prefix with a warning). Otherwise None: the
+/// first error stands.
+fn zstd_without_checksum(frame: &[u8], room: u64, out: &mut Vec<u8>, before: usize) -> Option<std::io::Error> {
+    use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+    use std::io::Read;
+    const CHECKSUM_FLAG: u8 = 0x04; // RFC 8878 §3.1.1.1.1: Frame_Header_Descriptor bit 2
+    if frame.get(4).is_none_or(|d| d & CHECKSUM_FLAG == 0) {
+        return None;
+    }
+    let mut copy = frame.to_vec();
+    copy[4] &= !CHECKSUM_FLAG;
+    let mut decoder = FrameDecoder::new();
+    decoder.set_max_window_size(ZSTD_MAX_WINDOW);
+    let mut src = &copy[..];
+    let mut whole = Vec::new();
+    StreamingDecoder::new_with_decoder(&mut src, decoder).ok()?.take(room).read_to_end(&mut whole).ok()?;
+    if !src.is_empty() || (whole.len() as u64) >= room {
+        return None; // more followed, or the cap stopped it: not just a missing checksum
+    }
+    out.truncate(before);
+    out.extend_from_slice(&whole);
+    Some(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "zstd frame cut off before its checksum"))
+}
+
 /// A zstd frame whose content checksum does not match what it decoded to: the body fails whole, even with
 /// output decoded (Chrome 148: net::ERR_CONTENT_DECODING_FAILED, nothing shown).
 #[derive(Debug)]
@@ -1374,12 +1402,16 @@ fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<us
     let start = out.len();
     let mut src = body;
     while !src.is_empty() && (out.len() as u64) < limit {
+        let frame_start = src;
         let mut frame = FrameDecoder::new();
         frame.set_max_window_size(ZSTD_MAX_WINDOW);
         match StreamingDecoder::new_with_decoder(&mut src, frame) {
             Ok(mut decoder) => {
                 let room = limit - out.len() as u64;
-                (&mut decoder).take(room).read_to_end(out)?;
+                let before = out.len();
+                if let Err(e) = (&mut decoder).take(room).read_to_end(out) {
+                    return Err(zstd_without_checksum(frame_start, room, out, before).unwrap_or(e));
+                }
                 // Read to its end (not stopped by the cap): a frame carrying a content checksum must match
                 // it, as in Chrome. A frame cut off before its checksum fails above and keeps its prefix.
                 let frame = decoder.into_frame_decoder();
@@ -2308,6 +2340,11 @@ mod tests {
         // Cut off before the checksum: what decoded is kept, as for the other codings and as Chrome does.
         let cut = ZSTD_CHECKSUMMED[..ZSTD_CHECKSUMMED.len() - 4].to_vec();
         assert_eq!(&zstd(cut, None).unwrap()[..], &text[..]);
+        let half = ZSTD_CHECKSUMMED[..ZSTD_CHECKSUMMED.len() - 2].to_vec();
+        assert_eq!(&zstd(half, None).unwrap()[..], &text[..]);
+        // Cut inside the block: still an error with nothing decoded (as before), and the cap still holds.
+        assert!(zstd(ZSTD_CHECKSUMMED[..20].to_vec(), None).is_err());
+        assert!(matches!(zstd(ZSTD_CHECKSUMMED[..53].to_vec(), Some(10)), Err(HttpError::BodyTooLarge(10))));
     }
 
     /// `"hello hello hello hello world"` fifty times (1450 bytes), as Node's
