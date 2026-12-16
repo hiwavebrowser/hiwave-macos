@@ -841,8 +841,8 @@ impl Client {
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
             collected.extend_from_slice(&chunk);
-            if self.max_body.is_some_and(|max| collected.len() > max) {
-                return Err(HttpError::BodyTooLarge(self.max_body.unwrap_or(0)));
+            if collected.len() > body_cap(self.max_body) {
+                return Err(HttpError::BodyTooLarge(body_cap(self.max_body)));
             }
             // Flow control: hand the window back or the peer stalls at 64KB.
             let _ = recv.flow_control().release_capacity(chunk.len());
@@ -1304,6 +1304,11 @@ const DEFAULT_DECODED_CAP: usize = DECODED_BODY_MAX;
 #[cfg(test)]
 const DEFAULT_DECODED_CAP: usize = 4 << 20;
 
+/// The most a response body may be, raw or decoded: the caller's cap, else the default ceiling (DECODE-CAP-ALWAYS).
+fn body_cap(max: Option<usize>) -> usize {
+    max.unwrap_or(DEFAULT_DECODED_CAP)
+}
+
 /// As [`decode_content_encoding`], refusing to inflate past `max` bytes, or past
 /// [`DECODED_BODY_MAX`] when the caller sets no cap (a small compressed body
 /// must never become an unbounded allocation).
@@ -1313,7 +1318,7 @@ fn decode_content_encoding_capped(
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
     use std::io::Read;
-    let max = max.unwrap_or(DEFAULT_DECODED_CAP);
+    let max = body_cap(max);
     let limit = max as u64 + 1;
 
     let Some(encoding) = headers
@@ -1376,41 +1381,38 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     headers: &HeaderMap,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
+    // The cap holds with no caller cap too, and no buffer is sized from a header (#1957 R2): a server's
+    // announced length is untrusted, so the body grows as bytes arrive, up to the cap.
+    let cap = body_cap(max);
     // Check for Content-Length
     if let Some(len) = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<usize>().ok())
     {
-        if let Some(max) = max {
-            if len > max {
-                return Err(HttpError::BodyTooLarge(max));
-            }
+        if len > cap {
+            return Err(HttpError::BodyTooLarge(cap));
         }
-        let mut buf = vec![0u8; len];
-        reader.read_exact(&mut buf).await?;
+        let mut buf = Vec::new();
+        (&mut *reader).take(len as u64).read_to_end(&mut buf).await?;
+        if buf.len() < len {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
         return Ok(Bytes::from(buf));
     }
 
     // Check for chunked transfer encoding
     if let Some(te) = headers.get("transfer-encoding").and_then(|v| v.to_str().ok()) {
         if te.to_lowercase().contains("chunked") {
-            return read_chunked_body(reader, max).await;
+            return read_chunked_body(reader, Some(cap)).await;
         }
     }
 
     // Read until EOF
     let mut buf = Vec::new();
-    match max {
-        Some(max) => {
-            (&mut *reader).take(max as u64 + 1).read_to_end(&mut buf).await?;
-            if buf.len() > max {
-                return Err(HttpError::BodyTooLarge(max));
-            }
-        }
-        None => {
-            reader.read_to_end(&mut buf).await?;
-        }
+    (&mut *reader).take(cap as u64 + 1).read_to_end(&mut buf).await?;
+    if buf.len() > cap {
+        return Err(HttpError::BodyTooLarge(cap));
     }
     Ok(Bytes::from(buf))
 }
@@ -1420,6 +1422,7 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
+    let max = body_cap(max);
     let mut body = Vec::new();
 
     loop {
@@ -1445,10 +1448,11 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
             break;
         }
 
-        if max.is_some_and(|max| body.len().saturating_add(size) > max) {
-            return Err(HttpError::BodyTooLarge(max.unwrap_or(0)));
+        if body.len().saturating_add(size) > max {
+            return Err(HttpError::BodyTooLarge(max));
         }
-        let mut chunk = Vec::with_capacity(size);
+        // Not sized from the chunk-size line: it is the server's word, read as the bytes arrive.
+        let mut chunk = Vec::new();
         (&mut *reader).take(size as u64).read_to_end(&mut chunk).await?;
         let complete = chunk.len() == size;
         body.extend_from_slice(&chunk);
