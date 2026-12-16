@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 RUN_BUSTERS = {
     ("www.instagram.com", "/ajax/bz"): frozenset({"__s"}),
     ("www.bing.com", "/fd/ls/l"): frozenset({"DATA"}),
-    ("www.google.com", "/gen_204"): frozenset({"rt", "t"}),
+    ("www.google.com", "/gen_204"): frozenset({"rt", "t", "zx"}),
 }
 
 
