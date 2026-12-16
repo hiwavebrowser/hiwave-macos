@@ -310,6 +310,166 @@
    "html": "<textarea name=t dirname=t.dir dir=auto>א</textarea>",
    "src": "(function(){var f=document.createElement('form');f.id='f12';f.innerHTML=\"<textarea name=t dirname=t.dir dir=auto>א</textarea>\";document.body.appendChild(f);var fd=new FormData(f);var r=Array.from(fd).map(function(e){var v=e[1];return e[0]+'='+(typeof v==='string'?JSON.stringify(v):'File')}).join(';');f.remove();return r})()",
    "value": "out=\"O\";t=\"א\";t.dir=\"rtl\""
+  },
+  {
+   "name": "range05",
+   "html": "<input type=range name=r min=0 max=5>",
+   "value": "out=\"O\";r=\"3\""
+  },
+  {
+   "name": "range110",
+   "html": "<input type=range name=r min=1 max=10>",
+   "value": "out=\"O\";r=\"6\""
+  },
+  {
+   "name": "range01any",
+   "html": "<input type=range name=r min=0 max=1 step=any>",
+   "value": "out=\"O\";r=\"0.5\""
+  },
+  {
+   "name": "range01s03",
+   "html": "<input type=range name=r min=0 max=1 step=0.3>",
+   "value": "out=\"O\";r=\"0.6\""
+  },
+  {
+   "name": "rangeOver",
+   "html": "<input type=range name=r min=0 max=5 value=9>",
+   "value": "out=\"O\";r=\"5\""
+  },
+  {
+   "name": "rangeUnder",
+   "html": "<input type=range name=r min=2 max=5 value=-4>",
+   "value": "out=\"O\";r=\"2\""
+  },
+  {
+   "name": "rangeBad",
+   "html": "<input type=range name=r min=0 max=10 value=abc>",
+   "value": "out=\"O\";r=\"5\""
+  },
+  {
+   "name": "rangeFrac",
+   "html": "<input type=range name=r min=0 max=10 value=2.5>",
+   "value": "out=\"O\";r=\"3\""
+  },
+  {
+   "name": "rangeStep3",
+   "html": "<input type=range name=r min=0 max=10 step=3 value=5>",
+   "value": "out=\"O\";r=\"6\""
+  },
+  {
+   "name": "rangeStep3Def",
+   "html": "<input type=range name=r min=0 max=10 step=3>",
+   "value": "out=\"O\";r=\"6\""
+  },
+  {
+   "name": "rangeInverted",
+   "html": "<input type=range name=r min=10 max=0>",
+   "value": "out=\"O\";r=\"10\""
+  },
+  {
+   "name": "rangeNegative",
+   "html": "<input type=range name=r min=-5 max=4>",
+   "value": "out=\"O\";r=\"0\""
+  },
+  {
+   "name": "rangeAnyVal",
+   "html": "<input type=range name=r min=0 max=10 step=any value=2.345>",
+   "value": "out=\"O\";r=\"2.345\""
+  },
+  {
+   "name": "rangeHalf",
+   "html": "<input type=range name=r min=0 max=1 step=0.5>",
+   "value": "out=\"O\";r=\"0.5\""
+  },
+  {
+   "name": "rangeOdd",
+   "html": "<input type=range name=r min=0 max=7>",
+   "value": "out=\"O\";r=\"4\""
+  },
+  {
+   "name": "rangeBigStep",
+   "html": "<input type=range name=r min=0 max=100 step=30>",
+   "value": "out=\"O\";r=\"60\""
+  },
+  {
+   "name": "colorUpper",
+   "html": "<input type=color name=c value=#ABCDEF>",
+   "value": "out=\"O\";c=\"#abcdef\""
+  },
+  {
+   "name": "colorShort",
+   "html": "<input type=color name=c value=#abc>",
+   "value": "out=\"O\";c=\"#aabbcc\""
+  },
+  {
+   "name": "colorMixed",
+   "html": "<input type=color name=c value=#AbC123>",
+   "value": "out=\"O\";c=\"#abc123\""
+  },
+  {
+   "name": "dirAutoAncestor",
+   "html": "<div dir=auto><input name=a value=x dirname=a.dir></div>",
+   "value": "out=\"O\";a=\"x\";a.dir=\"ltr\""
+  },
+  {
+   "name": "dirAutoAncestorRtl",
+   "html": "<div dir=auto>א<input name=a value=x dirname=a.dir></div>",
+   "value": "out=\"O\";a=\"x\";a.dir=\"rtl\""
+  },
+  {
+   "name": "dirAutoAncestorValue",
+   "html": "<div dir=auto><input name=a value=א dirname=a.dir></div>",
+   "value": "out=\"O\";a=\"א\";a.dir=\"ltr\""
+  },
+  {
+   "name": "dirAutoTextareaEmpty",
+   "html": "<textarea name=t dirname=t.dir dir=auto></textarea>",
+   "value": "out=\"O\";t=\"\";t.dir=\"ltr\""
+  },
+  {
+   "name": "dirAutoNeutral",
+   "html": "<input name=a value=123 dirname=a.dir dir=auto>",
+   "value": "out=\"O\";a=\"123\";a.dir=\"ltr\""
+  },
+  {
+   "name": "rangeDec01",
+   "html": "<input type=range name=r min=0 max=1 step=0.1 value=0.7>",
+   "value": "out=\"O\";r=\"0.7\""
+  },
+  {
+   "name": "rangeDec001",
+   "html": "<input type=range name=r min=0 max=1 step=0.01 value=0.29>",
+   "value": "out=\"O\";r=\"0.29\""
+  },
+  {
+   "name": "rangeDecRound",
+   "html": "<input type=range name=r min=0 max=1 step=0.1 value=0.73>",
+   "value": "out=\"O\";r=\"0.7\""
+  },
+  {
+   "name": "rangeDecMin",
+   "html": "<input type=range name=r min=0.05 max=1 step=0.1 value=0.35>",
+   "value": "out=\"O\";r=\"0.35\""
+  },
+  {
+   "name": "rangeDecDef",
+   "html": "<input type=range name=r min=0 max=1 step=0.1>",
+   "value": "out=\"O\";r=\"0.5\""
+  },
+  {
+   "name": "rangeDec3",
+   "html": "<input type=range name=r min=0 max=1 step=0.001 value=0.123>",
+   "value": "out=\"O\";r=\"0.123\""
+  },
+  {
+   "name": "rangeDecHi",
+   "html": "<input type=range name=r min=0 max=100 step=0.1 value=33.3>",
+   "value": "out=\"O\";r=\"33.3\""
+  },
+  {
+   "name": "rangeDecNeg",
+   "html": "<input type=range name=r min=-1 max=1 step=0.1 value=-0.7>",
+   "value": "out=\"O\";r=\"-0.7\""
   }
  ]
 }
