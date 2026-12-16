@@ -2057,6 +2057,8 @@ fn execute_actions_live(
 ) {
     let mut captures = Vec::new();
     let mut action_results = Vec::new();
+    // The link the last click hit, for a `follow` step.
+    let mut last_navigate: Option<String> = None;
 
     for (i, a) in actions.iter().enumerate() {
         let step = a.step.unwrap_or(i);
@@ -2395,6 +2397,42 @@ fn execute_actions_live(
                         .map(|(x, y)| format!("{x:.0},{y:.0}"));
                 }
             }
+            // EVERYDAY-TASKS: load what the last step started, as the app does: the link the last click
+            // hit, else a navigation the page's script or a form submit asked for; then the live loop for
+            // `ms` (default 2000). Nothing started is an error: the task did not get where it goes.
+            "follow" => match live {
+                Some((rt, pacing)) => {
+                    let target = last_navigate
+                        .take()
+                        .map(|u| (u, "link"))
+                        .or_else(|| engine.take_script_navigation_with_replace(view_id).map(|(u, _)| (u, "script")));
+                    match target.map(|(u, how)| (url::Url::parse(&u), how)) {
+                        Some((Ok(url), how)) => match rt.block_on(engine.load_url(view_id, url)) {
+                            Ok(()) => {
+                                run_live(rt, engine, view_id, a.ms.unwrap_or(2000), pacing);
+                                let _ = engine.relayout(view_id);
+                                a_res.method = Some(how.to_string());
+                            }
+                            Err(e) => {
+                                a_res.status = "error".to_string();
+                                a_res.error = Some(format!("{e:?}"));
+                            }
+                        },
+                        Some((Err(e), _)) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("unparsable navigation target: {e}"));
+                        }
+                        None => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some("nothing to follow: no link was clicked and no navigation was asked for".to_string());
+                        }
+                    }
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("follow needs the capture's runtime".to_string());
+                }
+            },
             // EVERYDAY-TASKS: Back / Forward through the engine's own session history (as the toolbar
             // buttons do, not `history.back()`), then the live loop for `ms` (default 1000).
             "back" | "forward" => match live {
@@ -2486,6 +2524,9 @@ fn execute_actions_live(
             }
         }
 
+        if a.action_type == "click" {
+            last_navigate = a_res.navigate.clone();
+        }
         a_res.elapsed_ms = start.elapsed().as_millis() as u64;
         action_results.push(a_res);
     }
