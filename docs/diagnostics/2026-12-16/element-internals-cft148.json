@@ -90,6 +90,46 @@
    "name": "disabledFA",
    "src": "(function(){var log=[];customElements.define('x-l',class extends HTMLElement{static formAssociated=true;formDisabledCallback(d){log.push('d'+d)}formAssociatedCallback(f){log.push('a'+(f&&f.id))}});var a=document.createElement('x-l');var f=document.getElementById('f');f.appendChild(a);a.setAttribute('disabled','');return log.join()})()",
    "value": "af,dtrue"
+  },
+  {
+   "name": "disabledInternals",
+   "src": "(function(){customElements.define('x-m',class extends HTMLElement{static disabledFeatures=['internals']});var a=document.createElement('x-m');try{a.attachInternals();return 'ok'}catch(e){return e.name+':'+e.message}})()",
+   "value": "NotSupportedError:Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals is disabled by disabledFeature static field."
+  },
+  {
+   "name": "disabledShadow",
+   "src": "(function(){customElements.define('x-m2',class extends HTMLElement{static disabledFeatures=['shadow']});var a=document.createElement('x-m2');var i=a.attachInternals();try{a.attachShadow({mode:'open'});return 'ok'}catch(e){return e.name}})()",
+   "value": "NotSupportedError"
+  },
+  {
+   "name": "upgradeAssoc",
+   "src": "(function(){var log=[];var f=document.createElement('form');f.id='f2';f.innerHTML='<x-n id=n1></x-n>';document.body.appendChild(f);customElements.define('x-n',class extends HTMLElement{static formAssociated=true;formAssociatedCallback(fm){log.push('a'+(fm&&fm.id))}});return log.join()})()",
+   "value": "af2"
+  },
+  {
+   "name": "entryOrder",
+   "src": "(function(){customElements.define('x-o',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<input name=a value=1><x-o name=b></x-o><input name=c value=3>';document.body.appendChild(f);f.querySelector('x-o').i.setFormValue('B');return Array.from(new FormData(f)).map(function(e){return e.join('=')}).join(';')})()",
+   "value": "a=1;b=B;c=3"
+  },
+  {
+   "name": "noNameFormDataValue",
+   "src": "(function(){customElements.define('x-p',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<x-p></x-p><x-p name=q></x-p>';document.body.appendChild(f);var xs=f.querySelectorAll('x-p');var d=new FormData();d.append('k','v');xs[0].i.setFormValue(d);xs[1].i.setFormValue('s');return Array.from(new FormData(f)).map(function(e){return e.join('=')}).join(';')})()",
+   "value": "k=v;q=s"
+  },
+  {
+   "name": "formValueClone",
+   "src": "(function(){customElements.define('x-q',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<x-q name=z></x-q>';document.body.appendChild(f);var d=new FormData();d.append('k','v');f.firstChild.i.setFormValue(d);d.append('late','1');return Array.from(new FormData(f)).map(function(e){return e.join('=')}).join(';')})()",
+   "value": "k=v"
+  },
+  {
+   "name": "patchedProto",
+   "src": "(function(){customElements.define('x-r',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<x-r name=r></x-r>';document.body.appendChild(f);var grabbed=0;var orig=ElementInternals.prototype.checkValidity;ElementInternals.prototype.checkValidity=function(){grabbed++;return true};var res=f.checkValidity();ElementInternals.prototype.checkValidity=orig;return grabbed+'|'+res})()",
+   "value": "0|true"
+  },
+  {
+   "name": "invalidTrusted",
+   "src": "(function(){customElements.define('x-s',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<x-s name=s></x-s>';document.body.appendChild(f);var x=f.firstChild;var t=[];x.addEventListener('invalid',function(e){t.push(e.isTrusted+'|'+e.cancelable+'|'+e.bubbles)});x.i.setValidity({customError:true},'bad');var r=f.checkValidity();return r+'|'+t.join()})()",
+   "value": "false|true|true|false"
   }
  ]
 }
