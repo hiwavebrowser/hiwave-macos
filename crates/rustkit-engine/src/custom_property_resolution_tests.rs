@@ -348,3 +348,45 @@ fn next_var_finds_only_real_var_calls() {
     assert_eq!(next_var("my-var(--a)"), None);
     assert_eq!(next_var("calc(1px + var(--a))"), Some(11));
 }
+
+/// R1 on #1929: a size keyword substituted by `var()` takes the same size as the keyword written directly.
+/// The size gate in `resolve_declaration` made any substituted value `parse_size_length` cannot read invalid
+/// at computed-value time, which dropped `max-content` before the `width` arm (which records the keyword
+/// for layout) saw it. Chrome for Testing 148.0.7778.216, 800px wide page, each box holds an 88px child:
+/// direct and `var()` forms agree for every keyword; `-moz-max-content`, `bogus` and `AUTO` size to the
+/// available 800, an uppercase `MAX-CONTENT` is the keyword.
+#[test]
+fn a_size_keyword_through_var_sizes_like_the_keyword_written_directly() {
+    let boxes = |n: u32| {
+        format!(
+            "<div id=d{n}><div class=k style='width:88px'></div></div>\
+             <div id=v{n}><div class=k style='width:88px'></div></div>"
+        )
+    };
+    let body: String = (1..=12).map(boxes).collect();
+    let (mut engine, view) = load(&format!(
+        r#"<!doctype html><style>
+    body {{ margin: 0 }} .k {{ height: 10px }}
+    #d1 {{ width: max-content }} #v1 {{ --w: max-content; width: var(--w) }}
+    #d2 {{ width: min-content }} #v2 {{ --w: min-content; width: var(--w) }}
+    #d3 {{ width: fit-content }} #v3 {{ --w: fit-content; width: var(--w) }}
+    #d4 {{ width: -webkit-max-content }} #v4 {{ --w: -webkit-max-content; width: var(--w) }}
+    #d5 {{ width: -moz-max-content }} #v5 {{ --w: -moz-max-content; width: var(--w) }}
+    #v6 {{ --w: bogus; width: var(--w) }}
+    #v7 {{ --w: AUTO; width: var(--w) }}
+    #v8 {{ --w: MAX-CONTENT; width: var(--w) }}
+    #v10 {{ --w: max-content; inline-size: var(--w) }}
+    #v11 {{ --w: max-content; min-width: var(--w) }}
+    #v12 {{ --w: max-content; max-width: var(--w) }}
+    </style>{body}"#
+    ));
+    assert_widths(
+        &mut engine,
+        view,
+        &[
+            ("d1", 88), ("v1", 88), ("d2", 88), ("v2", 88), ("d3", 88), ("v3", 88), ("d4", 88), ("v4", 88),
+            ("d5", 800), ("v5", 800), ("v6", 800), ("v7", 800), ("v8", 88), ("v10", 88), ("v11", 800),
+            ("v12", 88),
+        ],
+    );
+}
