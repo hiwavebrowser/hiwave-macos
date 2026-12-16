@@ -26,6 +26,7 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
+pub mod fetch_site;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
@@ -62,7 +63,30 @@ fn redirect_request(
     };
     if (method == Method::GET || method == Method::HEAD) && body.is_none() {
         let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
-        return (next, HeaderMap::new(), None);
+        // A request whose caller set its Fetch Metadata keeps it, and its Accept, across the hop:
+        // a redirected script is still a script. `Sec-Fetch-Site` only loses trust along the chain.
+        let mut kept = HeaderMap::new();
+        if headers.contains_key("sec-fetch-dest") {
+            for name in [
+                "accept",
+                "accept-language",
+                "sec-fetch-dest",
+                "sec-fetch-mode",
+                "sec-fetch-user",
+                "upgrade-insecure-requests",
+            ] {
+                if let Some(v) = headers.get(name) {
+                    kept.insert(HeaderName::from_static(name), v.clone());
+                }
+            }
+            if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+                kept.insert(
+                    HeaderName::from_static("sec-fetch-site"),
+                    HeaderValue::from_static(fetch_site::after_redirect(site, from, to)),
+                );
+            }
+        }
+        return (next, kept, None);
     }
     let code = status.as_u16();
     let becomes_get = ((code == 301 || code == 302) && method == Method::POST) || code == 303;
@@ -76,6 +100,12 @@ fn redirect_request(
     } else {
         (method.clone(), body.clone())
     };
+    // Every hop recomputes Sec-Fetch-Site, a POST's (307/308) and a POST turned GET (301/302/303) too:
+    // the least trusted relation over the chain (R2 on #1936).
+    if let Some(site) = next.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        let site = fetch_site::after_redirect(site, from, to);
+        next.insert(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static(site));
+    }
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
@@ -92,6 +122,19 @@ fn redirect_request(
         }
     }
     (next_method, next, next_body)
+}
+
+/// The transport's default for a known header, or `None` to send none. A caller that set
+/// `Sec-Fetch-Dest` owns the request's Fetch Metadata (rustkit-net's `fetch_metadata`), so the
+/// navigation defaults (`Upgrade-Insecure-Requests`, `Sec-Fetch-*`) stay off: a script, a stylesheet
+/// or an XHR is not a top-level navigation (REQUEST-DEST-HEADERS).
+fn header_default(name: &str, default: Option<&'static str>, headers: &HeaderMap) -> Option<&'static str> {
+    let navigation_only = name == "upgrade-insecure-requests" || name.starts_with("sec-fetch-");
+    if navigation_only && headers.contains_key("sec-fetch-dest") {
+        None
+    } else {
+        default
+    }
 }
 
 /// HTTP client errors.
@@ -960,13 +1003,21 @@ image/avif,image/webp,*/*;q=0.8",
             ("referer", None),
             ("cookie", None),
         ];
+        // Fetch Metadata goes to potentially trustworthy URLs only (https, loopback), as in Chrome 148:
+        // on plain http to anything else no Sec-Fetch-* is sent, the caller's included (R2 on #1936).
+        let metadata_ok = identity::sends_client_hints(url.scheme(), host);
+        let withheld = |name: &str| !metadata_ok && name.starts_with("sec-fetch-");
         let mut written: Vec<&str> = vec![];
         for (name, default) in ORDERED {
+            if withheld(name) {
+                written.push(name);
+                continue;
+            }
             let value = headers
                 .get(*name)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
-                .or_else(|| default.map(str::to_string));
+                .or_else(|| header_default(name, *default, headers).map(str::to_string));
             if let Some(v) = value {
                 writeln!(request, "{}: {}\r", canonical(name), v)?;
                 written.push(name);
@@ -975,7 +1026,11 @@ image/avif,image/webp,*/*;q=0.8",
 
         // Remaining caller headers, canonical casing, after the known set.
         for (name, value) in headers.iter() {
-            if name.as_str() == "host" || written.contains(&name.as_str()) || is_identity_header(name.as_str()) {
+            if name.as_str() == "host"
+                || written.contains(&name.as_str())
+                || is_identity_header(name.as_str())
+                || withheld(name.as_str())
+            {
                 continue;
             }
             if let Ok(v) = value.to_str() {
@@ -1258,7 +1313,7 @@ image/avif,image/webp,*/*;q=0.8",
             .get(*name)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
-            .or_else(|| default.map(str::to_string));
+            .or_else(|| header_default(name, *default, headers).map(str::to_string));
         if let Some(v) = value {
             out.push((
                 HeaderName::from_static(*name),
@@ -2046,6 +2101,49 @@ mod tests {
         assert!(request.contains(&format!("\r\nsec-ch-ua: {}\r\n", rustkit_common::identity::sec_ch_ua())), "{request}");
         assert!(request.contains("\r\nsec-ch-ua-mobile: ?0\r\n"), "{request}");
         assert!(lower.contains("\r\nsec-ch-ua-platform: \""), "{request}");
+    }
+
+    /// R2 on #1936: like Chrome 148, no `Sec-Fetch-*` to a URL that is not potentially trustworthy
+    /// (plain http to anything but loopback), whether the caller set them (rustkit-net's metadata, or a
+    /// redirect hop from https) or the transport would default them. Other headers still go.
+    #[test]
+    fn no_fetch_metadata_to_a_url_that_is_not_potentially_trustworthy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().build().unwrap();
+        let sent = |headers: HeaderMap, url: &str| -> String {
+            let url = Url::parse(url).unwrap();
+            rt.block_on(async {
+                let (near, mut far) = tokio::io::duplex(1 << 16);
+                let server = tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let n = far.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        got.extend_from_slice(&buf[..n]);
+                    }
+                    far.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();
+                    String::from_utf8_lossy(&got).to_ascii_lowercase()
+                });
+                let host = url.host_str().unwrap().to_string();
+                let _ = client.send_request(near, &host, &Method::GET, &url, &headers, &None).await;
+                server.await.unwrap()
+            })
+        };
+        let mut sub = HeaderMap::new();
+        for (n, v) in [("accept", "*/*"), ("sec-fetch-dest", "script"), ("sec-fetch-mode", "no-cors"), ("sec-fetch-site", "cross-site")] {
+            sub.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
+        }
+        for headers in [sub.clone(), HeaderMap::new()] {
+            let plain = sent(headers.clone(), "http://example.test/a.js");
+            assert!(!plain.contains("\r\nsec-fetch-"), "{plain}");
+            assert!(plain.contains("\r\naccept: "), "{plain}");
+            let loopback = sent(headers, "http://127.0.0.1:9/a.js");
+            assert!(loopback.contains("\r\nsec-fetch-dest: "), "{loopback}");
+        }
     }
 
     #[test]

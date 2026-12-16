@@ -27,6 +27,7 @@ use url::Url;
 pub mod cache;
 pub mod download;
 pub mod encoding;
+pub mod fetch_metadata;
 pub mod har;
 pub mod intercept;
 pub mod policy;
@@ -179,6 +180,9 @@ impl Default for RequestId {
 pub enum RequestDestination {
     /// Top-level navigation HTML.
     Document,
+    /// A nested browsing context's document (`<iframe src>`): `Sec-Fetch-Dest: iframe`. The shield and
+    /// its census treat it as `Other`, as before it had a destination of its own.
+    Iframe,
     /// External stylesheet.
     Style,
     /// External script.
@@ -208,6 +212,9 @@ pub struct Request {
     /// has not said. Conservative default: unknown types still hit the
     /// shield, just without type-specific rules.
     pub destination: RequestDestination,
+    /// The request's mode when the caller has one (fetch(), XHR, module scripts); `None` takes the
+    /// destination's (`fetch_metadata::mode`). Only `Sec-Fetch-Mode` reads it.
+    pub mode: Option<policy::RequestMode>,
     /// The URL of the document that made the request. The `Referer` header
     /// is derived from it through `referrer_policy`; this URL itself is
     /// never sent as-is.
@@ -231,6 +238,7 @@ impl Request {
             referrer: None,
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
+            mode: None,
             is_replay_proxied: false,
         }
     }
@@ -248,6 +256,7 @@ impl Request {
             referrer: None,
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
+            mode: None,
             is_replay_proxied: false,
         }
     }
@@ -893,6 +902,10 @@ impl ResourceLoader {
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
+                    // Fetch Metadata against the original URL, as live: past this point `req.url` is the
+                    // loopback proxy, and `apply` keeps what is set here.
+                    fetch_metadata::apply(&current, &mut req.headers);
+                    let site = fetch_metadata::site_of(&req.headers).unwrap_or(rustkit_http::fetch_site::CROSS_SITE);
                     let orig_url_str = req.url.to_string();
                     if let Ok(val) = HeaderValue::try_from(orig_url_str.as_str()) {
                         req.headers.insert(HeaderName::from_static("x-original-url"), val);
@@ -926,10 +939,16 @@ impl ResourceLoader {
                                 }
                             }
                             chain.push((current.url.clone(), response.status));
-                            // As the HTTP client does: a followed hop is a GET with fresh headers.
+                            // As the HTTP client does: a followed hop is a GET with fresh headers, the same
+                            // destination and mode, and the chain's least trusted Sec-Fetch-Site.
+                            let next_site = rustkit_http::fetch_site::after_redirect(site, &current.url, &next_url);
                             current = Request::get(next_url);
                             current.credentials = request.credentials;
                             current.id = request.id;
+                            current.destination = request.destination;
+                            current.mode = request.mode;
+                            current.referrer = request.referrer.clone();
+                            current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
                         }
                         None => {
                             // The response answers the original URL, not the loopback one it travelled to: the
@@ -983,6 +1002,9 @@ impl ResourceLoader {
 
         // Build headers for rustkit-http request
         let mut headers = request.headers.clone();
+
+        // Fetch Metadata and Accept by destination (REQUEST-DEST-HEADERS); a header the caller set stays.
+        fetch_metadata::apply(&request, &mut headers);
 
         // Add Accept-Language
         if let Ok(val) = HeaderValue::try_from(&self.config.accept_language) {
@@ -1631,6 +1653,59 @@ mod replay_proxy_tests {
             }
         });
         (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+    }
+
+    /// As `stub_replay_proxy`, logging each request's original URL with its Sec-Fetch-Dest and -Site.
+    async fn stub_replay_proxy_metadata() -> (Url, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String, String)>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let field = |name: &str| {
+                        text.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("").trim().to_string()
+                    };
+                    let original = field("x-original-url: ");
+                    log.lock().unwrap().push((original.clone(), field("sec-fetch-dest: "), field("sec-fetch-site: ")));
+                    let reply = if original == "http://a.test/" {
+                        "HTTP/1.1 301 Moved Permanently\r\nlocation: http://www.a.test/home\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    } else {
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+                    };
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+    }
+
+    /// R1 nit on #1936: a hop followed under replay keeps the request's destination, and its
+    /// Sec-Fetch-Site is the chain's (judged on the original URLs, not the loopback proxy), as live.
+    /// Run by `cargo test -p rustkit-net --lib replay_proxy_tests`.
+    #[tokio::test]
+    async fn a_replayed_redirect_keeps_the_destination_and_the_chain_site() {
+        let (proxy, seen) = stub_replay_proxy_metadata().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let loader = ResourceLoader::new(config).unwrap();
+        let mut script = Request::get(Url::parse("http://a.test/").unwrap());
+        script.destination = RequestDestination::Script;
+        script.referrer = Some(Url::parse("http://a.test/page").unwrap());
+        let response = loader.fetch(script).await.expect("replayed");
+        assert_eq!(response.url.as_str(), "http://www.a.test/home");
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![s("http://a.test/", "script", "same-origin"), s("http://www.a.test/home", "script", "same-site")]
+        );
     }
 
     /// REPLAY-REDIRECT-ABSOLUTE: a replayed 301 to an absolute host is followed back through the proxy.
