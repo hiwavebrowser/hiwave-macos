@@ -501,6 +501,11 @@ struct ActionItem {
     /// Playwright spells them (`Control`, `Shift`, `Alt`, `Meta`).
     #[serde(default)]
     modifiers: Option<Vec<String>>,
+    /// `scroll` only: the wheel's deltas in CSS px (positive scrolls down / right).
+    #[serde(default)]
+    delta_x: Option<f32>,
+    #[serde(default)]
+    delta_y: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -2334,6 +2339,92 @@ fn execute_actions_live(
                     a_res.error = Some("resize requires width and height".to_string());
                 }
             }
+            // EVERYDAY-TASKS: a wheel at (x, y), the viewport's centre by default, through the engine's
+            // wheel path (what a mouse notch takes: `wheel_at`, not a gesture step). `delta_y` / `delta_x`
+            // is one wheel; `text: "end"` wheels WHEEL_STEP at a time until nothing moves (at most
+            // WHEEL_STEPS_MAX), turning the live loop `ms` (default 50) between wheels when the capture
+            // has its runtime, so a page that grows as it is scrolled can grow. `value` is the offset after.
+            "scroll" => {
+                const WHEEL_STEP: f32 = 400.0;
+                const WHEEL_STEPS_MAX: usize = 400;
+                let (cx, cy) = match (a.x, a.y) {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => engine
+                        .execute_script(
+                            view_id,
+                            "'point:' + (window.innerWidth / 2) + ':' + (window.innerHeight / 2)",
+                        )
+                        .ok()
+                        .and_then(|r| parse_point(&r))
+                        .unwrap_or((result.width as f32 / 2.0, result.height as f32 / 2.0)),
+                };
+                let to_end = a.text.as_deref() == Some("end");
+                if !to_end && a.delta_x.is_none() && a.delta_y.is_none() {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("scroll requires delta_y, delta_x or text \"end\"".to_string());
+                } else {
+                    let mut steps = 0usize;
+                    loop {
+                        let (dx, dy) = if to_end {
+                            (0.0, WHEEL_STEP)
+                        } else {
+                            (a.delta_x.unwrap_or(0.0), a.delta_y.unwrap_or(0.0))
+                        };
+                        let moved = engine.wheel_at(view_id, cx, cy, dx, dy, false).unwrap_or(false);
+                        steps += 1;
+                        if let Some((rt, pacing)) = live {
+                            run_live(rt, engine, view_id, a.ms.unwrap_or(50), pacing);
+                        }
+                        if !to_end || steps >= WHEEL_STEPS_MAX {
+                            break;
+                        }
+                        if !moved {
+                            // One more turn for content that loads at the bottom, then stop if still still.
+                            let again = engine.wheel_at(view_id, cx, cy, 0.0, WHEEL_STEP, false).unwrap_or(false);
+                            steps += 1;
+                            if !again {
+                                break;
+                            }
+                        }
+                    }
+                    let _ = engine.relayout(view_id);
+                    a_res.method = Some(format!("engine_wheel({:.1}, {:.1}) x{}", cx, cy, steps));
+                    a_res.value = engine
+                        .get_scroll_offset(view_id)
+                        .ok()
+                        .map(|(x, y)| format!("{x:.0},{y:.0}"));
+                }
+            }
+            // EVERYDAY-TASKS: Back / Forward through the engine's own session history (as the toolbar
+            // buttons do, not `history.back()`), then the live loop for `ms` (default 1000).
+            "back" | "forward" => match live {
+                Some((rt, pacing)) => {
+                    let went = if a.action_type == "back" {
+                        rt.block_on(engine.go_back(view_id))
+                    } else {
+                        rt.block_on(engine.go_forward(view_id))
+                    };
+                    match went {
+                        Ok(true) => {
+                            run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                            let _ = engine.relayout(view_id);
+                            a_res.method = Some("session_history".to_string());
+                        }
+                        Ok(false) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("no history entry to go {}", a.action_type));
+                        }
+                        Err(e) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("{e:?}"));
+                        }
+                    }
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some(format!("{} needs the capture's runtime", a.action_type));
+                }
+            },
             // IN-SITE-NAV-SWEEP: run `text` as page script and keep what it returned.
             "eval" => match a.text.as_deref() {
                 Some(js) => match engine.execute_script(view_id, js) {
