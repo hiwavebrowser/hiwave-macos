@@ -131,17 +131,19 @@
     }
     var RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, LTR_CHAR = /[A-Za-z\u00C0-\u058F\u0900-\uFB1C]/;
     // The directionality of a control's value: its own or nearest `dir` of ltr/rtl; `dir=auto` on the control itself
-    // reads the first strong character of the value (an ancestor's auto reads as ltr).
+    // reads the first strong character of the value; on an ancestor, of that element's text.
     function textDir(el, value) {
         for (var p = el; p && p.nodeType === 1; p = p.parentNode) {
             var d = p.getAttribute('dir');
             if (d === null) continue;
             d = d.toLowerCase();
             if (d === 'ltr' || d === 'rtl') return d;
-            if (d === 'auto' && p === el) {
-                for (var i = 0; i < value.length; i++) {
-                    if (RTL_CHAR.test(value[i])) return 'rtl';
-                    if (LTR_CHAR.test(value[i])) return 'ltr';
+            if (d === 'auto') {
+                // On the control: its value; on an ancestor: that element's text.
+                var text = p === el ? value : String(p.textContent);
+                for (var i = 0; i < text.length; i++) {
+                    if (RTL_CHAR.test(text[i])) return 'rtl';
+                    if (LTR_CHAR.test(text[i])) return 'ltr';
                 }
                 return 'ltr';
             }
@@ -201,15 +203,42 @@
         }
         if (type === 'hidden' && name === '_charset_') { out.push([name, 'UTF-8']); return out; }
         v = el.value === undefined || el.value === null ? '' : String(el.value);
-        if (type === 'color' && !/^#[0-9a-f]{6}$/i.test(v)) v = '#000000';
-        if (type === 'range' && v === '') {
-            var lo = parseFloat(el.getAttribute('min')), hi = parseFloat(el.getAttribute('max'));
-            lo = lo === lo ? lo : 0; hi = hi === hi ? hi : 100;
-            v = String(hi < lo ? lo : lo + (hi - lo) / 2);
-        }
+        if (type === 'color') v = sanitizeColor(v);
+        if (type === 'range') v = sanitizeRange(el, v);
         out.push([name, v]);
         if (DIRNAME_TYPES.test(type) && el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el, v)]);
         return out;
+    }
+    // A colour input's value as submitted: lowercase #rrggbb ("#abc" expands); anything else is black. CSS colour
+    // names, which Chrome 148 also takes, are not parsed here.
+    function sanitizeColor(v) {
+        var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v);
+        if (!m) return '#000000';
+        var h = m[1].toLowerCase();
+        return '#' + (h.length === 3 ? h.replace(/./g, '$&$&') : h);
+    }
+    // A range input's value as submitted: clamped to [min, max] and stepped from min (ties up, never past max); the
+    // midpoint when it is not a number; step=any does not round; a value on the grid goes out as it came.
+    function sanitizeRange(el, v) {
+        var num = function (n) { var x = parseFloat(el.getAttribute(n)); return x === x && isFinite(x) ? x : null; };
+        var min = num('min'), max = num('max'), step = num('step');
+        min = min === null ? 0 : min; max = max === null ? 100 : max; if (max < min) max = min;
+        var any = /^\s*any\s*$/i.test(el.getAttribute('step') || '');
+        if (step === null || step <= 0) step = 1;
+        var x = parseFloat(v);
+        if (!(x === x && isFinite(x))) x = min + (max - min) / 2;
+        x = Math.min(max, Math.max(min, x));
+        if (!any) {
+            var k = (x - min) / step;
+            if (Math.abs(k - Math.round(k)) > 1e-9) {
+                var snapped = min + Math.floor(k + 0.5) * step;
+                if (snapped > max) snapped -= step;
+                var dec = function (n) { var f = String(n).split('.')[1]; return f ? Math.min(f.length, 12) : 0; };
+                var scale = Math.pow(10, Math.max(dec(step), dec(min)));
+                x = Math.round(snapped * scale) / scale;
+            }
+        }
+        return String(x);
     }
     function entryGroups(form, submitter) {
         var els = form.elements || (form.querySelectorAll ? form.querySelectorAll('input, select, textarea') : []);
