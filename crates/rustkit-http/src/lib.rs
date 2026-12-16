@@ -1388,8 +1388,10 @@ fn zstd_without_checksum(frame: &[u8], room: u64, out: &mut Vec<u8>, before: usi
     let mut src = &copy[..];
     let mut whole = Vec::new();
     StreamingDecoder::new_with_decoder(&mut src, decoder).ok()?.take(room).read_to_end(&mut whole).ok()?;
-    if !src.is_empty() || (whole.len() as u64) >= room {
-        return None; // more followed, or the cap stopped it: not just a missing checksum
+    // What is left can only be the part of the checksum that did arrive (under four bytes); more means
+    // something else followed, and reaching the cap means the cap stopped it: not just a missing checksum.
+    if src.len() >= 4 || (whole.len() as u64) >= room {
+        return None;
     }
     out.truncate(before);
     out.extend_from_slice(&whole);
