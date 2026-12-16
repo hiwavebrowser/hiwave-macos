@@ -33,7 +33,6 @@ const PAGE: &str = r#"<!doctype html><html><head>
 <script type="module" src="/r/module.js"></script>
 </head><body>probe text
 <img src="/r/img.png">
-<iframe src="/r/frame.html"></iframe>
 <script>
 var s = new XMLHttpRequest(); s.open('GET', '/r/xhr-sync', false); s.send();
 var h = new XMLHttpRequest(); h.open('GET', '/r/xhr-accept', false); h.setRequestHeader('Accept', 'application/json'); h.send();
@@ -66,14 +65,13 @@ fn probe() -> std::collections::HashMap<String, String> {
         ("/r/module.js", "text/javascript", b"export const m = 1;".to_vec()),
         ("/r/img.png", "image/png", PNG.to_vec()),
         ("/r/font.woff2", "font/woff2", b"wOF2".to_vec()),
-        ("/r/frame.html", "text/html", b"<p>frame</p>".to_vec()),
     ]);
     let (mut engine, id) = engine();
     let url = Url::parse(&format!("http://127.0.0.1:{}/page", server.port)).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(id, url)).expect("load_url");
     let paths = [
-        "/page", "/r/style.css", "/r/classic.js", "/r/module.js", "/r/img.png", "/r/font.woff2", "/r/frame.html",
+        "/page", "/r/style.css", "/r/classic.js", "/r/module.js", "/r/img.png", "/r/font.woff2",
         "/r/xhr-sync", "/r/xhr-accept", "/r/fetch-default", "/r/fetch-same-origin", "/r/fetch-no-cors",
         "/r/fetch-accept",
     ];
@@ -119,11 +117,34 @@ fn each_destination_sends_chrome_148s_fetch_metadata_and_accept() {
     assert_eq!(row("/r/module.js"), want("script", "cors", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/img.png"), want("image", "no-cors", "same-origin", false, false, IMAGE_ACCEPT));
     assert_eq!(row("/r/font.woff2"), want("font", "cors", "same-origin", false, false, "*/*"));
-    assert_eq!(row("/r/frame.html"), want("iframe", "navigate", "same-origin", false, true, DOC_ACCEPT));
     assert_eq!(row("/r/xhr-sync"), want("empty", "cors", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/fetch-default"), want("empty", "cors", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/fetch-same-origin"), want("empty", "same-origin", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/fetch-no-cors"), want("empty", "no-cors", "same-origin", false, false, "*/*"));
+}
+
+/// An iframe's document (nested browsing contexts, `HIWAVE_NESTED_CONTEXTS=1`; off by default, so
+/// the main probe's frame is not fetched).
+#[test]
+fn an_iframe_is_fetched_as_a_nested_navigation() {
+    let server = serve_byte_routes(vec![
+        ("/parent", "text/html", b"<!doctype html><iframe src='/r/frame.html'></iframe>".to_vec()),
+        ("/r/frame.html", "text/html", b"<p>frame</p>".to_vec()),
+    ]);
+    let mut engine = EngineBuilder::new().nested_contexts(true).build_page(Arc::new(AtomicU64::new(0))).expect("page engine");
+    let id = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/parent", server.port)).unwrap();
+    rt.block_on(engine.load_url(id, url)).expect("load_url");
+    for _ in 0..200 {
+        if !server.served("/r/frame.html").is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.block_on(engine.pump_live(id, 20));
+    }
+    let head = server.served("/r/frame.html").first().map(|r| r.head.clone()).expect("the frame was not requested");
+    assert_eq!(metadata(&head), want("iframe", "navigate", "same-origin", false, true, DOC_ACCEPT));
 }
 
 #[test]
