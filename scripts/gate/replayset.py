@@ -108,6 +108,9 @@ def site_har(set_dir: Path, manifest: dict, site: str):
     return har, None
 
 
+RAW = "raw "   # marks a request_profile entry of the method + raw URL set
+
+
 def request_profile(path: Path) -> set | None:
     """One capture's requests from the replay server's --request-log: {(method, url, ((header, value), ...))}.
     None when there is no log (the capture never reached the server)."""
@@ -125,9 +128,13 @@ def request_profile(path: Path) -> set | None:
             h["~names"] = ",".join(r["other_headers"])   # other headers by name only: one added or dropped shows
         if "body_sha256" in r:
             h["~body"] = r["body_sha256"]
-        # The raw URL, as sent: normalising would hide %20 vs + or a repeated key's order. A value that differs per
-        # run (a cache-buster) is absorbed by request_change's both-runs rule.
-        out.add((r.get("method", ""), r.get("raw_url") or r.get("url", ""), tuple(sorted(h.items()))))
+        # Two sets in one (R2 6370564036). The main key is the normalised URL, so a cache-busted request (_rsc)
+        # is the same request every run and its headers and body hash are compared. A second entry, method + raw
+        # URL, catches what normalising hides (%20 vs +, a repeated key's order); a per-run raw value is absorbed
+        # by request_change's both-runs rule.
+        method = r.get("method", "")
+        out.add((method, r.get("url", ""), tuple(sorted(h.items()))))
+        out.add((RAW + method, r.get("raw_url") or r.get("url", ""), ()))
     return out
 
 
@@ -141,6 +148,9 @@ def request_change(profiles: list | None) -> str:
     gone = (profiles[0] & profiles[2]) - (profiles[1] | profiles[3])
     if not new and not gone:
         return ""
+    raw_new = {e for e in new if e[0].startswith(RAW)}
+    raw_gone = {e for e in gone if e[0].startswith(RAW)}
+    new, gone = new - raw_new, gone - raw_gone
     by_url_new = {(m, u): dict(h) for m, u, h in new}
     by_url_gone = {(m, u): dict(h) for m, u, h in gone}
     changed = set(by_url_new) & set(by_url_gone)
@@ -154,6 +164,9 @@ def request_change(profiles: list | None) -> str:
         parts.append("%d new request(s)" % len(set(by_url_new) - changed))
     if set(by_url_gone) - changed:
         parts.append("%d request(s) no longer made" % len(set(by_url_gone) - changed))
+    if not parts and (raw_new or raw_gone):
+        # Only the raw URL moved (the normalised request is unchanged): an encoding or parameter-order change.
+        parts.append("raw URL changed on %d request(s)" % max(len(raw_new), len(raw_gone)))
     return "; ".join(parts)
 
 
