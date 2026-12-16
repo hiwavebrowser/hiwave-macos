@@ -63,6 +63,15 @@ def test_a_failing_replay_with_misses_is_not_comparable_and_expected_fails_are_l
     assert run.classify({}, {"pass": True, "misses": 9}, {"pass": True}) == ""
 
 
+def test_a_replay_fail_that_also_failed_live_is_a_fail_not_not_comparable():
+    """Misses explain a replay fail only when the same browser passed the task live when it was recorded
+    (shopify-menu on the first run failed both ways: a task fail, not a replay artefact)."""
+    note = run.classify({}, {"pass": False, "misses": 10, "live": False}, {"pass": True, "misses": 30, "live": True})
+    assert "not comparable" not in note
+    note = run.classify({}, {"pass": False, "misses": 9, "live": True}, {"pass": True})
+    assert "HiWave not comparable (9 replay misses)" in note
+
+
 def test_the_table_has_a_row_for_every_task_including_not_run():
     results = {"chrome_version": "148.0.7778.216", "tasks": [
         {"id": "a", "hiwave": {"pass": True}, "chrome": {"pass": True}, "note": ""},
