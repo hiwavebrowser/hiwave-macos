@@ -1161,10 +1161,11 @@ fn parse_status_line(line: &str) -> Result<(Version, StatusCode), HttpError> {
     Ok((version, status))
 }
 
-/// The `Accept-Encoding` sent on requests. `decode_content_encoding` can undo
-/// all of it, and `br` as well: brotli is decoded when a server sends it
-/// unasked, but asking for it would change what every server sends us.
-const ACCEPT_ENCODING: &str = "gzip, deflate";
+/// The `Accept-Encoding` sent on requests: Chrome 148's exact string
+/// (ACCEPT-ENCODING 4a and 4b). `decode_content_encoding` undoes each of them,
+/// capped; zstd frames are held to an 8 MiB window (`ZSTD_MAX_WINDOW`).
+/// Bodies are decoded whole once read, not streamed.
+const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
 
 /// Connection-specific header fields (RFC 9113 §8.1.2) plus `host`
 /// (carried by `:authority`). Must not appear on an HTTP/2 request.
@@ -1321,8 +1322,8 @@ fn decode_content_encoding_capped(
             }
             Err(e) => Err(e),
         },
-        // Not in `ACCEPT_ENCODING`, and sent all the same by some servers.
         "br" => brotli_decompressor::Decompressor::new(&body[..], 4096).take(limit).read_to_end(&mut out),
+        "zstd" => decode_zstd(&body, limit, &mut out),
         other => {
             warn!(encoding = other, "Unsupported Content-Encoding; body left encoded");
             return Ok(body);
@@ -1344,6 +1345,39 @@ fn decode_content_encoding_capped(
     headers.remove("content-encoding");
     headers.remove("content-length");
     Ok(Bytes::from(out))
+}
+
+/// The largest zstd window accepted: RFC 9659 §3 lets a client refuse frames whose window is over 8 MiB, and
+/// Chrome does. The window is the decoder's allocation, so it is checked before any is made.
+const ZSTD_MAX_WINDOW: u64 = 8 * 1024 * 1024;
+
+/// Decode a zstd body (RFC 8878) into `out`, frame after frame (skippable frames skipped), reading at most
+/// `limit` decoded bytes. Every frame's window is held to [`ZSTD_MAX_WINDOW`].
+fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<usize> {
+    use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
+    use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+    use std::io::Read;
+    let start = out.len();
+    let mut src = body;
+    while !src.is_empty() && (out.len() as u64) < limit {
+        let mut frame = FrameDecoder::new();
+        frame.set_max_window_size(ZSTD_MAX_WINDOW);
+        match StreamingDecoder::new_with_decoder(&mut src, frame) {
+            Ok(decoder) => {
+                let room = limit - out.len() as u64;
+                decoder.take(room).read_to_end(out)?;
+            }
+            Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame { length, .. })) => {
+                let skip = usize::try_from(length).unwrap_or(usize::MAX);
+                if skip > src.len() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "zstd skippable frame cut off"));
+                }
+                src = &src[skip..];
+            }
+            Err(e) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())),
+        }
+    }
+    Ok(out.len() - start)
 }
 
 /// RFC 9112 §6.3: these responses carry no body regardless of framing headers.
@@ -2262,11 +2296,11 @@ mod tests {
         assert!(decode(vec![0xff; 16]).is_err());
         assert!(decode(BROTLI_HELLO[..20].to_vec()).is_err());
 
-        // We still do not ask for it.
-        assert!(!ACCEPT_ENCODING.contains("br"));
+        // We ask for it (ACCEPT-ENCODING 4a; the whole string is checked in `content_encoding_decodes_zstd`).
+        assert!(ACCEPT_ENCODING.split(", ").any(|c| c == "br"));
     }
 
-    /// The same over a socket: the request asks for gzip and deflate only,
+    /// The same over a socket: the request carries Chrome 148's Accept-Encoding,
     /// the server answers in brotli, the caller gets the text.
     #[test]
     fn a_brotli_response_to_a_request_that_did_not_ask_is_decoded() {
@@ -2306,7 +2340,7 @@ mod tests {
             .unwrap();
 
         let request = server.join().unwrap();
-        assert!(request.contains("\r\naccept-encoding: gzip, deflate\r\n"), "{request}");
+        assert!(request.contains("\r\naccept-encoding: gzip, deflate, br, zstd\r\n"), "{request}");
         assert_eq!(response.text().unwrap(), "hello hello hello hello world".repeat(50));
         assert!(response.headers.get("content-encoding").is_none());
     }
