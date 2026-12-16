@@ -56,6 +56,9 @@ pub struct HostData {
     /// An exception a JS import threw, carried out through the wasm frames to
     /// the export call that started them, which rethrows it unchanged.
     pending: Option<JsError>,
+    /// A panic out of a JS import, carried out through the wasm frames as an error (wasmi unwinds its own
+    /// frames) and raised again by the call or instantiation that started them, back in Rust.
+    panic: Option<Box<dyn std::any::Any + Send>>,
     /// The store's resource limiter (`Limits`).
     limits: Limits,
 }
@@ -178,7 +181,7 @@ impl WasmRealm {
             n.set(id + 1);
             id
         });
-        let data = HostData { realm: id, imports: Vec::new(), contexts: Vec::new(), pending: None, limits: Limits { allocated: 0 } };
+        let data = HostData { realm: id, imports: Vec::new(), contexts: Vec::new(), pending: None, panic: None, limits: Limits { allocated: 0 } };
         let mut store = wasmi::Store::new(&engine, data);
         store.limiter(|data| &mut data.limits);
         Rc::new(Self {
@@ -419,6 +422,7 @@ fn call_func(realm: &WasmRealm, func: wasmi::Func, args: &[JsValue], context: &m
         params.push(to_wasm(args.get(i).unwrap_or(&JsValue::undefined()), *p, context)?);
     }
     let mut results: Vec<wasmi::Val> = ty.results().iter().map(|t| wasmi::Val::default_for_ty(*t)).collect();
+    let mut panicked = None;
     let outcome = realm.with_store(|s| {
         let mut ctx = s.ctx();
         if ctx.data().contexts.len() >= MAX_NESTING {
@@ -426,11 +430,16 @@ fn call_func(realm: &WasmRealm, func: wasmi::Func, args: &[JsValue], context: &m
         }
         let context_ptr = context as *mut Context;
         let r = with_context_pushed(&mut ctx, context_ptr, |ctx| run_in_slices(ctx, func, &params, &mut results, context_ptr));
+        panicked = ctx.data_mut().panic.take();
         r.map_err(|e| match e {
             Stop::Wasm(e) => (Some(e), ctx.data_mut().pending.take()),
             Stop::Interrupted(stop) => (None, Some(stop)),
         })
     });
+    // A JS import panicked: raised again here, outside the store and with wasmi's frames gone.
+    if let Some(payload) = panicked {
+        std::panic::resume_unwind(payload);
+    }
     match outcome {
         Ok(()) => match results.len() {
             0 => Ok(JsValue::undefined()),
@@ -552,6 +561,13 @@ impl Drop for PopCaller {
     }
 }
 
+/// Raise again a panic a JS import stashed (`host_func`), now that wasmi's frames are gone.
+fn raise_host_panic(data: &mut HostData) {
+    if let Some(payload) = data.panic.take() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
 /// The host function for import `index` of type `ty`: calls the JS function
 /// in the context of the call level that started the wasm below us.
 fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, index: usize) -> wasmi::Func {
@@ -570,40 +586,58 @@ fn host_func(ctx: wasmi::StoreContextMut<'_, HostData>, ty: wasmi::FuncType, ind
                 return Err(wasmi::Error::new("js"));
             }
         };
-        // This host function's `Caller` is the one a nested export call (or
-        // an instantiation) of this realm goes through, while the JS runs.
-        let raw = (&mut caller as *mut wasmi::Caller<'_, HostData>).cast::<Caller>();
-        // Popped when this scope ends by any path, an unwind included: the JS call below can
-        // panic, and an entry left behind points at a `Caller` that dies with this frame.
-        let live = push_caller(realm, raw);
-        let returned = function.call(&JsValue::undefined(), &args, context);
-        // Popped here on the normal path, as before: converting the result below can run page JS
-        // (`valueOf`), and that must not see this `Caller` as the live one. The guard still pops on
-        // an unwind out of the call above.
-        drop(live);
-        let converted = returned.and_then(|value| match result_types.len() {
-            0 => Ok(()),
-            1 => {
-                results[0] = to_wasm(&value, result_types[0], context)?;
-                Ok(())
-            }
-            n => {
-                // Several results: the JS function returns them as an iterable.
-                let list = value
-                    .as_object()
-                    .map(|o| JsArray::from_object(o.clone()))
-                    .transpose()?
-                    .ok_or_else(|| JsNativeError::typ().with_message("multi-value import must return an array"))?;
-                for i in 0..n {
-                    results[i] = to_wasm(&list.get(i as u64, context)?, result_types[i], context)?;
+        // A panic in the JS call (a host function of the embedder, the engine) must not unwind into
+        // wasmi: its `call_imported` cannot unwind, so it would abort the whole process. It is caught
+        // here, the payload is kept in the store, and wasmi gets an ordinary error, so it unwinds its own
+        // frames. The call or instantiation that started them raises the panic again once it is back in
+        // Rust (`raise_host_panic`), where it reaches the engine's own boundary, which retires the runtime.
+        // It is not turned into a JS error: the JS call stopped half way (a function's call frame is
+        // still pushed, the realm and the recursion depth are not restored), so the context cannot run
+        // more script. `AssertUnwindSafe`: nothing here is used again after a panic except through that
+        // boundary.
+        let converted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> JsResult<()> {
+            // This host function's `Caller` is the one a nested export call (or
+            // an instantiation) of this realm goes through, while the JS runs.
+            let raw = (&mut caller as *mut wasmi::Caller<'_, HostData>).cast::<Caller>();
+            // Popped when this scope ends by any path, an unwind included: the JS call below can
+            // panic, and an entry left behind points at a `Caller` that dies with this frame.
+            let live = push_caller(realm, raw);
+            let returned = function.call(&JsValue::undefined(), &args, context);
+            // Popped here on the normal path, as before: converting the result below can run page JS
+            // (`valueOf`), and that must not see this `Caller` as the live one. The guard still pops on
+            // an unwind out of the call above.
+            drop(live);
+            returned.and_then(|value| match result_types.len() {
+                0 => Ok(()),
+                1 => {
+                    results[0] = to_wasm(&value, result_types[0], context)?;
+                    Ok(())
                 }
-                Ok(())
+                n => {
+                    // Several results: the JS function returns them as an iterable.
+                    let list = value
+                        .as_object()
+                        .map(|o| JsArray::from_object(o.clone()))
+                        .transpose()?
+                        .ok_or_else(|| JsNativeError::typ().with_message("multi-value import must return an array"))?;
+                    for i in 0..n {
+                        results[i] = to_wasm(&list.get(i as u64, context)?, result_types[i], context)?;
+                    }
+                    Ok(())
+                }
+            })
+        }))
+        ;
+        match converted {
+            Ok(converted) => converted.map_err(|e| {
+                caller.data_mut().pending = Some(e);
+                wasmi::Error::new("js")
+            }),
+            Err(payload) => {
+                caller.data_mut().panic = Some(payload);
+                Err(wasmi::Error::new("panic"))
             }
-        });
-        converted.map_err(|e| {
-            caller.data_mut().pending = Some(e);
-            wasmi::Error::new("js")
-        })
+        }
     })
 }
 
@@ -792,6 +826,7 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
                     let _ = ctx.set_fuel(FUEL_SLICE);
                     started.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
                 });
+                raise_host_panic(ctx.data_mut());
                 let instance = started.map_err(|e| match ctx.data_mut().pending.take() {
                     // The start function's JS import threw: that, unchanged.
                     Some(pending) => pending,
@@ -1179,7 +1214,7 @@ mod tests {
     #[test]
     fn a_context_pushed_for_a_call_is_popped_when_the_call_panics() {
         let engine = wasmi::Engine::default();
-        let data = super::HostData { realm: 9_000_004, imports: Vec::new(), contexts: Vec::new(), pending: None, limits: super::Limits { allocated: 0 } };
+        let data = super::HostData { realm: 9_000_004, imports: Vec::new(), contexts: Vec::new(), pending: None, panic: None, limits: super::Limits { allocated: 0 } };
         let mut store = wasmi::Store::new(&engine, data);
         let mut fake = 0u8;
         let ptr = (&mut fake as *mut u8).cast::<boa_engine::Context>();

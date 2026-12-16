@@ -60,6 +60,10 @@ flate2 = "1"
 # Content-Encoding: br, for servers that send it without being asked. Decode
 # only (Dropbox's decoder, safe Rust in the default build); we never encode.
 brotli-decompressor = "6"
+# Content-Encoding: zstd (ACCEPT-ENCODING 4b). Pure Rust, no C build; decode only. `hash` (twox-hash,
+# xxhash64) verifies each frame's content checksum: Chrome does (libzstd's default) and fails a body
+# whose checksum is wrong, measured with Chrome 148.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
