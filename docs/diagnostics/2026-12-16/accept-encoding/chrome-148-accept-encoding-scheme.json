@@ -1,0 +1,11 @@
+{
+ "chrome": "148.0.7778.216",
+ "sent": {
+  "127.0.0.1/": "gzip, deflate, br, zstd",
+  "127.0.0.1/s.js": "gzip, deflate, br, zstd",
+  "localhost/": "gzip, deflate, br, zstd",
+  "localhost/s.js": "gzip, deflate, br, zstd",
+  "probe.test/": "gzip, deflate",
+  "probe.test/s.js": "gzip, deflate"
+ }
+}
