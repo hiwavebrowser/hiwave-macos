@@ -10495,9 +10495,20 @@ impl Engine {
         let wanted = value.trim().parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(min + (max - min) / 2.0);
         let mut v = wanted.clamp(min, max);
         if !any {
-            v = min + ((v - min) / step + 0.5).floor() * step;
-            if v > max {
-                v -= step;
+            let k = (v - min) / step;
+            // A value already on the grid goes out as it came; otherwise the grid point, rounded to the decimals
+            // of the step and the minimum so that 0.1 steps do not send 0.7000000000000001.
+            if (k - k.round()).abs() > 1e-9 {
+                let mut snapped = min + (k + 0.5).floor() * step;
+                if snapped > max {
+                    snapped -= step;
+                }
+                let decimals = |n: f64| {
+                    let t = format!("{n}");
+                    t.split_once('.').map_or(0, |(_, f)| f.len()).min(12) as i32
+                };
+                let scale = 10f64.powi(decimals(step).max(decimals(min)));
+                v = (snapped * scale).round() / scale;
             }
         }
         format!("{v}")
