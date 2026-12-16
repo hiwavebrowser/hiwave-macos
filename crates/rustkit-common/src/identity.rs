@@ -123,14 +123,30 @@ pub fn client_hint_headers(user_agent: &str) -> Option<[(&'static str, String); 
     })
 }
 
-/// Whether a request to this scheme and host carries client hints:
-/// Chromium sends them to potentially trustworthy origins only (https, and
-/// http to loopback).
+/// Whether a request to this scheme and host carries client hints (and, on
+/// the HTTP/1 path, Fetch Metadata): Chromium sends them to potentially
+/// trustworthy origins only (Secure Contexts §3.1): https, wss, file, and
+/// http/ws to a loopback host.
 pub fn sends_client_hints(scheme: &str, host: &str) -> bool {
-    scheme == "https"
-        || scheme == "wss"
-        || (matches!(scheme, "http" | "ws")
-            && (host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host == "::1"))
+    match scheme {
+        "https" | "wss" | "file" => true,
+        "http" | "ws" => is_loopback_host(host),
+        _ => false,
+    }
+}
+
+/// 127.0.0.0/8, ::1, `localhost` and any `*.localhost` name (the final dot
+/// optional, as Chromium's `IsLocalHostname`).
+fn is_loopback_host(host: &str) -> bool {
+    let name = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if name == "localhost" || name.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(v4) = name.parse::<std::net::Ipv4Addr>() {
+        return v4.is_loopback();
+    }
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    bare.parse::<std::net::Ipv6Addr>().is_ok_and(|v6| v6.is_loopback())
 }
 
 fn json_str(s: &str) -> String {
