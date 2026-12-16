@@ -85,6 +85,17 @@ pub fn site(request: &Request) -> &'static str {
     }
 }
 
+/// The `Sec-Fetch-Site` a header map carries, as one of the four values (None if absent or not one).
+pub fn site_of(headers: &HeaderMap) -> Option<&'static str> {
+    match headers.get("sec-fetch-site")?.to_str().ok()? {
+        "same-origin" => Some(fetch_site::SAME_ORIGIN),
+        "same-site" => Some(fetch_site::SAME_SITE),
+        "cross-site" => Some(fetch_site::CROSS_SITE),
+        "none" => Some(fetch_site::NONE),
+        _ => None,
+    }
+}
+
 /// The `Accept` the destination defaults to (`None`: the transport's
 /// navigation default).
 pub fn accept(destination: RequestDestination) -> Option<&'static str> {

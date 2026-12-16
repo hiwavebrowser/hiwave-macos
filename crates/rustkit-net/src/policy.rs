@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method};
-use rustkit_http::AddressPolicy;
+use rustkit_http::{fetch_site, AddressPolicy};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -494,6 +494,9 @@ struct Hop {
     body: Option<Bytes>,
     headers: HeaderMap,
     tainted: bool,
+    /// `Sec-Fetch-Site` for this hop: the least trusted relation between the page and every URL of
+    /// the chain so far (Fetch Metadata §2.4). Kept apart from `headers`, which the preflight reads.
+    site: &'static str,
 }
 
 impl FetchPolicy {
@@ -886,6 +889,7 @@ impl FetchPolicy {
             body: req.body.clone(),
             headers,
             tainted: false,
+            site: fetch_site::relation(&self.page_url, &req.url),
         };
         let mut redirects = 0usize;
         let mut redirected = false;
@@ -976,6 +980,7 @@ impl FetchPolicy {
                         hop.headers.remove(h);
                     }
                 }
+                hop.site = fetch_site::after_redirect(hop.site, &hop.url, &next);
                 hop.url = next;
                 redirected = true;
                 continue;
@@ -1012,6 +1017,7 @@ impl FetchPolicy {
                 headers.insert("origin", v);
             }
         }
+        headers.insert("sec-fetch-site", HeaderValue::from_static(hop.site));
         let mut request = Request::get(hop.url.clone());
         request.method = hop.method.clone();
         request.headers = headers;
@@ -1087,6 +1093,7 @@ impl FetchPolicy {
         if let Ok(v) = HeaderValue::from_str(origin) {
             h.insert("origin", v);
         }
+        h.insert("sec-fetch-site", HeaderValue::from_static(hop.site));
         let mut request = Request::get(hop.url.clone());
         request.method = Method::OPTIONS;
         request.headers = h;

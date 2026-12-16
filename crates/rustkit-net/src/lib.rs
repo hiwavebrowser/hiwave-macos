@@ -902,6 +902,10 @@ impl ResourceLoader {
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
+                    // Fetch Metadata against the original URL, as live: past this point `req.url` is the
+                    // loopback proxy, and `apply` keeps what is set here.
+                    fetch_metadata::apply(&current, &mut req.headers);
+                    let site = fetch_metadata::site_of(&req.headers).unwrap_or(rustkit_http::fetch_site::CROSS_SITE);
                     let orig_url_str = req.url.to_string();
                     if let Ok(val) = HeaderValue::try_from(orig_url_str.as_str()) {
                         req.headers.insert(HeaderName::from_static("x-original-url"), val);
@@ -935,10 +939,16 @@ impl ResourceLoader {
                                 }
                             }
                             chain.push((current.url.clone(), response.status));
-                            // As the HTTP client does: a followed hop is a GET with fresh headers.
+                            // As the HTTP client does: a followed hop is a GET with fresh headers, the same
+                            // destination and mode, and the chain's least trusted Sec-Fetch-Site.
+                            let next_site = rustkit_http::fetch_site::after_redirect(site, &current.url, &next_url);
                             current = Request::get(next_url);
                             current.credentials = request.credentials;
                             current.id = request.id;
+                            current.destination = request.destination;
+                            current.mode = request.mode;
+                            current.referrer = request.referrer.clone();
+                            current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
                         }
                         None => {
                             // The response answers the original URL, not the loopback one it travelled to: the
