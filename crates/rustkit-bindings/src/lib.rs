@@ -164,6 +164,8 @@ mod editing_tests;
 #[cfg(test)]
 mod traversal_tests;
 #[cfg(test)]
+mod document_all_tests;
+#[cfg(test)]
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
