@@ -236,6 +236,34 @@ mod tests {
         assert!(nobody_connected(&l).await);
     }
 
+    // Chrome resolves `localhost` and `*.localhost` to loopback itself and never asks DNS
+    // (RFC 6761 6.3; net's HostResolver). We send hints and Sec-Fetch-* to these names as
+    // trustworthy, so a resolver that answered with a remote host would carry them off the
+    // machine in plaintext. Run by `cargo test -p rustkit-http`.
+    #[tokio::test]
+    async fn localhost_names_connect_to_loopback_without_asking_the_resolver() {
+        struct Counting(std::sync::atomic::AtomicUsize);
+        impl Resolve for Counting {
+            fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> ResolveFuture<'a> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async move { Ok(vec![SocketAddr::new(ip("192.0.2.1"), port)]) })
+            }
+        }
+        let (l, port) = listener().await;
+        let resolver = Counting(std::sync::atomic::AtomicUsize::new(0));
+        for host in ["localhost", "app.localhost", "APP.LOCALHOST.", "a.b.localhost"] {
+            let r = tokio::time::timeout(
+                Duration::from_secs(5),
+                connect_vetted(&resolver, &AddressPolicy::Any, host, port),
+            )
+            .await;
+            assert!(matches!(r, Ok(Ok(_))), "{host}: {r:?}");
+            let accepted = tokio::time::timeout(Duration::from_secs(2), l.accept()).await;
+            assert!(accepted.is_ok(), "{host}: the loopback listener saw no connection");
+        }
+        assert_eq!(resolver.0.load(std::sync::atomic::Ordering::SeqCst), 0, "the resolver was asked");
+    }
+
     #[tokio::test]
     async fn a_name_with_no_address_is_a_failed_lookup_not_a_failed_connect() {
         let (_l, port) = listener().await;
