@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime};
 
 use base64::Engine as _;
-use http::HeaderMap;
+use http::{HeaderMap, HeaderValue};
 use serde_json::{json, Value};
 
 use crate::{NetError, Request, Response};
@@ -127,8 +127,17 @@ pub fn write(path: &Path) -> io::Result<bool> {
 /// User-Agent below this layer, so they are filled in here when the caller set neither. A replay
 /// serves decoded bodies and cannot see transfer decoding; the recheck compares these instead
 /// (REPLAY-FIRST, #1934).
-pub(crate) fn recorded_request(request: &Request, _user_agent: &str) -> Request {
-    request.clone()
+pub(crate) fn recorded_request(request: &Request, user_agent: &str) -> Request {
+    let mut out = request.clone();
+    if !out.headers.contains_key(http::header::ACCEPT_ENCODING) {
+        out.headers.insert(http::header::ACCEPT_ENCODING, HeaderValue::from_static(rustkit_http::accept_encoding()));
+    }
+    if !out.headers.contains_key(http::header::USER_AGENT) {
+        if let Ok(ua) = HeaderValue::from_str(user_agent) {
+            out.headers.insert(http::header::USER_AGENT, ua);
+        }
+    }
+    out
 }
 
 /// Recorded request headers: the allow-list only.
