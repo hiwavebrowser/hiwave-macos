@@ -14,7 +14,8 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
   on a content thread, off the window's thread.
 - Draws its own UI (tabs, address bar, sidebar, panels) with RustKit by
   default. `HIWAVE_RUSTKIT_CHROME=0` switches the UI back to the system
-  WebView (WRY).
+  WebView (WRY). So does `HIWAVE_CONTENT_THREAD=0`, because the RustKit UI
+  needs the content thread.
 - Blocks ads and trackers inside the engine (`hiwave-shield`, built on
   Brave's `adblock-rust`). No extension needed.
 - Sends referrers with `strict-origin-when-cross-origin` by default, as
@@ -63,7 +64,7 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 | Everyday tasks, replayed (home-page tasks only) | 7 / 11 | 10 / 11 | not measured | yes | 2026-12-16 / PR #1950 branch build |
 | HiWave UI pages vs Chrome's rendering of them (42 page/state/size rows) | 42 / 42 rows within the pixel gate | is the reference | n/a | n/a | 2026-12-16 / `822b990a8` |
 | Real-window checks (the built app driven by mouse and keyboard) | 605 / 605 pass | n/a | n/a | n/a | 2026-12-16 / `822b990a8` |
-| Crate unit tests counted by the gate | engine 3,740; bindings 973; layout 1,054; js 390; net 140; parity-capture 115; scripts 1,103 | n/a | n/a | n/a | 2026-12-16 / `822b990a8` |
+| Crate unit tests counted by the gate | engine, headless build: 3,740 (3,739 in the suite run plus 1 run on its own); engine, default build: 1,128; bindings 973; layout 1,054; js 390; net 140; parity-capture 115; scripts 1,103 | n/a | n/a | n/a | 2026-12-16 / `822b990a8` |
 
 Notes on the table:
 
