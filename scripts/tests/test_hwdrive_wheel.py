@@ -89,6 +89,33 @@ def test_a_failed_check_mid_gesture_aborts_before_the_next_post():
         assert out["ended_sent"] is (posted > 0), (fail, out)
 
 
+def test_frontmost_and_the_cursor_are_checked_again_right_before_each_post():
+    """#1952 R2 (6369669794): the slow window check stays before the wait; the cheap frontmost and cursor checks
+    are repeated right before each post. HWDRIVE_DRY_FAIL=<step>:<check>:post fails that re-check."""
+    if not shutil.which("swiftc"):
+        return
+    code, out = run("wheel", 1, 100, 100, -40, 12, 16.667, "plan")
+    assert all(e["post_checks"] == ["frontmost", "cursor"] for e in out["plan"]), out["plan"]
+    for fail in ("7:frontmost:post", "4:cursor:post"):
+        code, out = run_env({"HWDRIVE_DRY_FAIL": fail}, "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
+        step = int(fail.split(":")[0])
+        assert code == 5 and out["posted"] == step and out["aborted_at"] == step, (fail, out)
+
+
+def test_the_abort_sends_ended_only_when_frontmost_and_the_window_still_pass():
+    """#1952 R2 (6369669794): right before the abort's "ended", frontmost and the window owner are checked again;
+    if either fails it is skipped (it would land in another app). HWDRIVE_DRY_END_FAIL=<check> fails that one."""
+    if not shutil.which("swiftc"):
+        return
+    for end_fail in ("frontmost", "owner"):
+        code, out = run_env({"HWDRIVE_DRY_FAIL": "7:cursor", "HWDRIVE_DRY_END_FAIL": end_fail},
+                            "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
+        assert code == 5 and out["ended_sent"] is False, (end_fail, out)
+        assert end_fail in out["ended_skipped"], (end_fail, out)
+    code, out = run_env({"HWDRIVE_DRY_FAIL": "7:cursor"}, "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
+    assert out["ended_sent"] is True and "ended_skipped" not in out, out
+
+
 def test_the_checks_run_before_the_wait_so_they_do_not_delay_a_post():
     """#1952 R2 PASS item: each step's checks run before it waits for its due time, so a slow check (the window
     list, every 5th step) cannot push that post late. HWDRIVE_DRY_CHECK_MS makes the dry window-owner check take that
