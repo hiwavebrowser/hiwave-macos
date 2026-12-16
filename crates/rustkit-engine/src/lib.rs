@@ -27751,6 +27751,7 @@ impl layout_ctx::LayoutCtx {
             && !has_ch_unit(&value)
             && parse_size_length(value.trim()).is_none()
             && !value.trim().eq_ignore_ascii_case("inherit")
+            && !is_size_keyword(value.trim())
         {
             return None;
         }
@@ -33892,6 +33893,19 @@ fn parse_gap_length(value: &str) -> Option<rustkit_css::Length> {
 /// as `auto` and `max-height: 0` / `max-width: 0` as `none`, while `0px` was
 /// right (CH2.B7: a `height:0` column flex 84px tall, Chromium 0). Stored as
 /// `Px(0.0)`, the same as `font-size: 0`.
+/// A size value that is not a `Length` but one the size arms of `apply_declaration` record on their own
+/// (`container_query::note_width_value`, layout's `width_max_content`): the sizing keywords and functions.
+/// The computed-value-time gate in `resolve_declaration` must let them through; Chrome substitutes `var()`
+/// before it parses, so `--w: max-content; width: var(--w)` is `width: max-content` (#1929 R1).
+fn is_size_keyword(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "auto" | "min-content" | "max-content" | "fit-content" | "stretch" | "-webkit-min-content"
+            | "-webkit-max-content" | "-webkit-fit-content" | "-webkit-fill-available"
+    ) || ["fit-content(", "calc-size(", "anchor-size("].iter().any(|f| lower.starts_with(f))
+}
+
 fn parse_size_length(value: &str) -> Option<rustkit_css::Length> {
     match parse_length(value)? {
         rustkit_css::Length::Zero => Some(rustkit_css::Length::Px(0.0)),
