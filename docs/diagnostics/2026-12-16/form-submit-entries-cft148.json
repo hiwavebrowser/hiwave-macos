@@ -277,6 +277,156 @@
    "html": "<textarea name=t dirname=t.dir dir=auto>א</textarea>",
    "sub": false,
    "value": "out=O&t=%D7%90&t.dir=rtl"
+  },
+  {
+   "name": "range05",
+   "html": "<input type=range name=r min=0 max=5>",
+   "sub": false,
+   "value": "out=O&r=3"
+  },
+  {
+   "name": "range110",
+   "html": "<input type=range name=r min=1 max=10>",
+   "sub": false,
+   "value": "out=O&r=6"
+  },
+  {
+   "name": "range01any",
+   "html": "<input type=range name=r min=0 max=1 step=any>",
+   "sub": false,
+   "value": "out=O&r=0.5"
+  },
+  {
+   "name": "range01s03",
+   "html": "<input type=range name=r min=0 max=1 step=0.3>",
+   "sub": false,
+   "value": "out=O&r=0.6"
+  },
+  {
+   "name": "rangeOver",
+   "html": "<input type=range name=r min=0 max=5 value=9>",
+   "sub": false,
+   "value": "out=O&r=5"
+  },
+  {
+   "name": "rangeUnder",
+   "html": "<input type=range name=r min=2 max=5 value=-4>",
+   "sub": false,
+   "value": "out=O&r=2"
+  },
+  {
+   "name": "rangeBad",
+   "html": "<input type=range name=r min=0 max=10 value=abc>",
+   "sub": false,
+   "value": "out=O&r=5"
+  },
+  {
+   "name": "rangeFrac",
+   "html": "<input type=range name=r min=0 max=10 value=2.5>",
+   "sub": false,
+   "value": "out=O&r=3"
+  },
+  {
+   "name": "rangeStep3",
+   "html": "<input type=range name=r min=0 max=10 step=3 value=5>",
+   "sub": false,
+   "value": "out=O&r=6"
+  },
+  {
+   "name": "rangeStep3Def",
+   "html": "<input type=range name=r min=0 max=10 step=3>",
+   "sub": false,
+   "value": "out=O&r=6"
+  },
+  {
+   "name": "rangeInverted",
+   "html": "<input type=range name=r min=10 max=0>",
+   "sub": false,
+   "value": "out=O&r=10"
+  },
+  {
+   "name": "rangeNegative",
+   "html": "<input type=range name=r min=-5 max=4>",
+   "sub": false,
+   "value": "out=O&r=0"
+  },
+  {
+   "name": "rangeAnyVal",
+   "html": "<input type=range name=r min=0 max=10 step=any value=2.345>",
+   "sub": false,
+   "value": "out=O&r=2.345"
+  },
+  {
+   "name": "rangeHalf",
+   "html": "<input type=range name=r min=0 max=1 step=0.5>",
+   "sub": false,
+   "value": "out=O&r=0.5"
+  },
+  {
+   "name": "rangeOdd",
+   "html": "<input type=range name=r min=0 max=7>",
+   "sub": false,
+   "value": "out=O&r=4"
+  },
+  {
+   "name": "rangeBigStep",
+   "html": "<input type=range name=r min=0 max=100 step=30>",
+   "sub": false,
+   "value": "out=O&r=60"
+  },
+  {
+   "name": "colorUpper",
+   "html": "<input type=color name=c value=#ABCDEF>",
+   "sub": false,
+   "value": "out=O&c=%23abcdef"
+  },
+  {
+   "name": "colorNamed",
+   "html": "<input type=color name=c value=red>",
+   "sub": false,
+   "value": "out=O&c=%23ff0000"
+  },
+  {
+   "name": "colorShort",
+   "html": "<input type=color name=c value=#abc>",
+   "sub": false,
+   "value": "out=O&c=%23aabbcc"
+  },
+  {
+   "name": "colorMixed",
+   "html": "<input type=color name=c value=#AbC123>",
+   "sub": false,
+   "value": "out=O&c=%23abc123"
+  },
+  {
+   "name": "dirAutoAncestor",
+   "html": "<div dir=auto><input name=a value=x dirname=a.dir></div>",
+   "sub": false,
+   "value": "out=O&a=x&a.dir=ltr"
+  },
+  {
+   "name": "dirAutoAncestorRtl",
+   "html": "<div dir=auto>א<input name=a value=x dirname=a.dir></div>",
+   "sub": false,
+   "value": "out=O&a=x&a.dir=rtl"
+  },
+  {
+   "name": "dirAutoAncestorValue",
+   "html": "<div dir=auto><input name=a value=א dirname=a.dir></div>",
+   "sub": false,
+   "value": "out=O&a=%D7%90&a.dir=ltr"
+  },
+  {
+   "name": "dirAutoTextareaEmpty",
+   "html": "<textarea name=t dirname=t.dir dir=auto></textarea>",
+   "sub": false,
+   "value": "out=O&t=&t.dir=ltr"
+  },
+  {
+   "name": "dirAutoNeutral",
+   "html": "<input name=a value=123 dirname=a.dir dir=auto>",
+   "sub": false,
+   "value": "out=O&a=123&a.dir=ltr"
   }
  ]
 }
