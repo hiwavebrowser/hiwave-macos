@@ -19,6 +19,9 @@
     gate.py replay     <config> <site> [--member PR]
                                                  settle an A/B mover offline (rule 12): capture the site's HAR once
                                                  into the store, replay base x2 and head x2 (and a member's bin)
+    gate.py logsearch  PATTERN FILE... [--fail-on-hit]
+                                                 count a pattern in engine logs; a file with no engine log line
+                                                 at all is BLIND (exit 3): it cannot show a hit (logsearch.py)
     gate.py bank       <config>                  after a green run: store this batch's candidate bin, WPT
                                                  last-run, test262 runner and board work as batch<N> baselines
 
@@ -39,6 +42,7 @@ import alarm  # noqa: E402
 import config  # noqa: E402
 import known  # noqa: E402
 import lanes  # noqa: E402
+import logsearch  # noqa: E402
 import runner  # noqa: E402
 import stages  # noqa: E402
 from store import Store, os_name  # noqa: E402
@@ -274,10 +278,16 @@ def main(argv=None):
             p.add_argument("--member", type=int)
     for name in ("alarm", "timing"):
         sub.add_parser(name).add_argument("run_dir")
+    ls = sub.add_parser("logsearch")
+    ls.add_argument("pattern")
+    ls.add_argument("files", nargs="+")
+    ls.add_argument("--fail-on-hit", action="store_true")
     k = sub.add_parser("known")
     k.add_argument("run_dir", nargs="?")
     k.add_argument("--diff", nargs=2, metavar=("A", "B"))
     args = ap.parse_args(argv)
+    if args.cmd == "logsearch":
+        return logsearch.run(args.pattern, args.files, args.fail_on_hit)
     store = Store(Path(args.store) if args.store else None)
     return {"stages": cmd_stages, "preflight": cmd_preflight, "run": cmd_run, "alarm": cmd_alarm, "timing": cmd_timing,
             "known": cmd_known, "replay": cmd_replay, "bank": cmd_bank}[args.cmd](args, store)
