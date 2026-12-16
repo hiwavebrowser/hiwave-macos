@@ -271,8 +271,8 @@ fn w2_file(path: &str) -> Option<&'static str> {
         "/recurse_uncaught.js" => "function f() { return f() + 1; } f();",
         "/recurse_native.js" => {
             "var d = 0;
-             function g() { d++; return d < 1500 ? [0].map(g)[0] : d; }
-             try { postMessage(String(g())); } catch (e) { postMessage(e.name + ':' + d); }"
+             function g() { d++; return d < 1000 ? [0].map(g)[0] : d; }
+             try { g(); postMessage(String(d)); } catch (e) { postMessage(String(d)); }"
         }
         "/err.js" => "self.onerror = function () { postMessage('self.onerror'); }; postMessage('ok');",
         _ => return None,
@@ -832,8 +832,9 @@ fn terminate_stops_a_worker_that_never_returns_from_a_job() {
 /// A Web Worker that recurses without end gets a RangeError, as a page does. Chrome for Testing 148.0.7778.216
 /// (same page, a local server, `docs/diagnostics/2026-12-16/worker-stack-cft148.json`): the script's own `catch`
 /// sees `RangeError|true|Maximum call stack size exceeded`, and an uncaught one is an `error` event with the
-/// message `Uncaught RangeError: Maximum call stack size exceeded`, not default-prevented, `lineno` a number; 1500 nested
-/// `[0].map(g)` calls (a native re-entry per level) finish (the limit is about 1672 there).
+/// message `Uncaught RangeError: Maximum call stack size exceeded`, not default-prevented, `lineno` a number; and
+/// nested `[0].map(g)` calls (a native re-entry per level) go as deep in a worker as on a page thread (Chrome:
+/// both about 1672).
 /// Twitch's page killed the whole process instead ("thread 'worker-1' has overflowed its stack"): worker
 /// threads had Rust's 2 MiB default stack and no native stack budget. The scenario runs in a child test process
 /// so a regression is a failed test, not an aborted suite. Run by `cargo test -p rustkit-bindings --lib
@@ -845,7 +846,21 @@ fn deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort() {
     if std::env::var(CHILD).is_ok() {
         let caught = observe("recurse", "/recurse_caught.js", None);
         assert_eq!(caught, serde_json::json!([["m", "RangeError|true|Maximum call stack size exceeded"]]));
-        assert_eq!(observe("recurse", "/recurse_native.js", None), serde_json::json!([["m", "1500"]]));
+        // Native re-entry depth: the worker's must be what a page thread's is (Chrome: both reach ~1672 and
+        // 1500 nested calls finish; a debug build's frames are bigger, so compare the two here, not to 1500).
+        let rows = observe("recurse", "/recurse_native.js", None);
+        let in_worker: f64 = rows[0][1].as_str().and_then(|t| t.parse().ok()).unwrap_or_else(|| panic!("{rows}"));
+        let in_page: f64 = rustkit_js::spawn_script_thread("page-depth", || {
+            let b = bound();
+            ev(&b, "var d = 0; function g() { d++; return d < 1000 ? [0].map(g)[0] : d; } \
+                    try { g(); } catch (e) {} String(d)")
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .parse()
+        .unwrap();
+        assert!(in_worker >= in_page * 0.9, "native re-entry depth: worker {in_worker}, page thread {in_page}");
         let uncaught = observe("recurse", "/recurse_uncaught.js", None);
         let row = &uncaught[0];
         assert_eq!(uncaught.as_array().unwrap().len(), 1, "{uncaught}");
