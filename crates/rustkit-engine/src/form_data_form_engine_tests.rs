@@ -9,7 +9,7 @@ use super::*;
 use crate::script_net_tests::serve_routes;
 
 const RECEIPT: &str = include_str!("../../../docs/diagnostics/2026-12-16/form-data-form-cft148.json");
-const PAGE: &str = "<!doctype html><body><input id=outside form=f12 name=out value=O></body>";
+const PAGE: &str = "<!doctype html><body><input id=outside form=f12 name=out value=O><form id=other><button id=ob name=ob>o</button></form></body>";
 
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
@@ -26,12 +26,16 @@ fn new_form_data_answers_as_chrome_does() {
     let mut wrong = Vec::new();
     for case in receipt["cases"].as_array().unwrap() {
         let html = case["html"].as_str().unwrap();
-        let src = format!(
+        let src = if let Some(own) = case["src"].as_str() {
+            own.to_string()
+        } else {
+            format!(
             "(function(){{var f=document.createElement('form');f.id='f12';f.innerHTML={};document.body.appendChild(f);\
              var r=Array.from(new FormData(f)).map(function(e){{var v=e[1];return e[0]+'='+(typeof v==='string'?JSON.stringify(v):\
              'File('+JSON.stringify(v.name)+','+v.size+','+v.type+')')}}).join(';');f.remove();return r}})()",
             serde_json::to_string(html).unwrap()
-        );
+        )
+        };
         let (label, src, want) = (
             case["name"].as_str().unwrap().to_string(),
             &src,
