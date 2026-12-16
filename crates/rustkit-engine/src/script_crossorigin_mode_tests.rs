@@ -27,8 +27,8 @@ const PAGE: &str = "https://a.test/";
 const OTHER: &str = "https://b.test";
 
 /// A stand-in replay proxy on loopback: [`PAGE`] answers `page`; any other URL is a script that records itself
-/// and throws, with Access-Control-Allow-Origin only when its path says `allowed`. Records each script path's
-/// Sec-Fetch-Mode.
+/// and throws, with Access-Control-Allow-Origin (the request's Origin) only when its path says `allowed` and
+/// the request has an Origin. Records each script path's Sec-Fetch-Mode and Origin.
 fn serve(page: String, seen: Seen) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -59,12 +59,19 @@ fn serve(page: String, seen: Seen) -> u16 {
                     .strip_prefix(OTHER)
                     .unwrap_or(&original)
                     .to_string();
+                // As CORS servers commonly do, the answer allows the request's own Origin, and only when it
+                // has one: a CORS request sent without Origin is refused.
+                let origin = header("origin");
                 let (ct, body, acao) = match original.as_str() {
-                    PAGE => ("text/html", page.clone(), false),
+                    PAGE => ("text/html", page.clone(), None),
                     _ => {
                         seen.lock().unwrap().insert(
                             path.clone(),
-                            header("sec-fetch-mode").unwrap_or_else(|| "-".into()),
+                            format!(
+                                "{} origin={}",
+                                header("sec-fetch-mode").unwrap_or_else(|| "-".into()),
+                                origin.as_deref().unwrap_or("-")
+                            ),
                         );
                         (
                             "text/javascript",
@@ -72,13 +79,13 @@ fn serve(page: String, seen: Seen) -> u16 {
                                 "window.ran = (window.ran || []).concat({path:?}); throw new Error(\"thrown in {}\");",
                                 path.trim_start_matches('/')
                             ),
-                            path.contains("allowed"),
+                            origin.filter(|_| path.contains("allowed")),
                         )
                     }
                 };
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: {ct}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    if acao { "access-control-allow-origin: *\r\n" } else { "" },
+                    acao.map(|o| format!("access-control-allow-origin: {o}\r\n")).unwrap_or_default(),
                     body.len()
                 );
                 let _ = stream.write_all(reply.as_bytes());
@@ -162,14 +169,14 @@ fn a_crossorigin_script_is_a_cors_request() {
     ] {
         assert_eq!(
             l.seen.get(path).map(String::as_str),
-            Some("cors"),
+            Some("cors origin=https://a.test"),
             "{path}: {:?}",
             l.seen
         );
     }
     assert_eq!(
         l.seen.get("/plain.js").map(String::as_str),
-        Some("no-cors"),
+        Some("no-cors origin=-"),
         "{:?}",
         l.seen
     );
