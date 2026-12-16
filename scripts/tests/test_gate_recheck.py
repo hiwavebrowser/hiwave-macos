@@ -173,6 +173,46 @@ def test_a_candidate_whose_stylesheet_script_or_font_bytes_differ_is_no_verdict(
         assert "f.woff2" in recheck.same_document(base, doc("halffont.har.gz", SUBS + [font[:3] + (4,)]))
 
 
+FAKE_CAPTURE = """#!/usr/bin/env python3
+import json, sys
+a = sys.argv[1:]
+raw = a[a.index("--dump-har") + 1]
+doc = {"request": {"method": "GET", "url": "https://s.test/", "headers": []},
+       "response": {"status": 200, "headers": [], "content": {"mimeType": "text/html", "size": 8, "text": "<p>x</p>"}}}
+img = {"request": {"method": "GET", "url": "https://s.test/a.png", "headers": []},
+       "response": {"status": 200, "headers": [], "content": {"mimeType": "image/png", "size": 3, "text": "iVBO", "encoding": "base64"}}}
+json.dump({"log": {"entries": [doc, img]}}, open(raw, "w"))
+"""
+
+
+def test_the_recheck_recording_keeps_image_bodies(monkeypatch):
+    """R2 #4 on #1934: without image bodies the candidate never decodes or paints an image on replay, so an
+    image regression under the frame threshold launders. The recording keeps them (REALSITE_HAR_KEEP_IMAGES)."""
+    import gzip
+    import json
+    monkeypatch.delenv("REALSITE_HAR_KEEP_IMAGES", raising=False)
+    with tempfile.TemporaryDirectory() as d:
+        binary = Path(d) / "capture"
+        binary.write_text(FAKE_CAPTURE)
+        binary.chmod(0o755)
+        har, note = recheck.record_har(binary, "https://s.test/", Path(d) / "h", REPO)
+        assert har is not None, note
+        with gzip.open(har, "rt") as f:
+            entries = json.load(f)["log"]["entries"]
+        img = next(e for e in entries if e["request"]["url"].endswith("a.png"))
+        assert img["response"]["content"].get("text") == "iVBO", img["response"]["content"]
+
+
+def test_a_candidate_whose_image_bytes_differ_is_no_verdict():
+    png = ("https://s.test/a.png", "image/png", 200, 10)
+    with tempfile.TemporaryDirectory() as d:
+        doc = lambda name, subs: recheck.document(_har(Path(d) / name, entries=subs), REPO)  # noqa: E731
+        base = doc("b.har.gz", SUBS + [png])
+        assert recheck.same_document(base, doc("same.har.gz", SUBS + [png])) == ""
+        assert "a.png" in recheck.same_document(base, doc("cut.har.gz", SUBS + [png[:3] + (6,)]))
+        assert "a.png" in recheck.same_document(base, doc("gone.har.gz", SUBS))
+
+
 def test_a_shorter_candidate_document_must_end_as_base_does():
     """Under the 10% size rule a document cut 5% short passed; when the candidate's is smaller its end
     must be in base's tail."""
