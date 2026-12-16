@@ -2181,6 +2181,50 @@ mod tests {
 
     /// `"hello hello hello hello world"` fifty times (1450 bytes), as Node's
     /// `zlib.brotliCompressSync` encodes it.
+    /// ACCEPT-ENCODING 4b: "hello zstd hello zstd hello zstd world\n" x 40 (1560 bytes), zstd level 19 with
+    /// a content checksum (python-zstandard 0.19 / libzstd), and a second frame, "second frame\n".
+    const ZSTD_HELLO: [u8; 41] = [
+        0x28, 0xb5, 0x2f, 0xfd, 0x64, 0x18, 0x05, 0xdd, 0x00, 0x00, 0x88, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x7a,
+        0x73, 0x74, 0x64, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x0a, 0x02, 0x00, 0xee, 0x29, 0xf5, 0x17, 0x2b, 0xc5,
+        0x0b, 0x0f, 0xbd, 0xf4, 0x71,
+    ];
+    const ZSTD_SECOND: [u8; 22] = [
+        0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x0d, 0x69, 0x00, 0x00, 0x73, 0x65, 0x63, 0x6f, 0x6e, 0x64, 0x20, 0x66, 0x72,
+        0x61, 0x6d, 0x65, 0x0a,
+    ];
+    /// "x" x 100 in a frame with no content size, so its window descriptor (byte 5) stands alone.
+    fn zstd_x100_with_window(descriptor: u8) -> Vec<u8> {
+        vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, descriptor, 0x45, 0x00, 0x00, 0x10, 0x78, 0x78, 0x01, 0x00, 0x3f, 0x01, 0x2c]
+    }
+
+    fn zstd(body: Vec<u8>, max: Option<usize>) -> Result<Bytes, HttpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("zstd"));
+        decode_content_encoding_capped(Bytes::from(body), &mut headers, max)
+    }
+
+    /// ACCEPT-ENCODING 4b: a zstd body is decoded (RFC 8878), frames one after another included; the window
+    /// is limited to 8 MiB (RFC 9659 §3: a client may refuse more, and Chrome does); the decoded size is
+    /// capped like gzip's and brotli's; a body that is not zstd is an error. Chrome 148 asks for it.
+    #[test]
+    fn content_encoding_decodes_zstd() {
+        let text = b"hello zstd hello zstd hello zstd world\n".repeat(40);
+        assert_eq!(&zstd(ZSTD_HELLO.to_vec(), None).unwrap()[..], &text[..]);
+        let both = [ZSTD_HELLO.to_vec(), ZSTD_SECOND.to_vec()].concat();
+        assert_eq!(&zstd(both, None).unwrap()[..], &[&text[..], b"second frame\n"].concat()[..]);
+
+        // Window 8 MiB (descriptor 0x68): decoded. 16 MiB (0x70): refused, before any allocation.
+        assert_eq!(&zstd(zstd_x100_with_window(0x68), None).unwrap()[..], &[b'x'; 100][..]);
+        assert!(zstd(zstd_x100_with_window(0x70), None).is_err());
+
+        assert!(matches!(zstd(ZSTD_HELLO.to_vec(), Some(1000)), Err(HttpError::BodyTooLarge(1000))));
+        assert!(zstd(vec![0xff; 16], None).is_err());
+        assert!(zstd(ZSTD_HELLO[..12].to_vec(), None).is_err());
+
+        // And we ask for it, with Chrome 148's exact string.
+        assert_eq!(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+    }
+
     const BROTLI_HELLO: [u8; 26] = [
         0x1b, 0xa9, 0x05, 0xe0, 0x8c, 0x94, 0x6e, 0xde, 0x44, 0x55, 0x86, 0x96, 0x6c, 0x20, 0x6f,
         0x39, 0xc8, 0x3c, 0x86, 0xd5, 0x81, 0x13, 0xe2, 0x88, 0x8f, 0x1a,
