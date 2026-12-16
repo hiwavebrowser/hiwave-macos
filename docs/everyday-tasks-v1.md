@@ -91,7 +91,7 @@ Legs: R = replay (pass or fail), W = real window (responsiveness). "Home" is the
 | 27 | reddit | Open the first post from the front page | URL `/r/…/comments/…`, the post title present | R W | oracle blocked (403) on the board: as 26 |
 | 28 | weather | Type `Boston` in the location search, pick the first suggestion | URL path `/weather/today/l/`, the location name present | R W | D1 |
 | 29 | squarespace | Open Templates from the nav, scroll to the end | ≥10 template cards; bottom reached | R W | D1; dropped frames |
-| 30 | lyft | Open the header's first dropdown menu | a panel with `aria-expanded="true"` and ≥3 visible links | R W | |
+| 30 | lyft | Open the header's language menu | the menu's control has `aria-expanded="true"` and its panel shows ≥3 choices | R W | lyft's desktop nav has no dropdowns (checked in Chrome 148 on the board's recording) |
 
 ## Not in v1
 
