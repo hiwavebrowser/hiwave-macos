@@ -2372,7 +2372,8 @@ fn execute_actions_live(
                         } else {
                             (a.delta_x.unwrap_or(0.0), a.delta_y.unwrap_or(0.0))
                         };
-                        let moved = engine.wheel_at(view_id, cx, cy, dx, dy, false).unwrap_or(false);
+                        // The engine's wheel delta is the platform's: positive for up / left (WHL2).
+                        let moved = engine.wheel_at(view_id, cx, cy, -dx, -dy, false).unwrap_or(false);
                         steps += 1;
                         if let Some((rt, pacing)) = live {
                             run_live(rt, engine, view_id, a.ms.unwrap_or(50), pacing);
@@ -2382,7 +2383,7 @@ fn execute_actions_live(
                         }
                         if !moved {
                             // One more turn for content that loads at the bottom, then stop if still still.
-                            let again = engine.wheel_at(view_id, cx, cy, 0.0, WHEEL_STEP, false).unwrap_or(false);
+                            let again = engine.wheel_at(view_id, cx, cy, 0.0, -WHEEL_STEP, false).unwrap_or(false);
                             steps += 1;
                             if !again {
                                 break;
