@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for the replay server, the trace diff, and the Chrome trace helpers."""
+"""Tests for the replay server, the trace diff, and the Chrome trace helpers.
+
+Run: python3 tools/replay/test_replay.py; CI runs it from script guards (scripts/tests/test_replay_tools.py)."""
 
 import json
 import os
@@ -65,6 +67,56 @@ class NormalizeTests(unittest.TestCase):
         )
         self.assertNotEqual(normalize_url("https://example.test/a?_rsc=abc"), normalize_url("https://example.test/a"))
         self.assertEqual(normalize_url("https://example.test/a?rsc=1&x_rsc=2"), "https://example.test/a?rsc=1&x_rsc=2")
+
+
+class RunBusterTests(unittest.TestCase):
+    """REPLAY-CACHE-BUSTERS: first-party query keys whose value changes on every run of the same recording with
+    the same binary (two replays per board site, #1959's request log, 2026-12-16). Each is scoped to its host
+    and path: the same key name elsewhere keeps its value."""
+
+    def test_the_per_run_beacon_keys_lose_their_values_on_their_host_and_path_only(self):
+        for url, key in (("https://www.instagram.com/ajax/bz?__a=1&__s=abc%3Adef%3Aghi", "__s"),
+                         ("https://www.bing.com/fd/ls/l?IG=1F&Type=Event&DATA=%7B%22a%22%3A1%7D", "DATA"),
+                         ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "rt"),
+                         ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "t")):
+            other = url.replace("%s=" % key, "%s=x9" % key, 1)
+            self.assertEqual(normalize_url(url), normalize_url(other), url)
+            from urllib.parse import parse_qsl, urlparse
+            self.assertEqual(dict(parse_qsl(urlparse(normalize_url(url)).query, keep_blank_values=True))[key], "", url)
+            # The same key on another path or host keeps its value.
+            for elsewhere in (url.replace("/ajax/bz", "/ajax/qm").replace("/fd/ls/l", "/fd/ls/x").replace("/gen_204", "/complete/search"),
+                              url.replace("www.", "m.")):
+                self.assertNotEqual(normalize_url(elsewhere), normalize_url(elsewhere.replace("%s=" % key, "%s=x9" % key, 1)), elsewhere)
+        # The other keys on a beacon keep their values: `ei` and `s` still tell google's beacons apart.
+        a = "https://www.google.com/gen_204?s=web&t=aft&rt=1&ei=E1"
+        self.assertNotEqual(normalize_url(a), normalize_url(a.replace("ei=E1", "ei=E2")))
+
+    def test_the_server_answers_a_beacon_whose_buster_changed(self):
+        har = Path(tempfile.mkdtemp()) / "beacon.har"
+        entries = [_har_entry("https://www.bing.com/fd/ls/l?IG=1F&DATA=recorded", "first"),
+                   _har_entry("https://www.bing.com/fd/ls/l?IG=1F&DATA=recorded2", "second"),
+                   _har_entry("https://www.bing.com/fd/ls/x?DATA=recorded", "other")]
+        har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf-8")
+        miss = har.parent / "miss.log"
+        server = serve(har, time_scale=0, tls=False, miss_log=miss)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        try:
+            def get(original):
+                from urllib.parse import urlparse
+                parsed = urlparse(original)
+                sent = {"X-Original-Url": original, "Host": parsed.netloc}
+                return request(port, "http://127.0.0.1:%d%s?%s" % (port, parsed.path, parsed.query), sent)[2].decode()
+            # A new run's values: the nth beacon still gets the nth recorded answer.
+            self.assertEqual(get("https://www.bing.com/fd/ls/l?DATA=run2a&IG=1F"), "first")
+            self.assertEqual(get("https://www.bing.com/fd/ls/l?IG=1F&DATA=run2b"), "second")
+            # Another path keeps DATA's value: a changed one is a miss, as before.
+            with self.assertRaises(urllib.error.HTTPError):
+                get("https://www.bing.com/fd/ls/x?DATA=run2")
+            self.assertEqual(get("https://www.bing.com/fd/ls/x?DATA=recorded"), "other")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class ServerTests(unittest.TestCase):
