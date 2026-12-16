@@ -25,6 +25,9 @@
 //! goes on navigations only. A header the caller set (a page's `Accept` on
 //! fetch or XHR) is never replaced.
 //!
+//! The transport sends the `Sec-Fetch-*` set only to potentially trustworthy URLs (https, loopback), as
+//! Chrome does, and recomputes `Sec-Fetch-Site` on every redirect hop (rustkit-http).
+//!
 //! Known gaps, left for later rows: a navigation a script or a link started
 //! has no initiator here, so it reads as one the user started (as before);
 //! media range requests read `empty` / `no-cors` (Chrome: `video` / `audio`);

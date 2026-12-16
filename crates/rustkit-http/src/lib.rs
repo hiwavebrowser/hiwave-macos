@@ -100,6 +100,12 @@ fn redirect_request(
     } else {
         (method.clone(), body.clone())
     };
+    // Every hop recomputes Sec-Fetch-Site, a POST's (307/308) and a POST turned GET (301/302/303) too:
+    // the least trusted relation over the chain (R2 on #1936).
+    if let Some(site) = next.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        let site = fetch_site::after_redirect(site, from, to);
+        next.insert(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static(site));
+    }
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
@@ -997,8 +1003,16 @@ image/avif,image/webp,*/*;q=0.8",
             ("referer", None),
             ("cookie", None),
         ];
+        // Fetch Metadata goes to potentially trustworthy URLs only (https, loopback), as in Chrome 148:
+        // on plain http to anything else no Sec-Fetch-* is sent, the caller's included (R2 on #1936).
+        let metadata_ok = identity::sends_client_hints(url.scheme(), host);
+        let withheld = |name: &str| !metadata_ok && name.starts_with("sec-fetch-");
         let mut written: Vec<&str> = vec![];
         for (name, default) in ORDERED {
+            if withheld(name) {
+                written.push(name);
+                continue;
+            }
             let value = headers
                 .get(*name)
                 .and_then(|v| v.to_str().ok())
@@ -1012,7 +1026,11 @@ image/avif,image/webp,*/*;q=0.8",
 
         // Remaining caller headers, canonical casing, after the known set.
         for (name, value) in headers.iter() {
-            if name.as_str() == "host" || written.contains(&name.as_str()) || is_identity_header(name.as_str()) {
+            if name.as_str() == "host"
+                || written.contains(&name.as_str())
+                || is_identity_header(name.as_str())
+                || withheld(name.as_str())
+            {
                 continue;
             }
             if let Ok(v) = value.to_str() {
