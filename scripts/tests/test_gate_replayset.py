@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "gate"))
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tools" / "replay"))
 import config  # noqa: E402
 import parse  # noqa: E402
 import replayset  # noqa: E402
@@ -70,22 +71,6 @@ class RequestPaths(unittest.TestCase):
                                           "crates/rustkit-worker/src/fetch.rs"])
         self.assertEqual(len(got), 3, got)
 
-    def test_a_changed_line_that_sets_a_request_header_anywhere_is_named(self):
-        """#1959 R2: request headers are also built outside the listed paths (rustkit-engine/src/lib.rs: subresource
-        Accept and Range, form-submit Content-Type and Origin), and a new crate could start to; the replay server
-        answers by URL, so a header change would not show as a miss. A changed header-setting line sends it live."""
-        diff = ("diff --git a/crates/rustkit-engine/src/lib.rs b/crates/rustkit-engine/src/lib.rs\n"
-                "--- a/crates/rustkit-engine/src/lib.rs\n+++ b/crates/rustkit-engine/src/lib.rs\n"
-                "@@ -1558 +1558 @@\n-            request = request.header(\n+            request = request.header( // x\n"
-                "--- a/crates/newcrate/src/lib.rs\n+++ b/crates/newcrate/src/lib.rs\n@@ -0,0 +1 @@\n"
-                "+    headers.insert(\"x-new\", v);\n"
-                "--- a/crates/rustkit-engine/src/foo_tests.rs\n+++ b/crates/rustkit-engine/src/foo_tests.rs\n"
-                "+    r.header(\"a\", \"b\");\n"
-                "--- a/crates/rustkit-layout/src/flex.rs\n+++ b/crates/rustkit-layout/src/flex.rs\n+    let w = 1;\n")
-        got = replayset.requests_changed(["crates/rustkit-engine/src/lib.rs", "crates/newcrate/src/lib.rs",
-                                          "crates/rustkit-engine/src/foo_tests.rs", "crates/rustkit-layout/src/flex.rs"], diff)
-        self.assertEqual(got, ["crates/newcrate/src/lib.rs (sets a request header)",
-                               "crates/rustkit-engine/src/lib.rs (sets a request header)"])
 
 
 class TheSet(unittest.TestCase):
@@ -234,6 +219,89 @@ class Config(unittest.TestCase):
         self.assertEqual(config.Batch.__dataclass_fields__["ab_input"].default, "live")
         self.assertEqual(config.AB_INPUTS, ("live", "both", "replay"))
 
+
+
+
+class RequestProfile(unittest.TestCase):
+    """#1959 R2 (6369870684): measure what each arm requests, not guess from the diff. Every request reaches the
+    replay server; it logs method + URL + the compared headers, and a reproducing difference sends the site live.
+    These drive the real tools/replay/server.py with the requests each arm's engine would send."""
+
+    PAGE = "https://example.test/"
+    IMG = "https://example.test/app.js"
+
+    def arm_log(self, requests):
+        """Serve the synthetic HAR, send `requests` [(url, headers)] as HiWave does, return the request log."""
+        import threading
+        import urllib.error
+        import urllib.request
+        from urllib.parse import urlparse
+        import server as replay_server
+        d = Path(tempfile.mkdtemp())
+        srv = replay_server.serve(ROOT / "tools/replay/fixtures/synthetic.har", time_scale=0, tls=False,
+                                  request_log=d / "requests.jsonl")
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            for url, headers in requests:
+                u = urlparse(url)
+                req = urllib.request.Request("http://127.0.0.1:%d%s" % (srv.server_address[1], u.path or "/"),
+                                             headers={"X-Original-Url": url, "Host": u.netloc, **headers})
+                try:
+                    urllib.request.urlopen(req, timeout=5).read()
+                except urllib.error.HTTPError:
+                    pass
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        return d / "requests.jsonl"
+
+    def abab(self, develop, candidate):
+        logs = [self.arm_log(develop), self.arm_log(candidate), self.arm_log(develop), self.arm_log(candidate)]
+        return [replayset.request_profile(p) for p in logs]
+
+    def develop(self):
+        return [(self.PAGE, {"Accept": "text/html", "Sec-Fetch-Dest": "document"}),
+                (self.IMG, {"Accept": "image/avif,image/webp,*/*", "Sec-Fetch-Dest": "image"})]
+
+    def test_a_candidate_changing_accept_through_a_const_is_judged_live(self):
+        """IMAGE_ACCEPT is a const in rustkit-engine/src/lib.rs: no diff line sets a header, the request does."""
+        cand = [self.develop()[0], (self.IMG, {"Accept": "image/png,*/*", "Sec-Fetch-Dest": "image"})]
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, self.abab(self.develop(), cand))
+        self.assertEqual(kind, "requests")
+        self.assertIn("accept", note)
+        self.assertIn("judged live", note)
+
+    def test_a_candidate_changing_a_header_through_a_builder_is_judged_live(self):
+        """`.destination()` on a request builder changes Sec-Fetch-Dest without touching a header line."""
+        cand = [self.develop()[0], (self.IMG, {"Accept": "image/avif,image/webp,*/*", "Sec-Fetch-Dest": "empty"})]
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, self.abab(self.develop(), cand))
+        self.assertEqual(kind, "requests")
+        self.assertIn("sec-fetch-dest", note)
+
+    def test_a_candidate_that_stops_requesting_a_url_is_judged_live(self):
+        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False,
+                                    self.abab(self.develop(), self.develop()[:1]))
+        self.assertEqual(kind, "requests")
+
+    def test_the_same_requests_and_volatile_headers_are_not(self):
+        cand = [(u, {**h, "Cookie": "x=2", "If-None-Match": "zz"}) for u, h in self.develop()]
+        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, self.abab(self.develop(), cand))
+        self.assertEqual(kind, "same")
+
+    def test_one_candidate_runs_extra_request_is_not(self):
+        p = self.abab(self.develop(), self.develop())
+        p[1] = p[1] | {("GET", "https://example.test/?r=1", ())}
+        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, p)[0], "same")
+
+
+class MissCountBackstop(unittest.TestCase):
+    def test_new_random_urls_in_every_candidate_run_are_judged_live_by_count(self):
+        """#1959 R2 should-fix: a cache-busted URL is new in each run, so no set holds it twice; the count does."""
+        misses = [{"MISS GET a"}, {"MISS GET a", "MISS GET r1", "MISS GET r2"}, {"MISS GET a"},
+                  {"MISS GET a", "MISS GET r3", "MISS GET r4"}]
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), misses, False)
+        self.assertEqual(kind, "requests")
+        self.assertIn("3/3", note)
 
 if __name__ == "__main__":
     unittest.main()

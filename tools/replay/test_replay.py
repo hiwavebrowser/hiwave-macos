@@ -91,6 +91,23 @@ class ServerTests(unittest.TestCase):
             sent.update(headers)
         return request(self.port, url, sent)
 
+    def test_the_request_log_keeps_method_url_and_compared_headers_only(self):
+        """#1959 R2 (6369870684): one JSON line per request, hit or miss: method, normalised URL, and only the
+        compared headers (COMPARED_HEADERS). Cookies, dates, the proxy's own headers are never written."""
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        self.hiwave("https://example.test/search?b=2&a=1", {"Accept": "text/html", "Cookie": "c=" + SECRET,
+                                                            "Sec-Fetch-Dest": "document", "If-None-Match": "x"})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.hiwave("https://example.test/missing.png", {"Accept": "image/webp"})
+        lines = [json.loads(l) for l in log.read_text().splitlines()]
+        self.assertEqual([(l["method"], l["url"]) for l in lines],
+                         [("GET", "https://example.test/search?a=1&b=2"), ("GET", "https://example.test/missing.png")])
+        self.assertEqual(lines[0]["headers"], {"accept": "text/html", "sec-fetch-dest": "document"})
+        self.assertEqual(lines[1]["headers"], {"accept": "image/webp"})
+        self.assertNotIn(SECRET, log.read_text())
+        self.assertNotIn("x-original-url", log.read_text())
+
     def test_headers_query_nth_and_miss_log(self):
         status, headers, body = self.hiwave("https://example.test/")
         self.assertEqual(status, 200)
