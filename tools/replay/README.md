@@ -15,6 +15,14 @@ default port removed, fragment removed, query pairs sorted. The nth request
 for a key replays the nth entry, then repeats the last. A miss is logged as
 `MISS METHOD url` (no cookie or authorization values) and answered 404.
 
+A few first-party beacon keys change on every run of the same recording
+with the same binary, so they lose their values too, on their own host and
+path only (`RUN_BUSTERS` in normalize.py): instagram `/ajax/bz` `__s`, bing
+`/fd/ls/l` `DATA`, google `/gen_204` `rt` and `t`. They were found by
+replaying every board recording twice with one binary and comparing the
+request logs. Without this, the beacons were new misses on every run, so the
+replay gate's miss and request sets changed between runs of one build.
+
 Next.js's `_rsc=<hash>` cache-buster keeps its name in the key and loses
 its value: the hash differs between runs and browsers, so keeping it made
 every RSC fetch a miss, and dropping the name too would let an RSC fetch
