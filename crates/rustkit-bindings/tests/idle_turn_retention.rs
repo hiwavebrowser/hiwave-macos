@@ -64,9 +64,14 @@ fn an_idle_pages_turns_leave_only_garbage_the_collector_counts() {
     // The collector collects when what it counts passes its threshold, so what it cannot see must
     // stay in proportion: a turn's argument strings, freed with their array (about as much as it
     // counts). A script compiled per call leaves ~10x what it counts: ~40 MB here.
+    //
+    // The allowance is one growth step of a table the engine keeps: ~207 KB, once, at turn ~1.3k with or without
+    // Intl (1311 off, 1256 with the ICU4X Intl: it adds ~55 entries, which moved the step into this run's window). Smaller
+    // than 64 KiB it made the test pass or fail on where that step fell. 256 KiB holds one step and is still 150x
+    // under the ~40 MB a script compiled per call leaves, so the leak this test is for cannot hide in it.
     let uncounted = grew - counted;
     assert!(
-        uncounted < counted + 64 * 1024,
+        uncounted < counted + 256 * 1024,
         "1000 idle turns left {grew} live bytes, only {counted} of them counted by the collector"
     );
 }

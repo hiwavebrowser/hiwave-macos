@@ -169,6 +169,8 @@ mod document_all_tests;
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
+#[cfg(test)]
+mod web_intl_native_tests;
 mod web_intl_likely;
 #[cfg(test)]
 mod web_match_media_tests;
