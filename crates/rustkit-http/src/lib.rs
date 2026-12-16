@@ -1351,7 +1351,7 @@ fn decode_content_encoding_capped(
         }
     }
     if let Err(e) = result {
-        let corrupt = e.get_ref().is_some_and(|inner| inner.is::<ZstdChecksumMismatch>());
+        let corrupt = e.get_ref().is_some_and(|inner| inner.is::<ZstdChecksumMismatch>() || inner.is::<ZstdCorrupt>());
         if out.is_empty() || corrupt {
             return Err(HttpError::InvalidResponse(format!(
                 "Content-Encoding {encoding}: {e}"
@@ -1412,6 +1412,47 @@ impl std::fmt::Display for ZstdChecksumMismatch {
 
 impl std::error::Error for ZstdChecksumMismatch {}
 
+/// A zstd body that is corrupt, not cut off (#1944 R1): Chrome 148 fails the whole response, even when
+/// earlier frames decoded; only input that ran out keeps what decoded.
+#[derive(Debug)]
+struct ZstdCorrupt(String);
+
+impl std::fmt::Display for ZstdCorrupt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ZstdCorrupt {}
+
+/// True when the error, or anything in its source chain, is input that ran out (ruzstd reads its source
+/// with `read_exact`, so a body cut off anywhere ends in `UnexpectedEof`).
+fn ran_out(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(e);
+    while let Some(x) = cur {
+        if let Some(io) = x.downcast_ref::<std::io::Error>() {
+            if io.kind() == std::io::ErrorKind::UnexpectedEof {
+                return true;
+            }
+            if let Some(inner) = io.get_ref() {
+                cur = Some(inner);
+                continue;
+            }
+        }
+        cur = x.source();
+    }
+    false
+}
+
+/// A zstd decoding error as the caller judges it: cut off (kept prefix) or corrupt (the body fails).
+fn zstd_error(e: &(dyn std::error::Error + 'static)) -> std::io::Error {
+    if ran_out(e) {
+        std::io::Error::new(std::io::ErrorKind::UnexpectedEof, e.to_string())
+    } else {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, ZstdCorrupt(e.to_string()))
+    }
+}
+
 /// Decode a zstd body (RFC 8878) into `out`, frame after frame (skippable frames skipped), reading at most
 /// `limit` decoded bytes. Every frame's window is held to [`ZSTD_MAX_WINDOW`].
 fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<usize> {
@@ -1429,7 +1470,7 @@ fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<us
                 let room = limit - out.len() as u64;
                 let before = out.len();
                 if let Err(e) = (&mut decoder).take(room).read_to_end(out) {
-                    return Err(zstd_without_checksum(frame_start, room, out, before).unwrap_or(e));
+                    return Err(zstd_without_checksum(frame_start, room, out, before).unwrap_or_else(|| zstd_error(&e)));
                 }
                 // Read to its end (not stopped by the cap): a frame carrying a content checksum must match
                 // it, as in Chrome. A frame cut off before its checksum fails above and keeps its prefix.
@@ -1449,7 +1490,7 @@ fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<us
                 }
                 src = &src[skip..];
             }
-            Err(e) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())),
+            Err(e) => return Err(zstd_error(&e)),
         }
     }
     Ok(out.len() - start)
