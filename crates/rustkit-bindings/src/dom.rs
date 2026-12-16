@@ -4956,6 +4956,13 @@ const WRAPPERS_JS: &str = r#"
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mstate(this).w; });
         getter(video, 'videoHeight', function () { return mstate(this).h; });
+        // `poster` reflects a URL attribute (HTML §4.8.9): absent is '', present is resolved against the base URL, the
+        // way `src` above is.
+        getter(video, 'poster', function () {
+            var v = this.getAttribute('poster');
+            if (v === null) return '';
+            try { return new g.URL(v, document.baseURI).href; } catch (_) { return v; }
+        }, function (v) { this.setAttribute('poster', String(v)); });
         // HTML §4.8.11. `MediaError` is the interface `video.error` would be,
         // and pages compare against the code constants. There is no playback
         // here, so the constructor stays illegal and `error` stays null.

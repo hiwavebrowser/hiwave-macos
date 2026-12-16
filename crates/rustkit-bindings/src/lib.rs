@@ -191,6 +191,8 @@ mod named_collections_tests;
 #[cfg(test)]
 mod unhandled_rejection_tests;
 #[cfg(test)]
+mod video_poster_tests;
+#[cfg(test)]
 mod frame_sandbox_tests;
 #[cfg(test)]
 mod web_worker_tests;
