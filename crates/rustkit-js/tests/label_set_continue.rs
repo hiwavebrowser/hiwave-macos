@@ -107,6 +107,8 @@ fn break_by_either_label_of_a_set_leaves_the_loop() {
 /// A `continue` whose label does not name an iteration statement is an early SyntaxError, before any code runs
 /// (Chrome 148.0.7778.216: docs/diagnostics/2026-12-16/label-set-continue-throws-cft148.json). The fix for
 /// label sets must not make these reach a loop: `loop_has_label` looks only at labels directly below a loop.
+/// The pin also holds `withLabel` (`a: with (o) for (;;) { continue a; }`); the engine still accepts it (no `with`
+/// visitor in `check_labels`), so it is deliberately not listed here: follow-up row.
 #[test]
 fn continue_by_a_label_that_does_not_name_a_loop_is_a_syntax_error() {
     for src in [

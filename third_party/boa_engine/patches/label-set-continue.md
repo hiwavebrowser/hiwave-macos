@@ -15,7 +15,11 @@ is unchanged (it targets the labelled entry and was right).
 
 **Cost.** None at run time; one short walk over the jump-info stack per labelled `continue`.
 
-**Not covered.** The hazard itself: a bytecompiler bug that restarts a `for` loop through its initialiser
+**Not covered.** `a: with (o) for (;;) { continue a; }` is a SyntaxError in Chrome 148 (pinned in
+`docs/diagnostics/2026-12-16/label-set-continue-throws-cft148.json`, case `withLabel`) and this engine still
+accepts it, because `check_labels` has no `with` visitor; it now runs to the loop limit instead of hanging. It
+predates this patch, is sloppy mode only, and is left out of the must-throw test on purpose (follow-up row).
+The hazard itself: a bytecompiler bug that restarts a `for` loop through its initialiser
 still escapes the loop limit and the interrupt.
 
 Pin: `crates/rustkit-js/tests/label_set_continue.rs` (values from Chrome for Testing 148.0.7778.216,
