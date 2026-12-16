@@ -51,3 +51,30 @@ fn document_all_answers_as_chrome_does() {
     assert!(checked >= 25, "only {checked} cases ran");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// R1/R2 on #1956: the factory global is gone after install (a page must not mint more IsHTMLDDA objects), each
+/// document has its own collection, the getter refuses a non-document, and `item(' 0')` is a name. Chrome for
+/// Testing 148.0.7778.216 values: DOMParser document 4 elements, `createHTMLDocument('')` 4, getter on `{}` TypeError,
+/// `item(' 0')` null.
+#[test]
+fn document_all_hides_its_factory_and_follows_its_document() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    let doc = Rc::new(Document::parse_html("<html><head></head><body><p id=a>x</p></body></html>").unwrap());
+    b.set_document(doc).unwrap();
+    b.set_location(&url::Url::parse("http://127.0.0.1:8000/case").unwrap()).unwrap();
+    let got = match b
+        .evaluate(
+            "JSON.stringify([typeof __rk_html_dda, String('__rk_html_dda' in globalThis), \
+             String(new DOMParser().parseFromString('<b></b>','text/html').all.length), \
+             String(document.implementation.createHTMLDocument('').all.length), \
+             (function(){try{Object.getOwnPropertyDescriptor(Document.prototype,'all').get.call({})}\
+             catch(e){return e.name}return 'none'})(), String(document.all.item(' 0')), \
+             String(document.all.length)])",
+        )
+        .unwrap()
+    {
+        rustkit_js::JsValue::String(s) => s.to_string(),
+        other => format!("{other:?}"),
+    };
+    assert_eq!(got, r#"["undefined","false","4","4","TypeError","null","4"]"#);
+}
