@@ -182,6 +182,9 @@ thread_local! {
     /// Tests: how the start waits ended, as (heard: the output's clock moved, capped:
     /// `MSE_AUDIO_START_WAIT` ran out).
     pub(crate) static AUDIO_START_ENDS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// Tests: how many start waits began (a fresh `MseAudio::starting`, not a rate change
+    /// that keeps a running wait's clock), so a test can time a wait from its start.
+    pub(crate) static AUDIO_START_BEGINS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// Tests: the MSE audio output's clock and the element's position, read in the same
     /// turn (the last feed of a running output). A test that reads the position after a
     /// turn and the clock later sees the clock run on by the time between, times the rate.
@@ -1159,10 +1162,18 @@ impl MediaElements {
                     // position, this only anchors the output.
                     if !a.running {
                         a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
+                        #[cfg(all(test, feature = "headless"))]
+                        if a.starting.is_some() {
+                            AUDIO_START_BEGINS.with(|b| b.set(b.get() + 1));
+                        }
                     } else if rate_changed {
                         let since = a.starting.map(|(_, since)| since);
                         a.starting = (rate > 0.0 && (since.is_some() || !a.unheard))
                             .then(|| (t, since.unwrap_or_else(std::time::Instant::now)));
+                        #[cfg(all(test, feature = "headless"))]
+                        if since.is_none() && a.starting.is_some() {
+                            AUDIO_START_BEGINS.with(|b| b.set(b.get() + 1));
+                        }
                     }
                     a.running = true;
                     a.rate = rate;

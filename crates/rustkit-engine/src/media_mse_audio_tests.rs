@@ -34,6 +34,14 @@ thread_local! {
     /// The engine this thread last pumped (its address), when, and the fraction of a
     /// millisecond its page's clock is owed. Another engine starts afresh.
     static PUMPED: std::cell::Cell<Option<(usize, Instant, f64)>> = const { std::cell::Cell::new(None) };
+    /// Milliseconds `run` has fed this thread's page clock: the time the position runs on,
+    /// which under load is not the wall clock between two reads (MSE-RATE-TEST-LOAD).
+    static FED_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The page clock `run` has fed on this thread so far, in seconds.
+fn fed() -> f64 {
+    FED_MS.with(|f| f.get()) as f64 / 1000.0
 }
 
 /// Pump on real time for `ms`. The page's clock (the timers' clock, which an MSE
@@ -54,6 +62,7 @@ pub(crate) fn run(page: &mut Page, ms: u64) {
         });
         let elapsed = owed.floor();
         PUMPED.with(|p| p.set(Some((engine, now, owed - elapsed))));
+        FED_MS.with(|f| f.set(f.get() + elapsed as u64));
         page.rt
             .block_on(page.engine.pump_live_real(page.view, elapsed as u64));
         std::thread::sleep(Duration::from_millis(8));
@@ -262,19 +271,60 @@ fn until_start_ended(page: &mut Page, before: u32) {
     panic!("the start wait never ended");
 }
 
-/// Step through a speed menu: `rates` set 100 ms apart. Returns how far the position
-/// moved and the real time it took, from just before the first step to `tail_ms` after
-/// the last.
-fn step_rates(page: &mut Page, rates: &[f64], tail_ms: u64) -> (f64, f64) {
-    let (from, at) = (position(page), Instant::now());
+/// What `step_rates` measured, on the page clock `run` fed (seconds).
+struct Steps {
+    /// How far the position moved.
+    moved: f64,
+    /// The page clock fed, from just before the first step to `tail_ms` after the last.
+    fed: f64,
+    /// Of that, the part after the start wait ended (all of it when none was running).
+    after_wait: f64,
+    /// From the wait's start (or the first step, if it began before) to its end; 0 with none.
+    held: f64,
+}
+
+/// Step through a speed menu: `rates` set 100 ms apart. The position runs on the page
+/// clock, not the wall clock, and under load a wait can begin up to 0.7 s after `play()`,
+/// so a fixed 0.5 s off the wall clock asked for movement the held picture never had
+/// (MSE-RATE-TEST-LOAD). The pumps are 20 ms slices, so a wait's start and end are seen
+/// within one; seen late, the time after the wait is undercounted, never over.
+fn step_rates(page: &mut Page, rates: &[f64], tail_ms: u64) -> Steps {
+    let ends = || {
+        let (heard, capped) = crate::media::AUDIO_START_ENDS.with(|e| e.get());
+        heard + capped
+    };
+    let begins = || crate::media::AUDIO_START_BEGINS.with(|b| b.get());
+    let (from, fed_from, ended_before, begun_before) = (position(page), fed(), ends(), begins());
+    let mut wait_ended = (ended_before > 0).then_some(fed_from);
+    let mut wait_began = (begun_before > 0).then_some(fed_from);
+    let mut pump = |page: &mut Page, ms: u64| {
+        for _ in 0..ms.div_ceil(20) {
+            run(page, 20);
+            if wait_began.is_none() && begins() > begun_before {
+                wait_began = Some(fed());
+            }
+            if wait_ended.is_none() && ends() > ended_before {
+                wait_ended = Some(fed());
+            }
+        }
+    };
     for r in rates {
         page.engine
             .execute_script(page.view, &format!("__rig.v.playbackRate = {r}; 0"))
             .expect("rate");
-        run(page, 100);
+        pump(page, 100);
     }
-    run(page, tail_ms);
-    (position(page) - from, at.elapsed().as_secs_f64())
+    pump(page, tail_ms);
+    let now = fed();
+    Steps {
+        moved: position(page) - from,
+        fed: now - fed_from,
+        after_wait: wait_ended.map_or(0.0, |at| now - at),
+        held: match (wait_began, wait_ended) {
+            (Some(began), Some(ended)) => ended - began,
+            _ => 0.0,
+        },
+    }
 }
 
 /// R2 6296962305 on #1832: an output that does not run at a rate (no device, a speed it
@@ -289,10 +339,10 @@ fn a_rate_the_output_does_not_play_does_not_hold_the_picture_at_each_step() {
     play(&mut page);
     until_start_ended(&mut page, 0);
     assert_eq!(crate::media::AUDIO_START_ENDS.with(|e| e.get()), (0, 1), "the start wait ran out");
-    let (moved, real) = step_rates(&mut page, &[1.25, 1.5, 1.75, 2.0], 200);
+    let Steps { moved, fed, .. } = step_rates(&mut page, &[1.25, 1.5, 1.75, 2.0], 200);
     assert!(
-        moved > 1.0 * real,
-        "stepping 1.25x to 2x the picture moved {moved:.3} s in {real:.3} s"
+        moved > 1.0 * fed,
+        "stepping 1.25x to 2x the picture moved {moved:.3} s in {fed:.3} s of page clock"
     );
     assert_eq!(
         crate::media::AUDIO_START_ENDS.with(|e| e.get()),
@@ -304,8 +354,11 @@ fn a_rate_the_output_does_not_play_does_not_hold_the_picture_at_each_step() {
 /// R2 6296962305 on #1832: rate changes during a wait (a speed menu stepped through as
 /// the sound starts) each restarted it, so the picture held for the whole run of
 /// changes and a full wait after the last. The first wait's clock covers the run: the
-/// picture holds at most `MSE_AUDIO_START_WAIT` (0.5 s) from the play for all of them.
-/// On a stuck output, as a working one is heard within a tick of a change.
+/// picture holds once, for one `MSE_AUDIO_START_WAIT` (0.5 s), for all of them; after it
+/// the position moves at the rate (1.1x or more) for every second of page clock fed.
+/// On a stuck output, as a working one is heard within a tick of a change. Judged on the
+/// page clock the test fed and the measured end of the wait, not wall clock minus a fixed
+/// 0.5 s, which failed under load (MSE-RATE-TEST-LOAD).
 #[test]
 fn back_to_back_rate_changes_hold_the_picture_once() {
     crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(true));
@@ -315,10 +368,18 @@ fn back_to_back_rate_changes_hold_the_picture_once() {
     // Ten changes 100 ms apart from the play on, 1.1x to 2x, and 0.3 s after: about
     // 1.3 s of real time, the first 0.5 s of it (or less) held.
     let rates: Vec<f64> = (1..=10).map(|k| 1.0 + 0.1 * k as f64).collect();
-    let (moved, real) = step_rates(&mut page, &rates, 300);
+    crate::media::AUDIO_START_BEGINS.with(|b| b.set(0));
+    let Steps { moved, fed, after_wait, held } = step_rates(&mut page, &rates, 300);
+    // One wait for all ten changes, timed from its start: a wait restarted at each change
+    // would hold about 0.9 s of changes and 0.5 s after the last.
+    assert_eq!(crate::media::AUDIO_START_BEGINS.with(|b| b.get()), 1, "one wait began");
     assert!(
-        moved > 1.1 * (real - 0.5) - IN_STEP,
-        "ten rate changes: the picture moved {moved:.3} s in {real:.3} s"
+        held < 0.5 + 0.25,
+        "the picture held {held:.3} s of page clock: more than one wait (0.5 s) and a slow tick"
+    );
+    assert!(
+        moved > 1.1 * after_wait - IN_STEP,
+        "ten rate changes: the picture moved {moved:.3} s in the {after_wait:.3} s of page clock after the wait ({fed:.3} s in all)"
     );
     assert_eq!(
         crate::media::AUDIO_START_ENDS.with(|e| e.get()),
