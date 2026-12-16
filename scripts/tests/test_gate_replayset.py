@@ -278,6 +278,23 @@ class RequestProfile(unittest.TestCase):
         self.assertEqual(kind, "requests")
         self.assertIn("sec-fetch-dest", note)
 
+    def test_a_cache_busted_rsc_request_whose_router_state_differs_between_arms_is_judged_live(self):
+        """R2 6370564036: _rsc differs every run, so a raw-URL key never holds the request twice and its headers
+        dropped out. The main key is the normalised URL (which blanks _rsc), so the header change still shows."""
+        import itertools
+        n = itertools.count()
+        def arm(tree):
+            return [(self.PAGE, {"Accept": "text/html"}),
+                    ("https://example.test/app.js?_rsc=%d" % next(n), {"RSC": "1", "Next-Router-State-Tree": tree})]
+        logs = [self.arm_log(arm("A")), self.arm_log(arm("B")), self.arm_log(arm("A")), self.arm_log(arm("B"))]
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False,
+                                       [replayset.request_profile(p) for p in logs])
+        self.assertEqual(kind, "requests")
+        self.assertIn("next-router-state-tree", note)
+        same = [self.arm_log(arm("A")) for _ in range(4)]
+        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False,
+                                           [replayset.request_profile(p) for p in same])[0], "same")
+
     def test_a_candidate_that_stops_requesting_a_url_is_judged_live(self):
         kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False,
                                     self.abab(self.develop(), self.develop()[:1]))
@@ -298,8 +315,8 @@ class RequestProfile(unittest.TestCase):
 
 class RawUrl(unittest.TestCase):
     def test_a_candidate_that_changes_only_the_query_encoding_is_judged_live(self):
-        """R2 PASS 6370476117 correction: the compared key is the raw URL; normalising hid %20 vs + and the order
-        of a repeated key. A per-run value (a cache-buster) is absorbed by the both-runs rule."""
+        """R2 6370564036: a second set, method + raw URL, through the both-runs rule ("raw URL changed"):
+        normalising hid %20 vs + and the order of a repeated key."""
         d = Path(tempfile.mkdtemp())
         def log(name, raw):
             (d / name).write_text(json.dumps({"method": "GET", "url": "https://x.test/s?q=a+b", "raw_url": raw,
@@ -307,8 +324,9 @@ class RawUrl(unittest.TestCase):
             return replayset.request_profile(d / name)
         a = log("a", "https://x.test/s?q=a%20b")
         b = log("b", "https://x.test/s?q=a+b")
-        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, [a, b, a, b])
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, [a, b, a, b])
         self.assertEqual(kind, "requests")
+        self.assertIn("raw URL changed", note)
         self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, [a, a, a, a])[0], "same")
 
 
