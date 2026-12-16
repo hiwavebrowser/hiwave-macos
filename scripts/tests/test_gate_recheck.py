@@ -173,14 +173,18 @@ def test_a_candidate_whose_stylesheet_script_or_font_bytes_differ_is_no_verdict(
         assert "f.woff2" in recheck.same_document(base, doc("halffont.har.gz", SUBS + [font[:3] + (4,)]))
 
 
+# The fake models the real binary's env-dependent behaviour (R2 6366564558): parity-capture records
+# image bodies only when REALSITE_HAR_KEEP_IMAGES=1 is in its own environment (main.rs, --dump-har).
 FAKE_CAPTURE = """#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 a = sys.argv[1:]
 raw = a[a.index("--dump-har") + 1]
 doc = {"request": {"method": "GET", "url": "https://s.test/", "headers": []},
        "response": {"status": 200, "headers": [], "content": {"mimeType": "text/html", "size": 8, "text": "<p>x</p>"}}}
 img = {"request": {"method": "GET", "url": "https://s.test/a.png", "headers": []},
        "response": {"status": 200, "headers": [], "content": {"mimeType": "image/png", "size": 3, "text": "iVBO", "encoding": "base64"}}}
+if os.environ.get("REALSITE_HAR_KEEP_IMAGES") != "1":
+    img["response"]["content"] = {"mimeType": "image/png", "size": 3}
 json.dump({"log": {"entries": [doc, img]}}, open(raw, "w"))
 """
 
