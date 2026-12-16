@@ -25,6 +25,7 @@ pub(crate) struct FunctionCompiler {
     arrow: bool,
     method: bool,
     in_with: bool,
+    script_strict: bool,
     force_function_scope: bool,
     name_scope: Option<Scope>,
     spanned_source_text: SpannedSourceText,
@@ -88,6 +89,7 @@ impl FunctionCompiler {
             arrow: false,
             method: false,
             in_with: false,
+            script_strict: false,
             force_function_scope: false,
             name_scope: None,
             spanned_source_text,
@@ -153,6 +155,12 @@ impl FunctionCompiler {
         self
     }
 
+    /// HIWAVE PATCH (lazy-reparse): the strictness the scope analysis of the script started with.
+    pub(crate) const fn script_strict(mut self, script_strict: bool) -> Self {
+        self.script_strict = script_strict;
+        self
+    }
+
     /// Set source map file path.
     pub(crate) fn source_path(mut self, source_path: SourcePath) -> Self {
         self.source_path = source_path;
@@ -172,6 +180,7 @@ impl FunctionCompiler {
         interner: &mut Interner,
     ) -> Gc<CodeBlock> {
         self.strict = self.strict || body.strict();
+        let _eval_context = EvalContextGuard::enter(contains_direct_eval);
 
         let length = parameters.length();
 
@@ -190,6 +199,7 @@ impl FunctionCompiler {
         );
 
         compiler.length = length;
+        compiler.script_strict = self.script_strict;
         compiler.code_block_flags.set(
             CodeBlockFlags::HAS_PROTOTYPE_PROPERTY,
             !self.arrow && !self.method && !self.r#async && !self.generator,
@@ -283,5 +293,448 @@ impl FunctionCompiler {
         let code = compiler.finish();
 
         Gc::new(code)
+    }
+}
+
+// ---- HIWAVE PATCH (lazy-reparse): function bodies compiled at their first call, from the source text -------
+
+/// What `HIWAVE_LAZY_FN` asks for. Off unless set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LazyMode {
+    /// Every function is compiled with its script, as ever.
+    Off,
+    /// Eligible functions get a stub that keeps a copy of the syntax tree. At the first call the function is
+    /// compiled from the tree (what runs), and again from its source text, and the two are compared; a
+    /// difference is counted and logged. Nothing but the check differs from `Off`.
+    Verify,
+    /// Eligible functions get a stub that keeps no tree: the first call parses the function's source text again,
+    /// analyses its scopes against the scope it was compiled in, and compiles it.
+    Reparse,
+}
+
+thread_local! {
+    static MODE: std::cell::Cell<Option<LazyMode>> = const { std::cell::Cell::new(None) };
+    static COUNTS: std::cell::Cell<LazyCounts> = const { std::cell::Cell::new(LazyCounts { stubs: 0, resolved: 0, matched: 0, mismatched: 0, failed: 0 }) };
+}
+
+/// What this thread's lazy compilation did so far (see [`lazy_counts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LazyCounts {
+    /// Functions given a stub.
+    pub stubs: u64,
+    /// Stubs compiled at their first call.
+    pub resolved: u64,
+    /// `Verify`: stubs whose two compilations were the same.
+    pub matched: u64,
+    /// `Verify`: stubs whose two compilations differed.
+    pub mismatched: u64,
+    /// Stubs whose source text could not be compiled again.
+    pub failed: u64,
+}
+
+fn count(f: impl FnOnce(&mut LazyCounts)) {
+    COUNTS.with(|c| {
+        let mut v = c.get();
+        f(&mut v);
+        c.set(v);
+    });
+}
+
+/// What this thread's lazy compilation did so far.
+#[must_use]
+pub fn lazy_counts() -> LazyCounts {
+    COUNTS.with(std::cell::Cell::get)
+}
+
+/// Sets the lazy-compile mode of this thread (`"off"`, `"verify"`, `"reparse"`), in place of
+/// `HIWAVE_LAZY_FN`, and clears its counts. For tests.
+///
+/// # Panics
+/// On any other name.
+pub fn set_lazy_mode(name: &str) {
+    let mode = match name {
+        "off" => LazyMode::Off,
+        "verify" => LazyMode::Verify,
+        "reparse" => LazyMode::Reparse,
+        other => panic!("unknown lazy mode {other:?}"),
+    };
+    MODE.with(|m| m.set(Some(mode)));
+    COUNTS.with(|c| c.set(LazyCounts::default()));
+}
+
+pub(crate) fn lazy_mode() -> LazyMode {
+    static ENV: std::sync::OnceLock<LazyMode> = std::sync::OnceLock::new();
+    MODE.with(|m| m.get()).unwrap_or_else(|| {
+        *ENV.get_or_init(|| match std::env::var("HIWAVE_LAZY_FN").as_deref() {
+            Ok("verify") => LazyMode::Verify,
+            Ok("reparse") => LazyMode::Reparse,
+            _ => LazyMode::Off,
+        })
+    })
+}
+
+thread_local! {
+    /// How many enclosing compilations contain a direct `eval` (or are eval code).
+    static EVAL_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Held while a function that contains a direct `eval`, or eval code, or the code of the `Function`
+/// constructor, is being compiled: functions nested in it can see bindings the `eval` adds, or have no source
+/// text of their own to read again, so they are compiled with it.
+pub(crate) struct EvalContextGuard(bool);
+
+impl EvalContextGuard {
+    pub(crate) fn enter(active: bool) -> Self {
+        if active {
+            EVAL_DEPTH.with(|d| d.set(d.get() + 1));
+        }
+        Self(active)
+    }
+    pub(crate) fn in_eval_context() -> bool {
+        EVAL_DEPTH.with(|d| d.get() > 0)
+    }
+}
+
+impl Drop for EvalContextGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            EVAL_DEPTH.with(|d| d.set(d.get() - 1));
+        }
+    }
+}
+
+/// What kind of node the function's source text is, to parse it again.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LazyShape {
+    /// `function f(..) {..}` (named: a named function expression, with its own name scope) or anonymous.
+    Function { named: bool },
+    Arrow,
+    /// A method of an object literal.
+    Method,
+}
+
+/// Whether the text of this function can be parsed again on its own, so that it can be a stub.
+///
+/// Not: a generator or async function (they are not stubs yet), a class method (it needs its class: `super`,
+/// private names, fields), a function that holds a private name or `import.meta` (valid only around it), an
+/// arrow that uses `new.target` or `super` (they are the enclosing function's), a function that contains a
+/// direct `eval`. The caller adds the rest (inside `with` or eval code).
+pub(crate) fn reparsable(parameters: &FormalParameterList, body: &FunctionBody, shape: LazyShape) -> bool {
+    use boa_ast::operations::{ContainsSymbol, contains, contains_outer_only_syntax};
+    if contains_outer_only_syntax(parameters) || contains_outer_only_syntax(body) {
+        return false;
+    }
+    if matches!(shape, LazyShape::Arrow) {
+        for symbol in [ContainsSymbol::NewTarget, ContainsSymbol::SuperProperty, ContainsSymbol::SuperCall] {
+            if contains(parameters, symbol) || contains(body, symbol) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// What a stub keeps to compile its function at the first call.
+pub(crate) struct LazyParts {
+    shape: LazyShape,
+    analysis_strict: bool,
+    compiler: FunctionCompiler,
+    /// `Verify` only.
+    tree: Option<(FormalParameterList, FunctionBody)>,
+    variable_scope: Scope,
+    lexical_scope: Scope,
+    scopes: FunctionScopes,
+    contains_direct_eval: bool,
+}
+
+/// Marks a code block as a stub.
+pub(crate) struct LazyFunction {
+    pub(crate) parts: LazyParts,
+}
+
+impl std::fmt::Debug for LazyFunction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LazyFunction")
+    }
+}
+
+impl FunctionCompiler {
+    /// Whether the source text knows where this function starts (the parser notes it for the functions that can
+    /// be parsed again); a function without it is not a stub.
+    pub(crate) fn has_start(&self) -> bool {
+        self.spanned_source_text.start().is_some()
+    }
+
+    /// A code block with the metadata of the function and no body.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compile_stub(
+        self,
+        parameters: &FormalParameterList,
+        body: &FunctionBody,
+        variable_environment: Scope,
+        lexical_environment: Scope,
+        scopes: &FunctionScopes,
+        contains_direct_eval: bool,
+        shape: LazyShape,
+        interner: &mut Interner,
+    ) -> Gc<CodeBlock> {
+        let parts_compiler = self.clone();
+        let strict = self.strict || body.strict();
+        let mut compiler = ByteCompiler::new(
+            self.name,
+            strict,
+            false,
+            variable_environment.clone(),
+            lexical_environment.clone(),
+            self.r#async,
+            self.generator,
+            interner,
+            self.in_with,
+            self.spanned_source_text,
+            self.source_path,
+        );
+        compiler.length = parameters.length();
+        compiler.code_block_flags.set(
+            CodeBlockFlags::HAS_PROTOTYPE_PROPERTY,
+            !self.arrow && !self.method && !self.r#async && !self.generator,
+        );
+        if self.arrow {
+            compiler.this_mode = ThisMode::Lexical;
+        }
+        // What other code reads off a function before it is called must be on the stub too: `sort` looks at its
+        // comparator's flags to skip calling `a - b`.
+        if !self.r#async && !self.generator && !self.method
+            && let Some(swapped) = numeric_difference_shape(parameters, body)
+        {
+            compiler.code_block_flags |= CodeBlockFlags::NUMERIC_DIFF;
+            compiler.code_block_flags.set(CodeBlockFlags::NUMERIC_DIFF_SWAPPED, swapped);
+        }
+        let mut code = compiler.finish();
+        let analysis_strict = parts_compiler.script_strict;
+        let tree = (lazy_mode() == LazyMode::Verify).then(|| (parameters.clone(), body.clone()));
+        code.lazy = Some(std::rc::Rc::new(LazyFunction {
+            parts: LazyParts {
+                shape,
+                analysis_strict,
+                compiler: parts_compiler,
+                tree,
+                variable_scope: variable_environment,
+                lexical_scope: lexical_environment,
+                scopes: scopes.clone(),
+                contains_direct_eval,
+            },
+        }));
+        count(|c| c.stubs += 1);
+        Gc::new(code)
+    }
+}
+
+/// Compiles the function of a stub from its source text: parses the text, analyses the scopes against the scope
+/// the function was compiled in, compiles. `Err` says why that failed.
+fn compile_from_text(
+    parts: &LazyParts,
+    context: &mut crate::Context,
+) -> Result<Gc<CodeBlock>, String> {
+    use boa_ast::{Expression, expression::literal::PropertyDefinition};
+    let text = parts
+        .compiler
+        .spanned_source_text
+        .to_code_points()
+        .ok_or_else(|| "no source text".to_string())?;
+    let text = String::from_utf16(text).map_err(|_| "text is not UTF-16".to_string())?;
+    // A declaration or anonymous function is parsed without its name (blanked, so that columns stay), so that no
+    // name scope is made.
+    let (wrapped, prefix) = match parts.shape {
+        LazyShape::Function { named: true } | LazyShape::Arrow => (format!("({text})"), 1),
+        LazyShape::Function { named: false } => {
+            let open = text.find('(').ok_or_else(|| "no parameter list".to_string())?;
+            let head = &text[..open];
+            let keyword_end = head.find("function").map_or(0, |i| i + "function".len());
+            // (a line terminator stays one, so the lines of the text keep their numbers)
+            let mut blank = String::new();
+            for c in head[keyword_end..].chars() {
+                match c {
+                    '\n' | '\r' | '\u{2028}' | '\u{2029}' => blank.push(c),
+                    // one space for each UTF-16 unit, as the text has
+                    c => blank.extend(std::iter::repeat_n(' ', c.len_utf16())),
+                }
+            }
+            (format!("({}{}{})", &head[..keyword_end], blank, &text[open..]), 1)
+        }
+        LazyShape::Method => (format!("({{{text}}})"), 2),
+    };
+    let (linear_start, start) = parts
+        .compiler
+        .spanned_source_text
+        .start()
+        .ok_or_else(|| "no start position".to_string())?;
+    let mut parser = boa_parser::Parser::new(boa_parser::Source::from_bytes(wrapped.as_bytes()));
+    // The wrapper is not counted: the tree's positions are the original's (nested functions slice the original
+    // source text with them).
+    parser.start_at(start, linear_start, prefix);
+    let (mut script, _source) = parser
+        .parse_script_unanalyzed(context.interner_mut())
+        .map_err(|e| format!("parse: {e}"))?;
+    // As `Script::parse` does: analyse the scopes (here against the scope the function was compiled in),
+    // then run the optimizer.
+    boa_ast::scope_analyzer::analyze_script_in_scope(
+        &mut script,
+        parts.analysis_strict,
+        &parts.lexical_scope,
+        context.interner(),
+    )
+    .map_err(|e| format!("scope analysis: {e}"))?;
+    if !context.optimizer_options().is_empty() {
+        context.optimize_statement_list(script.statements_mut());
+    }
+    let statement = script
+        .statements()
+        .first()
+        .ok_or_else(|| "empty".to_string())?;
+    let boa_ast::StatementListItem::Statement(statement) = statement else {
+        return Err("not a statement".to_string());
+    };
+    let boa_ast::Statement::Expression(expression) = &**statement else {
+        return Err("not an expression statement".to_string());
+    };
+    let expression: &Expression = expression;
+    fn spec(expression: &Expression) -> Option<crate::bytecompiler::FunctionSpec<'_>> {
+        match expression {
+            Expression::Parenthesized(p) => spec(p.expression()),
+            Expression::FunctionExpression(f) => Some(crate::bytecompiler::FunctionSpec::from(f)),
+            Expression::ArrowFunction(a) => Some(crate::bytecompiler::FunctionSpec::from(a)),
+            Expression::ObjectLiteral(o) => match o.properties().first()? {
+                PropertyDefinition::MethodDefinition(m) => Some(crate::bytecompiler::FunctionSpec::from(m)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    let spec = spec(expression).ok_or_else(|| "not a function node".to_string())?;
+    Ok(parts
+        .compiler
+        .clone()
+        .name_scope(spec.name_scope.cloned())
+        .compile(
+            spec.parameters,
+            spec.body,
+            parts.variable_scope.clone(),
+            parts.lexical_scope.clone(),
+            spec.scopes,
+            spec.contains_direct_eval,
+            context.interner_mut(),
+        ))
+}
+
+/// What differs between two compiled functions, if anything.
+fn code_difference(a: &CodeBlock, b: &CodeBlock) -> Option<&'static str> {
+    if a.bytecode.bytes != b.bytecode.bytes {
+        Some("bytecode")
+    } else if a.source_info.map().entries() != b.source_info.map().entries() {
+        Some("source-map")
+    } else if a.register_count != b.register_count {
+        Some("registers")
+    } else if a.constants.len() != b.constants.len() {
+        Some("constants")
+    } else if a.bindings.len() != b.bindings.len() {
+        Some("bindings")
+    } else if a.handlers.len() != b.handlers.len() {
+        Some("handlers")
+    } else if a.flags.get().bits() != b.flags.get().bits() {
+        Some("flags")
+    } else if a.length != b.length {
+        Some("length")
+    } else {
+        None
+    }
+}
+
+fn log_line(line: &str) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("HIWAVE_LAZY_LOG")
+        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+impl CodeBlock {
+    /// The code to run for this block: itself, or for a stub the function compiled at its first call.
+    pub(crate) fn resolved(
+        this: &Gc<CodeBlock>,
+        context: &mut crate::Context,
+    ) -> crate::JsResult<Gc<CodeBlock>> {
+        let Some(lazy) = &this.lazy else {
+            return Ok(this.clone());
+        };
+        if let Some(code) = &*this.lazy_resolved.borrow() {
+            return Ok(code.clone());
+        }
+        let p = &lazy.parts;
+        let _detail = crate::vm::ErrorDetailScope::enter(this.error_detail());
+        let code = if let Some((parameters, body)) = &p.tree {
+            // `Verify`: what runs is the tree's compilation; the text's is compared with it.
+            let code = p.compiler.clone().compile(
+                parameters,
+                body,
+                p.variable_scope.clone(),
+                p.lexical_scope.clone(),
+                &p.scopes,
+                p.contains_direct_eval,
+                context.interner_mut(),
+            );
+            match compile_from_text(p, context) {
+                Ok(other) => match code_difference(&code, &other) {
+                    None => count(|c| c.matched += 1),
+                    Some(what) => {
+                        count(|c| c.mismatched += 1);
+                        let text = p
+                            .compiler
+                            .spanned_source_text
+                            .to_code_points()
+                            .map(String::from_utf16_lossy)
+                            .unwrap_or_default();
+                        log_line(&format!(
+                            "MISMATCH {what} {:?} bytes {} vs {}: {}",
+                            p.shape,
+                            code.bytecode.bytes.len(),
+                            other.bytecode.bytes.len(),
+                            text.chars().take(120).collect::<String>().replace('\n', " ")
+                        ));
+                    }
+                },
+                Err(why) => {
+                    count(|c| c.failed += 1);
+                    log_line(&format!("FAIL {:?} {why}", p.shape));
+                }
+            }
+            code
+        } else {
+            match compile_from_text(p, context) {
+                Ok(code) => code,
+                Err(why) => {
+                    count(|c| c.failed += 1);
+                    log_line(&format!(
+                        "FAIL {:?} {why}: {}",
+                        p.shape,
+                        p.compiler
+                            .spanned_source_text
+                            .to_code_points()
+                            .map(String::from_utf16_lossy)
+                            .unwrap_or_default()
+                            .chars()
+                            .take(120)
+                            .collect::<String>()
+                            .replace('\n', " ")
+                    ));
+                    return Err(crate::JsNativeError::syntax()
+                        .with_message(format!("could not compile the function from its source text: {why}"))
+                        .into());
+                }
+            }
+        };
+        count(|c| c.resolved += 1);
+        *this.lazy_resolved.borrow_mut() = Some(code.clone());
+        Ok(code)
     }
 }

@@ -13,6 +13,8 @@ pub(super) struct Cursor<R> {
     strict: bool,
     peeked: [Option<u32>; 4],
     source_collector: SourceText,
+    /// HIWAVE PATCH (lazy-reparse): characters that are not counted (the wrapper of a re-parsed function).
+    skip_columns: u32,
 }
 
 impl<R> Cursor<R> {
@@ -20,6 +22,19 @@ impl<R> Cursor<R> {
     #[inline]
     pub(super) fn pos_group(&self) -> PositionGroup {
         PositionGroup::new(self.pos, self.linear_pos())
+    }
+
+    /// HIWAVE PATCH (lazy-reparse): the first `skip_columns` characters are a wrapper: they are not counted and not
+    /// collected, so the next one stands for `pos` and the linear position `linear`.
+    pub(super) fn start_at(&mut self, pos: Position, linear: usize, skip_columns: u32) {
+        self.pos = pos;
+        self.skip_columns = skip_columns;
+        self.source_collector.set_base(linear);
+    }
+
+    /// HIWAVE PATCH (lazy-reparse): notes where a function starts (see `SourceText::record_function_start`).
+    pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: Position) {
+        self.source_collector.record_function_start(linear, pos);
     }
 
     /// Gets the current position of the cursor in the source code.
@@ -41,6 +56,10 @@ impl<R> Cursor<R> {
 
     /// Advances the position to the next column.
     fn next_column(&mut self) {
+        if self.skip_columns > 0 {
+            self.skip_columns -= 1;
+            return;
+        }
         let current_line = self.pos.line_number();
         let next_column = self.pos.column_number() + 1;
         self.pos = Position::new(current_line, next_column);
@@ -84,6 +103,7 @@ impl<R: ReadChar> Cursor<R> {
             module: false,
             peeked: [None; 4],
             source_collector: SourceText::default(),
+            skip_columns: 0,
         }
     }
 
@@ -192,7 +212,11 @@ impl<R: ReadChar> Cursor<R> {
             self.iter.next_char()?
         };
 
-        if let Some(ch) = ch {
+        // HIWAVE PATCH (lazy-reparse): the characters of a wrapper (`skip_columns`) are not part of the source.
+        let wrapper = self.skip_columns > 0;
+        if let Some(ch) = ch
+            && !wrapper
+        {
             self.source_collector.collect_code_point(ch);
         }
 

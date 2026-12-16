@@ -201,6 +201,9 @@ where
 
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_pos = token.linear_span().start();
+        let start_position = token.span().start();
+        cursor.record_function_start(start_linear_pos, start_position); // HIWAVE PATCH (lazy-reparse)
+        let token = cursor.peek(0, interner).or_abrupt()?;
 
         match token.kind() {
             TokenKind::Keyword((Keyword::Async, true)) if is_keyword => {
@@ -280,6 +283,9 @@ where
 
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_pos = token.linear_span().start();
+        let start_position = token.span().start();
+        cursor.record_function_start(start_linear_pos, start_position); // HIWAVE PATCH (lazy-reparse)
+        let token = cursor.peek(0, interner).or_abrupt()?;
 
         if token.kind() == &TokenKind::Punctuator(Punctuator::Mul) {
             let position = cursor.peek(0, interner).or_abrupt()?.span().start();

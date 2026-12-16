@@ -111,6 +111,14 @@ where
         self.lexer.strict()
     }
 
+    pub(super) fn start_at(&mut self, pos: boa_ast::Position, linear: usize, skip_columns: u32) {
+        self.lexer.start_at(pos, linear, skip_columns);
+    }
+
+    pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
+        self.lexer.record_function_start(linear, pos);
+    }
+
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.lexer.set_strict(strict);
     }

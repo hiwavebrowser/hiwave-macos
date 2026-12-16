@@ -146,6 +146,15 @@ where
         self.buffered_lexer.strict()
     }
 
+    pub(super) fn start_at(&mut self, pos: boa_ast::Position, linear: usize, skip_columns: u32) {
+        self.buffered_lexer.start_at(pos, linear, skip_columns);
+    }
+
+    /// HIWAVE PATCH (lazy-reparse): notes where a function that can be parsed again from its text starts.
+    pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
+        self.buffered_lexer.record_function_start(linear, pos);
+    }
+
     /// Sets the strict mode to strict or non-strict.
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.buffered_lexer.set_strict(strict);
