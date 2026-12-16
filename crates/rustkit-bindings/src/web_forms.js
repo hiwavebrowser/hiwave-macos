@@ -416,9 +416,11 @@
     // Statically validate constraints: every invalid control gets its
     // `invalid` event, so no short-circuit.
     function validate(form) {
-        return listedOf(form).reduce(function (ok, el) {
+        var ok = listedOf(form).reduce(function (ok, el) {
             return (typeof el.checkValidity === 'function' ? el.checkValidity() : true) && ok;
         }, true);
+        // Form-associated custom elements are listed too (web_components.js).
+        return (__rk.customForm ? __rk.customForm.checkValidity(form) : true) && ok;
     }
     Form.checkValidity = function () { return validate(this); };
     Form.reportValidity = Form.checkValidity;
