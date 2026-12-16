@@ -21,6 +21,7 @@
 //! `referrerpolicy=no-referrer` sends no Referer, `referrerpolicy=origin` sends the page's origin, and the
 //! page's `<meta name=referrer>` holds for a plain link. Sec-Fetch-Site stays `same-origin` in each: the
 //! initiator is still the page. A form's `rel=noreferrer` changes nothing in Chrome 148 (GET or POST).
+//! A script's `a.click()` on a `rel=noreferrer` link (`/script-click-noref`): same-origin, no User, no Referer.
 //!
 //! Runs in the engine headless lib suite (gate stage 1).
 
@@ -51,6 +52,12 @@ fn page(path: &str) -> Option<String> {
         ),
         "/form-post-noref" => format!(
             r#"<!doctype html><body style="margin:0"><form method=post rel=noreferrer action="/r/form-post-noref-nav.html"><input type=hidden name=q value=1><button style="{BLOCK}">go</button></form>"#
+        ),
+        "/script-click-noref" => r#"<!doctype html><a id=l rel=noreferrer href="/r/script-click-noref-nav.html">x</a><script>document.getElementById('l').click();</script>"#.into(),
+        // A link whose click listener has script click a rel=noreferrer link: the click's own link wins and
+        // the listener's request is dropped. A form the page submits by script afterwards is its own.
+        "/stale" => format!(
+            r#"<!doctype html><body style="margin:0"><a href="/r/stale-link-nav.html" onclick="document.getElementById('n').click()" style="{BLOCK}">a</a><a id=n rel=noreferrer href="/r/stale-n-nav.html"></a><form id=f action="/r/stale-form-nav.html"><input type=hidden name=q value=1></form>"#
         ),
         _ => return None,
     })
@@ -228,4 +235,25 @@ fn a_forms_noreferrer_rel_changes_nothing_as_in_chrome_148() {
         let (got, page) = clicked(path);
         assert_eq!(got, format!("site=same-origin user=?1 referer={page}"), "{path}");
     }
+}
+
+#[test]
+fn a_scripts_click_on_a_noreferrer_link_sends_no_referer() {
+    let mut p = Probe::new();
+    let page = p.url("/script-click-noref");
+    p.load(page);
+    assert_eq!(p.follow(), "site=same-origin user=- referer=-");
+}
+
+/// A link policy that went with a dropped request is not left for the page's next navigation.
+#[test]
+fn a_dropped_link_requests_policy_does_not_reach_a_later_form_submit() {
+    let mut p = Probe::new();
+    let page = p.url("/stale");
+    p.load(page.clone());
+    p.click();
+    assert!(p.clicked.take().is_some_and(|u| u.ends_with("/r/stale-link-nav.html")), "the click's own link wins");
+    p.engine.execute_script(p.view, "document.getElementById('f').requestSubmit()").unwrap();
+    let got = p.follow();
+    assert!(got.starts_with("site=same-origin ") && got.ends_with(&format!("referer={page}")), "{got}");
 }

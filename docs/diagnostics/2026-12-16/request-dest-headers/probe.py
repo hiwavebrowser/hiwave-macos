@@ -57,6 +57,9 @@ var h = new XMLHttpRequest(); h.open('GET', '/r/xhr-accept', false); h.setReques
 
 
 NAV = b"<!doctype html><p>nav</p><script>location.href = '/r/script-nav.html';</script>"
+# A script's a.click() on a rel=noreferrer link, no user gesture (#1964 R2).
+SCRIPT_CLICK = (b"<!doctype html><a id=l rel=noreferrer href='/r/script-click-noref-nav.html'>x</a>"
+                b"<script>document.getElementById('l').click();</script>")
 # Each fills the top-left of the viewport, so a click at (50, 50) lands on it.
 BLOCK = "display:block;width:400px;height:300px;margin:0"
 CLICKS = {
@@ -101,6 +104,8 @@ def serve():
                 body, ct = page(port), "text/html"
             elif path == "/nav":
                 body, ct = NAV, "text/html"
+            elif path == "/script-click-noref":
+                body, ct = SCRIPT_CLICK, "text/html"
             elif path in CLICKS:
                 body, ct = CLICKS[path], "text/html"
             elif path.endswith(".png"):
@@ -131,7 +136,7 @@ def main():
     mode = sys.argv[1]
     srv, seen = serve()
     base = "http://127.0.0.1:%d" % srv.server_address[1]
-    loads = [(base + "/page", None), (base + "/nav", None)]
+    loads = [(base + "/page", None), (base + "/nav", None), (base + "/script-click-noref", None)]
     loads += [(base + path, "50,50") for path in CLICKS]
     for url, click in loads:
         if mode == "chrome":
