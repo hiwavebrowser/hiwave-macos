@@ -296,6 +296,22 @@ class RequestProfile(unittest.TestCase):
         self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, p)[0], "same")
 
 
+class RawUrl(unittest.TestCase):
+    def test_a_candidate_that_changes_only_the_query_encoding_is_judged_live(self):
+        """R2 PASS 6370476117 correction: the compared key is the raw URL; normalising hid %20 vs + and the order
+        of a repeated key. A per-run value (a cache-buster) is absorbed by the both-runs rule."""
+        d = Path(tempfile.mkdtemp())
+        def log(name, raw):
+            (d / name).write_text(json.dumps({"method": "GET", "url": "https://x.test/s?q=a+b", "raw_url": raw,
+                                              "headers": {}}) + "\n")
+            return replayset.request_profile(d / name)
+        a = log("a", "https://x.test/s?q=a%20b")
+        b = log("b", "https://x.test/s?q=a+b")
+        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, [a, b, a, b])
+        self.assertEqual(kind, "requests")
+        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, [a, a, a, a])[0], "same")
+
+
 class RequestLogMissing(unittest.TestCase):
     def test_a_capture_with_a_frame_but_no_request_log_is_judged_live(self):
         """#1959 R2 should-fix: no log means the requests were not measured; never read that as "same"."""
@@ -327,8 +343,11 @@ class ReplaySiteRequestLog(unittest.TestCase):
         off, and the missing log sends the site live (test above)."""
         import realsite_har
         d = Path(tempfile.mkdtemp())
-        (d / "old.py").write_text("p.add_argument('--miss-log')\n")
-        (d / "new.py").write_text("p.add_argument('--miss-log')\np.add_argument('--request-log')\n")
+        stub = ("import argparse\np = argparse.ArgumentParser()\np.add_argument('--miss-log')\n%s"
+                "p.parse_args()\n")
+        # Asked by --help, not by grepping the source: the old copy names the flag only in a comment.
+        (d / "old.py").write_text(stub % "# no --request-log here\n")
+        (d / "new.py").write_text(stub % "p.add_argument('--request-log')\n")
         self.assertFalse(realsite_har.server_logs_requests(d / "old.py"))
         self.assertTrue(realsite_har.server_logs_requests(d / "new.py"))
 

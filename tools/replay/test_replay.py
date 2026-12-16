@@ -145,6 +145,25 @@ class ServerTests(unittest.TestCase):
         get = self.hiwave("https://example.test/")
         self.assertNotIn("body_sha256", json.loads(log.read_text().splitlines()[-1]))
 
+    def test_a_chunked_request_body_is_hashed_too(self):
+        """R2 nit: a body sent with Transfer-Encoding: chunked (no Content-Length) is read and hashed."""
+        import http.client
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        sums = []
+        for body in ([b'{"a":', b'1}'], [b'{"a":1}'], [b'{"a":2}']):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", "/j", body=iter(body), encode_chunked=True,
+                         headers={"X-Original-Url": "https://example.test/j", "Host": "example.test",
+                                  "Content-Type": "application/json", "Transfer-Encoding": "chunked"})
+            conn.getresponse().read()
+            conn.close()
+            sums.append(json.loads(log.read_text().splitlines()[-1])["body_sha256"])
+        import hashlib
+        self.assertEqual(sums[0], hashlib.sha256(b'{"a":1}').hexdigest(), "the chunks, joined")
+        self.assertEqual(sums[0], sums[1])
+        self.assertNotEqual(sums[1], sums[2])
+
     def test_the_request_log_keeps_more_compared_headers_the_raw_url_and_other_header_names(self):
         """#1959 R2 should-fixes: sec-ch-* as a prefix; sec-gpc, dnt, cache-control, pragma, priority, rsc,
         next-router-*, next-url compared; other non-secret headers by name only; the raw URL beside the
