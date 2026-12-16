@@ -23,6 +23,7 @@ import replayset  # noqa: E402
 import stages  # noqa: E402
 
 NOW = dt.datetime(2026, 12, 16, 12, 0)
+NONE = [set(), set(), set(), set()]   # the four captures' missed URLs (A0, B1, A2, B3)
 
 # The fake models parity-capture's env-dependent behaviour: image bodies only with REALSITE_HAR_KEEP_IMAGES=1
 # in its own environment (#1934's R2 lesson: a fake that ignores it proves nothing).
@@ -63,6 +64,28 @@ class RequestPaths(unittest.TestCase):
 
     def test_a_layout_change_is_not(self):
         self.assertEqual(replayset.requests_changed(["crates/rustkit-layout/src/flex.rs"]), [])
+
+    def test_fetch_xhr_service_workers_and_workers_are_request_paths(self):
+        got = replayset.requests_changed(["crates/rustkit-engine/src/script_net.rs", "crates/rustkit-sw/src/lib.rs",
+                                          "crates/rustkit-worker/src/fetch.rs"])
+        self.assertEqual(len(got), 3, got)
+
+    def test_a_changed_line_that_sets_a_request_header_anywhere_is_named(self):
+        """#1959 R2: request headers are also built outside the listed paths (rustkit-engine/src/lib.rs: subresource
+        Accept and Range, form-submit Content-Type and Origin), and a new crate could start to; the replay server
+        answers by URL, so a header change would not show as a miss. A changed header-setting line sends it live."""
+        diff = ("diff --git a/crates/rustkit-engine/src/lib.rs b/crates/rustkit-engine/src/lib.rs\n"
+                "--- a/crates/rustkit-engine/src/lib.rs\n+++ b/crates/rustkit-engine/src/lib.rs\n"
+                "@@ -1558 +1558 @@\n-            request = request.header(\n+            request = request.header( // x\n"
+                "--- a/crates/newcrate/src/lib.rs\n+++ b/crates/newcrate/src/lib.rs\n@@ -0,0 +1 @@\n"
+                "+    headers.insert(\"x-new\", v);\n"
+                "--- a/crates/rustkit-engine/src/foo_tests.rs\n+++ b/crates/rustkit-engine/src/foo_tests.rs\n"
+                "+    r.header(\"a\", \"b\");\n"
+                "--- a/crates/rustkit-layout/src/flex.rs\n+++ b/crates/rustkit-layout/src/flex.rs\n+    let w = 1;\n")
+        got = replayset.requests_changed(["crates/rustkit-engine/src/lib.rs", "crates/newcrate/src/lib.rs",
+                                          "crates/rustkit-engine/src/foo_tests.rs", "crates/rustkit-layout/src/flex.rs"], diff)
+        self.assertEqual(got, ["crates/newcrate/src/lib.rs (sets a request header)",
+                               "crates/rustkit-engine/src/lib.rs (sets a request header)"])
 
 
 class TheSet(unittest.TestCase):
@@ -137,27 +160,42 @@ class Verdict(unittest.TestCase):
     itself on the same bytes is engine nondeterminism, a finding and never a pass."""
 
     def test_each_arm_stable_and_the_arms_apart_is_a_mover(self):
-        kind, _ = replayset.verdict("s", row_of([shot(10), shot(200), shot(10), shot(200)]), [0] * 4, False)
+        kind, _ = replayset.verdict("s", row_of([shot(10), shot(200), shot(10), shot(200)]), NONE, False)
         self.assertEqual(kind, "mover")
 
     def test_an_arm_that_varies_with_itself_is_engine_nondeterminism(self):
         for shots in ([shot(10), shot(10), shot(10, changed=20), shot(10)],      # develop varies
                       [shot(10), shot(200), shot(10), shot(200, changed=20)]):   # candidate varies, arms apart
-            kind, note = replayset.verdict("s", row_of(shots), [0] * 4, False)
+            kind, note = replayset.verdict("s", row_of(shots), NONE, False)
             self.assertEqual(kind, "nondeterminism", note)
             self.assertIn("not a pass", note)
 
     def test_all_four_the_same_is_same(self):
-        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), [0] * 4, False)[0], "same")
+        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False)[0], "same")
 
-    def test_a_candidate_that_misses_more_requests_is_judged_live(self):
-        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), [2, 5, 2, 3], False)
+    def test_a_candidate_that_asks_for_new_urls_in_both_runs_is_judged_live(self):
+        """#1959 R2: missed-URL sets, not counts. New = missed in both candidate runs and in neither of develop's."""
+        a = {"MISS GET https://x.test/a"}
+        new = {"MISS GET https://x.test/new"}
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), [a, a | new, a, new], False)
         self.assertEqual(kind, "requests")
+        self.assertIn("1 URL(s)", note)
         self.assertIn("judged live", note)
 
-    def test_a_cut_or_failed_capture_is_not_comparable(self):
-        self.assertEqual(replayset.verdict("s", None, [0] * 4, True)[0], "not-comparable")
-        self.assertEqual(replayset.verdict("s", row_of([shot(10), None, shot(10), shot(10)]), [0] * 4, False)[0],
+    def test_a_different_url_with_the_same_count_is_still_a_request_change(self):
+        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4),
+                                    [{"MISS GET u1"}, {"MISS GET u2"}, {"MISS GET u1"}, {"MISS GET u2"}], False)
+        self.assertEqual(kind, "requests")
+
+    def test_one_runs_random_url_or_one_develop_also_missed_is_not(self):
+        r = {"MISS GET https://x.test/?r=1"}
+        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), [set(), r, set(), set()], False)[0], "same")
+        self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), [set(), r, r, r], False)[0], "same")
+
+    def test_a_cut_or_failed_capture_is_not_comparable_and_judged_live(self):
+        self.assertEqual(replayset.verdict("s", None, NONE, True)[0], "not-comparable")
+        self.assertIn("judged live", replayset.verdict("s", None, NONE, True)[1])
+        self.assertEqual(replayset.verdict("s", row_of([shot(10), None, shot(10), shot(10)]), NONE, False)[0],
                          "not-comparable")
 
 
@@ -182,8 +220,9 @@ class Judging(unittest.TestCase):
 
     def test_sites_left_to_the_live_ab(self):
         sites = [{"id": x} for x in ("a", "b", "c", "d")]
-        verdicts = {"a": ("same", ""), "b": ("requests", ""), "c": ("mover", "")}
-        self.assertEqual([s["id"] for s in stages.live_sites(sites, verdicts, {"d": "no replay set"}, [])], ["b", "d"])
+        verdicts = {"a": ("same", ""), "b": ("requests", ""), "c": ("not-comparable", "")}
+        # #1959 R2: not comparable on replay goes to the live A/B too, never a plain NOTE.
+        self.assertEqual([s["id"] for s in stages.live_sites(sites, verdicts, {"d": "no replay set"}, [])], ["b", "c", "d"])
         self.assertEqual(len(stages.live_sites(sites, verdicts, {}, ["crates/rustkit-http/src/lib.rs"])), 4)
         lines = stages.replay_judge_lines({}, {"d": "no replay set"}, ["crates/rustkit-http/src/lib.rs"], False, False)
         self.assertIn("every site is judged on today's live A/B", lines[0])
