@@ -193,6 +193,12 @@ pub use rustkit_common::identity;
 /// WAF measurably scores UA/TLS coherence (diagnosis, exchange #276), and the
 /// Safari 17.4 claim this replaced was incoherent with a rustls + h2 client
 /// and with a navigator that said "RustKit/1.0".
+/// The Accept-Encoding every request is sent with unless the caller set one (the HAR recording
+/// writes it down, REPLAY-FIRST: replay serves decoded bodies, so a recheck compares this instead).
+pub fn accept_encoding() -> &'static str {
+    ACCEPT_ENCODING
+}
+
 pub fn default_user_agent() -> String {
     identity::user_agent().to_string()
 }

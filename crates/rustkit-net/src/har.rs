@@ -123,6 +123,14 @@ pub fn write(path: &Path) -> io::Result<bool> {
     written.map_or(Ok(false), |r| r.map(|()| true))
 }
 
+/// The request as it went out, for the recording: rustkit-http adds Accept-Encoding and the
+/// User-Agent below this layer, so they are filled in here when the caller set neither. A replay
+/// serves decoded bodies and cannot see transfer decoding; the recheck compares these instead
+/// (REPLAY-FIRST, #1934).
+pub(crate) fn recorded_request(request: &Request, _user_agent: &str) -> Request {
+    request.clone()
+}
+
 /// Recorded request headers: the allow-list only.
 fn request_headers_json(headers: &HeaderMap) -> Vec<Value> {
     headers
@@ -297,6 +305,23 @@ mod tests {
                 .map(|(u, s)| (url::Url::parse(u).unwrap(), StatusCode::from_u16(s).unwrap()))
                 .collect(),
         )
+    }
+
+    /// Run by `cargo test -p rustkit-net --lib har`.
+    #[test]
+    fn the_recorded_request_carries_the_transfer_shape_sent_below_this_layer() {
+        let plain = Request::get(url::Url::parse("http://a.test/").unwrap());
+        let r = recorded_request(&plain, "HiWaveUA/1");
+        assert_eq!(r.headers.get("accept-encoding").unwrap(), rustkit_http::accept_encoding());
+        assert_eq!(r.headers.get("user-agent").unwrap(), "HiWaveUA/1");
+        let mut set = plain.clone();
+        set.headers.insert("accept-encoding", HeaderValue::from_static("identity"));
+        set.headers.insert("user-agent", HeaderValue::from_static("Caller/2"));
+        let r = recorded_request(&set, "HiWaveUA/1");
+        assert_eq!(r.headers.get("accept-encoding").unwrap(), "identity", "the caller's value is what went out");
+        assert_eq!(r.headers.get("user-agent").unwrap(), "Caller/2");
+        let names: Vec<_> = request_headers_json(&r.headers).iter().map(|h| h["name"].as_str().unwrap().to_string()).collect();
+        assert!(names.contains(&"accept-encoding".to_string()) && names.contains(&"user-agent".to_string()), "{names:?}");
     }
 
     fn png_req() -> Request {

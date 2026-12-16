@@ -805,7 +805,7 @@ impl ResourceLoader {
     ) -> Result<Response, NetError> {
         let mut trace = FetchTrace::begin(&request);
         let began = std::time::Instant::now();
-        let recorded = har::recording().then(|| request.clone());
+        let recorded = har::recording().then(|| har::recorded_request(&request, &self.config.user_agent));
         let result = self.fetch_with_inner(request, client, use_cache).await;
         trace.finish(&result);
         if let Some(request) = recorded {
