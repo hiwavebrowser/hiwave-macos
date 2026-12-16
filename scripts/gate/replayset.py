@@ -15,12 +15,13 @@ arms load the same bytes, so live variance cannot move the A/B at all:
   its own nondeterminism (timers, Math.random, Date, scheduling), so a difference is real only when it
   reproduces: each arm identical with itself and the arms apart is a MOVER; an arm that varies with
   itself on the same bytes is ENGINE NONDETERMINISM, a finding (a plan row), never a pass.
-- **Requests.** A candidate that asks for URLs the set does not hold, in both of its runs, where develop
-  asked for none of them (missed-URL sets, not counts): REQUESTS CHANGED, and the site is judged live.
-  Every site is judged live when the batch's diff touches a path in REQUEST_PATHS (what we request: the
-  HTTP stack, request building, identity, encodings, blocking, fetch/XHR, workers), or changes a line that
-  sets a request header anywhere (HEADER_SET): the replay server answers by URL, so a header change
-  would not show as a miss.
+- **Requests.** What each build asks for is measured, not guessed from the diff: the replay server logs
+  every request's method, URL and compared headers (tools/replay/server.py COMPARED_HEADERS). A request the
+  candidate made in both of its runs and develop in neither, or one develop made in both runs and the
+  candidate in neither (a changed header shows as both), is REQUESTS CHANGED, and the site is judged live.
+  So is a candidate that missed more URLs than develop in both runs (a count backstop for a new URL that is
+  different each run). Every site is judged live when the batch's diff touches REQUEST_PATHS (a cheap extra
+  trigger: the HTTP stack, request building, identity, encodings, blocking, fetch/XHR, workers).
 - **Missing, stale or not comparable.** A site with no fresh, intact recording, or whose replay was not
   comparable (a cut settle, a failed capture), is judged on the live A/B, and says so.
 
@@ -30,7 +31,6 @@ scripts stage).
 from __future__ import annotations
 
 import argparse
-import re
 import datetime as dt
 import gzip
 import hashlib
@@ -53,31 +53,12 @@ REQUEST_PATHS = (
     "crates/hiwave-shield/",
     "crates/hiwave-shield-intercept/",
 )
-# A changed line that sets a request header, in any Rust file (the subresource Accept and Range headers and the
-# form-submit Content-Type and Origin are built in rustkit-engine/src/lib.rs, which is not listed whole: that
-# would send nearly every engine PR live). Test files are left out.
-HEADER_SET = re.compile(r"\.header\(|headers?\.(insert|append)\(")
 STAMP = "%Y-%m-%d-%H%M"
 
 
-def _is_test(path: str) -> bool:
-    return path.endswith("_tests.rs") or path.endswith("_test.rs") or "/tests/" in path
-
-
-def requests_changed(paths: list[str], diff: str = "") -> list[str]:
-    """What in the batch changes what we request: paths under REQUEST_PATHS, and files where a changed line
-    (`diff`, a unified diff) sets a request header (HEADER_SET), named "<file> (sets a request header)"."""
-    out = {p for p in paths if any(p == r or p.startswith(r) for r in REQUEST_PATHS)}
-    current = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            current = line[4:].split("/", 1)[1] if line[4:].startswith(("a/", "b/")) else None
-            continue
-        if line.startswith("--- ") or not current or not current.endswith(".rs") or _is_test(current):
-            continue
-        if line[:1] in "+-" and HEADER_SET.search(line[1:]) and current not in out:
-            out.add(current + " (sets a request header)")
-    return sorted(out)
+def requests_changed(paths: list[str]) -> list[str]:
+    """The changed paths that alter what we request (REQUEST_PATHS)."""
+    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in REQUEST_PATHS))
 
 
 def new_misses(misses: list[set]) -> set:
@@ -127,13 +108,61 @@ def site_har(set_dir: Path, manifest: dict, site: str):
     return har, None
 
 
-def verdict(site: str, row: dict | None, misses: list[set], cut: bool) -> tuple[str, str]:
+def request_profile(path: Path) -> set | None:
+    """One capture's requests from the replay server's --request-log: {(method, url, ((header, value), ...))}.
+    None when there is no log (the capture never reached the server)."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    out = set()
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        out.add((r.get("method", ""), r.get("url", ""), tuple(sorted((r.get("headers") or {}).items()))))
+    return out
+
+
+def request_change(profiles: list | None) -> str:
+    """What the candidate asks for differently, reproduced in both of its runs ("" when nothing): requests the
+    candidate made in both runs and develop in neither, and the reverse. A request whose URL is in both lists
+    differs in a compared header, named (values stay out of the note)."""
+    if not profiles or len(profiles) != 4 or any(p is None for p in profiles):
+        return ""
+    new = (profiles[1] & profiles[3]) - (profiles[0] | profiles[2])
+    gone = (profiles[0] & profiles[2]) - (profiles[1] | profiles[3])
+    if not new and not gone:
+        return ""
+    by_url_new = {(m, u): dict(h) for m, u, h in new}
+    by_url_gone = {(m, u): dict(h) for m, u, h in gone}
+    changed = set(by_url_new) & set(by_url_gone)
+    names = sorted({k for key in changed for k in set(by_url_new[key]) | set(by_url_gone[key])
+                    if by_url_new[key].get(k) != by_url_gone[key].get(k)})
+    parts = []
+    if changed:
+        parts.append("%d request(s) with changed headers (%s)" % (len(changed), ", ".join(names)))
+    if set(by_url_new) - changed:
+        parts.append("%d new request(s)" % len(set(by_url_new) - changed))
+    if set(by_url_gone) - changed:
+        parts.append("%d request(s) no longer made" % len(set(by_url_gone) - changed))
+    return "; ".join(parts)
+
+
+def verdict(site: str, row: dict | None, misses: list[set], cut: bool, requests: list | None = None) -> tuple[str, str]:
     """(kind, note) for one site's replay A, B, A, B. `row` is parse.ab_rows' row for the site's table line
-    (None when the line is NOT COMPARABLE), `misses` the four captures' missed-request sets (A0, B1, A2, B3).
+    (None when the line is NOT COMPARABLE), `misses` the four captures' missed-request sets and `requests`
+    their request profiles (request_profile), both in order A0, B1, A2, B3.
     kind: requests and not-comparable (both judged live), nondeterminism, mover, same."""
+    change = request_change(requests)
+    if change:
+        return "requests", "REQUESTS CHANGED: in both candidate runs, %s: judged live" % change
     new = new_misses(misses)
     if new:
         return "requests", "REQUESTS CHANGED: the candidate asked, in both of its runs, for %d URL(s) the set does not hold and develop never asked for: judged live" % len(new)
+    if len(misses) == 4 and min(len(misses[1]), len(misses[3])) > max(len(misses[0]), len(misses[2])):
+        return "requests", "REQUESTS CHANGED: the candidate missed more URLs than develop in both runs (%d/%d vs %d/%d): judged live" % (
+            len(misses[1]), len(misses[3]), len(misses[0]), len(misses[2]))
     if cut or row is None or not row.get("scored"):
         return "not-comparable", "NOT COMPARABLE on replay: judged live"
     if row["failed"]:

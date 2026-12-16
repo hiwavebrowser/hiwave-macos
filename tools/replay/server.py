@@ -15,6 +15,11 @@ one-off certificate (--ignore-certificate-errors on the Chrome side).
 A miss is logged as `MISS METHOD url` and answered 404. Cookie and
 Authorization values are never written to that log.
 
+--request-log writes one JSON line per request, hit or miss: the method, the
+normalised URL and the COMPARED_HEADERS the client sent (the replay gate
+compares them between builds). Cookies, credentials, dates, validators and
+the proxy's own headers are not in that list and are never written.
+
 redditstatic ``js/concat`` URLs are built at runtime, so the chunk list
 often matches no recorded entry. Those requests are answered by splitting
 recorded concat bodies into ``SML.dm`` chunk registrations (see concat.py)
@@ -183,6 +188,14 @@ class HarArchive:
         return {"time": time_ms, "response": response}, notes
 
 
+# What the client asks for, as a gate compares two builds: an allow-list, so a volatile or secret header never enters.
+COMPARED_HEADERS = (
+    "accept", "accept-encoding", "accept-language", "content-type", "origin", "range", "referer",
+    "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+    "sec-fetch-user", "upgrade-insecure-requests", "user-agent", "x-requested-with",
+)
+
+
 class ReplayServer(ThreadingHTTPServer):
     # socketserver's default listen backlog is 5: a page that opens a dozen connections at once got the rest reset
     # ("Connection reset by peer", "could not connect") and replayed differently from its recording.
@@ -190,13 +203,29 @@ class ReplayServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address: Tuple[str, int], archive: HarArchive, time_scale: float, miss_log: Optional[Path], tls: Optional[ssl.SSLContext]):
+    def __init__(self, address: Tuple[str, int], archive: HarArchive, time_scale: float, miss_log: Optional[Path], tls: Optional[ssl.SSLContext], request_log: Optional[Path] = None):
         self.archive = archive
         self.time_scale = time_scale
         self.miss_log = miss_log
+        self.request_log = request_log
         self.tls = tls
         self._miss_lock = threading.Lock()
         super().__init__(address, ReplayHandler)
+
+    def log_request(self, method: str, url: str, headers) -> None:
+        if self.request_log is None:
+            return
+        kept = {}
+        for name in COMPARED_HEADERS:
+            value = headers.get(name)
+            if value is not None:
+                # A referrer is a URL: normalised as the request URL is, so a reordered query is not a change.
+                kept[name] = normalize_url(value) if name == "referer" else value
+        line = json.dumps({"method": method.upper(), "url": normalize_url(url), "headers": kept}, sort_keys=True)
+        with self._miss_lock:
+            self.request_log.parent.mkdir(parents=True, exist_ok=True)
+            with self.request_log.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
 
     def log_miss(self, line: str) -> None:
         with self._miss_lock:
@@ -290,6 +319,7 @@ class ReplayHandler(BaseHTTPRequestHandler):
                     break
                 remaining -= len(chunk)
         target = self._target_url()
+        self.server.log_request(self.command, target, self.headers)
         if urlparse(target).path.endswith("/generate_204"):
             # A connectivity probe: its random query never matches the HAR.
             self.server.log_miss(f"SHIM204 {self.command.upper()} {normalize_url(target)}")
@@ -391,10 +421,10 @@ def make_tls_context() -> Optional[ssl.SSLContext]:
         return None
 
 
-def serve(har: str | Path, host: str = "127.0.0.1", port: int = 0, time_scale: float = 1.0, miss_log: Optional[Path] = None, tls: bool = True) -> ReplayServer:
+def serve(har: str | Path, host: str = "127.0.0.1", port: int = 0, time_scale: float = 1.0, miss_log: Optional[Path] = None, tls: bool = True, request_log: Optional[Path] = None) -> ReplayServer:
     archive = HarArchive.from_file(har)
     context = make_tls_context() if tls else None
-    return ReplayServer((host, port), archive, time_scale, miss_log, context)
+    return ReplayServer((host, port), archive, time_scale, miss_log, context, request_log)
 
 
 def main() -> None:
@@ -404,13 +434,15 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--time-scale", type=float, default=1.0, help="Multiply recorded entry time. 0 sends at once.")
     parser.add_argument("--miss-log", default="", help="Append MISS lines here as well as stderr.")
+    parser.add_argument("--request-log", default="", help="Append one JSON line per request (method, URL, COMPARED_HEADERS).")
     parser.add_argument("--no-tls", action="store_true", help="Do not answer CONNECT. HiWave's HTTP replay proxy does not need it.")
     args = parser.parse_args()
     if not os.path.exists(args.har):
         sys.stderr.write(f"HAR file not found: {args.har}\n")
         sys.exit(1)
     miss = Path(args.miss_log) if args.miss_log else None
-    server = serve(args.har, args.host, args.port, args.time_scale, miss, tls=not args.no_tls)
+    server = serve(args.har, args.host, args.port, args.time_scale, miss, tls=not args.no_tls,
+                   request_log=Path(args.request_log) if args.request_log else None)
     host, port = server.server_address[:2]
     print(f"REPLAY_SERVER_READY http://{host}:{port}", flush=True)
     try:

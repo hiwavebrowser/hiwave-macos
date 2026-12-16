@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 
 from diff_trace import first_divergence  # noqa: E402
 from normalize import normalize_url  # noqa: E402
-from server import HarArchive, serve  # noqa: E402
+from server import COMPARED_HEADERS, HarArchive, serve  # noqa: E402
 
 HAR = HERE / "fixtures" / "synthetic.har"
 SECRET = "secret-cookie-value"
@@ -103,8 +103,13 @@ class ServerTests(unittest.TestCase):
         lines = [json.loads(l) for l in log.read_text().splitlines()]
         self.assertEqual([(l["method"], l["url"]) for l in lines],
                          [("GET", "https://example.test/search?a=1&b=2"), ("GET", "https://example.test/missing.png")])
-        self.assertEqual(lines[0]["headers"], {"accept": "text/html", "sec-fetch-dest": "document"})
-        self.assertEqual(lines[1]["headers"], {"accept": "image/webp"})
+        # urllib adds its own Accept-Encoding and User-Agent; both are compared headers, so they are kept.
+        self.assertEqual({k: lines[0]["headers"].get(k) for k in ("accept", "sec-fetch-dest")},
+                         {"accept": "text/html", "sec-fetch-dest": "document"})
+        self.assertEqual(lines[1]["headers"]["accept"], "image/webp")
+        self.assertEqual(set(lines[0]["headers"]) - set(COMPARED_HEADERS), set())
+        self.assertNotIn("cookie", lines[0]["headers"])
+        self.assertNotIn("if-none-match", lines[0]["headers"])
         self.assertNotIn(SECRET, log.read_text())
         self.assertNotIn("x-original-url", log.read_text())
 

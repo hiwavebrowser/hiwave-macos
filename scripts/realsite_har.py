@@ -361,10 +361,13 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
                 return _no_document(json.loads(text), out)
             url = doc[0]
         misses = out / "misses.txt"
+        requests = out / "requests.jsonl"   # what this build asked for (the replay gate compares two builds')
+        misses.unlink(missing_ok=True)
+        requests.unlink(missing_ok=True)
         server_log = open(out / "server.log", "w")
         srv = subprocess.Popen(
             [sys.executable, str(server), str(har_path), "--port", "0", "--time-scale", "0",
-             "--miss-log", str(misses), "--no-tls"],
+             "--miss-log", str(misses), "--request-log", str(requests), "--no-tls"],
             stdout=subprocess.PIPE, stderr=server_log, text=True,
             cwd=str(server.parent),
         )

@@ -682,8 +682,7 @@ def stage_ab(ctx) -> bool:
     if mode == "live":
         return ab_live(ctx, sites, A, B)
     import datetime
-    changed = replayset.requests_changed(git(ctx, "diff", "--name-only", ctx.batch.base, "HEAD").split(),
-                                         git(ctx, "diff", "-U0", ctx.batch.base, "HEAD", "--", "*.rs"))
+    changed = replayset.requests_changed(git(ctx, "diff", "--name-only", ctx.batch.base, "HEAD").split())
     set_dir, man = replayset.latest(ctx.store.root, datetime.datetime.now())
     if set_dir is None:
         verdicts, live_why = {}, {s["id"]: man for s in sites}
@@ -751,7 +750,7 @@ def ab_replay_pass(ctx, sites, A, B, set_dir, man):
         if har is None:
             live_why[s["id"]] = why
             continue
-        shots, misses, cuts, errors = [], [], [], []
+        shots, misses, cuts, errors, requests = [], [], [], [], []
         for i, binary in enumerate([A, B, A, B]):
             ctx.check_cancel()
             out = X / s["id"] / str(i)
@@ -760,12 +759,13 @@ def ab_replay_pass(ctx, sites, A, B, set_dir, man):
             shots.append(ppm_pixels(frame) if frame.exists() else None)
             mf = Path(out) / "misses.txt"
             misses.append({l.strip() for l in mf.read_text(errors="replace").splitlines() if l.strip()} if mf.exists() else set())
+            requests.append(replayset.request_profile(Path(out) / "requests.jsonl"))
             cuts.append(res.get("not_comparable"))
             if not frame.exists():
                 errors.append("%s%d %s" % ("ABAB"[i], i, str(res.get("error") or res.get("status") or "no frame")[:80]))
         line = ab_line(s["id"], shots, cuts)
         rows = parse.ab_rows(line)
-        verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts))
+        verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts), requests)
         if errors:   # say why a capture has no frame, so a failed replay is never a bare NOT COMPARABLE
             verdicts[s["id"]] = (verdicts[s["id"]][0], verdicts[s["id"]][1] + " (" + "; ".join(errors) + ")")
         with open(table, "a") as f:
