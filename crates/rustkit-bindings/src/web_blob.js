@@ -113,20 +113,92 @@
         }
         return String(value);
     }
+    // The entry list of a form (HTML "constructing the entry list" with no submitter), in tree order, as one group
+    // per control: `new FormData(form)` and, through `__rk.formEntries`, the form-associated custom elements
+    // (web_components.js) merge theirs into it. Stated limits: no submitter argument; `dir=auto` reads as ltr; a file
+    // input with files gives what `files` lists.
+    function inDisabledFieldset(el) {
+        for (var p = el.parentNode, child = el; p && p.nodeType === 1; child = p, p = p.parentNode) {
+            if (p.localName !== 'fieldset' || !p.hasAttribute('disabled')) continue;
+            var legend = null;
+            for (var k = p.firstElementChild; k; k = k.nextElementSibling) { if (k.localName === 'legend') { legend = k; break; } }
+            if (!legend || !legend.contains(el)) return true;
+        }
+        return false;
+    }
+    function optionDisabled(o) {
+        return o.hasAttribute('disabled') || (o.parentNode && o.parentNode.localName === 'optgroup' && o.parentNode.hasAttribute('disabled'));
+    }
+    function textDir(el) {
+        for (var p = el; p && p.nodeType === 1; p = p.parentNode) {
+            var d = p.getAttribute('dir');
+            if (d !== null && /^(ltr|rtl)$/i.test(d)) return d.toLowerCase();
+        }
+        return 'ltr';
+    }
+    var DIRNAME_TYPES = /^(text|search|tel|url|email)$/;
+    var KNOWN_TYPES = /^(hidden|text|search|tel|url|email|password|date|month|week|time|datetime-local|number|range|color|checkbox|radio|file|submit|image|reset|button)$/;
+    function controlEntries(el) {
+        var tag = el.localName, name = el.getAttribute('name');
+        if (!name || el.hasAttribute('disabled') || inDisabledFieldset(el)) return [];
+        var out = [], v;
+        if (tag === 'select') {
+            var opts = Array.prototype.slice.call(el.options), picked = opts.filter(function (o) { return o.selected; });
+            if (!picked.length && !el.hasAttribute('multiple')) {
+                var size = parseInt(el.getAttribute('size'), 10);
+                if (!(size > 1)) picked = opts.filter(function (o) { return !optionDisabled(o); }).slice(0, 1);
+            }
+            picked.forEach(function (o) { if (!optionDisabled(o)) out.push([name, o.value]); });
+            return out;
+        }
+        if (tag === 'textarea') {
+            out.push([name, String(el.value).replace(/\r\n?/g, '\n')]);
+            if (el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el)]);
+            return out;
+        }
+        if (tag !== 'input') return out;
+        var type = String(el.getAttribute('type') || 'text').trim().toLowerCase();
+        if (!KNOWN_TYPES.test(type)) type = 'text';
+        if (type === 'submit' || type === 'image' || type === 'reset' || type === 'button') return out;
+        if (type === 'checkbox' || type === 'radio') {
+            if (el.checked) out.push([name, el.hasAttribute('value') ? el.getAttribute('value') : 'on']);
+            return out;
+        }
+        if (type === 'file') {
+            var files = el.files && el.files.length ? Array.prototype.slice.call(el.files) : [new File([], '', { type: 'application/octet-stream' })];
+            files.forEach(function (f) { out.push([name, f]); });
+            return out;
+        }
+        if (type === 'hidden' && name === '_charset_') { out.push([name, 'UTF-8']); return out; }
+        v = el.value === undefined || el.value === null ? '' : String(el.value);
+        if (type === 'color' && !/^#[0-9a-f]{6}$/i.test(v)) v = '#000000';
+        if (type === 'range' && v === '') {
+            var lo = parseFloat(el.getAttribute('min')), hi = parseFloat(el.getAttribute('max'));
+            lo = lo === lo ? lo : 0; hi = hi === hi ? hi : 100;
+            v = String(hi < lo ? lo : lo + (hi - lo) / 2);
+        }
+        out.push([name, v]);
+        if (DIRNAME_TYPES.test(type) && el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el)]);
+        return out;
+    }
+    function entryGroups(form) {
+        var els = form.elements || (form.querySelectorAll ? form.querySelectorAll('input, select, textarea') : []);
+        var groups = [];
+        for (var i = 0; i < els.length; i++) {
+            var tag = els[i].localName;
+            if (tag !== 'input' && tag !== 'select' && tag !== 'textarea') continue;
+            var e = controlEntries(els[i]);
+            if (e.length) groups.push({ el: els[i], entries: e });
+        }
+        return groups;
+    }
+    if (typeof __rk !== 'undefined') __rk.formEntries = entryGroups;
     function FormData(form) {
         if (!(this instanceof FormData)) throw new TypeError("Failed to construct 'FormData': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
         Object.defineProperty(this, ENTRIES, { value: [], writable: true });
         if (form !== undefined && form !== null) {
-            // A <form>: its named, enabled controls (text-like values only).
-            var els = form.elements || (form.querySelectorAll ? form.querySelectorAll('input, select, textarea') : []);
-            for (var i = 0; i < els.length; i++) {
-                var el = els[i], n = el.getAttribute && el.getAttribute('name');
-                if (!n || (el.hasAttribute && el.hasAttribute('disabled'))) continue;
-                var t = String(el.type || '').toLowerCase();
-                if (t === 'checkbox' || t === 'radio') { if (!el.checked) continue; }
-                else if (t === 'file' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image') continue;
-                this[ENTRIES].push([n, String(el.value === undefined ? '' : el.value)]);
-            }
+            var groups = entryGroups(form), self = this;
+            groups.forEach(function (gr) { gr.entries.forEach(function (e) { self[ENTRIES].push([e[0], e[1]]); }); });
         }
     }
     var FP = FormData.prototype;
