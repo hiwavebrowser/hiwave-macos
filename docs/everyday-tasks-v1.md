@@ -1,6 +1,6 @@
 # EVERYDAY-TASKS v1: design and task list
 
-Status: design for review. No code yet. Report-only at first: the table is published nightly, and nothing gates on it.
+Status: GO from the lead (2026-12-16) with the defaults below. The build follows in separate PRs. Report-only at first: the table is published nightly, and nothing gates on it.
 
 ## What it answers
 
@@ -50,13 +50,13 @@ Can a person do the ordinary things on the board's top 20 sites in HiWave, as th
 
 - **D1, recording task pages live.**
   - The issue: the board loads each site's home page only. Tasks also open a search result, an article or a product, so recording them loads in-site pages live beyond what the board loads today. CLAUDE.md makes loading live sites beyond the approved lists Pete's call.
-  - Default: ask Pete through you. Until he answers, only the tasks that stay on the recorded home page run: menus, suggestions, scroll, log-in fields, play. The navigating tasks show `not run (D1)`.
+  - The lead is asking Pete. Build as if yes; until his answer is relayed, only the tasks that stay on the recorded home page run: menus, suggestions, scroll, log-in fields, play. The navigating tasks show `not run (D1)`.
 - **D2, how the real-window leg loads pages.**
   - The issue: the app has no replay hook, so the real window would load live.
-  - Default: add `HIWAVE_REPLAY_PROXY`, read only in `test-hooks` builds, so the real-window leg replays the same recordings and is deterministic. Shipped builds never read it.
-- **D3, expected fails.** Video play is expected to fail today: media-avf is off by default and `play()` rejects. It stays a counted fail, labelled `expected-fail (media)`, so the day it passes shows.
+  - Decided: add `HIWAVE_REPLAY_PROXY` behind the `test-hooks` feature, so the real-window leg replays the same recordings and is deterministic. The reader is compiled only with `test-hooks`: a shipped build does not contain it at all.
+- **D3, expected fails (decided).** Video play is expected to fail today: media-avf is off by default and `play()` rejects. It stays a counted fail, labelled `expected-fail (media)`, so the day it passes shows.
 
-## Task list (29 tasks, 20 sites)
+## Task list (30 tasks, all 20 board sites)
 
 Legs: R = replay (pass or fail), W = real window (responsiveness). "Home" is the recorded home page. "No submit" means a field is filled with a fixed non-credential string, its value length is checked, and nothing is sent. Selectors are fixed against the recordings in the build PR; the check here is the contract.
 
@@ -91,8 +91,7 @@ Legs: R = replay (pass or fail), W = real window (responsiveness). "Home" is the
 | 27 | reddit | Open the first post from the front page | URL `/r/…/comments/…`, the post title present | R W | oracle blocked (403) on the board: as 26 |
 | 28 | weather | Type `Boston` in the location search, pick the first suggestion | URL path `/weather/today/l/`, the location name present | R W | D1 |
 | 29 | squarespace | Open Templates from the nav, scroll to the end | ≥10 template cards; bottom reached | R W | D1; dropped frames |
-
-lyft is in the board's 20 but has no task above. Its home page is mostly one hero and a ride form whose submission needs a live account; a menu task (its header's first dropdown, as 15) is the candidate if you want every site covered.
+| 30 | lyft | Open the header's first dropdown menu | a panel with `aria-expanded="true"` and ≥3 visible links | R W | |
 
 ## Not in v1
 
