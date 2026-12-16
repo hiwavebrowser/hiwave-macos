@@ -4911,6 +4911,14 @@ pub struct OpenPost {
     pub from: Url,
 }
 
+/// A link's own referrer policy from its `rel` and `referrerpolicy` (None: the page's holds).
+fn link_referrer_policy(rel: Option<&str>, referrerpolicy: Option<&str>) -> Option<ReferrerPolicy> {
+    if rel.is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("noreferrer"))) {
+        return Some(ReferrerPolicy::NoReferrer);
+    }
+    referrerpolicy.and_then(|p| p.trim().parse().ok())
+}
+
 /// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
 /// `_blank` unless `rel=opener`, one for a named target, and none with `noopener` or
 /// `noreferrer` (Chrome 148, `window_open_cases.json`).
@@ -7302,6 +7310,7 @@ impl Engine {
         let focused = self.focused_tag(id);
         // The listeners may have moved or replaced what is under the point;
         // the default action reads the layout they left behind.
+        let from_form = submitted.is_some();
         let navigate = if submitted.is_some() {
             submitted
         } else if not_cancelled && elsewhere.is_none() {
@@ -7320,6 +7329,13 @@ impl Engine {
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
                 bindings.take_navigation_requests();
             }
+        }
+        // The embedder loads what the click asked for: it carries this page as its initiator, with the
+        // click's user activation and the link's own referrer policy over the page's (a form has none
+        // that counts: Chrome 148 ignores its `rel=noreferrer`) (NAV-INITIATOR-METADATA).
+        if let Some(url) = &navigate {
+            let own = if from_form { None } else { self.link_referrer_policy_at_point(id, viewport_x, viewport_y) };
+            self.hold_nav_initiator(id, url, own);
         }
         self.settle_pointer_restyle(id);
         ClickOutcome { focused, navigate }
@@ -7424,6 +7440,21 @@ impl Engine {
             let attr = |name: &str| node.get_attribute(name).map(str::to_string).unwrap_or_default();
             Some((attr("target"), attr("rel")))
         })
+    }
+
+    /// The referrer policy of the link at a VIEWPORT point, when it has its own: `rel=noreferrer` is
+    /// no-referrer, else a valid `referrerpolicy` (Chrome 148, chrome-148.json `/link-noref`, `/link-nrp`,
+    /// `/link-origin`).
+    fn link_referrer_policy_at_point(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<ReferrerPolicy> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        self.element_chain(id, raw).into_iter().find_map(|n| {
+            let node = self.node(id, n)?;
+            let tag = node.tag_name()?;
+            if !(tag.eq_ignore_ascii_case("a") || tag.eq_ignore_ascii_case("area")) || node.get_attribute("href").is_none() {
+                return None;
+            }
+            Some(link_referrer_policy(node.get_attribute("rel"), node.get_attribute("referrerpolicy")))
+        })?
     }
 
     /// `url` parsed, when it has a fragment and is otherwise the view's URL.
