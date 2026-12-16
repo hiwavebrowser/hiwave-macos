@@ -82,9 +82,11 @@ def test_url_shape_drops_query_and_fragment():
 def test_profiles_carry_metadata_and_the_headed_ua():
     assert sd.headed_ua("Mozilla/5.0 HeadlessChrome/148.0.0.0 Safari") == "Mozilla/5.0 Chrome/148.0.0.0 Safari"
     p = sd.chrome_profile("UA", {"brands": [{"brand": "HiWave", "version": "1"}], "platform": "macOS",
-                                 "architecture": "arm", "bitness": "64"})
+                                 "architecture": "arm", "bitness": "64",
+                                 "uaFullVersion": "148.0.0.0"})
     m = p["userAgentMetadata"]
     assert p["userAgent"] == "UA" and m["brands"][0]["brand"] == "HiWave" and m["platformVersion"] == ""
+    assert m["fullVersion"] == "148.0.0.0"
     assert m["mobile"] is False and m["wow64"] is False
 
 

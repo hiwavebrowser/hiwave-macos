@@ -152,6 +152,8 @@ def chrome_profile(user_agent, hev):
     return {"userAgent": user_agent, "userAgentMetadata": {
         "brands": hev.get("brands") or [],
         "fullVersionList": hev.get("fullVersionList") or [],
+        # Deprecated in CDP but still what Chrome answers for uaFullVersion; unset, Chrome fills its own.
+        "fullVersion": hev.get("uaFullVersion") or "",
         "platform": hev.get("platform") or "",
         "platformVersion": hev.get("platformVersion") or "",
         "architecture": hev.get("architecture") or "",
