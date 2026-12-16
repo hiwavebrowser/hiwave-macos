@@ -2208,13 +2208,12 @@ mod tests {
         let partial = decode("gzip", cut).unwrap();
         assert!(!partial.is_empty() && big.starts_with(&partial));
 
-        // Cannot be undone here: left alone.
-        assert_eq!(&decode("zstd", b"xyz".to_vec()).unwrap()[..], b"xyz");
+        // Cannot be undone here: left alone. (zstd could until ACCEPT-ENCODING 4b decoded it; a body that is
+        // not zstd is an error now, see `content_encoding_decodes_zstd`.)
+        assert_eq!(&decode("compress", b"xyz".to_vec()).unwrap()[..], b"xyz");
         assert!(decode("gzip", b"not gzip".to_vec()).is_err());
     }
 
-    /// `"hello hello hello hello world"` fifty times (1450 bytes), as Node's
-    /// `zlib.brotliCompressSync` encodes it.
     /// ACCEPT-ENCODING 4b: "hello zstd hello zstd hello zstd world\n" x 40 (1560 bytes), zstd level 19 with
     /// a content checksum (python-zstandard 0.19 / libzstd), and a second frame, "second frame\n".
     const ZSTD_HELLO: [u8; 41] = [
@@ -2259,6 +2258,8 @@ mod tests {
         assert_eq!(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
     }
 
+    /// `"hello hello hello hello world"` fifty times (1450 bytes), as Node's
+    /// `zlib.brotliCompressSync` encodes it.
     const BROTLI_HELLO: [u8; 26] = [
         0x1b, 0xa9, 0x05, 0xe0, 0x8c, 0x94, 0x6e, 0xde, 0x44, 0x55, 0x86, 0x96, 0x6c, 0x20, 0x6f,
         0x39, 0xc8, 0x3c, 0x86, 0xd5, 0x81, 0x13, 0xe2, 0x88, 0x8f, 0x1a,
