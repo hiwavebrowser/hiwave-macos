@@ -149,15 +149,16 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     set("sec-fetch-dest", dest(request.destination));
     set("sec-fetch-mode", mode(request));
     set("sec-fetch-site", site(request));
+    if user {
+        set("sec-fetch-user", "?1");
+    }
+    // After `set`'s last use: it borrows `headers`.
     if let Some(value) = origin(request) {
         if !headers.contains_key("origin") {
             if let Ok(value) = HeaderValue::from_str(&value) {
                 headers.insert(HeaderName::from_static("origin"), value);
             }
         }
-    }
-    if user {
-        set("sec-fetch-user", "?1");
     }
 }
 
