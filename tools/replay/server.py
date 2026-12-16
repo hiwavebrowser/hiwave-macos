@@ -327,6 +327,31 @@ class ReplayHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self.handle_one_request()
 
+    def _read_chunked(self, keep: bool) -> bytearray:
+        """Drain a chunked request body (and its trailers), keeping the joined chunks when `keep`."""
+        body = bytearray()
+        while True:
+            line = self.rfile.readline(65537)
+            if not line:
+                return body
+            try:
+                size = int(line.split(b";", 1)[0].strip() or b"0", 16)
+            except ValueError:
+                return body
+            if size == 0:
+                while self.rfile.readline(65537) not in (b"\r\n", b"\n", b""):
+                    pass
+                return body
+            remaining = size
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    return body
+                remaining -= len(chunk)
+                if keep:
+                    body.extend(chunk)
+            self.rfile.readline(65537)   # the CRLF after the chunk
+
     def _target_url(self) -> str:
         original = self.headers.get("X-Original-Url") or self.headers.get("x-original-url")
         if original:
@@ -346,7 +371,9 @@ class ReplayHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or "0")
         keep = self.server.request_log is not None and self.command.upper() in BODY_METHODS
         body = bytearray()
-        if length > 0:
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            body = self._read_chunked(keep)
+        elif length > 0:
             remaining = length
             while remaining > 0:
                 chunk = self.rfile.read(min(remaining, 65536))

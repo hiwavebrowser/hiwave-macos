@@ -125,7 +125,9 @@ def request_profile(path: Path) -> set | None:
             h["~names"] = ",".join(r["other_headers"])   # other headers by name only: one added or dropped shows
         if "body_sha256" in r:
             h["~body"] = r["body_sha256"]
-        out.add((r.get("method", ""), r.get("url", ""), tuple(sorted(h.items()))))
+        # The raw URL, as sent: normalising would hide %20 vs + or a repeated key's order. A value that differs per
+        # run (a cache-buster) is absorbed by request_change's both-runs rule.
+        out.add((r.get("method", ""), r.get("raw_url") or r.get("url", ""), tuple(sorted(h.items()))))
     return out
 
 

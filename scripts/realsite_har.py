@@ -342,9 +342,11 @@ def server_logs_requests(server) -> bool:
     """Whether this replay server copy takes --request-log (an older copy refuses the flag and every capture fails;
     without it the replay gate finds no request log and judges the site live)."""
     try:
-        return "--request-log" in Path(server).read_text(errors="replace")
-    except OSError:
+        help_text = subprocess.run([sys.executable, str(server), "--help"], capture_output=True, text=True,
+                                   timeout=30, cwd=str(Path(server).parent)).stdout
+    except (OSError, subprocess.SubprocessError):
         return False
+    return "--request-log" in help_text
 
 
 def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, height=800,
