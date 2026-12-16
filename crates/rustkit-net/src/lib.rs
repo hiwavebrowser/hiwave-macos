@@ -1716,6 +1716,78 @@ mod replay_proxy_tests {
         );
     }
 
+    /// As `stub_replay_proxy`, logging each request's original URL with its Origin and Referer. `b.test/s.js`
+    /// answers 302 to `c.test/s.js` (across origins), `b.test/t.js` 302 to `b.test/u.js` (within one).
+    async fn stub_replay_proxy_hops() -> (Url, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String, String)>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let field = |name: &str| {
+                        text.lines()
+                            .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)))
+                            .map_or("-".to_string(), |(_, v)| v.trim().to_string())
+                    };
+                    let original = field("x-original-url");
+                    log.lock().unwrap().push((original.clone(), field("origin"), field("referer")));
+                    let to = match original.as_str() {
+                        "http://b.test/s.js" => Some("http://c.test/s.js"),
+                        "http://b.test/t.js" => Some("http://b.test/u.js"),
+                        _ => None,
+                    };
+                    let reply = match to {
+                        Some(to) => format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+                        None => "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string(),
+                    };
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+    }
+
+    /// #1974 (redirect hop) and the HOLD on #1967: a followed hop under replay keeps the request's Origin (the
+    /// page's, or `null` once a redirect has crossed origins: Fetch's tainted origin) and applies the request's
+    /// referrer policy to its own URL. Chrome 148, docs/diagnostics/2026-12-16/post-form-referrer/
+    /// chrome-148-redirect-hop.json (`script-b-to-b`, `script-b-to-c`, `img-unsafe-b-to-c`).
+    /// Run by `cargo test -p rustkit-net --lib replay_proxy_tests`.
+    #[tokio::test]
+    async fn a_replayed_hop_keeps_the_origin_and_the_referrer_policy() {
+        let (proxy, seen) = stub_replay_proxy_hops().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let loader = ResourceLoader::new(config).unwrap();
+        let script = |url: &str, policy: ReferrerPolicy| {
+            let mut r = Request::get(Url::parse(url).unwrap()).referrer_policy(policy);
+            r.destination = RequestDestination::Script;
+            r.mode = Some(policy::RequestMode::Cors);
+            r.referrer = Some(Url::parse("http://a.test/page?x=1").unwrap());
+            r.headers.insert(http::header::ORIGIN, HeaderValue::from_static("http://a.test"));
+            r
+        };
+        loader.fetch(script("http://b.test/t.js", ReferrerPolicy::default())).await.expect("within one origin");
+        loader.fetch(script("http://b.test/s.js", ReferrerPolicy::UnsafeUrl)).await.expect("across origins");
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                s("http://b.test/t.js", "http://a.test", "http://a.test/"),
+                s("http://b.test/u.js", "http://a.test", "http://a.test/"),
+                s("http://b.test/s.js", "http://a.test", "http://a.test/page?x=1"),
+                s("http://c.test/s.js", "null", "http://a.test/page?x=1"),
+            ]
+        );
+    }
+
     /// REPLAY-REDIRECT-ABSOLUTE: a replayed 301 to an absolute host is followed back through the proxy.
     #[tokio::test]
     async fn a_replayed_redirect_to_an_absolute_host_goes_back_through_the_proxy() {

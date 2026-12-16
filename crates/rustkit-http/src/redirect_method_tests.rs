@@ -276,3 +276,33 @@ fn a_redirect_hop_takes_its_referer_from_the_rule() {
         assert_eq!(next.get("referer").unwrap(), "http://a.test/", "{status}");
     }
 }
+
+/// #1974 (redirect hop) and the HOLD on #1967: a followed GET that carries an `Origin` (a cors request) keeps
+/// it, until a redirect taints it (Fetch "HTTP-redirect fetch": the hop leaves the current URL's origin while
+/// the request's origin is not that current origin), from then on `null`. Chrome 148,
+/// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json: a page on a.test loads
+/// `<script crossorigin>` from b.test; b.test to b.test keeps `http://a.test`, a.test to b.test keeps it, b.test
+/// to c.test and b.test to a.test send `null`, and the script runs in every case.
+#[test]
+fn a_followed_cors_get_keeps_its_origin_until_a_redirect_taints_it() {
+    let hop = |origin: &str, from: &str, to: &str| {
+        let mut h = HeaderMap::new();
+        for (n, v) in [("sec-fetch-dest", "script"), ("sec-fetch-mode", "cors"), ("sec-fetch-site", "cross-site")] {
+            h.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
+        }
+        h.insert(http::header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+        let (from, to) = (Url::parse(from).unwrap(), Url::parse(to).unwrap());
+        let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None);
+        next.get("origin").map(|v| v.to_str().unwrap().to_string())
+    };
+    let some = |v: &str| Some(v.to_string());
+    assert_eq!(hop("http://a.test", "http://b.test/s.js", "http://b.test/t.js"), some("http://a.test"));
+    assert_eq!(hop("http://a.test", "http://a.test/s.js", "http://b.test/s.js"), some("http://a.test"));
+    assert_eq!(hop("http://a.test", "http://b.test/s.js", "http://c.test/s.js"), some("null"));
+    assert_eq!(hop("http://a.test", "http://b.test/s.js", "http://a.test/s.js"), some("null"));
+    assert_eq!(hop("null", "http://c.test/s.js", "http://c.test/t.js"), some("null"));
+    // A GET without an Origin (a no-cors script, a navigation) gains none.
+    let from = Url::parse("http://b.test/s.js").unwrap();
+    let to = Url::parse("http://c.test/s.js").unwrap();
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, None).1.get("origin").is_none());
+}
