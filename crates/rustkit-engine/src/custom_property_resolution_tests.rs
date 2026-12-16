@@ -397,3 +397,45 @@ fn a_size_keyword_through_var_sizes_like_the_keyword_written_directly() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
+
+/// R2 on #1929: a sizing keyword through `var()` over an EARLIER declaration of the same property. Chrome for
+/// Testing 148.0.7778.216, 800px page, an 88x10 child in each box: `height`/`block-size` with `max-content` or
+/// `min-content` is unset (auto, content height 10) so the earlier 50px does not survive; `fit-content(10px)`
+/// and `stretch` are invalid for `width` and compute as unset (800). Not asserted, same on develop and a
+/// separate row: a LATER width keyword over an EARLIER width length, direct or through `var()` (Chrome 88, here
+/// the earlier 300px survives), and `min-content` on `width`.
+#[test]
+fn a_sizing_keyword_through_var_replaces_an_earlier_declaration_as_chrome_does() {
+    let boxes: String = ["h1", "h2", "h3", "h4", "w2", "w3"]
+        .iter()
+        .map(|i| format!("<div id={i}><div class=k></div></div>"))
+        .collect();
+    let (mut engine, view) = load(&format!(
+        r#"<!doctype html><style>
+    body {{ margin: 0 }} .k {{ width: 88px; height: 10px }}
+    #h1 {{ height: 50px }}
+    #h2 {{ height: 50px; --h: max-content; height: var(--h) }}
+    #h3 {{ height: 50px; --h: min-content; height: var(--h) }}
+    #h4 {{ block-size: 50px; --h: max-content; block-size: var(--h) }}
+    #w2 {{ width: 300px; --w: fit-content(10px); width: var(--w) }}
+    #w3 {{ width: 300px; --w: stretch; width: var(--w) }}
+    </style>{boxes}"#
+    ));
+    let cases = [("h1", 50), ("h2", 10), ("h3", 10), ("h4", 10)];
+    let mut wrong = Vec::new();
+    for (id, want) in cases {
+        let script = format!("String(document.getElementById('{id}').offsetHeight)");
+        let got = engine.execute_script(view, &script).expect("read height");
+        if got != format!("String(\"{want}\")") {
+            wrong.push(format!("#{id} height: want {want}, got {got}"));
+        }
+    }
+    for (id, want) in [("w2", 800), ("w3", 800)] {
+        let script = format!("String(document.getElementById('{id}').offsetWidth)");
+        let got = engine.execute_script(view, &script).expect("read width");
+        if got != format!("String(\"{want}\")") {
+            wrong.push(format!("#{id} width: want {want}, got {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
