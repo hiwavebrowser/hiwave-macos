@@ -95,6 +95,7 @@ class Member:
 
 
 AB_CLOCKS = ("real", "pinned", "both")
+AB_INPUTS = ("live", "both", "replay")
 # an accepted move's approval: a GitHub PR or issue, or one comment / review on it
 APPROVAL_LINK = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+"
                            r"(#(issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+))?$")
@@ -137,6 +138,9 @@ class Batch:
     # shown the pinned clock's flake count and wall time), "pinned" (parity-capture --deterministic-clock),
     # or "both": the real-clock table is judged and the pinned one is reported beside it.
     ab_clock: str = "real"
+    # REPLAY-FIRST v2 (scripts/gate/replayset.py): what the A/B loads. "live" (until a side-by-side batch has run),
+    # "both" (live judged, replay reported beside it) or "replay" (replay judged, live where replay cannot settle).
+    ab_input: str = "live"
     stages_skip: list[str] = field(default_factory=list)
     accepted_moves: list[AcceptedMove] = field(default_factory=list)   # WPT moves accepted for this batch only
     # LINUX-HEADLESS-OFFLOAD (scripts/gate/linux.py): the seat whose `linux-verdict` replaces the Mac's
@@ -258,6 +262,10 @@ def parse(text: str, path: Path | None = None) -> Batch:
         if d["ab_clock"] not in AB_CLOCKS:
             raise ConfigError("batch: ab_clock must be one of %s" % (AB_CLOCKS,))
         b.ab_clock = d["ab_clock"]
+    if "ab_input" in d:
+        if d["ab_input"] not in AB_INPUTS:
+            raise ConfigError("batch: ab_input must be one of %s" % (AB_INPUTS,))
+        b.ab_input = d["ab_input"]
     return b
 
 
