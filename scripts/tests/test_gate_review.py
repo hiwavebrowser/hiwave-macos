@@ -167,9 +167,18 @@ class R2(unittest.TestCase):
                            ("**R2 PASS** (delta review at %s; previous PASS 6373588773 at f43138148)" % HEAD, "PASS"),
                            ("Delta R2: PASS @ a0208361", "PASS")):
             self.assertEqual([(v, s) for _, v, s in review.r2_verdicts({"reviews": [rev(line, HEAD)]})], [(want, HEAD)], line)
-            got = review.r2_verdicts({"comments": [comment(line)]})
-            self.assertEqual([v for _, v, _ in got], [want], line)
-            self.assertTrue(HEAD.startswith(got[0][2]), line)
+            # A comment counts only anchored, "@ <sha>" on its first line, as R1 comments (R1 follow-up on #1978).
+            anchored = line if "@" in line else line + " @ a0208361"
+            got = review.r2_verdicts({"comments": [comment(anchored)]})
+            self.assertEqual([v for _, v, _ in got], [want], anchored)
+            self.assertTrue(HEAD.startswith(got[0][2]), anchored)
+
+    def test_an_r2_comment_without_an_at_anchor_is_not_a_verdict(self):
+        # #1965: the author's note "R2 FAIL addressed. New head <sha> ..." read as a FAIL on the new head.
+        for line in ("R2 FAIL addressed. New head a0208361c8, full suites green", "R2 PASS (head %s)" % HEAD):
+            self.assertEqual(review.r2_verdicts({"comments": [comment(line)]}), [], line)
+        self.assertTrue(review.r2_ok({"comments": [comment("R2 FAIL addressed. New head a0208361c8")],
+                                      "reviews": [rev("R2 PASS (head %s)" % HEAD, HEAD)]}, HEAD, anc)[0])
 
     def test_a_stamp_a_label_note_and_an_r1_are_not_r2_verdicts(self):
         for line in ("<!-- CURSOR_AUTOMATION_ID: x -->\nR2-STAMP: PASS @ a0208361", "R2-STAMP: FAIL @ a0208361",
