@@ -185,6 +185,42 @@
    "referer": "http://127.0.0.1:PORT/",
    "origin": "http://127.0.0.1:PORT",
    "site": "same-origin"
+  },
+  "same-origin-post-redirect307": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "null",
+   "site": "cross-site"
+  },
+  "same-origin-post-redirect302": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "unsafe-url-post-redirect307": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/redirect-page?p=unsafe-url&c=307",
+   "origin": "null",
+   "site": "cross-site"
+  },
+  "default-post-redirect307": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "null",
+   "site": "cross-site"
+  },
+  "relnoref-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/relnoref-page",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "blob-post-same": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
   }
  },
  "chrome": "148.0.7778.216",

@@ -10,6 +10,11 @@
 //! (127.0.0.1), another site (localhost, same port) or a new tab. The server answers each submission with
 //! what it saw.
 //!
+//! A redirect hop applies the policy again to its own URL (R2 on #1974; the probe's `redirect` cases): a
+//! `same-origin` page POSTing to its own endpoint, which answers 307 or 302 to another site, sends no Referer
+//! on that hop; `unsafe-url` keeps the full URL; the default sends the origin. A form's `rel=noreferrer` changes
+//! nothing in Chrome 148 (`relnoref-post-same`). A blob: page's POST has its real Origin (`blob-post-same`).
+//!
 //! Runs in the engine headless lib suite (gate stage 1).
 
 use super::*;
@@ -58,6 +63,17 @@ fn serve() -> u16 {
                 }
                 let method = text.split_whitespace().next().unwrap_or("").to_string();
                 let target = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+                // `/redir/<code>/<rest>`: <code> to the same path under /r/ on the other site (localhost).
+                if let Some((code, rest)) = target
+                    .strip_prefix("/redir/")
+                    .and_then(|t| t.split_once('/'))
+                {
+                    let reply = format!(
+                        "HTTP/1.1 {code} Moved\r\nlocation: http://localhost:{port}/r/{rest}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    return;
+                }
                 let body = match target.split_once('?') {
                     Some(("/page", query)) => {
                         let arg = |k: &str| {
@@ -78,9 +94,18 @@ fn serve() -> u16 {
                         } else {
                             String::new()
                         };
-                        let aim = if to == "blank" { " target=_blank" } else { "" };
+                        let aim = match to.as_str() {
+                            "blank" => " target=_blank",
+                            "relnoref" => " rel=noreferrer",
+                            _ => "",
+                        };
+                        // `redir307` / `redir302`: the page's own endpoint, which redirects to the other site.
+                        let action = match to.strip_prefix("redir") {
+                            Some(code) => format!("/redir/{code}/{to}"),
+                            None => format!("{host}/r/{to}"),
+                        };
                         format!(
-                            r#"<!doctype html>{meta}<body style="margin:0"><form{aim} method=post action="{host}/r/{to}"><input type=hidden name=q value=1><button style="display:block;width:400px;height:300px">go</button></form>"#
+                            r#"<!doctype html>{meta}<body style="margin:0"><form{aim} method=post action="{action}"><input type=hidden name=q value=1><button style="display:block;width:400px;height:300px">go</button></form>"#
                         )
                     }
                     _ => format!(
@@ -198,4 +223,25 @@ fn the_default_policy_posts_the_url_to_itself_and_the_origin_to_another_site() {
         got,
         format!("POST ref={}/ origin={}", origin_of(&page), origin_of(&page))
     );
+}
+
+#[test]
+fn a_redirect_hop_applies_the_pages_policy_to_its_own_url() {
+    // same-origin: its own endpoint, then another site: no Referer on that hop (307 keeps the POST, 302 makes a GET).
+    assert_eq!(
+        submit("same-origin", "redir307").0,
+        "POST ref=- origin=null"
+    );
+    assert_eq!(submit("same-origin", "redir302").0, "GET ref=- origin=-");
+    // unsafe-url keeps the full URL across the hop; the default policy sends the origin.
+    let (got, page) = submit("unsafe-url", "redir307");
+    assert_eq!(got, format!("POST ref={page} origin=null"));
+    let (got, page) = submit("", "redir307");
+    assert_eq!(got, format!("POST ref={}/ origin=null", origin_of(&page)));
+}
+
+#[test]
+fn a_forms_noreferrer_rel_changes_nothing_as_in_chrome_148() {
+    let (got, page) = submit("", "relnoref");
+    assert_eq!(got, format!("POST ref={page} origin={}", origin_of(&page)));
 }

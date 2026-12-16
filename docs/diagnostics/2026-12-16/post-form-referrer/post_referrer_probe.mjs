@@ -3,6 +3,9 @@
 // same origin (127.0.0.1) or another site (localhost, same port). Playwright clicks its button (a trusted
 // click); the server records the submission's method, Referer, Origin and Sec-Fetch-Site. `blank` cases aim a
 // same-origin POST at a new tab (target=_blank).
+// R2 (#1974): `redirect` cases POST to this origin's /redir/<code>/<case>, which answers <code> with a Location on
+// the other site; `relnoref` puts rel=noreferrer on a same-origin POST form; `blob` POSTs from a blob: document
+// the page made (location = URL.createObjectURL(...)).
 import http from 'http';
 import { writeFileSync } from 'fs';
 import { createRequire } from 'module';
@@ -16,6 +19,37 @@ const seen = {};
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/favicon.ico') { res.writeHead(404); res.end(); return; }
+  const redir = u.pathname.match(/^\/redir\/(\d+)\/(.+)$/);
+  if (redir) {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(Number(redir[1]), { location: `http://localhost:${server.address().port}/r/${redir[2]}`, 'content-length': '0' });
+      res.end();
+    });
+    return;
+  }
+  if (u.pathname === '/redirect-page') {
+    const policy = u.searchParams.get('p'), code = u.searchParams.get('c');
+    const meta = policy ? `<meta name=referrer content="${policy}">` : '';
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html>${meta}<body style="margin:0"><form method=post action="/redir/${code}/${policy || 'default'}-post-redirect${code}">` +
+      `<input type=hidden name=q value=1><button style="display:block;width:400px;height:300px">go</button></form>`);
+    return;
+  }
+  if (u.pathname === '/relnoref-page') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><body style="margin:0"><form method=post rel=noreferrer action="/r/relnoref-post-same">` +
+      `<input type=hidden name=q value=1><button style="display:block;width:400px;height:300px">go</button></form>`);
+    return;
+  }
+  if (u.pathname === '/blob-page') {
+    const port = server.address().port;
+    const inner = `<!doctype html><body style="margin:0"><form method=post action="http://127.0.0.1:${port}/r/blob-post-same">` +
+      `<input type=hidden name=q value=1><button style="display:block;width:400px;height:300px">go</button></form>`;
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(`<!doctype html><script>location.href = URL.createObjectURL(new Blob([${JSON.stringify(inner)}], {type: 'text/html'}));</script>`);
+    return;
+  }
   if (u.pathname === '/page') {
     const policy = u.searchParams.get('p'), method = u.searchParams.get('m'), target = u.searchParams.get('t');
     const host = target === 'cross' ? `http://localhost:${server.address().port}` : '';
@@ -57,6 +91,20 @@ for (const p of ['', 'no-referrer', 'origin']) {
   if (tab) { await tab.waitForLoadState('load').catch(() => {}); await tab.close(); }
   await page.close();
 }
+async function clickAt(url) {
+  const page = await browser.newPage();
+  await page.goto(url, { waitUntil: 'load' });
+  if (url.includes('/blob-page')) await page.waitForURL(/^blob:/, { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  await Promise.all([page.waitForNavigation({ timeout: 10000 }).catch(() => {}), page.mouse.click(50, 50)]);
+  await page.waitForTimeout(300);
+  await page.close();
+}
+for (const [p, c] of [['same-origin', 307], ['same-origin', 302], ['unsafe-url', 307], ['', 307]]) {
+  await clickAt(`http://127.0.0.1:${port}/redirect-page?p=${p}&c=${c}`);
+}
+await clickAt(`http://127.0.0.1:${port}/relnoref-page`);
+await clickAt(`http://127.0.0.1:${port}/blob-page`);
 const result = { cases: seen, chrome: browser.version(), note: 'Referer/Origin ports replaced by PORT' };
 await browser.close();
 server.close();
