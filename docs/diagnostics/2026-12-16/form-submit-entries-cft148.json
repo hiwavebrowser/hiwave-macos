@@ -427,6 +427,54 @@
    "html": "<input name=a value=123 dirname=a.dir dir=auto>",
    "sub": false,
    "value": "out=O&a=123&a.dir=ltr"
+  },
+  {
+   "name": "rangeDec01",
+   "html": "<input type=range name=r min=0 max=1 step=0.1 value=0.7>",
+   "sub": false,
+   "value": "out=O&r=0.7"
+  },
+  {
+   "name": "rangeDec001",
+   "html": "<input type=range name=r min=0 max=1 step=0.01 value=0.29>",
+   "sub": false,
+   "value": "out=O&r=0.29"
+  },
+  {
+   "name": "rangeDecRound",
+   "html": "<input type=range name=r min=0 max=1 step=0.1 value=0.73>",
+   "sub": false,
+   "value": "out=O&r=0.7"
+  },
+  {
+   "name": "rangeDecMin",
+   "html": "<input type=range name=r min=0.05 max=1 step=0.1 value=0.35>",
+   "sub": false,
+   "value": "out=O&r=0.35"
+  },
+  {
+   "name": "rangeDecDef",
+   "html": "<input type=range name=r min=0 max=1 step=0.1>",
+   "sub": false,
+   "value": "out=O&r=0.5"
+  },
+  {
+   "name": "rangeDec3",
+   "html": "<input type=range name=r min=0 max=1 step=0.001 value=0.123>",
+   "sub": false,
+   "value": "out=O&r=0.123"
+  },
+  {
+   "name": "rangeDecHi",
+   "html": "<input type=range name=r min=0 max=100 step=0.1 value=33.3>",
+   "sub": false,
+   "value": "out=O&r=33.3"
+  },
+  {
+   "name": "rangeDecNeg",
+   "html": "<input type=range name=r min=-1 max=1 step=0.1 value=-0.7>",
+   "sub": false,
+   "value": "out=O&r=-0.7"
   }
  ]
 }
