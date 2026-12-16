@@ -100,6 +100,16 @@ impl Eval {
 
         // 2. If Type(x) is not String, return x.
         // TODO: rework parser to take an iterator of `u32` unicode codepoints
+        // HIWAVE PATCH (trusted-script-eval): a TrustedScript runs as its string (Trusted Types, no enforcement).
+        let trusted_text = match x.as_object() {
+            Some(object) => match crate::builtins::symbol::registered("rustkit.trustedScriptText") {
+                Some(key) => object.get(key, context)?,
+                None => JsValue::undefined(),
+            },
+            None => JsValue::undefined(),
+        };
+        let x = if trusted_text.is_string() { &trusted_text } else { x };
+        // END HIWAVE PATCH
         let Some(x) = x.as_string() else {
             return Ok(x.clone());
         };

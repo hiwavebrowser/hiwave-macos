@@ -52,6 +52,12 @@
     }
     var TrustedHTMLClass = defineTrusted(HTML);
     var TrustedScriptClass = defineTrusted(SCRIPT);
+    // `eval` runs a TrustedScript as its string (Boa patch `trusted-script-eval` reads this key). Chrome shows no
+    // such key; a page that forges it only makes `eval` run that object's string, which `eval(string)` could do.
+    Object.defineProperty(TrustedScriptClass.prototype, Symbol.for('rustkit.trustedScriptText'), {
+        get: function () { return values.has(this) ? values.get(this) : undefined; },
+        enumerable: false, configurable: true
+    });
     var TrustedScriptURLClass = defineTrusted(URL_TYPE);
     var classes = {};
     classes[HTML] = TrustedHTMLClass;

@@ -41,6 +41,12 @@ use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 static GLOBAL_SYMBOL_REGISTRY: LazyLock<GlobalSymbolRegistry> =
     LazyLock::new(GlobalSymbolRegistry::new);
 
+// HIWAVE PATCH (trusted-script-eval): the registered symbol `key`, for host-defined hooks.
+pub(crate) fn registered(key: &str) -> Option<JsSymbol> {
+    GLOBAL_SYMBOL_REGISTRY.get_or_create_symbol(&JsString::from(key)).ok()
+}
+// END HIWAVE PATCH
+
 // HIWAVE PATCH (weak-symbol-keys): `CanBeHeldWeakly` rejects registered symbols.
 pub(crate) fn is_registered(sym: &JsSymbol) -> bool {
     GLOBAL_SYMBOL_REGISTRY.get_key(sym).is_some()
