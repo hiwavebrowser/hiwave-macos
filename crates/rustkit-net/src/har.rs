@@ -224,12 +224,12 @@ fn is_text(mime: &str, body: &[u8]) -> bool {
     textual && std::str::from_utf8(body).is_ok()
 }
 
-/// Record one answered fetch (called by the loader; does nothing while no recording runs).
 /// The response's HAR `bodySize`: the bytes that came over the wire, or -1 when the transport did not say.
 fn response_body_size(response: &Response) -> i64 {
     response.encoded_body_size.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1)
 }
 
+/// Record one answered fetch (called by the loader; does nothing while no recording runs).
 pub(crate) fn record(request: &Request, result: &Result<Response, NetError>, began: Instant) {
     let Ok(response) = result else { return };
     if response.from_cache || request.is_replay_proxied {
