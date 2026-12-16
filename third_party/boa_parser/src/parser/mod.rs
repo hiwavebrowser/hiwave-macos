@@ -297,7 +297,7 @@ impl<R> Parser<'_, R> {
 
     /// HIWAVE PATCH (lazy-reparse): the first `skip_columns` characters of the source are a wrapper (not counted,
     /// not collected); the next one stands for `pos` and `linear` of the original source.
-    pub fn start_at(&mut self, pos: boa_ast::Position, linear: usize, skip_columns: u32)
+    pub fn start_at(&mut self, pos: Position, linear: usize, skip_columns: u32)
     where
         R: ReadChar,
     {

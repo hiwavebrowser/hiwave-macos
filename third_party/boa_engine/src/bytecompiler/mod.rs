@@ -2839,7 +2839,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             && eligible
             && !contains_direct_eval
             && !self.in_with
-            && !function::EvalContextGuard::in_eval_context()
+            && !EvalContextGuard::in_eval_context()
             && fc.has_start()
             && function::reparsable(parameters, body, shape);
         if lazy {

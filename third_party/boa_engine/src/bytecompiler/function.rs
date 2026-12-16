@@ -626,10 +626,10 @@ fn compile_from_text(
         .statements()
         .first()
         .ok_or_else(|| "empty".to_string())?;
-    let boa_ast::StatementListItem::Statement(statement) = statement else {
+    let StatementListItem::Statement(statement) = statement else {
         return Err("not a statement".to_string());
     };
-    let boa_ast::Statement::Expression(expression) = &**statement else {
+    let Statement::Expression(expression) = &**statement else {
         return Err("not an expression statement".to_string());
     };
     let expression: &Expression = expression;
@@ -720,7 +720,7 @@ fn log_line(line: &str) {
     if let Some(path) = std::env::var_os("HIWAVE_LAZY_LOG")
         && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
     {
-        let _ = writeln!(f, "{line}");
+        drop(writeln!(f, "{line}"));
     }
 }
 

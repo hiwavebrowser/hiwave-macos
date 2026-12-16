@@ -119,7 +119,7 @@ where
         self.lexer.set_record_function_starts();
     }
 
-    pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
+    pub(super) fn record_function_start(&mut self, linear: LinearPosition, pos: boa_ast::Position) {
         self.lexer.record_function_start(linear, pos);
     }
 

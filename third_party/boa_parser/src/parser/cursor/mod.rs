@@ -156,7 +156,7 @@ where
     }
 
     /// HIWAVE PATCH (lazy-reparse): notes where a function that can be parsed again from its text starts.
-    pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
+    pub(super) fn record_function_start(&mut self, linear: LinearPosition, pos: boa_ast::Position) {
         self.buffered_lexer.record_function_start(linear, pos);
     }
 

@@ -35,7 +35,7 @@ impl<R> Cursor<R> {
     }
 
     /// HIWAVE PATCH (lazy-reparse): notes where a function starts (see `SourceText::record_function_start`).
-    pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: Position) {
+    pub(super) fn record_function_start(&mut self, linear: LinearPosition, pos: Position) {
         if self.record_function_starts {
             self.source_collector.record_function_start(linear, pos);
         }
