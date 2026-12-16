@@ -25,11 +25,17 @@
 //   hwdrive menus    <pid>                  (the process's on-screen windows above layer 0)
 //   hwdrive cursor                          (which AppKit cursor is showing)
 //   hwdrive scroll   <pid> <x> <y> <dx> <dy> (pixels; dy < 0 moves the page down)
-//   hwdrive wheel    <pid> <x> <y> <dy> <steps> <interval_ms> [plan]
+//   hwdrive wheel    <pid> <x> <y> <dy> <steps> <interval_ms> [plan|dry]
 //                                        (a steady gesture in one process: `steps` continuous wheel
 //                                        events `interval_ms` apart, phased began, changed..., then an
-//                                        ended event with no delta; req_epoch / end_epoch and the
-//                                        intervals achieved. `plan` prints the schedule, posts nothing)
+//                                        ended event with no delta, each pinned to the point; req_epoch,
+//                                        each step's post time (step_epochs, last_wheel_epoch) and the
+//                                        intervals achieved. Before every post: HiWave frontmost and the
+//                                        cursor still at the point; every 5 steps: HiWave's window under
+//                                        it. A failed check aborts the gesture (code 5), nothing more is
+//                                        posted. `plan` prints the schedule and its checks; `dry` runs
+//                                        the loop and the checks without posting (HWDRIVE_DRY_FAIL=
+//                                        <step>:<check> fails one, for the tests))
 //   hwdrive key      <pid> <keycode> [cmd|shift|alt|ctrl ...]  (req_epoch: wall time of the
 //                                        key-down; post_ms: posting both events)
 //   hwdrive menu     <pid> <menu title> <item title>   (press a menu bar item)
@@ -203,7 +209,97 @@ if cmd == "movie" {
 // EVERYDAY-TASKS SCROLL-FRAMES: the steady gesture's schedule. Every step is due at a fixed offset
 // from the first (`i * interval`), never "interval after the last one posted", so a late post does
 // not push the rest of the gesture later.
-struct WheelStep { let phase: String; let dy: Double; let tMs: Double }
+struct WheelStep { let phase: String; let dy: Double; let tMs: Double; let checks: [String] }
+
+// #1952 R2: something can come forward mid-gesture (a notification, another app, the user's mouse), and the
+// rest of the wheels would land in another app. Frontmost and the cursor are cheap and checked before every
+// post; the window list is a heavier call, checked at the first step and every OWNER_EVERY steps.
+let OWNER_EVERY = 5
+
+func stepChecks(_ i: Int) -> [String] {
+    return ["frontmost", "cursor"] + (i % OWNER_EVERY == 0 ? ["owner"] : [])
+}
+
+func frontmostProblem(_ pid: pid_t) -> [String: Any]? {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    return front == pid ? nil : ["error": "pid \(pid) is not frontmost", "check": "frontmost", "frontmost": Int(front)]
+}
+
+/// The topmost visible window at `p` (below the menu bar and Dock layers) must be the pid's own.
+func ownerProblem(_ pid: pid_t, _ p: CGPoint) -> [String: Any]? {
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    for w in all {  // front to back
+        let layer = w[kCGWindowLayer as String] as? Int ?? 0
+        let alpha = w[kCGWindowAlpha as String] as? Double ?? 1
+        guard layer < 20, alpha > 0,
+              let b = w[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: b), frame.contains(p)
+        else { continue }
+        let owner = (w[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) ?? 0
+        if owner != pid {
+            return ["error": "another process's window is over the point", "check": "owner", "owner": Int(owner),
+                    "owner_name": w[kCGWindowOwnerName as String] as? String ?? "", "at": [p.x, p.y]]
+        }
+        return nil
+    }
+    return ["error": "no window at the point", "check": "owner", "at": [p.x, p.y]]
+}
+
+/// The cursor still where the gesture put it: a moved mouse means someone is at the machine.
+func cursorProblem(_ p: CGPoint) -> [String: Any]? {
+    guard let now = CGEvent(source: nil)?.location else { return ["error": "cannot read the cursor", "check": "cursor"] }
+    return hypot(now.x - p.x, now.y - p.y) <= 2 ? nil
+        : ["error": "the cursor moved off the point", "check": "cursor", "cursor": [now.x, now.y], "at": [p.x, p.y]]
+}
+
+/// Posts (or, dry, only walks) the gesture on its fixed schedule, checking before every post.
+func runWheel(_ pid: pid_t, _ p: CGPoint, _ plan: [WheelStep], dry: Bool) -> Never {
+    var failAt = -1, failCheck = ""
+    if dry, let f = ProcessInfo.processInfo.environment["HWDRIVE_DRY_FAIL"] {
+        let parts = f.split(separator: ":").map(String.init)
+        if parts.count == 2, let i = Int(parts[0]) { failAt = i; failCheck = parts[1] }
+    }
+    // NSEvent.phase reads the scroll phase field: began 1, changed 2, ended 4 (CGScrollPhase).
+    let phaseValue: [String: Int64] = ["began": 1, "changed": 2, "ended": 4]
+    let start = DispatchTime.now().uptimeNanoseconds
+    let reqEpoch = Date().timeIntervalSince1970
+    var posted: [Double] = [], epochs: [Double] = []
+    for (i, s) in plan.enumerated() {
+        let due = start + UInt64(s.tMs * 1_000_000)
+        while DispatchTime.now().uptimeNanoseconds + 2_000_000 < due { usleep(1_000) }
+        while DispatchTime.now().uptimeNanoseconds < due {}
+        for c in s.checks {
+            var problem: [String: Any]? = nil
+            if dry {
+                if i == failAt && c == failCheck { problem = ["error": "injected \(c) failure", "check": c] }
+            } else {
+                problem = c == "frontmost" ? frontmostProblem(pid) : c == "cursor" ? cursorProblem(p) : ownerProblem(pid, p)
+            }
+            if var out = problem {
+                out["error"] = "\(out["error"] ?? "check failed") at step \(i); gesture aborted, nothing more posted"
+                out["posted"] = posted.count
+                out["aborted_at"] = i
+                out["step_epochs"] = epochs
+                emit(out, code: 5)
+            }
+        }
+        if !dry {
+            let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                            wheel1: Int32(s.dy), wheel2: 0, wheel3: 0)
+            e?.location = p  // pinned: the wheel goes to the point, wherever the cursor is
+            e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue[s.phase] ?? 0)
+            e?.post(tap: .cghidEventTap)
+        }
+        posted.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+        epochs.append(Date().timeIntervalSince1970)
+    }
+    let gaps = zip(posted.dropFirst(), posted).map { $0 - $1 }
+    emit(["posted": posted.count, "dry": dry, "req_epoch": reqEpoch, "end_epoch": Date().timeIntervalSince1970,
+          "step_epochs": epochs, "last_wheel_epoch": epochs.count >= 2 ? epochs[epochs.count - 2] : 0,
+          "interval_mean_ms": gaps.isEmpty ? 0 : gaps.reduce(0, +) / Double(gaps.count),
+          "interval_max_ms": gaps.max() ?? 0, "at": [p.x, p.y]])
+}
 
 func wheelPlan() -> (pid_t, Double, Double, [WheelStep]) {
     guard args.count >= 7, let p = Int32(args[1]) else {
@@ -214,15 +310,21 @@ func wheelPlan() -> (pid_t, Double, Double, [WheelStep]) {
     guard interval > 0 else { emit(["error": "wheel needs a positive interval_ms"], code: 2) }
     var plan: [WheelStep] = []
     for i in 0..<steps {
-        plan.append(WheelStep(phase: i == 0 ? "began" : "changed", dy: dy, tMs: Double(i) * interval))
+        plan.append(WheelStep(phase: i == 0 ? "began" : "changed", dy: dy, tMs: Double(i) * interval,
+                              checks: stepChecks(i)))
     }
-    plan.append(WheelStep(phase: "ended", dy: 0, tMs: Double(steps) * interval))
+    plan.append(WheelStep(phase: "ended", dy: 0, tMs: Double(steps) * interval, checks: stepChecks(steps)))
     return (pid_t(p), num(args[2]), num(args[3]), plan)
 }
 
 if cmd == "wheel" && args.last == "plan" {
     let (_, _, _, plan) = wheelPlan()
-    emit(["plan": plan.map { ["phase": $0.phase, "dy": $0.dy, "t_ms": $0.tMs] }])
+    emit(["plan": plan.map { ["phase": $0.phase, "dy": $0.dy, "t_ms": $0.tMs, "checks": $0.checks] }])
+}
+
+if cmd == "wheel" && args.last == "dry" {
+    let (p, x, y, plan) = wheelPlan()
+    runWheel(p, CGPoint(x: x, y: y), plan, dry: true)
 }
 
 guard args.count >= 2, let pidInt = Int32(args[1]) else { emit(["error": "\(cmd) needs a pid"], code: 2) }
@@ -242,27 +344,12 @@ func point(_ at: Int) -> CGPoint {
 /// before posting anything, unless the process is frontmost and the topmost
 /// visible window at `p` (below the menu bar and Dock layers) is its own.
 func requireOwnWindowAt(_ p: CGPoint) {
-    if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-        emit(["error": "pid \(pid) is not frontmost; no event posted",
-              "frontmost": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)], code: 5)
-    }
-    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    for w in all {  // front to back
-        let layer = w[kCGWindowLayer as String] as? Int ?? 0
-        let alpha = w[kCGWindowAlpha as String] as? Double ?? 1
-        guard layer < 20, alpha > 0,
-              let b = w[kCGWindowBounds as String] as? NSDictionary,
-              let frame = CGRect(dictionaryRepresentation: b), frame.contains(p)
-        else { continue }
-        let owner = (w[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) ?? 0
-        if owner != pid {
-            emit(["error": "another process's window is over the point; no event posted",
-                  "owner": Int(owner), "owner_name": w[kCGWindowOwnerName as String] as? String ?? "",
-                  "at": [p.x, p.y]], code: 5)
+    for problem in [frontmostProblem(pid), ownerProblem(pid, p)] {
+        if var out = problem {
+            out["error"] = "\(out["error"] ?? "check failed"); no event posted"
+            emit(out, code: 5)
         }
-        return
     }
-    emit(["error": "no window at the point; no event posted", "at": [p.x, p.y]], code: 5)
 }
 
 /// Keys go to the key window of the frontmost app: refuse unless it is ours.
@@ -471,26 +558,7 @@ case "wheel":
     let p = point(2)
     mouse(.mouseMoved, p)
     usleep(30_000)
-    // NSEvent.phase reads the scroll phase field: began 1, changed 2, ended 4 (CGScrollPhase).
-    let phaseValue: [String: Int64] = ["began": 1, "changed": 2, "ended": 4]
-    let start = DispatchTime.now().uptimeNanoseconds
-    let reqEpoch = Date().timeIntervalSince1970
-    var posted: [Double] = []
-    for s in plan {
-        let due = start + UInt64(s.tMs * 1_000_000)
-        while DispatchTime.now().uptimeNanoseconds + 2_000_000 < due { usleep(1_000) }
-        while DispatchTime.now().uptimeNanoseconds < due {}
-        let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                        wheel1: Int32(s.dy), wheel2: 0, wheel3: 0)
-        e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue[s.phase] ?? 0)
-        e?.post(tap: .cghidEventTap)
-        posted.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
-    }
-    let gaps = zip(posted.dropFirst(), posted).map { $0 - $1 }
-    emit(["posted": posted.count, "req_epoch": reqEpoch, "end_epoch": Date().timeIntervalSince1970,
-          "interval_mean_ms": gaps.isEmpty ? 0 : gaps.reduce(0, +) / Double(gaps.count),
-          "interval_max_ms": gaps.max() ?? 0, "at": [p.x, p.y]])
+    runWheel(pid, p, plan, dry: false)
 
 case "key":
     requireInput()
