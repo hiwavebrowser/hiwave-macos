@@ -115,6 +115,72 @@ def test_same_document_compares_status_url_size_and_scripts():
     assert "no HTML" in recheck.same_document(None, doc)
 
 
+
+def _har(path, ae="gzip, deflate", entries=()):
+    """A minimal recording: the main document (requested with accept-encoding `ae`) and `entries`, each
+    (url, mimeType, status, size)."""
+    import gzip
+    import json
+    hdr = [{"name": "accept", "value": "text/html"}, {"name": "accept-encoding", "value": ae},
+           {"name": "user-agent", "value": "HiWave/1"}]
+    doc = {"request": {"method": "GET", "url": "https://s.test/", "headers": hdr},
+           "response": {"status": 200, "headers": [], "content": {"mimeType": "text/html", "size": 5, "text": "<p>x</p>"}}}
+    rest = [{"request": {"method": "GET", "url": u, "headers": []},
+             "response": {"status": st, "headers": [], "content": {"mimeType": m, "size": n, "text": "x" * n}}}
+            for u, m, st, n in entries]
+    with gzip.open(path, "wt") as f:
+        json.dump({"log": {"entries": [doc] + rest}}, f)
+    return path
+
+
+SUBS = [("https://s.test/a.css", "text/css", 200, 10), ("https://s.test/a.js", "text/javascript", 200, 10),
+        ("https://s.test/b.js", "application/javascript", 200, 10)]
+REPO = Path(__file__).resolve().parents[2]
+
+
+def test_a_candidate_that_lost_or_emptied_a_stylesheet_or_script_is_no_verdict():
+    with tempfile.TemporaryDirectory() as d:
+        doc = lambda name, subs, **kw: recheck.document(_har(Path(d) / name, entries=subs, **kw), REPO)  # noqa: E731
+        base = doc("base.har.gz", SUBS)
+        assert recheck.same_document(base, doc("same.har.gz", SUBS)) == ""
+        assert "a.css" in recheck.same_document(base, doc("nocss.har.gz", SUBS[1:]))
+        assert "a.css" in recheck.same_document(base, doc("empty.har.gz", [SUBS[0][:3] + (0,)] + SUBS[1:]))
+        assert "a.js" in recheck.same_document(base, doc("err.har.gz", [SUBS[0], SUBS[1][:2] + (500, 10), SUBS[2]]))
+        # One script of twenty is not tolerated (the 80% share rule alone let it through).
+        many = [("https://s.test/s%d.js" % i, "text/javascript", 200, 10) for i in range(20)]
+        assert "s7.js" in recheck.same_document(doc("m.har.gz", many), doc("m19.har.gz", many[:7] + many[8:]))
+        # What base did not get with a 2xx is not asked of the candidate.
+        assert recheck.same_document(doc("b404.har.gz", SUBS + [("https://s.test/c.js", "text/javascript", 404, 0)]),
+                                     doc("c.har.gz", SUBS)) == ""
+
+
+def test_a_candidate_that_changed_its_request_shape_is_no_verdict():
+    with tempfile.TemporaryDirectory() as d:
+        base = recheck.document(_har(Path(d) / "b.har.gz", entries=SUBS), REPO)
+        cand = recheck.document(_har(Path(d) / "c.har.gz", ae="gzip, deflate, br", entries=SUBS), REPO)
+        why = recheck.same_document(base, cand)
+        assert "request shape" in why and "accept-encoding" in why
+
+
+def test_the_candidate_recording_is_keyed_on_the_candidate_binary():
+    seen = []
+
+    def record(binary, url, hdir, wt):
+        seen.append(Path(hdir))
+        return Path(hdir) / "rustkit.har.gz", "HAR recorded"
+    _, replay, _ = fakes()
+    with tempfile.TemporaryDirectory() as d:
+        bins = []
+        for name, body in (("base", b"0"), ("head1", b"1"), ("head2", b"2")):
+            (Path(d) / name).write_bytes(body)
+            bins.append(Path(d) / name)
+        for head in bins[1:]:
+            recheck.run("walmart", "https://s.test/", [("base", bins[0]), ("head", head)], Path(d) / "har", Path(d) / "out",
+                        REPO, Path("server.py"), record=record, replay=replay, docs=SAME_DOCS)
+    base_dirs, head_dirs = {seen[0], seen[2]}, [seen[1], seen[3]]
+    assert base_dirs == {Path(d) / "har"}
+    assert head_dirs[0] != head_dirs[1] and all(h.parent == Path(d) / "har" for h in head_dirs)
+
 STUB = """import json, sys
 from pathlib import Path
 a = sys.argv[1:]
