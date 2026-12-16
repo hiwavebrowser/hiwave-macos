@@ -25,6 +25,11 @@
 //   hwdrive menus    <pid>                  (the process's on-screen windows above layer 0)
 //   hwdrive cursor                          (which AppKit cursor is showing)
 //   hwdrive scroll   <pid> <x> <y> <dx> <dy> (pixels; dy < 0 moves the page down)
+//   hwdrive wheel    <pid> <x> <y> <dy> <steps> <interval_ms> [plan]
+//                                        (a steady gesture in one process: `steps` continuous wheel
+//                                        events `interval_ms` apart, phased began, changed..., then an
+//                                        ended event with no delta; req_epoch / end_epoch and the
+//                                        intervals achieved. `plan` prints the schedule, posts nothing)
 //   hwdrive key      <pid> <keycode> [cmd|shift|alt|ctrl ...]  (req_epoch: wall time of the
 //                                        key-down; post_ms: posting both events)
 //   hwdrive menu     <pid> <menu title> <item title>   (press a menu bar item)
@@ -193,6 +198,31 @@ if cmd == "movie" {
     emit(["seconds": seconds.isFinite ? seconds : -1, "playable": asset.isPlayable,
           "video_tracks": asset.tracks(withMediaType: .video).count],
          code: asset.isPlayable ? 0 : 2)
+}
+
+// EVERYDAY-TASKS SCROLL-FRAMES: the steady gesture's schedule. Every step is due at a fixed offset
+// from the first (`i * interval`), never "interval after the last one posted", so a late post does
+// not push the rest of the gesture later.
+struct WheelStep { let phase: String; let dy: Double; let tMs: Double }
+
+func wheelPlan() -> (pid_t, Double, Double, [WheelStep]) {
+    guard args.count >= 7, let p = Int32(args[1]) else {
+        emit(["error": "wheel needs pid x y dy steps interval_ms"], code: 2)
+    }
+    let dy = num(args[4]), steps = Int(num(args[5])), interval = num(args[6])
+    guard steps >= 2 else { emit(["error": "wheel needs at least 2 steps"], code: 2) }
+    guard interval > 0 else { emit(["error": "wheel needs a positive interval_ms"], code: 2) }
+    var plan: [WheelStep] = []
+    for i in 0..<steps {
+        plan.append(WheelStep(phase: i == 0 ? "began" : "changed", dy: dy, tMs: Double(i) * interval))
+    }
+    plan.append(WheelStep(phase: "ended", dy: 0, tMs: Double(steps) * interval))
+    return (pid_t(p), num(args[2]), num(args[3]), plan)
+}
+
+if cmd == "wheel" && args.last == "plan" {
+    let (_, _, _, plan) = wheelPlan()
+    emit(["plan": plan.map { ["phase": $0.phase, "dy": $0.dy, "t_ms": $0.tMs] }])
 }
 
 guard args.count >= 2, let pidInt = Int32(args[1]) else { emit(["error": "\(cmd) needs a pid"], code: 2) }
@@ -434,6 +464,33 @@ case "scroll":
                     wheel1: Int32(num(args[5])), wheel2: Int32(num(args[4])), wheel3: 0)
     post(e)
     emit(["scrolled": [num(args[4]), num(args[5])], "at": [p.x, p.y]])
+
+case "wheel":
+    requireInput()
+    let (_, _, _, plan) = wheelPlan()
+    let p = point(2)
+    mouse(.mouseMoved, p)
+    usleep(30_000)
+    // NSEvent.phase reads the scroll phase field: began 1, changed 2, ended 4 (CGScrollPhase).
+    let phaseValue: [String: Int64] = ["began": 1, "changed": 2, "ended": 4]
+    let start = DispatchTime.now().uptimeNanoseconds
+    let reqEpoch = Date().timeIntervalSince1970
+    var posted: [Double] = []
+    for s in plan {
+        let due = start + UInt64(s.tMs * 1_000_000)
+        while DispatchTime.now().uptimeNanoseconds + 2_000_000 < due { usleep(1_000) }
+        while DispatchTime.now().uptimeNanoseconds < due {}
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                        wheel1: Int32(s.dy), wheel2: 0, wheel3: 0)
+        e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue[s.phase] ?? 0)
+        e?.post(tap: .cghidEventTap)
+        posted.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+    }
+    let gaps = zip(posted.dropFirst(), posted).map { $0 - $1 }
+    emit(["posted": posted.count, "req_epoch": reqEpoch, "end_epoch": Date().timeIntervalSince1970,
+          "interval_mean_ms": gaps.isEmpty ? 0 : gaps.reduce(0, +) / Double(gaps.count),
+          "interval_max_ms": gaps.max() ?? 0, "at": [p.x, p.y]])
 
 case "key":
     requireInput()
