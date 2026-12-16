@@ -219,7 +219,12 @@ def stage_merge(ctx) -> bool:
             # GATE-R2-FROM-REVIEWS: R2 from the latest R2 review on the head; the r2-pass/r2-fail labels are display only.
             import review
             anc = lambda s, h: is_ancestor(ctx.wt, s, h)
-            probs = review.r2_problems(m, review.gh_review_doc(m.pr), anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
+            try:
+                doc = review.gh_review_doc(m.pr)
+            except RuntimeError as e:
+                ctx.log("STOP: #%d review check: %s" % (m.pr, e))
+                return False
+            probs = review.r2_problems(m, doc, anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
                                        after=lambda s, h: review.commits_after(ctx.wt, s, h))
             if probs:
                 ctx.log("STOP: %s" % probs[0])
