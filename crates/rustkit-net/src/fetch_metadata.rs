@@ -295,6 +295,29 @@ mod tests {
         );
     }
 
+    /// NAV-INITIATOR-METADATA: a navigation a document started reads its relation to that document, and
+    /// `Sec-Fetch-User` only with a user gesture (chrome-148.json: `/r/script-nav.html` same-origin and no
+    /// User; `/r/link-nav.html`, `/r/click-nav.html`, `/r/form-nav.html` same-origin and `?1`).
+    #[test]
+    fn a_navigation_a_document_started_reads_its_relation_and_no_user_without_a_gesture() {
+        assert_eq!(
+            sent(&req("https://www.example.com/next", Some(PAGE), RequestDestination::Document)),
+            pairs(&[
+                ("upgrade-insecure-requests", "1"),
+                ("sec-fetch-dest", "document"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-site", "same-origin")
+            ])
+        );
+        assert_eq!(
+            sent(&req("https://other.test/next", Some(PAGE), RequestDestination::Document))
+                .iter()
+                .find(|(k, _)| k == "sec-fetch-site")
+                .map(|(_, v)| v.as_str()),
+            Some("cross-site")
+        );
+    }
+
     #[test]
     fn a_header_the_caller_set_stays() {
         let r = req(

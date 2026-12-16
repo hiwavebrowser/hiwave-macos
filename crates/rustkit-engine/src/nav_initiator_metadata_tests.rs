@@ -1,0 +1,164 @@
+//! NAV-INITIATOR-METADATA: a navigation says who started it, as Chrome 148 does.
+//!
+//! Chrome for Testing 148.0.7778.216 on the REQUEST-DEST-HEADERS probe
+//! (docs/diagnostics/2026-12-16/request-dest-headers/chrome-148.json; its `/link`, `/click` and `/form`
+//! pages are clicked with a trusted click):
+//!
+//! | navigation | Sec-Fetch-Site | Sec-Fetch-User |
+//! |---|---|---|
+//! | typed (`/nav`) | none | ?1 |
+//! | a script's, no gesture (`/r/script-nav.html`) | same-origin | absent |
+//! | a link the user clicked (`/r/link-nav.html`) | same-origin | ?1 |
+//! | a click handler's `location` (`/r/click-nav.html`) | same-origin | ?1 |
+//! | a GET form the user submitted (`/r/form-nav.html`) | same-origin | ?1 |
+//!
+//! Before, every one read `none` / `?1`: the navigation request had no initiator. The pages are the
+//! probe's; the server answers each `/r/*-nav.html` with the headers it saw. The Referer is the page's
+//! full URL (same origin, the default policy).
+//!
+//! Runs in the engine headless lib suite (gate stage 1).
+
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+const BLOCK: &str = "display:block;width:400px;height:300px;margin:0";
+
+fn page(path: &str) -> Option<String> {
+    Some(match path {
+        "/nav" => "<!doctype html><p>nav</p><script>location.href = '/r/script-nav.html';</script>".into(),
+        "/link" => format!(r#"<!doctype html><body style="margin:0"><a href="/r/link-nav.html" style="{BLOCK}">link</a>"#),
+        "/click" => format!(
+            r#"<!doctype html><body style="margin:0"><button style="{BLOCK}" onclick="location.href='/r/click-nav.html'">go</button>"#
+        ),
+        "/form" => format!(
+            r#"<!doctype html><body style="margin:0"><form action="/r/form-nav.html"><input type=hidden name=q value=1><button style="{BLOCK}">go</button></form>"#
+        ),
+        _ => return None,
+    })
+}
+
+fn serve() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+                let header = |name: &str| {
+                    head.lines()
+                        .skip(1)
+                        .find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case(name)))
+                        .map(|(_, v)| v.trim().to_string())
+                        .unwrap_or_else(|| "-".into())
+                };
+                let body = page(&path).unwrap_or_else(|| {
+                    format!(
+                        "<!doctype html><pre id=r>site={} user={} referer={}</pre>",
+                        header("sec-fetch-site"),
+                        header("sec-fetch-user"),
+                        header("referer")
+                    )
+                });
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            });
+        }
+    });
+    port
+}
+
+struct Probe {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    port: u16,
+}
+
+impl Probe {
+    fn new() -> Self {
+        let port = serve();
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        Probe { engine, view, rt, port }
+    }
+    fn url(&self, path: &str) -> Url {
+        Url::parse(&format!("http://127.0.0.1:{}{path}", self.port)).unwrap()
+    }
+    fn load(&mut self, url: Url) {
+        self.rt.block_on(self.engine.load_url(self.view, url)).expect("loads");
+    }
+    /// Follow the navigation the page asked for, as the app does, and return what the server saw.
+    fn follow(&mut self) -> String {
+        let next = self.engine.take_script_navigation(self.view).expect("the page asked to navigate");
+        self.load(Url::parse(&next).unwrap());
+        let got = self
+            .engine
+            .execute_script(self.view, "document.getElementById('r') ? document.getElementById('r').textContent : 'NO ECHO'")
+            .unwrap();
+        got.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
+    }
+    /// A user's click at (50, 50): the press and the release, trusted.
+    fn click(&mut self) {
+        self.engine.mouse_down_at_point(self.view, 50.0, 50.0);
+        self.engine.click_at_point(self.view, 50.0, 50.0);
+    }
+}
+
+#[test]
+fn a_typed_navigation_reads_none_and_user() {
+    let mut p = Probe::new();
+    let url = p.url("/r/typed.html");
+    p.load(url);
+    let got = p.engine.execute_script(p.view, "document.getElementById('r').textContent").unwrap();
+    assert!(got.contains("site=none user=?1 referer=-"), "{got}");
+}
+
+#[test]
+fn a_scripts_navigation_without_a_gesture_reads_its_relation_and_no_user() {
+    let mut p = Probe::new();
+    let page = p.url("/nav");
+    p.load(page.clone());
+    assert_eq!(p.follow(), format!("site=same-origin user=- referer={page}"));
+}
+
+#[test]
+fn a_link_the_user_clicked_reads_its_relation_and_user() {
+    let mut p = Probe::new();
+    let page = p.url("/link");
+    p.load(page.clone());
+    p.click();
+    assert_eq!(p.follow(), format!("site=same-origin user=?1 referer={page}"));
+}
+
+#[test]
+fn a_click_handlers_location_change_reads_its_relation_and_user() {
+    let mut p = Probe::new();
+    let page = p.url("/click");
+    p.load(page.clone());
+    p.click();
+    assert_eq!(p.follow(), format!("site=same-origin user=?1 referer={page}"));
+}
+
+#[test]
+fn a_get_form_the_user_submitted_reads_its_relation_and_user() {
+    let mut p = Probe::new();
+    let page = p.url("/form");
+    p.load(page.clone());
+    p.click();
+    assert_eq!(p.follow(), format!("site=same-origin user=?1 referer={page}"));
+}

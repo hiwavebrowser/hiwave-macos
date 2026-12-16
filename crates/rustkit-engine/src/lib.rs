@@ -449,6 +449,8 @@ mod diagnostics_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dialogs_tests;
 #[cfg(all(test, feature = "headless"))]
+mod nav_initiator_metadata_tests;
+#[cfg(all(test, feature = "headless"))]
 mod nested_body_tests;
 mod inspector_page;
 pub use inspector_page::{
