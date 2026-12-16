@@ -116,18 +116,19 @@ def test_same_document_compares_status_url_size_and_scripts():
 
 
 
-def _har(path, ae="gzip, deflate", entries=()):
-    """A minimal recording: the main document (requested with accept-encoding `ae`) and `entries`, each
-    (url, mimeType, status, size)."""
+def _har(path, ae="gzip, deflate", entries=(), html="<p>x</p>"):
+    """A minimal recording: the main document `html` (requested with accept-encoding `ae`) and `entries`, each
+    (url, mimeType, status, size[, body])."""
     import gzip
     import json
     hdr = [{"name": "accept", "value": "text/html"}, {"name": "accept-encoding", "value": ae},
            {"name": "user-agent", "value": "HiWave/1"}]
     doc = {"request": {"method": "GET", "url": "https://s.test/", "headers": hdr},
-           "response": {"status": 200, "headers": [], "content": {"mimeType": "text/html", "size": 5, "text": "<p>x</p>"}}}
-    rest = [{"request": {"method": "GET", "url": u, "headers": []},
-             "response": {"status": st, "headers": [], "content": {"mimeType": m, "size": n, "text": "x" * n}}}
-            for u, m, st, n in entries]
+           "response": {"status": 200, "headers": [], "content": {"mimeType": "text/html", "size": len(html), "text": html}}}
+    rest = [{"request": {"method": "GET", "url": e[0], "headers": []},
+             "response": {"status": e[2], "headers": [],
+                          "content": {"mimeType": e[1], "size": e[3], "text": e[4] if len(e) > 4 else "x" * e[3]}}}
+            for e in entries]
     with gzip.open(path, "wt") as f:
         json.dump({"log": {"entries": [doc] + rest}}, f)
     return path
@@ -152,6 +153,38 @@ def test_a_candidate_that_lost_or_emptied_a_stylesheet_or_script_is_no_verdict()
         # What base did not get with a 2xx is not asked of the candidate.
         c404 = SUBS + [("https://s.test/c.js", "text/javascript", 404, 0)]
         assert recheck.same_document(doc("b404.har.gz", c404), doc("c404.har.gz", c404)) == ""
+
+
+def test_a_candidate_whose_stylesheet_script_or_font_bytes_differ_is_no_verdict():
+    """R2 #3 on #1934: a body cut short keeps its decoded prefix and stays 2xx and non-empty; replay serves
+    base's full body, so any byte difference in a render-relevant resource is no verdict."""
+    font = ("https://s.test/f.woff2", "font/woff2", 200, 10)
+    with tempfile.TemporaryDirectory() as d:
+        doc = lambda name, subs, **kw: recheck.document(_har(Path(d) / name, entries=subs, **kw), REPO)  # noqa: E731
+        base = doc("base.har.gz", SUBS + [font])
+        assert recheck.same_document(base, doc("same.har.gz", SUBS + [font])) == ""
+        half = [SUBS[0][:3] + (5,)] + SUBS[1:] + [font]
+        why = recheck.same_document(base, doc("half.har.gz", half))
+        assert "a.css" in why and "smaller" in why, why
+        flipped = [SUBS[0], SUBS[1] + ("y" * 10,), SUBS[2], font]
+        why = recheck.same_document(base, doc("flip.har.gz", flipped))
+        assert "a.js" in why and "different" in why, why
+        assert "f.woff2" in recheck.same_document(base, doc("nofont.har.gz", SUBS))
+        assert "f.woff2" in recheck.same_document(base, doc("halffont.har.gz", SUBS + [font[:3] + (4,)]))
+
+
+def test_a_shorter_candidate_document_must_end_as_base_does():
+    """Under the 10% size rule a document cut 5% short passed; when the candidate's is smaller its end
+    must be in base's tail."""
+    full = "<html><body>" + "<p>%d</p>" % 0 + "x" * 2000 + "<footer>end</footer></body></html>"
+    with tempfile.TemporaryDirectory() as d:
+        doc = lambda name, html: recheck.document(_har(Path(d) / name, entries=SUBS, html=html), REPO)  # noqa: E731
+        base = doc("b.har.gz", full)
+        assert recheck.same_document(base, doc("same.har.gz", full)) == ""
+        # A nonce in the middle that shortens the document is not an early end.
+        assert recheck.same_document(base, doc("nonce.har.gz", full.replace("x" * 20, "", 1))) == ""
+        why = recheck.same_document(base, doc("cut.har.gz", full[: int(len(full) * 0.95)]))
+        assert "does not end" in why, why
 
 
 def test_a_candidate_that_changed_its_request_shape_is_no_verdict():
