@@ -954,6 +954,7 @@ impl Inspector {
             // The transport error's own text can name hosts and paths; its
             // request's `failure` record has the stage.
             ScriptOutcome::FetchFailed(FetchFailure::Transport(_)) => ("fetch_failed", Some("network".to_string())),
+            ScriptOutcome::FetchFailed(FetchFailure::Cors(_)) => ("fetch_failed", Some("CORS".to_string())),
             ScriptOutcome::OverBudget if end.started => ("stopped", Some("script budget".to_string())),
             ScriptOutcome::OverBudget => {
                 ("over_budget", Some("script budget spent before it started".to_string()))

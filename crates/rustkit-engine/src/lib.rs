@@ -3226,6 +3226,9 @@ pub enum FetchFailure {
     /// No usable HTTP response: a network-level failure, a request the
     /// page's fetch policy refused, or a body that could not be read.
     Transport(String),
+    /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
+    /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
+    Cors(String),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3239,6 +3242,7 @@ impl std::fmt::Display for FetchFailure {
                 None => write!(f, "HTTP {status}"),
             },
             FetchFailure::Transport(message) => f.write_str(message),
+            FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
         }
     }
 }
@@ -3271,7 +3275,8 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
             || matches!(record.source.as_str(), "timers" | "network" | "importmap");
         let lost_in_chromium_too = matches!(
             record.outcome,
-            ScriptOutcome::Nomodule | ScriptOutcome::FetchFailed(FetchFailure::Status(_))
+            ScriptOutcome::Nomodule
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })
@@ -10938,7 +10943,7 @@ impl Engine {
                                         if let Some(guard) = guard {
                                             guard.received(&response).fail(FailureStage::Cors, "CORS refused");
                                         }
-                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(format!("CORS: {why}"))))
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
                                     }
                                     Ok(Ok(response)) if response.ok() => {
                                         // A crossorigin script the CORS check allowed is reported in full.
@@ -11519,10 +11524,15 @@ impl Engine {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
-                    // A classic script that will not run: logged in its place.
+                    // A classic script that will not run: logged in its place. One the CORS check refused
+                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
+                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
-                    facts.ended(&inspector, &record, None, None);
+                    facts.ended(&inspector, &record, None, cors.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
+                    if let (true, Some(bindings)) = (cors, slot.as_ref()) {
+                        let _ = bindings.fire_script_event(node_id, "error");
+                    }
                     continue;
                 }
             };
