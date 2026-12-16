@@ -295,6 +295,48 @@ mod tests {
         );
     }
 
+    fn origin_of(r: &Request) -> Option<String> {
+        sent(r).into_iter().find(|(k, _)| k == "origin").map(|(_, v)| v)
+    }
+
+    /// CORS-ORIGIN-HEADER (chrome-148.json `origin`): an element's CORS request (module script, font,
+    /// `<script crossorigin>`) sends the page's origin, same-origin included; a same-origin fetch() or XHR
+    /// GET does not, a cross-origin one does; no-cors requests and navigations never do.
+    #[test]
+    fn cors_requests_send_origin_as_chrome_148_does() {
+        let page = "https://www.example.com/page";
+        let mut module = req("https://www.example.com/m.js", Some(page), RequestDestination::Script);
+        module.mode = Some(RequestMode::Cors);
+        assert_eq!(origin_of(&module).as_deref(), Some("https://www.example.com"), "module script");
+        let font = req("https://www.example.com/f.woff2", Some(page), RequestDestination::Font);
+        assert_eq!(origin_of(&font).as_deref(), Some("https://www.example.com"), "font");
+        let cross_font = req("https://cdn.other.test/f.woff2", Some(page), RequestDestination::Font);
+        assert_eq!(origin_of(&cross_font).as_deref(), Some("https://www.example.com"), "cross-origin font");
+
+        let fetch = req("https://www.example.com/api", Some(page), RequestDestination::Fetch);
+        assert_eq!(origin_of(&fetch), None, "same-origin fetch() GET");
+        let xhr = req("https://www.example.com/api", Some(page), RequestDestination::Xhr);
+        assert_eq!(origin_of(&xhr), None, "same-origin XHR GET");
+        let cross_fetch = req("https://api.other.test/x", Some(page), RequestDestination::Fetch);
+        assert_eq!(origin_of(&cross_fetch).as_deref(), Some("https://www.example.com"), "cross-origin fetch()");
+
+        let classic = req("https://www.example.com/c.js", Some(page), RequestDestination::Script);
+        assert_eq!(origin_of(&classic), None, "no-cors classic script");
+        let nav = req("https://www.example.com/next", Some(page), RequestDestination::Document);
+        assert_eq!(origin_of(&nav), None, "navigation");
+        let orphan = req("https://www.example.com/f.woff2", None, RequestDestination::Font);
+        assert_eq!(origin_of(&orphan), None, "no document: no origin to send");
+    }
+
+    #[test]
+    fn an_origin_the_caller_set_stays() {
+        let mut r = req("https://api.other.test/x", Some("https://www.example.com/"), RequestDestination::Fetch);
+        r.headers.insert("origin", HeaderValue::from_static("https://set.by.caller"));
+        let mut h = r.headers.clone();
+        apply(&r, &mut h);
+        assert_eq!(h.get("origin").unwrap(), "https://set.by.caller");
+    }
+
     #[test]
     fn a_header_the_caller_set_stays() {
         let r = req(
