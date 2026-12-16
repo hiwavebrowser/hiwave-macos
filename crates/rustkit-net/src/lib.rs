@@ -1645,6 +1645,59 @@ mod replay_proxy_tests {
         (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
     }
 
+    /// As `stub_replay_proxy`, logging each request's original URL with its Sec-Fetch-Dest and -Site.
+    async fn stub_replay_proxy_metadata() -> (Url, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String, String)>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let field = |name: &str| {
+                        text.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("").trim().to_string()
+                    };
+                    let original = field("x-original-url: ");
+                    log.lock().unwrap().push((original.clone(), field("sec-fetch-dest: "), field("sec-fetch-site: ")));
+                    let reply = if original == "http://a.test/" {
+                        "HTTP/1.1 301 Moved Permanently\r\nlocation: http://www.a.test/home\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    } else {
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+                    };
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+    }
+
+    /// R1 nit on #1936: a hop followed under replay keeps the request's destination, and its
+    /// Sec-Fetch-Site is the chain's (judged on the original URLs, not the loopback proxy), as live.
+    /// Run by `cargo test -p rustkit-net --lib replay_proxy_tests`.
+    #[tokio::test]
+    async fn a_replayed_redirect_keeps_the_destination_and_the_chain_site() {
+        let (proxy, seen) = stub_replay_proxy_metadata().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let loader = ResourceLoader::new(config).unwrap();
+        let mut script = Request::get(Url::parse("http://a.test/").unwrap());
+        script.destination = RequestDestination::Script;
+        script.referrer = Some(Url::parse("http://a.test/page").unwrap());
+        let response = loader.fetch(script).await.expect("replayed");
+        assert_eq!(response.url.as_str(), "http://www.a.test/home");
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![s("http://a.test/", "script", "same-origin"), s("http://www.a.test/home", "script", "same-site")]
+        );
+    }
+
     /// REPLAY-REDIRECT-ABSOLUTE: a replayed 301 to an absolute host is followed back through the proxy.
     #[tokio::test]
     async fn a_replayed_redirect_to_an_absolute_host_goes_back_through_the_proxy() {
