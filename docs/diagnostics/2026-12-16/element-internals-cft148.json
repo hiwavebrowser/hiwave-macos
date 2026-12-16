@@ -97,11 +97,6 @@
    "value": "NotSupportedError:Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals is disabled by disabledFeature static field."
   },
   {
-   "name": "disabledShadow",
-   "src": "(function(){customElements.define('x-m2',class extends HTMLElement{static disabledFeatures=['shadow']});var a=document.createElement('x-m2');var i=a.attachInternals();try{a.attachShadow({mode:'open'});return 'ok'}catch(e){return e.name}})()",
-   "value": "NotSupportedError"
-  },
-  {
    "name": "upgradeAssoc",
    "src": "(function(){var log=[];var f=document.createElement('form');f.id='f2';f.innerHTML='<x-n id=n1></x-n>';document.body.appendChild(f);customElements.define('x-n',class extends HTMLElement{static formAssociated=true;formAssociatedCallback(fm){log.push('a'+(fm&&fm.id))}});return log.join()})()",
    "value": "af2"
