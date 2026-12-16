@@ -79,8 +79,8 @@ impl Registry {
     /// No room for another worker: [`MAX_WORKERS`] handles are held, live or self-closed, and terminated ones that
     /// are still stuck in native code included (a terminate-and-respawn loop must not grow the thread count without bound).
     fn full(&self) -> bool {
-        // Handles, not threads: a worker that closed itself keeps its handle (and queued messages) until the page
-        // terminates it, so only the terminated ones that have ended are let go.
+        // Handles, not threads: a worker that closed itself keeps its handle (and queued messages) until the page's poll
+        // delivers its messages or the page terminates it; only terminated ones that have ended are let go.
         self.ending.borrow_mut().retain(|t| !t.is_finished());
         self.workers.borrow().len() + self.ending.borrow().len() >= MAX_WORKERS
     }
@@ -473,7 +473,7 @@ mod cap_tests {
     /// 64 workers that closed themselves (a synchronous loop of `new Worker`, each posting and closing) still hold
     /// their handles, so the 65th is refused with no poll in between.
     #[test]
-    fn self_closed_workers_hold_their_places_until_terminated() {
+    fn self_closed_workers_hold_their_places_until_polled_or_terminated() {
         let reg = Registry::default();
         for id in 0..MAX_WORKERS as u64 {
             let (to, _rx) = mpsc_channel();
