@@ -47,8 +47,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
 
-# Live-variant sites: their live captures change between loads, so a flip there is settled on replay.
-FLAKES = ("walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube", "x", "microsoft")
+# Live-variant sites: their live captures change between loads, so a flip there is settled on replay. The list is
+# live_variant.txt (the gate store's live-variant.txt replaces it, as in the A/B stage).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import live_variant  # noqa: E402
+import store  # noqa: E402
+
+FLAKES = live_variant.load(store.default_root())
 CHECKS = ("loads", "readable", "looks_right")
 CHROME_WORDS_UNSTABLE = 0.15  # rule 1: Chrome's words moved more than this share of the larger arm
 RUSTKIT_WORDS_STEADY = 0.05   # rule 2: RustKit's words within this share of the larger arm

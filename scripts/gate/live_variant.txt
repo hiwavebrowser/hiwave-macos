@@ -1,0 +1,15 @@
+# Live-variant sites (LIVE-VARIANT-LIST): their live captures change between loads, so a mover there is settled on
+# replay, not counted. Read by the A/B stage (stages.py, with the batch file's `ab_flakes` added) and by RS-PAIR
+# (rs_pair.py FLAKES). Deliberately NOT part of a batch config: editing it does not change the config digest, so a
+# run resumes as it was. The gate store's live-variant.txt, when present, replaces this file (the lead's quick edit;
+# carry it here in a PR). One site id per line; '#' starts a comment.
+# Was: config.py ab_flakes default + rs_pair.py FLAKES (their union; the A/B gains x and microsoft). Batch 230's
+# batch-only instagram and wikipedia are left out: the replay recheck settles such movers per run.
+walmart
+netflix
+linkedin
+yahoo
+facebook
+youtube
+x
+microsoft

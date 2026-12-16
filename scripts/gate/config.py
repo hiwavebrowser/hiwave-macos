@@ -131,7 +131,8 @@ class Batch:
     rw_passes: int = 2
     rw_total: int = 573
     rw_set: str = "full"   # "smoke": one pass of scripts/gate/rw_smoke.txt per batch (the full suite runs nightly)
-    ab_flakes: list[str] = field(default_factory=lambda: ["walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube"])
+    # Extra live-variant sites for this batch only; the standing list is live_variant.txt (outside the digest).
+    ab_flakes: list[str] = field(default_factory=list)
     ab_skip: list[str] = field(default_factory=lambda: ["cnn"])
     # DETERMINISTIC-AB: the clock the A/B captures on. "real" (the default until a batch side by side has
     # shown the pinned clock's flake count and wall time), "pinned" (parity-capture --deterministic-clock),

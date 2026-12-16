@@ -668,6 +668,16 @@ def ab_cut_notes(text, n_sites):
     return out
 
 
+def ab_flakes(ctx) -> set:
+    """The A/B's live-variant sites: live_variant.txt (or the store's override) plus the batch file's ab_flakes.
+    The list is outside the batch config, so editing it never changes the config digest (LIVE-VARIANT-LIST)."""
+    import live_variant
+    src = live_variant.source(ctx.store.root)
+    flakes = set(live_variant.load(ctx.store.root)) | set(ctx.batch.ab_flakes)
+    ctx.note("A/B live-variant sites (%s%s): %s" % (src, " + batch ab_flakes" if ctx.batch.ab_flakes else "", ", ".join(sorted(flakes))))
+    return flakes
+
+
 def stage_ab(ctx) -> bool:
     sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
@@ -676,12 +686,13 @@ def stage_ab(ctx) -> bool:
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
+    flakes = ab_flakes(ctx)
     for line in ab_cut_notes(table.read_text(), len(sites)):
         ctx.log(line)
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
             continue
-        if r["site"] in ctx.batch.ab_flakes:
+        if r["site"] in flakes:
             ctx.log("NOTE-JUDGE A/B mover %s is a known live-variant site: settle it on offline replay (gate.py replay %s)" % (r["site"], r["site"]))
         elif ctx.batch.movers_allowed():
             ctx.log("NOTE-JUDGE A/B mover %s: replay it offline, then bisect with bins/pc-after<pr> and judge vs Chrome 148" % r["site"])
