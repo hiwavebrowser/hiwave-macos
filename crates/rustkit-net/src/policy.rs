@@ -1021,6 +1021,8 @@ impl FetchPolicy {
             RequestDestination::Script => RequestDestination::Script,
             _ => RequestDestination::Fetch,
         };
+        // Sec-Fetch-Mode is the script's own mode (fetch(), XHR; module scripts are CORS).
+        request.mode = Some(req.mode);
         // Cookies go with a request to the page's own origin that asked for
         // credentials, and nowhere else.
         request.credentials = match req.credentials {
@@ -1089,6 +1091,7 @@ impl FetchPolicy {
         request.method = Method::OPTIONS;
         request.headers = h;
         request.destination = RequestDestination::Fetch;
+        request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
         request.referrer = Some(self.page_url.clone());

@@ -27,6 +27,7 @@ use url::Url;
 pub mod cache;
 pub mod download;
 pub mod encoding;
+pub mod fetch_metadata;
 pub mod har;
 pub mod intercept;
 pub mod policy;
@@ -179,6 +180,9 @@ impl Default for RequestId {
 pub enum RequestDestination {
     /// Top-level navigation HTML.
     Document,
+    /// A nested browsing context's document (`<iframe src>`): `Sec-Fetch-Dest: iframe`. The shield and
+    /// its census treat it as `Other`, as before it had a destination of its own.
+    Iframe,
     /// External stylesheet.
     Style,
     /// External script.
@@ -208,6 +212,9 @@ pub struct Request {
     /// has not said. Conservative default: unknown types still hit the
     /// shield, just without type-specific rules.
     pub destination: RequestDestination,
+    /// The request's mode when the caller has one (fetch(), XHR, module scripts); `None` takes the
+    /// destination's (`fetch_metadata::mode`). Only `Sec-Fetch-Mode` reads it.
+    pub mode: Option<policy::RequestMode>,
     /// The URL of the document that made the request. The `Referer` header
     /// is derived from it through `referrer_policy`; this URL itself is
     /// never sent as-is.
@@ -231,6 +238,7 @@ impl Request {
             referrer: None,
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
+            mode: None,
             is_replay_proxied: false,
         }
     }
@@ -248,6 +256,7 @@ impl Request {
             referrer: None,
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
+            mode: None,
             is_replay_proxied: false,
         }
     }
@@ -983,6 +992,9 @@ impl ResourceLoader {
 
         // Build headers for rustkit-http request
         let mut headers = request.headers.clone();
+
+        // Fetch Metadata and Accept by destination (REQUEST-DEST-HEADERS); a header the caller set stays.
+        fetch_metadata::apply(&request, &mut headers);
 
         // Add Accept-Language
         if let Ok(val) = HeaderValue::try_from(&self.config.accept_language) {

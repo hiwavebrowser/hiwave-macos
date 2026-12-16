@@ -191,3 +191,42 @@ async fn post_after_301_to_another_origin_is_a_get_with_a_trimmed_referer() {
     }
     assert_eq!(next.headers.get("referer"), Some(&format!("http://127.0.0.1:{port}/")));
 }
+
+/// REQUEST-DEST-HEADERS: a GET whose caller set its Fetch Metadata (a script, an image) keeps it
+/// across the hop, with `Sec-Fetch-Site` recomputed for the new URL; a plain GET still carries
+/// nothing, and the transport adds its navigation defaults again.
+#[test]
+fn a_redirected_subresource_keeps_its_fetch_metadata() {
+    let mut h = HeaderMap::new();
+    for (n, v) in [
+        ("accept", "*/*"),
+        ("sec-fetch-dest", "script"),
+        ("sec-fetch-mode", "no-cors"),
+        ("sec-fetch-site", "same-origin"),
+        ("cookie", "a=1"),
+    ] {
+        h.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
+    }
+    let from = Url::parse("https://www.example.com/a.js").unwrap();
+    let to = Url::parse("https://cdn.other.test/a.js").unwrap();
+    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to);
+    assert_eq!((m, body), (Method::GET, None));
+    let got: Vec<(String, String)> =
+        next.iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string())).collect();
+    assert_eq!(
+        got,
+        vec![
+            ("accept".to_string(), "*/*".to_string()),
+            ("sec-fetch-dest".to_string(), "script".to_string()),
+            ("sec-fetch-mode".to_string(), "no-cors".to_string()),
+            ("sec-fetch-site".to_string(), "cross-site".to_string()),
+        ]
+    );
+    // A navigation the transport defaulted: nothing carried, as before.
+    let plain = HeaderMap::new();
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to).1.is_empty());
+    // The navigation defaults stay off once the caller owns the metadata.
+    assert_eq!(header_default("sec-fetch-user", Some("?1"), &next), None);
+    assert_eq!(header_default("upgrade-insecure-requests", Some("1"), &next), None);
+    assert_eq!(header_default("sec-fetch-user", Some("?1"), &plain), Some("?1"));
+}

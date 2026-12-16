@@ -26,6 +26,7 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
+pub mod fetch_site;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
@@ -62,7 +63,30 @@ fn redirect_request(
     };
     if (method == Method::GET || method == Method::HEAD) && body.is_none() {
         let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
-        return (next, HeaderMap::new(), None);
+        // A request whose caller set its Fetch Metadata keeps it, and its Accept, across the hop:
+        // a redirected script is still a script. `Sec-Fetch-Site` only loses trust along the chain.
+        let mut kept = HeaderMap::new();
+        if headers.contains_key("sec-fetch-dest") {
+            for name in [
+                "accept",
+                "accept-language",
+                "sec-fetch-dest",
+                "sec-fetch-mode",
+                "sec-fetch-user",
+                "upgrade-insecure-requests",
+            ] {
+                if let Some(v) = headers.get(name) {
+                    kept.insert(HeaderName::from_static(name), v.clone());
+                }
+            }
+            if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+                kept.insert(
+                    HeaderName::from_static("sec-fetch-site"),
+                    HeaderValue::from_static(fetch_site::after_redirect(site, from, to)),
+                );
+            }
+        }
+        return (next, kept, None);
     }
     let code = status.as_u16();
     let becomes_get = ((code == 301 || code == 302) && method == Method::POST) || code == 303;
@@ -92,6 +116,19 @@ fn redirect_request(
         }
     }
     (next_method, next, next_body)
+}
+
+/// The transport's default for a known header, or `None` to send none. A caller that set
+/// `Sec-Fetch-Dest` owns the request's Fetch Metadata (rustkit-net's `fetch_metadata`), so the
+/// navigation defaults (`Upgrade-Insecure-Requests`, `Sec-Fetch-*`) stay off: a script, a stylesheet
+/// or an XHR is not a top-level navigation (REQUEST-DEST-HEADERS).
+fn header_default(name: &str, default: Option<&'static str>, headers: &HeaderMap) -> Option<&'static str> {
+    let navigation_only = name == "upgrade-insecure-requests" || name.starts_with("sec-fetch-");
+    if navigation_only && headers.contains_key("sec-fetch-dest") {
+        None
+    } else {
+        default
+    }
 }
 
 /// HTTP client errors.
@@ -966,7 +1003,7 @@ image/avif,image/webp,*/*;q=0.8",
                 .get(*name)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
-                .or_else(|| default.map(str::to_string));
+                .or_else(|| header_default(name, *default, headers).map(str::to_string));
             if let Some(v) = value {
                 writeln!(request, "{}: {}\r", canonical(name), v)?;
                 written.push(name);
@@ -1258,7 +1295,7 @@ image/avif,image/webp,*/*;q=0.8",
             .get(*name)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
-            .or_else(|| default.map(str::to_string));
+            .or_else(|| header_default(name, *default, headers).map(str::to_string));
         if let Some(v) = value {
             out.push((
                 HeaderName::from_static(*name),
