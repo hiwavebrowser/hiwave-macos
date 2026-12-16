@@ -1369,6 +1369,8 @@ mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
 mod live_turn_panic_tests;
 #[cfg(all(test, feature = "headless"))]
+mod lend_safe_point_tests;
+#[cfg(all(test, feature = "headless"))]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
@@ -11474,9 +11476,17 @@ impl Engine {
         serve: &mut Option<&mut ServeFn<'_>>,
         slot: &mut Option<DomBindings>,
         log: &mut Vec<ScriptRecord>,
+        poisoned: &Cell<bool>,
     ) {
         match (serve.is_some(), watch) {
             (true, Some(watch)) => {
+                // PANIC-LEND-AT-SAFE-POINT: a script of this load panicked, so the context may be left
+                // mid-call and must run no more script. The view is retired at the panic (here, before
+                // the bindings go back to it), not when the load ends: a click or an eval the window
+                // sent meanwhile is served at this safe point and would run in it.
+                if poisoned.get() {
+                    self.retire_script(id);
+                }
                 if let Some(view) = self.views.get_mut(&id) {
                     view.bindings = slot.take();
                 }
@@ -11710,7 +11720,7 @@ impl Engine {
                 // navigation it raises the interrupt word, and the old
                 // page's queue can no longer be read.
                 let queued = if leaving { Self::take_queued_requests(slot) } else { Vec::new() };
-                feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log)).await;
+                feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log, poisoned)).await;
                 frame_at = std::time::Instant::now();
                 self.send_leaving_requests(id, queued, &policy, &loader, &inspector, watch);
             }
@@ -11738,7 +11748,7 @@ impl Engine {
                 let arrived = nav_cancel::unless_cancelled(watch, feed.wait_for(position, tick)).await;
                 drop(waiting);
                 if arrived == Some(false) {
-                    feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log)).await;
+                    feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log, poisoned)).await;
                     frame_at = std::time::Instant::now();
                 }
             };
@@ -12067,7 +12077,7 @@ impl Engine {
             && slot.as_ref().is_some_and(|bindings| bindings.navigation_requested())
         {
             let queued = Self::take_queued_requests(slot);
-            feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log)).await;
+            feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log, poisoned)).await;
             self.send_leaving_requests(id, queued, &policy, &loader, &inspector, watch);
         }
         if poisoned.get() || nav_cancel::cancelled(watch) {
