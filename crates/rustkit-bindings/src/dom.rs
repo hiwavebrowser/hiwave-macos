@@ -502,6 +502,11 @@ pub(crate) struct DomHost {
     /// What asked for each of `navigation_requests` (its kind: `link`, `assign`,
     /// `replace`, `reload`, `refresh`) and the page's frames then (NAV-FORMS).
     navigation_initiators: Vec<(String, Vec<rustkit_js::ScriptFrame>)>,
+    /// Each of `navigation_requests`' own referrer policy: a link's `rel=noreferrer` or
+    /// `referrerpolicy`, else empty (the page's).
+    navigation_policies: Vec<String>,
+    /// The policy of the last navigation request taken (`DomBindings::take_navigation_referrer_policy`).
+    taken_policy: Option<String>,
     /// The page's frames when each of `submit_requests` was made.
     submit_frames: Vec<Vec<rustkit_js::ScriptFrame>>,
     /// The initiators of the last requests taken: of the last navigation, and of the
@@ -1225,6 +1230,8 @@ impl DomHost {
         self.parser_stopped = false;
         self.stopped_writes.clear();
         self.navigation_initiators.clear();
+        self.navigation_policies.clear();
+        self.taken_policy = None;
         self.submit_frames.clear();
         self.taken_initiators = (None, None);
         self.inserted_scripts.clear();
@@ -1258,6 +1265,7 @@ impl DomHost {
     pub(crate) fn stop_script_navigations(&mut self) {
         self.navigation_requests.clear();
         self.navigation_initiators.clear();
+        self.navigation_policies.clear();
         self.submit_requests.clear();
         self.submit_frames.clear();
         self.stop_requested = true;
@@ -1300,8 +1308,14 @@ impl DomHost {
     pub(crate) fn take_navigation_requests(&mut self) -> Vec<(String, bool)> {
         if !self.navigation_requests.is_empty() {
             self.taken_initiators.0 = std::mem::take(&mut self.navigation_initiators).pop();
+            self.taken_policy = std::mem::take(&mut self.navigation_policies).pop().filter(|p| !p.is_empty());
         }
         std::mem::take(&mut self.navigation_requests)
+    }
+
+    /// The own referrer policy of the last navigation request taken, once (None: the page's).
+    pub(crate) fn take_navigation_referrer_policy(&mut self) -> Option<String> {
+        self.taken_policy.take()
     }
 
     pub(crate) fn take_inserted_scripts(&mut self) -> Vec<crate::InsertedScript> {
@@ -4109,14 +4123,14 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `navigate(url, replace, kind)`: script asked for another document at this
+    // `navigate(url, replace, kind, policy)`: script asked for another document at this
     // absolute URL, replacing the current history entry or not; `kind` says what
-    // asked (`link`, `assign`, `replace`, `reload`, `refresh`). Nothing navigates
-    // here; the embedder takes the request.
+    // asked (`link`, `assign`, `replace`, `reload`, `refresh`); `policy` is a link's
+    // own referrer policy, or empty. Nothing navigates here; the embedder takes the request.
     let h = host.clone();
     runtime.register_host_function_with_stack(
         "__rustkit_dom_navigate",
-        3,
+        4,
         Box::new(move |args, frames| {
             if let Some(JsValue::String(url)) = args.first() {
                 let replace = matches!(args.get(1), Some(JsValue::Boolean(true)));
@@ -4125,8 +4139,13 @@ pub(crate) fn install(
                     _ => "assign".to_string(),
                 };
                 let mut host = h.borrow_mut();
+                let policy = match args.get(3) {
+                    Some(JsValue::String(policy)) => policy.clone(),
+                    _ => String::new(),
+                };
                 host.navigation_requests.push((url.clone(), replace));
                 host.navigation_initiators.push((kind, frames));
+                host.navigation_policies.push(policy);
                 drop(host);
                 crate::note_location(url, replace);
             }

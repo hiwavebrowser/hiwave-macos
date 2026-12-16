@@ -7517,8 +7517,15 @@ impl Engine {
     /// not return to the page that reloaded or refreshed itself.
     pub fn take_script_navigation_with_replace(&mut self, id: EngineViewId) -> Option<(String, bool)> {
         let taken = self.take_script_navigation_inner(id);
+        // A link's own referrer policy, taken with its request (an invalid one leaves the page's).
+        let own = self
+            .views
+            .get(&id)
+            .and_then(|v| v.bindings.as_ref())
+            .and_then(|b| b.take_navigation_referrer_policy())
+            .and_then(|p| p.parse::<ReferrerPolicy>().ok());
         if let Some((url, _)) = &taken {
-            self.hold_nav_initiator(id, url);
+            self.hold_nav_initiator(id, url, own);
         }
         taken
     }
@@ -7545,7 +7552,8 @@ impl Engine {
     /// Hold who started the navigation to `url` for its load (NAV-INITIATOR-METADATA): this page, its
     /// referrer policy, and whether it has transient user activation now. The embedder loads the URL it
     /// was handed next; any other load (typed, history) has no initiator and reads as the user's.
-    fn hold_nav_initiator(&mut self, id: EngineViewId, url: &str) {
+    /// `own`: the link's referrer policy, over the page's.
+    fn hold_nav_initiator(&mut self, id: EngineViewId, url: &str, own: Option<ReferrerPolicy>) {
         let referrer = self.subresource_referrer(id);
         let Some(view) = self.views.get(&id) else { return };
         let (Ok(url), Some(from)) = (Url::parse(url), referrer.url.clone()) else { return };
@@ -7553,7 +7561,7 @@ impl Engine {
         *view.nav_initiator.borrow_mut() = Some(NavInitiator {
             url,
             from,
-            policy: referrer.policy,
+            policy: own.unwrap_or(referrer.policy),
             user,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
