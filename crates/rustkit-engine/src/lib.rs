@@ -1365,6 +1365,8 @@ mod inert_sheet_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
+mod live_turn_panic_tests;
+#[cfg(all(test, feature = "headless"))]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
@@ -2075,6 +2077,10 @@ struct DocState {
     initial_layout_deferred: bool,
     /// What the current document's scripts did on load (see [`ScriptRecord`]).
     script_log: Vec<ScriptRecord>,
+    /// A panic came out of this document's JS (a live turn's timers): the context may be left mid-call
+    /// (a frame pushed, the realm and recursion depth unrestored), so no more script runs in it. The load
+    /// paths stop at their own `poisoned`; this is the same for the turns after the load.
+    script_retired: bool,
     /// The document response's `Referrer-Policy` header, if it had a valid one.
     header_referrer_policy: Option<ReferrerPolicy>,
     /// Every image URL the last full `load_images` pass and the post-script
@@ -3863,6 +3869,21 @@ pub(crate) mod link_event_tests_hook {
     }
 }
 
+/// A test's way to make a live turn's timers panic: a timer slice that panics before it runs anything,
+/// so the timers it held are still due on the next turn (LIVE-TURN-PANIC-RETIRE).
+#[cfg(test)]
+pub(crate) mod timer_turn_tests_hook {
+    use std::cell::Cell;
+    thread_local! {
+        pub(crate) static PANIC_NEXT: Cell<bool> = const { Cell::new(false) };
+    }
+    pub(crate) fn before_timers() {
+        if PANIC_NEXT.with(|n| n.replace(false)) {
+            panic!("timer_turn_tests_hook: the timers panic");
+        }
+    }
+}
+
 /// Run `body` as one script execution. With no budget installed, `body`
 /// just runs. The watchdog, when interruption is on, is armed for this
 /// call and disarmed before it returns, including when `body` panics.
@@ -5080,6 +5101,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5224,6 +5246,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5385,6 +5408,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -9074,6 +9098,9 @@ impl Engine {
         let Some(bindings) = view.doc.bindings.as_ref() else {
             return out;
         };
+        if view.doc.script_retired {
+            return out;
+        }
         let policy = view.doc.script_policy.clone();
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
@@ -9115,6 +9142,7 @@ impl Engine {
         // the timers still due run on the next one. Both the content thread
         // and the flag-off live loop use this turn; a handful of timers
         // that finish inside the budget still run together, as before.
+        let mut retired = false;
         let timer_stopped = if defer_post_load_timers {
             false
         } else {
@@ -9130,6 +9158,8 @@ impl Engine {
             let (timers, timer_stopped) = with_script_js(bindings, || {
                 let _job = rustkit_js::DiagJob::enter("timer");
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::before_timers();
                     let (ran, yielded) = if real_clock {
                         bindings.advance_real_timers_for_frame_since(
                             elapsed_ms,
@@ -9152,7 +9182,10 @@ impl Engine {
                     }
                     threw.push(("timers", ScriptOutcome::Threw(e.to_string())));
                 }
-                Err(_) => threw.push(("timers", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("timers", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    retired = true;
+                }
             }
             if tracing {
                 LINKS_TRACE.with(|t| {
@@ -9165,6 +9198,17 @@ impl Engine {
             inspector_glue::drain_errors(bindings, &view.inspector, "timers");
             timer_stopped
         };
+        // A panic out of the timers: the context may be left mid-call, so nothing else runs script in
+        // it this turn or any later one (the load paths stop at `poisoned`). The error is logged as a
+        // load-time panic is, and no timer is due on a retired view.
+        if retired {
+            view.doc.script_retired = true;
+            for (source, outcome) in threw.drain(..) {
+                let record = ScriptRecord { source: source.to_string(), bytes: 0, elapsed_ms: 0, outcome };
+                inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
+            }
+            return out;
+        }
         out.yielded_for_frame = frame_yield.get();
         // The animation clock is the document timeline as the timers left
         // it (TIMELINE2: the frame's time once this turn's frame ran), so
