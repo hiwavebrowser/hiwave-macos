@@ -31,11 +31,12 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
    candidate's alone included: the cap, not a slowdown, so never lost. The same holds for the
    app-budget arm: a memory cut on either run's arm leaves the arm's rows out, as a note.
 
-9. With `--recheck BASE_BIN CAND_BIN WORKTREE` (REPLAY-FIRST, #1934), every site with a loss (any of the
-   above, `:cut` and `:app-budget:` included) is settled on replay before the verdict, at most
-   recheck.MAX_RECHECKS sites: one live HAR with BASE_BIN (under <out-dir>/recheck/har/), then each binary
-   replayed twice through the worktree's tools/replay/server.py. All four frames byte-identical: the site's
-   losses are a live variant (a note), not lost. Frames that differ, no verdict, or past the cap: lost as before.
+9. With `--recheck BASE_BIN CAND_BIN WORKTREE` (REPLAY-FIRST, #1934), a site's frame and text losses
+   (`readable`, `looks_right`, primary arm) are settled on replay before the verdict, at most
+   recheck.MAX_RECHECKS sites, under recheck.py's guards (both binaries served the same document live, every
+   replay ok, no candidate-only misses, four identical frames, base's replay anchored to its live board frame).
+   A live variant drops those losses (a note). `loads`, `:cut`, `:app-budget:` and `missing` losses are never
+   rechecked: the replay is local and untimed, so it cannot see them (R2 on #1934).
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
      [--recheck BASE_BIN CAND_BIN WORKTREE]
@@ -207,15 +208,24 @@ def load_run(d):
     return out
 
 
+RECHECKABLE = ("readable", "looks_right")  # what a local, untimed replay can reproduce
+
+
+def _recheckable(item: str) -> bool:
+    parts = item.split(":")
+    return len(parts) == 2 and parts[1] in RECHECKABLE
+
+
 def apply_recheck(res, base, settle, cap=None):
-    """Rule 9: `settle(site_id, url)` returns (recheck kind, verdict line) for each site with a loss, in
-    order, at most `cap` sites (recheck.MAX_RECHECKS). A LIVE_VARIANT site's losses leave `lost` as a note."""
+    """Rule 9: `settle(site_id, url)` returns (recheck kind, verdict line) for each site with a frame or text
+    loss, in order, at most `cap` sites (recheck.MAX_RECHECKS). A LIVE_VARIANT site's frame and text losses
+    leave `lost` as a note; its other losses stay."""
     import recheck
     budget = recheck.Budget(recheck.MAX_RECHECKS if cap is None else cap)
     sites = []
     for item in res["lost"]:
         sid = item.split(":", 1)[0]
-        if sid not in sites:
+        if _recheckable(item) and sid not in sites:
             sites.append(sid)
     for sid in sites:
         url = (base.get(sid) or {}).get("url")
@@ -228,8 +238,8 @@ def apply_recheck(res, base, settle, cap=None):
         kind, line = settle(sid, url)
         res["notes"].append("%s: %s" % (sid, line))
         if kind == recheck.LIVE_VARIANT:
-            gone = [x for x in res["lost"] if x.split(":", 1)[0] == sid]
-            res["lost"] = [x for x in res["lost"] if x.split(":", 1)[0] != sid]
+            gone = [x for x in res["lost"] if x.split(":", 1)[0] == sid and _recheckable(x)]
+            res["lost"] = [x for x in res["lost"] if x not in gone]
             res["notes"].append("%s: %s live-variant (replay identical), not lost" % (sid, gone))
     res["green"] = not res["lost"]
     return res
@@ -272,9 +282,12 @@ def main(argv=None):
         bb, cb, wt = (Path(x) for x in a.recheck)
         out = Path(a.out_dir) / "recheck"
 
+        import stages
+
         def settle(sid, url):
             return recheck.run(sid, url, [("base", bb), ("head", cb)], out / "har" / sid, out, wt,
-                               wt / "tools/replay/server.py", note=lambda line: print("  " + line))
+                               wt / "tools/replay/server.py", note=lambda line: print("  " + line),
+                               anchor=stages.anchored_to(bd / sid / "rustkit.ppm"))
         res = apply_recheck(res, base, settle)
     print(report(res))
     return 0 if res["green"] else 1

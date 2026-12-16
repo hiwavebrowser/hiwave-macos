@@ -17,34 +17,42 @@ MOVER = "%-12s within A 0.00%%  within B 0.00%%  across 3.10%% 3.20%% 3.10%% 3.0
 STILL = "%-12s within A 0.00%%  within B 0.00%%  across 0.00%% 0.00%% 0.00%% 0.00%%  failed: 0\n"
 
 
-def fakes(frames=None, har=True, cut=None):
-    """record/replay fakes: `frames` maps a binary's name to its replay frame hash; `cut` to a settle cut."""
+def fakes(frames=None, har=True, cut=None, status=None, misses=None):
+    """record/replay fakes, keyed by a binary's name or its folder's (the A/B's arms are both called
+    parity-capture): `frames` its replay frame hash, `cut` a settle cut, `status` replay.json's status,
+    `misses` the requests its replay asked for that the HAR lacked."""
     calls = {"record": 0, "replay": 0}
 
-    def record(base, url, hdir, wt):
+    def key(binary, table):
+        return next((k for k in (Path(binary).name, Path(binary).parent.name) if k in (table or {})), "")
+
+    def record(binary, url, hdir, wt):
         calls["record"] += 1
         return (Path(hdir) / "rustkit.har.gz", "HAR recorded") if har else (None, "no HAR (blocked)")
 
     def replay(binary, h, out, wt, server):
         calls["replay"] += 1
-        # keyed by the binary's name, or its folder's (the A/B's arms are both called parity-capture)
-        key = next((k for k in (Path(binary).name, Path(binary).parent.name) if k in (frames or {}) or k in (cut or {})), "")
-        return (frames or {}).get(key, "f00d"), (cut or {}).get(key)
+        return {"frame": (frames or {}).get(key(binary, frames), "f00d"), "ppm": Path(out) / "rustkit.ppm",
+                "cut": (cut or {}).get(key(binary, cut)), "status": (status or {}).get(key(binary, status), "ok"),
+                "misses": set((misses or {}).get(key(binary, misses), ()))}
     return record, replay, calls
 
 
-def go(**kw):
+SAME_DOCS = lambda a, b: ""  # noqa: E731
+
+
+def go(anchor=lambda ppm: True, docs=SAME_DOCS, **kw):
     record, replay, calls = fakes(**kw)
     kind, line = recheck.run("walmart", "https://example.test/", [("base", Path("base")), ("head", Path("head"))],
                              Path("/nonexistent/har"), Path("/nonexistent/out"), Path("/nonexistent/wt"), Path("server.py"),
-                             record=record, replay=replay)
+                             record=record, replay=replay, anchor=anchor, docs=docs)
     return kind, line, calls
 
 
 def test_four_identical_replays_are_a_live_variant():
     kind, line, calls = go()
     assert kind == recheck.LIVE_VARIANT and "byte-identical" in line
-    assert calls == {"record": 1, "replay": 4}
+    assert calls == {"record": 2, "replay": 4}
 
 
 def test_replays_that_differ_are_judged():
@@ -68,6 +76,66 @@ def test_a_recheck_that_breaks_is_no_verdict():
     kind, line = recheck.run("walmart", "https://example.test/", [("base", Path("b")), ("head", Path("h"))], Path("/x"),
                              Path("/x"), Path("/x"), Path("s"), record=record)
     assert kind == recheck.NO_VERDICT and "OSError" in line
+
+
+# ---- R2 on #1934: the three paths that laundered a real change into "live variant"
+
+def test_a_replay_that_was_blocked_or_failed_is_no_verdict():
+    for bad in ("blocked", "error"):
+        kind, line, _ = go(status={"head": bad})
+        assert kind == recheck.NO_VERDICT and "replay status" in line and bad in line, line
+
+
+def test_identical_frames_that_are_not_the_page_judged_are_no_verdict():
+    # A recording of a consent or challenge page replays identically in both arms: the anchor catches it.
+    kind, line, _ = go(anchor=lambda ppm: False)
+    assert kind == recheck.NO_VERDICT and "not the page judged" in line
+
+
+def test_a_candidate_with_misses_base_lacks_is_not_a_live_variant():
+    kind, line, _ = go(misses={"base": ["/img.png"], "head": ["/img.png", "/app.br.js"]})
+    assert kind == recheck.NO_VERDICT and "requests base did not" in line
+    # Misses both arms share are the HAR's own gaps (media), not a change.
+    assert go(misses={"base": ["/img.png"], "head": ["/img.png"]})[0] == recheck.LIVE_VARIANT
+
+
+def test_a_candidate_served_a_different_document_live_is_no_verdict():
+    kind, line, calls = go(docs=lambda a, b: "HTML size 1000 vs 2000 bytes")
+    assert kind == recheck.NO_VERDICT and "served a different document" in line and calls["replay"] == 0
+
+
+def test_same_document_compares_status_url_size_and_scripts():
+    doc = {"status": 200, "url": "https://s.test/", "size": 1000, "scripts": {"a", "b", "c", "d", "e"}}
+    assert recheck.same_document(doc, dict(doc)) == ""
+    assert "status" in recheck.same_document(doc, dict(doc, status=403))
+    assert "URL" in recheck.same_document(doc, dict(doc, url="https://s.test/consent"))
+    assert "size" in recheck.same_document(doc, dict(doc, size=1200))
+    assert recheck.same_document(doc, dict(doc, size=1050)) == ""
+    assert "scripts" in recheck.same_document(doc, dict(doc, scripts={"a", "x", "y", "z", "w"}))
+    assert "no HTML" in recheck.same_document(None, doc)
+
+
+STUB = """import json, sys
+from pathlib import Path
+a = sys.argv[1:]
+out = Path(a[a.index("--out") + 1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "replay.json").write_text(json.dumps({"status": "%s", "misses": 0}))
+sys.exit(%d)
+"""
+
+
+def test_replay_capture_starts_fresh_and_reads_status_and_exit_code():
+    with tempfile.TemporaryDirectory() as d:
+        wt, out = Path(d) / "wt", Path(d) / "out"
+        (wt / "scripts").mkdir(parents=True)
+        out.mkdir()
+        (out / "rustkit.ppm").write_bytes(b"P6 1 1 255 abc")  # a stale frame from an earlier attempt
+        (wt / "scripts/realsite_har.py").write_text(STUB % ("blocked", 1))
+        r = recheck.replay_capture(Path("bin"), Path("h.har.gz"), out, wt, Path("server.py"))
+        assert (r["frame"], r["status"]) == ("MISSING", "blocked")
+        (wt / "scripts/realsite_har.py").write_text(STUB % ("ok", 3))
+        assert recheck.replay_capture(Path("bin"), Path("h.har.gz"), out, wt, Path("server.py"))["status"] == "exit 3"
 
 
 def test_budget_caps_at_six():
@@ -98,10 +166,13 @@ class Ctx:
     note = log
 
 
-def run_stage(table, monkeypatch, **kw):
+def run_stage(table, monkeypatch, anchor=True, **kw):
     record, replay, calls = fakes(**kw)
     monkeypatch.setattr(recheck, "record_har", record)
     monkeypatch.setattr(recheck, "replay_capture", replay)
+    monkeypatch.setattr(recheck, "same_document", lambda a, b: "")
+    monkeypatch.setattr(recheck, "document", lambda har, wt: {})
+    monkeypatch.setattr(stages, "anchored_to", lambda live: (lambda ppm: anchor))
     with tempfile.TemporaryDirectory() as d:
         ctx = Ctx(Path(d), table)
         p = Path(d) / "ab.txt"
@@ -131,6 +202,12 @@ def test_ab_mover_with_no_har_is_still_red_with_a_note(monkeypatch):
     assert not ok and any("gave no verdict" in l for l in lines)
 
 
+def test_ab_mover_whose_replay_does_not_match_its_live_frame_is_still_red(monkeypatch):
+    # The fake stage writes no live frame, so the anchor cannot hold: no verdict, judged live.
+    ok, lines, _ = run_stage(MOVER % "bing", monkeypatch, anchor=False)
+    assert not ok and any("not the page judged" in l for l in lines)
+
+
 def test_ab_movers_past_the_cap_are_judged_live(monkeypatch):
     monkeypatch.setattr(recheck, "MAX_RECHECKS", 1)
     monkeypatch.setattr(recheck.Budget.__init__, "__defaults__", (1,))
@@ -141,28 +218,30 @@ def test_ab_movers_past_the_cap_are_judged_live(monkeypatch):
 
 
 def rs_res():
-    base = {"bing": {"url": "https://bing.test/"}, "zillow": {"url": "https://zillow.test/"}, "x": {}}
-    res = {"green": False, "lost": ["bing:readable", "bing:app-budget:loads", "zillow:cut", "x:loads"], "notes": [], "rows": []}
+    base = {s: {"url": "https://%s.test/" % s} for s in ("bing", "zillow", "yelp", "espn")}
+    base["x"] = {}
+    res = {"green": False, "notes": [], "rows": [],
+           "lost": ["bing:readable", "bing:app-budget:readable", "zillow:cut", "yelp:loads", "espn:looks_right", "x:readable"]}
     return base, res
 
 
-def test_rs_pair_recheck_drops_a_live_variant_sites_losses():
+def test_rs_pair_rechecks_frame_and_text_losses_only():
+    # R2 on #1934: a replay is local and untimed, so loads, :cut and :app-budget: losses are never rechecked.
     base, res = rs_res()
-    kinds = {"bing": recheck.LIVE_VARIANT, "zillow": recheck.DIFFER}
     seen = []
-    res = rs_pair.apply_recheck(res, base, lambda sid, url: (seen.append(sid), (kinds[sid], "line"))[1])
-    assert seen == ["bing", "zillow"]
-    assert res["lost"] == ["zillow:cut", "x:loads"] and not res["green"]
+    res = rs_pair.apply_recheck(res, base, lambda sid, url: (seen.append(sid), (recheck.LIVE_VARIANT, "line"))[1])
+    assert seen == ["bing", "espn"]
+    assert res["lost"] == ["bing:app-budget:readable", "zillow:cut", "yelp:loads", "x:readable"] and not res["green"]
     assert any("live-variant (replay identical), not lost" in n for n in res["notes"])
     assert any("x: no URL" in n for n in res["notes"])
 
 
 def test_rs_pair_recheck_turns_green_and_respects_the_cap():
     base, res = rs_res()
-    res["lost"] = ["bing:readable", "zillow:cut"]
+    res["lost"] = ["bing:readable", "espn:looks_right"]
     res = rs_pair.apply_recheck(res, base, lambda sid, url: (recheck.LIVE_VARIANT, "line"), cap=1)
-    assert res["lost"] == ["zillow:cut"]
-    assert any("zillow: past the 1 replay rechecks" in n for n in res["notes"])
+    assert res["lost"] == ["espn:looks_right"]
+    assert any("espn: past the 1 replay rechecks" in n for n in res["notes"])
     res["lost"] = []
     assert rs_pair.apply_recheck(res, base, lambda s, u: (recheck.LIVE_VARIANT, ""))["green"]
 

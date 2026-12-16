@@ -1,20 +1,33 @@
 """REPLAY-FIRST: settle a live-site mover on offline replay before it is judged (#1934).
 
-One live HAR is recorded with the base binary (kept in the gate store, never in git), then the base binary
-and the candidate's are each replayed twice through develop's `tools/replay/server.py`. If all four frames
-are byte-identical, the live difference was the site, not the change: the mover is a live variant for this
-run. Frames that differ, or a recheck that gives no verdict (no HAR, a replay cut short), leave the mover to
-be judged as before, with a note.
+One live HAR is recorded with the base binary and one with the candidate's (kept in the gate store, never in
+git). Then each binary replays base's HAR twice through develop's `tools/replay/server.py`. The mover is a
+live variant for this run only when every guard holds:
 
-Used by `gate.py replay` (one site, by hand), the A/B stage (every scored mover, at most MAX_RECHECKS
-per stage) and `rs_pair.py compare --recheck` (every site that would be lost, same cap).
+1. The two live recordings serve the same document: status, final URL, HTML size within 10%, and the same
+   page scripts (at least 80% shared). A candidate that changes what it asks for (headers, Accept-Encoding,
+   the UA) can be served a different page live, which base's HAR would hide (R2 on #1934).
+2. Every replay says `status: ok`, and none was cut short.
+3. The candidate's replays asked for nothing base's did not (`misses.txt`): a request the HAR does not hold
+   is the candidate fetching something else.
+4. All four replayed frames are byte-identical.
+5. The anchor: base's replayed frame is within ANCHOR_PCT of base's live frame from the stage that flagged the
+   mover, so the HAR is the page that stage judged (not a consent or challenge page recorded instead).
 
-The two steps that touch the network or a binary (`record` and `replay`) are parameters, so the gate
-tests run the logic with fakes (scripts/tests/test_gate_recheck.py).
+Anything else is no verdict or frames that differ, and the mover is judged on its live captures as before.
+
+Used by `gate.py replay` (one site, by hand; no anchor there), the A/B stage (every scored mover, at most
+MAX_RECHECKS per stage) and `rs_pair.py compare --recheck` (frame and text losses only, same cap).
+
+The steps that touch the network or a binary (`record` and `replay`) are parameters, so the gate tests run
+the logic with fakes (scripts/tests/test_gate_recheck.py).
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +35,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
 
-MAX_RECHECKS = 6  # per stage; movers past the cap are judged as before, with a NOTE-JUDGE
+MAX_RECHECKS = 6   # per stage; movers past the cap are judged as before, with a NOTE-JUDGE
+ANCHOR_PCT = 5.0   # base's replayed frame vs its live frame: the A/B's across-arm bound, in percent of pixels
+DOC_SIZE_TOL = 0.10
+SCRIPTS_SHARED = 0.80
 LIVE_VARIANT = "live-variant"
 DIFFER = "differ"
 NO_VERDICT = "no-verdict"
@@ -32,16 +48,16 @@ def _sha12(p: Path) -> str:
     return hashlib.sha1(p.read_bytes()).hexdigest()[:12]
 
 
-def record_har(base: Path, url: str, hdir: Path, wt: Path) -> tuple[Path | None, str]:
-    """Record `url` live with `base` into hdir/rustkit.har.gz (kept: a second recheck of the site in the
-    same batch replays the same HAR). Returns (the HAR or None, a shape-only note)."""
+def record_har(binary: Path, url: str, hdir: Path, wt: Path) -> tuple[Path | None, str]:
+    """Record `url` live with `binary` into hdir/rustkit.har.gz (kept: a second recheck of the site in the
+    same batch reuses it; the anchor shows it is still the page judged). Returns (the HAR or None, a note)."""
     hdir.mkdir(parents=True, exist_ok=True)
     har = hdir / "rustkit.har.gz"
     if har.exists():
         return har, "HAR from an earlier recheck"
     raw = hdir / "raw.har"
     try:
-        subprocess.run([str(base), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "30000",
+        subprocess.run([str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "30000",
                         "--dump-har", str(raw)], capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
         return None, "HAR capture timed out"
@@ -53,15 +69,63 @@ def record_har(base: Path, url: str, hdir: Path, wt: Path) -> tuple[Path | None,
     return har, "HAR recorded: %s entries, %s bytes" % (st.get("entries"), st.get("har_gz_bytes"))
 
 
-def replay_capture(binary: Path, har: Path, out: Path, wt: Path, server: Path) -> tuple[str, str | None]:
-    """Replay `har` with `binary` into `out`: (the frame's short hash or MISSING, why its settle was cut or None)."""
+def replay_capture(binary: Path, har: Path, out: Path, wt: Path, server: Path) -> dict:
+    """Replay `har` with `binary` into a fresh `out`: {frame (short hash or MISSING), ppm (path or None),
+    cut, status, misses (set of requests the HAR did not hold)}."""
+    shutil.rmtree(out, ignore_errors=True)
     try:
-        subprocess.run([sys.executable, "scripts/realsite_har.py", "replay", "--har", str(har), "--capture-bin", str(binary),
-                        "--out", str(out), "--server", str(server)], cwd=str(wt), capture_output=True, text=True, timeout=300)
+        p = subprocess.run([sys.executable, "scripts/realsite_har.py", "replay", "--har", str(har), "--capture-bin",
+                            str(binary), "--out", str(out), "--server", str(server)],
+                           cwd=str(wt), capture_output=True, text=True, timeout=300)
+        rc = p.returncode
     except subprocess.TimeoutExpired:
-        return "MISSING", None
+        rc = None
+    try:
+        res = json.loads((out / "replay.json").read_text())
+    except (OSError, ValueError):
+        res = {}
+    status = res.get("status") or ("timeout" if rc is None else "no replay.json (exit %s)" % rc)
+    if status == "ok" and rc != 0:
+        status = "exit %s" % rc
     f = out / "rustkit.ppm"
-    return (_sha12(f) if f.exists() else "MISSING"), capture_settle.dir_cut_reason(out)
+    misses = out / "misses.txt"
+    return {"frame": _sha12(f) if f.exists() else "MISSING", "ppm": f if f.exists() else None,
+            "cut": capture_settle.dir_cut_reason(out), "status": status,
+            "misses": set(l.strip() for l in misses.read_text().splitlines() if l.strip()) if misses.exists() else set()}
+
+
+def document(har_path: Path, wt: Path) -> dict | None:
+    """The served document of a recording: {status, url, size, scripts (set of script URLs without query)}."""
+    sys.path.insert(0, str(Path(wt) / "scripts"))
+    import realsite_har
+    with gzip.open(har_path, "rt", encoding="utf-8", errors="replace") as f:
+        har = json.load(f)
+    entries = (har.get("log") or {}).get("entries") or []
+    i = realsite_har._main_document_index(entries)
+    if i is None:
+        return None
+    doc = realsite_har.main_document(har)
+    scripts = {((e.get("request") or {}).get("url") or "").split("?")[0] for e in entries
+               if "javascript" in (((e.get("response") or {}).get("content") or {}).get("mimeType") or "")}
+    return {"status": entries[i]["response"].get("status"), "url": doc[0] if doc else None,
+            "size": len(doc[1]) if doc else 0, "scripts": scripts}
+
+
+def same_document(a: dict | None, b: dict | None) -> str:
+    """"" when two recordings serve the same document, else why not (shapes only)."""
+    if a is None or b is None:
+        return "no HTML document in %s recording" % ("base's" if a is None else "the candidate's")
+    if a["status"] != b["status"]:
+        return "document status %s vs %s" % (a["status"], b["status"])
+    if a["url"] != b["url"]:
+        return "the final document URL differs"
+    big = max(a["size"], b["size"]) or 1
+    if abs(a["size"] - b["size"]) / big > DOC_SIZE_TOL:
+        return "HTML size %d vs %d bytes" % (a["size"], b["size"])
+    union = a["scripts"] | b["scripts"]
+    if union and len(a["scripts"] & b["scripts"]) / len(union) < SCRIPTS_SHARED:
+        return "scripts shared %d of %d" % (len(a["scripts"] & b["scripts"]), len(union))
+    return ""
 
 
 def verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, str]:
@@ -82,33 +146,57 @@ def verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, st
 
 
 def run(site: str, url: str, arms: list[tuple[str, Path]], har_dir: Path, out_root: Path, wt: Path, server: Path,
-        note=lambda line: None, record=record_har, replay=replay_capture) -> tuple[str, str]:
-    """Record once (the first arm's binary), replay every arm twice. Returns (LIVE_VARIANT | DIFFER |
-    NO_VERDICT, the verdict line). `note` gets one shape-only line per step. A recheck that breaks (a tool
-    missing, a disk full) is no verdict, never a crash of the stage that asked for it."""
+        note=lambda line: None, record=record_har, replay=replay_capture, anchor=None, docs=None) -> tuple[str, str]:
+    """The recheck of one site. `arms` is [("base", bin), ("head", bin), ...]; base's HAR goes to har_dir and the
+    candidate's to har_dir/head. `anchor(ppm)` says whether base's replayed frame is the page the stage judged
+    (None: no anchor, by hand only). `docs(base_har, head_har)` compares the two recordings ("" = same; default
+    `same_document`). Returns (LIVE_VARIANT | DIFFER | NO_VERDICT, the verdict line). A recheck that breaks (a
+    tool missing, a disk full) is no verdict, never a crash of the stage that asked for it."""
     try:
-        return _run(site, url, arms, har_dir, out_root, wt, server, note, record, replay)
+        return _run(site, url, arms, har_dir, out_root, wt, server, note, record, replay, anchor, docs)
     except Exception as e:  # noqa: BLE001 - any failure here means "no verdict", and the mover is judged as before
         return NO_VERDICT, "NOTE recheck %s: no verdict (%s: %s)" % (site, type(e).__name__, str(e)[:120])
 
 
-def _run(site, url, arms, har_dir, out_root, wt, server, note, record, replay):
+def _run(site, url, arms, har_dir, out_root, wt, server, note, record, replay, anchor, docs):
+    no = lambda why: (NO_VERDICT, "NOTE recheck %s: no verdict (%s)" % (site, why))  # noqa: E731
     har, how = record(arms[0][1], url, har_dir, wt)
-    note("recheck %s: %s" % (site, how))
+    note("recheck %s: base %s" % (site, how))
     if har is None:
-        return NO_VERDICT, "NOTE recheck %s: no verdict (%s)" % (site, how)
-    frames, cuts = {}, {}
+        return no(how)
+    # Guard 1: the candidate is served the same document live.
+    cand_har, how = record(arms[1][1], url, Path(har_dir) / "head", wt)
+    note("recheck %s: candidate %s" % (site, how))
+    if cand_har is None:
+        return no("candidate: " + how)
+    why = (docs or (lambda a, b: same_document(document(a, wt), document(b, wt))))(har, cand_har)
+    if why:
+        return no("the candidate is served a different document live: %s" % why)
+    runs = {}
     for arm, binary in arms:
         for k in (1, 2):
-            frames[(arm, k)], cuts[(arm, k)] = replay(binary, har, out_root / site / ("%s%d" % (arm, k)), wt, server)
-            note("recheck %s %s%d: frame %s%s" % (site, arm, k, frames[(arm, k)],
-                                                 " (NOT COMPARABLE: %s)" % cuts[(arm, k)] if cuts[(arm, k)] else ""))
-    same, line = verdict(site, frames, cuts)
-    if same:
-        return LIVE_VARIANT, line
-    if any(cuts.values()):
+            r = replay(binary, har, Path(out_root) / site / ("%s%d" % (arm, k)), wt, server)
+            runs[(arm, k)] = r
+            note("recheck %s %s%d: %s frame %s, %d misses%s" % (site, arm, k, r["status"], r["frame"], len(r["misses"]),
+                                                                " (NOT COMPARABLE: %s)" % r["cut"] if r["cut"] else ""))
+    # Guard 2: every replay ran to the end.
+    bad = ["%s%d %s" % (k[0], k[1], r["status"]) for k, r in sorted(runs.items()) if r["status"] != "ok"]
+    if bad:
+        return no("replay status: %s" % "; ".join(bad))
+    same, line = verdict(site, {k: r["frame"] for k, r in runs.items()}, {k: r["cut"] for k, r in runs.items()})
+    if any(r["cut"] for r in runs.values()):
         return NO_VERDICT, line
-    return DIFFER, line
+    if not same:
+        return DIFFER, line
+    # Guard 3: the candidate asked for nothing base did not.
+    base_misses = set().union(*(r["misses"] for k, r in runs.items() if k[0] == "base"))
+    extra = set().union(*(r["misses"] for k, r in runs.items() if k[0] != "base")) - base_misses
+    if extra:
+        return no("the candidate made %d requests base did not (replay misses)" % len(extra))
+    # Guard 5: the replay is the page the stage judged.
+    if anchor is not None and not anchor(runs[("base", 1)]["ppm"]):
+        return no("base's replayed frame is not base's live frame (over %.0f%% of pixels): the HAR is not the page judged" % ANCHOR_PCT)
+    return LIVE_VARIANT, line
 
 
 class Budget:

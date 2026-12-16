@@ -683,7 +683,20 @@ def recheck_budget():
     return recheck.Budget()
 
 
-def ab_recheck(ctx, site, A, B, budget, record=None, replay=None) -> bool:
+def anchored_to(live: Path):
+    """The recheck's anchor (R2 on #1934): a replayed frame within recheck.ANCHOR_PCT of `live`, the frame the
+    stage judged. No live frame, no replayed frame or another size: not anchored."""
+    import recheck
+
+    def ok(ppm) -> bool:
+        if ppm is None or not Path(live).exists():
+            return False
+        d = pdiff(ppm_pixels(Path(live)), ppm_pixels(Path(ppm)))
+        return d is not None and d <= recheck.ANCHOR_PCT
+    return ok
+
+
+def ab_recheck(ctx, site, A, B, budget, live=None, record=None, replay=None, docs=None) -> bool:
     """Replay-recheck one A/B mover (REPLAY-FIRST, #1934): True when base x2 and head x2 replay
     byte-identical (a live variant for this run, a NOTE). False, with a NOTE saying why, when the frames
     differ, the recheck gave no verdict, or the stage's MAX_RECHECKS are spent: the caller judges it as before."""
@@ -694,7 +707,8 @@ def ab_recheck(ctx, site, A, B, budget, record=None, replay=None) -> bool:
         return False
     kind, line = recheck.run(sid, site["url"], [("base", A), ("head", B)], ctx.store.har(sid) / ("batch%d" % ctx.batch.number),
                              ctx.dir / "recheck", ctx.wt, ctx.store.replay_server, note=ctx.note,
-                             record=record or recheck.record_har, replay=replay or recheck.replay_capture)
+                             record=record or recheck.record_har, replay=replay or recheck.replay_capture,
+                             anchor=anchored_to(live if live is not None else Path("/nonexistent")), docs=docs)
     ctx.note(line)
     if kind == recheck.LIVE_VARIANT:
         ctx.log("NOTE A/B mover %s: live-variant for this run (replay base x2 = head x2 byte-identical)" % sid)
@@ -722,7 +736,8 @@ def stage_ab(ctx) -> bool:
             continue
         # REPLAY-FIRST (#1934): a mover is replayed offline before it is judged; 4/4 identical frames make
         # it a live variant for this run. Frames that differ, or no verdict, leave it judged as before.
-        if r["site"] in by_id and ab_recheck(ctx, by_id[r["site"]], A, B, budget):
+        live = table.parent / table.stem / ("%s-0.ppm" % r["site"])  # base's first live capture in the judged pass
+        if r["site"] in by_id and ab_recheck(ctx, by_id[r["site"]], A, B, budget, live):
             continue
         if r["site"] in flakes:
             ctx.log("NOTE-JUDGE A/B mover %s is a known live-variant site: settle it on offline replay (gate.py replay %s)" % (r["site"], r["site"]))
