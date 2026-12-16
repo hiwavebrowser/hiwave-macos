@@ -2506,6 +2506,30 @@ mod governed_tests {
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
         assert_eq!(r.text().unwrap(), "hello");
     }
+
+    /// DECODE-CAP-ALWAYS R2 (#1957): with no caller cap, the raw body is capped too, and no buffer is sized from a
+    /// header before any bytes arrive. A server announcing a huge Content-Length or chunk size gets an error; the
+    /// process lives (before, `vec![0u8; len]` / `Vec::with_capacity(size)` aborted it on the allocation).
+    #[tokio::test]
+    async fn a_huge_announced_length_is_an_error_not_an_allocation_with_no_caller_cap() {
+        let plain = client();
+        let cl = "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999\r\n\r\nhi";
+        let (p, _) = serve(cl.as_bytes().to_vec()).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "content-length: {:?}", r.map(|x| x.body.len()));
+
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\nhi";
+        let (p, _) = serve(chunked.as_bytes().to_vec()).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "chunked: {:?}", r.map(|x| x.body.len()));
+
+        // Read to EOF: past the default cap (4 MiB under cfg(test)) is an error, not an unbounded buffer.
+        let mut eof = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        eof.extend_from_slice(&vec![b'x'; 5 << 20]);
+        let (p, _) = serve(eof).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "eof: {:?}", r.map(|x| x.body.len()));
+    }
 }
 
 /// H2-WINDOW-SIZE: the h2 client's advertised flow-control windows, checked from
