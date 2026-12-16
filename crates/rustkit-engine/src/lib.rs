@@ -10475,6 +10475,38 @@ impl Engine {
         out
     }
 
+    fn is_hex_colour(v: &str) -> bool {
+        v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit())
+    }
+
+    /// The directionality a `dirname` entry reports: the nearest `dir` of ltr or rtl up the tree, or, for `dir=auto`
+    /// on the control itself, that of the first strong character of its value; ltr otherwise.
+    fn text_direction(node: &Rc<Node>, value: &str) -> &'static str {
+        let mut cur = Some(node.clone());
+        while let Some(n) = cur {
+            if let Some(dir) = n.get_attribute("dir") {
+                match dir.trim().to_ascii_lowercase().as_str() {
+                    "ltr" => return "ltr",
+                    "rtl" => return "rtl",
+                    "auto" if Rc::ptr_eq(&n, node) => {
+                        for c in value.chars() {
+                            if matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}') {
+                                return "rtl";
+                            }
+                            if c.is_alphabetic() {
+                                return "ltr";
+                            }
+                        }
+                        return "ltr";
+                    }
+                    _ => {}
+                }
+            }
+            cur = n.parent();
+        }
+        "ltr"
+    }
+
     /// Build the submission of `form`. `submitter` is the button that
     /// submitted it (by raw NodeId): its own name and value go with the
     /// form's data, in tree order. The same limits as
@@ -10658,7 +10690,15 @@ impl Engine {
                 }
                 _ => {
                     let kind = attributes.get("type").map(|t| t.to_lowercase()).unwrap_or_else(|| "text".into());
-                    let skip = matches!(kind.as_str(), "button" | "reset" | "file" | "image")
+                    // A file input with nothing chosen sends one empty file (Chrome 148: `name=` in a GET).
+                    if kind == "file" {
+                        entries.push(FormDataEntry {
+                            name: name.clone(),
+                            value: FormDataValue::File { name: String::new(), content: Vec::new() },
+                        });
+                        continue;
+                    }
+                    let skip = matches!(kind.as_str(), "button" | "reset" | "image")
                         || (kind == "submit" && !is_submitter)
                         || (matches!(kind.as_str(), "checkbox" | "radio")
                             && !self.checked_in(id, node.id.raw(), attributes));
@@ -10683,7 +10723,35 @@ impl Engine {
                                 attributes.get("value").cloned().unwrap_or_default()
                             }
                         });
+                    // A hidden `_charset_` carries the encoding; an invalid colour is black; an unset range is
+                    // halfway between its bounds (Chrome 148).
+                    let value = if kind == "hidden" && name.eq_ignore_ascii_case("_charset_") {
+                        "UTF-8".to_string()
+                    } else if kind == "color" && !Self::is_hex_colour(&value) {
+                        "#000000".to_string()
+                    } else if kind == "range" && value.is_empty() {
+                        let num = |k: &str, d: f64| attributes.get(k).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(d);
+                        let (lo, hi) = (num("min", 0.0), num("max", 100.0));
+                        let mid = if hi < lo { lo } else { lo + (hi - lo) / 2.0 };
+                        format!("{mid}")
+                    } else {
+                        value
+                    };
+                    // `dirname` adds the control's directionality after its value, for the text-like types.
+                    let dirname_applies = tag == "textarea"
+                        || !matches!(
+                            kind.as_str(),
+                            "button" | "reset" | "file" | "image" | "submit" | "checkbox" | "radio" | "number" | "date"
+                                | "month" | "week" | "time" | "datetime-local" | "color" | "range"
+                        );
+                    let dir = dirname_applies.then(|| attributes.get("dirname").cloned()).flatten().map(|d| {
+                        let dir = Self::text_direction(&node, &value);
+                        (d, dir)
+                    });
                     entries.push(string(value));
+                    if let Some((dirname, dir)) = dir {
+                        entries.push(FormDataEntry { name: dirname, value: FormDataValue::String(dir.into()) });
+                    }
                 }
             }
         }
