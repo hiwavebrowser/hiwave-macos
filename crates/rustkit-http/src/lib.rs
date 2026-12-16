@@ -1319,7 +1319,7 @@ fn decode_content_encoding_capped(
 ) -> Result<Bytes, HttpError> {
     use std::io::Read;
     let max = body_cap(max);
-    let limit = max as u64 + 1;
+    let limit = (max as u64).saturating_add(1);
 
     let Some(encoding) = headers
         .get("content-encoding")
@@ -1410,7 +1410,7 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
 
     // Read until EOF
     let mut buf = Vec::new();
-    (&mut *reader).take(cap as u64 + 1).read_to_end(&mut buf).await?;
+    (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await?;
     if buf.len() > cap {
         return Err(HttpError::BodyTooLarge(cap));
     }
