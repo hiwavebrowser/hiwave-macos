@@ -31,6 +31,7 @@ const L = [
  ["//li[@class='a'][2]", "ORDERED_NODE_SNAPSHOT_TYPE"], ["//ul/li[@class='a'][last()]", "ORDERED_NODE_SNAPSHOT_TYPE"], ["//div//li", "ORDERED_NODE_SNAPSHOT_TYPE"], ["//div/ul//b", "ORDERED_NODE_SNAPSHOT_TYPE"],
  ["//", "ORDERED_NODE_SNAPSHOT_TYPE"], ["//li[", ""], ["foo(", ""], ["unknownfn()", ""], ["$x", ""], ["//li[@]", ""], ["1 +", ""], ["child::", ""], ["bogus::li", ""],
  ["string(//a/@href)", ""], ["string(//div/@title)", ""], ["name(//@data-x)", ""], ["name(//div/@*[1])", ""], ["count(//div/@*)", ""], ["count(//@*)", ""], ["//a/@href/..", "ORDERED_NODE_SNAPSHOT_TYPE"],
+ ["string(1 div 3)", ""], ["string(1000000)", ""], ["string(1234567)", ""], ["string(123456789)", ""], ["string(1234567.5)", ""], ["string(0.1 + 0.2)", ""], ["string(100000 * 100000)", ""], ["string(100000)", ""], ["string(2.50)", ""], ["string(-1234567)", ""], ["string(0.0001)", ""], ["string(0.00001)", ""], ["string(0.000123456789)", ""], ["string(123.456789)", ""], ["string(1000000000000000000000)", ""], ["string(-0.0000001)", ""], ["string(12345.6789)", ""], ["string(999999.5)", ""], ["string(99999.95)", ""], ["string(1 div 10000000000000000000000000)", ""], ["string(-0)", ""], ["string(0 div 0)", ""], ["string(-1 div 0)", ""],
  ["string(/)", ""], ["name(/)", ""], ["count(/*)", ""], ["name(/*)", ""], ["string(/html/head/title)", ""], ["//title/text()", "FIRST_ORDERED_NODE_TYPE"],
  ["concat(//li[1], '-', //li[2])", ""], ["string(//li[@id='l2']/b)", ""], ["//li[b]", "ORDERED_NODE_SNAPSHOT_TYPE"], ["//li[b/text()='bold']", "ORDERED_NODE_SNAPSHOT_TYPE"],
  ["string-length()", "", "#p2"], ["normalize-space()", "", "#p2"], ["string()", "", "#l1"], ["number()", "", "#s1"], ["name()", "", "#l1"], ["local-name()", "", "#l1"], ["translate('--aaa--','abc-','ABC')", ""], ["floor('3.7')", ""], ["sum(//li)", ""], ["1 div 3", ""], ["1e3", ""], ["0.5 + .5", ""],
@@ -60,6 +61,14 @@ const api = {
  exprEval2: "(function(){var e=document.createExpression('count(//li)');return [e.evaluate(document,1).numberValue,e.evaluate(document.getElementById('list'),1).numberValue].join()})()",
  exprBadCtx: "(function(){try{document.createExpression('1').evaluate({})}catch(e){return e.name}})()",
  evaluatorEval: "(function(){var r=new XPathEvaluator().evaluate('count(//li)',document,null,1,null);return r.numberValue})()",
+ invAttr: "(function(){var r=document.evaluate('//li',document,null,5,null);document.body.setAttribute('zz','1');try{r.iterateNext();return 'no throw'}catch(e){return e.name+'|'+r.invalidIteratorState}})()",
+ invText: "(function(){var r=document.evaluate('//li',document,null,5,null);document.getElementById('l1').firstChild.data='changed';try{r.iterateNext();return 'no throw'}catch(e){return e.name}})()",
+ invDetached: "(function(){var d=document.createElement('div');d.innerHTML='<p>q</p>';var r=document.evaluate('.//p',d,null,5,null);document.body.setAttribute('yy','1');try{r.iterateNext();return 'no throw'}catch(e){return e.name}})()",
+ invNone: "(function(){var r=document.evaluate('//li',document,null,5,null);var n=r.iterateNext();return n&&n.id+'|'+r.invalidIteratorState})()",
+ invAwaitStart: "(function(){window.__ia='pending';var r=document.evaluate('//li',document,null,5,null);document.body.setAttribute('ww','1');Promise.resolve().then(function(){try{r.iterateNext();window.__ia='no throw'}catch(e){window.__ia=e.name+'|'+r.invalidIteratorState}});return 'started'})()",
+ invAwaitRead: "String(window.__ia)",
+ snapNoArg: "(function(){var s=document.evaluate('//li',document,null,7,null);try{return String(s.snapshotItem())}catch(e){return e.name}})()",
+ snapNaN: "(function(){var s=document.evaluate('//li',document,null,7,null);var n=s.snapshotItem(NaN);return n&&n.id})()",
 };
 for (const [k,src] of Object.entries(api)) { let v; try { v = String(await p.evaluate(src)); } catch(err) { v = "PUPPETEER " + err.message.slice(0,60); } cases.push({expr:"", type:"api:"+k, ctx:"", src, value:v}); }
 console.log(JSON.stringify({chrome: await b.version(), cases}, null, 1));

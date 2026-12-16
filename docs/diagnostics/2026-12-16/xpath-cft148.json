@@ -898,6 +898,167 @@
    "value": "rt7|1:a#link"
   },
   {
+   "expr": "string(1 div 3)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(1 div 3)\", \"\", \"\")",
+   "value": "rt2|\"0.333333\""
+  },
+  {
+   "expr": "string(1000000)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(1000000)\", \"\", \"\")",
+   "value": "rt2|\"1.00000e+6\""
+  },
+  {
+   "expr": "string(1234567)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(1234567)\", \"\", \"\")",
+   "value": "rt2|\"1.23457e+6\""
+  },
+  {
+   "expr": "string(123456789)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(123456789)\", \"\", \"\")",
+   "value": "rt2|\"1.23457e+8\""
+  },
+  {
+   "expr": "string(1234567.5)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(1234567.5)\", \"\", \"\")",
+   "value": "rt2|\"1.23457e+6\""
+  },
+  {
+   "expr": "string(0.1 + 0.2)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(0.1 + 0.2)\", \"\", \"\")",
+   "value": "rt2|\"0.3\""
+  },
+  {
+   "expr": "string(100000 * 100000)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(100000 * 100000)\", \"\", \"\")",
+   "value": "rt2|\"1.00000e+10\""
+  },
+  {
+   "expr": "string(100000)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(100000)\", \"\", \"\")",
+   "value": "rt2|\"100000\""
+  },
+  {
+   "expr": "string(2.50)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(2.50)\", \"\", \"\")",
+   "value": "rt2|\"2.5\""
+  },
+  {
+   "expr": "string(-1234567)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(-1234567)\", \"\", \"\")",
+   "value": "rt2|\"-1.23457e+6\""
+  },
+  {
+   "expr": "string(0.0001)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(0.0001)\", \"\", \"\")",
+   "value": "rt2|\"0.0001\""
+  },
+  {
+   "expr": "string(0.00001)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(0.00001)\", \"\", \"\")",
+   "value": "rt2|\"0.00001\""
+  },
+  {
+   "expr": "string(0.000123456789)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(0.000123456789)\", \"\", \"\")",
+   "value": "rt2|\"0.000123457\""
+  },
+  {
+   "expr": "string(123.456789)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(123.456789)\", \"\", \"\")",
+   "value": "rt2|\"123.457\""
+  },
+  {
+   "expr": "string(1000000000000000000000)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(1000000000000000000000)\", \"\", \"\")",
+   "value": "rt2|\"1.00000e+21\""
+  },
+  {
+   "expr": "string(-0.0000001)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(-0.0000001)\", \"\", \"\")",
+   "value": "rt2|\"-1.00000e-7\""
+  },
+  {
+   "expr": "string(12345.6789)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(12345.6789)\", \"\", \"\")",
+   "value": "rt2|\"12345.7\""
+  },
+  {
+   "expr": "string(999999.5)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(999999.5)\", \"\", \"\")",
+   "value": "rt2|\"1.00000e+6\""
+  },
+  {
+   "expr": "string(99999.95)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(99999.95)\", \"\", \"\")",
+   "value": "rt2|\"99999.9\""
+  },
+  {
+   "expr": "string(1 div 10000000000000000000000000)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(1 div 10000000000000000000000000)\", \"\", \"\")",
+   "value": "rt2|\"1.00000e-25\""
+  },
+  {
+   "expr": "string(-0)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(-0)\", \"\", \"\")",
+   "value": "rt2|\"0\""
+  },
+  {
+   "expr": "string(0 div 0)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(0 div 0)\", \"\", \"\")",
+   "value": "rt2|\"NaN\""
+  },
+  {
+   "expr": "string(-1 div 0)",
+   "type": "",
+   "ctx": "",
+   "src": "X(\"string(-1 div 0)\", \"\", \"\")",
+   "value": "rt2|\"-Infinity\""
+  },
+  {
    "expr": "string(/)",
    "type": "",
    "ctx": "",
@@ -1197,6 +1358,62 @@
    "ctx": "",
    "src": "(function(){var r=new XPathEvaluator().evaluate('count(//li)',document,null,1,null);return r.numberValue})()",
    "value": "5"
+  },
+  {
+   "expr": "",
+   "type": "api:invAttr",
+   "ctx": "",
+   "src": "(function(){var r=document.evaluate('//li',document,null,5,null);document.body.setAttribute('zz','1');try{r.iterateNext();return 'no throw'}catch(e){return e.name+'|'+r.invalidIteratorState}})()",
+   "value": "InvalidStateError|true"
+  },
+  {
+   "expr": "",
+   "type": "api:invText",
+   "ctx": "",
+   "src": "(function(){var r=document.evaluate('//li',document,null,5,null);document.getElementById('l1').firstChild.data='changed';try{r.iterateNext();return 'no throw'}catch(e){return e.name}})()",
+   "value": "InvalidStateError"
+  },
+  {
+   "expr": "",
+   "type": "api:invDetached",
+   "ctx": "",
+   "src": "(function(){var d=document.createElement('div');d.innerHTML='<p>q</p>';var r=document.evaluate('.//p',d,null,5,null);document.body.setAttribute('yy','1');try{r.iterateNext();return 'no throw'}catch(e){return e.name}})()",
+   "value": "InvalidStateError"
+  },
+  {
+   "expr": "",
+   "type": "api:invNone",
+   "ctx": "",
+   "src": "(function(){var r=document.evaluate('//li',document,null,5,null);var n=r.iterateNext();return n&&n.id+'|'+r.invalidIteratorState})()",
+   "value": "l1|false"
+  },
+  {
+   "expr": "",
+   "type": "api:invAwaitStart",
+   "ctx": "",
+   "src": "(function(){window.__ia='pending';var r=document.evaluate('//li',document,null,5,null);document.body.setAttribute('ww','1');Promise.resolve().then(function(){try{r.iterateNext();window.__ia='no throw'}catch(e){window.__ia=e.name+'|'+r.invalidIteratorState}});return 'started'})()",
+   "value": "started"
+  },
+  {
+   "expr": "",
+   "type": "api:invAwaitRead",
+   "ctx": "",
+   "src": "String(window.__ia)",
+   "value": "InvalidStateError|true"
+  },
+  {
+   "expr": "",
+   "type": "api:snapNoArg",
+   "ctx": "",
+   "src": "(function(){var s=document.evaluate('//li',document,null,7,null);try{return String(s.snapshotItem())}catch(e){return e.name}})()",
+   "value": "TypeError"
+  },
+  {
+   "expr": "",
+   "type": "api:snapNaN",
+   "ctx": "",
+   "src": "(function(){var s=document.evaluate('//li',document,null,7,null);var n=s.snapshotItem(NaN);return n&&n.id})()",
+   "value": "l1"
   }
  ]
 }
