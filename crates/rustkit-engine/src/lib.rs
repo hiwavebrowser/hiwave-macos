@@ -18372,17 +18372,20 @@ impl layout_ctx::LayoutCtx {
                     // A video with no media yet and a loaded `poster` is the poster's size and ratio (Chrome 148: a
                     // 40x30 poster is a 40x30 box, 268 wide gives 268x201); one whose poster is missing or broken
                     // stays 300x150 with no ratio.
-                    let poster = (tag_lower == "video" && video_size.is_none())
+                    let target = (tag_lower == "video" && video_size.is_none())
                         .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
                         .flatten()
-                        .map(|(_, u)| u)
-                        .and_then(|u| self.image_manager.get_cached(&u).map(|img| (u.to_string(), img)))
-                        .map(|(u, img)| (u, img.natural_width as f32, img.natural_height as f32))
-                        .filter(|(_, w, h)| *w > 0.0 && *h > 0.0);
-                    let has_poster = attributes.get("poster").is_some_and(|p| !p.trim().is_empty());
-                    if tag_lower == "video" && video_size.is_none() && has_poster {
+                        .map(|(_, u)| u);
+                    let cached = target.as_ref().and_then(|u| self.image_manager.get_cached(u));
+                    // A poster still on its way (or that never comes) changes the box when it lands, and a reused
+                    // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
+                    if target.is_some() && cached.is_none() {
                         note_tree_unusable();
                     }
+                    let poster = target
+                        .zip(cached)
+                        .map(|(u, img)| (u.to_string(), img.natural_width as f32, img.natural_height as f32))
+                        .filter(|(_, w, h)| *w > 0.0 && *h > 0.0);
                     let (url, natural_width, natural_height) = match (video_size, poster) {
                         (Some((w, h, key)), _) => (key, w as f32, h as f32),
                         (None, Some(poster)) => poster,
