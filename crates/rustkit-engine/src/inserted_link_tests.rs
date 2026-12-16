@@ -486,20 +486,24 @@ fn a_disabled_stylesheet_link_fires_nothing() {
     assert_eq!(server.served("/u.css").len(), 0, "not fetched");
 }
 
-/// #1661 R1 hazard 1: a link listener's turn that panics ends that turn's
-/// events, and the links after it still fire on a later turn. Before, every
-/// link due in the turn was marked fired before any event went out, so the
-/// ones after the panic never heard (webpack would wait on them forever).
-/// The page's markup has both sheets, so the two links inserted here are
-/// due in the same turn as the markup links, the first of which panics.
+/// A link listener's turn that panics retires the view's script (LIVE-TURN-PANIC-RETIRE): the context may
+/// be left mid-call, so the links after it do not fire. This was #1661 R1 hazard 1's test, which pinned
+/// the other choice (the later links fire on the next turn, "one:load two:load"): that ran script in the
+/// context the panic came out of, and R2 of #1949 asked for the flag instead. The page is dead from there,
+/// so a bundler waiting on the second link waits on a page that runs nothing more.
+/// The page's markup has both sheets, so the two links inserted here are due in the same turn as the markup
+/// links, the first of which panics.
 #[test]
-fn a_panicking_link_listener_turn_leaves_the_other_links_to_fire_later() {
+fn a_panicking_link_listener_turn_retires_the_view_and_the_other_links_do_not_fire() {
     let (mut engine, view, _server, rt) = served_page(PAGE_AB);
     engine
         .execute_script(view, &format!("window.__ev = []; {} {}", noted("one", "/s.css"), noted("two", "/b.css")))
         .expect("insert");
     crate::link_event_tests_hook::PANIC_AFTER.with(|n| n.set(Some(0)));
-    let got = pump_until_events(&rt, &mut engine, view, 2);
+    pump_for(&rt, &mut engine, view, 400);
     crate::link_event_tests_hook::PANIC_AFTER.with(|n| n.set(None));
-    assert_eq!(got, "one:load two:load");
+    assert!(engine.script_retired(view), "the panic retired the view");
+    let bindings = engine.views.get(&view).and_then(|v| v.doc.bindings.as_ref()).expect("bindings");
+    let got = format!("{:?}", bindings.evaluate("(window.__ev || []).slice().sort().join(' ')"));
+    assert!(!got.contains("two:"), "the second link did not hear: {got}");
 }

@@ -148,3 +148,218 @@ fn a_panic_in_a_loads_timer_horizon_retires_the_view() {
     assert!(!control.script_retired(cid));
     assert_eq!(read(&mut control, cid, "window.__ran"), "1");
 }
+
+// ---- the sites that caught a panic, logged it and ran script on (R2 of #1949) ----
+
+use crate::script_net_tests::{serve_routes, Server};
+
+type Rt = tokio::runtime::Runtime;
+
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+fn served(page: &str, extra: Vec<(&'static str, &'static str, String)>) -> (Engine, EngineViewId, Server, Rt) {
+    let mut routes = vec![("/", "text/html", page.to_string())];
+    routes.extend(extra);
+    let server = serve_routes(routes);
+    let mut engine = Engine::new(EngineConfig { post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt.block_on(engine.load_url(id, url)).expect("load_url");
+    (engine, id, server, rt)
+}
+
+fn pump_ms(rt: &Rt, engine: &mut Engine, id: EngineViewId, ms: u64) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(ms) {
+        rt.block_on(engine.pump_live(id, start.elapsed().as_millis() as u64));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn panic_at(name: &'static str, on: bool) {
+    timer_turn_tests_hook::PANIC_AT.with(|n| *n.borrow_mut() = on.then_some(name));
+}
+
+/// A retired view is dead until a fresh runtime is installed: a navigation gives the new page working
+/// timers and clicks. (The flag is cleared only after the new bindings are in place; a runtime that fails
+/// to build returns before that line, so the panicked bindings are not revived.)
+#[test]
+fn navigating_a_retired_view_gives_the_new_page_working_script() {
+    let (mut engine, id) = click_view();
+    retire(&mut engine, id);
+    let page2 = "<html><body style='margin:0'><button id=b style='position:absolute;left:0;top:0;width:100px;height:40px' \
+        onclick='window.__n = (window.__n || 0) + 1'>go</button><script>setTimeout(function () { window.__t = 1; }, 0);</script></body></html>";
+    engine.load_html(id, page2).expect("load_html");
+    assert!(!engine.script_retired(id), "the new document's runtime is not retired");
+    engine.render_view(id).expect("render");
+    turns(&mut engine, id, 4);
+    engine.click_at_point(id, 10.0, 10.0);
+    assert!(peek(&engine, id, "String(window.__t)").contains('1'), "the new page's timer ran: {}", peek(&engine, id, "String(window.__t)"));
+    assert!(peek(&engine, id, "String(window.__n)").contains('1'), "the new page's click ran: {}", peek(&engine, id, "String(window.__n)"));
+}
+
+/// The next response delivered in the same turn does not run its handler after the first one's panic.
+#[test]
+fn a_panic_delivering_a_response_retires_the_view_and_the_next_response_waits() {
+    let page = "<html><body><script>window.__n = 0;</script></body></html>";
+    let (mut engine, id, _s, rt) = served(page, vec![("/d", "text/plain", "d".into()), ("/e", "text/plain", "e".into())]);
+    engine
+        .execute_script(id, "fetch('/d').then(function () { __n++; }); fetch('/e').then(function () { __n++; });")
+        .expect("fetches");
+    panic_at("deliver", true);
+    pump_ms(&rt, &mut engine, id, 600);
+    panic_at("deliver", false);
+    assert!(engine.script_retired(id), "the panic retired the view");
+    assert!(peek(&engine, id, "String(window.__n)").contains('0'), "no handler ran after it: {}", peek(&engine, id, "String(window.__n)"));
+}
+
+/// Control for the above: the same two fetches without a panic run both handlers.
+#[test]
+fn the_same_two_responses_are_handled_when_nothing_panics() {
+    let page = "<html><body><script>window.__n = 0;</script></body></html>";
+    let (mut engine, id, _s, rt) = served(page, vec![("/d", "text/plain", "d".into()), ("/e", "text/plain", "e".into())]);
+    engine
+        .execute_script(id, "fetch('/d').then(function () { __n++; }); fetch('/e').then(function () { __n++; });")
+        .expect("fetches");
+    pump_ms(&rt, &mut engine, id, 600);
+    assert!(!engine.script_retired(id));
+    assert!(peek(&engine, id, "String(window.__n)").contains('2'), "{}", peek(&engine, id, "String(window.__n)"));
+}
+
+/// A dynamic `import()` whose module arrives on a live turn: a panic supplying it retires the view.
+#[test]
+fn a_panic_supplying_a_module_retires_the_view() {
+    let page = "<html><body><script>window.__m = 0;</script></body></html>";
+    let m = ("/m.js", "text/javascript", "export const v = 7;".to_string());
+    let (mut engine, id, _s, rt) = served(page, vec![m]);
+    engine.execute_script(id, "import('/m.js').then(function (x) { window.__m = x.v; });").expect("import");
+    panic_at("module", true);
+    pump_ms(&rt, &mut engine, id, 600);
+    panic_at("module", false);
+    assert!(engine.script_retired(id), "the panic retired the view");
+    assert!(peek(&engine, id, "String(window.__m)").contains('0'), "{}", peek(&engine, id, "String(window.__m)"));
+}
+
+#[test]
+fn the_same_module_is_supplied_when_nothing_panics() {
+    let page = "<html><body><script>window.__m = 0;</script></body></html>";
+    let m = ("/m.js", "text/javascript", "export const v = 7;".to_string());
+    let (mut engine, id, _s, rt) = served(page, vec![m]);
+    engine.execute_script(id, "import('/m.js').then(function (x) { window.__m = x.v; });").expect("import");
+    pump_ms(&rt, &mut engine, id, 600);
+    assert!(!engine.script_retired(id));
+    assert!(peek(&engine, id, "String(window.__m)").contains('7'), "{}", peek(&engine, id, "String(window.__m)"));
+}
+
+/// A live image load listener that panics retires the view.
+#[test]
+fn a_panic_in_a_live_image_event_retires_the_view() {
+    let page = "<html><body><script>window.__img = 0;</script></body></html>";
+    let (mut engine, id, _s, rt) = served(page, vec![]);
+    let make = format!("var i = new Image(); i.onload = function () {{ window.__img++; }}; i.src = '{PNG}'; document.body.appendChild(i);");
+    engine.execute_script(id, &make).expect("image");
+    panic_at("image", true);
+    pump_ms(&rt, &mut engine, id, 600);
+    panic_at("image", false);
+    assert!(engine.script_retired(id), "the panic retired the view");
+}
+
+#[test]
+fn the_same_image_fires_load_when_nothing_panics() {
+    let page = "<html><body><script>window.__img = 0;</script></body></html>";
+    let (mut engine, id, _s, rt) = served(page, vec![]);
+    let make = format!("var i = new Image(); i.onload = function () {{ window.__img++; }}; i.src = '{PNG}'; document.body.appendChild(i);");
+    engine.execute_script(id, &make).expect("image");
+    pump_ms(&rt, &mut engine, id, 600);
+    assert!(!engine.script_retired(id));
+    assert!(peek(&engine, id, "String(window.__img)").contains('1'), "{}", peek(&engine, id, "String(window.__img)"));
+}
+
+/// A panic in a yielded load's `load` listener retires the view and ends the load (the tail is dropped).
+#[test]
+fn a_panic_in_a_yielded_loads_tail_retires_the_view_and_ends_the_load() {
+    // `/held...` answers after 300 ms (the test server's rule), so the inserted script is still out when
+    // the load yields.
+    let page = "<html><body><script>var s = document.createElement('script'); s.src = '/held-a.js'; document.head.appendChild(s);</script></body></html>";
+    let server = serve_routes(vec![("/", "text/html", page.to_string()), ("/held-a.js", "text/javascript", "window.__a = 1;".to_string())]);
+    let mut engine = Engine::new(EngineConfig { post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let yielded = rt.block_on(engine.load_url_yielding(id, url)).expect("yielding load");
+    assert_eq!(yielded, LoadYield::Yielded, "the load yields with the script still out");
+    panic_at("tail_load", true);
+    let start = std::time::Instant::now();
+    while engine.views[&id].load_tail.is_some() || engine.views[&id].navigation.is_loading() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            break;
+        }
+        rt.block_on(engine.pump_live(id, start.elapsed().as_millis() as u64));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic_at("tail_load", false);
+    assert!(engine.script_retired(id), "the panic retired the view");
+    assert!(engine.views[&id].load_tail.is_none(), "the tail is gone");
+    assert!(!engine.views[&id].navigation.is_loading(), "the load ended");
+}
+
+/// A frame shares its parent's runtime: a panic that retires one retires both.
+#[test]
+fn retiring_a_page_retires_its_frames_too() {
+    let page = "<html><body><iframe src='/child.html' width=100 height=50></iframe></body></html>";
+    let child = ("/child.html", "text/html", "<html><body><div id=c>c</div></body></html>".to_string());
+    let server = serve_routes(vec![("/", "text/html", page.to_string()), child]);
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt.block_on(engine.load_url(id, url)).expect("load_url");
+    let start = std::time::Instant::now();
+    while engine.views[&id].frames.is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
+        rt.block_on(engine.pump_live(id, start.elapsed().as_millis() as u64));
+    }
+    let frame = engine.views[&id].frames.values().next().map(|f| f.view).expect("the page has a frame view");
+    assert!(!engine.script_retired(frame));
+    timer_turn_tests_hook::PANIC_NEXT.with(|n| n.set(true));
+    engine.execute_script(id, "setTimeout(function () {}, 0)").expect("timer");
+    turns(&mut engine, id, 4);
+    timer_turn_tests_hook::PANIC_NEXT.with(|n| n.set(false));
+    assert!(engine.script_retired(id), "the page is retired");
+    assert!(engine.script_retired(frame), "its frame is too");
+}
+
+/// A view retired while its load tail is still open (here by hand, as another panic would) does not hang in
+/// the loading state: the next turn drops the tail and the load ends.
+#[test]
+fn a_view_retired_mid_load_tail_still_finishes_loading() {
+    let page = "<html><body><script>var s = document.createElement('script'); s.src = '/held-a.js'; document.head.appendChild(s);</script></body></html>";
+    let server = serve_routes(vec![("/", "text/html", page.to_string()), ("/held-a.js", "text/javascript", "window.__a = 1;".to_string())]);
+    let mut engine = Engine::new(EngineConfig { post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    assert_eq!(rt.block_on(engine.load_url_yielding(id, url)).expect("yielding load"), LoadYield::Yielded);
+    assert!(engine.views[&id].load_tail.is_some(), "the tail is open");
+    engine.retire_script(id);
+    let start = std::time::Instant::now();
+    while engine.views[&id].load_tail.is_some() || engine.views[&id].navigation.is_loading() {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
+            break;
+        }
+        rt.block_on(engine.pump_live(id, start.elapsed().as_millis() as u64));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(engine.views[&id].load_tail.is_none(), "the tail is gone");
+    assert!(!engine.views[&id].navigation.is_loading(), "the load ended");
+}
+
+/// `live_bindings()` itself: the page's context, until the flag is set; the field is untouched.
+#[test]
+fn live_bindings_is_none_once_retired_and_the_field_is_left_alone() {
+    let (mut engine, id) = view();
+    assert!(engine.views[&id].doc.live_bindings().is_some());
+    engine.retire_script(id);
+    assert!(engine.views[&id].doc.live_bindings().is_none(), "retired: no script context");
+    assert!(engine.views[&id].doc.bindings.is_some(), "the bindings are kept (the DOM and layout stay)");
+}
