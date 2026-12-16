@@ -1296,13 +1296,13 @@ fn decode_content_encoding(body: Bytes, headers: &mut HeaderMap) -> Result<Bytes
 /// sparse data, sprite sheets) legitimately exceed any ratio a guard could use.
 pub const DECODED_BODY_MAX: usize = 512 * 1024 * 1024;
 
-/// The ceiling `decode_content_encoding_capped` applies with no caller cap. Under
-/// `cfg(test)` 4 MiB, so the bomb tests stay cheap; the production value is
-/// pinned by its own test.
+/// The ceiling applied with no caller cap. Under `cfg(test)` 48 MiB: above the
+/// largest real body these tests fetch (40 MB over h2), and small enough that
+/// the bomb tests stay cheap; the production value is pinned by its own test.
 #[cfg(not(test))]
 const DEFAULT_DECODED_CAP: usize = DECODED_BODY_MAX;
 #[cfg(test)]
-const DEFAULT_DECODED_CAP: usize = 4 << 20;
+const DEFAULT_DECODED_CAP: usize = 48 << 20;
 
 /// The most a response body may be, raw or decoded: the caller's cap, else the default ceiling (DECODE-CAP-ALWAYS).
 fn body_cap(max: Option<usize>) -> usize {
@@ -2206,29 +2206,35 @@ mod tests {
         0x39, 0xc8, 0x3c, 0x86, 0xd5, 0x81, 0x13, 0xe2, 0x88, 0x8f, 0x1a,
     ];
 
-    /// 5 MiB of `a`, as Node's `zlib.brotliCompressSync` (quality 11) encodes
-    /// it: 14 bytes. A decompression bomb in miniature.
-    const BROTLI_5MIB: [u8; 14] = [
-        0x9b, 0xff, 0xff, 0x4f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x09,
+    /// 49 MiB of `a`, as Node's `zlib.brotliCompressSync` (quality 11) encodes
+    /// it: 92 bytes. A decompression bomb past the test cap.
+    const BROTLI_49MIB: [u8; 92] = [
+        0xcb, 0xff, 0xff, 0x3f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x8f, 0xff,
+        0xff, 0x7f, 0xf0, 0x4b, 0x00, 0xc4, 0x61, 0x11, 0x80, 0xee, 0xfd, 0x1f, 0xff, 0xff, 0xff,
+        0xe0, 0x97, 0x00, 0x88, 0xc3, 0x02, 0x00, 0xdd, 0xfb, 0x3f, 0xfe, 0xff, 0xff, 0xc1, 0x2f,
+        0x01, 0x10, 0x87, 0x05, 0x00, 0xba, 0xf7, 0x7f, 0xfc, 0xff, 0xff, 0x83, 0x5f, 0x02, 0x20,
+        0x0e, 0x0b, 0x00, 0x74, 0xef, 0xff, 0xf8, 0xff, 0xff, 0x07, 0xbf, 0x04, 0x40, 0x1c, 0x16,
+        0x00, 0xe8, 0xde, 0xff, 0xd5, 0xff, 0xff, 0xe3, 0x97, 0x00, 0x88, 0xc3, 0x02, 0x00, 0xdd,
+        0xfb, 0x07,
     ];
 
     /// DECODE-CAP-ALWAYS: decoding with no caller cap (a plain fetch) still
-    /// stops at the default ceiling (under `cfg(test)` 4 MiB, so these bombs
-    /// stay cheap) with a clean error, for every coding.
+    /// stops at the default ceiling (under `cfg(test)` 48 MiB) with a clean
+    /// error, for every coding.
     fn decode_uncapped(encoding: &'static str, body: Vec<u8>) -> Result<Bytes, HttpError> {
         let mut headers = HeaderMap::new();
         headers.insert("content-encoding", HeaderValue::from_static(encoding));
         decode_content_encoding(Bytes::from(body), &mut headers)
     }
 
-    fn five_mib() -> Vec<u8> {
-        vec![b'a'; 5 << 20]
+    fn over_cap() -> Vec<u8> {
+        vec![b'a'; 49 << 20]
     }
 
     #[test]
     fn the_default_decoded_cap_is_512_mib_and_applies_with_no_caller_cap() {
         assert_eq!(DECODED_BODY_MAX, 512 * 1024 * 1024);
-        let r = decode_uncapped("gzip", gzip(&five_mib()));
+        let r = decode_uncapped("gzip", gzip(&over_cap()));
         assert!(matches!(r, Err(HttpError::BodyTooLarge(n)) if n == DEFAULT_DECODED_CAP));
         // A body under the cap decodes whole.
         assert_eq!(decode_uncapped("gzip", gzip(&[b'a'; 1 << 20])).unwrap().len(), 1 << 20);
@@ -2236,7 +2242,7 @@ mod tests {
 
     #[test]
     fn a_gzip_bomb_stops_at_the_default_cap_with_no_caller_cap() {
-        let r = decode_uncapped("gzip", gzip(&five_mib()));
+        let r = decode_uncapped("gzip", gzip(&over_cap()));
         assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
     }
 
@@ -2244,18 +2250,18 @@ mod tests {
     fn a_deflate_bomb_stops_at_the_default_cap_with_no_caller_cap() {
         use std::io::Write;
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        z.write_all(&five_mib()).unwrap();
+        z.write_all(&over_cap()).unwrap();
         let r = decode_uncapped("deflate", z.finish().unwrap());
         assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "zlib: {:?}", r.map(|b| b.len()));
         let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-        raw.write_all(&five_mib()).unwrap();
+        raw.write_all(&over_cap()).unwrap();
         let r = decode_uncapped("deflate", raw.finish().unwrap());
         assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "raw: {:?}", r.map(|b| b.len()));
     }
 
     #[test]
     fn a_brotli_bomb_stops_at_the_default_cap_with_no_caller_cap() {
-        let r = decode_uncapped("br", BROTLI_5MIB.to_vec());
+        let r = decode_uncapped("br", BROTLI_49MIB.to_vec());
         assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
     }
 
@@ -2527,9 +2533,9 @@ mod governed_tests {
         let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
         assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "chunked: {:?}", r.map(|x| x.body.len()));
 
-        // Read to EOF: past the default cap (4 MiB under cfg(test)) is an error, not an unbounded buffer.
+        // Read to EOF: past the default cap (48 MiB under cfg(test)) is an error, not an unbounded buffer.
         let mut eof = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
-        eof.extend_from_slice(&vec![b'x'; 5 << 20]);
+        eof.extend_from_slice(&vec![b'x'; 49 << 20]);
         let (p, _) = serve(eof).await;
         let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
         assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "eof: {:?}", r.map(|x| x.body.len()));
