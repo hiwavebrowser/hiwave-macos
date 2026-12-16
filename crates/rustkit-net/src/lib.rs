@@ -222,6 +222,10 @@ pub struct Request {
     pub referrer_policy: ReferrerPolicy,
     /// Whether this request has already been rewritten to a replay proxy.
     pub is_replay_proxied: bool,
+    /// A top-level navigation a document started (`referrer` set) with a user gesture: a link the user
+    /// clicked, a form they submitted, a click handler's `location` change. It sends `Sec-Fetch-User: ?1`;
+    /// without it only a navigation no document started (one the user typed) does (NAV-INITIATOR-METADATA).
+    pub user_activation: bool,
 }
 
 impl Request {
@@ -240,6 +244,7 @@ impl Request {
             destination: RequestDestination::Other,
             mode: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 
@@ -258,6 +263,7 @@ impl Request {
             destination: RequestDestination::Other,
             mode: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 

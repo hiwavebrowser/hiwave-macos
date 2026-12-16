@@ -2165,6 +2165,9 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// Who started the navigation the embedder was last handed (`take_script_navigation*`), for the load of
+    /// that URL: its Sec-Fetch-Site, Sec-Fetch-User and Referer (NAV-INITIATOR-METADATA).
+    nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
@@ -2204,6 +2207,20 @@ fn frame_node(key: &str) -> Option<usize> {
 }
 
 /// A form POST waiting for its navigation to load (POST-NAVIGATION).
+/// The document that started a navigation, held for the load of its URL ([`ViewState::nav_initiator`]). As an
+/// [`ArmedPost`], it goes with navigation `after_nav + 1` of that URL and no other, within `ARMED_POST_TTL`.
+#[derive(Debug, Clone)]
+struct NavInitiator {
+    url: Url,
+    /// The page that asked: the request's referrer (Sec-Fetch-Site's other side, the Referer's source).
+    from: Url,
+    policy: ReferrerPolicy,
+    /// The page had transient user activation when the navigation was taken (a click, a key press).
+    user: bool,
+    armed_at: std::time::Instant,
+    after_nav: u64,
+}
+
 struct ArmedPost {
     /// The action URL the embedder was told to navigate to.
     url: Url,
@@ -5106,6 +5123,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5250,6 +5268,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5411,6 +5430,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -7496,6 +7516,14 @@ impl Engine {
     /// again and `<meta http-equiv=refresh>` do, as in Chrome, so Back does
     /// not return to the page that reloaded or refreshed itself.
     pub fn take_script_navigation_with_replace(&mut self, id: EngineViewId) -> Option<(String, bool)> {
+        let taken = self.take_script_navigation_inner(id);
+        if let Some((url, _)) = &taken {
+            self.hold_nav_initiator(id, url);
+        }
+        taken
+    }
+
+    fn take_script_navigation_inner(&mut self, id: EngineViewId) -> Option<(String, bool)> {
         let bindings = self.views.get(&id)?.bindings.as_ref()?;
         let requested = bindings.take_navigation_requests_with_replace().pop();
         let submit = bindings.take_submit_requests().pop();
@@ -7512,6 +7540,24 @@ impl Engine {
         self.form_submission(id, &form, submitter)
             .and_then(|sub| self.submission_here(id, sub))
             .map(|url| (url, false))
+    }
+
+    /// Hold who started the navigation to `url` for its load (NAV-INITIATOR-METADATA): this page, its
+    /// referrer policy, and whether it has transient user activation now. The embedder loads the URL it
+    /// was handed next; any other load (typed, history) has no initiator and reads as the user's.
+    fn hold_nav_initiator(&mut self, id: EngineViewId, url: &str) {
+        let referrer = self.subresource_referrer(id);
+        let Some(view) = self.views.get(&id) else { return };
+        let (Ok(url), Some(from)) = (Url::parse(url), referrer.url.clone()) else { return };
+        let user = view.bindings.as_ref().is_some_and(|b| b.has_transient_activation());
+        *view.nav_initiator.borrow_mut() = Some(NavInitiator {
+            url,
+            from,
+            policy: referrer.policy,
+            user,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
     }
 
     /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
@@ -12516,6 +12562,17 @@ impl Engine {
             self.views.get(&id).is_some_and(|view| view.navs_begun == armed.after_nav + 1)
         });
         let method = if armed.is_some() { "POST" } else { "GET" };
+        // Who started this navigation, if the page did (NAV-INITIATOR-METADATA), taken like the armed POST:
+        // for this URL, the view's next navigation, within the TTL.
+        let initiator = self
+            .views
+            .get(&id)
+            .and_then(|view| {
+                let taken = view.nav_initiator.borrow_mut().take();
+                taken.filter(|i| {
+                    i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
+                })
+            });
         let request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
@@ -12525,9 +12582,19 @@ impl Engine {
                 if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
                     request = request.header(http::header::ORIGIN, value);
                 }
+                // A form the user submitted is user-activated (Chrome 148); one held without an initiator
+                // (a form aimed at a new tab, armed by the embedder) stays as before.
+                request.user_activation = initiator.as_ref().is_none_or(|i| i.user);
                 request.referrer(armed.from)
             }
-            None => Request::get(url.clone()),
+            None => match &initiator {
+                Some(i) => {
+                    let mut request = Request::get(url.clone()).referrer(i.from.clone()).referrer_policy(i.policy);
+                    request.user_activation = i.user;
+                    request
+                }
+                None => Request::get(url.clone()),
+            },
         }
         .destination(RequestDestination::Document);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
