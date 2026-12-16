@@ -254,23 +254,37 @@ func cursorProblem(_ p: CGPoint) -> [String: Any]? {
 
 /// Posts (or, dry, only walks) the gesture on its fixed schedule, checking before every post.
 func runWheel(_ pid: pid_t, _ p: CGPoint, _ plan: [WheelStep], dry: Bool) -> Never {
-    var failAt = -1, failCheck = ""
-    if dry, let f = ProcessInfo.processInfo.environment["HWDRIVE_DRY_FAIL"] {
-        let parts = f.split(separator: ":").map(String.init)
-        if parts.count == 2, let i = Int(parts[0]) { failAt = i; failCheck = parts[1] }
-    }
     // NSEvent.phase reads the scroll phase field: began 1, changed 2, ended 4 (CGScrollPhase).
     let phaseValue: [String: Int64] = ["began": 1, "changed": 2, "ended": 4]
+    var failAt = -1, failCheck = ""
+    var dryOwnerMs = 0.0   // tests: how long the dry window-owner check takes (the real one is the slow call)
+    if dry {
+        let env = ProcessInfo.processInfo.environment
+        if let f = env["HWDRIVE_DRY_FAIL"] {
+            let parts = f.split(separator: ":").map(String.init)
+            if parts.count == 2, let i = Int(parts[0]) { failAt = i; failCheck = parts[1] }
+        }
+        dryOwnerMs = Double(env["HWDRIVE_DRY_CHECK_MS"] ?? "") ?? 0
+    }
+    func post(_ dy: Double, _ phase: String) {
+        if dry { return }
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                        wheel1: Int32(dy), wheel2: 0, wheel3: 0)
+        e?.location = p  // pinned: the wheel goes to the point, wherever the cursor is
+        e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue[phase] ?? 0)
+        e?.post(tap: .cghidEventTap)
+    }
     let start = DispatchTime.now().uptimeNanoseconds
     let reqEpoch = Date().timeIntervalSince1970
     var posted: [Double] = [], epochs: [Double] = []
     for (i, s) in plan.enumerated() {
-        let due = start + UInt64(s.tMs * 1_000_000)
-        while DispatchTime.now().uptimeNanoseconds + 2_000_000 < due { usleep(1_000) }
-        while DispatchTime.now().uptimeNanoseconds < due {}
+        // The checks run before the wait for the step's due time (#1952 R2), so a slow one (the window list,
+        // every OWNER_EVERY steps) uses the slack before the post instead of making it late.
         for c in s.checks {
             var problem: [String: Any]? = nil
             if dry {
+                if c == "owner" && dryOwnerMs > 0 { usleep(UInt32(dryOwnerMs * 1000)) }
                 if i == failAt && c == failCheck { problem = ["error": "injected \(c) failure", "check": c] }
             } else {
                 problem = c == "frontmost" ? frontmostProblem(pid) : c == "cursor" ? cursorProblem(p) : ownerProblem(pid, p)
@@ -280,17 +294,18 @@ func runWheel(_ pid: pid_t, _ p: CGPoint, _ plan: [WheelStep], dry: Bool) -> Nev
                 out["posted"] = posted.count
                 out["aborted_at"] = i
                 out["step_epochs"] = epochs
+                // End a gesture that has begun (#1952 R2): a zero-delta "ended", pinned to the point, so HiWave
+                // does not keep a scroll under way. It moves nothing wherever it lands.
+                let begun = !posted.isEmpty
+                if begun { post(0, "ended") }
+                out["ended_sent"] = begun
                 emit(out, code: 5)
             }
         }
-        if !dry {
-            let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                            wheel1: Int32(s.dy), wheel2: 0, wheel3: 0)
-            e?.location = p  // pinned: the wheel goes to the point, wherever the cursor is
-            e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue[s.phase] ?? 0)
-            e?.post(tap: .cghidEventTap)
-        }
+        let due = start + UInt64(s.tMs * 1_000_000)
+        while DispatchTime.now().uptimeNanoseconds + 2_000_000 < due { usleep(1_000) }
+        while DispatchTime.now().uptimeNanoseconds < due {}
+        post(s.dy, s.phase)
         posted.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         epochs.append(Date().timeIntervalSince1970)
     }
