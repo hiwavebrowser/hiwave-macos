@@ -22,7 +22,8 @@
 //! (its `referrer` field); a navigation with no document behind it is one the
 //! user started: `none`. A top-level navigation carries `Sec-Fetch-User: ?1`
 //! when the user started it (no document behind it) or the document that did
-//! had a user gesture (`user_activation`); an iframe never does. `Upgrade-Insecure-Requests`
+//! had a user gesture (`user_activation`); an iframe never does. A CORS-mode request
+//! sends the page's `Origin` ([`origin`]). `Upgrade-Insecure-Requests`
 //! goes on navigations only. A header the caller set (a page's `Accept` on
 //! fetch or XHR) is never replaced.
 //!
@@ -30,7 +31,7 @@
 //! Chrome does, and recomputes `Sec-Fetch-Site` on every redirect hop (rustkit-http).
 //!
 //! Known gaps, left for later rows: media range requests read `empty` / `no-cors` (Chrome: `video` / `audio`);
-//! a classic `<script crossorigin>` reads `no-cors`.
+//! a classic `<script crossorigin>` reads `no-cors` (so it sends no `Origin` yet).
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use rustkit_http::fetch_site;
@@ -71,6 +72,23 @@ pub fn mode(request: &Request) -> &'static str {
         }
         (_, None) => "no-cors",
     }
+}
+
+/// The `Origin` a request sends here (CORS-ORIGIN-HEADER): the page's origin on a CORS-mode request an
+/// element made (module script, font, `<script crossorigin>`), same-origin included, and on a cross-origin
+/// fetch() or XHR; never on a same-origin fetch() or XHR GET, a no-cors request or a navigation (Chrome
+/// 148, chrome-148.json `origin`). An opaque page origin is `null`. A caller's own `Origin` (fetch, XHR, a
+/// form POST) is kept by [`apply`].
+pub fn origin(request: &Request) -> Option<String> {
+    let page = request.referrer.as_ref()?;
+    if mode(request) != "cors" {
+        return None;
+    }
+    let api = matches!(request.destination, RequestDestination::Fetch | RequestDestination::Xhr);
+    if api && page.origin() == request.url.origin() {
+        return None;
+    }
+    Some(page.origin().ascii_serialization())
 }
 
 /// `Sec-Fetch-Site`: `none` for a navigation with no document behind it,
@@ -134,6 +152,14 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     set("sec-fetch-site", site(request));
     if user {
         set("sec-fetch-user", "?1");
+    }
+    // After `set`'s last use: it borrows `headers`.
+    if let Some(value) = origin(request) {
+        if !headers.contains_key("origin") {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                headers.insert(HeaderName::from_static("origin"), value);
+            }
+        }
     }
 }
 
@@ -218,8 +244,10 @@ mod tests {
                 Some(PAGE),
                 RequestDestination::Fetch
             )),
+            // A cross-origin fetch() sends the page's Origin (chrome-148.json `x:/r/x-fetch`).
             pairs(&[
                 ("accept", "*/*"),
+                ("origin", "https://www.example.com"),
                 ("sec-fetch-dest", "empty"),
                 ("sec-fetch-mode", "cors"),
                 ("sec-fetch-site", "cross-site")
@@ -327,6 +355,48 @@ mod tests {
         let mut f = req("https://www.example.com/f", Some(PAGE), RequestDestination::Iframe);
         f.user_activation = true;
         assert!(!sent(&f).iter().any(|(k, _)| k == "sec-fetch-user"));
+    }
+
+    fn origin_of(r: &Request) -> Option<String> {
+        sent(r).into_iter().find(|(k, _)| k == "origin").map(|(_, v)| v)
+    }
+
+    /// CORS-ORIGIN-HEADER (chrome-148.json `origin`): an element's CORS request (module script, font,
+    /// `<script crossorigin>`) sends the page's origin, same-origin included; a same-origin fetch() or XHR
+    /// GET does not, a cross-origin one does; no-cors requests and navigations never do.
+    #[test]
+    fn cors_requests_send_origin_as_chrome_148_does() {
+        let page = "https://www.example.com/page";
+        let mut module = req("https://www.example.com/m.js", Some(page), RequestDestination::Script);
+        module.mode = Some(RequestMode::Cors);
+        assert_eq!(origin_of(&module).as_deref(), Some("https://www.example.com"), "module script");
+        let font = req("https://www.example.com/f.woff2", Some(page), RequestDestination::Font);
+        assert_eq!(origin_of(&font).as_deref(), Some("https://www.example.com"), "font");
+        let cross_font = req("https://cdn.other.test/f.woff2", Some(page), RequestDestination::Font);
+        assert_eq!(origin_of(&cross_font).as_deref(), Some("https://www.example.com"), "cross-origin font");
+
+        let fetch = req("https://www.example.com/api", Some(page), RequestDestination::Fetch);
+        assert_eq!(origin_of(&fetch), None, "same-origin fetch() GET");
+        let xhr = req("https://www.example.com/api", Some(page), RequestDestination::Xhr);
+        assert_eq!(origin_of(&xhr), None, "same-origin XHR GET");
+        let cross_fetch = req("https://api.other.test/x", Some(page), RequestDestination::Fetch);
+        assert_eq!(origin_of(&cross_fetch).as_deref(), Some("https://www.example.com"), "cross-origin fetch()");
+
+        let classic = req("https://www.example.com/c.js", Some(page), RequestDestination::Script);
+        assert_eq!(origin_of(&classic), None, "no-cors classic script");
+        let nav = req("https://www.example.com/next", Some(page), RequestDestination::Document);
+        assert_eq!(origin_of(&nav), None, "navigation");
+        let orphan = req("https://www.example.com/f.woff2", None, RequestDestination::Font);
+        assert_eq!(origin_of(&orphan), None, "no document: no origin to send");
+    }
+
+    #[test]
+    fn an_origin_the_caller_set_stays() {
+        let mut r = req("https://api.other.test/x", Some("https://www.example.com/"), RequestDestination::Fetch);
+        r.headers.insert("origin", HeaderValue::from_static("https://set.by.caller"));
+        let mut h = r.headers.clone();
+        apply(&r, &mut h);
+        assert_eq!(h.get("origin").unwrap(), "https://set.by.caller");
     }
 
     #[test]
