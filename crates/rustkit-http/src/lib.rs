@@ -1389,8 +1389,9 @@ fn zstd_without_checksum(frame: &[u8], room: u64, out: &mut Vec<u8>, before: usi
     let mut whole = Vec::new();
     StreamingDecoder::new_with_decoder(&mut src, decoder).ok()?.take(room).read_to_end(&mut whole).ok()?;
     // What is left can only be the part of the checksum that did arrive (under four bytes); more means
-    // something else followed, and reaching the cap means the cap stopped it: not just a missing checksum.
-    if src.len() >= 4 || (whole.len() as u64) >= room {
+    // something else followed: not just a missing checksum. Output that reached the cap is handed back
+    // too, so the caller's cap check (which comes first) reports `BodyTooLarge`.
+    if src.len() >= 4 && (whole.len() as u64) < room {
         return None;
     }
     out.truncate(before);
