@@ -1,7 +1,7 @@
 // crossorigin_probe.mjs <out.json>: SCRIPT-CROSSORIGIN-MODE in the pinned Chrome (PARITY_CHROME_PATH), headless.
 // A page on one loopback port loads classic scripts from another port (another origin): with `crossorigin` and
-// an Access-Control-Allow-Origin, with `crossorigin` and none, without `crossorigin`, and one inserted by script
-// with `crossorigin`. Each script sets a flag and throws; the page records which ran, what window.onerror was
+// an Access-Control-Allow-Origin, with `crossorigin` and none, without `crossorigin`, and two inserted by script
+// with `crossorigin` (allowed and not). Each script sets a flag and throws; the page records which ran, what window.onerror was
 // told (message only: "Script error." when muted), which element fired `error`, and each request's
 // Sec-Fetch-Mode and Origin.
 import http from 'http';
@@ -36,7 +36,8 @@ document.addEventListener('error', function (e) { if (e.target && e.target.src) 
 <script src="${B}/co-allowed.js" crossorigin></script>
 <script src="${B}/co-denied.js" crossorigin></script>
 <script src="${B}/plain.js"></script>
-<script>var s = document.createElement('script'); s.crossOrigin = 'anonymous'; s.src = '${B}/inserted-co-denied.js'; document.head.appendChild(s);</script>`);
+<script>var s = document.createElement('script'); s.crossOrigin = 'anonymous'; s.src = '${B}/inserted-co-denied.js'; document.head.appendChild(s);
+var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '${B}/inserted-co-allowed.js'; document.head.appendChild(t);</script>`);
 });
 const browser = await chromium.launch({ executablePath: process.env.PARITY_CHROME_PATH, headless: true });
 const p = await browser.newPage();
