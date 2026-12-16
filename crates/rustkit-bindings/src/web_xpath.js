@@ -1,7 +1,8 @@
 // XPath 1.0 over the DOM (DOM Level 3 XPath): document.evaluate / createExpression / createNSResolver,
 // XPathEvaluator, XPathExpression, XPathResult. Pure JS over the node wrappers: an expression is parsed once into
 // closures, node-sets are arrays in document order, and the order of a tree is read from one walk per evaluation.
-// Stated limits: no namespace axis; no variables (`$x`); attribute nodes are the DOM's Attr objects; `lang()` reads
+// Stated limits: nodes the engine's parser inserts (not script) do not bump the DOM version, so an iterator walked
+// across a parse is not invalidated; no namespace axis; no variables (`$x`); attribute nodes are the DOM's Attr objects; `lang()` reads
 // only `xml:lang` (Chrome's answer for HTML pages); an iterator is invalidated by any write to the document (a DOM version counter, as Blink); the document reports.
 (function (g) {
     var HOOKS = __rk.domHooks;
