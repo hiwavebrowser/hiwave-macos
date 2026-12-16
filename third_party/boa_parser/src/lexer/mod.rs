@@ -90,6 +90,11 @@ impl<R> Lexer<R> {
         self.cursor.start_at(pos, linear, skip_columns);
     }
 
+    /// HIWAVE PATCH (lazy-reparse): see `Cursor::set_record_function_starts`.
+    pub(super) fn set_record_function_starts(&mut self) {
+        self.cursor.set_record_function_starts();
+    }
+
     /// HIWAVE PATCH (lazy-reparse): see `Cursor::record_function_start`.
     pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
         self.cursor.record_function_start(linear, pos);

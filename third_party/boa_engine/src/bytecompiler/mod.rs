@@ -87,6 +87,7 @@ pub(crate) use declarations::{
     global_declaration_instantiation_context, prepare_eval_declaration_instantiation,
 };
 pub use function::{LazyCounts, lazy_counts, set_lazy_mode};
+pub(crate) use function::lazy_enabled;
 pub(crate) use function::{EvalContextGuard, FunctionCompiler, LazyFunction, LazyShape};
 pub(crate) use jump_control::JumpControlInfo;
 pub(crate) use register::*;
@@ -2953,6 +2954,10 @@ impl<'ctx> ByteCompiler<'ctx> {
             ..
         } = function;
 
+        // HIWAVE PATCH (lazy-reparse): a computed key (`[expr]() {}`) is part of the method's text but is evaluated in
+        // the scope around the object, so the text on its own may not parse (`[this.#p]`, `[new.target]`,
+        // `[super.x]`, `[await k]`, `[yield]`): such a method is compiled with its script.
+        let literal_key = name.is_some();
         let name = if let Some(name) = name {
             let name = name.sym().to_js_string(self.interner());
             match kind {
@@ -2977,7 +2982,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             .script_strict(self.script_strict)
             .name_scope(name_scope.cloned())
             .source_path(self.source_path.clone());
-        let eligible = !generator && !r#async;
+        let eligible = !generator && !r#async && literal_key;
         let code = self.compile_or_stub(fc, parameters, body, scopes, function.contains_direct_eval, eligible, LazyShape::Method);
 
         let index = self.push_function_to_constants(code);
@@ -3218,7 +3223,6 @@ impl<'ctx> ByteCompiler<'ctx> {
             global_vars: self.global_vars.into_boxed_slice(),
             debug_id: CodeBlock::get_next_codeblock_id(),
             lazy: None,
-            lazy_resolved: boa_gc::GcRefCell::new(None),
             regexp_literals: Default::default(),
             #[cfg(feature = "trace")]
             traced: Cell::new(false),

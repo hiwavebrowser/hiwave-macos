@@ -189,3 +189,108 @@ fn the_eligible_shapes_next_to_them_are_stubs() {
         assert_eq!(counts.resolved, stubs, "{name}: the call compiled it: {counts:?}");
     }
 }
+
+/// The answer must be the flag-off answer in both modes, and no stub may fail or differ from its text; in `reparse`
+/// mode the stub count is the one named (in `verify` mode a resolved stub is compiled twice, so it counts more).
+fn same_as_off(name: &str, source: &str, stubs: u64) {
+    let want = run("off", source).0;
+    for mode in ["verify", "reparse"] {
+        let (text, counts) = run(mode, source);
+        assert_eq!(text, want, "{name} ({mode}): the answer");
+        assert_eq!(counts.failed, 0, "{name} ({mode}): {counts:?}");
+        assert_eq!(counts.mismatched, 0, "{name} ({mode}): {counts:?}");
+        if mode == "reparse" {
+            assert_eq!(counts.stubs, stubs, "{name} ({mode}): {counts:?}");
+        }
+    }
+}
+
+/// A computed key is part of a method's text but is evaluated around the object: the text alone may not parse.
+#[test]
+fn a_method_with_a_computed_key_stays_eager() {
+    same_as_off(
+        "private name in the key",
+        "class P { #p = 'k'; make() { return { [this.#p]() { return 1; } }; } } new P().make().k()",
+        0,
+    );
+    // N is a stub; the method with the key `new.target.name` is not
+    same_as_off(
+        "new.target in the key",
+        "function N() { return { [new.target.name]() { return 2; } }; } new N().N()",
+        1,
+    );
+    // m is a stub; the method with the key `super.x` is not
+    same_as_off(
+        "super in the key",
+        "var base = { x: 'sx' }; var o = { __proto__: base, m() { return { [super.x]() { return 3; } }; } }; o.m().sx()",
+        1,
+    );
+    same_as_off("await in the key", "async function f(k) { return { [await k]() { return 4; } }; } typeof f", 0);
+    same_as_off("yield in the key", "function* g() { yield { [yield 1]() { return 5; } }; } typeof g", 0);
+    // a plain computed key is eager too; a literal key is a stub
+    same_as_off("a plain computed key", "var k = 'a'; var o = { [k]() { return 6; } }; o.a()", 0);
+    same_as_off("a string key", "var o = { 'a b'() { return 7; } }; o['a b']()", 1);
+}
+
+/// The `(` that opens the parameter list is found by token, not by text: a comment before it may hold one.
+#[test]
+fn a_comment_before_the_parameter_list_is_skipped() {
+    same_as_off("block comment, declaration", "function /* ( */ f(a) { return a + 1; } f(1)", 1);
+    same_as_off("block comment, expression", "var g = function /* ( ) */ (b) { return b + 2; }; g(1)", 1);
+    same_as_off("line comment", "function // (\n h(c) { return c + 3; }\n h(1)", 1);
+    same_as_off("comment with a comment opener", "function /* // ( */ i(d) { return d + 4; } i(1)", 1);
+}
+
+/// An arrow takes `arguments`, `this` and `new.target` from the function around it.
+#[test]
+fn arrows_inside_functions_use_the_enclosing_arguments_and_this() {
+    same_as_off(
+        "arguments and this",
+        "function A() { return (() => arguments.length + this.v)(); } A.call({ v: 1 }, 1, 2)",
+        2,
+    );
+    same_as_off("nested arrows", "function B() { return () => () => this.v; } B.call({ v: 7 })()()", 3);
+    same_as_off(
+        "arrow in a method",
+        "var o = { v: 3, m() { return [1, 2].map(x => x * this.v).join(); } }; o.m()",
+        2,
+    );
+}
+
+/// A function inside a function with its own `'use strict'` is analysed as strict: a function declared in a block
+/// is not visible outside the block (it is, in sloppy code).
+#[test]
+fn nested_functions_inside_a_strict_function_are_analysed_as_strict() {
+    // (`typeof inner` outside the block throws here, flag off, so the probe reads the name in a try)
+    same_as_off(
+        "block function in a strict wrapper",
+        "(function () { 'use strict'; var f = function () { { function inner() { return 1; } } try { return typeof inner(); } catch (e) { return e.name; } }; return f(); })()",
+        3,
+    );
+    same_as_off(
+        "the same in sloppy code",
+        "(function () { var f = function () { { function inner() { return 1; } } try { return typeof inner(); } catch (e) { return e.name; } }; return f(); })()",
+        3,
+    );
+    same_as_off(
+        "this in a strict wrapper",
+        "(function () { 'use strict'; var f = function () { return (function () { return this === undefined; })(); }; return f(); })()",
+        3,
+    );
+    same_as_off(
+        "an undeclared assignment in a strict function",
+        "(function () { 'use strict'; var f = () => { try { undeclared_name = 1; return 'no'; } catch (e) { return e.name; } }; return f(); })()",
+        2,
+    );
+    // the name of a named function expression is an immutable binding: assigning to it throws in strict code only
+    same_as_off(
+        "own name assigned in a strict wrapper",
+        "(function () { 'use strict'; var f = function g() { try { g = 1; return 'no throw'; } catch (e) { return e.name; } }; return f(); })()",
+        2,
+    );
+    same_as_off(
+        "own name assigned in sloppy code",
+        "(function () { var f = function g() { try { g = 1; return 'no throw'; } catch (e) { return e.name; } }; return f(); })()",
+        2,
+    );
+}

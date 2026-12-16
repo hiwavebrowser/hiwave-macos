@@ -150,6 +150,11 @@ where
         self.buffered_lexer.start_at(pos, linear, skip_columns);
     }
 
+    /// HIWAVE PATCH (lazy-reparse): from now on, note where functions start.
+    pub(super) fn set_record_function_starts(&mut self) {
+        self.buffered_lexer.set_record_function_starts();
+    }
+
     /// HIWAVE PATCH (lazy-reparse): notes where a function that can be parsed again from its text starts.
     pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
         self.buffered_lexer.record_function_start(linear, pos);

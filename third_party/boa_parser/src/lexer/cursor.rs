@@ -15,6 +15,8 @@ pub(super) struct Cursor<R> {
     source_collector: SourceText,
     /// HIWAVE PATCH (lazy-reparse): characters that are not counted (the wrapper of a re-parsed function).
     skip_columns: u32,
+    /// HIWAVE PATCH (lazy-reparse): whether `record_function_start` does anything (off unless asked for).
+    record_function_starts: bool,
 }
 
 impl<R> Cursor<R> {
@@ -34,7 +36,14 @@ impl<R> Cursor<R> {
 
     /// HIWAVE PATCH (lazy-reparse): notes where a function starts (see `SourceText::record_function_start`).
     pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: Position) {
-        self.source_collector.record_function_start(linear, pos);
+        if self.record_function_starts {
+            self.source_collector.record_function_start(linear, pos);
+        }
+    }
+
+    /// HIWAVE PATCH (lazy-reparse): from now on, note where functions start.
+    pub(super) fn set_record_function_starts(&mut self) {
+        self.record_function_starts = true;
     }
 
     /// Gets the current position of the cursor in the source code.
@@ -104,6 +113,7 @@ impl<R: ReadChar> Cursor<R> {
             peeked: [None; 4],
             source_collector: SourceText::default(),
             skip_columns: 0,
+            record_function_starts: false,
         }
     }
 

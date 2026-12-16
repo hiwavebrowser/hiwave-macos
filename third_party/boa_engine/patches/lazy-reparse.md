@@ -26,17 +26,22 @@ function's metadata and what it needs to compile later, and the compile happens 
   are the original's), analyses scopes against the scope the function was compiled in, and compiles it.
 - Eligible: a function expression, an arrow function, an object-literal method, a global function declaration;
   not a generator or async function.
-- Not: a class method; a function holding a private name or `import.meta` (valid only around it); an arrow using
+- Not: a method with a computed key (`[expr]() {}`: the key is part of the text but is evaluated around the object,
+  so `[this.#p]`, `[new.target]`, `[super.x]`, `[await k]`, `[yield]` would not parse on their own); a class method; a function holding a private name or `import.meta` (valid only around it); an arrow using
   `new.target` or `super` (they are the enclosing function's); a function holding a direct `eval`; anything inside
   `with`, inside eval code, or inside the code of the `Function` constructor; a function whose start the parser did
-  not note.
+  not note (module code, a parse made with the flag off).
+- The `(` that opens the parameter list is found past comments (`function /* ( */ f(a) {}`).
 - A stub carries what other code reads off a function before it is called: length, `this` mode, strictness,
   constructor-ness, and the `sort-diff` flags.
 - The full parse still happens with the script, so syntax errors are reported at load as before.
 
-**Cost when off.** One thread-local read per function compiled; one hash insert per function start in the parser
-(16 bytes and a table slot). Not a field of every `LinearSpan`: that made `Statement` 224 bytes and failed the
-`statement-box` pin (216), which is how this was found.
+**Cost when off.** One thread-local read per function compiled, and one pointer field on every code block (`lazy`,
+`None` unless a stub; the stub's compiled function lives behind it). The parser notes function starts only when a
+mode is on (`Parser::record_function_starts`, called by `Script::parse`), so with the flag off no table is built. A
+call moves the code block it already holds; only a stub is looked into. The start positions are a table beside the
+source text, not a field of every `LinearSpan`: that made `Statement` 224 bytes and failed the `statement-box` pin
+(216), which is how this was found.
 
 **Pins.** `crates/rustkit-js/tests/lazy_reparse.rs`: the flag off makes no stub; `verify` finds every text compiles
 to the same function; `reparse` runs the same program; an uncalled function is never compiled; each ineligible shape

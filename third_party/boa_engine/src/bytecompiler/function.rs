@@ -362,6 +362,11 @@ pub fn set_lazy_mode(name: &str) {
     COUNTS.with(|c| c.set(LazyCounts::default()));
 }
 
+/// Whether any lazy mode is on.
+pub(crate) fn lazy_enabled() -> bool {
+    lazy_mode() != LazyMode::Off
+}
+
 pub(crate) fn lazy_mode() -> LazyMode {
     static ENV: std::sync::OnceLock<LazyMode> = std::sync::OnceLock::new();
     MODE.with(|m| m.get()).unwrap_or_else(|| {
@@ -447,9 +452,14 @@ pub(crate) struct LazyParts {
     contains_direct_eval: bool,
 }
 
-/// Marks a code block as a stub.
+/// Marks a code block as a stub, and holds the function once it is compiled.
+#[derive(boa_gc::Trace, boa_gc::Finalize)]
 pub(crate) struct LazyFunction {
+    // Safety: nothing in the parts is a garbage-collected value (scopes, a syntax tree, source text).
+    #[unsafe_ignore_trace]
     pub(crate) parts: LazyParts,
+    /// The compiled function, once the stub has been called.
+    pub(crate) resolved: boa_gc::GcRefCell<Option<Gc<CodeBlock>>>,
 }
 
 impl std::fmt::Debug for LazyFunction {
@@ -512,7 +522,7 @@ impl FunctionCompiler {
         let mut code = compiler.finish();
         let analysis_strict = parts_compiler.script_strict;
         let tree = (lazy_mode() == LazyMode::Verify).then(|| (parameters.clone(), body.clone()));
-        code.lazy = Some(std::rc::Rc::new(LazyFunction {
+        code.lazy = Some(Gc::new(LazyFunction {
             parts: LazyParts {
                 shape,
                 analysis_strict,
@@ -523,10 +533,35 @@ impl FunctionCompiler {
                 scopes: scopes.clone(),
                 contains_direct_eval,
             },
+            resolved: boa_gc::GcRefCell::new(None),
         }));
         count(|c| c.stubs += 1);
         Gc::new(code)
     }
+}
+
+/// The byte index of the `(` that opens the parameter list of a `function` text: the first one outside a comment
+/// (`function /* ( */ f(a) {}`, `function // (\n f(a) {}`). Between `function` and the parameter list there is
+/// only a name and comments, so nothing else can hold a `(` or a comment opener.
+fn parameter_list_start(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => return Some(i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let end = text[i + 2..].find("*/")?;
+                i += 2 + end + 2;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                // a line comment ends at any line terminator
+                let end = text[i..].find(['\n', '\r', '\u{2028}', '\u{2029}'])?;
+                i += end;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 /// Compiles the function of a stub from its source text: parses the text, analyses the scopes against the scope
@@ -547,7 +582,7 @@ fn compile_from_text(
     let (wrapped, prefix) = match parts.shape {
         LazyShape::Function { named: true } | LazyShape::Arrow => (format!("({text})"), 1),
         LazyShape::Function { named: false } => {
-            let open = text.find('(').ok_or_else(|| "no parameter list".to_string())?;
+            let open = parameter_list_start(&text).ok_or_else(|| "no parameter list".to_string())?;
             let head = &text[..open];
             let keyword_end = head.find("function").map_or(0, |i| i + "function".len());
             // (a line terminator stays one, so the lines of the text keep their numbers)
@@ -626,27 +661,58 @@ fn compile_from_text(
         ))
 }
 
-/// What differs between two compiled functions, if anything.
+/// What differs between two compiled functions, if anything. Constants, bindings and handlers are compared by
+/// value; a nested function is compared as far as it is compiled (two stubs: their flags, length, name and text;
+/// their bodies are checked when they are called and resolve themselves).
 fn code_difference(a: &CodeBlock, b: &CodeBlock) -> Option<&'static str> {
+    use crate::vm::Constant;
     if a.bytecode.bytes != b.bytecode.bytes {
-        Some("bytecode")
-    } else if a.source_info.map().entries() != b.source_info.map().entries() {
-        Some("source-map")
-    } else if a.register_count != b.register_count {
-        Some("registers")
-    } else if a.constants.len() != b.constants.len() {
-        Some("constants")
-    } else if a.bindings.len() != b.bindings.len() {
-        Some("bindings")
-    } else if a.handlers.len() != b.handlers.len() {
-        Some("handlers")
-    } else if a.flags.get().bits() != b.flags.get().bits() {
-        Some("flags")
-    } else if a.length != b.length {
-        Some("length")
-    } else {
-        None
+        return Some("bytecode");
     }
+    if a.source_info.map().entries() != b.source_info.map().entries() {
+        return Some("source-map");
+    }
+    if a.register_count != b.register_count {
+        return Some("registers");
+    }
+    if a.constants.len() != b.constants.len() {
+        return Some("constants");
+    }
+    for (x, y) in a.constants.iter().zip(b.constants.iter()) {
+        let same = match (x, y) {
+            (Constant::String(x), Constant::String(y)) => x == y,
+            (Constant::BigInt(x), Constant::BigInt(y)) => x == y,
+            // (scopes made by two analyses are two objects: compared by what they hold)
+            (Constant::Scope(x), Constant::Scope(y)) => format!("{x:?}") == format!("{y:?}"),
+            (Constant::Function(x), Constant::Function(y)) => {
+                if let Some(what) = code_difference(x, y) {
+                    return Some(what);
+                }
+                x.name() == y.name() && x.is_stub() == y.is_stub() && x.stub_text() == y.stub_text()
+            }
+            _ => false,
+        };
+        if !same {
+            return Some("constants");
+        }
+    }
+    // (`unique_scope_id` counts the scopes made so far: two analyses give different ids to the same scope)
+    let binding_key = |l: &boa_ast::scope::BindingLocator| (l.name().clone(), l.scope(), l.binding_index());
+    if a.bindings.len() != b.bindings.len()
+        || a.bindings.iter().map(binding_key).ne(b.bindings.iter().map(binding_key))
+    {
+        return Some("bindings");
+    }
+    if a.handlers.len() != b.handlers.len() || format!("{:?}", a.handlers) != format!("{:?}", b.handlers) {
+        return Some("handlers");
+    }
+    if a.flags.get().bits() != b.flags.get().bits() {
+        return Some("flags");
+    }
+    if a.length != b.length {
+        return Some("length");
+    }
+    None
 }
 
 fn log_line(line: &str) {
@@ -659,15 +725,27 @@ fn log_line(line: &str) {
 }
 
 impl CodeBlock {
+    /// Whether this is a stub (a function not yet compiled).
+    fn is_stub(&self) -> bool {
+        self.lazy.is_some()
+    }
+
+    /// The source text of a stub's function.
+    fn stub_text(&self) -> Option<Vec<u16>> {
+        let lazy = self.lazy.as_ref()?;
+        lazy.parts.compiler.spanned_source_text.to_code_points().map(<[u16]>::to_vec)
+    }
+
     /// The code to run for this block: itself, or for a stub the function compiled at its first call.
     pub(crate) fn resolved(
-        this: &Gc<CodeBlock>,
+        this: Gc<CodeBlock>,
         context: &mut crate::Context,
     ) -> crate::JsResult<Gc<CodeBlock>> {
-        let Some(lazy) = &this.lazy else {
-            return Ok(this.clone());
+        // Not a stub (nearly always): the code block itself, moved.
+        let Some(lazy) = this.lazy.clone() else {
+            return Ok(this);
         };
-        if let Some(code) = &*this.lazy_resolved.borrow() {
+        if let Some(code) = &*lazy.resolved.borrow() {
             return Ok(code.clone());
         }
         let p = &lazy.parts;
@@ -734,7 +812,7 @@ impl CodeBlock {
             }
         };
         count(|c| c.resolved += 1);
-        *this.lazy_resolved.borrow_mut() = Some(code.clone());
+        *lazy.resolved.borrow_mut() = Some(code.clone());
         Ok(code)
     }
 }

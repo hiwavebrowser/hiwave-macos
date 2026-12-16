@@ -1057,7 +1057,7 @@ pub(crate) fn function_call(
 
     drop(function);
     // HIWAVE PATCH (lazy-reparse): a stub is compiled at its first call.
-    let code = CodeBlock::resolved(&code, context.context())?;
+    let code = CodeBlock::resolved(code, context.context())?;
 
     let env_fp = environments.len() as u32;
 
@@ -1169,7 +1169,7 @@ fn function_construct(
     let script_or_module = function.script_or_module.clone();
     drop(function);
     // HIWAVE PATCH (lazy-reparse): a stub is compiled at its first call.
-    let code = CodeBlock::resolved(&code, context.context())?;
+    let code = CodeBlock::resolved(code, context.context())?;
 
     let env_fp = environments.len() as u32;
 

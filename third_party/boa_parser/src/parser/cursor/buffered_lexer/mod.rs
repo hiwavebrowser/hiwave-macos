@@ -115,6 +115,10 @@ where
         self.lexer.start_at(pos, linear, skip_columns);
     }
 
+    pub(super) fn set_record_function_starts(&mut self) {
+        self.lexer.set_record_function_starts();
+    }
+
     pub(super) fn record_function_start(&mut self, linear: boa_ast::LinearPosition, pos: boa_ast::Position) {
         self.lexer.record_function_start(linear, pos);
     }
