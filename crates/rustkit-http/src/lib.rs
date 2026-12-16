@@ -1288,15 +1288,33 @@ fn decode_content_encoding(body: Bytes, headers: &mut HeaderMap) -> Result<Bytes
     decode_content_encoding_capped(body, headers, None)
 }
 
-/// As [`decode_content_encoding`], refusing to inflate past `max` bytes (a
-/// small compressed body must not become an unbounded allocation).
+/// The most a response body may decode to when the caller sets no cap of its
+/// own (DECODE-CAP-ALWAYS): a few hundred compressed bytes can inflate to
+/// gigabytes (a decompression bomb). Chrome 148 has no fixed decoded-size limit,
+/// so this is a ceiling no real page body reaches, not a parity value. No
+/// compression-ratio guard: zero-filled and repetitive real resources (wasm,
+/// sparse data, sprite sheets) legitimately exceed any ratio a guard could use.
+pub const DECODED_BODY_MAX: usize = 512 * 1024 * 1024;
+
+/// The ceiling `decode_content_encoding_capped` applies with no caller cap. Under
+/// `cfg(test)` 4 MiB, so the bomb tests stay cheap; the production value is
+/// pinned by its own test.
+#[cfg(not(test))]
+const DEFAULT_DECODED_CAP: usize = DECODED_BODY_MAX;
+#[cfg(test)]
+const DEFAULT_DECODED_CAP: usize = 4 << 20;
+
+/// As [`decode_content_encoding`], refusing to inflate past `max` bytes, or past
+/// [`DECODED_BODY_MAX`] when the caller sets no cap (a small compressed body
+/// must never become an unbounded allocation).
 fn decode_content_encoding_capped(
     body: Bytes,
     headers: &mut HeaderMap,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
     use std::io::Read;
-    let limit = max.map_or(u64::MAX, |m| m as u64 + 1);
+    let max = max.unwrap_or(DEFAULT_DECODED_CAP);
+    let limit = max as u64 + 1;
 
     let Some(encoding) = headers
         .get("content-encoding")
@@ -1328,10 +1346,8 @@ fn decode_content_encoding_capped(
             return Ok(body);
         }
     };
-    if let Some(max) = max {
-        if out.len() > max {
-            return Err(HttpError::BodyTooLarge(max));
-        }
+    if out.len() > max {
+        return Err(HttpError::BodyTooLarge(max));
     }
     if let Err(e) = result {
         if out.is_empty() {
@@ -2203,6 +2219,15 @@ mod tests {
 
     fn five_mib() -> Vec<u8> {
         vec![b'a'; 5 << 20]
+    }
+
+    #[test]
+    fn the_default_decoded_cap_is_512_mib_and_applies_with_no_caller_cap() {
+        assert_eq!(DECODED_BODY_MAX, 512 * 1024 * 1024);
+        let r = decode_uncapped("gzip", gzip(&five_mib()));
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(n)) if n == DEFAULT_DECODED_CAP));
+        // A body under the cap decodes whole.
+        assert_eq!(decode_uncapped("gzip", gzip(&[b'a'; 1 << 20])).unwrap().len(), 1 << 20);
     }
 
     #[test]
