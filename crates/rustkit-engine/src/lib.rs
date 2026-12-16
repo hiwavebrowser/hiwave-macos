@@ -985,6 +985,8 @@ mod css_transitions_visibility_tests;
 #[cfg(test)]
 mod css_var_depth_tests;
 #[cfg(all(test, feature = "headless"))]
+mod custom_property_resolution_tests;
+#[cfg(all(test, feature = "headless"))]
 mod css_transitions_property_tests;
 #[cfg(all(test, feature = "headless"))]
 mod registered_transition_fastpath_tests;
@@ -1080,6 +1082,7 @@ mod clock_live_timer_tests;
 mod clock_flag_tests;
 mod animations;
 mod registered_props;
+mod custom_properties;
 #[cfg(test)]
 mod ancestor_attribute_tests;
 #[cfg(test)]
@@ -17562,7 +17565,9 @@ impl layout_ctx::LayoutCtx {
                         tag_name,
                         attributes,
                         &stylesheets,
-                        &css_vars,
+                        // The document element has no inherited author declarations.
+                        // Its own matched root rules still enter the ordinary cascade.
+                        &HashMap::new(),
                         &[],
                         &[],
                         SiblingContext::SOLE.with_children(true),
@@ -20327,38 +20332,13 @@ impl layout_ctx::LayoutCtx {
         // used to hand `var(--c)` to the value parser as text, which dropped
         // it: chrome.html's `::before`/`::after` lost every colour.
         let inherited_vars = parent.map(|p| p.custom_properties.clone()).unwrap_or_default();
-        let mut declared_vars: Vec<(&str, Option<&str>)> = Vec::new();
-        for important_pass in [false, true] {
-            let rules = if important_pass { &important_rules } else { &matching_rules };
-            for (_, rule) in rules {
-                for decl in &rule.declarations {
-                    if decl.important != important_pass || !decl.property.starts_with("--") {
-                        continue;
-                    }
-                    match &decl.value {
-                        rustkit_css::PropertyValue::Specified(s) => {
-                            declared_vars.push((decl.property.as_str(), Some(s.as_str())))
-                        }
-                        rustkit_css::PropertyValue::Initial => {
-                            declared_vars.push((decl.property.as_str(), None))
-                        }
-                        rustkit_css::PropertyValue::Inherit => {}
-                    }
-                }
-            }
-        }
-        let vars = Engine::element_custom_properties(&inherited_vars, &declared_vars);
+        let declared_vars = custom_properties::declarations(
+            matching_rules.iter().map(|r| r.1),
+            important_rules.iter().map(|r| r.1),
+            &[],
+        );
         let registry = registered_props::current();
-        let vars = match registry.as_deref() {
-            Some(registry) => registered_props::fix_up(
-                Some(registry),
-                vars,
-                &inherited_vars,
-                &declared_vars,
-                parent.is_none(),
-            ),
-            None => vars,
-        };
+        let vars = custom_properties::resolve(&inherited_vars, &declared_vars, registry.as_deref());
 
         // Apply matching rules: normal declarations, then `!important` ones
         // (CSS Cascade 4 §6.1), specificity order within each.
@@ -20391,7 +20371,7 @@ impl layout_ctx::LayoutCtx {
                     // `inherit` takes the generating element's value, as an
                     // element's does its parent's: `:before, :after
                     // { box-sizing: inherit }` is half of the common reset.
-                    match self.resolve_css_variables_or_invalid(value_str, &*vars) {
+                    match self.resolve_declaration(&declaration.property, value_str, &*vars) {
                         Some(resolved) => self.apply_cascaded(
                             &mut pseudo_style,
                             parent,
@@ -21519,53 +21499,14 @@ impl layout_ctx::LayoutCtx {
         // declaration of it, so the element's other custom properties
         // that read it (`--tw-gradient-stops`) take the moving value too.
         let overridden = registered_props::override_values();
-        let mut declared_vars: Vec<(&str, Option<&str>)> = Vec::new();
-        for important_pass in [false, true] {
-            for (rule, _, _) in rules_for(important_pass) {
-                for decl in &rule.declarations {
-                    if decl.important != important_pass || !decl.property.starts_with("--") {
-                        continue;
-                    }
-                    match &decl.value {
-                        rustkit_css::PropertyValue::Specified(s) => {
-                            declared_vars.push((decl.property.as_str(), Some(s.as_str())))
-                        }
-                        rustkit_css::PropertyValue::Initial => {
-                            declared_vars.push((decl.property.as_str(), None))
-                        }
-                        rustkit_css::PropertyValue::Inherit => {}
-                    }
-                }
-            }
-            for declaration in &inline_decls {
-                if let Some((property, value)) = declaration.split_once(':') {
-                    let property = property.trim();
-                    if !property.starts_with("--") {
-                        continue;
-                    }
-                    let (value, important) = split_important(value.trim());
-                    if important == important_pass {
-                        declared_vars.push((property, Some(value)));
-                    }
-                }
-            }
-        }
+        let mut declared_vars = custom_properties::declarations(
+            rules_for(false).iter().map(|r| r.0),
+            rules_for(true).iter().map(|r| r.0),
+            &inline_decls,
+        );
         declared_vars.extend(overridden.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))));
-        let vars = Engine::element_custom_properties(&inherited_vars, &declared_vars);
-        // TRANS-F: registered properties (initial values, `inherits`,
-        // invalid values) and a running transition's override.
         let registry = registered_props::current();
-        let vars = if registry.is_some() || registered_props::override_active() {
-            registered_props::fix_up(
-                registry.as_deref(),
-                vars,
-                &inherited_vars,
-                &declared_vars,
-                parent_style.is_none(),
-            )
-        } else {
-            vars
-        };
+        let vars = custom_properties::resolve(&inherited_vars, &declared_vars, registry.as_deref());
         let css_vars: &CustomProperties = &vars;
 
         // Provenance is recorded from INSIDE this loop rather than by a
@@ -21673,7 +21614,7 @@ impl layout_ctx::LayoutCtx {
                     // still wins, as `unset` (CSS Variables 1 §3), so an
                     // earlier `width: 50px` does not survive it (CH2.E14b).
                     let Some(resolved_value) =
-                        self.resolve_css_variables_or_invalid(&value_str, css_vars)
+                        self.resolve_declaration(&decl.property, &value_str, css_vars)
                     else {
                         self.apply_invalid_at_computed_value_time(
                             &mut style,
@@ -21949,7 +21890,7 @@ impl layout_ctx::LayoutCtx {
                 }
                 // Resolve CSS variables in the value; an unresolvable `var()`
                 // makes the declaration `unset` (CSS Variables 1 §3).
-                let Some(resolved_value) = self.resolve_css_variables_or_invalid(value, css_vars)
+                let Some(resolved_value) = self.resolve_declaration(&property, value, css_vars)
                 else {
                     self.apply_invalid_at_computed_value_time(style, parent_style, &property);
                     continue;
@@ -25007,7 +24948,8 @@ impl layout_ctx::LayoutCtx {
     /// in the document tree take document rules: those do not reach into a
     /// shadow tree.
     ///
-    /// Not modelled: cascade layers (ranked as unlayered), element-scoped
+    /// Not modelled: cascade layers for the paint rules (ranked as unlayered; custom-property
+    /// rules are layered, `SvgPaintRules::layered`), element-scoped
     /// custom properties, shadow-tree sheets, `initial` and `revert*` (left
     /// out, so the presentation attribute or the inherited value stands
     /// where Chrome would use the initial or user-agent value).
@@ -25210,11 +25152,13 @@ impl layout_ctx::LayoutCtx {
                 (*order, sheet_rule(*source, *rule), keys.clone(), members.clone())
             })
             .collect();
-        let root_vars = &rules.root_vars;
+        // Share the same per-node custom properties between author paint
+        // declarations and presentation attributes. Populate only on var().
+        let mut memo = HashMap::new();
         // The rules match against the view's element state (CH2.E19).
         let _state = WalkCheckedScope::enter_for_svg_paint(state);
         if paint_rules.is_empty() {
-            return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new());
+            return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new(), memo);
         }
 
         fn walk(node: &Rc<Node>, under: bool, reached: &dyn Fn(usize) -> bool, f: &mut impl FnMut(&Rc<Node>, bool)) {
@@ -25246,7 +25190,7 @@ impl layout_ctx::LayoutCtx {
             });
         let reached = |raw: usize| reach.as_ref().is_none_or(|(reached, _)| reached.contains(&raw));
         let checked = &state.checked;
-        let compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
+        let mut compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
             #[cfg(test)]
             SVG_PAINT_COMPUTES.with(|c| c.set(c.get() + 1));
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { return None };
@@ -25270,15 +25214,24 @@ impl layout_ctx::LayoutCtx {
                 let Some(specificity) = specificity else { continue };
                 for decl in &rule.declarations {
                     let rustkit_css::PropertyValue::Specified(value) = &decl.value else { continue };
-                    if SVG_TRANSITION_PROPERTIES.contains(&decl.property.as_str()) {
-                        let value = self.resolve_css_variables(value, root_vars);
-                        transitions.push((decl.important, specificity, order, decl.property.as_str(), value));
+                    let property = decl.property.as_str();
+                    let transition = SVG_TRANSITION_PROPERTIES.contains(&property);
+                    if !transition && !SVG_PAINT_PROPERTIES.contains(&property) {
                         continue;
                     }
-                    if !SVG_PAINT_PROPERTIES.contains(&decl.property.as_str()) {
+                    let value = if next_var(value).is_some() {
+                        let vars = self.svg_custom_properties(n, &rules, checked, &mut memo);
+                        let Some(value) = self.resolve_css_variables_or_invalid(value, &*vars) else {
+                            continue;
+                        };
+                        value
+                    } else {
+                        resolve_light_dark(value.clone())
+                    };
+                    if transition {
+                        transitions.push((decl.important, specificity, order, property, value));
                         continue;
                     }
-                    let value = self.resolve_css_variables(value, root_vars);
                     if value.trim().is_empty() || value.contains(';') || (value.contains('"') && value.contains('\'')) {
                         continue;
                     }
@@ -25362,7 +25315,7 @@ impl layout_ctx::LayoutCtx {
             });
         }
         drop(prepass);
-        self.with_svg_attr_vars(document, &rules, checked, styles)
+        self.with_svg_attr_vars(document, &rules, checked, styles, memo)
     }
 
     /// SVG-ATTR-VAR: `styles` with the `var()` of every svg element's
@@ -25370,7 +25323,7 @@ impl layout_ctx::LayoutCtx {
     /// the element's own custom properties: the `--*` declarations of the
     /// author rules (`SvgPaintRules::vars`) and `style` attributes on it and
     /// its ancestors, HTML ones included, folded down from the root as the
-    /// cascade folds them (`Engine::element_custom_properties`). Chrome 148
+    /// cascade folds them (`custom_properties::resolve`). Chrome 148
     /// computes github's hero `<rect fill="var(--brand-color-canvas-subtle)">`
     /// from a rule on an HTML ancestor; RustKit handed rustkit-svg the raw
     /// `var(...)`, which painted black.
@@ -25388,8 +25341,8 @@ impl layout_ctx::LayoutCtx {
         rules: &SvgPaintRules,
         checked: &HashMap<usize, bool>,
         mut styles: HashMap<usize, SvgPaintStyle>,
+        mut memo: HashMap<usize, Arc<CustomProperties>>,
     ) -> HashMap<usize, SvgPaintStyle> {
-        let mut memo: HashMap<usize, Arc<CustomProperties>> = HashMap::new();
         let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
         let mut any = false;
         for svg_el in document.get_elements_by_tag_name("svg") {
@@ -25456,9 +25409,13 @@ impl layout_ctx::LayoutCtx {
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
-                let rule = match *source {
-                    SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
-                    SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                let rule = if rules.layered.is_empty() {
+                    match *source {
+                        SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
+                        SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                    }
+                } else {
+                    rules.layered.iter().find(|(at, _)| at == source).and_then(|(_, s)| s.rules.get(*index))
                 };
                 let Some(rule) = rule else { continue };
                 let specificity = members
@@ -25474,41 +25431,26 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
             }
-            matched.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+            // As the main cascade: layers in order, reversed for `!important`; `custom_properties::declarations`
+            // reads `revert-layer` against input sorted this way.
+            matched.sort_by(|a, b| {
+                let layers = if a.0 {
+                    b.3.layer_order.cmp(&a.3.layer_order)
+                } else {
+                    a.3.layer_order.cmp(&b.3.layer_order)
+                };
+                a.0.cmp(&b.0).then(layers).then((a.1, a.2).cmp(&(b.1, b.2)))
+            });
             let inline_decls: Vec<String> = attributes
                 .get("style")
                 .map(|s| rustkit_css::split_declaration_list(s))
                 .unwrap_or_default();
-            let mut declared: Vec<(&str, Option<&str>)> = Vec::new();
-            for important_pass in [false, true] {
-                for (important, _, _, rule) in &matched {
-                    if *important != important_pass {
-                        continue;
-                    }
-                    for decl in &rule.declarations {
-                        if decl.important != important_pass || !decl.property.starts_with("--") {
-                            continue;
-                        }
-                        match &decl.value {
-                            rustkit_css::PropertyValue::Specified(v) => declared.push((decl.property.as_str(), Some(v.as_str()))),
-                            rustkit_css::PropertyValue::Initial => declared.push((decl.property.as_str(), None)),
-                            rustkit_css::PropertyValue::Inherit => {}
-                        }
-                    }
-                }
-                for declaration in &inline_decls {
-                    let Some((property, value)) = declaration.split_once(':') else { continue };
-                    let property = property.trim();
-                    if !property.starts_with("--") {
-                        continue;
-                    }
-                    let (value, important) = split_important(value.trim());
-                    if important == important_pass {
-                        declared.push((property, Some(value)));
-                    }
-                }
-            }
-            base = Engine::element_custom_properties(&base, &declared);
+            let declared = custom_properties::declarations(
+                matched.iter().filter(|r| !r.0).map(|r| r.3),
+                matched.iter().filter(|r| r.0).map(|r| r.3),
+                &inline_decls,
+            );
+            base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
             memo.insert(n.id.raw(), base.clone());
         }
         base
@@ -25549,7 +25491,7 @@ impl layout_ctx::LayoutCtx {
                 return kept;
             }
         }
-        let mut root_vars: HashMap<String, String> = HashMap::new();
+        let mut paint_uses_vars = false;
         let mut paint = Vec::new();
         let mut vars = Vec::new();
         // A `<link>` sheet whose media does not match this viewport (or
@@ -25564,6 +25506,16 @@ impl layout_ctx::LayoutCtx {
                 SheetRef::External(i) => (SheetRef::External(i), &external[i]),
             })
         });
+        let sources: Vec<(SheetRef, &Stylesheet)> = sources.collect();
+        // Cascade layers, for the custom-property rules only (paint rules still rank as unlayered): copies of the
+        // sheets with their layers ranked as the main cascade does, made only when some sheet has a layer.
+        let layered = if sources.iter().any(|(_, s)| !s.layer_statements.is_empty() || s.rules.iter().any(|r| r.layer.is_some())) {
+            let mut copies: Vec<Stylesheet> = sources.iter().map(|(_, s)| Stylesheet::clone(s)).collect();
+            rustkit_css::assign_layer_order(&mut copies);
+            sources.iter().map(|(source, _)| *source).zip(copies).collect()
+        } else {
+            Vec::new()
+        };
         let mut order = 0;
         for (source, sheet) in sources {
             for (index, rule) in sheet.rules.iter().enumerate() {
@@ -25575,19 +25527,15 @@ impl layout_ctx::LayoutCtx {
                         || SVG_TRANSITION_PROPERTIES.contains(&d.property.as_str())
                 }) {
                     let keys = self.subject_keys(&rule.selector);
+                    paint_uses_vars |= rule.declarations.iter().any(|decl| {
+                        (SVG_PAINT_PROPERTIES.contains(&decl.property.as_str())
+                            || SVG_TRANSITION_PROPERTIES.contains(&decl.property.as_str()))
+                            && matches!(&decl.value, rustkit_css::PropertyValue::Specified(v) if next_var(v).is_some())
+                    });
                     paint.push((order, source, index, keys, selector_members(&rule.selector)));
                 }
                 if rule.declarations.iter().any(|d| d.property.starts_with("--")) {
                     vars.push((order, source, index, self.subject_keys(&rule.selector), selector_members(&rule.selector)));
-                }
-                if selects_the_root(&rule.selector) {
-                    for decl in &rule.declarations {
-                        if let (true, rustkit_css::PropertyValue::Specified(v)) =
-                            (decl.property.starts_with("--"), &decl.value)
-                        {
-                            root_vars.insert(decl.property.clone(), v.clone());
-                        }
-                    }
                 }
                 order += 1;
             }
@@ -25598,24 +25546,18 @@ impl layout_ctx::LayoutCtx {
         const NON_LOCAL: &[&str] = &[
             "+", "~", ":has", ":nth", ":first", ":last", ":only", ":empty", ":defined", ":target", ":scope",
         ];
-        let local = paint.iter().all(|(_, source, index, ..)| {
-            let selector = match *source {
-                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                SheetRef::External(i) => &external[i].rules[*index].selector,
-            };
-            !NON_LOCAL.iter().any(|t| selector.contains(t))
-        });
-        // CH2.E19: whether a paint rule reads element state, so the map
-        // follows the pointer, the focus and checkedness; conservative, by
-        // the selector text.
+        // A variable used by a paint rule can depend on a different
+        // selector. Include those selectors in reuse and hover checks.
+        let selectors = || {
+            paint.iter().chain(vars.iter().filter(|_| paint_uses_vars))
+                .map(|(_, source, index, ..)| match *source {
+                    SheetRef::Inline(i) => inline[i].rules[*index].selector.as_str(),
+                    SheetRef::External(i) => external[i].rules[*index].selector.as_str(),
+                })
+        };
+        let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
-        let reads_state = paint.iter().any(|(_, source, index, ..)| {
-            let selector = match *source {
-                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                SheetRef::External(i) => &external[i].rules[*index].selector,
-            };
-            STATE.iter().any(|t| selector.contains(t))
-        });
+        let reads_state = selectors().any(|selector| STATE.iter().any(|t| selector.contains(t)));
         let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
@@ -25625,12 +25567,6 @@ impl layout_ctx::LayoutCtx {
         });
         // HOVER-FULL-REBUILD: whether a paint rule can read the state of an
         // element's descendants (`:has`), or of its earlier siblings.
-        let selectors = || {
-            paint.iter().map(|(_, source, index, ..)| match *source {
-                SheetRef::Inline(i) => inline[i].rules[*index].selector.as_str(),
-                SheetRef::External(i) => external[i].rules[*index].selector.as_str(),
-            })
-        };
         let reads_below = selectors().any(|selector| selector.contains(":has"));
         // By state (`SvgElementState::state_changes`' bits): a paint rule
         // has the pseudo-class with a `+` or `~` after it, so a change of
@@ -25652,9 +25588,9 @@ impl layout_ctx::LayoutCtx {
             external: Rc::downgrade(external),
             viewport: viewport_bits,
             order: sheet_order.to_vec(),
+            layered,
             paint,
             vars,
-            root_vars,
             local,
             reads_state,
             vars_read_state,
@@ -25712,11 +25648,13 @@ pub(crate) struct SvgPaintRules {
     viewport: Option<(u32, u32)>,
     /// The sheets' cascade order and link media (`sheet_document_order`).
     order: Vec<(SheetRef, String)>,
+    /// The sheets that count, copied with their `@layer` ranks assigned (`Rule::layer_order`); empty when no
+    /// sheet has a layer, and the rules are then the sheets' own.
+    layered: Vec<(SheetRef, Stylesheet)>,
     /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
     paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// SVG-ATTR-VAR: the rules that declare a custom property, as `paint`.
     vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
-    root_vars: HashMap<String, String>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
     /// A paint rule reads element state (CH2.E19).
@@ -28070,21 +28008,30 @@ impl layout_ctx::LayoutCtx {
         value: &str,
         css_vars: &dyn VarSource,
     ) -> Option<String> {
-        if !value.contains("var(") {
+        if next_var(value).is_none() {
             return Some(resolve_light_dark(value.to_string()));
         }
-        let mut stack: Vec<&str> = Vec::new();
-        let mut budget = VAR_EXPANSION_BUDGET;
         let mut invalid = false;
-        let out = substitute_css_vars(
-            value,
-            &[css_vars],
-            &mut stack,
-            &mut budget,
-            &mut false,
-            &mut invalid,
-        );
+        let out = substitute_css_vars(value, css_vars, None, &mut invalid);
         (!invalid).then(|| resolve_light_dark(out))
+    }
+
+    /// A variable can exist but substitute an invalid size, including
+    /// the empty token stream. That declaration still wins and resets the
+    /// size. Leave literal values to the ordinary parser and defer ch to
+    /// the font-aware pass.
+    fn resolve_declaration(&self, name: &str, raw: &str, vars: &dyn VarSource) -> Option<String> {
+        let value = self.resolve_css_variables_or_invalid(raw, vars)?;
+        if matches!(name, "width" | "height" | "inline-size" | "block-size")
+            && next_var(raw).is_some()
+            && !has_ch_unit(&value)
+            && parse_size_length(value.trim()).is_none()
+            && !value.trim().eq_ignore_ascii_case("inherit")
+            && !(matches!(name, "width" | "inline-size") && is_width_keyword(value.trim()))
+        {
+            return None;
+        }
+        Some(value)
     }
 
     /// A declaration invalid at computed-value time computes as `unset`
@@ -28102,100 +28049,21 @@ impl layout_ctx::LayoutCtx {
     }
 
     fn resolve_css_variables(&self, value: &str, css_vars: &dyn VarSource) -> String {
-        if !value.contains("var(") {
+        if next_var(value).is_none() {
             return resolve_light_dark(value.to_string());
         }
-        let mut stack: Vec<&str> = Vec::new();
-        let mut budget = VAR_EXPANSION_BUDGET;
-        resolve_light_dark(substitute_css_vars(
-            value,
-            &[css_vars],
-            &mut stack,
-            &mut budget,
-            &mut false,
-            &mut false,
-        ))
+        resolve_light_dark(substitute_css_vars(value, css_vars, None, &mut false))
     }
 }
 
+#[cfg(test)]
 impl Engine {
-
-    /// The custom properties in effect on one element: the inherited map
-    /// with this element's winning `--*` declarations applied, each resolved
-    /// here, at computed-value time, against this element's own map (so a
-    /// child that redefines `--base` does not change an inherited
-    /// `--c: var(--base)`). `declared` is in cascade order, last one wins;
-    /// `None` is `initial`. A property in a reference cycle is invalid at
-    /// computed-value time (CSS Variables 1 §2.3) and is dropped, so a use
-    /// site's own fallback applies. The inherited Arc is shared unless some
-    /// resolved value actually differs from it: Tailwind sets ~30 `--tw-*`
-    /// on every element via `*`, and those must not copy the map each time.
     fn element_custom_properties(
         inherited: &Arc<CustomProperties>,
         declared: &[(&str, Option<&str>)],
     ) -> Arc<CustomProperties> {
-        if declared.is_empty() {
-            return inherited.clone();
-        }
-        let mut own: HashMap<String, String> = HashMap::new();
-        let mut unset: Vec<&str> = Vec::new();
-        for &(name, value) in declared {
-            match value {
-                Some(v) => {
-                    own.insert(name.to_string(), v.to_string());
-                    unset.retain(|n| *n != name);
-                }
-                None => {
-                    own.remove(name);
-                    unset.push(name);
-                }
-            }
-        }
-        // `initial` names are hidden from the inherited layer while
-        // resolving the others.
-        let visible = MaskedVars {
-            vars: inherited,
-            hidden: &unset,
-        };
-        let mut resolved: Vec<(String, Option<String>)> = Vec::with_capacity(own.len());
-        for (name, raw) in &own {
-            let value = if raw.contains("var(") {
-                let mut stack: Vec<&str> = vec![name.as_str()];
-                let mut budget = VAR_EXPANSION_BUDGET;
-                let (mut cycle, mut invalid) = (false, false);
-                let v = substitute_css_vars(
-                    raw,
-                    &[&own, &visible],
-                    &mut stack,
-                    &mut budget,
-                    &mut cycle,
-                    &mut invalid,
-                );
-                (!cycle && !invalid).then_some(v)
-            } else {
-                Some(raw.clone())
-            };
-            resolved.push((name.clone(), value));
-        }
-        // Only what differs from the inherited set goes on this element's
-        // layer; `None` hides the inherited value.
-        let mut layer: HashMap<String, Option<String>> = HashMap::new();
-        for n in unset {
-            if inherited.contains_key(n) {
-                layer.insert(n.to_string(), None);
-            }
-        }
-        for (n, v) in resolved {
-            if inherited.get(&n) != v.as_deref() {
-                layer.insert(n, v);
-            }
-        }
-        if layer.is_empty() {
-            return inherited.clone();
-        }
-        Arc::new(CustomProperties::over(inherited, layer))
+        custom_properties::resolve(inherited, declared, None)
     }
-
 }
 
 impl layout_ctx::LayoutCtx {
@@ -34296,6 +34164,20 @@ fn parse_gap_length(value: &str) -> Option<rustkit_css::Length> {
         rustkit_css::Length::Zero => Some(rustkit_css::Length::Px(0.0)),
         other => Some(other),
     }
+}
+
+/// A width keyword that is not a `Length` but one the `width` arm records on its own
+/// (`container_query::note_width_value`, layout's `width_max_content`). The computed-value-time gate in
+/// `resolve_declaration` lets these through for `width` and `inline-size` only: Chrome substitutes `var()`
+/// before it parses, so `--w: max-content; width: var(--w)` is `width: max-content` (#1929 R1). The `height`
+/// arm records nothing, and `fit-content()`, `calc-size()`, `anchor-size()` and `stretch` are not sized yet,
+/// so those stay invalid at computed-value time (R2).
+fn is_width_keyword(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "auto" | "min-content" | "max-content" | "fit-content" | "-webkit-min-content" | "-webkit-max-content"
+            | "-webkit-fit-content" | "-webkit-fill-available"
+    )
 }
 
 /// A length for `width`/`height` and their `min-`/`max-` forms.
@@ -60859,10 +60741,73 @@ mod aspect_ratio_empty_block_tests {
     }
 }
 
-/// Upper bound on the bytes a single `var()` expansion may produce. Real
-/// pages stay far below it (a long box-shadow chain is a few hundred bytes);
-/// it only stops pathological exponential fan-out.
+/// Upper bound on what a single `var()` expansion may produce, in bytes, where a quoted string and an
+/// unquoted `url()` count as one (see [`budget_cost`]). Real pages stay far below it (a long box-shadow chain is
+/// a few hundred bytes); it only stops pathological exponential fan-out. Blink's own limit is 65,536 tokens, and
+/// a data URI is one token however long it is, so it must not count by its length.
 const VAR_EXPANSION_BUDGET: usize = 64 * 1024;
+
+/// The ceiling behind [`VAR_EXPANSION_BUDGET`]: the bytes one substitution may copy in all, over every frame
+/// and every splice, whatever its tokens cost, so a fan-out of long `url()` tokens (one token each) still
+/// stops, and a stack of nested frames cannot each hold a large output.
+const VAR_EXPANSION_BYTES: usize = 8 * 1024 * 1024;
+
+/// What is left of a substitution's budgets: `tokens` is [`VAR_EXPANSION_BUDGET`]'s (a local declaration has its
+/// own), `bytes` is [`VAR_EXPANSION_BYTES`]'s (one for the whole substitution).
+struct Budget {
+    tokens: usize,
+    bytes: usize,
+}
+
+/// What `s` costs against [`VAR_EXPANSION_BUDGET`]: one per byte, except that a quoted string and an unquoted
+/// `url(...)` token cost one each (they are one CSS token), as in Blink's token-counted substitution limit.
+fn budget_cost(s: &str) -> usize {
+    if !s.contains(['"', '\'']) && !s.contains('(') {
+        return s.len();
+    }
+    let b = s.as_bytes();
+    let (mut i, mut cost) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                let start = i;
+                while i < b.len() && b[i] != q {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                // An unterminated string is not a token yet: its bytes count.
+                cost += if i < b.len() { 1 } else { b.len() - start };
+                i += 1;
+            }
+            b'u' | b'U' if b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"url("))
+                && !(i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'-' | b'_'))) =>
+            {
+                let mut j = i + 4;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if matches!(b.get(j), Some(b'"' | b'\'')) || j >= b.len() {
+                    // `url("...")`: the string is the one token, the rest are bytes.
+                    cost += j - i;
+                    i = j;
+                } else {
+                    let start = i;
+                    while j < b.len() && b[j] != b')' {
+                        j += if b[j] == b'\\' { 2 } else { 1 };
+                    }
+                    // An unterminated `url(` is bytes, not a token.
+                    cost += if j < b.len() { 1 } else { b.len() - start };
+                    i = (j + 1).min(b.len());
+                }
+            }
+            _ => {
+                i += 1;
+                cost += 1;
+            }
+        }
+    }
+    cost
+}
 
 /// Replace each `light-dark(<light>, <dark>)` with its light argument (CSS
 /// Color 5 §8.1). RustKit renders the light scheme and does not track
@@ -60922,74 +60867,113 @@ fn matching_close_paren(s: &str) -> Option<usize> {
 
 /// Where `var()` looks a custom property up: `(name as stored, value)`.
 trait VarSource {
+    /// Computed values must never be interpreted as fresh declarations.
+    fn computed(&self) -> bool {
+        false
+    }
     fn var(&self, name: &str) -> Option<(&str, &str)>;
 }
 
 impl VarSource for HashMap<String, String> {
     fn var(&self, name: &str) -> Option<(&str, &str)> {
-        self.get_key_value(name).map(|(k, v)| (k.as_str(), v.as_str()))
+        self.get_key_value(name)
+            .map(|(k, v)| (k.as_str(), v.as_str()))
     }
 }
 
 impl VarSource for CustomProperties {
+    fn computed(&self) -> bool {
+        true
+    }
     fn var(&self, name: &str) -> Option<(&str, &str)> {
         self.get_key_value(name)
     }
 }
 
-/// An inherited set with some names hidden (`initial`), without copying it.
-struct MaskedVars<'a> {
-    vars: &'a CustomProperties,
-    hidden: &'a [&'a str],
+/// Token positions outside strings, CSS escapes and comments. Both the
+/// function search and the parenthesis table must ignore quoted text.
+fn css_syntax(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
+    let mut bytes = text.bytes().enumerate().peekable();
+    let mut quote = None;
+    std::iter::from_fn(move || {
+        while let Some((at, byte)) = bytes.next() {
+            if byte == b'\\' {
+                bytes.next();
+            } else if let Some(q) = quote {
+                if q == byte {
+                    quote = None;
+                }
+            } else if matches!(byte, b'\'' | b'"') {
+                quote = Some(byte);
+            } else if byte == b'/' && bytes.next_if(|(_, b)| *b == b'*').is_some() {
+                while let Some((_, b)) = bytes.next() {
+                    if b == b'*' && bytes.next_if(|(_, b)| *b == b'/').is_some() {
+                        break;
+                    }
+                }
+            } else {
+                return Some((at, byte));
+            }
+        }
+        None
+    })
 }
 
-impl VarSource for MaskedVars<'_> {
-    fn var(&self, name: &str) -> Option<(&str, &str)> {
-        if self.hidden.contains(&name) {
+fn next_var(value: &str) -> Option<usize> {
+    // The cheap byte test first (the old `contains("var(")`, without its case): most values with a `(` (`rgb()`,
+    // `calc()`, `url()`) have no `var(` and skip the tokenizer scan below.
+    if !value.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"var(")) {
+        return None;
+    }
+    css_syntax(value).find_map(|(at, byte)| {
+        if !matches!(byte, b'v' | b'V') || !value.get(at..)?.get(..4)?.eq_ignore_ascii_case("var(")
+        {
             return None;
         }
-        self.vars.get_key_value(name)
-    }
+        let ident =
+            value.get(..at)?.chars().next_back().is_some_and(|c| {
+                !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
+            });
+        (!ident).then_some(at)
+    })
 }
 
-/// How deep `var()` substitution may go: fallbacks inside fallbacks and variables whose values
-/// refer to other variables, together. Chrome 148 resolves a fallback chain 10000 deep and a chain
+/// Nesting limit within a declaration, including raw-map references.
+/// Local dependencies are memoized and bounded by the number of declarations. Chrome 148 resolves a fallback chain 10000 deep and a chain
 /// of 5000 custom properties; past roughly that it stops answering in any useful time.
 const VAR_MAX_NESTING: usize = 10_000;
 
 /// Left-to-right `var()` substitution. The text a substitution produces is
-/// already fully resolved, so it is appended and never re-scanned; `stack`
-/// holds the variables being resolved (cycle detection). Every byte written
-/// at every level is charged to `budget`; once it is spent, the expansion
-/// stops, so pathological fan-out costs bounded work, not just bounded output.
-///
-/// `layers` are searched in order, first hit wins (an element's own `--*`
-/// over the ones it inherited). `cycle` is set when a reference was refused
-/// because its variable was already on the stack. `invalid` is set when a
-/// reference to an unset (or itself invalid) variable had no fallback.
-///
-/// The nesting (a variable's value, a fallback) is walked with a stack of frames, not by recursion:
-/// a page nests as deep as it likes. Past [`VAR_MAX_NESTING`] levels a reference is invalid at
-/// computed-value time, as an unset one with no fallback is.
-fn substitute_css_vars<'a: 'v, 'v>(
+/// already fully resolved and never re-scanned. The raw source cache
+/// records active references. Each local declaration has its own
+/// byte limit. A separate work bound covers raw expansion even when
+/// every reference expands to the empty string.
+fn substitute_css_vars<'v>(
     value: &'v str,
-    layers: &[&'a dyn VarSource],
-    stack: &mut Vec<&'a str>,
-    budget: &mut usize,
-    cycle: &mut bool,
+    vars: &'v dyn VarSource,
+    mut local: Option<&mut custom_properties::Resolver<'v>>,
     invalid: &mut bool,
 ) -> String {
-    fn push(out: &mut String, s: &str, budget: &mut usize) {
-        let n = s.len().min(*budget);
-        // Stay on a char boundary when truncating at the cap.
-        let mut n2 = n;
-        while !s.is_char_boundary(n2) {
-            n2 -= 1;
+    use custom_properties::Read;
+    let mut raw_steps = VAR_EXPANSION_BUDGET;
+    let mut budget = Budget { tokens: VAR_EXPANSION_BUDGET, bytes: VAR_EXPANSION_BYTES };
+    fn push(frame: &mut Frame<'_>, s: &str, budget: &mut Budget) {
+        // A spent budget stays spent: nothing more is costed, scanned or copied.
+        if budget.tokens == 0 || budget.bytes == 0 {
+            frame.invalid |= !s.is_empty();
+            return;
         }
-        out.push_str(&s[..n2]);
-        *budget -= n2;
-        if n2 < s.len() {
-            *budget = 0;
+        match (budget.tokens.checked_sub(budget_cost(s)), budget.bytes.checked_sub(s.len())) {
+            (Some(tokens), Some(bytes)) => {
+                budget.tokens = tokens;
+                budget.bytes = bytes;
+                frame.out.push_str(s);
+            }
+            _ => {
+                frame.invalid = true;
+                budget.tokens = 0;
+                budget.bytes = 0;
+            }
         }
     }
     /// Would these two neighbouring characters run together into one token
@@ -61002,9 +60986,17 @@ fn substitute_css_vars<'a: 'v, 'v>(
     enum Role<'v> {
         /// The value asked for.
         Top,
-        /// A variable's own value (the variable is on `stack` meanwhile): if it is invalid, the
-        /// reference takes `fallback`.
-        Value { fallback: Option<&'v str> },
+        /// Raw map entries share the top-level budget.
+        Raw {
+            key: &'v str,
+            fallback: Option<&'v str>,
+        },
+        /// Each local entry has a separate budget, restored on return.
+        Local {
+            key: &'v str,
+            fallback: Option<&'v str>,
+            outer_budget: usize,
+        },
         /// A reference's fallback: its invalid flag is the referring text's.
         Fallback,
     }
@@ -61015,6 +61007,7 @@ fn substitute_css_vars<'a: 'v, 'v>(
         out: String,
         invalid: bool,
         role: Role<'v>,
+        depth: usize,
         /// The text this one is part of (the value, or a variable's own value), in `sources`.
         source: usize,
     }
@@ -61028,140 +61021,232 @@ fn substitute_css_vars<'a: 'v, 'v>(
         close: Vec<u32>,
     }
     fn source<'v>(sources: &mut Vec<Source<'v>>, text: &'v str) -> usize {
-        if let Some(i) = sources.iter().position(|s| std::ptr::eq(s.text, text)) {
-            return i;
-        }
         let mut close = vec![u32::MAX; text.len()];
         let mut open = Vec::new();
-        for (i, b) in text.bytes().enumerate() {
+        for (i, b) in css_syntax(text) {
             match b {
                 b'(' => open.push(i),
                 b')' => {
                     if let Some(at) = open.pop() {
-                        close[at] = i as u32;
+                        if let Some(end) = close.get_mut(at) {
+                            *end = u32::try_from(i).unwrap_or(u32::MAX);
+                        }
                     }
                 }
                 _ => {}
             }
         }
+        let index = sources.len();
         sources.push(Source { text, close });
-        sources.len() - 1
+        index
     }
     fn frame<'v>(text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
-        Frame { rest: text, out: String::new(), invalid: false, role, source }
+        Frame {
+            rest: text,
+            out: String::new(),
+            invalid: false,
+            role,
+            source,
+            depth: 0,
+        }
     }
     /// Append a substituted value to the text that referred to it. Substitution is token-level
     /// (CSS Variables 1 §3): a substituted value never fuses with the text beside it. Tailwind v4
     /// writes `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as text, `0` and
     /// `-200%` became the single invalid `0-200%`. Its bytes were charged where they were made.
-    fn splice(parent: &mut Frame<'_>, piece: &str) {
+    fn splice(parent: &mut Frame<'_>, piece: &str, budget: &mut Budget, computed: bool) {
         if piece.is_empty() {
             return;
         }
         if fuses(parent.out.chars().next_back(), piece.chars().next()) {
-            parent.out.push(' ');
+            push(parent, " ", budget);
         }
-        parent.out.push_str(piece);
+        if computed {
+            push(parent, piece, budget);
+        } else {
+            // Raw expansions and fallback bytes have already been charged.
+            parent.out.push_str(piece);
+        }
         if fuses(piece.chars().next_back(), parent.rest.chars().next()) {
-            parent.out.push(' ');
+            push(parent, " ", budget);
         }
     }
+
     /// Start a reference's fallback, or, with none, make the referring text invalid (CSS
     /// Variables 1 §3). A custom property must honour that: the "space toggle"
     /// `--on: var(--unset) red` is how sites switch themes, and substituting "" turned lyft's
     /// dark theme on.
     fn fall_back<'v>(frames: &mut Vec<Frame<'v>>, fallback: Option<&'v str>) {
-        let parent = frames.last_mut().expect("a referring frame");
-        match fallback {
-            Some(f) => {
-                let source = parent.source;
-                frames.push(nested(frames.len(), f, Role::Fallback, source));
-            }
-            None => parent.invalid = true,
+        let Some(parent) = frames.last_mut() else {
+            return;
+        };
+        if let Some(f) = fallback {
+            let next = nested(parent.depth, f, Role::Fallback, parent.source);
+            frames.push(next);
+        } else {
+            parent.invalid = true;
         }
     }
-    /// A frame one level deeper; past VAR_MAX_NESTING one that is already done and invalid.
     fn nested<'v>(depth: usize, text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
-        if depth >= VAR_MAX_NESTING {
-            Frame { rest: "", out: String::new(), invalid: true, role, source }
-        } else {
-            frame(text, role, source)
+        let mut child = frame(text, role, source);
+        child.depth = depth.saturating_add(1);
+        if child.depth > VAR_MAX_NESTING {
+            child.rest = "";
+            child.invalid = true;
         }
+        child
     }
 
     let mut sources: Vec<Source<'v>> = Vec::new();
     let top_source = source(&mut sources, value);
-    let mut frames = vec![frame(value, Role::Top, top_source)];
-    frames[0].out.reserve(value.len().min(*budget));
-    loop {
-        let top = frames.last_mut().expect("the value's own frame");
-        // The next reference in this text, unless the budget is spent at it or there is none.
-        let reference = top.rest.find("var(").filter(|_| *budget != 0);
-        let at_reference = top.rest.find("var(").is_some();
-        let Some(start) = reference else {
-            // Done: the rest of the text (none when the budget ran out at a reference).
-            if !at_reference {
-                let rest = top.rest;
-                push(&mut top.out, rest, budget);
+    let mut top = frame(value, Role::Top, top_source);
+    top.out.reserve(value.len().min(budget.tokens));
+    let mut frames = vec![top];
+    // Only legacy raw maps can re-enter an already expanded source.
+    let mut raw_sources = HashMap::<&str, (usize, bool)>::new();
+    let computed = vars.computed();
+
+    // Do not take a fallback within a cycle. Continue scanning the
+    // declaration for other edges that could close an overlapping cycle.
+    fn accept<'v>(
+        frames: &mut Vec<Frame<'v>>,
+        sources: &mut Vec<Source<'v>>,
+        budget: &mut Budget,
+        read: Read<'v, '_>,
+        fallback: Option<&'v str>,
+    ) {
+        let Some(parent) = frames.last_mut() else {
+            return;
+        };
+        match read {
+            Read::Value(Some(value)) => splice(parent, value, budget, true),
+            Read::Value(None) => fall_back(frames, fallback),
+            Read::BackEdge => parent.invalid = true,
+            Read::Expand(key, raw) => {
+                let index = source(sources, raw);
+                let outer_budget = std::mem::replace(&mut budget.tokens, VAR_EXPANSION_BUDGET);
+                frames.push(frame(
+                    raw,
+                    Role::Local {
+                        key,
+                        fallback,
+                        outer_budget,
+                    },
+                    index,
+                ));
             }
-            let done = frames.pop().expect("the frame just read");
+        }
+    }
+
+    while let Some(top) = frames.last_mut() {
+        let rest = top.rest;
+        let Some(start) = next_var(rest) else {
+            push(top, rest, &mut budget);
+            let Some(done) = frames.pop() else { break };
             match done.role {
                 Role::Top => {
-                    if done.invalid {
-                        *invalid = true;
-                    }
+                    *invalid |= done.invalid;
                     return done.out;
                 }
-                Role::Value { fallback } => {
-                    stack.pop();
+                Role::Local {
+                    key,
+                    fallback,
+                    outer_budget,
+                } => {
+                    let Some(resolver) = local.as_deref_mut() else {
+                        break;
+                    };
+                    let read = resolver.finish(key, done.out, done.invalid);
+                    budget.tokens = outer_budget;
+                    accept(&mut frames, &mut sources, &mut budget, read, fallback);
+                }
+                Role::Raw { key, fallback } => {
+                    if let Some((_, active)) = raw_sources.get_mut(key) {
+                        *active = false;
+                    }
                     if done.invalid {
-                        // A variable whose own value is invalid counts as unset.
                         fall_back(&mut frames, fallback);
-                    } else {
-                        splice(frames.last_mut().expect("the referring frame"), &done.out);
+                    } else if let Some(parent) = frames.last_mut() {
+                        splice(parent, &done.out, &mut budget, false);
                     }
                 }
                 Role::Fallback => {
-                    let parent = frames.last_mut().expect("the referring frame");
-                    parent.invalid |= done.invalid;
-                    splice(parent, &done.out);
+                    if let Some(parent) = frames.last_mut() {
+                        parent.invalid |= done.invalid;
+                        splice(parent, &done.out, &mut budget, false);
+                    }
                 }
             }
             continue;
         };
-        let rest = top.rest;
-        push(&mut top.out, &rest[..start], budget);
-        let after = &rest[start + 4..];
-        // The `(` of this `var(`, where its source's table has it.
-        let src = &sources[top.source];
-        let open = after.as_ptr() as usize - src.text.as_ptr() as usize - 1;
-        let close = src.close[open];
-        let end = (close != u32::MAX).then(|| close as usize - open - 1);
-        let Some(end) = end else {
+        let Some((prefix, call)) = rest.split_at_checked(start) else {
+            break;
+        };
+        push(top, prefix, &mut budget);
+        let Some(after) = call.get(4..) else { break };
+        // Each rest is a borrowed subslice of its source. Use the close
+        // table so nested fallbacks never rescan their entire contents.
+        let Some(src) = sources.get(top.source) else {
+            break;
+        };
+        let Some(offset) = (after.as_ptr() as usize).checked_sub(src.text.as_ptr() as usize) else {
+            break;
+        };
+        let end = offset
+            .checked_sub(1)
+            .and_then(|open| src.close.get(open))
+            .filter(|&&close| close != u32::MAX)
+            .and_then(|&close| (close as usize).checked_sub(offset));
+        let Some((content, tail)) = end.and_then(|end| after.split_at_checked(end)) else {
             // Malformed var(): keep the remainder verbatim, as before.
-            push(&mut top.out, &rest[start..], budget);
+            push(top, call, &mut budget);
             top.rest = "";
             continue;
         };
-        let content = &after[..end];
-        let (name, fallback) = match content.find(',') {
-            Some(i) => (content[..i].trim(), Some(content[i + 1..].trim())),
+        let (name, fallback) = match content.split_once(',') {
+            Some((name, value)) => (name.trim(), Some(value.trim())),
             None => (content.trim(), None),
         };
-        top.rest = &after[end + 1..];
-        match layers.iter().find_map(|l| l.var(name)) {
-            Some((key, raw)) if !stack.contains(&key) => {
-                stack.push(key);
-                let raw_source = source(&mut sources, raw);
-                frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
+        let Some(tail) = tail.strip_prefix(')') else {
+            break;
+        };
+        top.rest = tail;
+        if let Some(resolver) = local.as_deref_mut() {
+            accept(
+                &mut frames,
+                &mut sources,
+                &mut budget,
+                resolver.read(name),
+                fallback,
+            );
+        } else if computed {
+            match vars.var(name) {
+                Some((_, value)) => splice(top, value, &mut budget, true),
+                None => fall_back(&mut frames, fallback),
             }
-            Some(_) => {
-                *cycle = true;
+        } else {
+            let Some(left) = raw_steps.checked_sub(1) else {
+                break;
+            };
+            raw_steps = left;
+            let Some((key, raw)) = vars.var(name) else {
                 fall_back(&mut frames, fallback);
+                continue;
+            };
+            let (index, active) = raw_sources
+                .entry(key)
+                .or_insert_with(|| (source(&mut sources, raw), false));
+            if *active {
+                fall_back(&mut frames, fallback);
+            } else {
+                *active = true;
+                let child = nested(top.depth, raw, Role::Raw { key, fallback }, *index);
+                frames.push(child);
             }
-            None => fall_back(&mut frames, fallback),
         }
     }
+    *invalid = true;
+    String::new()
 }
 
 // ── url() in an external stylesheet resolves against THAT SHEET's URL
