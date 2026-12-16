@@ -10475,8 +10475,32 @@ impl Engine {
         out
     }
 
-    fn is_hex_colour(v: &str) -> bool {
-        v.len() == 7 && v.starts_with('#') && v[1..].chars().all(|c| c.is_ascii_hexdigit())
+    /// A colour input's value as submitted: the colour as lowercase `#rrggbb`, black when it is not one.
+    fn sanitized_colour(value: &str) -> String {
+        match rustkit_css::parse_color(value) {
+            Some(c) if c.a >= 1.0 => format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b),
+            _ => "#000000".to_string(),
+        }
+    }
+
+    /// A range input's value as submitted (HTML value sanitization): a number clamped to [min, max] and rounded to
+    /// the step grid from `min` (ties up; the grid's last point below `max`); the midpoint, rounded the same way,
+    /// when it is not a number. `step=any` does not round.
+    fn sanitized_range(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> String {
+        let num = |k: &str| attr(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
+        let min = num("min").unwrap_or(0.0);
+        let max = num("max").unwrap_or(100.0).max(min);
+        let any = attr("step").is_some_and(|s| s.trim().eq_ignore_ascii_case("any"));
+        let step = num("step").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let wanted = value.trim().parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(min + (max - min) / 2.0);
+        let mut v = wanted.clamp(min, max);
+        if !any {
+            v = min + ((v - min) / step + 0.5).floor() * step;
+            if v > max {
+                v -= step;
+            }
+        }
+        format!("{v}")
     }
 
     /// The directionality a `dirname` entry reports: the nearest `dir` of ltr or rtl up the tree, or, for `dir=auto`
@@ -10488,8 +10512,16 @@ impl Engine {
                 match dir.trim().to_ascii_lowercase().as_str() {
                     "ltr" => return "ltr",
                     "rtl" => return "rtl",
-                    "auto" if Rc::ptr_eq(&n, node) => {
-                        for c in value.chars() {
+                    "auto" => {
+                        // On the control: its value; on an ancestor: that element's text.
+                        let own;
+                        let text = if Rc::ptr_eq(&n, node) {
+                            value
+                        } else {
+                            own = n.text_content();
+                            own.as_str()
+                        };
+                        for c in text.chars() {
                             if matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}') {
                                 return "rtl";
                             }
@@ -10723,17 +10755,14 @@ impl Engine {
                                 attributes.get("value").cloned().unwrap_or_default()
                             }
                         });
-                    // A hidden `_charset_` carries the encoding; an invalid colour is black; an unset range is
-                    // halfway between its bounds (Chrome 148).
+                    // A hidden `_charset_` carries the encoding; a colour is sanitised to lowercase #rrggbb (any CSS colour
+                    // Chrome parses, else black); a range is clamped and stepped (Chrome 148).
                     let value = if kind == "hidden" && name.eq_ignore_ascii_case("_charset_") {
                         "UTF-8".to_string()
-                    } else if kind == "color" && !Self::is_hex_colour(&value) {
-                        "#000000".to_string()
-                    } else if kind == "range" && value.is_empty() {
-                        let num = |k: &str, d: f64| attributes.get(k).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(d);
-                        let (lo, hi) = (num("min", 0.0), num("max", 100.0));
-                        let mid = if hi < lo { lo } else { lo + (hi - lo) / 2.0 };
-                        format!("{mid}")
+                    } else if kind == "color" {
+                        Self::sanitized_colour(&value)
+                    } else if kind == "range" {
+                        Self::sanitized_range(&value, &|k| attributes.get(k).cloned())
                     } else {
                         value
                     };
