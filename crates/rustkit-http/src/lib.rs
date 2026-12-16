@@ -884,8 +884,8 @@ impl Client {
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
             collected.extend_from_slice(&chunk);
-            if self.max_body.is_some_and(|max| collected.len() > max) {
-                return Err(HttpError::BodyTooLarge(self.max_body.unwrap_or(0)));
+            if collected.len() > body_cap(self.max_body) {
+                return Err(HttpError::BodyTooLarge(body_cap(self.max_body)));
             }
             // Flow control: hand the window back or the peer stalls at 64KB.
             let _ = recv.flow_control().release_capacity(chunk.len());
@@ -1360,15 +1360,38 @@ fn decode_content_encoding(body: Bytes, headers: &mut HeaderMap) -> Result<Bytes
     decode_content_encoding_capped(body, headers, None)
 }
 
-/// As [`decode_content_encoding`], refusing to inflate past `max` bytes (a
-/// small compressed body must not become an unbounded allocation).
+/// The most a response body may decode to when the caller sets no cap of its
+/// own (DECODE-CAP-ALWAYS): a few hundred compressed bytes can inflate to
+/// gigabytes (a decompression bomb). Chrome 148 has no fixed decoded-size limit,
+/// so this is a ceiling no real page body reaches, not a parity value. No
+/// compression-ratio guard: zero-filled and repetitive real resources (wasm,
+/// sparse data, sprite sheets) legitimately exceed any ratio a guard could use.
+pub const DECODED_BODY_MAX: usize = 512 * 1024 * 1024;
+
+/// The ceiling applied with no caller cap. Under `cfg(test)` 48 MiB: above the
+/// largest real body these tests fetch (40 MB over h2), and small enough that
+/// the bomb tests stay cheap; the production value is pinned by its own test.
+#[cfg(not(test))]
+const DEFAULT_DECODED_CAP: usize = DECODED_BODY_MAX;
+#[cfg(test)]
+const DEFAULT_DECODED_CAP: usize = 48 << 20;
+
+/// The most a response body may be, raw or decoded: the caller's cap, else the default ceiling (DECODE-CAP-ALWAYS).
+fn body_cap(max: Option<usize>) -> usize {
+    max.unwrap_or(DEFAULT_DECODED_CAP)
+}
+
+/// As [`decode_content_encoding`], refusing to inflate past `max` bytes, or past
+/// [`DECODED_BODY_MAX`] when the caller sets no cap (a small compressed body
+/// must never become an unbounded allocation).
 fn decode_content_encoding_capped(
     body: Bytes,
     headers: &mut HeaderMap,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
     use std::io::Read;
-    let limit = max.map_or(u64::MAX, |m| m as u64 + 1);
+    let max = body_cap(max);
+    let limit = (max as u64).saturating_add(1);
 
     let Some(encoding) = headers
         .get("content-encoding")
@@ -1401,10 +1424,8 @@ fn decode_content_encoding_capped(
             return Ok(body);
         }
     };
-    if let Some(max) = max {
-        if out.len() > max {
-            return Err(HttpError::BodyTooLarge(max));
-        }
+    if out.len() > max {
+        return Err(HttpError::BodyTooLarge(max));
     }
     if let Err(e) = result {
         let corrupt = e.get_ref().is_some_and(|inner| inner.is::<ZstdChecksumMismatch>() || inner.is::<ZstdCorrupt>());
@@ -1566,41 +1587,38 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     headers: &HeaderMap,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
+    // The cap holds with no caller cap too, and no buffer is sized from a header (#1957 R2): a server's
+    // announced length is untrusted, so the body grows as bytes arrive, up to the cap.
+    let cap = body_cap(max);
     // Check for Content-Length
     if let Some(len) = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<usize>().ok())
     {
-        if let Some(max) = max {
-            if len > max {
-                return Err(HttpError::BodyTooLarge(max));
-            }
+        if len > cap {
+            return Err(HttpError::BodyTooLarge(cap));
         }
-        let mut buf = vec![0u8; len];
-        reader.read_exact(&mut buf).await?;
+        let mut buf = Vec::new();
+        (&mut *reader).take(len as u64).read_to_end(&mut buf).await?;
+        if buf.len() < len {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
         return Ok(Bytes::from(buf));
     }
 
     // Check for chunked transfer encoding
     if let Some(te) = headers.get("transfer-encoding").and_then(|v| v.to_str().ok()) {
         if te.to_lowercase().contains("chunked") {
-            return read_chunked_body(reader, max).await;
+            return read_chunked_body(reader, Some(cap)).await;
         }
     }
 
     // Read until EOF
     let mut buf = Vec::new();
-    match max {
-        Some(max) => {
-            (&mut *reader).take(max as u64 + 1).read_to_end(&mut buf).await?;
-            if buf.len() > max {
-                return Err(HttpError::BodyTooLarge(max));
-            }
-        }
-        None => {
-            reader.read_to_end(&mut buf).await?;
-        }
+    (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await?;
+    if buf.len() > cap {
+        return Err(HttpError::BodyTooLarge(cap));
     }
     Ok(Bytes::from(buf))
 }
@@ -1610,6 +1628,7 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
+    let max = body_cap(max);
     let mut body = Vec::new();
 
     loop {
@@ -1635,10 +1654,11 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
             break;
         }
 
-        if max.is_some_and(|max| body.len().saturating_add(size) > max) {
-            return Err(HttpError::BodyTooLarge(max.unwrap_or(0)));
+        if body.len().saturating_add(size) > max {
+            return Err(HttpError::BodyTooLarge(max));
         }
-        let mut chunk = Vec::with_capacity(size);
+        // Not sized from the chunk-size line: it is the server's word, read as the bytes arrive.
+        let mut chunk = Vec::new();
         (&mut *reader).take(size as u64).read_to_end(&mut chunk).await?;
         let complete = chunk.len() == size;
         body.extend_from_slice(&chunk);
@@ -1714,19 +1734,30 @@ impl Client {
         // incremental h2 streaming is the follow-up.
         let (tls_stream, negotiated) = self.connect_tls(host, &addr, stream).await?;
         if negotiated == NegotiatedProtocol::H2 {
-            let raw = self
-                .send_request_h2(tls_stream, &Method::GET, url, &HeaderMap::new(), &None)
-                .await?;
-            let len = raw.body.len() as u64;
-            return Ok(StreamingResponse {
-                status: raw.status,
-                headers: raw.headers,
-                content_length: Some(len),
-                reader: Box::new(std::io::Cursor::new(raw.body)),
-            });
+            return self.h2_download(tls_stream, url).await;
         }
 
         self.send_streaming_request(tls_stream, host, url).await
+    }
+
+    /// The h2 branch of a streaming download: buffered, and with no ceiling, as the HTTP/1.1 streaming path has
+    /// none (a download may be any size). Page fetches keep [`DECODED_BODY_MAX`] (#1957 R1).
+    async fn h2_download<S>(&self, stream: S, url: &Url) -> Result<StreamingResponse, HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let raw = self
+            .clone()
+            .with_max_body(usize::MAX)
+            .send_request_h2(stream, &Method::GET, url, &HeaderMap::new(), &None)
+            .await?;
+        let len = raw.body.len() as u64;
+        Ok(StreamingResponse {
+            status: raw.status,
+            headers: raw.headers,
+            content_length: Some(len),
+            reader: Box::new(std::io::Cursor::new(raw.body)),
+        })
     }
 
     async fn streaming_http(
@@ -2557,6 +2588,75 @@ mod tests {
         0x39, 0xc8, 0x3c, 0x86, 0xd5, 0x81, 0x13, 0xe2, 0x88, 0x8f, 0x1a,
     ];
 
+    /// 49 MiB of `a`, as Node's `zlib.brotliCompressSync` (quality 11) encodes
+    /// it: 92 bytes. A decompression bomb past the test cap.
+    const BROTLI_49MIB: [u8; 92] = [
+        0xcb, 0xff, 0xff, 0x3f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x8f, 0xff,
+        0xff, 0x7f, 0xf0, 0x4b, 0x00, 0xc4, 0x61, 0x11, 0x80, 0xee, 0xfd, 0x1f, 0xff, 0xff, 0xff,
+        0xe0, 0x97, 0x00, 0x88, 0xc3, 0x02, 0x00, 0xdd, 0xfb, 0x3f, 0xfe, 0xff, 0xff, 0xc1, 0x2f,
+        0x01, 0x10, 0x87, 0x05, 0x00, 0xba, 0xf7, 0x7f, 0xfc, 0xff, 0xff, 0x83, 0x5f, 0x02, 0x20,
+        0x0e, 0x0b, 0x00, 0x74, 0xef, 0xff, 0xf8, 0xff, 0xff, 0x07, 0xbf, 0x04, 0x40, 0x1c, 0x16,
+        0x00, 0xe8, 0xde, 0xff, 0xd5, 0xff, 0xff, 0xe3, 0x97, 0x00, 0x88, 0xc3, 0x02, 0x00, 0xdd,
+        0xfb, 0x07,
+    ];
+
+    /// DECODE-CAP-ALWAYS: decoding with no caller cap (a plain fetch) still
+    /// stops at the default ceiling (under `cfg(test)` 48 MiB) with a clean
+    /// error, for every coding.
+    fn decode_uncapped(encoding: &'static str, body: Vec<u8>) -> Result<Bytes, HttpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static(encoding));
+        decode_content_encoding(Bytes::from(body), &mut headers)
+    }
+
+    fn over_cap() -> Vec<u8> {
+        vec![b'a'; 49 << 20]
+    }
+
+    #[test]
+    fn the_default_decoded_cap_is_512_mib_and_applies_with_no_caller_cap() {
+        assert_eq!(DECODED_BODY_MAX, 512 * 1024 * 1024);
+        let r = decode_uncapped("gzip", gzip(&over_cap()));
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(n)) if n == DEFAULT_DECODED_CAP));
+        // A body under the cap decodes whole.
+        assert_eq!(decode_uncapped("gzip", gzip(&[b'a'; 1 << 20])).unwrap().len(), 1 << 20);
+    }
+
+    /// #1957 R2 nit: a caller cap of `usize::MAX` must not overflow the `cap + 1` read limit
+    /// (a debug-build panic before).
+    #[test]
+    fn a_caller_cap_of_usize_max_does_not_overflow_the_read_limit() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("gzip"));
+        let r = decode_content_encoding_capped(Bytes::from(gzip(b"hello")), &mut headers, Some(usize::MAX));
+        assert_eq!(&r.unwrap()[..], b"hello");
+    }
+
+    #[test]
+    fn a_gzip_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        let r = decode_uncapped("gzip", gzip(&over_cap()));
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
+    }
+
+    #[test]
+    fn a_deflate_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&over_cap()).unwrap();
+        let r = decode_uncapped("deflate", z.finish().unwrap());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "zlib: {:?}", r.map(|b| b.len()));
+        let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        raw.write_all(&over_cap()).unwrap();
+        let r = decode_uncapped("deflate", raw.finish().unwrap());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "raw: {:?}", r.map(|b| b.len()));
+    }
+
+    #[test]
+    fn a_brotli_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        let r = decode_uncapped("br", BROTLI_49MIB.to_vec());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
+    }
+
     /// Some servers send `Content-Encoding: br` to a client that did not ask
     /// for it (seen on web fonts in a hand test); the body must still reach
     /// the caller as the resource's bytes.
@@ -2849,11 +2949,41 @@ mod governed_tests {
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await;
         assert!(matches!(r, Err(HttpError::BodyTooLarge(10))), "gzip bomb: {r:?}");
 
+        // #1957 R2 nit: a cap of usize::MAX reads to EOF without overflowing the `cap + 1` limit.
+        let eof = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello";
+        let (p, _) = serve(eof.as_bytes().to_vec()).await;
+        let r = client().with_max_body(usize::MAX).get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
+        assert_eq!(r.text().unwrap(), "hello");
+
         // Under the cap is untouched.
         let ok = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
         let (p, _) = serve(ok.as_bytes().to_vec()).await;
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
         assert_eq!(r.text().unwrap(), "hello");
+    }
+
+    /// DECODE-CAP-ALWAYS R2 (#1957): with no caller cap, the raw body is capped too, and no buffer is sized from a
+    /// header before any bytes arrive. A server announcing a huge Content-Length or chunk size gets an error; the
+    /// process lives (before, `vec![0u8; len]` / `Vec::with_capacity(size)` aborted it on the allocation).
+    #[tokio::test]
+    async fn a_huge_announced_length_is_an_error_not_an_allocation_with_no_caller_cap() {
+        let plain = client();
+        let cl = "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999\r\n\r\nhi";
+        let (p, _) = serve(cl.as_bytes().to_vec()).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "content-length: {:?}", r.map(|x| x.body.len()));
+
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\nhi";
+        let (p, _) = serve(chunked.as_bytes().to_vec()).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "chunked: {:?}", r.map(|x| x.body.len()));
+
+        // Read to EOF: past the default cap (48 MiB under cfg(test)) is an error, not an unbounded buffer.
+        let mut eof = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        eof.extend_from_slice(&vec![b'x'; 49 << 20]);
+        let (p, _) = serve(eof).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "eof: {:?}", r.map(|x| x.body.len()));
     }
 }
 
@@ -2938,6 +3068,31 @@ mod h2_window_tests {
             }
         });
         (port, granted_rx)
+    }
+
+    /// #1957 R1 (Prometheus): a download over h2 has no ceiling (it may be any size), while a page fetch over
+    /// h2 keeps the default one. `get_streaming`'s h2 branch is `h2_download`; it needs TLS ALPN to be
+    /// reached from `get_streaming`, so the branch is driven here over plain TCP.
+    #[tokio::test]
+    async fn an_h2_download_over_the_default_cap_completes_and_a_page_fetch_does_not() {
+        let len = DEFAULT_DECODED_CAP + (1 << 20);
+        let (port, _) = serve_h2_once(len).await;
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut download = tokio::time::timeout(Duration::from_secs(120), client.h2_download(tcp, &url))
+            .await
+            .expect("h2 download hung")
+            .expect("a download over the page cap completes");
+        let mut body = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut download.reader, &mut body).await.unwrap();
+        assert_eq!(body.len(), len);
+
+        let (port, _) = serve_h2_once(len).await;
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let page = client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None).await;
+        assert!(matches!(page, Err(HttpError::BodyTooLarge(_))), "a page fetch keeps the cap: {:?}", page.map(|r| r.body.len()));
     }
 
     async fn fetch(port: u16) -> RawResponse {
