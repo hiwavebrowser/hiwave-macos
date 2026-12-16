@@ -708,6 +708,8 @@ mod computed_read_unit_tests;
 #[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
+mod request_dest_headers_tests;
+#[cfg(test)]
 mod late_sheet_slot_tests;
 #[cfg(all(test, feature = "headless"))]
 mod adopted_sheets_tests;
@@ -1529,7 +1531,7 @@ pub enum EngineEvent {
 /// which lists AVIF, and the image CDNs answered with it (44 `<img>`s on
 /// microsoft, shopify and walmart failed as "Unknown image format").
 /// Add `image/avif` back when a decoder lands.
-const IMAGE_ACCEPT: &str = "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+const IMAGE_ACCEPT: &str = rustkit_net::fetch_metadata::IMAGE_ACCEPT;
 
 /// Frame spares built in this process and the time spent building them
 /// (`Engine::refill_spare`), logged at INFO on each build for the stress
@@ -8391,7 +8393,7 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let fetched = loader.fetch(referrer.get_for(target.clone(), RequestDestination::Other)).await;
+                let fetched = loader.fetch(referrer.get_for(target.clone(), RequestDestination::Iframe)).await;
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
