@@ -6,8 +6,8 @@ develop. Each has a per-member override in the batch config (`allow_draft = true
 R2 (GATE-R2-FROM-REVIEWS) is read from the reviews, never from the r2-pass/r2-fail labels, which a bot flips
 and which are display only. An R2 verdict is a review or PR comment whose first line opens "R2 PASS" or
 "R2 FAIL" ("R2 FAIL (head <sha>)", "**R2 PASS** (re-review at <sha>; previous FAIL <id>)", "Delta R2: PASS @
-<sha>"). A review's head is its commit; a comment's is the sha after the last "@" on its first line, else the
-first sha there. The automation's "R2-STAMP: PASS @ <sha>" is not an R2 verdict, and neither is an APPROVED
+<sha>"). A review's head is its commit. A comment counts only anchored, as an R1 comment: its head is the sha
+after the last "@" on its first line, and with no "@" it is not a verdict ("R2 FAIL addressed. New head <sha>"). The automation's "R2-STAMP: PASS @ <sha>" is not an R2 verdict, and neither is an APPROVED
 review. The latest R2 on the head or an accepted older head decides, as for R1.
 
 Who counts (R2 on #1978): only reviews and comments whose authorAssociation is OWNER, MEMBER or COLLABORATOR,
@@ -142,9 +142,8 @@ def r2_verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
             out.append((r.get("submittedAt") or "", m.group(1), (r.get("commit") or {}).get("oid")))
     for c in filter(counted, pr.get("comments") or []):
         line = first_line(c.get("body"))
-        m = R2_VERDICT.match(line)
-        any_sha = ANY_SHA.search(line) if m else None
-        sha = last_at(line) or (any_sha.group(1) if any_sha else None)
+        # Anchored only, as R1 comments: "R2 FAIL addressed. New head <sha>" is the author's note, not a FAIL.
+        m, sha = R2_VERDICT.match(line), last_at(line)
         if m and sha:
             out.append((c.get("createdAt") or "", m.group(1), sha))
     return sorted(out)
