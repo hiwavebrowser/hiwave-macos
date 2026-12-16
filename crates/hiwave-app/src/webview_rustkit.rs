@@ -312,10 +312,32 @@ fn content_view_builder() -> EngineBuilder {
     content_engine_builder().cookie_jar(content_cookie_jar())
 }
 
-/// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port.
+/// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port and
+/// no credentials (develop's `tools/replay/server.py` on this machine). Anything else is no proxy.
 #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-fn replay_proxy_url(_raw: Option<&str>) -> Option<url::Url> {
-    None
+fn replay_proxy_url(raw: Option<&str>) -> Option<url::Url> {
+    let url = url::Url::parse(raw?).ok()?;
+    let loopback = match url.host()? {
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+    };
+    (url.scheme() == "http" && loopback && url.port().is_some() && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+/// The real-window leg's replay proxy (EVERYDAY-TASKS D2): `HIWAVE_REPLAY_PROXY`, read only in a
+/// `test-hooks` build. A shipped build does not contain this reader or the variable's name at all.
+#[cfg(feature = "test-hooks")]
+fn replay_proxy_from_env() -> Option<url::Url> {
+    let raw = std::env::var("HIWAVE_REPLAY_PROXY").ok()?;
+    let url = replay_proxy_url(Some(&raw));
+    if url.is_some() {
+        warn!("Replay proxy on (test-hooks): every content load is served from a recording");
+    } else {
+        warn!("Replay proxy refused: not a loopback http URL with a port");
+    }
+    url
 }
 
 /// The engine builder for content views, before the shield is attached.
@@ -338,6 +360,8 @@ fn content_engine_builder() -> EngineBuilder {
     // drains its queue).
     #[cfg(all(target_os = "macos", feature = "media-avf"))]
     let builder = builder.avfoundation_media(true);
+    #[cfg(feature = "test-hooks")]
+    let builder = builder.replay_proxy(replay_proxy_from_env());
     builder
         .user_agent(rustkit_engine::identity::user_agent())
         .javascript_enabled(true)
