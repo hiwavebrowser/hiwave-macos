@@ -100,11 +100,12 @@ var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
     let read = |engine: &mut Engine, expr: &str| engine.execute_script(view, expr).unwrap();
+    let seen = seen.lock().unwrap().clone();
     Loaded {
         ran: read(&mut engine, "JSON.stringify((window.ran || []).slice().sort())"),
         errors: read(&mut engine, "JSON.stringify(window.errors)"),
         element_errors: read(&mut engine, "JSON.stringify(window.elementErrors.slice().sort())"),
-        seen: seen.lock().unwrap().clone(),
+        seen,
     }
 }
 
