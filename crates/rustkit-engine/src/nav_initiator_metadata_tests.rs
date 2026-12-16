@@ -108,6 +108,8 @@ struct Probe {
     view: EngineViewId,
     rt: tokio::runtime::Runtime,
     port: u16,
+    /// What the last click asked the embedder to load (a link or a form), as the app takes it.
+    clicked: Option<String>,
 }
 
 impl Probe {
@@ -116,7 +118,7 @@ impl Probe {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        Probe { engine, view, rt, port }
+        Probe { engine, view, rt, port, clicked: None }
     }
     fn url(&self, path: &str) -> Url {
         Url::parse(&format!("http://127.0.0.1:{}{path}", self.port)).unwrap()
@@ -124,9 +126,14 @@ impl Probe {
     fn load(&mut self, url: Url) {
         self.rt.block_on(self.engine.load_url(self.view, url)).expect("loads");
     }
-    /// Follow the navigation the page asked for, as the app does, and return what the server saw.
+    /// Follow the navigation the page asked for, as the app does (a click's own first, else a script's),
+    /// and return what the server saw.
     fn follow(&mut self) -> String {
-        let next = self.engine.take_script_navigation(self.view).expect("the page asked to navigate");
+        let next = self
+            .clicked
+            .take()
+            .or_else(|| self.engine.take_script_navigation(self.view))
+            .expect("the page asked to navigate");
         self.load(Url::parse(&next).unwrap());
         let got = self
             .engine
@@ -137,7 +144,7 @@ impl Probe {
     /// A user's click at (50, 50): the press and the release, trusted.
     fn click(&mut self) {
         self.engine.mouse_down_at_point(self.view, 50.0, 50.0);
-        self.engine.click_at_point(self.view, 50.0, 50.0);
+        self.clicked = self.engine.click_at_point(self.view, 50.0, 50.0).navigate;
     }
 }
 
