@@ -176,13 +176,13 @@ def test_a_candidate_whose_stylesheet_script_or_font_bytes_differ_is_no_verdict(
 def test_a_shorter_candidate_document_must_end_as_base_does():
     """Under the 10% size rule a document cut 5% short passed; when the candidate's is smaller its end
     must be in base's tail."""
-    full = "<html><body>" + "<p>%d</p>" % 0 + "x" * 2000 + "<footer>end</footer></body></html>"
+    full = "<html><body>" + "".join("<p>%d</p>" % i for i in range(300)) + "<footer>end</footer></body></html>"
     with tempfile.TemporaryDirectory() as d:
         doc = lambda name, html: recheck.document(_har(Path(d) / name, entries=SUBS, html=html), REPO)  # noqa: E731
         base = doc("b.har.gz", full)
         assert recheck.same_document(base, doc("same.har.gz", full)) == ""
         # A nonce in the middle that shortens the document is not an early end.
-        assert recheck.same_document(base, doc("nonce.har.gz", full.replace("x" * 20, "", 1))) == ""
+        assert recheck.same_document(base, doc("nonce.har.gz", full.replace("<p>7</p>", "<p></p>", 1))) == ""
         why = recheck.same_document(base, doc("cut.har.gz", full[: int(len(full) * 0.95)]))
         assert "does not end" in why, why
 

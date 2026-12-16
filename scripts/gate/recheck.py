@@ -4,9 +4,11 @@ One live HAR is recorded with the base binary and one with the candidate's (kept
 git). Then each binary replays base's HAR twice through develop's `tools/replay/server.py`. The mover is a
 live variant for this run only when every guard holds:
 
-1. The two live recordings serve the same document: status, final URL, HTML size within 10%, and the same
-   page scripts (at least 80% shared). A candidate that changes what it asks for (headers, Accept-Encoding,
-   the UA) can be served a different page live, which base's HAR would hide (R2 on #1934).
+1. The two live recordings serve the same document: status, final URL, HTML size within 10% (and a shorter
+   candidate document ends as base's does), the same page scripts (at least 80% shared), the same request
+   shape, and every stylesheet, script and font base got byte for byte. A candidate that changes what it
+   asks for (headers, Accept-Encoding, the UA) can be served a different page live, and one whose transport
+   or decoding cuts a body short keeps the prefix; base's HAR would hide both (R2 on #1934).
 2. Every replay says `status: ok`, and none was cut short.
 3. The candidate's replays asked for nothing base's did not (`misses.txt`): a request the HAR does not hold
    is the candidate fetching something else.
@@ -24,6 +26,7 @@ the logic with fakes (scripts/tests/test_gate_recheck.py).
 """
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import json
@@ -102,14 +105,41 @@ def replay_capture(binary: Path, har: Path, out: Path, wt: Path, server: Path) -
 REQUEST_SHAPE = ("accept-encoding", "accept", "user-agent")
 
 
+TAIL_KEEP = 128  # a document's last characters kept for the end check
+TAIL_MATCH = 64  # how much of a shorter candidate document's end must be in base's tail
+
+
 def _is_subresource(mime: str) -> bool:
-    return "javascript" in mime or "ecmascript" in mime or "text/css" in mime
+    """A render-relevant resource: stylesheets, scripts and fonts (font/*, woff, woff2)."""
+    return ("javascript" in mime or "ecmascript" in mime or "text/css" in mime
+            or "font" in mime or "woff" in mime)
+
+
+def _body(content: dict) -> bytes | None:
+    text = content.get("text")
+    if text is None:
+        return None
+    if content.get("encoding") == "base64":
+        try:
+            return base64.b64decode(text)
+        except ValueError:
+            return text.encode("utf-8", "replace")
+    return text.encode("utf-8", "replace")
+
+
+def _fingerprint(content: dict) -> tuple[int, str]:
+    """(size, sha256 prefix) of a decoded body; the hash is "" when the recording kept no text."""
+    body = _body(content)
+    if body is None:
+        return int(content.get("size") or 0), ""
+    return len(body), hashlib.sha256(body).hexdigest()[:16]
 
 
 def document(har_path: Path, wt: Path) -> dict | None:
     """The served document of a recording: {status, url, size, scripts (set of script URLs without query),
-    shape (the main document's accept-encoding / accept / user-agent), subs (every css/js URL -> whether it was
-    got with a 2xx and a non-empty body)}. Recordings keep decoded bodies and drop content-encoding, so replay
+    shape (the main document's accept-encoding / accept / user-agent), subs (every css/js/font URL -> the
+    fingerprints, (size, sha256), of the non-empty bodies it was got with a 2xx; empty when none), tail (the
+    document's last TAIL_KEEP characters)}. Recordings keep decoded bodies and drop content-encoding, so replay
     never runs the candidate's transfer decoding: `shape` and `subs` are how a change there is seen."""
     sys.path.insert(0, str(Path(wt) / "scripts"))
     import realsite_har
@@ -122,18 +152,23 @@ def document(har_path: Path, wt: Path) -> dict | None:
     doc = realsite_har.main_document(har)
     mime = lambda e: ((((e.get("response") or {}).get("content") or {}).get("mimeType")) or "").lower()  # noqa: E731
     scripts = {((e.get("request") or {}).get("url") or "").split("?")[0] for e in entries if "javascript" in mime(e)}
-    subs = {}
+    subs: dict[str, frozenset] = {}
     for e in entries:
         if not _is_subresource(mime(e)):
             continue
         r = e.get("response") or {}
-        ok = 200 <= (r.get("status") or 0) < 300 and ((r.get("content") or {}).get("size") or 0) > 0
         url = (e.get("request") or {}).get("url") or ""
-        subs[url] = subs.get(url, False) or ok
+        got = set(subs.get(url, frozenset()))
+        if 200 <= (r.get("status") or 0) < 300:
+            fp = _fingerprint(r.get("content") or {})
+            if fp[0] > 0:
+                got.add(fp)
+        subs[url] = frozenset(got)
     hdrs = {(h.get("name") or "").lower(): h.get("value") for h in ((entries[i].get("request") or {}).get("headers") or [])}
     return {"status": entries[i]["response"].get("status"), "url": doc[0] if doc else None,
             "size": len(doc[1]) if doc else 0, "scripts": scripts,
-            "shape": {k: hdrs.get(k) for k in REQUEST_SHAPE}, "subs": subs}
+            "shape": {k: hdrs.get(k) for k in REQUEST_SHAPE}, "subs": subs,
+            "tail": doc[1].rstrip()[-TAIL_KEEP:] if doc else ""}
 
 
 def same_document(a: dict | None, b: dict | None) -> str:
@@ -147,16 +182,30 @@ def same_document(a: dict | None, b: dict | None) -> str:
     big = max(a["size"], b["size"]) or 1
     if abs(a["size"] - b["size"]) / big > DOC_SIZE_TOL:
         return "HTML size %d vs %d bytes" % (a["size"], b["size"])
+    # A candidate document cut short by under 10% passes the size rule: when the candidate's is the smaller,
+    # its last TAIL_MATCH characters must be in base's last TAIL_KEEP (a nonce changes the middle, not the end;
+    # a wider window would pass a document cut inside it).
+    if b["size"] < a["size"] and a.get("tail") is not None and b.get("tail") is not None:
+        if b["tail"][-TAIL_MATCH:] not in a["tail"]:
+            return "the candidate's document is shorter and does not end as base's does"
     shape = [k for k in REQUEST_SHAPE if (a.get("shape") or {}).get(k) != (b.get("shape") or {}).get(k)]
     if shape:
         return "the candidate changed its request shape (%s): replay cannot judge it" % ", ".join(shape)
-    # Every stylesheet and script base got must reach the candidate too: replay serves base's decoded bodies,
-    # so a candidate-only fetch or decode failure is invisible to it. No tolerance here (a rotating URL makes
-    # this over-cautious, which is safe).
-    lost = sorted(u for u, ok in (a.get("subs") or {}).items() if ok and not (b.get("subs") or {}).get(u))
+    # Every stylesheet, script and font base got must reach the candidate byte for byte: replay serves base's
+    # decoded bodies, so a candidate-only fetch, transport or decode failure (a body cut short and kept as a
+    # prefix, a corrupted one) is invisible to it. Any byte difference is no verdict; no tolerance (a rotating
+    # bundle makes this over-cautious, which is safe).
+    asubs, bsubs = a.get("subs") or {}, b.get("subs") or {}
+    lost = sorted(u for u, fps in asubs.items() if fps and not bsubs.get(u))
     if lost:
-        return "%d stylesheet/script(s) base got are missing or empty in the candidate's recording (first: %s)" % (
+        return "%d stylesheet/script/font(s) base got are missing or empty in the candidate's recording (first: %s)" % (
             len(lost), lost[0].split("?")[0])
+    changed = sorted(u for u, fps in asubs.items() if fps and bsubs.get(u) != fps)
+    if changed:
+        u = changed[0]
+        how = "smaller" if max(s for s, _ in bsubs[u]) < max(s for s, _ in asubs[u]) else "different"
+        return "%d stylesheet/script/font(s) differ in the candidate's recording (first: %s, %s)" % (
+            len(changed), u.split("?")[0], how)
     union = a["scripts"] | b["scripts"]
     if union and len(a["scripts"] & b["scripts"]) / len(union) < SCRIPTS_SHARED:
         return "scripts shared %d of %d" % (len(a["scripts"] & b["scripts"]), len(union))
