@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Preflight review checks in the gate tool (scripts/gate/review.py): a draft member and a member with no R1
-CLEAR on its head (or an ancestor head) are refused, each with a per-member override; the real-window HID stop
-names the window over the click point.
+"""Preflight review checks in the gate tool (scripts/gate/review.py): a draft member, a member with no R1
+CLEAR and a member with no R2 PASS on its head (or an ancestor head) are refused, each with a per-member override;
+R2 is read from the reviews, never from the r2-pass/r2-fail labels; the real-window HID stop names the window over
+the click point.
 
 Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_gate_review.py
 """
@@ -152,14 +153,70 @@ class Verdicts(unittest.TestCase):
         self.assertIn("HOLD", why)
 
 
+class R2(unittest.TestCase):
+    """GATE-R2-FROM-REVIEWS: R2 is the latest "R2 PASS"/"R2 FAIL" review or anchored comment on the head; the
+    r2-pass/r2-fail labels are display only (a bot flips them hourly)."""
+
+    def test_the_reviewers_r2_lines_are_read(self):
+        for line, want in (("R2 FAIL (head %s)" % HEAD, "FAIL"),
+                           ("R2 PASS (re-review at %s; previous FAIL 6372521176)" % HEAD, "PASS"),
+                           ("**R2 PASS** (delta review at %s; previous PASS 6373588773 at f43138148)" % HEAD, "PASS"),
+                           ("Delta R2: PASS @ a0208361", "PASS")):
+            self.assertEqual([(v, s) for _, v, s in review.r2_verdicts({"reviews": [rev(line, HEAD)]})], [(want, HEAD)], line)
+            got = review.r2_verdicts({"comments": [comment(line)]})
+            self.assertEqual([v for _, v, _ in got], [want], line)
+            self.assertTrue(HEAD.startswith(got[0][2]), line)
+
+    def test_a_stamp_a_label_note_and_an_r1_are_not_r2_verdicts(self):
+        for line in ("<!-- CURSOR_AUTOMATION_ID: x -->\nR2-STAMP: PASS @ a0208361", "R2-STAMP: FAIL @ a0208361",
+                     "label r2-pass @ a0208361", "r2 pass @ a0208361", "R2 not yet PASS @ a0208361",
+                     "**Prometheus R1: CLEAR** @ `a0208361`", "R2 PASS"):
+            doc = {"comments": [comment(line)], "reviews": [rev(line, HEAD)]} if "@" in line else {"comments": [comment(line)]}
+            self.assertEqual(review.r2_verdicts(doc), [], line)
+        # an APPROVED review is an R1 CLEAR, not an R2 PASS
+        self.assertEqual(review.r2_verdicts({"reviews": [rev("lgtm", HEAD, state="APPROVED")]}), [])
+
+    def test_the_latest_r2_on_the_head_decides(self):
+        doc = {"reviews": [rev("R2 FAIL (head %s)" % HEAD, HEAD, "2026-12-01T09:00:00Z"),
+                           rev("R2 PASS (re-review at %s)" % HEAD, HEAD, "2026-12-01T11:00:00Z")]}
+        self.assertTrue(review.r2_ok(doc, HEAD, anc)[0])
+        doc["reviews"].append(rev("R2 FAIL (head %s)" % HEAD, HEAD, "2026-12-01T12:00:00Z"))
+        ok, why = review.r2_ok(doc, HEAD, anc)
+        self.assertFalse(ok)
+        self.assertIn("FAIL", why)
+        self.assertFalse(review.r2_ok({"reviews": [rev("R2 PASS (head %s)" % OTHER, OTHER)]}, HEAD, anc)[0])
+        self.assertFalse(review.r2_ok({}, HEAD, anc)[0])
+
+    def test_an_older_head_counts_only_when_every_later_commit_is_a_develop_merge(self):
+        doc = {"reviews": [rev("R2 PASS (head %s)" % OLD, OLD)]}
+        self.assertTrue(review.r2_ok(doc, HEAD, anc, develop_merge=lambda c: True, after=lambda s, h: ["m1"])[0])
+        self.assertFalse(review.r2_ok(doc, HEAD, anc, develop_merge=lambda c: False, after=lambda s, h: ["code"])[0])
+
+    def test_a_flipped_label_does_not_decide_r2(self):
+        # The red case: the bot flipped the label to r2-pass, but the latest R2 review on the head is a FAIL.
+        r1 = comment("**Prometheus R1: CLEAR** @ `a0208361`")
+        failed = {"isDraft": False, "labels": [{"name": "r2-pass"}], "comments": [r1],
+                  "reviews": [rev("R2 FAIL (head %s)" % HEAD, HEAD)]}
+        probs = review.check(member(), failed, anc)
+        self.assertEqual(len(probs), 1, probs)
+        self.assertIn("no R2 PASS", probs[0])
+        # ... and the other way round: the label says r2-fail, the latest R2 review on the head passes.
+        passed = {"isDraft": False, "labels": [{"name": "r2-fail"}], "comments": [r1],
+                  "reviews": [rev("R2 PASS (head %s)" % HEAD, HEAD)]}
+        self.assertEqual(review.check(member(), passed, anc), [])
+        self.assertEqual(review.check(member("allow_no_r2 = true"), failed, anc), [])
+
+
 class Check(unittest.TestCase):
     def test_a_draft_and_a_member_without_r1_are_refused_unless_overridden(self):
         probs = review.check(member(), {"isDraft": True}, anc)
-        self.assertEqual(len(probs), 2)
+        self.assertEqual(len(probs), 3)
         self.assertTrue(any("draft" in p for p in probs))
         self.assertTrue(any("no R1 CLEAR" in p for p in probs))
-        self.assertEqual(review.check(member("allow_draft = true\nallow_no_r1 = true"), {"isDraft": True}, anc), [])
-        ok_doc = {"isDraft": False, "comments": [comment("**Prometheus R1: CLEAR** @ `a0208361`")]}
+        self.assertTrue(any("no R2 PASS" in p for p in probs))
+        self.assertEqual(review.check(member("allow_draft = true\nallow_no_r1 = true\nallow_no_r2 = true"), {"isDraft": True}, anc), [])
+        ok_doc = {"isDraft": False, "comments": [comment("**Prometheus R1: CLEAR** @ `a0208361`")],
+                  "reviews": [rev("R2 PASS (head %s)" % HEAD, HEAD)]}
         self.assertEqual(review.check(member(), ok_doc, anc), [])
 
 
