@@ -5330,6 +5330,54 @@ Connection: close
         assert!(path(&mut engine).contains("/b"), "forward to /b");
     }
 
+    // EVERYDAY-TASKS: `follow` loads what the user's last step started, as the app does: the link a
+    // click hit, or a navigation the page's script or a form submit asked for. Without it a task that
+    // opens a result could never reach the page it checks.
+    #[test]
+    fn a_follow_action_loads_the_link_a_click_hit_and_a_script_navigation() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(8) {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = match path.as_str() {
+                    "/" => "<html><body style=\"margin:0\"><a id=\"l\" href=\"/b\" style=\"display:block;width:100px;height:40px\">b</a>\
+                            <button id=\"s\" onclick=\"location.href='/c'\" style=\"width:100px;height:40px\">c</button></body></html>".to_string(),
+                    p => format!("<html><body><p>{p}</p></body></html>"),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let (mut engine, view) = board_view("<html><body></body></html>");
+        let home = url::Url::parse(&format!("http://127.0.0.1:{port}/")).expect("url");
+        let path = |engine: &mut rustkit_engine::Engine| {
+            engine.execute_script(view, "String(location.pathname)").unwrap_or_default()
+        };
+        for (selector, want) in [("#l", "/b"), ("#s", "/c")] {
+            rt.block_on(engine.load_url(view, home.clone())).expect("load");
+            let actions = parse_actions(&format!(
+                r#"[{{"type":"click","selector":"{selector}"}},{{"type":"follow","ms":300}}]"#
+            ))
+            .expect("actions parse");
+            let mut result = CaptureResult::new(&parsed(&[]));
+            execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+            let res = &result.action_results.as_ref().expect("action results")[1];
+            assert_eq!(res.status, "ok", "{selector}: follow is an action: {res:?}");
+            assert!(path(&mut engine).contains(want), "{selector}: followed to {want}");
+        }
+    }
+
     // A selector list splits on top-level commas only: `:is(a, b)` is one
     // selector, not two broken ones.
     #[test]
