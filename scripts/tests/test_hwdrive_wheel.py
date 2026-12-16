@@ -55,6 +55,48 @@ def test_a_wheel_gesture_needs_two_steps_and_a_positive_interval():
         assert code == 2 and "error" in out, (argv, code, out)
 
 
+def run_env(env, *argv):
+    import os
+    p = subprocess.run([str(hwdrive())] + [str(a) for a in argv], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, **env})
+    return p.returncode, json.loads(p.stdout.strip().splitlines()[-1])
+
+
+def test_every_step_is_checked_before_it_is_posted():
+    """#1952 R2: frontmost and the cursor before every post, the window owner under the point at the first
+    step and every OWNER_EVERY (5) steps after it."""
+    if not shutil.which("swiftc"):
+        return
+    code, out = run("wheel", 1, 100, 100, -40, 12, 16.667, "plan")
+    assert code == 0, out
+    checks = [e["checks"] for e in out["plan"]]
+    assert all("frontmost" in c and "cursor" in c for c in checks), checks
+    assert [i for i, c in enumerate(checks) if "owner" in c] == [0, 5, 10], checks
+
+
+def test_a_failed_check_mid_gesture_aborts_before_the_next_post():
+    """`dry` runs the gesture's loop and checks without posting; HWDRIVE_DRY_FAIL=<step>:<check> makes that
+    check fail at that step. The gesture stops there with code 5: nothing from that step on is posted."""
+    if not shutil.which("swiftc"):
+        return
+    for fail, posted in (("7:frontmost", 7), ("10:owner", 10), ("3:cursor", 3), ("0:frontmost", 0)):
+        code, out = run_env({"HWDRIVE_DRY_FAIL": fail}, "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
+        assert code == 5, (fail, code, out)
+        assert out["posted"] == posted and out["aborted_at"] == posted, (fail, out)
+        assert fail.split(":")[1] in out["check"], (fail, out)
+
+
+def test_a_dry_gesture_with_no_failure_reports_every_step_time():
+    """The real-window leg marks the gesture's end right after the last wheel, from these times."""
+    if not shutil.which("swiftc"):
+        return
+    code, out = run_env({}, "wheel", 1, 100, 100, -40, 6, 16.667, "dry")
+    assert code == 0, out
+    assert out["posted"] == 7 and out["dry"] is True, out
+    assert len(out["step_epochs"]) == 7 and out["step_epochs"] == sorted(out["step_epochs"]), out
+    assert out["last_wheel_epoch"] == out["step_epochs"][-2], out
+
+
 if __name__ == "__main__":
     if not shutil.which("swiftc"):
         print("SKIP: no swiftc")
