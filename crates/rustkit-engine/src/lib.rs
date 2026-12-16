@@ -708,6 +708,8 @@ mod computed_read_unit_tests;
 #[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
+mod request_dest_headers_tests;
+#[cfg(test)]
 mod late_sheet_slot_tests;
 #[cfg(all(test, feature = "headless"))]
 mod adopted_sheets_tests;
