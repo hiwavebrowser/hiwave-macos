@@ -370,7 +370,7 @@ fn dest_to_shield(dest: RequestDestination) -> hiwave_shield::ResourceType {
         RequestDestination::Script => R::Script,
         RequestDestination::Image => R::Image,
         RequestDestination::Font => R::Font,
-        RequestDestination::Other => R::Other,
+        RequestDestination::Other | RequestDestination::Iframe => R::Other,
         // Filter lists key script requests on `$xmlhttprequest`; fetch() is
         // the same class of request.
         RequestDestination::Fetch | RequestDestination::Xhr => R::Xhr,
@@ -397,7 +397,7 @@ impl ShieldCensus {
             RequestDestination::Script => 2,
             RequestDestination::Image => 3,
             RequestDestination::Font => 4,
-            RequestDestination::Other => 5,
+            RequestDestination::Other | RequestDestination::Iframe => 5,
             RequestDestination::Fetch => 6,
             RequestDestination::Xhr => 7,
         }
@@ -507,6 +507,7 @@ mod tests {
             referrer: referrer.map(|r| Url::parse(r).unwrap()),
             referrer_policy: Default::default(),
             destination,
+            mode: None,
             is_replay_proxied: false,
         }
     }
