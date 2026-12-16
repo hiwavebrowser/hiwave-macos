@@ -1,0 +1,675 @@
+{
+ "version": 1,
+ "about": "EVERYDAY-TASKS v1 (docs/everyday-tasks-v1.md). Steps are parity-capture --actions steps; `check` is one JS expression, evaluated after the steps in both browsers with `prelude` in scope. in_site: opens a page beyond the board's recorded home page (D1). Selectors of in_site tasks are fixed against recordings when D1 opens.",
+ "prelude": "function __vis(e){if(!e||!e.getBoundingClientRect)return false;var r=e.getBoundingClientRect();if(!(r.width>0&&r.height>0))return false;for(var a=e;a&&a.nodeType===1;a=a.parentElement){var s=getComputedStyle(a);if(s.display==='none'||s.visibility==='hidden'||s.opacity==='0')return false;}return true;}function __visCount(sel){var n=0;document.querySelectorAll(sel).forEach(function(e){if(__vis(e))n++;});return n;}function __len(sel){var e=document.querySelector(sel);return e&&typeof e.value==='string'?e.value.length:-1;}function __atEnd(){return scrollY+innerHeight>=document.documentElement.scrollHeight-2;}",
+ "tasks": [
+  {
+   "id": "google-suggest",
+   "site": "google",
+   "title": "Type weather in the search box",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "textarea[name=q]",
+     "text": "weather"
+    },
+    {
+     "type": "live",
+     "ms": 1500
+    }
+   ],
+   "check": "__visCount('[role=listbox] [role=option]')>=1"
+  },
+  {
+   "id": "google-search",
+   "site": "google",
+   "title": "Search web browser (Enter)",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "textarea[name=q]",
+     "text": "web browser"
+    },
+    {
+     "type": "key",
+     "key": "Enter"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "location.pathname==='/search'&&__visCount('#search h3')>=5"
+  },
+  {
+   "id": "bing-suggest",
+   "site": "bing",
+   "title": "Type rust in the search box",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "#sb_form_q",
+     "text": "rust"
+    },
+    {
+     "type": "live",
+     "ms": 1500
+    }
+   ],
+   "check": "__visCount('#sa_ul li, [role=listbox] [role=option]')>=1"
+  },
+  {
+   "id": "bing-search-open",
+   "site": "bing",
+   "title": "Search rust language (Enter), open the first result",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "#sb_form_q",
+     "text": "rust language"
+    },
+    {
+     "type": "key",
+     "key": "Enter"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "click",
+     "selector": "#b_results li.b_algo h2 a"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "!/(^|\\.)bing\\.com$/.test(location.hostname)&&document.body&&document.body.innerText.length>200"
+  },
+  {
+   "id": "wikipedia-scroll",
+   "site": "wikipedia",
+   "title": "Scroll the article to the end with the wheel",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "scroll",
+     "text": "end"
+    },
+    {
+     "type": "live",
+     "ms": 500
+    }
+   ],
+   "check": "__atEnd()&&__vis(document.querySelector('#footer, footer'))"
+  },
+  {
+   "id": "wikipedia-link-back",
+   "site": "wikipedia",
+   "title": "Follow an in-article link, then Back (scroll restored)",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "scroll",
+     "delta_y": 600
+    },
+    {
+     "type": "click",
+     "selector": "#mw-content-text p a[href^='/wiki/']:not([href*=':'])"
+    },
+    {
+     "type": "follow",
+     "ms": 2000
+    },
+    {
+     "type": "back",
+     "ms": 1500
+    }
+   ],
+   "check": "document.querySelector('#firstHeading')&&Math.abs(scrollY-600)<=50"
+  },
+  {
+   "id": "youtube-open-video",
+   "site": "youtube",
+   "title": "Open the first video from home",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a#thumbnail[href^='/watch'], a[href^='/watch']"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "location.pathname==='/watch'&&!!document.querySelector('video')"
+  },
+  {
+   "id": "youtube-play",
+   "site": "youtube",
+   "title": "Play that video",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a#thumbnail[href^='/watch'], a[href^='/watch']"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "click",
+     "selector": ".ytp-play-button, video"
+    },
+    {
+     "type": "live",
+     "ms": 10000
+    }
+   ],
+   "check": "(function(){var v=document.querySelector('video');return !!v&&v.currentTime>=1;})()",
+   "expected_fail": "media"
+  },
+  {
+   "id": "cnn-open-headline",
+   "site": "cnn",
+   "title": "Open the first headline from home",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": ".container__headline a, a.container__link"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "location.pathname!=='/'&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.trim().length>0"
+  },
+  {
+   "id": "cnn-article-scroll",
+   "site": "cnn",
+   "title": "On the article, scroll to the end",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": ".container__headline a, a.container__link"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "scroll",
+     "text": "end"
+    },
+    {
+     "type": "live",
+     "ms": 500
+    }
+   ],
+   "check": "location.pathname!=='/'&&__atEnd()"
+  },
+  {
+   "id": "yahoo-open-story",
+   "site": "yahoo",
+   "title": "Open a news story from home",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a.stretched-box, [data-test-locator='stream'] a, h3 a"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "location.pathname!=='/'&&(function(){var a=document.querySelector('article, .caas-body, main');return !!a&&a.innerText.length>=500;})()"
+  },
+  {
+   "id": "yahoo-back-forward",
+   "site": "yahoo",
+   "title": "Open a story, Back, then Forward",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a.stretched-box, [data-test-locator='stream'] a, h3 a"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "back",
+     "ms": 2000
+    },
+    {
+     "type": "forward",
+     "ms": 2000
+    }
+   ],
+   "check": "location.pathname!=='/'&&!!document.querySelector('article, .caas-body, main')"
+  },
+  {
+   "id": "walmart-search",
+   "site": "walmart",
+   "title": "Search headphones (Enter)",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "input[name=q]",
+     "text": "headphones"
+    },
+    {
+     "type": "key",
+     "key": "Enter"
+    },
+    {
+     "type": "follow",
+     "ms": 4000
+    }
+   ],
+   "check": "location.pathname==='/search'&&__visCount('[data-item-id], [data-testid=list-view] > div')>=5"
+  },
+  {
+   "id": "walmart-add-to-cart",
+   "site": "walmart",
+   "title": "Open a product, press Add to cart",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "input[name=q]",
+     "text": "headphones"
+    },
+    {
+     "type": "key",
+     "key": "Enter"
+    },
+    {
+     "type": "follow",
+     "ms": 4000
+    },
+    {
+     "type": "click",
+     "selector": "[data-item-id] a[link-identifier], [data-item-id] a"
+    },
+    {
+     "type": "follow",
+     "ms": 4000
+    },
+    {
+     "type": "click",
+     "selector": "button[data-dca-name='ItemBuyBoxAddToCartButton'], [data-automation-id='atc'], button[aria-label^='Add to cart']"
+    },
+    {
+     "type": "live",
+     "ms": 3000
+    }
+   ],
+   "check": "!!document.querySelector('h1')&&/[1-9]/.test((document.querySelector('[data-automation-id=cart-badge], .cart-count, [aria-label*=\"items in cart\"]')||{}).textContent||'')"
+  },
+  {
+   "id": "shopify-menu",
+   "site": "shopify",
+   "title": "Open the header's first dropdown",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "hover",
+     "selector": "#bk-nav-level1-items > li:first-child label, #bk-nav-level1-items > li:first-child"
+    },
+    {
+     "type": "live",
+     "ms": 1000
+    }
+   ],
+   "check": "__visCount('#bk-nav-level1-items > li:first-child a')>=3"
+  },
+  {
+   "id": "shopify-new-tab",
+   "site": "shopify",
+   "title": "Cmd+click a header link into a new tab, switch to it, switch back",
+   "legs": "W",
+   "in_site": false,
+   "steps": [],
+   "check": "true",
+   "note": "real window only: the first tab is not reloaded and keeps its scroll"
+  },
+  {
+   "id": "apple-flyout",
+   "site": "apple",
+   "title": "Open the global nav flyout",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "#globalnav-menubutton-link-iphone",
+     "key": "Enter"
+    },
+    {
+     "type": "live",
+     "ms": 1000
+    }
+   ],
+   "check": "__visCount('#globalnav-submenu-link-iphone a')>=3"
+  },
+  {
+   "id": "apple-iphone-page",
+   "site": "apple",
+   "title": "Open the iPhone page from the nav",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a.globalnav-link-iphone"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "/^\\/iphone\\/?$/.test(location.pathname)&&!!document.querySelector('h1, h2')"
+  },
+  {
+   "id": "microsoft-all-menu",
+   "site": "microsoft",
+   "title": "Open the All Microsoft menu",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "[text='All Microsoft'] > button, [text='All Microsoft'] button"
+    },
+    {
+     "type": "live",
+     "ms": 800
+    }
+   ],
+   "check": "(function(){var b=document.querySelector(\"[text='All Microsoft'] > button, [text='All Microsoft'] button\");return !!b&&b.getAttribute('aria-expanded')==='true'&&!!b.nextElementSibling&&[].filter.call(b.nextElementSibling.querySelectorAll('a'),__vis).length>=5;})()"
+  },
+  {
+   "id": "github-products",
+   "site": "github",
+   "title": "Open the header's Product dropdown",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "header nav li:first-child button[aria-controls]"
+    },
+    {
+     "type": "live",
+     "ms": 800
+    }
+   ],
+   "check": "(function(){var b=document.querySelector('header nav li:first-child button[aria-controls]');var p=b&&document.getElementById(b.getAttribute('aria-controls'));return !!p&&b.getAttribute('aria-expanded')==='true'&&[].filter.call(p.querySelectorAll('a'),__vis).length>=3;})()"
+  },
+  {
+   "id": "github-search",
+   "site": "github",
+   "title": "Type rust in the header search",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "button[aria-label^='Search or jump']"
+    },
+    {
+     "type": "live",
+     "ms": 800
+    },
+    {
+     "type": "key",
+     "text": "rust"
+    },
+    {
+     "type": "live",
+     "ms": 500
+    }
+   ],
+   "check": "!!document.activeElement&&typeof document.activeElement.value==='string'&&document.activeElement.value.length===4"
+  },
+  {
+   "id": "linkedin-login",
+   "site": "linkedin",
+   "title": "Log-in page: fill the email and password fields",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a[href*='/login'], a[data-tracking-control-name*='sign-in']"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "key",
+     "selector": "input[name=session_key], #username",
+     "text": "user@test.dev"
+    },
+    {
+     "type": "key",
+     "selector": "input[name=session_password], #password",
+     "text": "abcd1234"
+    }
+   ],
+   "check": "__len('input[name=session_key], #username')===13&&__len('input[name=session_password], #password')===8"
+  },
+  {
+   "id": "facebook-login",
+   "site": "facebook",
+   "title": "Log-in fields: fill email and password (no submit)",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "input[name=email]",
+     "text": "user@test.dev"
+    },
+    {
+     "type": "key",
+     "selector": "input[name=pass]",
+     "text": "abcd1234"
+    }
+   ],
+   "check": "__len('input[name=email]')===13&&__len('input[name=pass]')===8"
+  },
+  {
+   "id": "instagram-login",
+   "site": "instagram",
+   "title": "Log-in fields: fill username and password (no submit)",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "input[name=email], input[name=username]",
+     "text": "user@test.dev"
+    },
+    {
+     "type": "key",
+     "selector": "input[name=pass], input[name=password]",
+     "text": "abcd1234"
+    }
+   ],
+   "check": "__len('input[name=email], input[name=username]')===13&&__len('input[name=pass], input[name=password]')===8"
+  },
+  {
+   "id": "netflix-sign-in",
+   "site": "netflix",
+   "title": "Open Sign In, fill the fields (no submit)",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a[href*='/login']"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "key",
+     "selector": "input[name=userLoginId], input[type=email]",
+     "text": "user@test.dev"
+    },
+    {
+     "type": "key",
+     "selector": "input[name=password], input[type=password]",
+     "text": "abcd1234"
+    }
+   ],
+   "check": "__len('input[name=userLoginId], input[type=email]')===13&&__len('input[name=password], input[type=password]')===8"
+  },
+  {
+   "id": "x-sign-in",
+   "site": "x",
+   "title": "Open the sign-in flow from home (no submit)",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a[href='/login'], [data-testid=loginButton]"
+    },
+    {
+     "type": "follow",
+     "ms": 4000
+    },
+    {
+     "type": "key",
+     "selector": "input[autocomplete=username], input[name=text]",
+     "text": "user@test.dev"
+    }
+   ],
+   "check": "__len('input[autocomplete=username], input[name=text]')===13",
+   "note": "oracle blocked on the board: Chrome may read blocked"
+  },
+  {
+   "id": "reddit-open-post",
+   "site": "reddit",
+   "title": "Open the first post from the front page",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a[slot=full-post-link], a[href*='/comments/']"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "/^\\/r\\/[^/]+\\/comments\\//.test(location.pathname)&&!!document.querySelector('h1, shreddit-post')",
+   "note": "oracle blocked (403) on the board"
+  },
+  {
+   "id": "weather-location",
+   "site": "weather",
+   "title": "Type Boston in the location search, pick the first suggestion",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "key",
+     "selector": "input#LocationSearch_input, input[type=search]",
+     "text": "Boston"
+    },
+    {
+     "type": "live",
+     "ms": 1500
+    },
+    {
+     "type": "click",
+     "selector": "#LocationSearch_listbox [role=option], [role=listbox] [role=option]"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    }
+   ],
+   "check": "location.pathname.indexOf('/weather/today/l/')===0&&/Boston/i.test(document.title)"
+  },
+  {
+   "id": "squarespace-templates",
+   "site": "squarespace",
+   "title": "Open Templates from the nav, scroll to the end",
+   "legs": "RW",
+   "in_site": true,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "a[href*='/templates']"
+    },
+    {
+     "type": "follow",
+     "ms": 3000
+    },
+    {
+     "type": "scroll",
+     "text": "end"
+    },
+    {
+     "type": "live",
+     "ms": 500
+    }
+   ],
+   "check": "location.pathname.indexOf('/templates')===0&&__visCount('a[href*=\"/templates/\"]')>=10&&__atEnd()"
+  },
+  {
+   "id": "lyft-menu",
+   "site": "lyft",
+   "title": "Open the header's language menu",
+   "legs": "RW",
+   "in_site": false,
+   "steps": [
+    {
+     "type": "click",
+     "selector": "[aria-controls=desktop-locale-selector-controls]"
+    },
+    {
+     "type": "live",
+     "ms": 800
+    }
+   ],
+   "check": "(function(){var b=document.querySelector('[aria-controls=desktop-locale-selector-controls]');var p=document.getElementById('desktop-locale-selector-controls');return !!b&&b.getAttribute('aria-expanded')==='true'&&!!p&&__vis(p)&&p.querySelectorAll('a,[role=option],li,button').length>=3;})()"
+  }
+ ]
+}
