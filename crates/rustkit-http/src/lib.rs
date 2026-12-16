@@ -1335,7 +1335,8 @@ fn decode_content_encoding_capped(
         }
     }
     if let Err(e) = result {
-        if out.is_empty() {
+        let corrupt = e.get_ref().is_some_and(|inner| inner.is::<ZstdChecksumMismatch>());
+        if out.is_empty() || corrupt {
             return Err(HttpError::InvalidResponse(format!(
                 "Content-Encoding {encoding}: {e}"
             )));
@@ -1351,6 +1352,19 @@ fn decode_content_encoding_capped(
 /// Chrome does. The window is the decoder's allocation, so it is checked before any is made.
 const ZSTD_MAX_WINDOW: u64 = 8 * 1024 * 1024;
 
+/// A zstd frame whose content checksum does not match what it decoded to: the body fails whole, even with
+/// output decoded (Chrome 148: net::ERR_CONTENT_DECODING_FAILED, nothing shown).
+#[derive(Debug)]
+struct ZstdChecksumMismatch;
+
+impl std::fmt::Display for ZstdChecksumMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("content checksum mismatch")
+    }
+}
+
+impl std::error::Error for ZstdChecksumMismatch {}
+
 /// Decode a zstd body (RFC 8878) into `out`, frame after frame (skippable frames skipped), reading at most
 /// `limit` decoded bytes. Every frame's window is held to [`ZSTD_MAX_WINDOW`].
 fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<usize> {
@@ -1363,9 +1377,19 @@ fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<us
         let mut frame = FrameDecoder::new();
         frame.set_max_window_size(ZSTD_MAX_WINDOW);
         match StreamingDecoder::new_with_decoder(&mut src, frame) {
-            Ok(decoder) => {
+            Ok(mut decoder) => {
                 let room = limit - out.len() as u64;
-                decoder.take(room).read_to_end(out)?;
+                (&mut decoder).take(room).read_to_end(out)?;
+                // Read to its end (not stopped by the cap): a frame carrying a content checksum must match
+                // it, as in Chrome. A frame cut off before its checksum fails above and keeps its prefix.
+                let frame = decoder.into_frame_decoder();
+                if (out.len() as u64) < limit {
+                    if let (Some(sent), Some(got)) = (frame.get_checksum_from_data(), frame.get_calculated_checksum()) {
+                        if sent != got {
+                            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, ZstdChecksumMismatch));
+                        }
+                    }
+                }
             }
             Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame { length, .. })) => {
                 let skip = usize::try_from(length).unwrap_or(usize::MAX);
