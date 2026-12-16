@@ -264,6 +264,16 @@ fn w2_file(path: &str) -> Option<&'static str> {
         "/throws.js" => "onmessage = function () { throw new Error('boom'); }; postMessage('up');",
         "/throwsnow.js" => "postMessage('before'); throw new TypeError('top-level');",
         "/syntax.js" => "var = ;",
+        "/recurse_caught.js" => {
+            "function f() { return f() + 1; }
+             try { f(); } catch (e) { postMessage(e.name + '|' + (e instanceof RangeError) + '|' + e.message); }"
+        }
+        "/recurse_uncaught.js" => "function f() { return f() + 1; } f();",
+        "/recurse_native.js" => {
+            "var d = 0;
+             function g() { d++; return d < 1500 ? [0].map(g)[0] : d; }
+             try { postMessage(String(g())); } catch (e) { postMessage(e.name + ':' + d); }"
+        }
         "/err.js" => "self.onerror = function () { postMessage('self.onerror'); }; postMessage('ok');",
         _ => return None,
     })
@@ -817,4 +827,44 @@ fn terminate_stops_a_worker_that_never_returns_from_a_job() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(b.worker_threads_running(), 0);
+}
+
+/// A Web Worker that recurses without end gets a RangeError, as a page does. Chrome for Testing 148.0.7778.216
+/// (same page, a local server, `docs/diagnostics/2026-12-16/worker-stack-cft148.json`): the script's own `catch`
+/// sees `RangeError|true|Maximum call stack size exceeded`, and an uncaught one is an `error` event with the
+/// message `Uncaught RangeError: Maximum call stack size exceeded`, not default-prevented, `lineno` a number; 1500 nested
+/// `[0].map(g)` calls (a native re-entry per level) finish (the limit is about 1672 there).
+/// Twitch's page killed the whole process instead ("thread 'worker-1' has overflowed its stack"): worker
+/// threads had Rust's 2 MiB default stack and no native stack budget. The scenario runs in a child test process
+/// so a regression is a failed test, not an aborted suite. Run by `cargo test -p rustkit-bindings --lib
+/// web_worker_tests::deep_recursion` (the rustkit-bindings suite, crate-suites stage).
+#[test]
+fn deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort() {
+    const CHILD: &str = "HIWAVE_WORKER_STACK_CHILD";
+    const NAME: &str = "web_worker_tests::deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort";
+    if std::env::var(CHILD).is_ok() {
+        let caught = observe("recurse", "/recurse_caught.js", None);
+        assert_eq!(caught, serde_json::json!([["m", "RangeError|true|Maximum call stack size exceeded"]]));
+        assert_eq!(observe("recurse", "/recurse_native.js", None), serde_json::json!([["m", "1500"]]));
+        let uncaught = observe("recurse", "/recurse_uncaught.js", None);
+        let row = &uncaught[0];
+        assert_eq!(uncaught.as_array().unwrap().len(), 1, "{uncaught}");
+        assert_eq!(row[1], "Uncaught RangeError: Maximum call stack size exceeded", "{row}");
+        assert_eq!(row[3], "number", "{row}");
+        assert_eq!(row[5], false, "{row}");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tail = &text[text.len().saturating_sub(600)..];
+    assert!(out.status.success(), "the child test process died ({:?}): {tail}", out.status);
+    assert!(text.contains("1 passed"), "the child did not run the scenario: {tail}");
 }
