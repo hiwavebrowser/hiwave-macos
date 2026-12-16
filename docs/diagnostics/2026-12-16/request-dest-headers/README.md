@@ -36,3 +36,44 @@ on (`HIWAVE_NESTED_CONTEXTS=1`); with them off, which is the default, HiWave doe
 - **The `localhost` (cross-site) requests** were not made by either HiWave build, so they are not compared
   here. The cross-site values are covered by `rustkit-net` `fetch_metadata` unit tests.
 - **Media range requests** read `empty` / `no-cors`; Chrome sends `video` / `audio`.
+
+## Follow-up rows
+
+Each row is sized for one PR. Expected values come from the same probe against Chrome for Testing
+148.0.7778.216.
+
+**NAV-INITIATOR-METADATA:** navigations know who started them.
+- Today, every top-level navigation reads `Sec-Fetch-Site: none` and `Sec-Fetch-User: ?1`. That includes a
+  script's `location` change, a link click and a form submit.
+- Chrome:
+  - a navigation the user typed or bookmarked: `none` / `?1`;
+  - a script's navigation with no gesture: `same-origin` (or its relation), no User;
+  - a link click or form submit by the user: the relation, `?1`.
+- Work:
+  - carry the initiator document and a user-activation bit from `load_url`'s callers into the navigation
+    `Request` (its `referrer` and a new flag);
+  - `fetch_metadata::apply` already derives Site from `referrer`;
+  - User becomes `?1` only when the flag is set.
+- Test: the probe's `/r/script-nav.html` row, plus an engine test of a link click.
+
+**SCRIPT-CROSSORIGIN-MODE:** `<script crossorigin>` (and `<img crossorigin>`, `<link crossorigin>`) is a CORS
+request.
+- Today it reads `no-cors`, the destination's default.
+- Chrome: `Sec-Fetch-Mode: cors`, with `Origin`.
+- Work: set `Request.mode = Some(Cors)` where the element carries the attribute, and apply the CORS check to
+  the response.
+- Test: the probe's `/r/cors.js` row.
+
+**CORS-ORIGIN-HEADER:** CORS-mode subresources send `Origin`.
+- Today, module scripts, fonts and crossorigin scripts send no `Origin`.
+- Chrome sends the page's origin on each of them.
+- Work: add `Origin` in `fetch_metadata::apply` when the mode is `cors` and the request is not a navigation,
+  unless the caller set it (fetch/XHR already do).
+- Test: the probe's `origin` column for `/r/module.js`, `/r/font.woff2` and `/r/cors.js`.
+
+**MEDIA-DEST:** media range requests say what they are for.
+- Today they read `Sec-Fetch-Dest: empty`.
+- Chrome: `video` or `audio`, mode `no-cors`, `Accept: */*`, plus `Range`.
+- Work: add `Video` and `Audio` destinations, set them at the media fetch (`rustkit-engine`, `get_for(...,
+  Other)` with a Range header), and map both to the shield's Media type.
+- Test: a probe page with `<video src>` against Chrome.
