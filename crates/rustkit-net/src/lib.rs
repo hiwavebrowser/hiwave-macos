@@ -191,6 +191,10 @@ pub enum RequestDestination {
     Image,
     /// Web font.
     Font,
+    /// A `<video>`'s media (`Sec-Fetch-Dest: video`). The shield treats it as media.
+    Video,
+    /// An `<audio>`'s media (`Sec-Fetch-Dest: audio`). The shield treats it as media.
+    Audio,
     /// Anything else (unknown).
     Other,
     /// A script's `fetch()` call (governed by [`policy::FetchPolicy`]).

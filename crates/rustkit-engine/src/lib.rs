@@ -26515,7 +26515,12 @@ impl Engine {
                 .into_iter()
                 .map(|f| {
                     let range = format!("bytes={}-{}", f.start, f.end - 1);
-                    let request = referrer.get_for(f.url, RequestDestination::Other).header(
+                    let destination = if f.video {
+                        RequestDestination::Video
+                    } else {
+                        RequestDestination::Audio
+                    };
+                    let request = referrer.get_for(f.url, destination).header(
                         http::header::RANGE,
                         http::HeaderValue::from_str(&range).expect("ascii"),
                     );
