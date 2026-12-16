@@ -2206,8 +2206,7 @@ fn frame_node(key: &str) -> Option<usize> {
     key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
 }
 
-/// A form POST waiting for its navigation to load (POST-NAVIGATION).
-/// The document that started a navigation, held for the load of its URL ([`ViewState::nav_initiator`]). As an
+/// The document that started a navigation, held for the load of its URL ([`DocState::nav_initiator`]). As an
 /// [`ArmedPost`], it goes with navigation `after_nav + 1` of that URL and no other, within `ARMED_POST_TTL`.
 #[derive(Debug, Clone)]
 struct NavInitiator {
@@ -2221,6 +2220,7 @@ struct NavInitiator {
     after_nav: u64,
 }
 
+/// A form POST waiting for its navigation to load (POST-NAVIGATION).
 struct ArmedPost {
     /// The action URL the embedder was told to navigate to.
     url: Url,
@@ -7328,6 +7328,8 @@ impl Engine {
         if navigate.is_some() {
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
                 bindings.take_navigation_requests();
+                // The dropped request's link policy goes with it.
+                bindings.take_navigation_referrer_policy();
             }
         }
         // The embedder loads what the click asked for: it carries this page as its initiator, with the
@@ -7548,25 +7550,28 @@ impl Engine {
     /// not return to the page that reloaded or refreshed itself.
     pub fn take_script_navigation_with_replace(&mut self, id: EngineViewId) -> Option<(String, bool)> {
         let taken = self.take_script_navigation_inner(id);
-        // A link's own referrer policy, taken with its request (an invalid one leaves the page's).
+        // A link's own referrer policy, taken with its request (an invalid one leaves the page's). It is
+        // always taken, so none is left for a later one, and it counts only for a navigation request: a
+        // form's submission keeps the page's policy.
         let own = self
             .views
             .get(&id)
             .and_then(|v| v.bindings.as_ref())
             .and_then(|b| b.take_navigation_referrer_policy())
             .and_then(|p| p.parse::<ReferrerPolicy>().ok());
-        if let Some((url, _)) = &taken {
-            self.hold_nav_initiator(id, url, own);
-        }
-        taken
+        let (url, replace, requested) = taken?;
+        self.hold_nav_initiator(id, &url, own.filter(|_| requested));
+        Some((url, replace))
     }
 
-    fn take_script_navigation_inner(&mut self, id: EngineViewId) -> Option<(String, bool)> {
+    /// The navigation script asked for, with whether it replaces the entry and whether it was a navigation
+    /// request (else a form's submission).
+    fn take_script_navigation_inner(&mut self, id: EngineViewId) -> Option<(String, bool, bool)> {
         let bindings = self.views.get(&id)?.bindings.as_ref()?;
         let requested = bindings.take_navigation_requests_with_replace().pop();
         let submit = bindings.take_submit_requests().pop();
-        if requested.is_some() {
-            return requested;
+        if let Some((url, replace)) = requested {
+            return Some((url, replace, true));
         }
         let (form, submitter) = submit?;
         let form = self
@@ -7577,7 +7582,7 @@ impl Engine {
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
             .and_then(|sub| self.submission_here(id, sub))
-            .map(|url| (url, false))
+            .map(|url| (url, false, false))
     }
 
     /// Hold who started the navigation to `url` for its load (NAV-INITIATOR-METADATA): this page, its
