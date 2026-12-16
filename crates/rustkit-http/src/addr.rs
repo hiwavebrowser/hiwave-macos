@@ -135,6 +135,13 @@ pub(crate) async fn connect_vetted(
     }
     let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
         Ok(ip) => vec![SocketAddr::new(ip, port)],
+        // localhost and *.localhost are loopback by definition (RFC 6761 6.3), as Chrome
+        // resolves them: never asked of DNS, so headers sent to them as trustworthy
+        // (`identity::sends_client_hints`) cannot leave the machine.
+        Err(_) if is_local_name(host) => vec![
+            SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), port),
+        ],
         Err(_) => resolver
             .resolve(host, port)
             .await
