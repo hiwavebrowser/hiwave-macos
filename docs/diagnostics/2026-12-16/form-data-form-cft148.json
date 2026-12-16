@@ -470,6 +470,36 @@
    "name": "rangeDecNeg",
    "html": "<input type=range name=r min=-1 max=1 step=0.1 value=-0.7>",
    "value": "out=\"O\";r=\"-0.7\""
+  },
+  {
+   "name": "colorNamed",
+   "html": "<input type=color name=c value=red>",
+   "value": "out=\"O\";c=\"#ff0000\""
+  },
+  {
+   "name": "colorRgb",
+   "html": "<input type=color name=c value='rgb(1,2,3)'>",
+   "value": "out=\"O\";c=\"#010203\""
+  },
+  {
+   "name": "colorTransparent",
+   "html": "<input type=color name=c value=transparent>",
+   "value": "out=\"O\";c=\"#000000\""
+  },
+  {
+   "name": "colorRebecca",
+   "html": "<input type=color name=c value=RebeccaPurple>",
+   "value": "out=\"O\";c=\"#663399\""
+  },
+  {
+   "name": "colorBad",
+   "html": "<input type=color name=c value=notacolour>",
+   "value": "out=\"O\";c=\"#000000\""
+  },
+  {
+   "name": "colorHsl",
+   "html": "<input type=color name=c value='hsl(120,100%,25%)'>",
+   "value": "out=\"O\";c=\"#008000\""
   }
  ]
 }
