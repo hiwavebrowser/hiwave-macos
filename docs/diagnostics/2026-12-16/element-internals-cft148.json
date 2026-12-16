@@ -125,6 +125,11 @@
    "name": "invalidTrusted",
    "src": "(function(){customElements.define('x-s',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<x-s name=s></x-s>';document.body.appendChild(f);var x=f.firstChild;var t=[];x.addEventListener('invalid',function(e){t.push(e.isTrusted+'|'+e.cancelable+'|'+e.bubbles)});x.i.setValidity({customError:true},'bad');var r=f.checkValidity();return r+'|'+t.join()})()",
    "value": "false|true|true|false"
+  },
+  {
+   "name": "entryOrderMixed",
+   "src": "(function(){customElements.define('x-t',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<input name=a value=1 dirname=a.dir><fieldset disabled><input name=dis value=x></fieldset><x-t name=b></x-t><select name=s><option value=o1 selected disabled>1</option><option value=o2>2</option></select><textarea name=t dirname=t.dir>tx</textarea><input type=checkbox name=ck><input type=checkbox name=ck2 checked><select name=m multiple><option value=m1 selected>1</option><option value=m2 selected>2</option></select><x-t name=e></x-t><input name=z value=9>';document.body.appendChild(f);var xs=f.querySelectorAll('x-t');xs[0].i.setFormValue('B');xs[1].i.setFormValue('E');return Array.from(new FormData(f)).map(function(e){return e.join('=')}).join(';')})()",
+   "value": "a=1;a.dir=ltr;b=B;t=tx;t.dir=ltr;ck2=on;m=m1;m=m2;e=E;z=9"
   }
  ]
 }
