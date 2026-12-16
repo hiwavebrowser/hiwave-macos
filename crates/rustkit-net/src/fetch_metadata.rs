@@ -21,7 +21,7 @@
 //! `Sec-Fetch-Site` is the request's relation to the document that made it
 //! (its `referrer` field); a navigation with no document behind it is one the
 //! user started: `none`. Top-level navigations carry `Sec-Fetch-User: ?1`, an
-//! iframe never does. `Upgrade-Insecure-Requests`
+//! iframe never does. A CORS-mode request sends the page's `Origin` ([`origin`]). `Upgrade-Insecure-Requests`
 //! goes on navigations only. A header the caller set (a page's `Accept` on
 //! fetch or XHR) is never replaced.
 //!
@@ -31,7 +31,7 @@
 //! Known gaps, left for later rows: a navigation a script or a link started
 //! has no initiator here, so it reads as one the user started (as before);
 //! media range requests read `empty` / `no-cors` (Chrome: `video` / `audio`);
-//! a classic `<script crossorigin>` reads `no-cors`.
+//! a classic `<script crossorigin>` reads `no-cors` (so it sends no `Origin` yet).
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use rustkit_http::fetch_site;
@@ -72,6 +72,23 @@ pub fn mode(request: &Request) -> &'static str {
         }
         (_, None) => "no-cors",
     }
+}
+
+/// The `Origin` a request sends here (CORS-ORIGIN-HEADER): the page's origin on a CORS-mode request an
+/// element made (module script, font, `<script crossorigin>`), same-origin included, and on a cross-origin
+/// fetch() or XHR; never on a same-origin fetch() or XHR GET, a no-cors request or a navigation (Chrome
+/// 148, chrome-148.json `origin`). An opaque page origin is `null`. A caller's own `Origin` (fetch, XHR, a
+/// form POST) is kept by [`apply`].
+pub fn origin(request: &Request) -> Option<String> {
+    let page = request.referrer.as_ref()?;
+    if mode(request) != "cors" {
+        return None;
+    }
+    let api = matches!(request.destination, RequestDestination::Fetch | RequestDestination::Xhr);
+    if api && page.origin() == request.url.origin() {
+        return None;
+    }
+    Some(page.origin().ascii_serialization())
 }
 
 /// `Sec-Fetch-Site`: `none` for a navigation with no document behind it,
@@ -132,6 +149,13 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     set("sec-fetch-dest", dest(request.destination));
     set("sec-fetch-mode", mode(request));
     set("sec-fetch-site", site(request));
+    if let Some(value) = origin(request) {
+        if !headers.contains_key("origin") {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                headers.insert(HeaderName::from_static("origin"), value);
+            }
+        }
+    }
     if user {
         set("sec-fetch-user", "?1");
     }
