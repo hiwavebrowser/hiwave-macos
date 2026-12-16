@@ -1,0 +1,29 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "blockLabel": {
+   "src": "a: { for (;;) { continue a; } }",
+   "error": "SyntaxError"
+  },
+  "blockThenSet": {
+   "src": "a: { b: for (;;) { continue a; } }",
+   "error": "SyntaxError"
+  },
+  "ifLabel": {
+   "src": "a: if (1) for (;;) { continue a; }",
+   "error": "SyntaxError"
+  },
+  "unknown": {
+   "src": "for (;;) { continue zz; }",
+   "error": "SyntaxError"
+  },
+  "outsideLoop": {
+   "src": "a: b: { continue b; }",
+   "error": "SyntaxError"
+  },
+  "withLabel": {
+   "src": "var o = {}; a: with (o) for (;;) { continue a; }",
+   "error": "SyntaxError"
+  }
+ }
+}
