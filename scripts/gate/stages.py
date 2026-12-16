@@ -30,6 +30,7 @@ import parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
+import replayset  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
 GATE0 = Path("scripts/gate0/warnings.py")
@@ -669,10 +670,106 @@ def ab_cut_notes(text, n_sites):
 
 
 def stage_ab(ctx) -> bool:
+    """The 19-site A/B. `batch.ab_input` (REPLAY-FIRST v2, scripts/gate/replayset.py): "live" (today's A/B, judged),
+    "both" (the live A/B judged, the replay A/B beside it report-only: the side-by-side batch before the switch),
+    "replay" (the replay A/B judged; live only for the sites it cannot settle, or every site when the batch touches
+    what we request)."""
     sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
     ctx.wait_lock("ab")
     ctx.wait_load("ab")
+    mode = ctx.batch.ab_input
+    if mode == "live":
+        return ab_live(ctx, sites, A, B)
+    import datetime
+    changed = replayset.requests_changed(git(ctx, "diff", "--name-only", ctx.batch.base, "HEAD").split())
+    set_dir, man = replayset.latest(ctx.store.root, datetime.datetime.now())
+    if set_dir is None:
+        verdicts, live_why = {}, {s["id"]: man for s in sites}
+    else:
+        ctx.note("A/B replay set %s (manifest sha256 %s, recorded by parity-capture %s)" % (
+            set_dir.name, replayset.sha256(set_dir / "manifest.json")[:16], man.get("binary_sha256", "")[:12]))
+        verdicts, live_why = ab_replay_pass(ctx, sites, A, B, set_dir, man)
+    judged = mode == "replay" and not changed
+    lines = replay_judge_lines(verdicts, live_why, changed, judged, bool(ctx.batch.movers_allowed()))
+    for line in lines:
+        ctx.log(line)
+    if mode == "both":
+        return ab_live(ctx, sites, A, B)   # the replay lines above are report-only
+    ok = not any(l.startswith("RED") for l in lines)
+    live = live_sites(sites, verdicts, live_why, changed)
+    return (ab_live(ctx, live, A, B) if live else True) and ok
+
+
+def live_sites(sites, verdicts, live_why, changed):
+    """The sites the replay A/B leaves to the live one: every site when the batch changes what we request, else
+    those with no fresh, intact recording and those whose candidate asked for something the set does not hold."""
+    if changed:
+        return list(sites)
+    return [s for s in sites if s["id"] in live_why or verdicts.get(s["id"], ("",))[0] == "requests"]
+
+
+def replay_judge_lines(verdicts, live_why, changed, judged, movers_allowed):
+    """The gate log lines for the replay A/B. `judged`: the replay decides (ab_input "replay", no request change);
+    else every line is report-only. A replay mover reproduced in both arms; ENGINE NONDETERMINISM is always a
+    NOTE-JUDGE (a finding for a plan row, never a pass)."""
+    tag = "" if judged else " (report-only)"
+    out = []
+    if changed:
+        out.append("NOTE A/B the batch changes what we request (%s): every site is judged on today's live A/B" % ", ".join(changed))
+    for site, (kind, note) in sorted(verdicts.items()):
+        if kind == "mover":
+            if judged and not movers_allowed:
+                out.append("RED A/B replay %s: %s (no member may move captures)" % (site, note))
+            else:
+                out.append("NOTE-JUDGE A/B replay %s: %s%s -> bisect with bins/pc-after<pr> and judge vs Chrome 148" % (site, note, tag))
+        elif kind == "nondeterminism":
+            out.append("NOTE-JUDGE A/B replay %s: %s" % (site, note))
+        elif kind in ("requests", "not-comparable"):
+            out.append("NOTE A/B replay %s: %s%s" % (site, note, tag))
+    for site, why in sorted(live_why.items()):
+        out.append("NOTE A/B %s: no replay (%s): judged live" % (site, why))
+    same = sum(1 for k, _ in verdicts.values() if k == "same")
+    out.append("NOTE A/B replay: %d of %d replayed sites the same%s" % (same, len(verdicts), tag))
+    return out
+
+
+def ab_replay_pass(ctx, sites, A, B, set_dir, man):
+    """A, B, A, B per site on the replay set into <run>/ab-replay/ and <run>/ab-replay.txt (ab_line's table).
+    Returns ({site: (kind, note)}, {site: why it was not replayed})."""
+    sys.path.insert(0, str(ctx.wt / "scripts"))
+    import realsite_har
+    X = ctx.dir / "ab-replay"
+    X.mkdir(exist_ok=True)
+    table = ctx.dir / "ab-replay.txt"
+    table.write_text("")
+    verdicts, live_why = {}, {}
+    for s in sites:
+        har, why = replayset.site_har(set_dir, man, s["id"])
+        if har is None:
+            live_why[s["id"]] = why
+            continue
+        shots, misses, cuts = [], [], []
+        for i, binary in enumerate([A, B, A, B]):
+            ctx.check_cancel()
+            out = X / s["id"] / str(i)
+            res = realsite_har.replay_site(har, None, binary, out, ctx.store.replay_server)
+            frame = out / "rustkit.ppm"
+            shots.append(ppm_pixels(frame) if frame.exists() else None)
+            misses.append(int(res.get("misses") or 0))
+            cuts.append(res.get("not_comparable"))
+        line = ab_line(s["id"], shots, cuts)
+        rows = parse.ab_rows(line)
+        verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts))
+        with open(table, "a") as f:
+            f.write("%s  misses %s\n" % (line, "/".join(map(str, misses))))
+        ctx.note("%s  -> %s" % (line, verdicts[s["id"]][1]))
+    (ctx.dir / "ab-replay.json").write_text(json.dumps({k: list(v) for k, v in verdicts.items()}, indent=1))
+    return verdicts, live_why
+
+
+def ab_live(ctx, sites, A, B) -> bool:
+    """The live A/B (A, B, A, B per site on live loads), judged as before REPLAY-FIRST v2."""
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
