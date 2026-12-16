@@ -8,6 +8,11 @@
 //! ("Script error."). A script-inserted `crossorigin` script is the same. (Its `Origin` header is
 //! CORS-ORIGIN-HEADER's.)
 //!
+//! A loopback page may reach only its own origin (`page_address_policy`), so two loopback ports cannot stand
+//! in for two origins. The test serves both through a stand-in replay proxy instead, as `tools/replay/server.py`
+//! does: the page is `https://a.test/`, the scripts are on `https://b.test`, and one loopback server answers
+//! each by its `x-original-url`. (https keeps them potentially trustworthy, so `Sec-Fetch-Mode` is sent.)
+//!
 //! Runs in the engine headless lib suite (gate stage 1).
 
 use super::*;
@@ -18,9 +23,13 @@ use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<HashMap<String, String>>>;
 
-/// A loopback server: `page` answers `/`; any other path is a script that records itself and throws, with
-/// Access-Control-Allow-Origin only when its path says `allowed`. Records each path's Sec-Fetch-Mode.
-fn serve(page: Option<String>, seen: Seen) -> u16 {
+const PAGE: &str = "https://a.test/";
+const OTHER: &str = "https://b.test";
+
+/// A stand-in replay proxy on loopback: [`PAGE`] answers `page`; any other URL is a script that records itself
+/// and throws, with Access-Control-Allow-Origin only when its path says `allowed`. Records each script path's
+/// Sec-Fetch-Mode.
+fn serve(page: String, seen: Seen) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -37,23 +46,35 @@ fn serve(page: Option<String>, seen: Seen) -> u16 {
                     }
                 }
                 let head = String::from_utf8_lossy(&head).to_string();
-                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
-                let mode = head
-                    .lines()
-                    .find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case("sec-fetch-mode")))
-                    .map(|(_, v)| v.trim().to_string())
-                    .unwrap_or_else(|| "-".into());
-                seen.lock().unwrap().insert(path.clone(), mode);
-                let (ct, body, acao) = match (&page, path.as_str()) {
-                    (Some(page), "/") => ("text/html", page.clone(), false),
-                    _ => (
-                        "text/javascript",
-                        format!(
-                            "window.ran = (window.ran || []).concat({path:?}); throw new Error(\"thrown in {}\");",
-                            path.trim_start_matches('/')
-                        ),
-                        path.contains("allowed"),
-                    ),
+                let header = |name: &str| {
+                    head.lines()
+                        .find_map(|l| {
+                            l.split_once(':')
+                                .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+                        })
+                        .map(|(_, v)| v.trim().to_string())
+                };
+                let original = header("x-original-url").unwrap_or_default();
+                let path = original
+                    .strip_prefix(OTHER)
+                    .unwrap_or(&original)
+                    .to_string();
+                let (ct, body, acao) = match original.as_str() {
+                    PAGE => ("text/html", page.clone(), false),
+                    _ => {
+                        seen.lock().unwrap().insert(
+                            path.clone(),
+                            header("sec-fetch-mode").unwrap_or_else(|| "-".into()),
+                        );
+                        (
+                            "text/javascript",
+                            format!(
+                                "window.ran = (window.ran || []).concat({path:?}); throw new Error(\"thrown in {}\");",
+                                path.trim_start_matches('/')
+                            ),
+                            path.contains("allowed"),
+                        )
+                    }
                 };
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: {ct}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -76,8 +97,7 @@ struct Loaded {
 
 fn load() -> Loaded {
     let seen: Seen = Default::default();
-    let other = serve(None, seen.clone());
-    let b = format!("http://127.0.0.1:{other}");
+    let b = OTHER;
     let page = format!(
         r#"<!doctype html><script>
 window.errors = []; window.elementErrors = [];
@@ -90,11 +110,27 @@ document.addEventListener('error', function (e) {{ if (e.target && e.target.src)
 <script>var s = document.createElement('script'); s.crossOrigin = 'anonymous'; s.src = '{b}/inserted-co-denied.js'; document.head.appendChild(s);
 var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '{b}/inserted-co-allowed.js'; document.head.appendChild(t);</script>"#
     );
-    let port = serve(Some(page), Default::default());
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap())).expect("loads");
+    let port = serve(page, seen.clone());
+    let proxy = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    let mut engine = Engine::new(EngineConfig {
+        replay_proxy: Some(proxy),
+        ..EngineConfig::default()
+    })
+    .expect("engine");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 200,
+        })
+        .expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(PAGE).unwrap()))
+        .expect("loads");
     for _ in 0..20 {
         rt.block_on(engine.pump_live(view, 25));
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -102,9 +138,15 @@ var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '
     let read = |engine: &mut Engine, expr: &str| engine.execute_script(view, expr).unwrap();
     let seen = seen.lock().unwrap().clone();
     Loaded {
-        ran: read(&mut engine, "JSON.stringify((window.ran || []).slice().sort())"),
+        ran: read(
+            &mut engine,
+            "JSON.stringify((window.ran || []).slice().sort())",
+        ),
         errors: read(&mut engine, "JSON.stringify(window.errors)"),
-        element_errors: read(&mut engine, "JSON.stringify(window.elementErrors.slice().sort())"),
+        element_errors: read(
+            &mut engine,
+            "JSON.stringify(window.elementErrors.slice().sort())",
+        ),
         seen,
     }
 }
@@ -112,19 +154,39 @@ var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '
 #[test]
 fn a_crossorigin_script_is_a_cors_request() {
     let l = load();
-    for path in ["/co-allowed.js", "/co-denied.js", "/inserted-co-denied.js", "/inserted-co-allowed.js"] {
-        assert_eq!(l.seen.get(path).map(String::as_str), Some("cors"), "{path}: {:?}", l.seen);
+    for path in [
+        "/co-allowed.js",
+        "/co-denied.js",
+        "/inserted-co-denied.js",
+        "/inserted-co-allowed.js",
+    ] {
+        assert_eq!(
+            l.seen.get(path).map(String::as_str),
+            Some("cors"),
+            "{path}: {:?}",
+            l.seen
+        );
     }
-    assert_eq!(l.seen.get("/plain.js").map(String::as_str), Some("no-cors"), "{:?}", l.seen);
+    assert_eq!(
+        l.seen.get("/plain.js").map(String::as_str),
+        Some("no-cors"),
+        "{:?}",
+        l.seen
+    );
 }
 
 #[test]
 fn a_crossorigin_script_the_cors_check_refuses_does_not_run_and_fires_error() {
     let l = load();
     assert!(!l.ran.contains("co-denied"), "ran: {}", l.ran);
-    assert!(l.ran.contains("/co-allowed.js") && l.ran.contains("/plain.js"), "ran: {}", l.ran);
     assert!(
-        l.element_errors.contains("/co-denied.js") && l.element_errors.contains("/inserted-co-denied.js"),
+        l.ran.contains("/co-allowed.js") && l.ran.contains("/plain.js"),
+        "ran: {}",
+        l.ran
+    );
+    assert!(
+        l.element_errors.contains("/co-denied.js")
+            && l.element_errors.contains("/inserted-co-denied.js"),
         "element errors: {}",
         l.element_errors
     );
@@ -133,8 +195,24 @@ fn a_crossorigin_script_the_cors_check_refuses_does_not_run_and_fires_error() {
 #[test]
 fn a_crossorigin_script_the_cors_check_allows_reports_its_errors_in_full() {
     let l = load();
-    assert!(l.errors.contains("thrown in co-allowed.js"), "errors: {}", l.errors);
-    assert!(l.errors.contains("thrown in inserted-co-allowed.js"), "errors: {}", l.errors);
-    assert!(l.errors.contains("Script error."), "the plain cross-origin script stays muted: {}", l.errors);
-    assert!(!l.errors.contains("thrown in plain.js"), "errors: {}", l.errors);
+    assert!(
+        l.errors.contains("thrown in co-allowed.js"),
+        "errors: {}",
+        l.errors
+    );
+    assert!(
+        l.errors.contains("thrown in inserted-co-allowed.js"),
+        "errors: {}",
+        l.errors
+    );
+    assert!(
+        l.errors.contains("Script error."),
+        "the plain cross-origin script stays muted: {}",
+        l.errors
+    );
+    assert!(
+        !l.errors.contains("thrown in plain.js"),
+        "errors: {}",
+        l.errors
+    );
 }
