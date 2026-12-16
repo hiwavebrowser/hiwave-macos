@@ -823,6 +823,8 @@ pub(crate) struct MediaElements {
 /// A ranged fetch to start: `url`'s bytes [start, end) for `node`'s run `serial`.
 pub(crate) struct MediaFetch {
     pub(crate) node: usize,
+    /// A `<video>`'s fetch (else an `<audio>`'s): its `Sec-Fetch-Dest`.
+    pub(crate) video: bool,
     pub(crate) serial: u64,
     pub(crate) url: url::Url,
     pub(crate) start: u64,
@@ -1459,6 +1461,7 @@ impl MediaElements {
                 if start < end {
                     out.push(MediaFetch {
                         node: *node,
+                        video: e.video,
                         serial: e.serial,
                         url: url.clone(),
                         start,

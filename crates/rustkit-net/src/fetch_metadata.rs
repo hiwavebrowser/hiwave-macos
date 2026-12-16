@@ -16,6 +16,7 @@
 //! | Script | script | no-cors (module: cors) | `*/*` |
 //! | Image | image | no-cors | [`IMAGE_ACCEPT`] |
 //! | Font | font | cors | `*/*` |
+//! | Video / Audio | video / audio | no-cors | `*/*`, with `Accept-Encoding: identity;q=1, *;q=0` |
 //! | Fetch / Xhr / Other | empty | cors (Other: no-cors) | `*/*` |
 //!
 //! `Sec-Fetch-Site` is the request's relation to the document that made it
@@ -30,8 +31,7 @@
 //! The transport sends the `Sec-Fetch-*` set only to potentially trustworthy URLs (https, loopback), as
 //! Chrome does, and recomputes `Sec-Fetch-Site` on every redirect hop (rustkit-http).
 //!
-//! Known gaps, left for later rows: media range requests read `empty` / `no-cors` (Chrome: `video` / `audio`);
-//! a classic `<script crossorigin>` reads `no-cors` (so it sends no `Origin` yet).
+//! Known gaps, left for later rows: a classic `<script crossorigin>` reads `no-cors` (so it sends no `Origin` yet).
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use rustkit_http::fetch_site;
@@ -55,6 +55,8 @@ pub fn dest(destination: RequestDestination) -> &'static str {
         RequestDestination::Script => "script",
         RequestDestination::Image => "image",
         RequestDestination::Font => "font",
+        RequestDestination::Video => "video",
+        RequestDestination::Audio => "audio",
         RequestDestination::Fetch | RequestDestination::Xhr | RequestDestination::Other => "empty",
     }
 }
@@ -113,6 +115,10 @@ pub fn site_of(headers: &HeaderMap) -> Option<&'static str> {
     }
 }
 
+/// A media fetch's `Accept-Encoding` (Chrome 148, `chrome-148-media.json`): the resource as it is,
+/// so a byte range is a range of the resource.
+pub const MEDIA_ACCEPT_ENCODING: &str = "identity;q=1, *;q=0";
+
 /// The `Accept` the destination defaults to (`None`: the transport's
 /// navigation default).
 pub fn accept(destination: RequestDestination) -> Option<&'static str> {
@@ -144,6 +150,12 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     if let Some(value) = accept(request.destination) {
         set("accept", value);
     }
+    if matches!(
+        request.destination,
+        RequestDestination::Video | RequestDestination::Audio
+    ) {
+        set("accept-encoding", MEDIA_ACCEPT_ENCODING);
+    }
     if navigation {
         set("upgrade-insecure-requests", "1");
     }
@@ -172,6 +184,25 @@ mod tests {
         let mut r = Request::get(Url::parse(url).unwrap()).destination(destination);
         r.referrer = from.map(|f| Url::parse(f).unwrap());
         r
+    }
+
+    /// A video's and an audio's fetch, as Chrome 148 sends them (`chrome-148-media.json`).
+    #[test]
+    fn media_fetches_read_video_and_audio_with_an_identity_encoding() {
+        for (destination, name) in [
+            (RequestDestination::Video, "video"),
+            (RequestDestination::Audio, "audio"),
+        ] {
+            let r = req("https://a.example/v.mp4", Some("https://a.example/"), destination);
+            let mut h = HeaderMap::new();
+            apply(&r, &mut h);
+            assert_eq!(h.get("sec-fetch-dest").unwrap(), name);
+            assert_eq!(h.get("sec-fetch-mode").unwrap(), "no-cors");
+            assert_eq!(h.get("sec-fetch-site").unwrap(), "same-origin");
+            assert_eq!(h.get("accept").unwrap(), "*/*");
+            assert_eq!(h.get("accept-encoding").unwrap(), MEDIA_ACCEPT_ENCODING);
+            assert!(h.get("sec-fetch-user").is_none());
+        }
     }
 
     fn sent(r: &Request) -> Vec<(String, String)> {
