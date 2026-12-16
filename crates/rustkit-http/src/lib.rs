@@ -2435,6 +2435,53 @@ mod tests {
         assert!(response.headers.get("content-encoding").is_none());
     }
 
+    /// Chrome 148 offers br and zstd only to a potentially trustworthy URL (https, or loopback over plain
+    /// http), and `gzip, deflate` to any other plain-http one: middleboxes on plain http mangle them
+    /// (docs/diagnostics/2026-12-16/accept-encoding/chrome-148-accept-encoding-scheme.json). Run by
+    /// `cargo test -p rustkit-http --lib accept_encoding`.
+    #[test]
+    fn accept_encoding_offers_br_and_zstd_only_to_potentially_trustworthy_urls() {
+        use std::io::{Read, Write};
+
+        struct ToLoopback;
+        impl Resolve for ToLoopback {
+            fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> ResolveFuture<'a> {
+                Box::pin(async move { Ok(vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))]) })
+            }
+        }
+        let sent = |host: &str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+                String::from_utf8_lossy(&request).to_ascii_lowercase()
+            });
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let client = Client::builder().build().unwrap().with_resolver(Arc::new(ToLoopback));
+            rt.block_on(client.request(Method::GET, &format!("http://{host}:{port}/"), HeaderMap::new(), None))
+                .unwrap();
+            let request = server.join().unwrap();
+            request
+                .lines()
+                .find_map(|l| l.strip_prefix("accept-encoding: "))
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        assert_eq!(sent("probe.test"), "gzip, deflate");
+        assert_eq!(sent("127.0.0.1"), "gzip, deflate, br, zstd");
+        assert_eq!(sent("localhost"), "gzip, deflate, br, zstd");
+    }
+
     #[test]
     fn test_default_config() {
         let config = ClientConfig2::default();
