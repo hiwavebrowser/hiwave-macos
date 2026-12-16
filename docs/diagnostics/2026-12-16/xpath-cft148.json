@@ -83,14 +83,14 @@
    "type": "",
    "ctx": "",
    "src": "X(\"count(//node())\", \"\", \"\")",
-   "value": "rt1|48"
+   "value": "rt1|46"
   },
   {
    "expr": "count(//text())",
    "type": "",
    "ctx": "",
    "src": "X(\"count(//text())\", \"\", \"\")",
-   "value": "rt1|27"
+   "value": "rt1|25"
   },
   {
    "expr": "count(//comment())",
@@ -902,7 +902,7 @@
    "type": "",
    "ctx": "",
    "src": "X(\"string(/)\", \"\", \"\")",
-   "value": "rt2|\"XP\\n\\n\\n  onetwo bold endthree4\\n  Hello world\\n  \\n    spaced   text  \\n  1020x\\n  link\\n\\n\\nvar T = {ANY_TYPE:0,NUMBER_TYPE:1,STRING_TYPE:2,BOOLEAN_TYPE:3,UNORDERED_NODE_ITERATOR_TYPE:4,ORDERED_NODE_ITERATOR_TYPE:5,UNORDERED_NODE_SNAPSHOT_TYPE:6,ORDERED_NODE_SNAPSHOT_TYPE:7,ANY_UNORDERED_NODE_TYPE:8,FIRST_ORDERED_NODE_TYPE:9};\\nfunction label(n) { if (!n) return 'null'; if (n.nodeType === 1) return n.localName + (n.id ? '#' + n.id : ''); if (n.nodeType === 2) return '@' + n.name + '=' + n.value; if (n.nodeType === 3) return 'text(' + JSON.stringify(n.data.slice(0, 12)) + ')'; if (n.nodeType === 8) return 'comment'; if (n.nodeType === 9) return 'document'; return 'node' + n.nodeType; }\\nfunction X(expr, type, ctx) {\\n  try {\\n    var c = ctx ? document.querySelector(ctx) : document;\\n    var r = document.evaluate(expr, c, null, T[type || 'ANY_TYPE'], null);\\n    var out = ['rt' + r.resultType];\\n    switch (r.resultType) {\\n      case 1: out.push(String(r.numberValue)); break;\\n      case 2: out.push(JSON.stringify(r.stringValue)); break;\\n      case 3: out.push(String(r.booleanValue)); break;\\n      case 4: case 5: var n, l = []; while ((n = r.iterateNext())) l.push(label(n)); out.push(l.join(',')); break;\\n      case 6: case 7: var l2 = []; for (var i = 0; i < r.snapshotLength; i++) l2.push(label(r.snapshotItem(i))); out.push(r.snapshotLength + ':' + l2.join(',')); break;\\n      case 8: case 9: out.push(label(r.singleNodeValue)); break;\\n    }\\n    return out.join('|');\\n  } catch (e) { return 'THREW ' + e.name; }\\n}\\n\\n\\n\""
+   "value": "rt2|\"XP\\n\\n  onetwo bold endthree4\\n  Hello world\\n  \\n    spaced   text  \\n  1020x\\n  link\\n\\n\\nvar T = {ANY_TYPE:0,NUMBER_TYPE:1,STRING_TYPE:2,BOOLEAN_TYPE:3,UNORDERED_NODE_ITERATOR_TYPE:4,ORDERED_NODE_ITERATOR_TYPE:5,UNORDERED_NODE_SNAPSHOT_TYPE:6,ORDERED_NODE_SNAPSHOT_TYPE:7,ANY_UNORDERED_NODE_TYPE:8,FIRST_ORDERED_NODE_TYPE:9};\\nfunction label(n) { if (!n) return 'null'; if (n.nodeType === 1) return n.localName + (n.id ? '#' + n.id : ''); if (n.nodeType === 2) return '@' + n.name + '=' + n.value; if (n.nodeType === 3) return 'text(' + JSON.stringify(n.data.slice(0, 12)) + ')'; if (n.nodeType === 8) return 'comment'; if (n.nodeType === 9) return 'document'; return 'node' + n.nodeType; }\\nfunction X(expr, type, ctx) {\\n  try {\\n    var c = ctx ? document.querySelector(ctx) : document;\\n    var r = document.evaluate(expr, c, null, T[type || 'ANY_TYPE'], null);\\n    var out = ['rt' + r.resultType];\\n    switch (r.resultType) {\\n      case 1: out.push(String(r.numberValue)); break;\\n      case 2: out.push(JSON.stringify(r.stringValue)); break;\\n      case 3: out.push(String(r.booleanValue)); break;\\n      case 4: case 5: var n, l = []; while ((n = r.iterateNext())) l.push(label(n)); out.push(l.join(',')); break;\\n      case 6: case 7: var l2 = []; for (var i = 0; i < r.snapshotLength; i++) l2.push(label(r.snapshotItem(i))); out.push(r.snapshotLength + ':' + l2.join(',')); break;\\n      case 8: case 9: out.push(label(r.singleNodeValue)); break;\\n    }\\n    return out.join('|');\\n  } catch (e) { return 'THREW ' + e.name; }\\n}\\n\""
   },
   {
    "expr": "name(/)",

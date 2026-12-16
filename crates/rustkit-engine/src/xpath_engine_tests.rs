@@ -35,10 +35,28 @@ fn xpath_answers_as_chrome_does() {
             Err(e) => format!("THREW {e}"),
         };
         // `execute_script` shows a string with its quotes escaped.
-        let got = got.replace("\\\"", "\"").replace("\\\\", "\\").replace("\\n", "\n");
+        let got = unescape(&got);
         if got != want {
             wrong.push(format!("{label}: want {want:?}, got {got:?}"));
         }
     }
     assert!(wrong.is_empty(), "{} case(s) differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Undo one level of Rust `Debug` escaping (`\"`, `\\`, `\n`) in a single pass.
+fn unescape(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }

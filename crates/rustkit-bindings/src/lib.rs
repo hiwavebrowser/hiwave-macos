@@ -2783,6 +2783,8 @@ impl DomBindings {
         svg_geometry::install(runtime)?;
         // XMLSerializer (web_xml_serializer.js).
         runtime.install_script(include_str!("web_xml_serializer.js"))?;
+        // XPath 1.0: document.evaluate, XPathEvaluator, XPathExpression, XPathResult (web_xpath.js).
+        runtime.install_script(include_str!("web_xpath.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
         runtime.install_script(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
