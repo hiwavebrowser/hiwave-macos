@@ -7,8 +7,9 @@
 //! a cross-origin response the CORS check refuses is a network error (the script does not run, the element
 //! fires `error`); one it allows runs with its errors reported in full. `anonymous`, an empty value and any
 //! value but `use-credentials` send cookies to the same origin only; `use-credentials` sends them always.
-//! The check is the policy's ([`rustkit_net::CorsChecker`]); the `Origin` header is
-//! `rustkit_net::fetch_metadata`'s.
+//! The check is the policy's ([`rustkit_net::CorsChecker`]). The request carries the document's `Origin`
+//! (chrome-148.json `/r/cors.js`, `chrome-148-crossorigin.json`): servers that answer CORS only when a
+//! request has one would otherwise refuse it.
 
 use rustkit_net::{CorsChecker, CorsResult, CredentialsMode, Request, Response};
 use url::Url;
@@ -23,10 +24,18 @@ pub(crate) fn credentials(attr: Option<&str>) -> Option<CredentialsMode> {
     })
 }
 
-/// `request` as a CORS request with `credentials`.
+/// `request` as a CORS request with `credentials`, carrying its document's `Origin` (the request's
+/// `referrer` is the document; its referrer policy applies only to the `Referer` header). An `Origin`
+/// already set stays.
 pub(crate) fn cors_request(mut request: Request, credentials: CredentialsMode) -> Request {
     request.mode = Some(rustkit_net::policy::RequestMode::Cors);
     request.credentials = credentials;
+    if !request.headers.contains_key(http::header::ORIGIN) {
+        let origin = request.referrer.as_ref().map(|d| d.origin().ascii_serialization());
+        if let Some(value) = origin.and_then(|o| http::HeaderValue::from_str(&o).ok()) {
+            request.headers.insert(http::header::ORIGIN, value);
+        }
+    }
     request
 }
 
@@ -56,8 +65,22 @@ pub(crate) fn check(document: Option<&Url>, response: &Response, credentials: Cr
 
 #[cfg(test)]
 mod tests {
-    use super::credentials;
-    use rustkit_net::CredentialsMode;
+    use super::{cors_request, credentials};
+    use rustkit_net::{CredentialsMode, Request};
+    use url::Url;
+
+    #[test]
+    fn a_cors_request_carries_its_documents_origin_and_keeps_one_already_set() {
+        let mut request = Request::get(Url::parse("https://b.test/s.js").unwrap());
+        request.referrer = Some(Url::parse("https://a.test/page?q=1").unwrap());
+        let sent = cors_request(request.clone(), CredentialsMode::SameOrigin);
+        assert_eq!(sent.headers.get("origin").unwrap(), "https://a.test");
+        let set = cors_request(
+            request.header(http::header::ORIGIN, http::HeaderValue::from_static("https://c.test")),
+            CredentialsMode::SameOrigin,
+        );
+        assert_eq!(set.headers.get("origin").unwrap(), "https://c.test");
+    }
 
     #[test]
     fn the_attribute_picks_the_credentials_mode() {
