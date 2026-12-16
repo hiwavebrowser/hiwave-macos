@@ -47,7 +47,8 @@ fn trusted_types_answers_as_chrome_148_does() {
     let cases = pin["cases"].as_array().unwrap();
     assert!(cases.len() >= 40, "the pin lost cases: {}", cases.len());
     for case in cases {
-        let (name, src, chrome) = (case["name"].as_str().unwrap(), case["src"].as_str().unwrap(), case["value"].as_str().unwrap());
+        let field = |k: &str| case[k].as_str().unwrap();
+        let (name, src, chrome) = (field("name"), field("src"), field("value"));
         // One page per case: policies and the default policy are per document.
         let ours = run_case(&page(), src);
         if !comparable(chrome, &ours) {

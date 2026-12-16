@@ -2831,6 +2831,9 @@ impl DomBindings {
         runtime.install_with_host(include_str!("web_history.js"))?;
         // window.alert / confirm / prompt, over the embedder's dialog handler.
         web_dialogs::install(runtime)?;
+        // window.trustedTypes and the Trusted* interfaces, as a page sees them without CSP enforcement
+        // (web_trusted_types.js).
+        runtime.install_script(include_str!("web_trusted_types.js"))?;
         // window.scrollTo/scrollBy/scrollX/scrollY, Element.scrollTop/scrollIntoView (web_scroll.js).
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();

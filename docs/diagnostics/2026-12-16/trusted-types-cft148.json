@@ -63,7 +63,7 @@
   },
   {
    "name": "default twice",
-   "src": "try { trustedTypes.createPolicy('default', {}); 'no throw' } catch (e) { e.name }",
+   "src": "try { trustedTypes.createPolicy('default', {}); } catch (e) {} try { trustedTypes.createPolicy('default', {}); 'no throw' } catch (e) { e.name }",
    "value": "TypeError"
   },
   {
