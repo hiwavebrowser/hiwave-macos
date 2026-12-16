@@ -2217,6 +2217,8 @@ struct ArmedPost {
     content_type: String,
     /// The page that submitted the form: the Referer's source and the Origin's.
     from: Url,
+    /// That page's referrer policy: the POST's Referer, and whether its Origin is `null` (POST-FORM-REFERRER).
+    policy: ReferrerPolicy,
     armed_at: std::time::Instant,
     /// `navs_begun` when armed: the POST goes with navigation `after_nav + 1` and no other.
     after_nav: u64,
@@ -4956,6 +4958,8 @@ pub struct OpenPost {
     pub content_type: String,
     /// The page that submitted the form: the Referer and the Origin.
     pub from: Url,
+    /// That page's referrer policy, which the POST follows (POST-FORM-REFERRER).
+    pub policy: ReferrerPolicy,
 }
 
 /// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
@@ -7630,6 +7634,7 @@ impl Engine {
     /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
     /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
     fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        let policy = self.subresource_referrer(id).policy;
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
         }
@@ -7651,7 +7656,7 @@ impl Engine {
         if sub.is_post() {
             let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
                 (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
-                    OpenPost { body, content_type, from }
+                    OpenPost { body, content_type, from, policy }
                 }
                 _ => {
                     info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
@@ -7677,6 +7682,7 @@ impl Engine {
             body: post.body,
             content_type: post.content_type,
             from: post.from,
+            policy: post.policy,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
@@ -10330,6 +10336,7 @@ impl Engine {
     /// submitting page's Origin and its Referer (POST-NAVIGATION). A GET clears anything armed, so
     /// the next load is never a stale POST.
     fn arm_submission(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> String {
+        let policy = self.subresource_referrer(id).policy;
         let Some(view) = self.views.get(&id) else {
             return sub.url;
         };
@@ -10339,6 +10346,7 @@ impl Engine {
                 body,
                 content_type,
                 from,
+                policy,
                 armed_at: std::time::Instant::now(),
                 after_nav: view.navs_begun,
             }),
@@ -12776,10 +12784,17 @@ impl Engine {
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
                     request = request.header(http::header::CONTENT_TYPE, value);
                 }
-                if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
+                // The page's referrer policy holds for a POST as for a GET; where it sends no Referer to this
+                // target, the Origin is `null` (Fetch "serializing a request origin"; Chrome 148,
+                // chrome-148-post-referrer.json) (POST-FORM-REFERRER).
+                let origin = match armed.policy.compute_referrer(&armed.from, &url) {
+                    Some(_) => armed.from.origin().ascii_serialization(),
+                    None => "null".to_string(),
+                };
+                if let Ok(value) = http::HeaderValue::from_str(&origin) {
                     request = request.header(http::header::ORIGIN, value);
                 }
-                request.referrer(armed.from)
+                request.referrer(armed.from).referrer_policy(armed.policy)
             }
             None => Request::get(url.clone()),
         }
