@@ -11502,7 +11502,7 @@ impl Engine {
                 // retired the view. The load's own cell follows, or its next parser script runs in the
                 // panicked context.
                 self.spread_retirement(id);
-                if self.script_retired(id) {
+                if self.views.get(&id).is_some_and(|view| view.doc.script_retired) {
                     poisoned.set(true);
                 }
             }
