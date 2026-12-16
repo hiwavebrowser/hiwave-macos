@@ -75,6 +75,12 @@ impl Registry {
         self.ending.borrow_mut().retain(|t| !t.is_finished());
         self.ending.borrow().len() + self.workers.borrow().values().filter(|h| !h.thread.is_finished()).count()
     }
+
+    /// No room for another worker: [`MAX_WORKERS`] threads are running, terminated ones that are still stuck in
+    /// native code included (a terminate-and-respawn loop must not grow the thread count without bound).
+    fn full(&self) -> bool {
+        self.running() >= MAX_WORKERS
+    }
 }
 
 impl Registry {
@@ -145,7 +151,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
         "__rustkit_worker_spawn",
         3,
         Box::new(move |args| {
-            if r.workers.borrow().len() >= MAX_WORKERS {
+            if r.full() {
                 return JsValue::Number(0.0);
             }
             let (source, name, loc) = (arg_str(args, 0), arg_str(args, 1), arg_str(args, 2));
@@ -428,5 +434,36 @@ fn worker_main(
             let _ = rt.run_jobs();
         }
         rt.end_turn(&stamp);
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+    use std::sync::mpsc::channel as mpsc_channel;
+
+    /// A terminated worker whose thread is still stuck in native code counts toward the cap until it ends:
+    /// 64 terminated-but-running threads refuse the 65th spawn, and room returns when they exit. Run by
+    /// `cargo test -p rustkit-bindings --lib worker_host::cap_tests` (the rustkit-bindings suite).
+    #[test]
+    fn terminated_but_still_running_workers_count_toward_the_cap() {
+        let reg = Registry::default();
+        let mut release = Vec::new();
+        for _ in 0..MAX_WORKERS {
+            let (tx, rx) = mpsc_channel::<()>();
+            release.push(tx);
+            reg.ending.borrow_mut().push(std::thread::spawn(move || {
+                let _ = rx.recv();
+            }));
+        }
+        assert_eq!(reg.running(), MAX_WORKERS);
+        assert!(reg.full(), "64 running (terminated) threads must refuse the next worker");
+        drop(release);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while reg.running() > 0 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(reg.running(), 0, "the threads end once released");
+        assert!(!reg.full(), "room returns once the threads have ended");
     }
 }
