@@ -51,11 +51,13 @@ fn continue_by_the_inner_label_of_a_set_continues_the_loop() {
 #[test]
 fn continue_from_a_nested_loop_by_a_label_of_the_set() {
     assert_eq!(
-        run("var n = 0; a: b: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { n++; continue a; } n += 100; } n"),
+        run("var n = 0; a: b: for (var i = 0; i < 3; i++) { \
+             for (var j = 0; j < 3; j++) { n++; continue a; } n += 100; } n"),
         Ok("3".to_string())
     );
     assert_eq!(
-        run("var n = 0; a: b: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { n++; continue b; } n += 100; } n"),
+        run("var n = 0; a: b: for (var i = 0; i < 3; i++) { \
+             for (var j = 0; j < 3; j++) { n++; continue b; } n += 100; } n"),
         Ok("3".to_string())
     );
 }
