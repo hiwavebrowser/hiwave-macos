@@ -230,3 +230,26 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     assert_eq!(header_default("upgrade-insecure-requests", Some("1"), &next), None);
     assert_eq!(header_default("sec-fetch-user", Some("?1"), &plain), Some("?1"));
 }
+
+/// R2 on #1936: every redirect recomputes `Sec-Fetch-Site`, not only a GET's. A same-origin POST that a
+/// 307 (kept a POST) or a 303 (turned into a GET) sends to another site arrives `cross-site`, the least
+/// trusted relation over the chain (Fetch Metadata, "set the Sec-Fetch-Site header").
+#[test]
+fn a_redirected_post_recomputes_sec_fetch_site() {
+    let mut h = HeaderMap::new();
+    for (n, v) in [("sec-fetch-dest", "empty"), ("sec-fetch-mode", "cors"), ("sec-fetch-site", "same-origin")] {
+        h.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
+    }
+    let body = Some(Bytes::from_static(b"a=1"));
+    let from = Url::parse("https://www.example.com/form").unwrap();
+    let cross = Url::parse("https://tracker.test/collect").unwrap();
+    let sibling = Url::parse("https://api.example.com/collect").unwrap();
+    for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::PERMANENT_REDIRECT, StatusCode::SEE_OTHER, StatusCode::FOUND] {
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross);
+        assert_eq!(next.get("sec-fetch-site").unwrap(), "cross-site", "{status}");
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling);
+        assert_eq!(next.get("sec-fetch-site").unwrap(), "same-site", "{status}");
+        // The other metadata rides along unchanged.
+        assert_eq!(next.get("sec-fetch-mode").unwrap(), "cors", "{status}");
+    }
+}

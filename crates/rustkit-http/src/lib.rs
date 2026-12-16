@@ -2085,6 +2085,49 @@ mod tests {
         assert!(lower.contains("\r\nsec-ch-ua-platform: \""), "{request}");
     }
 
+    /// R2 on #1936: like Chrome 148, no `Sec-Fetch-*` to a URL that is not potentially trustworthy
+    /// (plain http to anything but loopback), whether the caller set them (rustkit-net's metadata, or a
+    /// redirect hop from https) or the transport would default them. Other headers still go.
+    #[test]
+    fn no_fetch_metadata_to_a_url_that_is_not_potentially_trustworthy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().build().unwrap();
+        let sent = |headers: HeaderMap, url: &str| -> String {
+            let url = Url::parse(url).unwrap();
+            rt.block_on(async {
+                let (near, mut far) = tokio::io::duplex(1 << 16);
+                let server = tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let n = far.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        got.extend_from_slice(&buf[..n]);
+                    }
+                    far.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();
+                    String::from_utf8_lossy(&got).to_ascii_lowercase()
+                });
+                let host = url.host_str().unwrap().to_string();
+                let _ = client.send_request(near, &host, &Method::GET, &url, &headers, &None).await;
+                server.await.unwrap()
+            })
+        };
+        let mut sub = HeaderMap::new();
+        for (n, v) in [("accept", "*/*"), ("sec-fetch-dest", "script"), ("sec-fetch-mode", "no-cors"), ("sec-fetch-site", "cross-site")] {
+            sub.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
+        }
+        for headers in [sub.clone(), HeaderMap::new()] {
+            let plain = sent(headers.clone(), "http://example.test/a.js");
+            assert!(!plain.contains("\r\nsec-fetch-"), "{plain}");
+            assert!(plain.contains("\r\naccept: "), "{plain}");
+            let loopback = sent(headers, "http://127.0.0.1:9/a.js");
+            assert!(loopback.contains("\r\nsec-fetch-dest: "), "{loopback}");
+        }
+    }
+
     #[test]
     fn requests_gzip_and_decodes_it() {
         // Serves gzip only to a client that asks for it, as real sites do;
