@@ -88,6 +88,10 @@ def main(argv=None) -> int:
         return 2
     slot, mode, kind = Path(argv[0]), argv[1], argv[2]
     missing = check(slot, mode, kind)
+    if not slot.is_dir():
+        # A slot the run never made: every expected arm is missing, and the alarm still has somewhere to go.
+        missing = ["slot directory missing"] + missing
+        slot.mkdir(parents=True, exist_ok=True)
     if not missing:
         print("periodic_check: every expected arm scored (%s)" % (", ".join(expected(slot, mode, kind)) or "none"))
         return 0

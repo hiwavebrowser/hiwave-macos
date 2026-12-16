@@ -81,3 +81,11 @@ def test_missing_summary_gets_one(tmp_path):
     (s / "summary.txt").unlink()
     assert pc.main([str(s), "nightly", "unmoved"]) == 1
     assert (s / "summary.txt").read_text().startswith(pc.PREFIX)
+
+
+def test_a_missing_slot_directory_alarms_instead_of_crashing(tmp_path):
+    slot = tmp_path / "never-made"
+    assert pc.main([str(slot), "periodic", "unmoved"]) == 1
+    alarm = (slot / "alarm.txt").read_text()
+    assert alarm.startswith(pc.PREFIX + "slot directory missing"), alarm
+    assert (slot / "summary.txt").read_text().startswith(pc.PREFIX)
