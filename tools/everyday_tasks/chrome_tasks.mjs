@@ -77,6 +77,8 @@ async function step(page, a) {
     case 'scroll': {
       const cx = a.x ?? width / 2, cy = a.y ?? height / 2;
       await page.mouse.move(cx, cy);
+      // SCROLL-FRAMES: the gesture's window in the trace (frames.py counts the frames presented inside it).
+      if (input.trace_frames) await page.evaluate(() => console.timeStamp('everyday-scroll-begin'));
       if (a.text === 'end') {
         // The stop rule, the same as parity-capture's `scroll` step: the end is two wheels in a row that
         // move nothing, each after a pause (`ms`) in which a page that grows at its bottom can grow; an
@@ -94,6 +96,7 @@ async function step(page, a) {
       } else {
         r.status = 'error';
       }
+      if (input.trace_frames) await page.evaluate(() => console.timeStamp('everyday-scroll-end'));
       break;
     }
     case 'back':
@@ -129,11 +132,12 @@ try {
   page.on('requestfailed', () => { out.misses += 1; });
   await page.goto(input.url, { waitUntil: 'load', timeout: 45000 }).catch((e) => { out.load_error = String(e).slice(0, 200); });
   await page.waitForTimeout(input.settle_ms ?? 2000);
-  if (input.trace_frames) await browser.startTracing(page, { categories: ['cc', 'benchmark'] });
+  if (input.trace_frames) await browser.startTracing(page, { categories: ['cc', 'benchmark', 'devtools.timeline'] });
   for (const a of input.steps) out.steps.push(await step(page, a));
   if (input.trace_frames) {
     const trace = JSON.parse((await browser.stopTracing()).toString());
-    out.frame_events = (trace.traceEvents || []).filter((e) => e.name === 'PipelineReporter')
+    out.frame_events = (trace.traceEvents || [])
+      .filter((e) => e.name === 'PipelineReporter' || (e.name === 'TimeStamp' && /^everyday-scroll-/.test(e.args?.data?.message || '')))
       .map(({ name, ph, cat, pid, id, id2, ts, args }) => ({ name, ph, cat, pid, id, id2, ts, args }));
   }
   const v = await page.evaluate(`(function(){ try { return !!(${input.check}); } catch (e) { return 'error: ' + e; } })()`)
