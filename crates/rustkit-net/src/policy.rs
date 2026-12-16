@@ -1487,7 +1487,8 @@ mod tests {
         let back = |home: Arc<Mutex<u16>>| {
             move |r: &Seen| {
                 let code = if r.path.contains("302") { 302 } else { 307 };
-                let to = format!("http://127.0.0.1:{}/end", *home.lock().unwrap());
+                // A distinct end per chain: a same-origin GET to a URL already fetched is served from the cache.
+                let to = format!("http://127.0.0.1:{}/end{}", *home.lock().unwrap(), r.path);
                 resp(code, &[("Location", &to), ("Access-Control-Allow-Origin", "*")], b"")
             }
         };
@@ -1496,7 +1497,7 @@ mod tests {
         let sibling = serve(back(home.clone())).await;
         let (o, s) = (other.port, sibling.port);
         let a = serve(move |r| match r.path.as_str() {
-            "/end" => resp(200, &[("Access-Control-Allow-Origin", "*")], b"end"),
+            p if p.starts_with("/end") => resp(200, &[("Access-Control-Allow-Origin", "*")], b"end"),
             p if p.starts_with("/via-other") => {
                 let code = if p.ends_with("302") { 302 } else { 307 };
                 resp(code, &[("Location", &format!("http://localhost:{o}/bounce{code}"))], b"")
@@ -1507,8 +1508,8 @@ mod tests {
         *home.lock().unwrap() = a.port;
         let p = allow_ports(page(&format!("http://127.0.0.1:{}/", a.port)), &[a.port, o, s]);
         let l = loader();
-        let site_at_end = |srv: &Server| {
-            let end = srv.seen().into_iter().filter(|r| r.path == "/end").last().expect("/end reached");
+        let site_at_end = |srv: &Server, path: &str| {
+            let end = srv.seen().into_iter().find(|r| r.path == path).expect("the chain's end reached");
             end.headers.get("sec-fetch-site").cloned().unwrap_or_default()
         };
 
@@ -1520,14 +1521,14 @@ mod tests {
         let first = a.seen().into_iter().find(|r| r.path == "/via-other-307").unwrap();
         assert_eq!(first.headers.get("sec-fetch-site").map(String::as_str), Some("same-origin"));
         assert_eq!(other.seen()[0].headers.get("sec-fetch-site").map(String::as_str), Some("cross-site"));
-        assert_eq!(site_at_end(&a), "cross-site", "307 POST back to the page's origin after another site");
+        assert_eq!(site_at_end(&a, "/end/bounce307"), "cross-site", "307 POST back to the page's origin after another site");
 
         p.execute(&l, ScriptRequest::get(a.url("/via-other-302"))).await.expect("302 chain");
-        assert_eq!(site_at_end(&a), "cross-site", "302 GET back to the page's origin after another site");
+        assert_eq!(site_at_end(&a, "/end/bounce302"), "cross-site", "302 GET back to the page's origin after another site");
 
         p.execute(&l, ScriptRequest::get(a.url("/via-sibling"))).await.expect("same-site chain");
         assert_eq!(sibling.seen()[0].headers.get("sec-fetch-site").map(String::as_str), Some("same-site"));
-        assert_eq!(site_at_end(&a), "same-site", "back to the page's origin after a same-site hop");
+        assert_eq!(site_at_end(&a, "/end/bounce"), "same-site", "back to the page's origin after a same-site hop");
     }
 
     #[tokio::test]
