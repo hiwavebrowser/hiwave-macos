@@ -150,8 +150,8 @@ def test_a_candidate_that_lost_or_emptied_a_stylesheet_or_script_is_no_verdict()
         many = [("https://s.test/s%d.js" % i, "text/javascript", 200, 10) for i in range(20)]
         assert "s7.js" in recheck.same_document(doc("m.har.gz", many), doc("m19.har.gz", many[:7] + many[8:]))
         # What base did not get with a 2xx is not asked of the candidate.
-        assert recheck.same_document(doc("b404.har.gz", SUBS + [("https://s.test/c.js", "text/javascript", 404, 0)]),
-                                     doc("c.har.gz", SUBS)) == ""
+        c404 = SUBS + [("https://s.test/c.js", "text/javascript", 404, 0)]
+        assert recheck.same_document(doc("b404.har.gz", c404), doc("c404.har.gz", c404)) == ""
 
 
 def test_a_candidate_that_changed_its_request_shape_is_no_verdict():

@@ -48,6 +48,11 @@ def _sha12(p: Path) -> str:
     return hashlib.sha1(p.read_bytes()).hexdigest()[:12]
 
 
+def _binary_key(p: Path) -> str:
+    """The candidate recording's key: the binary's content hash (its name when there is no file to hash)."""
+    return _sha12(p) if p.is_file() else p.name
+
+
 def record_har(binary: Path, url: str, hdir: Path, wt: Path) -> tuple[Path | None, str]:
     """Record `url` live with `binary` into hdir/rustkit.har.gz (kept: a second recheck of the site in the
     same batch reuses it; the anchor shows it is still the page judged). Returns (the HAR or None, a note)."""
@@ -94,8 +99,18 @@ def replay_capture(binary: Path, har: Path, out: Path, wt: Path, server: Path) -
             "misses": set(l.strip() for l in misses.read_text().splitlines() if l.strip()) if misses.exists() else set()}
 
 
+REQUEST_SHAPE = ("accept-encoding", "accept", "user-agent")
+
+
+def _is_subresource(mime: str) -> bool:
+    return "javascript" in mime or "ecmascript" in mime or "text/css" in mime
+
+
 def document(har_path: Path, wt: Path) -> dict | None:
-    """The served document of a recording: {status, url, size, scripts (set of script URLs without query)}."""
+    """The served document of a recording: {status, url, size, scripts (set of script URLs without query),
+    shape (the main document's accept-encoding / accept / user-agent), subs (every css/js URL -> whether it was
+    got with a 2xx and a non-empty body)}. Recordings keep decoded bodies and drop content-encoding, so replay
+    never runs the candidate's transfer decoding: `shape` and `subs` are how a change there is seen."""
     sys.path.insert(0, str(Path(wt) / "scripts"))
     import realsite_har
     with gzip.open(har_path, "rt", encoding="utf-8", errors="replace") as f:
@@ -105,10 +120,20 @@ def document(har_path: Path, wt: Path) -> dict | None:
     if i is None:
         return None
     doc = realsite_har.main_document(har)
-    scripts = {((e.get("request") or {}).get("url") or "").split("?")[0] for e in entries
-               if "javascript" in (((e.get("response") or {}).get("content") or {}).get("mimeType") or "")}
+    mime = lambda e: ((((e.get("response") or {}).get("content") or {}).get("mimeType")) or "").lower()  # noqa: E731
+    scripts = {((e.get("request") or {}).get("url") or "").split("?")[0] for e in entries if "javascript" in mime(e)}
+    subs = {}
+    for e in entries:
+        if not _is_subresource(mime(e)):
+            continue
+        r = e.get("response") or {}
+        ok = 200 <= (r.get("status") or 0) < 300 and ((r.get("content") or {}).get("size") or 0) > 0
+        url = (e.get("request") or {}).get("url") or ""
+        subs[url] = subs.get(url, False) or ok
+    hdrs = {(h.get("name") or "").lower(): h.get("value") for h in ((entries[i].get("request") or {}).get("headers") or [])}
     return {"status": entries[i]["response"].get("status"), "url": doc[0] if doc else None,
-            "size": len(doc[1]) if doc else 0, "scripts": scripts}
+            "size": len(doc[1]) if doc else 0, "scripts": scripts,
+            "shape": {k: hdrs.get(k) for k in REQUEST_SHAPE}, "subs": subs}
 
 
 def same_document(a: dict | None, b: dict | None) -> str:
@@ -122,6 +147,16 @@ def same_document(a: dict | None, b: dict | None) -> str:
     big = max(a["size"], b["size"]) or 1
     if abs(a["size"] - b["size"]) / big > DOC_SIZE_TOL:
         return "HTML size %d vs %d bytes" % (a["size"], b["size"])
+    shape = [k for k in REQUEST_SHAPE if (a.get("shape") or {}).get(k) != (b.get("shape") or {}).get(k)]
+    if shape:
+        return "the candidate changed its request shape (%s): replay cannot judge it" % ", ".join(shape)
+    # Every stylesheet and script base got must reach the candidate too: replay serves base's decoded bodies,
+    # so a candidate-only fetch or decode failure is invisible to it. No tolerance here (a rotating URL makes
+    # this over-cautious, which is safe).
+    lost = sorted(u for u, ok in (a.get("subs") or {}).items() if ok and not (b.get("subs") or {}).get(u))
+    if lost:
+        return "%d stylesheet/script(s) base got are missing or empty in the candidate's recording (first: %s)" % (
+            len(lost), lost[0].split("?")[0])
     union = a["scripts"] | b["scripts"]
     if union and len(a["scripts"] & b["scripts"]) / len(union) < SCRIPTS_SHARED:
         return "scripts shared %d of %d" % (len(a["scripts"] & b["scripts"]), len(union))
@@ -148,7 +183,7 @@ def verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, st
 def run(site: str, url: str, arms: list[tuple[str, Path]], har_dir: Path, out_root: Path, wt: Path, server: Path,
         note=lambda line: None, record=record_har, replay=replay_capture, anchor=None, docs=None) -> tuple[str, str]:
     """The recheck of one site. `arms` is [("base", bin), ("head", bin), ...]; base's HAR goes to har_dir and the
-    candidate's to har_dir/head. `anchor(ppm)` says whether base's replayed frame is the page the stage judged
+    candidate's to har_dir/head-<binary hash>. `anchor(ppm)` says whether base's replayed frame is the page the stage judged
     (None: no anchor, by hand only). `docs(base_har, head_har)` compares the two recordings ("" = same; default
     `same_document`). Returns (LIVE_VARIANT | DIFFER | NO_VERDICT, the verdict line). A recheck that breaks (a
     tool missing, a disk full) is no verdict, never a crash of the stage that asked for it."""
@@ -165,7 +200,8 @@ def _run(site, url, arms, har_dir, out_root, wt, server, note, record, replay, a
     if har is None:
         return no(how)
     # Guard 1: the candidate is served the same document live.
-    cand_har, how = record(arms[1][1], url, Path(har_dir) / "head", wt)
+    # Keyed on the candidate binary: a batch re-gated under the same number after a recut records afresh.
+    cand_har, how = record(arms[1][1], url, Path(har_dir) / ("head-" + _binary_key(Path(arms[1][1]))), wt)
     note("recheck %s: candidate %s" % (site, how))
     if cand_har is None:
         return no("candidate: " + how)
