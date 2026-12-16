@@ -312,6 +312,12 @@ fn content_view_builder() -> EngineBuilder {
     content_engine_builder().cookie_jar(content_cookie_jar())
 }
 
+/// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port.
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+fn replay_proxy_url(_raw: Option<&str>) -> Option<url::Url> {
+    None
+}
+
 /// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
