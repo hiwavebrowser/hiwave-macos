@@ -76,10 +76,13 @@ impl Registry {
         self.ending.borrow().len() + self.workers.borrow().values().filter(|h| !h.thread.is_finished()).count()
     }
 
-    /// No room for another worker: [`MAX_WORKERS`] threads are running, terminated ones that are still stuck in
-    /// native code included (a terminate-and-respawn loop must not grow the thread count without bound).
+    /// No room for another worker: [`MAX_WORKERS`] handles are held, live or self-closed, and terminated ones that
+    /// are still stuck in native code included (a terminate-and-respawn loop must not grow the thread count without bound).
     fn full(&self) -> bool {
-        self.running() >= MAX_WORKERS
+        // Handles, not threads: a worker that closed itself keeps its handle (and queued messages) until the page
+        // terminates it, so only the terminated ones that have ended are let go.
+        self.ending.borrow_mut().retain(|t| !t.is_finished());
+        self.workers.borrow().len() + self.ending.borrow().len() >= MAX_WORKERS
     }
 }
 
@@ -465,5 +468,32 @@ mod cap_tests {
         }
         assert_eq!(reg.running(), 0, "the threads end once released");
         assert!(!reg.full(), "room returns once the threads have ended");
+    }
+
+    /// 64 workers that closed themselves (a synchronous loop of `new Worker`, each posting and closing) still hold
+    /// their handles, so the 65th is refused with no poll in between.
+    #[test]
+    fn self_closed_workers_hold_their_places_until_terminated() {
+        let reg = Registry::default();
+        for id in 0..MAX_WORKERS as u64 {
+            let (to, _rx) = mpsc_channel();
+            let (reply, _reply_rx) = mpsc_channel();
+            let (inject, from) = mpsc_channel();
+            let handle = Handle {
+                to,
+                reply,
+                from,
+                control: Watchdog::shared().view_control(),
+                thread: std::thread::spawn(|| {}),
+                inject,
+            };
+            reg.workers.borrow_mut().insert(id, handle);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while reg.workers.borrow().values().any(|h| !h.thread.is_finished()) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(reg.running(), 0, "every worker has closed itself");
+        assert!(reg.full(), "64 self-closed workers still hold 64 places");
     }
 }
