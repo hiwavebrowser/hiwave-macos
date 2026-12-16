@@ -120,7 +120,12 @@ def request_profile(path: Path) -> set | None:
             r = json.loads(line)
         except ValueError:
             continue
-        out.add((r.get("method", ""), r.get("url", ""), tuple(sorted((r.get("headers") or {}).items()))))
+        h = dict(r.get("headers") or {})
+        if r.get("other_headers"):
+            h["~names"] = ",".join(r["other_headers"])   # other headers by name only: one added or dropped shows
+        if "body_sha256" in r:
+            h["~body"] = r["body_sha256"]
+        out.add((r.get("method", ""), r.get("url", ""), tuple(sorted(h.items()))))
     return out
 
 
@@ -137,7 +142,8 @@ def request_change(profiles: list | None) -> str:
     by_url_new = {(m, u): dict(h) for m, u, h in new}
     by_url_gone = {(m, u): dict(h) for m, u, h in gone}
     changed = set(by_url_new) & set(by_url_gone)
-    names = sorted({k for key in changed for k in set(by_url_new[key]) | set(by_url_gone[key])
+    label = {"~names": "other header names", "~body": "body"}
+    names = sorted({label.get(k, k) for key in changed for k in set(by_url_new[key]) | set(by_url_gone[key])
                     if by_url_new[key].get(k) != by_url_gone[key].get(k)})
     parts = []
     if changed:
@@ -149,11 +155,15 @@ def request_change(profiles: list | None) -> str:
     return "; ".join(parts)
 
 
-def verdict(site: str, row: dict | None, misses: list[set], cut: bool, requests: list | None = None) -> tuple[str, str]:
+def verdict(site: str, row: dict | None, misses: list[set], cut: bool, requests: list | None = None,
+            frames: list | None = None) -> tuple[str, str]:
     """(kind, note) for one site's replay A, B, A, B. `row` is parse.ab_rows' row for the site's table line
     (None when the line is NOT COMPARABLE), `misses` the four captures' missed-request sets and `requests`
     their request profiles (request_profile), both in order A0, B1, A2, B3.
-    kind: requests and not-comparable (both judged live), nondeterminism, mover, same."""
+    `frames` says which captures left a frame. kind: requests and not-comparable (both judged live),
+    nondeterminism, mover, same."""
+    if requests and frames and any(f and p is None for f, p in zip(frames, requests)):
+        return "not-comparable", "NOT COMPARABLE on replay: a capture with a frame has no request log (requests not measured): judged live"
     change = request_change(requests)
     if change:
         return "requests", "REQUESTS CHANGED: in both candidate runs, %s: judged live" % change

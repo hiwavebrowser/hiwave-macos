@@ -284,8 +284,10 @@ class RequestProfile(unittest.TestCase):
         self.assertEqual(kind, "requests")
 
     def test_the_same_requests_and_volatile_headers_are_not(self):
+        """A cookie is never logged; another header is compared by name only, so a different value is the same."""
+        dev = [(u, {**h, "If-None-Match": "aa"}) for u, h in self.develop()]
         cand = [(u, {**h, "Cookie": "x=2", "If-None-Match": "zz"}) for u, h in self.develop()]
-        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, self.abab(self.develop(), cand))
+        kind, _ = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, self.abab(dev, cand))
         self.assertEqual(kind, "same")
 
     def test_one_candidate_runs_extra_request_is_not(self):

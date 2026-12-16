@@ -16,9 +16,12 @@ A miss is logged as `MISS METHOD url` and answered 404. Cookie and
 Authorization values are never written to that log.
 
 --request-log writes one JSON line per request, hit or miss: the method, the
-normalised URL and the COMPARED_HEADERS the client sent (the replay gate
-compares them between builds). Cookies, credentials, dates, validators and
-the proxy's own headers are not in that list and are never written.
+normalised URL (matched on) and the raw one, the compared headers the client
+sent (COMPARED_HEADERS and COMPARED_PREFIXES, by value), the names of its
+other headers (never their values), and for POST/PUT/PATCH a sha256 of the
+body with any multipart boundary normalised (never the body). The replay gate
+compares them between builds. Cookies, credentials and the proxy's own
+headers are never written, by value or by name.
 
 redditstatic ``js/concat`` URLs are built at runtime, so the chunk list
 often matches no recorded entry. Those requests are answered by splitting
@@ -35,7 +38,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
+import re
 import os
 import ssl
 import subprocess
@@ -188,12 +193,30 @@ class HarArchive:
         return {"time": time_ms, "response": response}, notes
 
 
-# What the client asks for, as a gate compares two builds: an allow-list, so a volatile or secret header never enters.
+# What the client asks for, as a gate compares two builds: an allow-list, so a volatile or secret value never enters.
 COMPARED_HEADERS = (
-    "accept", "accept-encoding", "accept-language", "content-type", "origin", "range", "referer",
-    "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
-    "sec-fetch-user", "upgrade-insecure-requests", "user-agent", "x-requested-with",
+    "accept", "accept-encoding", "accept-language", "cache-control", "content-type", "dnt", "next-url", "origin",
+    "pragma", "priority", "range", "referer", "rsc", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+    "sec-fetch-user", "sec-gpc", "upgrade-insecure-requests", "user-agent", "x-requested-with",
 )
+COMPARED_PREFIXES = ("sec-ch-", "next-router-")
+# Never logged, not even by name: secrets, and what the proxy hop itself adds or changes.
+UNLOGGED_HEADERS = frozenset((
+    "authorization", "connection", "content-length", "cookie", "host", "keep-alive", "proxy-authorization",
+    "proxy-connection", "te", "transfer-encoding", "x-original-url",
+))
+BODY_METHODS = frozenset(("POST", "PUT", "PATCH"))
+_BOUNDARY = re.compile(r"boundary=(\"?)([^\";,\s]+)\1", re.I)
+
+
+def body_digest(body: bytes, content_type: str) -> Tuple[str, str]:
+    """(sha256 of the body, Content-Type), a multipart boundary (random per request) replaced by a fixed token."""
+    found = _BOUNDARY.search(content_type or "")
+    if found:
+        boundary = found.group(2)
+        body = body.replace(boundary.encode("latin-1", errors="replace"), b"BOUNDARY")
+        content_type = content_type[:found.start(2)] + "BOUNDARY" + content_type[found.end(2):]
+    return hashlib.sha256(body).hexdigest(), content_type
 
 
 class ReplayServer(ThreadingHTTPServer):
@@ -212,16 +235,26 @@ class ReplayServer(ThreadingHTTPServer):
         self._miss_lock = threading.Lock()
         super().__init__(address, ReplayHandler)
 
-    def log_request(self, method: str, url: str, headers) -> None:
+    def log_request(self, method: str, url: str, headers, body: Optional[bytes] = None) -> None:
         if self.request_log is None:
             return
-        kept = {}
-        for name in COMPARED_HEADERS:
-            value = headers.get(name)
-            if value is not None:
+        kept, others = {}, set()
+        for name, value in headers.items():
+            name = name.lower()
+            if name in UNLOGGED_HEADERS:
+                continue
+            if name in COMPARED_HEADERS or name.startswith(COMPARED_PREFIXES):
                 # A referrer is a URL: normalised as the request URL is, so a reordered query is not a change.
                 kept[name] = normalize_url(value) if name == "referer" else value
-        line = json.dumps({"method": method.upper(), "url": normalize_url(url), "headers": kept}, sort_keys=True)
+            else:
+                others.add(name)
+        record = {"method": method.upper(), "url": normalize_url(url), "raw_url": url, "headers": kept,
+                  "other_headers": sorted(others)}
+        if method.upper() in BODY_METHODS:
+            record["body_sha256"], content_type = body_digest(body or b"", kept.get("content-type", ""))
+            if "content-type" in kept:
+                kept["content-type"] = content_type
+        line = json.dumps(record, sort_keys=True)
         with self._miss_lock:
             self.request_log.parent.mkdir(parents=True, exist_ok=True)
             with self.request_log.open("a", encoding="utf-8") as handle:
@@ -311,6 +344,8 @@ class ReplayHandler(BaseHTTPRequestHandler):
         # Drain a body so a keep-alive client is not left mid-request. The
         # match key is method + URL; the body is not part of it.
         length = int(self.headers.get("Content-Length") or "0")
+        keep = self.server.request_log is not None and self.command.upper() in BODY_METHODS
+        body = bytearray()
         if length > 0:
             remaining = length
             while remaining > 0:
@@ -318,8 +353,10 @@ class ReplayHandler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 remaining -= len(chunk)
+                if keep:
+                    body.extend(chunk)
         target = self._target_url()
-        self.server.log_request(self.command, target, self.headers)
+        self.server.log_request(self.command, target, self.headers, bytes(body))
         if urlparse(target).path.endswith("/generate_204"):
             # A connectivity probe: its random query never matches the HAR.
             self.server.log_miss(f"SHIM204 {self.command.upper()} {normalize_url(target)}")

@@ -94,6 +94,16 @@ pub fn str_url_for_log(text: &str) -> String {
     out.trim_end().to_string()
 }
 
+
+/// The Referer a request sends: its referrer as its policy allows for its URL (never the raw referrer URL).
+fn referer_for(request: &Request) -> Option<HeaderValue> {
+    request
+        .referrer
+        .as_ref()
+        .and_then(|referrer| request.referrer_policy.compute_referrer(referrer, &request.url))
+        .and_then(|value| HeaderValue::try_from(value).ok())
+}
+
 #[cfg(test)]
 mod url_for_log_tests {
     use super::{str_url_for_log, url_for_log};
@@ -902,6 +912,14 @@ impl ResourceLoader {
                             req.headers.insert(HeaderName::from_static("host"), val);
                         }
                     }
+                    // URL-dependent headers are computed here, against the original URL, as a live load would
+                    // send them; below the URL becomes the loopback proxy's (#1959 R2). `fetch_with` leaves a
+                    // replay-proxied request's Referer as set here. (Origin is set by the CORS layer above, from
+                    // the original URL; Sec-Fetch-Site is only the navigation default.)
+                    req.headers.remove(HeaderName::from_static("referer"));
+                    if let Some(value) = referer_for(&req) {
+                        req.headers.insert(HeaderName::from_static("referer"), value);
+                    }
                     let mut proxy_target = proxy.clone();
                     proxy_target.set_path(req.url.path());
                     proxy_target.set_query(req.url.query());
@@ -994,14 +1012,11 @@ impl ResourceLoader {
         // is followed with fresh headers; a request with a body (a form POST) carries
         // this value along, shortened to the origin across origins (rustkit-http's
         // `redirect_request`).
-        headers.remove(HeaderName::from_static("referer"));
-        if let Some(value) = request
-            .referrer
-            .as_ref()
-            .and_then(|referrer| request.referrer_policy.compute_referrer(referrer, &request.url))
-        {
-            if let Ok(val) = HeaderValue::try_from(value) {
-                headers.insert(HeaderName::from_static("referer"), val);
+        // Under replay it was computed against the original URL before the rewrite to the proxy.
+        if !request.is_replay_proxied {
+            headers.remove(HeaderName::from_static("referer"));
+            if let Some(value) = referer_for(&request) {
+                headers.insert(HeaderName::from_static("referer"), value);
             }
         }
 

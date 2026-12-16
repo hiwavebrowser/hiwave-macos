@@ -338,6 +338,15 @@ def compare_dirs(base_dir, cand_dir):
     return "differ", "%d pixels" % n
 
 
+def server_logs_requests(server) -> bool:
+    """Whether this replay server copy takes --request-log (an older copy refuses the flag and every capture fails;
+    without it the replay gate finds no request log and judges the site live)."""
+    try:
+        return "--request-log" in Path(server).read_text(errors="replace")
+    except OSError:
+        return False
+
+
 def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, height=800,
                 timeout_ms=30000, extra_args=()):
     """Load `url` with `capture_bin` through the loopback replay server serving `har_gz`."""
@@ -367,7 +376,8 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
         server_log = open(out / "server.log", "w")
         srv = subprocess.Popen(
             [sys.executable, str(server), str(har_path), "--port", "0", "--time-scale", "0",
-             "--miss-log", str(misses), "--request-log", str(requests), "--no-tls"],
+             "--miss-log", str(misses), *(["--request-log", str(requests)] if server_logs_requests(server) else []),
+             "--no-tls"],
             stdout=subprocess.PIPE, stderr=server_log, text=True,
             cwd=str(server.parent),
         )

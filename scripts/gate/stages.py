@@ -765,7 +765,8 @@ def ab_replay_pass(ctx, sites, A, B, set_dir, man):
                 errors.append("%s%d %s" % ("ABAB"[i], i, str(res.get("error") or res.get("status") or "no frame")[:80]))
         line = ab_line(s["id"], shots, cuts)
         rows = parse.ab_rows(line)
-        verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts), requests)
+        verdicts[s["id"]] = replayset.verdict(s["id"], rows[0] if rows else None, misses, any(cuts), requests,
+                                              [x is not None for x in shots])
         if errors:   # say why a capture has no frame, so a failed replay is never a bare NOT COMPARABLE
             verdicts[s["id"]] = (verdicts[s["id"]][0], verdicts[s["id"]][1] + " (" + "; ".join(errors) + ")")
         with open(table, "a") as f:
