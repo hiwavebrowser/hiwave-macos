@@ -24,7 +24,7 @@ Measured on develop 822b990a8 with `crates/rustkit-js/examples/test262.rs` (rele
 | Collator | 65 | 0 | 47 | 65 |
 | DisplayNames | 57 | 0 | 4 | 4 |
 | PluralRules | 53 | 0 | 28 | 50 |
-| (root) / String / Date / BigInt / Number / other | 76 | 21 | 34 | 70 |
+| (root) / String / Date / BigInt / Number / other | 76 | 26 | 42 | 70 |
 | **total** | **3394** | **1951** | **2569** | **2647** |
 
 - Method check: the no-Intl arm reproduces the committed expectations exactly (1,951).
