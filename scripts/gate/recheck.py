@@ -6,7 +6,8 @@ live variant for this run only when every guard holds:
 
 1. The two live recordings serve the same document: status, final URL, HTML size within 10% (and a shorter
    candidate document ends as base's does), the same page scripts (at least 80% shared), the same request
-   shape, and every stylesheet, script and font base got byte for byte. A candidate that changes what it
+   shape, and every stylesheet, script, font and image base got byte for byte. Recordings keep image bodies,
+   so the candidate decodes and paints them on replay. A candidate that changes what it
    asks for (headers, Accept-Encoding, the UA) can be served a different page live, and one whose transport
    or decoding cuts a body short keeps the prefix; base's HAR would hide both (R2 on #1934).
 2. Every replay says `status: ok`, and none was cut short.
@@ -71,7 +72,9 @@ def record_har(binary: Path, url: str, hdir: Path, wt: Path) -> tuple[Path | Non
         return None, "HAR capture timed out"
     sys.path.insert(0, str(Path(wt) / "scripts"))
     import realsite_har
-    st = realsite_har.archive_inputs(hdir, "rustkit", raw, 50 * 1024 * 1024)
+    # Image bodies kept (REALSITE_HAR_KEEP_IMAGES): without them the candidate never decodes or paints an
+    # image on replay, and an image regression under the frame threshold would read as the same frames.
+    st = realsite_har.archive_inputs(hdir, "rustkit", raw, 50 * 1024 * 1024, keep_images=True)
     if not har.exists():
         return None, "no HAR (%s)" % st.get("error", "not archived")
     return har, "HAR recorded: %s entries, %s bytes" % (st.get("entries"), st.get("har_gz_bytes"))
@@ -110,9 +113,9 @@ TAIL_MATCH = 64  # how much of a shorter candidate document's end must be in bas
 
 
 def _is_subresource(mime: str) -> bool:
-    """A render-relevant resource: stylesheets, scripts and fonts (font/*, woff, woff2)."""
+    """A render-relevant resource: stylesheets, scripts, fonts (font/*, woff, woff2) and images."""
     return ("javascript" in mime or "ecmascript" in mime or "text/css" in mime
-            or "font" in mime or "woff" in mime)
+            or "font" in mime or "woff" in mime or mime.startswith("image/"))
 
 
 def _body(content: dict) -> bytes | None:
@@ -198,13 +201,13 @@ def same_document(a: dict | None, b: dict | None) -> str:
     asubs, bsubs = a.get("subs") or {}, b.get("subs") or {}
     lost = sorted(u for u, fps in asubs.items() if fps and not bsubs.get(u))
     if lost:
-        return "%d stylesheet/script/font(s) base got are missing or empty in the candidate's recording (first: %s)" % (
+        return "%d stylesheet/script/font/image(s) base got are missing or empty in the candidate's recording (first: %s)" % (
             len(lost), lost[0].split("?")[0])
     changed = sorted(u for u, fps in asubs.items() if fps and bsubs.get(u) != fps)
     if changed:
         u = changed[0]
         how = "smaller" if max(s for s, _ in bsubs[u]) < max(s for s, _ in asubs[u]) else "different"
-        return "%d stylesheet/script/font(s) differ in the candidate's recording (first: %s, %s)" % (
+        return "%d stylesheet/script/font/image(s) differ in the candidate's recording (first: %s, %s)" % (
             len(changed), u.split("?")[0], how)
     union = a["scripts"] | b["scripts"]
     if union and len(a["scripts"] & b["scripts"]) / len(union) < SCRIPTS_SHARED:
