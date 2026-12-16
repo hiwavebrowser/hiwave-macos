@@ -449,6 +449,8 @@ mod diagnostics_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dialogs_tests;
 #[cfg(all(test, feature = "headless"))]
+mod nav_initiator_metadata_tests;
+#[cfg(all(test, feature = "headless"))]
 mod nested_body_tests;
 mod inspector_page;
 pub use inspector_page::{
@@ -719,6 +721,8 @@ mod named_collections_engine_tests;
 mod unhandled_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unicode_range_web_font_tests;
+#[cfg(all(test, feature = "headless"))]
+mod video_poster_box_tests;
 #[cfg(all(test, feature = "headless"))]
 mod style_media_disabled_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2172,6 +2176,9 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// Who started the navigation the embedder was last handed (`take_script_navigation*`), for the load of
+    /// that URL: its Sec-Fetch-Site, Sec-Fetch-User and Referer (NAV-INITIATOR-METADATA).
+    nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
@@ -2208,6 +2215,20 @@ fn frame_key(node: usize) -> String {
 
 fn frame_node(key: &str) -> Option<usize> {
     key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
+}
+
+/// The document that started a navigation, held for the load of its URL ([`DocState::nav_initiator`]). As an
+/// [`ArmedPost`], it goes with navigation `after_nav + 1` of that URL and no other, within `ARMED_POST_TTL`.
+#[derive(Debug, Clone)]
+struct NavInitiator {
+    url: Url,
+    /// The page that asked: the request's referrer (Sec-Fetch-Site's other side, the Referer's source).
+    from: Url,
+    policy: ReferrerPolicy,
+    /// The page had transient user activation when the navigation was taken (a click, a key press).
+    user: bool,
+    armed_at: std::time::Instant,
+    after_nav: u64,
 }
 
 /// A form POST waiting for its navigation to load (POST-NAVIGATION).
@@ -4959,6 +4980,14 @@ pub struct OpenPost {
     pub from: Url,
 }
 
+/// A link's own referrer policy from its `rel` and `referrerpolicy` (None: the page's holds).
+fn link_referrer_policy(rel: Option<&str>, referrerpolicy: Option<&str>) -> Option<ReferrerPolicy> {
+    if rel.is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("noreferrer"))) {
+        return Some(ReferrerPolicy::NoReferrer);
+    }
+    referrerpolicy.and_then(|p| p.trim().parse().ok())
+}
+
 /// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
 /// `_blank` unless `rel=opener`, one for a named target, and none with `noopener` or
 /// `noreferrer` (Chrome 148, `window_open_cases.json`).
@@ -5172,6 +5201,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5317,6 +5347,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5479,6 +5510,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -7350,6 +7382,7 @@ impl Engine {
         let focused = self.focused_tag(id);
         // The listeners may have moved or replaced what is under the point;
         // the default action reads the layout they left behind.
+        let from_form = submitted.is_some();
         let navigate = if submitted.is_some() {
             submitted
         } else if not_cancelled && elsewhere.is_none() {
@@ -7367,7 +7400,16 @@ impl Engine {
         if navigate.is_some() {
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.take_navigation_requests();
+                // The dropped request's link policy goes with it.
+                bindings.take_navigation_referrer_policy();
             }
+        }
+        // The embedder loads what the click asked for: it carries this page as its initiator, with the
+        // click's user activation and the link's own referrer policy over the page's (a form has none
+        // that counts: Chrome 148 ignores its `rel=noreferrer`) (NAV-INITIATOR-METADATA).
+        if let Some(url) = &navigate {
+            let own = if from_form { None } else { self.link_referrer_policy_at_point(id, viewport_x, viewport_y) };
+            self.hold_nav_initiator(id, url, own);
         }
         self.settle_pointer_restyle(id);
         ClickOutcome { focused, navigate }
@@ -7474,6 +7516,21 @@ impl Engine {
         })
     }
 
+    /// The referrer policy of the link at a VIEWPORT point, when it has its own: `rel=noreferrer` is
+    /// no-referrer, else a valid `referrerpolicy` (Chrome 148, chrome-148.json `/link-noref`, `/link-nrp`,
+    /// `/link-origin`).
+    fn link_referrer_policy_at_point(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<ReferrerPolicy> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        self.element_chain(id, raw).into_iter().find_map(|n| {
+            let node = self.node(id, n)?;
+            let tag = node.tag_name()?;
+            if !(tag.eq_ignore_ascii_case("a") || tag.eq_ignore_ascii_case("area")) || node.get_attribute("href").is_none() {
+                return None;
+            }
+            Some(link_referrer_policy(node.get_attribute("rel"), node.get_attribute("referrerpolicy")))
+        })?
+    }
+
     /// `url` parsed, when it has a fragment and is otherwise the view's URL.
     fn fragment_of_this_document(&self, id: EngineViewId, url: &str) -> Option<Url> {
         let mut document = self.views.get(&id)?.url.clone()?;
@@ -7564,11 +7621,29 @@ impl Engine {
     /// again and `<meta http-equiv=refresh>` do, as in Chrome, so Back does
     /// not return to the page that reloaded or refreshed itself.
     pub fn take_script_navigation_with_replace(&mut self, id: EngineViewId) -> Option<(String, bool)> {
+        let taken = self.take_script_navigation_inner(id);
+        // A link's own referrer policy, taken with its request (an invalid one leaves the page's). It is
+        // always taken, so none is left for a later one, and it counts only for a navigation request: a
+        // form's submission keeps the page's policy.
+        let own = self
+            .views
+            .get(&id)
+            .and_then(|v| v.live_bindings())
+            .and_then(|b| b.take_navigation_referrer_policy())
+            .and_then(|p| p.parse::<ReferrerPolicy>().ok());
+        let (url, replace, requested) = taken?;
+        self.hold_nav_initiator(id, &url, own.filter(|_| requested));
+        Some((url, replace))
+    }
+
+    /// The navigation script asked for, with whether it replaces the entry and whether it was a navigation
+    /// request (else a form's submission).
+    fn take_script_navigation_inner(&mut self, id: EngineViewId) -> Option<(String, bool, bool)> {
         let bindings = self.views.get(&id)?.live_bindings()?;
         let requested = bindings.take_navigation_requests_with_replace().pop();
         let submit = bindings.take_submit_requests().pop();
-        if requested.is_some() {
-            return requested;
+        if let Some((url, replace)) = requested {
+            return Some((url, replace, true));
         }
         let (form, submitter) = submit?;
         let form = self
@@ -7579,7 +7654,26 @@ impl Engine {
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
             .and_then(|sub| self.submission_here(id, sub))
-            .map(|url| (url, false))
+            .map(|url| (url, false, false))
+    }
+
+    /// Hold who started the navigation to `url` for its load (NAV-INITIATOR-METADATA): this page, its
+    /// referrer policy, and whether it has transient user activation now. The embedder loads the URL it
+    /// was handed next; any other load (typed, history) has no initiator and reads as the user's.
+    /// `own`: the link's referrer policy, over the page's.
+    fn hold_nav_initiator(&mut self, id: EngineViewId, url: &str, own: Option<ReferrerPolicy>) {
+        let referrer = self.subresource_referrer(id);
+        let Some(view) = self.views.get(&id) else { return };
+        let (Ok(url), Some(from)) = (Url::parse(url), referrer.url.clone()) else { return };
+        let user = view.bindings.as_ref().is_some_and(|b| b.has_transient_activation());
+        *view.nav_initiator.borrow_mut() = Some(NavInitiator {
+            url,
+            from,
+            policy: own.unwrap_or(referrer.policy),
+            user,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
     }
 
     /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
@@ -12771,6 +12865,17 @@ impl Engine {
             self.views.get(&id).is_some_and(|view| view.navs_begun == armed.after_nav + 1)
         });
         let method = if armed.is_some() { "POST" } else { "GET" };
+        // Who started this navigation, if the page did (NAV-INITIATOR-METADATA), taken like the armed POST:
+        // for this URL, the view's next navigation, within the TTL.
+        let initiator = self
+            .views
+            .get(&id)
+            .and_then(|view| {
+                let taken = view.nav_initiator.borrow_mut().take();
+                taken.filter(|i| {
+                    i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
+                })
+            });
         let request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
@@ -12780,9 +12885,19 @@ impl Engine {
                 if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
                     request = request.header(http::header::ORIGIN, value);
                 }
+                // A form the user submitted is user-activated (Chrome 148); one held without an initiator
+                // (a form aimed at a new tab, armed by the embedder) stays as before.
+                request.user_activation = initiator.as_ref().is_none_or(|i| i.user);
                 request.referrer(armed.from)
             }
-            None => Request::get(url.clone()),
+            None => match &initiator {
+                Some(i) => {
+                    let mut request = Request::get(url.clone()).referrer(i.from.clone()).referrer_policy(i.policy);
+                    request.user_activation = i.user;
+                    request
+                }
+                None => Request::get(url.clone()),
+            },
         }
         .destination(RequestDestination::Document);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
@@ -18638,9 +18753,27 @@ impl layout_ctx::LayoutCtx {
                         .then(|| self.with_building_lay(|lay| lay.media_sizes.borrow().get(&node.id.raw()).cloned()))
                         .flatten()
                         .flatten();
-                    let (url, natural_width, natural_height) = match video_size {
-                        Some((w, h, key)) => (key, w as f32, h as f32),
-                        None => (
+                    // A video with no media yet and a loaded `poster` is the poster's size and ratio (Chrome 148: a
+                    // 40x30 poster is a 40x30 box, 268 wide gives 268x201); one whose poster is missing or broken
+                    // stays 300x150 with no ratio.
+                    let target = (tag_lower == "video" && video_size.is_none())
+                        .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
+                        .flatten()
+                        .map(|(_, u)| u);
+                    let cached = target.as_ref().and_then(|u| self.image_manager.get_cached(u));
+                    // A poster still on its way (or that never comes) changes the box when it lands, and a reused
+                    // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
+                    if target.is_some() && cached.is_none() {
+                        note_tree_unusable();
+                    }
+                    let poster = target
+                        .zip(cached)
+                        .map(|(u, img)| (u.to_string(), img.natural_width as f32, img.natural_height as f32))
+                        .filter(|(_, w, h)| *w > 0.0 && *h > 0.0);
+                    let (url, natural_width, natural_height) = match (video_size, poster) {
+                        (Some((w, h, key)), _) => (key, w as f32, h as f32),
+                        (None, Some(poster)) => poster,
+                        (None, None) => (
                             format!("{}{}:{}", rustkit_layout::NO_RATIO_KEY_PREFIX, tag_lower, node.id.raw()),
                             300.0,
                             if tag_lower == "video" { 150.0 } else { 54.0 },
@@ -25959,6 +26092,27 @@ impl Engine {
             .collect()
     }
 
+    /// The `poster` of every `<video>` that names one: a video with no media is sized by it.
+    fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
+        let mut posters = Vec::new();
+        for video in document.get_elements_by_tag_name_shadow_including("video") {
+            let NodeType::Element { attributes, .. } = &video.node_type else { continue };
+            posters.extend(Self::video_poster_target(attributes, base_url));
+        }
+        posters
+    }
+
+    /// The poster a `<video>` names, as written and resolved against `base`: the one resolver the fetch
+    /// ([`Self::video_posters`]) and the layout of the box share, so they cannot look up different URLs.
+    fn video_poster_target(attributes: &rustkit_dom::AttrMap, base: Option<&Url>) -> Option<(String, Url)> {
+        let src = attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty())?;
+        let resolved = match base {
+            Some(base) => base.join(src).ok(),
+            None => Url::parse(src).ok(),
+        };
+        resolved.map(|url| (src.to_string(), url))
+    }
+
     /// Every `<img>` that names an image: its raw NodeId, the source as
     /// written, and that resolved.
     fn img_elements(document: &Document, base_url: Option<&Url>, env: &image_source::Env) -> Vec<(usize, String, Url)> {
@@ -26474,6 +26628,7 @@ impl Engine {
             offscreen.remove(url);
         }
         images.extend(backgrounds);
+        images.extend(Self::video_posters(document.as_ref(), base_url));
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
         }
@@ -26718,7 +26873,12 @@ impl Engine {
                 .into_iter()
                 .map(|f| {
                     let range = format!("bytes={}-{}", f.start, f.end - 1);
-                    let request = referrer.get_for(f.url, RequestDestination::Other).header(
+                    let destination = if f.video {
+                        RequestDestination::Video
+                    } else {
+                        RequestDestination::Audio
+                    };
+                    let request = referrer.get_for(f.url, destination).header(
                         http::header::RANGE,
                         http::HeaderValue::from_str(&range).expect("ascii"),
                     );
@@ -55919,6 +56079,16 @@ fn positioning_disabled() -> bool {
 fn pseudo_positioning_disabled() -> bool {
     static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SET.get_or_init(|| std::env::var("RK_NO_PSEUDO_POS").is_ok())
+}
+
+/// A recording build's tree is not kept for the next one: a box in it takes its size from something a reused tree
+/// cannot refresh (a `<video>`'s poster, which loads between two builds).
+fn note_tree_unusable() {
+    STYLE_MEMO.with(|m| {
+        if let Some(memo) = m.borrow_mut().as_mut() {
+            memo.tree_unusable = true;
+        }
+    });
 }
 
 /// A recording build with tree reuse on notes each `<img>` box's size

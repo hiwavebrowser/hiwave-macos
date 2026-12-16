@@ -191,6 +191,8 @@ mod named_collections_tests;
 #[cfg(test)]
 mod unhandled_rejection_tests;
 #[cfg(test)]
+mod video_poster_tests;
+#[cfg(test)]
 mod frame_sandbox_tests;
 #[cfg(test)]
 mod web_worker_tests;
@@ -3198,6 +3200,13 @@ impl DomBindings {
     /// builds the submission; nothing navigates until it does.
     pub fn take_submit_requests(&self) -> Vec<(usize, Option<usize>)> {
         self.dom_host.borrow_mut().take_submit_requests()
+    }
+
+    /// The own referrer policy (`rel=noreferrer` as `no-referrer`, else `referrerpolicy`) of the link behind
+    /// the last navigation request [`Self::take_navigation_requests_with_replace`] took, once. None: the
+    /// page's policy holds (a script's or a form's navigation, or a link without one).
+    pub fn take_navigation_referrer_policy(&self) -> Option<String> {
+        self.dom_host.borrow_mut().take_navigation_referrer_policy()
     }
 
     /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]

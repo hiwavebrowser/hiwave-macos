@@ -2520,7 +2520,13 @@ mod tests {
         let m = module(&p, &loader(), &s.url("/m.js")).await.expect("module");
         assert_eq!(m.source, "export const a = 1;");
         assert_eq!(m.final_url, s.url("/m.js"));
-        assert_eq!(s.seen()[0].headers.get("origin"), None, "same-origin GET carries no Origin");
+        // A module script is a CORS request: Chrome 148 sends Origin even same-origin (chrome-148.json `/r/module.js`).
+        let origin = s.url("/").origin().ascii_serialization();
+        assert_eq!(
+            s.seen()[0].headers.get("origin").map(String::as_str),
+            Some(origin.as_str()),
+            "a same-origin module request carries the page's Origin"
+        );
     }
 
     #[tokio::test]
