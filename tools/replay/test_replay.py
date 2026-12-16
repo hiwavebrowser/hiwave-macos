@@ -78,7 +78,8 @@ class RunBusterTests(unittest.TestCase):
         for url, key in (("https://www.instagram.com/ajax/bz?__a=1&__s=abc%3Adef%3Aghi", "__s"),
                          ("https://www.bing.com/fd/ls/l?IG=1F&Type=Event&DATA=%7B%22a%22%3A1%7D", "DATA"),
                          ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "rt"),
-                         ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "t")):
+                         ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "t"),
+                         ("https://www.google.com/gen_204?s=web&zx=1765900000000&ei=E1", "zx")):
             other = url.replace("%s=" % key, "%s=x9" % key, 1)
             self.assertEqual(normalize_url(url), normalize_url(other), url)
             from urllib.parse import parse_qsl, urlparse
