@@ -1,6 +1,14 @@
-"""Preflight review checks (rule 10, rule 8): a member must not be a draft, and must carry an R1 CLEAR on its
-current head, or on an older head of its branch when every commit after that head is a merge of develop.
-Each has a per-member override in the batch config (`allow_draft = true`, `allow_no_r1 = true`).
+"""Preflight review checks (rule 10, rule 8): a member must not be a draft, and must carry an R1 CLEAR and an
+R2 PASS on its current head, or on an older head of its branch when every commit after that head is a merge of
+develop. Each has a per-member override in the batch config (`allow_draft = true`, `allow_no_r1 = true`,
+`allow_no_r2 = true`).
+
+R2 (GATE-R2-FROM-REVIEWS) is read from the reviews, never from the r2-pass/r2-fail labels, which a bot flips
+and which are display only. An R2 verdict is a review or PR comment whose first line opens "R2 PASS" or
+"R2 FAIL" ("R2 FAIL (head <sha>)", "**R2 PASS** (re-review at <sha>; previous FAIL <id>)", "Delta R2: PASS @
+<sha>"). A review's head is its commit; a comment's is the first sha on its first line. The automation's
+"R2-STAMP: PASS @ <sha>" is not an R2 verdict, and neither is an APPROVED review. The latest R2 on the head or an
+accepted older head decides, as for R1.
 
 An R1 verdict is an APPROVED review (CLEAR) or CHANGES_REQUESTED review (HOLD), or a review or PR comment whose
 first line reads like "**Prometheus R1: CLEAR WITH NITS** @ `abc1234`", "**Atlas delta R1: CLEAR**",
@@ -35,6 +43,9 @@ BARE_VERDICT = re.compile(r"^(?:[Dd]elta\s+)?(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJE
 # come within the first five lines and give at least 9 hex characters.
 BARE_LINE = re.compile(r"^(?:[Dd]elta\s+)?(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT)(?:\s+WITH\s+NITS)?\.?$")
 FOR_HEAD = re.compile(r"^(?:[Dd]elta\s+)?R1 for head\s+`?([0-9a-f]{9,40})\b")
+# GATE-R2-FROM-REVIEWS: "R2" stands alone (not "R2-STAMP", not the label "r2-pass") and the verdict comes straight
+# after it, its punctuation or one parenthetical, upper case.
+R2_VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:[Dd]elta\s+)?R2(?![-\w])(?:\s*\([^()\n]{0,60}\))?\s*[:\u2014-]?\s*(PASS|FAIL)\b")
 AT_SHA = re.compile(r"(?:@|headRefOid:)\s*`?([0-9a-f]{7,40})\b")
 ANY_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])([0-9a-f]{7,40})\b")
 
@@ -89,11 +100,36 @@ def verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
     return sorted(out)
 
 
+def r2_verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
+    """[(time, PASS|FAIL, sha or None)] from a `gh pr view --json reviews,comments` document (GATE-R2-FROM-REVIEWS)."""
+    out = []
+    for r in pr.get("reviews") or []:
+        m = R2_VERDICT.match(first_line(r.get("body")))
+        if m:
+            out.append((r.get("submittedAt") or "", m.group(1), (r.get("commit") or {}).get("oid")))
+    for c in pr.get("comments") or []:
+        line = first_line(c.get("body"))
+        m = R2_VERDICT.match(line)
+        sha = (AT_SHA.search(line) or ANY_SHA.search(line)) if m else None
+        if m and sha:
+            out.append((c.get("createdAt") or "", m.group(1), sha.group(1)))
+    return sorted(out)
+
+
 def r1_ok(pr: dict, head: str, is_ancestor, develop_merge=None, after=None) -> tuple[bool, str]:
     """(ok, why). `is_ancestor(sha, head)`: sha is head or an ancestor of it. An older head counts only when
     every commit after it (`after(sha, head)`) is a merge of develop (`develop_merge(commit)`)."""
+    return _latest_ok("R1", "CLEAR", verdicts(pr), head, is_ancestor, develop_merge, after)
+
+
+def r2_ok(pr: dict, head: str, is_ancestor, develop_merge=None, after=None) -> tuple[bool, str]:
+    """(ok, why): the latest R2 on the head, or on an older head as r1_ok accepts one, is a PASS."""
+    return _latest_ok("R2", "PASS", r2_verdicts(pr), head, is_ancestor, develop_merge, after)
+
+
+def _latest_ok(kind, good, found, head, is_ancestor, develop_merge, after) -> tuple[bool, str]:
     on = []
-    for t, v, s in verdicts(pr):
+    for t, v, s in found:
         if not s:
             continue
         if head.startswith(s):
@@ -106,9 +142,9 @@ def r1_ok(pr: dict, head: str, is_ancestor, develop_merge=None, after=None) -> t
                 on.append((t, "OLDER-HEAD", s, " (R1 is on an older head; %d commit(s) after it are not develop merges)"
                            % sum(1 for c in extra if not (develop_merge and develop_merge(c)))))
     if not on:
-        return False, "no R1 verdict on %s or an older head of it" % head[:8]
+        return False, "no %s verdict on %s or an older head of it" % (kind, head[:8])
     t, v, s, note = on[-1]
-    return (v == "CLEAR"), "latest R1 %s @ %s (%s)%s" % (v, s[:8], t, note)
+    return (v == good), "latest %s %s @ %s (%s)%s" % (kind, v, s[:8], t, note)
 
 
 def commits_after(wt, sha: str, head: str) -> list[str]:
@@ -141,4 +177,13 @@ def check(member, doc: dict, is_ancestor, develop_merge=None, after=None) -> lis
         ok, why = r1_ok(doc, member.head, is_ancestor, develop_merge, after)
         if not ok:
             probs.append("#%d has no R1 CLEAR on its head: %s (`allow_no_r1 = true` overrides)" % (member.pr, why))
+    probs += r2_problems(member, doc, is_ancestor, develop_merge, after)
     return probs
+
+
+def r2_problems(member, doc: dict, is_ancestor, develop_merge=None, after=None) -> list[str]:
+    if getattr(member, "allow_no_r2", False):
+        return []
+    ok, why = r2_ok(doc, member.head, is_ancestor, develop_merge, after)
+    return [] if ok else ["#%d has no R2 PASS on its head: %s (labels are display only; `allow_no_r2 = true` overrides)"
+                          % (member.pr, why)]
