@@ -5434,7 +5434,7 @@ Connection: close
              style=\"display:block;width:100px;height:40px\" onclick=\"event.preventDefault()\">x</a></body></html>",
         );
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
-        let actions = parse_actions(r#"[{"type":"click","selector":"#l"},{"type":"follow","ms":100}]"#).expect("actions parse");
+        let actions = parse_actions(r##"[{"type":"click","selector":"#l"},{"type":"follow","ms":100}]"##).expect("actions parse");
         let mut result = CaptureResult::new(&parsed(&[]));
         execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
         let res = &result.action_results.as_ref().expect("action results")[1];
