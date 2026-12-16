@@ -69,6 +69,8 @@ mod web_components_tests;
 #[cfg(test)]
 mod web_streams_tests;
 #[cfg(test)]
+mod web_trusted_types_tests;
+#[cfg(test)]
 mod web_interfaces_tests;
 #[cfg(test)]
 mod web_mse_tests;

@@ -1,0 +1,220 @@
+{
+ "chrome": "Chrome/148.0.7778.216",
+ "cases": [
+  {
+   "name": "typeof factory",
+   "src": "typeof trustedTypes",
+   "value": "object"
+  },
+  {
+   "name": "factory tag",
+   "src": "Object.prototype.toString.call(trustedTypes)",
+   "value": "[object TrustedTypePolicyFactory]"
+  },
+  {
+   "name": "ctor names",
+   "src": "[typeof TrustedTypePolicyFactory, typeof TrustedTypePolicy, typeof TrustedHTML, typeof TrustedScript, typeof TrustedScriptURL].join()",
+   "value": "function,function,function,function,function"
+  },
+  {
+   "name": "factory proto keys",
+   "src": "Object.getOwnPropertyNames(TrustedTypePolicyFactory.prototype).sort().join()",
+   "value": "constructor,createPolicy,defaultPolicy,emptyHTML,emptyScript,getAttributeType,getPropertyType,getTypeMapping,isHTML,isScript,isScriptURL"
+  },
+  {
+   "name": "policy proto keys",
+   "src": "Object.getOwnPropertyNames(TrustedTypePolicy.prototype).sort().join()",
+   "value": "constructor,createHTML,createScript,createScriptURL,name"
+  },
+  {
+   "name": "html proto keys",
+   "src": "Object.getOwnPropertyNames(TrustedHTML.prototype).sort().join()",
+   "value": "constructor,toJSON,toString"
+  },
+  {
+   "name": "script url proto keys",
+   "src": "Object.getOwnPropertyNames(TrustedScriptURL.prototype).sort().join()",
+   "value": "constructor,toJSON,toString"
+  },
+  {
+   "name": "createHTML",
+   "src": "var p = trustedTypes.createPolicy('p1', {createHTML: s => s + '!'}); var h = p.createHTML('x'); [p.name, String(h), h instanceof TrustedHTML, trustedTypes.isHTML(h), trustedTypes.isHTML('x'), trustedTypes.isScript(h), JSON.stringify(h), Object.prototype.toString.call(h), Object.prototype.toString.call(p)].join('|')",
+   "value": "p1|x!|true|true|false|false|\"x!\"|[object TrustedHTML]|[object TrustedTypePolicy]"
+  },
+  {
+   "name": "missing creator",
+   "src": "var p = trustedTypes.createPolicy('p2', {createHTML: s => s}); try { p.createScript('x'); 'no throw' } catch (e) { e.name }",
+   "value": "TypeError"
+  },
+  {
+   "name": "no options",
+   "src": "var p = trustedTypes.createPolicy('p3'); try { p.createHTML('x'); 'no throw' } catch (e) { e.name }",
+   "value": "TypeError"
+  },
+  {
+   "name": "dup name",
+   "src": "trustedTypes.createPolicy('dup', {}); try { trustedTypes.createPolicy('dup', {}); 'no throw' } catch (e) { e.name }",
+   "value": "no throw"
+  },
+  {
+   "name": "default policy",
+   "src": "var before = trustedTypes.defaultPolicy; var d = trustedTypes.createPolicy('default', {createHTML: s => s}); [before, d.name, trustedTypes.defaultPolicy === d].join('|')",
+   "value": "|default|true"
+  },
+  {
+   "name": "default twice",
+   "src": "try { trustedTypes.createPolicy('default', {}); 'no throw' } catch (e) { e.name }",
+   "value": "TypeError"
+  },
+  {
+   "name": "empty",
+   "src": "[JSON.stringify(String(trustedTypes.emptyHTML)), trustedTypes.isHTML(trustedTypes.emptyHTML), trustedTypes.isScript(trustedTypes.emptyScript), String(trustedTypes.emptyScript)].join('|')",
+   "value": "\"\"|true|true|"
+  },
+  {
+   "name": "attr types",
+   "src": "[trustedTypes.getAttributeType('script','src'), trustedTypes.getAttributeType('img','src'), trustedTypes.getAttributeType('iframe','srcdoc'), trustedTypes.getAttributeType('div','onclick')].join('|')",
+   "value": "TrustedScriptURL||TrustedHTML|TrustedScript"
+  },
+  {
+   "name": "prop types",
+   "src": "[trustedTypes.getPropertyType('div','innerHTML'), trustedTypes.getPropertyType('div','outerHTML'), trustedTypes.getPropertyType('script','text'), trustedTypes.getPropertyType('script','src'), trustedTypes.getPropertyType('div','id')].join('|')",
+   "value": "TrustedHTML|TrustedHTML|TrustedScript|TrustedScriptURL|"
+  },
+  {
+   "name": "illegal ctor",
+   "src": "try { new TrustedHTML(); 'no throw' } catch (e) { e.name + ':' + e.message }",
+   "value": "TypeError:Failed to construct 'TrustedHTML': Illegal constructor"
+  },
+  {
+   "name": "extra args",
+   "src": "var seen; var p = trustedTypes.createPolicy('p4', {createHTML: function() { seen = [].slice.call(arguments).join(','); return 'r' }}); p.createHTML('a', 1, 2); seen",
+   "value": "a,1,2"
+  },
+  {
+   "name": "callback throws",
+   "src": "var p = trustedTypes.createPolicy('p5', {createHTML: () => { throw new RangeError('boom') }}); try { p.createHTML('a') } catch (e) { e.name }",
+   "value": "RangeError"
+  },
+  {
+   "name": "callback returns null",
+   "src": "var p = trustedTypes.createPolicy('p6', {createHTML: () => null}); String(p.createHTML('a')) + '|' + typeof p.createHTML('a')",
+   "value": "|object"
+  },
+  {
+   "name": "callback returns number",
+   "src": "var p = trustedTypes.createPolicy('p7', {createHTML: () => 5}); String(p.createHTML('a'))",
+   "value": "5"
+  },
+  {
+   "name": "bad option",
+   "src": "try { trustedTypes.createPolicy('p8', {createHTML: 1}); 'no throw' } catch (e) { e.name }",
+   "value": "TypeError"
+  },
+  {
+   "name": "innerHTML trusted",
+   "src": "var p = trustedTypes.createPolicy('p9', {createHTML: s => '<b>' + s + '</b>'}); var d = document.createElement('div'); d.innerHTML = p.createHTML('q'); d.innerHTML",
+   "value": "<b>q</b>"
+  },
+  {
+   "name": "innerHTML object",
+   "src": "var d = document.createElement('div'); d.innerHTML = {toString() { return '<i>o</i>' }}; d.innerHTML",
+   "value": "<i>o</i>"
+  },
+  {
+   "name": "script text",
+   "src": "var p = trustedTypes.createPolicy('p10', {createScript: s => s}); var s = document.createElement('script'); s.text = p.createScript('window.__ran = 1'); document.head.appendChild(s); String(window.__ran)",
+   "value": "1"
+  },
+  {
+   "name": "name types",
+   "src": "[typeof trustedTypes.createPolicy('n1', {}).name, trustedTypes.createPolicy('', {}).name === ''].join()",
+   "value": "string,true"
+  },
+  {
+   "name": "policy frozen",
+   "src": "var p = trustedTypes.createPolicy('fz', {createHTML: s => s}); [Object.isFrozen(p), Object.isFrozen(p.createHTML('a')), Object.getOwnPropertyNames(p).join()].join('|')",
+   "value": "false|false|"
+  },
+  {
+   "name": "factory toString",
+   "src": "String(trustedTypes)",
+   "value": "[object TrustedTypePolicyFactory]"
+  },
+  {
+   "name": "createPolicy len",
+   "src": "[trustedTypes.createPolicy.length, TrustedTypePolicy.prototype.createHTML.length].join()",
+   "value": "1,1"
+  },
+  {
+   "name": "window.trustedTypes desc",
+   "src": "var d = Object.getOwnPropertyDescriptor(window, 'trustedTypes'); [typeof d.get, d.enumerable, d.configurable, d.set === undefined].join()",
+   "value": "function,true,true,true"
+  },
+  {
+   "name": "callback this",
+   "src": "var o = {createHTML: function() { 'use strict'; return String(this === o) }}; var p = trustedTypes.createPolicy('th1', o); String(p.createHTML('a'))",
+   "value": "false"
+  },
+  {
+   "name": "callback this undefined",
+   "src": "var p = trustedTypes.createPolicy('th2', {createHTML: function() { 'use strict'; return typeof this }}); String(p.createHTML('a'))",
+   "value": "undefined"
+  },
+  {
+   "name": "more prop types",
+   "src": "[trustedTypes.getPropertyType('script','textContent'), trustedTypes.getPropertyType('script','innerText'), trustedTypes.getPropertyType('iframe','srcdoc'), trustedTypes.getPropertyType('iframe','src'), trustedTypes.getPropertyType('embed','src'), trustedTypes.getPropertyType('object','data'), trustedTypes.getPropertyType('div','textContent'), trustedTypes.getPropertyType('SCRIPT','src'), trustedTypes.getPropertyType('div','INNERHTML')].join('|')",
+   "value": "TrustedScript|TrustedScript|TrustedHTML||TrustedScriptURL|TrustedScriptURL||TrustedScriptURL|"
+  },
+  {
+   "name": "more attr types",
+   "src": "[trustedTypes.getAttributeType('SCRIPT','SRC'), trustedTypes.getAttributeType('script','href'), trustedTypes.getAttributeType('iframe','src'), trustedTypes.getAttributeType('a','onclick'), trustedTypes.getAttributeType('div','ONCLICK'), trustedTypes.getAttributeType('div','innerHTML')].join('|')",
+   "value": "TrustedScriptURL|||TrustedScript|TrustedScript|"
+  },
+  {
+   "name": "svg script",
+   "src": "[trustedTypes.getAttributeType('script','href','http://www.w3.org/2000/svg'), trustedTypes.getAttributeType('script','href','http://www.w3.org/2000/svg','http://www.w3.org/1999/xlink'), trustedTypes.getAttributeType('script','src','http://www.w3.org/2000/svg')].join('|')",
+   "value": "TrustedScriptURL|TrustedScriptURL|"
+  },
+  {
+   "name": "name coercion",
+   "src": "var p = trustedTypes.createPolicy(12, {}); p.name + '|' + typeof p.name",
+   "value": "12|string"
+  },
+  {
+   "name": "insertAdjacentHTML",
+   "src": "var d = document.createElement('div'); d.insertAdjacentHTML('beforeend', trustedTypes.createPolicy('iah', {createHTML: s => s}).createHTML('<u>z</u>')); d.innerHTML",
+   "value": "<u>z</u>"
+  },
+  {
+   "name": "valueOf identity",
+   "src": "var p = trustedTypes.createPolicy('vo', {createHTML: s => s}); var h = p.createHTML('a'); [h.valueOf() === h, h == 'a', h === 'a', ('' + h) === 'a'].join()",
+   "value": "true,true,false,true"
+  },
+  {
+   "name": "isHTML of fake",
+   "src": "trustedTypes.isHTML({toString() { return 'x' }}) + '|' + trustedTypes.isHTML(null) + '|' + trustedTypes.isHTML(undefined)",
+   "value": "false|false|false"
+  },
+  {
+   "name": "emptyHTML identity",
+   "src": "String(trustedTypes.emptyHTML === trustedTypes.emptyHTML)",
+   "value": "true"
+  },
+  {
+   "name": "embed object attr",
+   "src": "[trustedTypes.getAttributeType('embed','src'), trustedTypes.getAttributeType('object','data'), trustedTypes.getAttributeType('object','codebase'), trustedTypes.getAttributeType('base','href')].join('|')",
+   "value": "TrustedScriptURL|TrustedScriptURL|TrustedScriptURL|"
+  },
+  {
+   "name": "toJSON",
+   "src": "var p = trustedTypes.createPolicy('tj', {createScriptURL: s => s}); var u = p.createScriptURL('https://x/y.js'); [u.toJSON(), u.toString(), typeof u.valueOf(), '' + u].join('|')",
+   "value": "https://x/y.js|https://x/y.js|object|https://x/y.js"
+  },
+  {
+   "name": "getTypeMapping",
+   "src": "String(trustedTypes.getTypeMapping('div'))",
+   "value": "null"
+  }
+ ]
+}
