@@ -53,6 +53,7 @@ on a stale index or a `## Patch` section here.
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)
 - [js-perf2-index-access](patches/js-perf2-index-access.md): `a[i]` and `a[i] = v` without the general path (`js-perf2`, item 2)
 - [js-perf2-register-copies](patches/js-perf2-register-copies.md): fewer register copies in the bytecode compiler (`js-perf2`, item 6)
+- [label-set-continue](patches/label-set-continue.md): `continue` by an outer label of a stacked label set (`label-set-continue`)
 - [map-delete](patches/map-delete.md): a Map or Set delete is O(1) (`map-delete`)
 - [namespace-trace](patches/namespace-trace.md): a module namespace's binding cache is traced (`namespace-trace`)
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)
