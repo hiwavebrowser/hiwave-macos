@@ -18369,9 +18369,24 @@ impl layout_ctx::LayoutCtx {
                         .then(|| self.with_building_lay(|lay| lay.media_sizes.borrow().get(&node.id.raw()).cloned()))
                         .flatten()
                         .flatten();
-                    let (url, natural_width, natural_height) = match video_size {
-                        Some((w, h, key)) => (key, w as f32, h as f32),
-                        None => (
+                    // A video with no media yet and a loaded `poster` is the poster's size and ratio (Chrome 148: a
+                    // 40x30 poster is a 40x30 box, 268 wide gives 268x201); one whose poster is missing or broken
+                    // stays 300x150 with no ratio.
+                    let poster = (tag_lower == "video" && video_size.is_none())
+                        .then(|| attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty()))
+                        .flatten()
+                        .and_then(|p| self.resolve_resource_url(p))
+                        .and_then(|u| self.image_manager.get_cached(&u).map(|img| (u.to_string(), img)))
+                        .map(|(u, img)| (u, img.natural_width as f32, img.natural_height as f32))
+                        .filter(|(_, w, h)| *w > 0.0 && *h > 0.0);
+                    let has_poster = attributes.get("poster").is_some_and(|p| !p.trim().is_empty());
+                    if tag_lower == "video" && video_size.is_none() && has_poster {
+                        note_tree_unusable();
+                    }
+                    let (url, natural_width, natural_height) = match (video_size, poster) {
+                        (Some((w, h, key)), _) => (key, w as f32, h as f32),
+                        (None, Some(poster)) => poster,
+                        (None, None) => (
                             format!("{}{}:{}", rustkit_layout::NO_RATIO_KEY_PREFIX, tag_lower, node.id.raw()),
                             300.0,
                             if tag_lower == "video" { 150.0 } else { 54.0 },
@@ -25757,6 +25772,23 @@ impl Engine {
             .collect()
     }
 
+    /// The `poster` of every `<video>` that names one: a video with no media is sized by it.
+    fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
+        let mut posters = Vec::new();
+        for video in document.get_elements_by_tag_name_shadow_including("video") {
+            let NodeType::Element { attributes, .. } = &video.node_type else { continue };
+            let Some(src) = attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty()) else { continue };
+            let resolved = match base_url {
+                Some(base) => base.join(src).ok(),
+                None => Url::parse(src).ok(),
+            };
+            if let Some(url) = resolved {
+                posters.push((src.to_string(), url));
+            }
+        }
+        posters
+    }
+
     /// Every `<img>` that names an image: its raw NodeId, the source as
     /// written, and that resolved.
     fn img_elements(document: &Document, base_url: Option<&Url>, env: &image_source::Env) -> Vec<(usize, String, Url)> {
@@ -26271,6 +26303,7 @@ impl Engine {
             offscreen.remove(url);
         }
         images.extend(backgrounds);
+        images.extend(Self::video_posters(document.as_ref(), base_url));
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
         }
@@ -55759,6 +55792,16 @@ fn positioning_disabled() -> bool {
 fn pseudo_positioning_disabled() -> bool {
     static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SET.get_or_init(|| std::env::var("RK_NO_PSEUDO_POS").is_ok())
+}
+
+/// A recording build's tree is not kept for the next one: a box in it takes its size from something a reused tree
+/// cannot refresh (a `<video>`'s poster, which loads between two builds).
+fn note_tree_unusable() {
+    STYLE_MEMO.with(|m| {
+        if let Some(memo) = m.borrow_mut().as_mut() {
+            memo.tree_unusable = true;
+        }
+    });
 }
 
 /// A recording build with tree reuse on notes each `<img>` box's size
