@@ -1311,7 +1311,8 @@ fn decode_content_encoding_capped(
 
     let mut out = Vec::new();
     let result = match encoding.as_str() {
-        "gzip" | "x-gzip" => flate2::read::MultiGzDecoder::new(&body[..]).take(limit).read_to_end(&mut out),
+        // GZIP-FIRST-MEMBER: the first member only, as Chrome 148 (what follows it is ignored, not decoded or an error).
+        "gzip" | "x-gzip" => flate2::read::GzDecoder::new(&body[..]).take(limit).read_to_end(&mut out),
         // "deflate" is zlib-wrapped per RFC 9110, but some servers send raw
         // deflate; browsers accept both.
         "deflate" => match flate2::read::ZlibDecoder::new(&body[..]).take(limit).read_to_end(&mut out) {
