@@ -129,15 +129,44 @@
     function optionDisabled(o) {
         return o.hasAttribute('disabled') || (o.parentNode && o.parentNode.localName === 'optgroup' && o.parentNode.hasAttribute('disabled'));
     }
-    function textDir(el) {
+    var RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, LTR_CHAR = /[A-Za-z\u00C0-\u058F\u0900-\uFB1C]/;
+    // The directionality of a control's value: its own or nearest `dir` of ltr/rtl; `dir=auto` on the control itself
+    // reads the first strong character of the value (an ancestor's auto reads as ltr).
+    function textDir(el, value) {
         for (var p = el; p && p.nodeType === 1; p = p.parentNode) {
             var d = p.getAttribute('dir');
-            if (d !== null && /^(ltr|rtl)$/i.test(d)) return d.toLowerCase();
+            if (d === null) continue;
+            d = d.toLowerCase();
+            if (d === 'ltr' || d === 'rtl') return d;
+            if (d === 'auto' && p === el) {
+                for (var i = 0; i < value.length; i++) {
+                    if (RTL_CHAR.test(value[i])) return 'rtl';
+                    if (LTR_CHAR.test(value[i])) return 'ltr';
+                }
+                return 'ltr';
+            }
         }
         return 'ltr';
     }
-    var DIRNAME_TYPES = /^(text|search|tel|url|email)$/;
+    var DIRNAME_TYPES = /^(text|search|tel|url|email|password|hidden)$/;
     var KNOWN_TYPES = /^(hidden|text|search|tel|url|email|password|date|month|week|time|datetime-local|number|range|color|checkbox|radio|file|submit|image|reset|button)$/;
+    function isSubmitButton(el) {
+        if (!el || el.nodeType !== 1) return false;
+        var t = String(el.getAttribute('type') || '').trim().toLowerCase();
+        if (el.localName === 'button') return t !== 'button' && t !== 'reset';
+        return el.localName === 'input' && (t === 'submit' || t === 'image');
+    }
+    // The entries of the submitter: a button's value, an input's value or "Submit", an image button's click point.
+    function submitterEntries(el) {
+        if (el.hasAttribute('disabled') || inDisabledFieldset(el)) return [];
+        var name = el.getAttribute('name');
+        if (el.localName === 'input' && String(el.getAttribute('type')).trim().toLowerCase() === 'image') {
+            return name ? [[name + '.x', '0'], [name + '.y', '0']] : [['x', '0'], ['y', '0']];
+        }
+        if (!name) return [];
+        if (el.localName === 'input') return [[name, el.hasAttribute('value') ? el.getAttribute('value') : 'Submit']];
+        return [[name, el.hasAttribute('value') ? el.getAttribute('value') : '']];
+    }
     function controlEntries(el) {
         var tag = el.localName, name = el.getAttribute('name');
         if (!name || el.hasAttribute('disabled') || inDisabledFieldset(el)) return [];
@@ -152,8 +181,9 @@
             return out;
         }
         if (tag === 'textarea') {
-            out.push([name, String(el.value).replace(/\r\n?/g, '\n')]);
-            if (el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el)]);
+            var tv = String(el.value).replace(/\r\n?/g, '\n');
+            out.push([name, tv]);
+            if (el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el, tv)]);
             return out;
         }
         if (tag !== 'input') return out;
@@ -178,26 +208,40 @@
             v = String(hi < lo ? lo : lo + (hi - lo) / 2);
         }
         out.push([name, v]);
-        if (DIRNAME_TYPES.test(type) && el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el)]);
+        if (DIRNAME_TYPES.test(type) && el.hasAttribute('dirname')) out.push([el.getAttribute('dirname'), textDir(el, v)]);
         return out;
     }
-    function entryGroups(form) {
+    function entryGroups(form, submitter) {
         var els = form.elements || (form.querySelectorAll ? form.querySelectorAll('input, select, textarea') : []);
         var groups = [];
         for (var i = 0; i < els.length; i++) {
+            if (submitter && els[i] === submitter) continue;
             var tag = els[i].localName;
             if (tag !== 'input' && tag !== 'select' && tag !== 'textarea') continue;
             var e = controlEntries(els[i]);
             if (e.length) groups.push({ el: els[i], entries: e });
         }
+        if (submitter) {
+            var se = submitterEntries(submitter), at = groups.length;
+            if (se.length) {
+                for (var k = 0; k < groups.length; k++) {
+                    if (submitter.compareDocumentPosition(groups[k].el) & 4) { at = k; break; }
+                }
+                groups.splice(at, 0, { el: submitter, entries: se });
+            }
+        }
         return groups;
     }
     if (typeof __rk !== 'undefined') __rk.formEntries = entryGroups;
-    function FormData(form) {
+    function FormData(form, submitter) {
         if (!(this instanceof FormData)) throw new TypeError("Failed to construct 'FormData': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
         Object.defineProperty(this, ENTRIES, { value: [], writable: true });
         if (form !== undefined && form !== null) {
-            var groups = entryGroups(form), self = this;
+            if (submitter !== undefined && submitter !== null) {
+                if (!isSubmitButton(submitter)) throw new TypeError("Failed to construct 'FormData': The specified element is not a submit button.");
+                if (submitter.form !== form) throw domError("Failed to construct 'FormData': The specified element is not owned by this form element.", 'NotFoundError');
+            } else submitter = null;
+            var groups = entryGroups(form, submitter), self = this;
             groups.forEach(function (gr) { gr.entries.forEach(function (e) { self[ENTRIES].push([e[0], e[1]]); }); });
         }
     }
