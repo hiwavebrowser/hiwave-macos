@@ -682,7 +682,8 @@ def stage_ab(ctx) -> bool:
     if mode == "live":
         return ab_live(ctx, sites, A, B)
     import datetime
-    changed = replayset.requests_changed(git(ctx, "diff", "--name-only", ctx.batch.base, "HEAD").split())
+    changed = replayset.requests_changed(git(ctx, "diff", "--name-only", ctx.batch.base, "HEAD").split(),
+                                         git(ctx, "diff", "-U0", ctx.batch.base, "HEAD", "--", "*.rs"))
     set_dir, man = replayset.latest(ctx.store.root, datetime.datetime.now())
     if set_dir is None:
         verdicts, live_why = {}, {s["id"]: man for s in sites}
@@ -703,10 +704,11 @@ def stage_ab(ctx) -> bool:
 
 def live_sites(sites, verdicts, live_why, changed):
     """The sites the replay A/B leaves to the live one: every site when the batch changes what we request, else
-    those with no fresh, intact recording and those whose candidate asked for something the set does not hold."""
+    those with no fresh, intact recording, those whose candidate asked for something the set does not hold, and
+    those not comparable on replay (#1959 R2: never left at a plain NOTE)."""
     if changed:
         return list(sites)
-    return [s for s in sites if s["id"] in live_why or verdicts.get(s["id"], ("",))[0] == "requests"]
+    return [s for s in sites if s["id"] in live_why or verdicts.get(s["id"], ("",))[0] in ("requests", "not-comparable")]
 
 
 def replay_judge_lines(verdicts, live_why, changed, judged, movers_allowed):
@@ -756,7 +758,8 @@ def ab_replay_pass(ctx, sites, A, B, set_dir, man):
             res = realsite_har.replay_site(har, None, binary, Path(out).resolve(), Path(ctx.store.replay_server).resolve())
             frame = out / "rustkit.ppm"
             shots.append(ppm_pixels(frame) if frame.exists() else None)
-            misses.append(int(res.get("misses") or 0))
+            mf = Path(out) / "misses.txt"
+            misses.append({l.strip() for l in mf.read_text(errors="replace").splitlines() if l.strip()} if mf.exists() else set())
             cuts.append(res.get("not_comparable"))
             if not frame.exists():
                 errors.append("%s%d %s" % ("ABAB"[i], i, str(res.get("error") or res.get("status") or "no frame")[:80]))
@@ -766,7 +769,7 @@ def ab_replay_pass(ctx, sites, A, B, set_dir, man):
         if errors:   # say why a capture has no frame, so a failed replay is never a bare NOT COMPARABLE
             verdicts[s["id"]] = (verdicts[s["id"]][0], verdicts[s["id"]][1] + " (" + "; ".join(errors) + ")")
         with open(table, "a") as f:
-            f.write("%s  misses %s\n" % (line, "/".join(map(str, misses))))
+            f.write("%s  misses %s\n" % (line, "/".join(str(len(m)) for m in misses)))
         ctx.note("%s  -> %s" % (line, verdicts[s["id"]][1]))
     (ctx.dir / "ab-replay.json").write_text(json.dumps({k: list(v) for k, v in verdicts.items()}, indent=1))
     return verdicts, live_why

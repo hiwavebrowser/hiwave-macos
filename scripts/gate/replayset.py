@@ -15,11 +15,14 @@ arms load the same bytes, so live variance cannot move the A/B at all:
   its own nondeterminism (timers, Math.random, Date, scheduling), so a difference is real only when it
   reproduces: each arm identical with itself and the arms apart is a MOVER; an arm that varies with
   itself on the same bytes is ENGINE NONDETERMINISM, a finding (a plan row), never a pass.
-- **Requests.** A candidate whose replay misses more requests than develop's asks for something the
-  set does not hold: REQUESTS CHANGED, and the site is judged live. So is every site, when the batch's
-  diff touches a path in REQUEST_PATHS (what we request: the HTTP stack, request building, identity,
-  encodings, blocking).
-- **Missing or stale.** A site with no fresh, intact recording is judged live, and says so.
+- **Requests.** A candidate that asks for URLs the set does not hold, in both of its runs, where develop
+  asked for none of them (missed-URL sets, not counts): REQUESTS CHANGED, and the site is judged live.
+  Every site is judged live when the batch's diff touches a path in REQUEST_PATHS (what we request: the
+  HTTP stack, request building, identity, encodings, blocking, fetch/XHR, workers), or changes a line that
+  sets a request header anywhere (HEADER_SET): the replay server answers by URL, so a header change
+  would not show as a miss.
+- **Missing, stale or not comparable.** A site with no fresh, intact recording, or whose replay was not
+  comparable (a cut settle, a failed capture), is judged on the live A/B, and says so.
 
 Tested by scripts/tests/test_gate_replayset.py (the script guards: CI's python3 loop and pytest, the gate's
 scripts stage).
@@ -27,6 +30,7 @@ scripts stage).
 from __future__ import annotations
 
 import argparse
+import re
 import datetime as dt
 import gzip
 import hashlib
@@ -43,15 +47,45 @@ REQUEST_PATHS = (
     "crates/rustkit-http/",
     "crates/rustkit-net/",
     "crates/rustkit-common/src/identity.rs",
+    "crates/rustkit-engine/src/script_net.rs",
+    "crates/rustkit-sw/",
+    "crates/rustkit-worker/",
     "crates/hiwave-shield/",
     "crates/hiwave-shield-intercept/",
 )
+# A changed line that sets a request header, in any Rust file (the subresource Accept and Range headers and the
+# form-submit Content-Type and Origin are built in rustkit-engine/src/lib.rs, which is not listed whole: that
+# would send nearly every engine PR live). Test files are left out.
+HEADER_SET = re.compile(r"\.header\(|headers?\.(insert|append)\(")
 STAMP = "%Y-%m-%d-%H%M"
 
 
-def requests_changed(paths: list[str]) -> list[str]:
-    """The changed paths that alter what we request (REQUEST_PATHS)."""
-    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in REQUEST_PATHS))
+def _is_test(path: str) -> bool:
+    return path.endswith("_tests.rs") or path.endswith("_test.rs") or "/tests/" in path
+
+
+def requests_changed(paths: list[str], diff: str = "") -> list[str]:
+    """What in the batch changes what we request: paths under REQUEST_PATHS, and files where a changed line
+    (`diff`, a unified diff) sets a request header (HEADER_SET), named "<file> (sets a request header)"."""
+    out = {p for p in paths if any(p == r or p.startswith(r) for r in REQUEST_PATHS)}
+    current = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[4:].split("/", 1)[1] if line[4:].startswith(("a/", "b/")) else None
+            continue
+        if line.startswith("--- ") or not current or not current.endswith(".rs") or _is_test(current):
+            continue
+        if line[:1] in "+-" and HEADER_SET.search(line[1:]) and current not in out:
+            out.add(current + " (sets a request header)")
+    return sorted(out)
+
+
+def new_misses(misses: list[set]) -> set:
+    """The URLs the candidate missed in both of its runs (B1, B3) and develop in neither (A0, A2): a request
+    change that reproduces, not one run's random URL."""
+    if len(misses) != 4:
+        return set()
+    return (misses[1] & misses[3]) - (misses[0] | misses[2])
 
 
 def sha256(path: Path) -> str:
@@ -93,17 +127,17 @@ def site_har(set_dir: Path, manifest: dict, site: str):
     return har, None
 
 
-def verdict(site: str, row: dict | None, misses: list[int], cut: bool) -> tuple[str, str]:
+def verdict(site: str, row: dict | None, misses: list[set], cut: bool) -> tuple[str, str]:
     """(kind, note) for one site's replay A, B, A, B. `row` is parse.ab_rows' row for the site's table line
-    (None when the line is NOT COMPARABLE), `misses` the four captures' replay misses (A0, B1, A2, B3).
-    kind: requests (judge live), not-comparable, nondeterminism, mover, same."""
-    if len(misses) == 4 and max(misses[1], misses[3]) > max(misses[0], misses[2]):
-        return "requests", "REQUESTS CHANGED: the candidate missed %d request(s) the set does not hold, develop %d: judged live" % (
-            max(misses[1], misses[3]), max(misses[0], misses[2]))
+    (None when the line is NOT COMPARABLE), `misses` the four captures' missed-request sets (A0, B1, A2, B3).
+    kind: requests and not-comparable (both judged live), nondeterminism, mover, same."""
+    new = new_misses(misses)
+    if new:
+        return "requests", "REQUESTS CHANGED: the candidate asked, in both of its runs, for %d URL(s) the set does not hold and develop never asked for: judged live" % len(new)
     if cut or row is None or not row.get("scored"):
-        return "not-comparable", "NOT COMPARABLE on replay"
+        return "not-comparable", "NOT COMPARABLE on replay: judged live"
     if row["failed"]:
-        return "not-comparable", "%d replay capture(s) failed" % row["failed"]
+        return "not-comparable", "%d replay capture(s) failed: judged live" % row["failed"]
     if row["within_a"] > 0.01 or row["within_b"] > 0.01:
         arms = [a for a, w in (("develop", row["within_a"]), ("candidate", row["within_b"])) if w > 0.01]
         return "nondeterminism", "ENGINE NONDETERMINISM: %s differs from itself on the same bytes (within A %.2f%%, within B %.2f%%); a finding for a plan row, not a pass" % (
