@@ -26,12 +26,16 @@ def member(extra=""):
                         % ("a" * 40, "b" * 40, HEAD, extra)).members[0]
 
 
-def comment(body, t="2026-12-01T10:00:00Z"):
-    return {"body": body, "createdAt": t}
+# As `gh pr view --json reviews,comments` gives them: the reviewer account is a COLLABORATOR.
+WHO = {"author": {"login": "petec4244"}, "authorAssociation": "COLLABORATOR"}
 
 
-def rev(body, sha, t="2026-12-01T10:00:00Z", state="COMMENTED"):
-    return {"body": body, "commit": {"oid": sha}, "submittedAt": t, "state": state}
+def comment(body, t="2026-12-01T10:00:00Z", who=WHO):
+    return {"body": body, "createdAt": t, **who}
+
+
+def rev(body, sha, t="2026-12-01T10:00:00Z", state="COMMENTED", who=WHO):
+    return {"body": body, "commit": {"oid": sha}, "submittedAt": t, "state": state, **who}
 
 
 class Verdicts(unittest.TestCase):
@@ -205,6 +209,50 @@ class R2(unittest.TestCase):
                   "reviews": [rev("R2 PASS (head %s)" % HEAD, HEAD)]}
         self.assertEqual(review.check(member(), passed, anc), [])
         self.assertEqual(review.check(member("allow_no_r2 = true"), failed, anc), [])
+
+
+class R2OnFailing1978(unittest.TestCase):
+    """R2 FAIL 6378679253 on #1978: who counts, what may open a verdict, ties and carries."""
+
+    def test_an_outside_account_or_a_bot_is_not_a_verdict_for_r1_or_r2(self):
+        outside = {"author": {"login": "someone"}, "authorAssociation": "NONE"}
+        contributor = {"author": {"login": "someone"}, "authorAssociation": "CONTRIBUTOR"}
+        bot = {"author": {"login": "helper[bot]"}, "authorAssociation": "COLLABORATOR"}
+        for who in (outside, contributor, bot):
+            doc = {"comments": [comment("R2 PASS @ a0208361", who=who), comment("**Atlas R1: CLEAR** @ `a0208361`", who=who)],
+                   "reviews": [rev("R2 PASS (head %s)" % HEAD, HEAD, who=who), rev("lgtm", HEAD, state="APPROVED", who=who)]}
+            self.assertEqual(review.r2_verdicts(doc), [], who)
+            self.assertEqual(review.verdicts(doc), [], who)
+        # Owners and members count, as collaborators do; the PR's author is not excluded.
+        for assoc in ("OWNER", "MEMBER", "COLLABORATOR"):
+            who = {"author": {"login": "petec4244"}, "authorAssociation": assoc}
+            self.assertTrue(review.r2_ok({"comments": [comment("R2 PASS @ a0208361", who=who)]}, HEAD, anc)[0], assoc)
+
+    def test_a_note_with_a_free_first_word_is_not_a_verdict(self):
+        for line in ("Needs R2 PASS @ a0208361", "Awaiting R2 PASS @ a0208361", "No R2 PASS on a0208361 yet",
+                     "Without R2 FAIL @ a0208361", "Needs R1 CLEAR @ a0208361", "Awaiting R1: CLEAR @ a0208361"):
+            doc = {"comments": [comment(line)], "reviews": [rev(line, HEAD)]}
+            self.assertEqual(review.r2_verdicts(doc), [], line)
+            self.assertEqual(review.verdicts(doc), [], line)
+        for line, want in (("Delta R2 PASS @ a0208361", "PASS"), ("Prometheus R2: FAIL @ a0208361", "FAIL")):
+            self.assertEqual([v for _, v, _ in review.r2_verdicts({"comments": [comment(line)]})], [want], line)
+
+    def test_a_failing_verdict_wins_an_exact_time_tie(self):
+        t = "2026-12-01T10:00:00Z"
+        doc = {"reviews": [rev("R2 FAIL (head %s)" % HEAD, HEAD, t), rev("R2 PASS (head %s)" % HEAD, HEAD, t)]}
+        self.assertFalse(review.r2_ok(doc, HEAD, anc)[0])
+        doc = {"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`", t), comment("**Talos R1: HOLD** @ `a0208361`", t)]}
+        self.assertFalse(review.r1_ok(doc, HEAD, anc)[0])
+
+    def test_a_carry_counts_for_the_sha_after_the_last_at(self):
+        carry = ("R2 PASS (6377000001 at 1fe52f8a0) and R1 CLEAR (6377000002 at 1fe52f8a0) carried forward (Atlas) "
+                 "@ a0208361c")
+        doc = {"comments": [comment(carry)]}
+        self.assertEqual([(v, s) for _, v, s in review.r2_verdicts(doc)], [("PASS", "a0208361c")])
+        self.assertEqual([(v, s) for _, v, s in review.verdicts(doc)], [("CLEAR", "a0208361c")])
+        self.assertTrue(review.r2_ok(doc, HEAD, lambda s, h: h.startswith(s))[0])
+        self.assertTrue(review.r1_ok(doc, HEAD, lambda s, h: h.startswith(s))[0])
+        self.assertEqual(review.check(member(), {"isDraft": False, **doc}, lambda s, h: h.startswith(s)), [])
 
 
 class Check(unittest.TestCase):
