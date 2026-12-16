@@ -211,6 +211,9 @@ if cmd == "movie" {
 // not push the rest of the gesture later.
 struct WheelStep { let phase: String; let dy: Double; let tMs: Double; let checks: [String] }
 
+// Repeated right before every post (#1952 R2): cheap, and closest to the moment the event goes out.
+let POST_CHECKS = ["frontmost", "cursor"]
+
 // #1952 R2: something can come forward mid-gesture (a notification, another app, the user's mouse), and the
 // rest of the wheels would land in another app. Frontmost and the cursor are cheap and checked before every
 // post; the window list is a heavier call, checked at the first step and every OWNER_EVERY steps.
@@ -256,15 +259,24 @@ func cursorProblem(_ p: CGPoint) -> [String: Any]? {
 func runWheel(_ pid: pid_t, _ p: CGPoint, _ plan: [WheelStep], dry: Bool) -> Never {
     // NSEvent.phase reads the scroll phase field: began 1, changed 2, ended 4 (CGScrollPhase).
     let phaseValue: [String: Int64] = ["began": 1, "changed": 2, "ended": 4]
-    var failAt = -1, failCheck = ""
+    var failAt = -1, failCheck = "", failWhen = "pre", endFail = ""
     var dryOwnerMs = 0.0   // tests: how long the dry window-owner check takes (the real one is the slow call)
     if dry {
         let env = ProcessInfo.processInfo.environment
-        if let f = env["HWDRIVE_DRY_FAIL"] {
+        if let f = env["HWDRIVE_DRY_FAIL"] {   // <step>:<check>[:post]
             let parts = f.split(separator: ":").map(String.init)
-            if parts.count == 2, let i = Int(parts[0]) { failAt = i; failCheck = parts[1] }
+            if parts.count >= 2, let i = Int(parts[0]) { failAt = i; failCheck = parts[1] }
+            if parts.count == 3 { failWhen = parts[2] }
         }
+        endFail = env["HWDRIVE_DRY_END_FAIL"] ?? ""
         dryOwnerMs = Double(env["HWDRIVE_DRY_CHECK_MS"] ?? "") ?? 0
+    }
+    func check(_ c: String, _ i: Int, _ when: String) -> [String: Any]? {
+        if dry {
+            if c == "owner" && dryOwnerMs > 0 { usleep(UInt32(dryOwnerMs * 1000)) }
+            return i == failAt && c == failCheck && when == failWhen ? ["error": "injected \(c) failure", "check": c] : nil
+        }
+        return c == "frontmost" ? frontmostProblem(pid) : c == "cursor" ? cursorProblem(p) : ownerProblem(pid, p)
     }
     func post(_ dy: Double, _ phase: String) {
         if dry { return }
@@ -278,33 +290,36 @@ func runWheel(_ pid: pid_t, _ p: CGPoint, _ plan: [WheelStep], dry: Bool) -> Nev
     let start = DispatchTime.now().uptimeNanoseconds
     let reqEpoch = Date().timeIntervalSince1970
     var posted: [Double] = [], epochs: [Double] = []
-    for (i, s) in plan.enumerated() {
-        // The checks run before the wait for the step's due time (#1952 R2), so a slow one (the window list,
-        // every OWNER_EVERY steps) uses the slack before the post instead of making it late.
-        for c in s.checks {
-            var problem: [String: Any]? = nil
-            if dry {
-                if c == "owner" && dryOwnerMs > 0 { usleep(UInt32(dryOwnerMs * 1000)) }
-                if i == failAt && c == failCheck { problem = ["error": "injected \(c) failure", "check": c] }
-            } else {
-                problem = c == "frontmost" ? frontmostProblem(pid) : c == "cursor" ? cursorProblem(p) : ownerProblem(pid, p)
+    func abort(_ problem: [String: Any], _ i: Int) -> Never {
+        var out = problem
+        out["error"] = "\(out["error"] ?? "check failed") at step \(i); gesture aborted, nothing more posted"
+        out["posted"] = posted.count
+        out["aborted_at"] = i
+        out["step_epochs"] = epochs
+        // End a gesture that has begun (#1952 R2), so HiWave does not keep a scroll under way: a zero-delta
+        // "ended", pinned to the point, sent only if HiWave is still frontmost and its window is still under the
+        // point, checked right now; otherwise it would land in another app, so it is skipped.
+        var sent = false
+        if !posted.isEmpty {
+            var skip: [String] = []
+            for c in ["frontmost", "owner"] {
+                let failed = dry ? endFail == c : check(c, i, "end") != nil
+                if failed { skip.append(c) }
             }
-            if var out = problem {
-                out["error"] = "\(out["error"] ?? "check failed") at step \(i); gesture aborted, nothing more posted"
-                out["posted"] = posted.count
-                out["aborted_at"] = i
-                out["step_epochs"] = epochs
-                // End a gesture that has begun (#1952 R2): a zero-delta "ended", pinned to the point, so HiWave
-                // does not keep a scroll under way. It moves nothing wherever it lands.
-                let begun = !posted.isEmpty
-                if begun { post(0, "ended") }
-                out["ended_sent"] = begun
-                emit(out, code: 5)
-            }
+            if skip.isEmpty { post(0, "ended"); sent = true } else { out["ended_skipped"] = skip.joined(separator: ",") + " failed" }
         }
+        out["ended_sent"] = sent
+        emit(out, code: 5)
+    }
+    for (i, s) in plan.enumerated() {
+        // The step's checks run before the wait for its due time (#1952 R2), so a slow one (the window list,
+        // every OWNER_EVERY steps) uses the slack before the post instead of making it late.
+        for c in s.checks { if let problem = check(c, i, "pre") { abort(problem, i) } }
         let due = start + UInt64(s.tMs * 1_000_000)
         while DispatchTime.now().uptimeNanoseconds + 2_000_000 < due { usleep(1_000) }
         while DispatchTime.now().uptimeNanoseconds < due {}
+        // ...and the cheap ones again right before the post.
+        for c in POST_CHECKS { if let problem = check(c, i, "post") { abort(problem, i) } }
         post(s.dy, s.phase)
         posted.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         epochs.append(Date().timeIntervalSince1970)
@@ -334,7 +349,8 @@ func wheelPlan() -> (pid_t, Double, Double, [WheelStep]) {
 
 if cmd == "wheel" && args.last == "plan" {
     let (_, _, _, plan) = wheelPlan()
-    emit(["plan": plan.map { ["phase": $0.phase, "dy": $0.dy, "t_ms": $0.tMs, "checks": $0.checks] }])
+    emit(["plan": plan.map { ["phase": $0.phase, "dy": $0.dy, "t_ms": $0.tMs, "checks": $0.checks,
+                              "post_checks": POST_CHECKS] }])
 }
 
 if cmd == "wheel" && args.last == "dry" {
