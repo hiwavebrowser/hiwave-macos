@@ -193,12 +193,6 @@ pub use rustkit_common::identity;
 /// WAF measurably scores UA/TLS coherence (diagnosis, exchange #276), and the
 /// Safari 17.4 claim this replaced was incoherent with a rustls + h2 client
 /// and with a navigator that said "RustKit/1.0".
-/// The Accept-Encoding every request is sent with unless the caller set one (the HAR recording
-/// writes it down, REPLAY-FIRST: replay serves decoded bodies, so a recheck compares this instead).
-pub fn accept_encoding() -> &'static str {
-    ACCEPT_ENCODING
-}
-
 pub fn default_user_agent() -> String {
     identity::user_agent().to_string()
 }
@@ -1171,6 +1165,12 @@ fn parse_status_line(line: &str) -> Result<(Version, StatusCode), HttpError> {
 /// all of it, and `br` as well: brotli is decoded when a server sends it
 /// unasked, but asking for it would change what every server sends us.
 const ACCEPT_ENCODING: &str = "gzip, deflate";
+
+/// The Accept-Encoding a request to `url` is sent with unless the caller set one (the HAR recording
+/// writes it down, REPLAY-FIRST: replay serves decoded bodies, so a recheck compares this instead).
+pub fn accept_encoding_for(_url: &Url) -> &'static str {
+    ACCEPT_ENCODING
+}
 
 /// Connection-specific header fields (RFC 9113 §8.1.2) plus `host`
 /// (carried by `:authority`). Must not appear on an HTTP/2 request.

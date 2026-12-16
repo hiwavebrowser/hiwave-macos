@@ -130,7 +130,7 @@ pub fn write(path: &Path) -> io::Result<bool> {
 pub(crate) fn recorded_request(request: &Request, user_agent: &str) -> Request {
     let mut out = request.clone();
     if !out.headers.contains_key(http::header::ACCEPT_ENCODING) {
-        out.headers.insert(http::header::ACCEPT_ENCODING, HeaderValue::from_static(rustkit_http::accept_encoding()));
+        out.headers.insert(http::header::ACCEPT_ENCODING, HeaderValue::from_static(rustkit_http::accept_encoding_for(&request.url)));
     }
     if !out.headers.contains_key(http::header::USER_AGENT) {
         if let Ok(ua) = HeaderValue::from_str(user_agent) {
@@ -321,7 +321,7 @@ mod tests {
     fn the_recorded_request_carries_the_transfer_shape_sent_below_this_layer() {
         let plain = Request::get(url::Url::parse("http://a.test/").unwrap());
         let r = recorded_request(&plain, "HiWaveUA/1");
-        assert_eq!(r.headers.get("accept-encoding").unwrap(), rustkit_http::accept_encoding());
+        assert_eq!(r.headers.get("accept-encoding").unwrap(), rustkit_http::accept_encoding_for(&plain.url));
         assert_eq!(r.headers.get("user-agent").unwrap(), "HiWaveUA/1");
         let mut set = plain.clone();
         set.headers.insert("accept-encoding", HeaderValue::from_static("identity"));
