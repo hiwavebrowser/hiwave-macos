@@ -966,7 +966,11 @@ image/avif,image/webp,*/*;q=0.8",
                 .get(*name)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
-                .or_else(|| default.map(str::to_string));
+                .or_else(|| {
+                    // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
+                    let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
+                    default.map(str::to_string)
+                });
             if let Some(v) = value {
                 writeln!(request, "{}: {}\r", canonical(name), v)?;
                 written.push(name);
@@ -1161,11 +1165,23 @@ fn parse_status_line(line: &str) -> Result<(Version, StatusCode), HttpError> {
     Ok((version, status))
 }
 
-/// The `Accept-Encoding` sent on requests: Chrome 148's exact string
+/// The `Accept-Encoding` sent to a potentially trustworthy URL: Chrome 148's exact string
 /// (ACCEPT-ENCODING 4a and 4b). `decode_content_encoding` undoes each of them,
 /// capped; zstd frames are held to an 8 MiB window (`ZSTD_MAX_WINDOW`).
 /// Bodies are decoded whole once read, not streamed.
 const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
+/// The `Accept-Encoding` sent to any other (plain-http) URL, as Chrome 148: middleboxes on plain http
+/// mangle br and zstd.
+const ACCEPT_ENCODING_PLAIN: &str = "gzip, deflate";
+
+/// The `Accept-Encoding` a request to `url` is sent with unless the caller set one.
+pub fn accept_encoding_for(url: &Url) -> &'static str {
+    if identity::sends_client_hints(url.scheme(), url.host_str().unwrap_or("")) {
+        ACCEPT_ENCODING
+    } else {
+        ACCEPT_ENCODING_PLAIN
+    }
+}
 
 /// Connection-specific header fields (RFC 9113 §8.1.2) plus `host`
 /// (carried by `:authority`). Must not appear on an HTTP/2 request.
