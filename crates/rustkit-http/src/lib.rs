@@ -2311,6 +2311,28 @@ mod tests {
         decode_content_encoding_capped(Bytes::from(body), &mut headers, max)
     }
 
+    /// #1944 R1: a later zstd frame that fails. Chrome 148.0.7778.216 (docs/diagnostics/2026-12-16/
+    /// accept-encoding/later_frame_probe.mjs, later_frame.json): a second frame with a wrong checksum, or bytes
+    /// that are not a frame, fail the whole response (ERR_CONTENT_DECODING_FAILED); a second frame cut off keeps
+    /// the first frame's output (3607 of 3607 bytes) and nothing of the cut one.
+    #[test]
+    fn a_later_zstd_frame_that_is_corrupt_fails_the_body_and_one_cut_off_keeps_the_earlier_frames() {
+        let text = b"hello zstd hello zstd hello zstd world\n".repeat(40);
+        let not_a_frame = [ZSTD_HELLO.to_vec(), b"not a frame at all, just bytes".to_vec()].concat();
+        assert!(matches!(zstd(not_a_frame, None), Err(HttpError::InvalidResponse(_))));
+        // Byte 6 of the second frame is its block header: block type 3 is reserved (RFC 8878 §3.1.1.2.2).
+        let mut reserved = ZSTD_SECOND.to_vec();
+        reserved[6] = (13 << 3) | (3 << 1) | 1;
+        let corrupt = [ZSTD_HELLO.to_vec(), reserved].concat();
+        assert!(matches!(zstd(corrupt, None), Err(HttpError::InvalidResponse(_))));
+        let mut bad_sum = ZSTD_HELLO.to_vec();
+        let last = bad_sum.len() - 1;
+        bad_sum[last] ^= 0xff;
+        assert!(matches!(zstd([ZSTD_HELLO.to_vec(), bad_sum].concat(), None), Err(HttpError::InvalidResponse(_))));
+        let cut = [ZSTD_HELLO.to_vec(), ZSTD_HELLO[..20].to_vec()].concat();
+        assert_eq!(&zstd(cut, None).unwrap()[..], &text[..]);
+    }
+
     /// ACCEPT-ENCODING 4b: a zstd body is decoded (RFC 8878), frames one after another included; the window
     /// is limited to 8 MiB (RFC 9659 §3: a client may refuse more, and Chrome does); the decoded size is
     /// capped like gzip's and brotli's; a body that is not zstd is an error. Chrome 148 asks for it.
