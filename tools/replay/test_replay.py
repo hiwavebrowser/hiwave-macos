@@ -113,6 +113,60 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn(SECRET, log.read_text())
         self.assertNotIn("x-original-url", log.read_text())
 
+    def post(self, original, body, headers):
+        from urllib.parse import urlparse
+        u = urlparse(original)
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, u.path or "/"), data=body, method="POST",
+                                     headers={"X-Original-Url": original, "Host": u.netloc, **headers})
+        try:
+            urllib.request.urlopen(req, timeout=5).read()
+        except urllib.error.HTTPError:
+            pass
+
+    def test_the_request_log_hashes_bodies_with_the_multipart_boundary_normalised(self):
+        """#1959 R2 (6370181499): a body-only change (same URL, same headers) shows as a different body_sha256;
+        a multipart boundary, random per request, does not, in the body or in Content-Type."""
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        form = lambda b, v: (("--%s\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n%s\r\n--%s--\r\n" % (b, v, b)).encode(),
+                             {"Content-Type": "multipart/form-data; boundary=" + b})
+        self.post("https://example.test/f", *form("AaB03x", "one"))
+        self.post("https://example.test/f", *form("ZZ99yy", "one"))
+        self.post("https://example.test/f", *form("AaB03x", "two"))
+        self.post("https://example.test/j", b'{"a":1}', {"Content-Type": "application/json"})
+        self.post("https://example.test/j", b'{"a":2}', {"Content-Type": "application/json"})
+        lines = [json.loads(l) for l in log.read_text().splitlines()]
+        sha = [l["body_sha256"] for l in lines]
+        self.assertEqual(sha[0], sha[1], "only the boundary differs")
+        self.assertNotEqual(sha[0], sha[2], "the field value differs")
+        self.assertNotEqual(sha[3], sha[4], "a body-only change")
+        self.assertEqual(lines[0]["headers"]["content-type"], lines[1]["headers"]["content-type"])
+        self.assertNotIn("one", log.read_text(), "bodies are hashed, never written")
+        get = self.hiwave("https://example.test/")
+        self.assertNotIn("body_sha256", json.loads(log.read_text().splitlines()[-1]))
+
+    def test_the_request_log_keeps_more_compared_headers_the_raw_url_and_other_header_names(self):
+        """#1959 R2 should-fixes: sec-ch-* as a prefix; sec-gpc, dnt, cache-control, pragma, priority, rsc,
+        next-router-*, next-url compared; other non-secret headers by name only; the raw URL beside the
+        normalised one; secrets and the proxy's own headers neither by value nor by name."""
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        sent = {"Sec-CH-UA-Arch": "arm", "Sec-GPC": "1", "DNT": "1", "Cache-Control": "no-cache", "Pragma": "no-cache",
+                "Priority": "u=1", "RSC": "1", "Next-Router-State-Tree": "t", "Next-Url": "/n", "X-Custom": "v1",
+                "Cookie": "c=" + SECRET, "Authorization": "Bearer " + SECRET}
+        self.hiwave("https://example.test/search?b=2&a=1", sent)
+        line = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual(line["url"], "https://example.test/search?a=1&b=2")
+        self.assertEqual(line["raw_url"], "https://example.test/search?b=2&a=1")
+        for name in ("sec-ch-ua-arch", "sec-gpc", "dnt", "cache-control", "pragma", "priority", "rsc",
+                     "next-router-state-tree", "next-url"):
+            self.assertIn(name, line["headers"], name)
+        self.assertIn("x-custom", line["other_headers"])
+        self.assertNotIn("v1", log.read_text())
+        for name in ("cookie", "authorization", "x-original-url", "host"):
+            self.assertNotIn(name, line["other_headers"] + list(line["headers"]), name)
+        self.assertNotIn(SECRET, log.read_text())
+
     def test_headers_query_nth_and_miss_log(self):
         status, headers, body = self.hiwave("https://example.test/")
         self.assertEqual(status, 200)

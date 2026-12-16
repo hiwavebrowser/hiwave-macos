@@ -294,6 +294,43 @@ class RequestProfile(unittest.TestCase):
         self.assertEqual(replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, p)[0], "same")
 
 
+class RequestLogMissing(unittest.TestCase):
+    def test_a_capture_with_a_frame_but_no_request_log_is_judged_live(self):
+        """#1959 R2 should-fix: no log means the requests were not measured; never read that as "same"."""
+        p = [set(), None, set(), set()]
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, p, [True] * 4)
+        self.assertEqual(kind, "not-comparable")
+        self.assertIn("request log", note)
+        self.assertIn("judged live", note)
+
+    def test_the_header_names_and_body_hash_are_part_of_the_profile(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "a.jsonl").write_text(json.dumps({"method": "POST", "url": "u", "headers": {}, "body_sha256": "1",
+                                               "other_headers": ["x-a"]}) + "\n")
+        (d / "b.jsonl").write_text(json.dumps({"method": "POST", "url": "u", "headers": {}, "body_sha256": "2",
+                                               "other_headers": ["x-a"]}) + "\n")
+        (d / "c.jsonl").write_text(json.dumps({"method": "POST", "url": "u", "headers": {}, "body_sha256": "1",
+                                               "other_headers": ["x-b"]}) + "\n")
+        a, b, c = (replayset.request_profile(d / n) for n in ("a.jsonl", "b.jsonl", "c.jsonl"))
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(a, c)
+        kind, note = replayset.verdict("s", row_of([shot(10)] * 4), NONE, False, [a, b, a, b])
+        self.assertEqual(kind, "requests")
+        self.assertIn("body", note)
+
+
+class ReplaySiteRequestLog(unittest.TestCase):
+    def test_an_old_replay_server_without_a_request_log_is_not_given_the_flag(self):
+        """A server copy from before the request log would refuse the flag and fail every capture; it is left
+        off, and the missing log sends the site live (test above)."""
+        import realsite_har
+        d = Path(tempfile.mkdtemp())
+        (d / "old.py").write_text("p.add_argument('--miss-log')\n")
+        (d / "new.py").write_text("p.add_argument('--miss-log')\np.add_argument('--request-log')\n")
+        self.assertFalse(realsite_har.server_logs_requests(d / "old.py"))
+        self.assertTrue(realsite_har.server_logs_requests(d / "new.py"))
+
+
 class MissCountBackstop(unittest.TestCase):
     def test_new_random_urls_in_every_candidate_run_are_judged_live_by_count(self):
         """#1959 R2 should-fix: a cache-busted URL is new in each run, so no set holds it twice; the count does."""
