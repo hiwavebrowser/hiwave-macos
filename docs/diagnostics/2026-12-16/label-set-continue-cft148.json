@@ -1,0 +1,57 @@
+{
+ "chrome": "Chrome/148.0.7778.216",
+ "cases": {
+  "outer": {
+   "src": "var n = 0; a: b: for (var i = 0; i < 3; i++) { n++; continue a; n += 100; } n",
+   "value": 3
+  },
+  "inner": {
+   "src": "var n = 0; a: b: for (var i = 0; i < 3; i++) { n++; continue b; n += 100; } n",
+   "value": 3
+  },
+  "nestedA": {
+   "src": "var n = 0; a: b: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { n++; continue a; } n += 100; } n",
+   "value": 3
+  },
+  "nestedB": {
+   "src": "var n = 0; a: b: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { n++; continue b; } n += 100; } n",
+   "value": 3
+  },
+  "whileA": {
+   "src": "var n = 0, i = 0; a: b: while (i < 3) { i++; n++; continue a; n += 100; } n",
+   "value": 3
+  },
+  "doB": {
+   "src": "var n = 0, i = 0; a: b: do { i++; n++; continue b; n += 100; } while (i < 3); n",
+   "value": 3
+  },
+  "forOf": {
+   "src": "var n = 0; a: b: for (var k of [1, 2, 3]) { n++; continue a; n += 100; } n",
+   "value": 3
+  },
+  "forIn": {
+   "src": "var n = 0; a: b: for (var k in {x: 1, y: 2, z: 3}) { n++; continue b; n += 100; } n",
+   "value": 3
+  },
+  "three": {
+   "src": "var n = 0; a: b: c: for (var i = 0; i < 3; i++) { n++; continue a; n += 100; } n",
+   "value": 3
+  },
+  "tryFin": {
+   "src": "var n = 0; a: b: for (var i = 0; i < 3; i++) { try { n++; continue a; } finally { n += 10; } } n",
+   "value": 33
+  },
+  "brkA": {
+   "src": "var n = 0; a: b: for (;;) { n++; break a; } n",
+   "value": 1
+  },
+  "brkB": {
+   "src": "var n = 0; a: b: for (;;) { n++; break b; } n",
+   "value": 1
+  },
+  "brkNested": {
+   "src": "var n = 0; a: b: for (;;) { for (;;) { n++; break a; } n += 100; } n",
+   "value": 1
+  }
+ }
+}
