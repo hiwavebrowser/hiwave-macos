@@ -291,6 +291,10 @@ pub struct CodeBlock {
     // Used for identifying anonymous functions in compiled output and call frames.
     pub(crate) debug_id: u64,
 
+    /// HIWAVE PATCH (lazy-reparse): set on a stub: what it needs to compile its function, and that function once it
+    /// has been called. One pointer for every code block.
+    pub(crate) lazy: Option<Gc<crate::bytecompiler::LazyFunction>>,
+
     /// HIWAVE PATCH (regex-literal-cache): the compiled record of each regex literal evaluated in
     /// this code block (see `RegExp::from_literal`).
     #[unsafe_ignore_trace]
@@ -345,6 +349,7 @@ impl CodeBlock {
             global_fns: Box::default(),
             global_vars: Box::default(),
             debug_id: CodeBlock::get_next_codeblock_id(),
+            lazy: None,
             regexp_literals: Default::default(),
             #[cfg(feature = "trace")]
             traced: Cell::new(false),
