@@ -680,34 +680,48 @@
             return out;
         }
     };
-    // How many entries the form's own construction made for one of its controls (HTML §4.10.21.4), by element.
-    function nativeCount(el) {
-        var t = el.localName;
-        if (!el.hasAttribute('name') || el.hasAttribute('disabled')) return 0;
-        if (t === 'select') return el.multiple ? Array.prototype.filter.call(el.options, function (o) { return o.selected && !o.disabled; }).length : (el.selectedIndex >= 0 ? 1 : 0);
-        if (t === 'textarea') return 1;
-        if (t !== 'input') return 0;
-        var type = (el.type || 'text').toLowerCase();
-        if (type === 'checkbox' || type === 'radio') return el.checked ? 1 : 0;
-        if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') return 0;
-        if (type === 'file') return Math.max(el.files ? el.files.length : 0, 1);
-        return 1;
+    // The entry list of a form's own controls (HTML §4.10.21.4 "constructing the entry list", minus file inputs and
+    // newline normalisation), one group per control, for forms that hold a custom element: web_blob.js's constructor
+    // does not skip a control in a disabled fieldset, honour a disabled selected option, take every selected option
+    // of a multiple select or add a `dirname` entry.
+    function inDisabledFieldset(el) {
+        for (var p = el.parentNode, child = el; p && p.nodeType === 1; child = p, p = p.parentNode) {
+            if (p.localName !== 'fieldset' || !p.hasAttribute('disabled')) continue;
+            var legend = null;
+            for (var k = p.firstElementChild; k; k = k.nextElementSibling) { if (k.localName === 'legend') { legend = k; break; } }
+            if (!legend || !legend.contains(el)) return true;
+        }
+        return false;
     }
-    // Native entries and custom ones in tree order: walk the form's listed elements and the custom ones together,
-    // taking each native control's share off the native list (an entry that is not the control's own stops the
-    // walk, and what is left goes last).
-    function merged(form, native, custom) {
-        var els = Array.prototype.slice.call(form.elements);
-        var all = els.map(function (e) { return { el: e, custom: null }; }).concat(custom.map(function (c) { return { el: c.el, custom: c }; }));
-        all = all.filter(function (a, k) { return a.custom || !custom.some(function (c) { return c.el === a.el; }); });
-        all.sort(function (a, b) { return a.el === b.el ? 0 : (a.el.compareDocumentPosition(b.el) & 4) ? -1 : 1; });
-        var out = [], at = 0;
-        all.forEach(function (a) {
-            if (a.custom) { a.custom.entries.forEach(function (e) { out.push(e); }); return; }
-            var n = nativeCount(a.el), name = a.el.getAttribute('name');
-            while (n-- > 0 && at < native.length && native[at][0] === name) out.push(native[at++]);
+    function controlEntries(el) {
+        var t = el.localName, name = el.getAttribute('name');
+        if (!name || el.hasAttribute('disabled') || inDisabledFieldset(el)) return [];
+        var out = [];
+        if (t === 'select') {
+            Array.prototype.forEach.call(el.options, function (o) { if (o.selected && !o.disabled) out.push([name, o.value]); });
+            return out;
+        }
+        if (t !== 'input' && t !== 'textarea') return out;
+        var type = t === 'input' ? (el.type || 'text').toLowerCase() : 'textarea';
+        if (type === 'checkbox' || type === 'radio') { if (el.checked) out.push([name, el.value]); return out; }
+        if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') return out;
+        out.push([name, el.value]);
+        var dirname = el.getAttribute('dirname');
+        if (dirname) out.push([dirname, 'ltr']);
+        return out;
+    }
+    // Native entries and custom ones in tree order.
+    function merged(form, custom) {
+        var groups = [];
+        Array.prototype.forEach.call(form.elements, function (el) {
+            if (custom.some(function (c) { return c.el === el; })) return;
+            var e = controlEntries(el);
+            if (e.length) groups.push({ el: el, entries: e });
         });
-        while (at < native.length) out.push(native[at++]);
+        groups = groups.concat(custom);
+        groups.sort(function (a, b) { return a.el === b.el ? 0 : (a.el.compareDocumentPosition(b.el) & 4) ? -1 : 1; });
+        var out = [];
+        groups.forEach(function (gr) { gr.entries.forEach(function (e) { out.push(e); }); });
         return out;
     }
     // `new FormData(form)` (web_blob.js, installed before this file) takes the form-associated elements' values from
@@ -723,10 +737,9 @@
             if (form !== undefined && form !== null) {
                 var custom = customForm.entries(form);
                 if (custom.length) {
-                    var native = Array.from(fd);
                     var del = Orig.prototype['delete'];
-                    native.forEach(function (e) { del.call(fd, e[0]); });
-                    merged(form, native, custom).forEach(function (e) { append.call(fd, e[0], e[1]); });
+                    Array.from(fd).forEach(function (e) { del.call(fd, e[0]); });
+                    merged(form, custom).forEach(function (e) { append.call(fd, e[0], e[1]); });
                 }
             }
             return fd;
