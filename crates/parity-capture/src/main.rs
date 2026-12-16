@@ -5171,6 +5171,74 @@ Connection: close
         assert!(seen.contains("csF"), "Meta+Shift+F reached the page as a modifier chord: {seen}");
     }
 
+    // EVERYDAY-TASKS: a user scrolls with the wheel, not `scrollTo`. `scroll` sends wheel events at the
+    // viewport's centre through the engine's wheel path, by `delta_y` or until the page stops moving
+    // (`text: "end"`). Run by `cargo test -p parity-capture`.
+    #[test]
+    fn a_scroll_action_wheels_by_a_delta_or_to_the_end() {
+        let tall = "<html><body style=\"margin:0\"><div style=\"height:3000px\"></div></body></html>";
+        let (mut engine, view) = board_view(tall);
+        let actions = parse_actions(r#"[{"type":"scroll","delta_y":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions(&mut engine, view, &actions, None, &mut result);
+        let res = &result.action_results.as_ref().expect("action results")[0];
+        assert_eq!(res.status, "ok", "scroll is an action: {res:?}");
+        let y = engine.execute_script(view, "String(window.scrollY)").unwrap_or_default();
+        assert!(y.contains("300"), "a 300 px wheel scrolled 300 px: {y}");
+
+        let actions = parse_actions(r#"[{"type":"scroll","text":"end"}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions(&mut engine, view, &actions, None, &mut result);
+        let at_end = engine
+            .execute_script(view, "String(window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)")
+            .unwrap_or_default();
+        assert!(at_end.contains("true"), "wheeled to the end: {at_end} {:?}", result.action_results);
+    }
+
+    // EVERYDAY-TASKS: Back and Forward through the engine's own session history (not `history.back()`).
+    #[test]
+    fn back_and_forward_actions_walk_the_session_history() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(8) {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = format!("<html><body><p id=\"p\">{path}</p></body></html>");
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let (mut engine, view) = board_view("<html><body></body></html>");
+        for page in ["/a", "/b"] {
+            let url = url::Url::parse(&format!("http://127.0.0.1:{port}{page}")).expect("url");
+            rt.block_on(engine.load_url(view, url)).expect("load");
+        }
+        let path = |engine: &mut rustkit_engine::Engine| {
+            engine.execute_script(view, "String(location.pathname)").unwrap_or_default()
+        };
+        assert!(path(&mut engine).contains("/b"));
+        let actions = parse_actions(r#"[{"type":"back","ms":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        let res = &result.action_results.as_ref().expect("action results")[0];
+        assert_eq!(res.status, "ok", "back is an action: {res:?}");
+        assert!(path(&mut engine).contains("/a"), "back to /a");
+        let actions = parse_actions(r#"[{"type":"forward","ms":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        assert!(path(&mut engine).contains("/b"), "forward to /b");
+    }
+
     // A selector list splits on top-level commas only: `:is(a, b)` is one
     // selector, not two broken ones.
     #[test]
