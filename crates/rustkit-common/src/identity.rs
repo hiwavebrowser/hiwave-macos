@@ -237,4 +237,20 @@ mod tests {
         assert!(sends_client_hints("http", "127.0.0.1"));
         assert!(!sends_client_hints("http", "example.com"));
     }
+
+    /// Secure Contexts §3.1 "potentially trustworthy": all of 127.0.0.0/8,
+    /// `localhost` and every `*.localhost` name (with or without the final
+    /// dot), and `file:`. Run by `cargo test -p rustkit-common`.
+    #[test]
+    fn every_loopback_name_and_file_is_potentially_trustworthy() {
+        for host in ["127.0.0.2", "127.255.255.254", "app.localhost", "a.b.localhost", "localhost.", "app.localhost.", "[::1]"] {
+            assert!(sends_client_hints("http", host), "{host}");
+            assert!(sends_client_hints("ws", host), "{host}");
+        }
+        assert!(sends_client_hints("file", ""));
+        for host in ["128.0.0.1", "126.255.255.255", "localhost.example", "notlocalhost", "xlocalhost", "[::2]", "0.0.0.0"] {
+            assert!(!sends_client_hints("http", host), "{host}");
+        }
+        assert!(!sends_client_hints("ftp", "localhost"));
+    }
 }
