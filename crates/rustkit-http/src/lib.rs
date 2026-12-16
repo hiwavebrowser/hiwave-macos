@@ -1161,10 +1161,12 @@ fn parse_status_line(line: &str) -> Result<(Version, StatusCode), HttpError> {
     Ok((version, status))
 }
 
-/// The `Accept-Encoding` sent on requests. `decode_content_encoding` can undo
-/// all of it, and `br` as well: brotli is decoded when a server sends it
-/// unasked, but asking for it would change what every server sends us.
-const ACCEPT_ENCODING: &str = "gzip, deflate";
+/// The `Accept-Encoding` sent on requests; `decode_content_encoding` undoes
+/// each of them. Chrome 148 sends `gzip, deflate, br, zstd`; brotli is asked
+/// for since ACCEPT-ENCODING 4a (servers then send their brotli builds:
+/// bing's `.br.js`, google's `/br=1/` bundles), zstd waits for its decoder.
+/// Bodies are decoded whole once read, not streamed.
+const ACCEPT_ENCODING: &str = "gzip, deflate, br";
 
 /// Connection-specific header fields (RFC 9113 §8.1.2) plus `host`
 /// (carried by `:authority`). Must not appear on an HTTP/2 request.
@@ -1321,7 +1323,6 @@ fn decode_content_encoding_capped(
             }
             Err(e) => Err(e),
         },
-        // Not in `ACCEPT_ENCODING`, and sent all the same by some servers.
         "br" => brotli_decompressor::Decompressor::new(&body[..], 4096).take(limit).read_to_end(&mut out),
         other => {
             warn!(encoding = other, "Unsupported Content-Encoding; body left encoded");

@@ -226,8 +226,8 @@ fn is_text(mime: &str, body: &[u8]) -> bool {
 
 /// Record one answered fetch (called by the loader; does nothing while no recording runs).
 /// The response's HAR `bodySize`: the bytes that came over the wire, or -1 when the transport did not say.
-fn response_body_size(_response: &Response) -> i64 {
-    -1
+fn response_body_size(response: &Response) -> i64 {
+    response.encoded_body_size.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1)
 }
 
 pub(crate) fn record(request: &Request, result: &Result<Response, NetError>, began: Instant) {
@@ -277,6 +277,10 @@ pub(crate) fn record(request: &Request, result: &Result<Response, NetError>, beg
         content,
         ms,
     ));
+    // The transferred size (ACCEPT-ENCODING 4a: transferred vs decoded bytes per site).
+    if let Some(last) = recording.entries.last_mut() {
+        last["response"]["bodySize"] = json!(response_body_size(response));
+    }
 }
 
 #[cfg(test)]
