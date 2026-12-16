@@ -9,6 +9,11 @@ the same port is a different site) serves one page that loads a stylesheet, clas
 scripts, an image, a web font, an iframe, fetch() in each mode, XHR with and without a page-set Accept, and a
 cross-site script, image and fetch; and a second page whose script navigates without a user gesture. Every
 request's Accept, Sec-Fetch-*, Upgrade-Insecure-Requests and Origin is recorded by path.
+
+NAV-INITIATOR-METADATA adds three pages Chrome loads and then clicks (a trusted click, a user gesture): a link
+(`/link` -> `/r/link-nav.html`), a button whose click handler sets `location` (`/click` -> `/r/click-nav.html`)
+and a GET form (`/form` -> `/r/form-nav.html`). parity-capture cannot click, so `capture` skips them; the
+engine's nav_initiator_metadata_tests click the same pages.
 """
 import base64
 import http.server
@@ -22,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KEEP = ("accept", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user",
-        "upgrade-insecure-requests", "origin")
+        "upgrade-insecure-requests", "origin", "referer")
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 
@@ -52,6 +57,33 @@ var h = new XMLHttpRequest(); h.open('GET', '/r/xhr-accept', false); h.setReques
 
 
 NAV = b"<!doctype html><p>nav</p><script>location.href = '/r/script-nav.html';</script>"
+# A script's a.click() on a rel=noreferrer link, no user gesture (#1964 R2).
+SCRIPT_CLICK = (b"<!doctype html><a id=l rel=noreferrer href='/r/script-click-noref-nav.html'>x</a>"
+                b"<script>document.getElementById('l').click();</script>")
+# Each fills the top-left of the viewport, so a click at (50, 50) lands on it.
+BLOCK = "display:block;width:400px;height:300px;margin:0"
+CLICKS = {
+    "/link": ('<!doctype html><body style="margin:0"><a href="/r/link-nav.html" style="%s">link</a>' % BLOCK).encode(),
+    "/click": ('<!doctype html><body style="margin:0"><button style="%s" '
+               'onclick="location.href=\'/r/click-nav.html\'">go</button>' % BLOCK).encode(),
+    "/form": ('<!doctype html><body style="margin:0"><form action="/r/form-nav.html"><input type=hidden name=q '
+              'value=1><button style="%s">go</button></form>' % BLOCK).encode(),
+    # The element's referrer policy (#1964 R1): rel=noreferrer and referrerpolicy on a link, rel=noreferrer on
+    # a GET and a POST form, and the page's own <meta name=referrer> under a plain link.
+    "/link-noref": ('<!doctype html><body style="margin:0"><a rel=noreferrer href="/r/link-noref-nav.html" '
+                    'style="%s">link</a>' % BLOCK).encode(),
+    "/link-nrp": ('<!doctype html><body style="margin:0"><a referrerpolicy=no-referrer href="/r/link-nrp-nav.html" '
+                  'style="%s">link</a>' % BLOCK).encode(),
+    "/link-origin": ('<!doctype html><body style="margin:0"><a referrerpolicy=origin href="/r/link-origin-nav.html" '
+                     'style="%s">link</a>' % BLOCK).encode(),
+    "/form-noref": ('<!doctype html><body style="margin:0"><form rel=noreferrer action="/r/form-noref-nav.html">'
+                    '<input type=hidden name=q value=1><button style="%s">go</button></form>' % BLOCK).encode(),
+    "/form-post-noref": ('<!doctype html><body style="margin:0"><form method=post rel=noreferrer '
+                         'action="/r/form-post-noref-nav.html"><input type=hidden name=q value=1>'
+                         '<button style="%s">go</button></form>' % BLOCK).encode(),
+    "/link-meta-nrp": ('<!doctype html><meta name=referrer content=no-referrer><body style="margin:0">'
+                       '<a href="/r/link-meta-nrp-nav.html" style="%s">link</a>' % BLOCK).encode(),
+}
 TYPES = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".woff2": "font/woff2",
          ".html": "text/html"}
 
@@ -72,6 +104,10 @@ def serve():
                 body, ct = page(port), "text/html"
             elif path == "/nav":
                 body, ct = NAV, "text/html"
+            elif path == "/script-click-noref":
+                body, ct = SCRIPT_CLICK, "text/html"
+            elif path in CLICKS:
+                body, ct = CLICKS[path], "text/html"
             elif path.endswith(".png"):
                 body, ct = PNG, "image/png"
             else:
@@ -83,6 +119,10 @@ def serve():
             self.send_header("access-control-allow-origin", "*")
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.do_GET()
 
         def log_message(self, *a):
             pass
@@ -96,9 +136,14 @@ def main():
     mode = sys.argv[1]
     srv, seen = serve()
     base = "http://127.0.0.1:%d" % srv.server_address[1]
-    for url in (base + "/page", base + "/nav"):
+    loads = [(base + "/page", None), (base + "/nav", None), (base + "/script-click-noref", None)]
+    loads += [(base + path, "50,50") for path in CLICKS]
+    for url, click in loads:
         if mode == "chrome":
-            subprocess.run(["node", str(HERE / "chrome_load.mjs"), url], check=False, timeout=120)
+            subprocess.run(["node", str(HERE / "chrome_load.mjs"), url] + ([click] if click else []), check=False,
+                           timeout=120)
+        elif click:
+            continue
         else:
             subprocess.run([sys.argv[2], "--url", url, "--timeout-ms", "15000", "--follow-script-navigation", "3",
                             "--live-ms", "2000"], capture_output=True, timeout=120)

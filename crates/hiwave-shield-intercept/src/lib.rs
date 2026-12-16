@@ -509,6 +509,7 @@ mod tests {
             destination,
             mode: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 

@@ -3202,6 +3202,13 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_submit_requests()
     }
 
+    /// The own referrer policy (`rel=noreferrer` as `no-referrer`, else `referrerpolicy`) of the link behind
+    /// the last navigation request [`Self::take_navigation_requests_with_replace`] took, once. None: the
+    /// page's policy holds (a script's or a form's navigation, or a link without one).
+    pub fn take_navigation_referrer_policy(&self) -> Option<String> {
+        self.dom_host.borrow_mut().take_navigation_referrer_policy()
+    }
+
     /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]
     /// and [`Self::take_submit_requests`] took (NAV-FORMS): the last navigation's kind
     /// (`link`, `assign`, `replace`, `reload`, `refresh`) and the page's frames then,
