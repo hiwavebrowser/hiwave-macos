@@ -2381,8 +2381,13 @@ fn execute_actions_live(
                         if !to_end || steps >= WHEEL_STEPS_MAX {
                             break;
                         }
+                        // The stop rule for `text: "end"`, the same as chrome_tasks.mjs's: the scroll is at
+                        // its end when two wheels in a row move nothing. The second one comes after a live
+                        // turn (`ms`), so a page that adds content when the bottom is reached (lazy lists,
+                        // infinite feeds) gets the chance to grow first. An infinite feed never ends: the
+                        // WHEEL_STEPS_MAX cap (400 wheels, 160,000 px) stops it, and the task's check then
+                        // decides whether "the end" was reached.
                         if !moved {
-                            // One more turn for content that loads at the bottom, then stop if still still.
                             let again = engine.wheel_at(view_id, cx, cy, 0.0, -WHEEL_STEP, false).unwrap_or(false);
                             steps += 1;
                             if !again {

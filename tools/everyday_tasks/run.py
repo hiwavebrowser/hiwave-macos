@@ -26,7 +26,6 @@ import argparse
 import gzip
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -173,10 +172,17 @@ def run_hiwave(binary: str, task: dict, url: str, work: Path, extra: list[str]) 
 
 
 def gz(src: Path, dst: Path) -> bool:
+    """Zip a recording into the archive without its secrets: the board's `realsite_har.strip_secrets`
+    (allow-listed request headers only, no Cookie / Set-Cookie / Authorization, empty cookie arrays, no
+    POST bodies). Playwright's recordHar keeps them all; bodies stay, replay serves them."""
     if not src.exists():
         return False
-    with open(src, "rb") as f, gzip.open(dst, "wb") as g:
-        shutil.copyfileobj(f, g)
+    import realsite_har  # scripts/
+    har = json.loads(src.read_text(encoding="utf-8"))
+    for entry in (har.get("log") or {}).get("entries") or []:
+        realsite_har.strip_secrets(entry)
+    with gzip.open(dst, "wt", encoding="utf-8") as g:
+        json.dump(har, g)
     src.unlink()
     return True
 
@@ -206,6 +212,8 @@ def record(args) -> int:
             h = run_hiwave(args.bin, task, url, work, ["--dump-har", str(work / "rustkit.har")])
             pacer.mark(url)
             got = [gz(work / "chrome.har", out / "chrome.har.gz"), gz(work / "rustkit.har", out / "rustkit.har.gz")]
+        # The live checks: a replay fail is a task fail when the browser failed live too (classify).
+        (out / "live.json").write_text(json.dumps({"chrome": c.get("pass"), "hiwave": check_value(h)}))
         print("%-24s recorded chrome=%s hiwave=%s (live check: chrome %s, hiwave %s)" % (
             task["id"], got[0], got[1], c.get("pass"), check_value(h)))
     return 0
@@ -217,7 +225,8 @@ def classify(task: dict, hw: dict, ch: dict) -> str:
     if task.get("expected_fail"):
         notes.append("expected-fail (%s)" % task["expected_fail"])
     for name, side in (("HiWave", hw), ("Chrome", ch)):
-        if side.get("pass") is False and side.get("misses"):
+        # Misses explain a replay fail only when this browser passed the task live, when it was recorded.
+        if side.get("pass") is False and side.get("misses") and side.get("live") is not False:
             notes.append("%s not comparable (%d replay misses)" % (name, side["misses"]))
         if side.get("pass") is None and side.get("why"):
             notes.append("%s %s" % (name, side["why"]))
@@ -240,6 +249,10 @@ def replay(args) -> int:
             continue
         url = urls[task["site"]]
         hdir = root / task["id"]
+        try:
+            live = json.loads((hdir / "live.json").read_text())
+        except (OSError, ValueError):
+            live = {}
         with tempfile.TemporaryDirectory() as d:
             work = Path(d)
             chrome_har = hdir / "chrome.har.gz"
@@ -272,11 +285,21 @@ def replay(args) -> int:
                                  "why": None if v is not None else h.get("status") or "check did not run"}
             else:
                 row["hiwave"] = {"pass": None, "why": "no recording"}
+        row["hiwave"]["live"], row["chrome"]["live"] = live.get("hiwave"), live.get("chrome")
         row["note"] = classify(task, row["hiwave"], row["chrome"])
         print("%-24s hiwave=%s chrome=%s %s" % (task["id"], row["hiwave"].get("pass"), row["chrome"].get("pass"), row["note"]))
     (out / "results.json").write_text(json.dumps(results, indent=1))
     (out / "table.md").write_text(table(results))
     return 0
+
+
+def frames_cell(r: dict) -> str:
+    """Dropped frames during the task's scroll, HiWave / Chrome (SCROLL-FRAMES; the W leg fills them)."""
+    h, c = (r.get("hiwave") or {}).get("scroll"), (r.get("chrome") or {}).get("scroll")
+    if not h and not c:
+        return "n/a (W leg)"
+    side = lambda s: "%d of %d" % (s["dropped"], s["frames"]) if s else "—"  # noqa: E731
+    return "%s / %s" % (side(h), side(c))
 
 
 def cell(side: dict) -> str:
@@ -291,15 +314,19 @@ def table(results: dict) -> str:
     hp = sum(1 for r in run if r["hiwave"].get("pass") is True)
     cp = sum(1 for r in run if r["chrome"].get("pass") is True)
     lines = ["### Everyday tasks (replay; Chrome %s)" % (results.get("chrome_version") or "?"), "",
-             "HiWave %d/%d pass, Chrome %d/%d pass; %d not run." % (hp, len(run), cp, len(run), len(rows) - len(run)), "",
+             "HiWave %d/%d pass, Chrome %d/%d pass; %d not run." % (hp, len(run), cp, len(run), len(rows) - len(run))]
+    # SCROLL-FRAMES reads the frame log; the real-window leg measures what logging costs (off vs on).
+    if results.get("frame_log_cost"):
+        lines.append("Frame log cost (same scroll, log off vs on): %s." % results["frame_log_cost"])
+    lines += ["",
              "| task | HiWave | Chrome | input→frame p95 (HiWave / Chrome) | dropped frames (HiWave / Chrome) | note |",
              "|---|---|---|---|---|---|"]
     for r in rows:
         if r.get("not_run"):
             lines.append("| %s | — | — | — | — | %s |" % (r["id"], r["not_run"]))
             continue
-        lines.append("| %s | %s | %s | n/a (W leg) | n/a (SCROLL-FRAMES) | %s |" % (
-            r["id"], cell(r["hiwave"]), cell(r["chrome"]), r.get("note", "")))
+        lines.append("| %s | %s | %s | n/a (W leg) | %s | %s |" % (
+            r["id"], cell(r["hiwave"]), cell(r["chrome"]), frames_cell(r), r.get("note", "")))
     return "\n".join(lines) + "\n"
 
 

@@ -6,9 +6,11 @@
  *
  * in.json: { url, width, height, settle_ms, steps: [parity-capture action steps], check (a JS
  *            expression), replay_har (Chrome's recording: requests it does not hold are aborted and
- *            counted as misses) | record_har (record this run, live, to that path) }
+ *            counted as misses) | record_har (record this run, live, to that path),
+ *            trace_frames (record the steps' frames: PipelineReporter events, for SCROLL-FRAMES) }
  * out.json: { version, pass (true/false/null when the check could not run), steps: [{ type,
- *             status, error? }], misses, error? }
+ *             status, error? }], misses, frame_events? (trace_frames: the PipelineReporter events,
+ *             read by tools/everyday_tasks/frames.py), error? }
  * Headless Chromium from tools/parity_oracle with the board's launch options (Chrome 148 is the
  * pinned baseline where installed). Run by tools/everyday_tasks/run.py.
  */
@@ -76,6 +78,9 @@ async function step(page, a) {
       const cx = a.x ?? width / 2, cy = a.y ?? height / 2;
       await page.mouse.move(cx, cy);
       if (a.text === 'end') {
+        // The stop rule, the same as parity-capture's `scroll` step: the end is two wheels in a row that
+        // move nothing, each after a pause (`ms`) in which a page that grows at its bottom can grow; an
+        // infinite feed is stopped by the WHEEL_STEPS_MAX cap and the task's check decides.
         let still = 0;
         for (let i = 0; i < WHEEL_STEPS_MAX && still < 2; i++) {
           const before = await page.evaluate(() => scrollY);
@@ -124,7 +129,13 @@ try {
   page.on('requestfailed', () => { out.misses += 1; });
   await page.goto(input.url, { waitUntil: 'load', timeout: 45000 }).catch((e) => { out.load_error = String(e).slice(0, 200); });
   await page.waitForTimeout(input.settle_ms ?? 2000);
+  if (input.trace_frames) await browser.startTracing(page, { categories: ['cc', 'benchmark'] });
   for (const a of input.steps) out.steps.push(await step(page, a));
+  if (input.trace_frames) {
+    const trace = JSON.parse((await browser.stopTracing()).toString());
+    out.frame_events = (trace.traceEvents || []).filter((e) => e.name === 'PipelineReporter')
+      .map(({ name, ph, cat, pid, id, id2, ts, args }) => ({ name, ph, cat, pid, id, id2, ts, args }));
+  }
   const v = await page.evaluate(`(function(){ try { return !!(${input.check}); } catch (e) { return 'error: ' + e; } })()`)
     .catch((e) => 'error: ' + String(e).slice(0, 200));
   if (typeof v === 'boolean') out.pass = v;

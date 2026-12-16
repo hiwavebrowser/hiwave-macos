@@ -59,6 +59,13 @@ tools/*
 !tools/everyday_tasks/
 tools/nav_sweep/__pycache__/
 tools/everyday_tasks/__pycache__/
+# EVERYDAY-TASKS recordings and outputs stay on the machine that made them, never in git.
+tools/everyday_tasks/*.har
+tools/everyday_tasks/*.har.gz
+tools/everyday_tasks/hars/
+tools/everyday_tasks/out/
+tools/everyday_tasks/*-in.json
+tools/everyday_tasks/*-out.json
 tools/element_diff/out/
 tools/inspector/out/
 tools/real_window/out/
