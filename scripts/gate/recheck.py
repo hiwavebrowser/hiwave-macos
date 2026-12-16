@@ -31,6 +31,7 @@ import base64
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -66,8 +67,11 @@ def record_har(binary: Path, url: str, hdir: Path, wt: Path) -> tuple[Path | Non
         return har, "HAR from an earlier recheck"
     raw = hdir / "raw.har"
     try:
+        # parity-capture records image bodies only when REALSITE_HAR_KEEP_IMAGES=1 is in its own environment
+        # (--dump-har); archive_inputs below keeps what it recorded.
         subprocess.run([str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "30000",
-                        "--dump-har", str(raw)], capture_output=True, text=True, timeout=180)
+                        "--dump-har", str(raw)], capture_output=True, text=True, timeout=180,
+                       env={**os.environ, "REALSITE_HAR_KEEP_IMAGES": "1"})
     except subprocess.TimeoutExpired:
         return None, "HAR capture timed out"
     sys.path.insert(0, str(Path(wt) / "scripts"))
