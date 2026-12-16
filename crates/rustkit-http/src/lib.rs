@@ -2240,6 +2240,16 @@ mod tests {
         assert_eq!(decode_uncapped("gzip", gzip(&[b'a'; 1 << 20])).unwrap().len(), 1 << 20);
     }
 
+    /// #1957 R2 nit: a caller cap of `usize::MAX` must not overflow the `cap + 1` read limit
+    /// (a debug-build panic before).
+    #[test]
+    fn a_caller_cap_of_usize_max_does_not_overflow_the_read_limit() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("gzip"));
+        let r = decode_content_encoding_capped(Bytes::from(gzip(b"hello")), &mut headers, Some(usize::MAX));
+        assert_eq!(&r.unwrap()[..], b"hello");
+    }
+
     #[test]
     fn a_gzip_bomb_stops_at_the_default_cap_with_no_caller_cap() {
         let r = decode_uncapped("gzip", gzip(&over_cap()));
@@ -2509,6 +2519,12 @@ mod governed_tests {
         let (p, _) = serve(reply).await;
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await;
         assert!(matches!(r, Err(HttpError::BodyTooLarge(10))), "gzip bomb: {r:?}");
+
+        // #1957 R2 nit: a cap of usize::MAX reads to EOF without overflowing the `cap + 1` limit.
+        let eof = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello";
+        let (p, _) = serve(eof.as_bytes().to_vec()).await;
+        let r = client().with_max_body(usize::MAX).get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
+        assert_eq!(r.text().unwrap(), "hello");
 
         // Under the cap is untouched.
         let ok = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
