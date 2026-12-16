@@ -31,7 +31,7 @@ impl ByteCompiler<'_> {
             }
 
             if let Some(label) = node.label() {
-                if info.label() == Some(label) {
+                if self.loop_has_label(i, label) {
                     actions.push(JumpRecordAction::Transfer { index: i as u32 });
                     break;
                 }
@@ -49,5 +49,26 @@ impl ByteCompiler<'_> {
 
         actions.reverse();
         actions
+    }
+
+    /// Whether the jump-info entry `index` is a loop that `label` names.
+    ///
+    /// A loop in a stacked label set (`a: b: for (;;) {}`) is compiled with its innermost label only; the
+    /// labels in front of it are entries of their own, directly below it on the stack. `continue a` has to
+    /// reach the loop, not the entry of `a`: a jump to that entry restarts the labelled statement, running
+    /// the loop's initialiser again, so the loop never ended.
+    fn loop_has_label(&self, index: usize, label: boa_interner::Sym) -> bool {
+        let info = &self.jump_info[index];
+        if !info.is_loop() {
+            return false;
+        }
+        if info.label() == Some(label) {
+            return true;
+        }
+        self.jump_info[..index]
+            .iter()
+            .rev()
+            .take_while(|outer| outer.is_labelled())
+            .any(|outer| outer.label() == Some(label))
     }
 }

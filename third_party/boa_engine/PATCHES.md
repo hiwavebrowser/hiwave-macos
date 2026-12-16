@@ -22,6 +22,7 @@ on a stale index or a `## Patch` section here.
 - [array-length-ic](patches/array-length-ic.md): a write to an array's `length` is never inline-cached (`array-length-ic`)
 - [array-like-length](patches/array-like-length.md): an array-like's length does not size a reservation (`array-like-length`)
 - [arraybuffer-detach-key](patches/arraybuffer-detach-key.md): an ArrayBuffer made by the host can carry a detach key (`arraybuffer-detach-key`)
+- [arraybuffer-external-bytes](patches/arraybuffer-external-bytes.md): an ArrayBuffer can view bytes the host owns (`arraybuffer-external-bytes`)
 - [arraybuffer-transfer](patches/arraybuffer-transfer.md): ArrayBuffer transfer without `experimental` (arraybuffer transfer)
 - [arrow-this](patches/arrow-this.md): `boa_ast` `this` through nested arrow functions (arrow this)
 - [bindings-parse-once](patches/bindings-parse-once.md): an embedder's own script is parsed once per context, analysed and compiled per realm (`bindings-parse-once`)
@@ -31,6 +32,7 @@ on a stale index or a `## Patch` section here.
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
 - [computed-data](patches/computed-data.md): computed writes and reads in JavaScript loops
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
+- [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [escaped-class-modifiers](patches/escaped-class-modifiers.md): escaped class-element modifiers are names (`escaped-class-modifiers`)
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)
@@ -51,6 +53,7 @@ on a stale index or a `## Patch` section here.
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)
 - [js-perf2-index-access](patches/js-perf2-index-access.md): `a[i]` and `a[i] = v` without the general path (`js-perf2`, item 2)
 - [js-perf2-register-copies](patches/js-perf2-register-copies.md): fewer register copies in the bytecode compiler (`js-perf2`, item 6)
+- [label-set-continue](patches/label-set-continue.md): `continue` by an outer label of a stacked label set (`label-set-continue`)
 - [map-delete](patches/map-delete.md): a Map or Set delete is O(1) (`map-delete`)
 - [namespace-trace](patches/namespace-trace.md): a module namespace's binding cache is traced (`namespace-trace`)
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)

@@ -792,3 +792,29 @@ fn a_malformed_script_request_does_not_drop_the_rest_of_the_poll() {
     assert!(pump_until(&b, "got.length >= 2"), "lost: {}", ev(&b, "JSON.stringify(got)"));
     assert_eq!(ev(&b, "JSON.stringify(got.slice().sort())"), "[\"a:1\",\"c:2\"]");
 }
+
+/// The only limit a worker can hit is the interrupt (it has a 24 h turn budget and no loop limit). A worker
+/// stuck in a promise job is stopped by `terminate()`; that stop now comes back as an `Err` from the call that
+/// drained the job (`call_kept`, R2 on #1928), and the worker thread must still end.
+#[test]
+fn terminate_stops_a_worker_that_never_returns_from_a_job() {
+    let b = bound();
+    b.evaluate(
+        "var got = [], w = new Worker('http://a.test/spinjob.js'); \
+         w.onmessage = function (e) { got.push(e.data); }; w.postMessage('go');",
+    )
+    .unwrap();
+    serve(
+        &b,
+        "self.onmessage = function () { postMessage('started'); \
+           Promise.resolve().then(function () { while (true) {} }); };",
+    );
+    assert!(pump_until(&b, "got.length >= 1"));
+    assert_eq!(b.worker_threads_running(), 1);
+    b.evaluate("w.terminate()").unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while b.worker_threads_running() != 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(b.worker_threads_running(), 0);
+}
