@@ -155,6 +155,22 @@ fn page_script_does_not_see_the_panic() {
     assert_eq!(msg.as_deref(), Some("boom hidden"));
 }
 
+/// Nested: export -> JS import -> export -> JS import -> panic. The inner level's panic is stashed, its
+/// wasmi frames unwind, `call_func` raises it inside the outer import's JS call, and that unwinds the outer
+/// level the same way: one panic, its own payload, out of the outermost call.
+#[test]
+fn a_panic_two_levels_down_a_reentrant_call_reaches_the_caller_not_an_abort() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 1, Box::new(|_| panic!("boom two levels down"))).expect("register");
+    let msg = panic_out_of(
+        &mut rt,
+        &format!("var m = new WebAssembly.Module({REENTRY}), i; \
+            i = new WebAssembly.Instance(m, {{ env: {{ cb: x => x > 0 ? i.exports.outer(x - 1) : hostPanics(x) }} }}); \
+            try {{ i.exports.outer(3); }} catch (e) {{ globalThis.seen = e.message; }}"),
+    );
+    assert_eq!(msg.as_deref(), Some("boom two levels down"));
+}
+
 /// The same, through instantiation: a start function whose import panics.
 #[test]
 fn a_panic_in_a_start_functions_import_reaches_the_caller_not_an_abort() {
