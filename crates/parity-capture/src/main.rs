@@ -5420,6 +5420,24 @@ Connection: close
         }
     }
 
+    // #1950 R2: a link whose click the page cancelled (`preventDefault`) is not followed: the user's click
+    // went nowhere, so `follow` has nothing to load and the task stays on its page.
+    #[test]
+    fn a_follow_action_does_not_load_a_link_whose_click_was_cancelled() {
+        let (mut engine, view) = board_view(
+            "<html><body style=\"margin:0\"><a id=\"l\" href=\"http://127.0.0.1:9/elsewhere\" \
+             style=\"display:block;width:100px;height:40px\" onclick=\"event.preventDefault()\">x</a></body></html>",
+        );
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let actions = parse_actions(r#"[{"type":"click","selector":"#l"},{"type":"follow","ms":100}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        let res = &result.action_results.as_ref().expect("action results")[1];
+        assert_eq!(res.status, "error", "nothing to follow: {res:?}");
+        let href = engine.execute_script(view, "String(location.href)").unwrap_or_default();
+        assert!(!href.contains("elsewhere"), "stayed on the page: {href}");
+    }
+
     // A selector list splits on top-level commas only: `:is(a, b)` is one
     // selector, not two broken ones.
     #[test]

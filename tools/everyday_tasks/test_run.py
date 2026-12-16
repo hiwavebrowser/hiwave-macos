@@ -81,8 +81,38 @@ def test_the_table_has_a_row_for_every_task_including_not_run():
     md = run.table(results)
     assert "Chrome 148.0.7778.216" in md
     assert "HiWave 1/2 pass, Chrome 1/2 pass; 1 not run." in md
-    assert "| a | pass | pass |" in md and "| b | FAIL | no result |" in md
+    assert "| a | pass | pass | n/a (W leg) | n/a (W leg) |" in md and "| b | FAIL | no result |" in md
+    results["tasks"][0]["hiwave"]["scroll"] = {"dropped": 3, "frames": 120}
+    results["tasks"][0]["chrome"]["scroll"] = {"dropped": 0, "frames": 118}
+    results["frame_log_cost"] = "none seen (wheel input-to-present p95 31.0 vs 30.5 ms)"
+    md = run.table(results)
+    assert "| a | pass | pass | n/a (W leg) | 3 of 120 / 0 of 118 |" in md
+    assert "Frame log cost (same scroll, log off vs on): none seen" in md
     assert "| c | — | — | — | — | not run (D1) |" in md
+
+
+def test_recordings_are_zipped_without_cookies_or_authorization():
+    """#1950 R2: Playwright's recordHar keeps cookies and auth headers; the archive must not."""
+    import gzip
+    import tempfile
+    entry = {"request": {"method": "POST", "url": "https://s.test/", "headers": [
+                 {"name": "Cookie", "value": "sid=1"}, {"name": "Authorization", "value": "Bearer x"},
+                 {"name": "Accept", "value": "*/*"}], "cookies": [{"name": "sid"}],
+                 "postData": {"mimeType": "text/plain", "text": "secret"}},
+             "response": {"status": 200, "headers": [{"name": "Set-Cookie", "value": "sid=2"},
+                 {"name": "Content-Type", "value": "text/html"}], "cookies": [{"name": "sid"}],
+                 "content": {"mimeType": "text/html", "text": "<p>x</p>"}}}
+    with tempfile.TemporaryDirectory() as d:
+        raw, out = Path(d) / "c.har", Path(d) / "c.har.gz"
+        raw.write_text(json.dumps({"log": {"entries": [entry]}}))
+        assert run.gz(raw, out) and not raw.exists()
+        with gzip.open(out, "rt") as f:
+            text = f.read()
+        e = json.loads(text)["log"]["entries"][0]
+    for secret in ("sid=1", "sid=2", "Bearer", "secret"):
+        assert secret not in text, secret
+    assert [h["name"] for h in e["response"]["headers"]] == ["Content-Type"]
+    assert e["response"]["content"]["text"] == "<p>x</p>"  # bodies stay: replay serves them
 
 
 def test_the_pacer_keeps_a_gap_between_loads_of_one_host():
