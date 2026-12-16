@@ -4962,6 +4962,31 @@ pub struct OpenPost {
     pub policy: ReferrerPolicy,
 }
 
+/// The `Origin` of a POST from the page at `from` to `to` under `policy` (Fetch "append a request `Origin`
+/// header"): `null` for an opaque origin, for `no-referrer`, for `same-origin` to another origin, and for the
+/// downgrade-aware policies on https to non-https; else `from`'s origin. A blob: page has its real origin,
+/// though it sends no Referer (Chrome 148, chrome-148-post-referrer.json `blob-post-same`).
+fn post_origin(policy: ReferrerPolicy, from: &Url, to: &Url) -> String {
+    let origin = from.origin();
+    let url::Origin::Tuple(scheme, ..) = &origin else {
+        return "null".to_string();
+    };
+    let downgrade = scheme == "https" && to.scheme() != "https";
+    let null = match policy {
+        ReferrerPolicy::NoReferrer => true,
+        ReferrerPolicy::NoReferrerWhenDowngrade
+        | ReferrerPolicy::StrictOrigin
+        | ReferrerPolicy::StrictOriginWhenCrossOrigin => downgrade,
+        ReferrerPolicy::SameOrigin => origin != to.origin(),
+        ReferrerPolicy::Origin | ReferrerPolicy::OriginWhenCrossOrigin | ReferrerPolicy::UnsafeUrl => false,
+    };
+    if null {
+        "null".to_string()
+    } else {
+        origin.ascii_serialization()
+    }
+}
+
 /// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
 /// `_blank` unless `rel=opener`, one for a named target, and none with `noopener` or
 /// `noreferrer` (Chrome 148, `window_open_cases.json`).
@@ -12784,13 +12809,9 @@ impl Engine {
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
                     request = request.header(http::header::CONTENT_TYPE, value);
                 }
-                // The page's referrer policy holds for a POST as for a GET; where it sends no Referer to this
-                // target, the Origin is `null` (Fetch "serializing a request origin"; Chrome 148,
-                // chrome-148-post-referrer.json) (POST-FORM-REFERRER).
-                let origin = match armed.policy.compute_referrer(&armed.from, &url) {
-                    Some(_) => armed.from.origin().ascii_serialization(),
-                    None => "null".to_string(),
-                };
+                // The page's referrer policy holds for a POST as for a GET, and decides its Origin
+                // (POST-FORM-REFERRER).
+                let origin = post_origin(armed.policy, &armed.from, &url);
                 if let Ok(value) = http::HeaderValue::from_str(&origin) {
                     request = request.header(http::header::ORIGIN, value);
                 }

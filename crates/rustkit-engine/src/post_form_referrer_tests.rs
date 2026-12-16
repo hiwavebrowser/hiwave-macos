@@ -245,3 +245,37 @@ fn a_forms_noreferrer_rel_changes_nothing_as_in_chrome_148() {
     let (got, page) = submit("", "relnoref");
     assert_eq!(got, format!("POST ref={page} origin={}", origin_of(&page)));
 }
+
+/// A POST's Origin (Fetch "append a request Origin header"): the policy decides, not whether a Referer can be
+/// computed. A blob: page has its real origin, though it sends no Referer (Chrome 148, `blob-post-same`).
+#[test]
+fn a_posts_origin_follows_the_policy_and_a_blob_page_keeps_its_origin() {
+    let page = Url::parse("http://127.0.0.1:8000/page").unwrap();
+    let blob =
+        Url::parse("blob:http://127.0.0.1:8000/7d4f0c39-1a2b-4c3d-9e8f-001122334455").unwrap();
+    let same = Url::parse("http://127.0.0.1:8000/r").unwrap();
+    let other = Url::parse("http://localhost:8000/r").unwrap();
+    let up = Url::parse("https://127.0.0.1/r").unwrap();
+    let secure = Url::parse("https://a.test/page").unwrap();
+    let o = "http://127.0.0.1:8000";
+    assert_eq!(post_origin(ReferrerPolicy::default(), &blob, &same), o);
+    assert_eq!(
+        post_origin(ReferrerPolicy::NoReferrer, &page, &same),
+        "null"
+    );
+    assert_eq!(post_origin(ReferrerPolicy::SameOrigin, &page, &same), o);
+    assert_eq!(
+        post_origin(ReferrerPolicy::SameOrigin, &page, &other),
+        "null"
+    );
+    assert_eq!(post_origin(ReferrerPolicy::Origin, &page, &other), o);
+    assert_eq!(post_origin(ReferrerPolicy::StrictOrigin, &page, &up), o);
+    assert_eq!(
+        post_origin(ReferrerPolicy::StrictOrigin, &secure, &same),
+        "null"
+    );
+    assert_eq!(
+        post_origin(ReferrerPolicy::UnsafeUrl, &secure, &same),
+        "https://a.test"
+    );
+}

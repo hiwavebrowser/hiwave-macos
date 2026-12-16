@@ -1014,8 +1014,8 @@ impl ResourceLoader {
         // Referer, as the request's policy allows (never the raw referrer
         // URL, and never a caller-set header that could say more). A GET's redirect
         // is followed with fresh headers; a request with a body (a form POST) carries
-        // this value along, shortened to the origin across origins (rustkit-http's
-        // `redirect_request`).
+        // it along, the policy applied again to each hop's URL (rustkit-http's
+        // `redirect_request`, `RefererRule`).
         headers.remove(HeaderName::from_static("referer"));
         if let Some(value) = request
             .referrer
@@ -1027,13 +1027,21 @@ impl ResourceLoader {
             }
         }
 
+        // Each redirect hop's Referer follows the same policy, applied to the hop's URL (POST-FORM-REFERRER).
+        let policy = request.referrer_policy;
+        let rule: Option<rustkit_http::RefererRule> = request
+            .referrer
+            .is_some()
+            .then(|| std::sync::Arc::new(move |sent: &Url, to: &Url| policy.compute_referrer(sent, to)) as _);
+
         // Execute request using rustkit-http
         let http_response = client
-            .request(
+            .request_with_referer_rule(
                 request.method.clone(),
                 request.url.as_str(),
                 headers,
                 request.body.clone(),
+                rule,
             )
             .await?;
 

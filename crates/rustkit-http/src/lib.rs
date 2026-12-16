@@ -47,8 +47,16 @@ pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFutur
 /// - Anything else (a 307 or 308, or a method the 301/302/303 rule leaves alone) keeps its method,
 ///   body and headers.
 /// - The Cookie header is never carried (the jar sends each hop its own). Across origins
-///   Authorization goes too, the Referer shrinks to the origin alone (and goes on an https to
-///   http downgrade), and an Origin that is kept reads `null`.
+///   Authorization goes too, and an Origin that is kept reads `null`.
+/// - The Referer of a request that keeps it: with a [`RefererRule`] (the request's referrer
+///   policy), the rule applied again to the hop's URL, as Fetch's main fetch does on every hop
+///   (POST-FORM-REFERRER). Without one, it shrinks to the origin alone across origins and goes on
+///   an https to http downgrade.
+/// What a request's Referer becomes on a redirect hop: from the Referer it carried so far and the hop's
+/// URL, the next one, or `None` for none. rustkit-net builds it from the request's referrer policy, so
+/// a hop follows the policy as the first request did (Fetch main fetch, "determine request's referrer").
+pub type RefererRule = Arc<dyn Fn(&Url, &Url) -> Option<String> + Send + Sync>;
+
 fn redirect_request(
     method: &Method,
     status: StatusCode,
@@ -56,6 +64,7 @@ fn redirect_request(
     body: &Option<Bytes>,
     from: &Url,
     to: &Url,
+    rule: Option<&RefererRule>,
 ) -> (Method, HeaderMap, Option<Bytes>) {
     use http::header::{
         AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
@@ -106,13 +115,23 @@ fn redirect_request(
         let site = fetch_site::after_redirect(site, from, to);
         next.insert(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static(site));
     }
+    if let Some(rule) = rule {
+        let sent = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
+        if let Some(sent) = sent {
+            match rule(&sent, to).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                Some(value) => next.insert(REFERER, value),
+                None => next.remove(REFERER),
+            };
+        }
+    }
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
         if next.contains_key(ORIGIN) {
             next.insert(ORIGIN, HeaderValue::from_static("null"));
         }
-        if let Some(referer) = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok()) {
+        let referer = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
+        if let Some(referer) = referer.filter(|_| rule.is_none()) {
             let downgrade = referer.scheme() == "https" && to.scheme() == "http";
             let origin = referer.origin();
             match HeaderValue::from_str(&format!("{}/", origin.ascii_serialization())) {
@@ -691,8 +710,21 @@ impl Client {
         headers: HeaderMap,
         body: Option<Bytes>,
     ) -> Result<Response, HttpError> {
+        self.request_with_referer_rule(method, url, headers, body, None).await
+    }
+
+    /// [`Self::request`], with the rule that gives each redirect hop its Referer (see
+    /// [`RefererRule`]); `None` keeps the default (the origin alone across origins).
+    pub async fn request_with_referer_rule(
+        &self,
+        method: Method,
+        url: &str,
+        headers: HeaderMap,
+        body: Option<Bytes>,
+        rule: Option<RefererRule>,
+    ) -> Result<Response, HttpError> {
         let parsed_url = Url::parse(url).map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
-        self.request_url(method, parsed_url, headers, body, 0).await
+        self.request_url(method, parsed_url, headers, body, 0, rule).await
     }
 
     /// Internal request implementation with redirect counting.
@@ -703,6 +735,7 @@ impl Client {
         headers: HeaderMap,
         body: Option<Bytes>,
         redirect_count: usize,
+        rule: Option<RefererRule>,
     ) -> Result<Response, HttpError> {
         if redirect_count > self.config.max_redirects {
             return Err(HttpError::TooManyRedirects);
@@ -760,13 +793,14 @@ impl Client {
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url);
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, rule.as_ref());
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
                     next_headers,
                     next_body,
                     redirect_count + 1,
+                    rule,
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));

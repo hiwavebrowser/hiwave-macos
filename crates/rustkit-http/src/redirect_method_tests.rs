@@ -209,7 +209,7 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     }
     let from = Url::parse("https://www.example.com/a.js").unwrap();
     let to = Url::parse("https://cdn.other.test/a.js").unwrap();
-    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to);
+    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None);
     assert_eq!((m, body), (Method::GET, None));
     let got: Vec<(String, String)> =
         next.iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string())).collect();
@@ -224,7 +224,7 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     );
     // A navigation the transport defaulted: nothing carried, as before.
     let plain = HeaderMap::new();
-    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to).1.is_empty());
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to, None).1.is_empty());
     // The navigation defaults stay off once the caller owns the metadata.
     assert_eq!(header_default("sec-fetch-user", Some("?1"), &next), None);
     assert_eq!(header_default("upgrade-insecure-requests", Some("1"), &next), None);
@@ -245,11 +245,34 @@ fn a_redirected_post_recomputes_sec_fetch_site() {
     let cross = Url::parse("https://tracker.test/collect").unwrap();
     let sibling = Url::parse("https://api.example.com/collect").unwrap();
     for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::PERMANENT_REDIRECT, StatusCode::SEE_OTHER, StatusCode::FOUND] {
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None);
         assert_eq!(next.get("sec-fetch-site").unwrap(), "cross-site", "{status}");
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling, None);
         assert_eq!(next.get("sec-fetch-site").unwrap(), "same-site", "{status}");
         // The other metadata rides along unchanged.
         assert_eq!(next.get("sec-fetch-mode").unwrap(), "cors", "{status}");
+    }
+}
+
+/// A request's referrer policy, given as a [`RefererRule`], decides each hop's Referer: a `same-origin`-like rule
+/// sends none to another origin, and a keep-it-all rule keeps the full URL where the default would shrink it
+/// (POST-FORM-REFERRER; Chrome 148, docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-post-referrer.json).
+#[test]
+fn a_redirect_hop_takes_its_referer_from_the_rule() {
+    let mut h = HeaderMap::new();
+    h.insert(http::header::REFERER, HeaderValue::from_static("http://a.test/page?x=1"));
+    let body = Some(Bytes::from_static(b"a=1"));
+    let from = Url::parse("http://a.test/submit").unwrap();
+    let cross = Url::parse("http://b.test/landing").unwrap();
+    let same_only: RefererRule = Arc::new(|sent: &Url, to: &Url| (sent.origin() == to.origin()).then(|| sent.to_string()));
+    let keep: RefererRule = Arc::new(|sent: &Url, _: &Url| Some(sent.to_string()));
+    for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::FOUND] {
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&same_only));
+        assert!(next.get("referer").is_none(), "{status}");
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&keep));
+        assert_eq!(next.get("referer").unwrap(), "http://a.test/page?x=1", "{status}");
+        // With no rule, the default: the origin alone across origins.
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None);
+        assert_eq!(next.get("referer").unwrap(), "http://a.test/", "{status}");
     }
 }
