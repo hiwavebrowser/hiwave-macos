@@ -2186,6 +2186,50 @@ mod tests {
         0x39, 0xc8, 0x3c, 0x86, 0xd5, 0x81, 0x13, 0xe2, 0x88, 0x8f, 0x1a,
     ];
 
+    /// 5 MiB of `a`, as Node's `zlib.brotliCompressSync` (quality 11) encodes
+    /// it: 14 bytes. A decompression bomb in miniature.
+    const BROTLI_5MIB: [u8; 14] = [
+        0x9b, 0xff, 0xff, 0x4f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x09,
+    ];
+
+    /// DECODE-CAP-ALWAYS: decoding with no caller cap (a plain fetch) still
+    /// stops at the default ceiling (under `cfg(test)` 4 MiB, so these bombs
+    /// stay cheap) with a clean error, for every coding.
+    fn decode_uncapped(encoding: &'static str, body: Vec<u8>) -> Result<Bytes, HttpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static(encoding));
+        decode_content_encoding(Bytes::from(body), &mut headers)
+    }
+
+    fn five_mib() -> Vec<u8> {
+        vec![b'a'; 5 << 20]
+    }
+
+    #[test]
+    fn a_gzip_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        let r = decode_uncapped("gzip", gzip(&five_mib()));
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
+    }
+
+    #[test]
+    fn a_deflate_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&five_mib()).unwrap();
+        let r = decode_uncapped("deflate", z.finish().unwrap());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "zlib: {:?}", r.map(|b| b.len()));
+        let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        raw.write_all(&five_mib()).unwrap();
+        let r = decode_uncapped("deflate", raw.finish().unwrap());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "raw: {:?}", r.map(|b| b.len()));
+    }
+
+    #[test]
+    fn a_brotli_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        let r = decode_uncapped("br", BROTLI_5MIB.to_vec());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
+    }
+
     /// Some servers send `Content-Encoding: br` to a client that did not ask
     /// for it (seen on web fonts in a hand test); the body must still reach
     /// the caller as the resource's bytes.
