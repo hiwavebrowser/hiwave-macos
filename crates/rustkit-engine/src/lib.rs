@@ -708,6 +708,8 @@ mod computed_read_unit_tests;
 #[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
+mod request_dest_headers_tests;
+#[cfg(test)]
 mod late_sheet_slot_tests;
 #[cfg(all(test, feature = "headless"))]
 mod adopted_sheets_tests;
@@ -1365,6 +1367,8 @@ mod inert_sheet_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
+mod live_turn_panic_tests;
+#[cfg(all(test, feature = "headless"))]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
@@ -1529,7 +1533,7 @@ pub enum EngineEvent {
 /// which lists AVIF, and the image CDNs answered with it (44 `<img>`s on
 /// microsoft, shopify and walmart failed as "Unknown image format").
 /// Add `image/avif` back when a decoder lands.
-const IMAGE_ACCEPT: &str = "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+const IMAGE_ACCEPT: &str = rustkit_net::fetch_metadata::IMAGE_ACCEPT;
 
 /// Frame spares built in this process and the time spent building them
 /// (`Engine::refill_spare`), logged at INFO on each build for the stress
@@ -2075,6 +2079,10 @@ struct DocState {
     initial_layout_deferred: bool,
     /// What the current document's scripts did on load (see [`ScriptRecord`]).
     script_log: Vec<ScriptRecord>,
+    /// A panic came out of this document's JS (a live turn's timers): the context may be left mid-call
+    /// (a frame pushed, the realm and recursion depth unrestored), so no more script runs in it. The load
+    /// paths stop at their own `poisoned`; this is the same for the turns after the load.
+    script_retired: bool,
     /// The document response's `Referrer-Policy` header, if it had a valid one.
     header_referrer_policy: Option<ReferrerPolicy>,
     /// Every image URL the last full `load_images` pass and the post-script
@@ -2359,6 +2367,27 @@ struct ViewState {
     /// The app shows every tab in one view, so `sessionStorage` is keyed by
     /// this when it is set, and by the view's own tab otherwise.
     app_storage_tab: Option<u64>,
+}
+
+impl Engine {
+    /// Whether a panic retired this view's script (`DocState::script_retired`).
+    #[cfg(test)]
+    pub(crate) fn script_retired(&self, id: EngineViewId) -> bool {
+        self.views.get(&id).is_some_and(|view| view.doc.script_retired)
+    }
+}
+
+impl DocState {
+    /// The page's script context, unless a panic retired it (`script_retired`): then none, and every
+    /// path that would run page script (input events, `execute_script`, a live turn) sees a document
+    /// without one.
+    fn live_bindings(&self) -> Option<&DomBindings> {
+        if self.script_retired {
+            None
+        } else {
+            self.bindings.as_ref()
+        }
+    }
 }
 
 impl std::ops::Deref for ViewState {
@@ -3353,7 +3382,7 @@ pub struct LivePump {
 
 /// The bindings of view `id`'s document (the drain's `parent_of`, outside it).
 fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-    engine.views.get(&id).and_then(|v| v.doc.bindings.as_ref())
+    engine.views.get(&id).and_then(|v| v.doc.live_bindings())
 }
 
 /// How many frames deep a page may nest (JETSTREAM-IFRAME-SYNC phase 2a: a
@@ -3859,6 +3888,43 @@ pub(crate) mod link_event_tests_hook {
         });
         if hit {
             panic!("link_event_tests_hook: a listener turn panics");
+        }
+    }
+}
+
+/// A test's way to make a live turn's timers panic: a timer slice that panics before it runs anything,
+/// so the timers it held are still due on the next turn (LIVE-TURN-PANIC-RETIRE).
+#[cfg(test)]
+pub(crate) mod timer_turn_tests_hook {
+    use std::cell::Cell;
+    thread_local! {
+        pub(crate) static PANIC_NEXT: Cell<bool> = const { Cell::new(false) };
+        /// The next script or lifecycle step `load_html` runs panics.
+        pub(crate) static PANIC_LOAD_SCRIPT: Cell<bool> = const { Cell::new(false) };
+    }
+    thread_local! {
+        /// Panic at the next call of `at` with this name (the catch sites of LIVE-TURN-PANIC-RETIRE).
+        pub(crate) static PANIC_AT: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+    }
+    pub(crate) fn at(name: &'static str) {
+        if PANIC_AT.with(|n| {
+            let hit = *n.borrow() == Some(name);
+            if hit {
+                *n.borrow_mut() = None;
+            }
+            hit
+        }) {
+            panic!("timer_turn_tests_hook: {name} panics");
+        }
+    }
+    pub(crate) fn before_load_script() {
+        if PANIC_LOAD_SCRIPT.with(|n| n.replace(false)) {
+            panic!("timer_turn_tests_hook: a load script panics");
+        }
+    }
+    pub(crate) fn before_timers() {
+        if PANIC_NEXT.with(|n| n.replace(false)) {
+            panic!("timer_turn_tests_hook: the timers panic");
         }
     }
 }
@@ -5080,6 +5146,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5224,6 +5291,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5385,6 +5453,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5609,7 +5678,7 @@ impl Engine {
             // As `fire_mouse`: a document being left hears no `resize`;
             // `innerWidth`/`innerHeight` are kept current all the same.
             let leaving = view.control.stops_all();
-            if let Some(bindings) = view.doc.bindings.as_ref() {
+            if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
                 let sized = bindings.set_dimensions(bounds.width as f64, bounds.height as f64);
                 if leaving {
                     debug!(?id, "Resize event not dispatched: the document is being left");
@@ -5750,7 +5819,7 @@ impl Engine {
             publish(self);
         }
         if let Some(doc) = self.views.get_mut(&id).map(|v| &mut v.doc) {
-            if let Some(bindings) = doc.bindings.as_ref() {
+            if let Some(bindings) = doc.bindings.as_ref().filter(|_| !doc.script_retired) {
                 let _loan = forced_reuse::LayoutLoan::new(&mut doc.layout, &doc.lay);
                 bindings.set_scroll_state(offset, max);
                 // The page hears the scroll, and its observers report.
@@ -5857,7 +5926,7 @@ impl Engine {
         } else {
             self.views
                 .get(&id)
-                .and_then(|v| v.bindings.as_ref())
+                .and_then(|v| v.live_bindings())
                 .map_or((false, false), |bindings| (bindings.wants_wheel(), bindings.wheel_blocking()))
         };
         // The window already showed this step. Use the absolute position
@@ -6063,7 +6132,7 @@ impl Engine {
         if let Err(e) = self.render(id) {
             debug!(?id, ?e, "Render at the new element scroll failed; the next wake draws it");
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.notify_element_scrolled(node);
         }
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
@@ -6340,7 +6409,7 @@ impl Engine {
         // The page's focus follows, and has the last word: it refuses a
         // disabled control, and a `focus` or `blur` listener may move the
         // focus again.
-        let told = self.views.get(&id).and_then(|v| v.bindings.as_ref()).map(|bindings| {
+        let told = self.views.get(&id).and_then(|v| v.live_bindings()).map(|bindings| {
             if let Err(e) = bindings.set_focus(target) {
                 debug!(?id, error = %e, "focus listener threw");
             }
@@ -6416,7 +6485,7 @@ impl Engine {
         let Some(moved) = self
             .views
             .get(&id)
-            .and_then(|v| v.bindings.as_ref())
+            .and_then(|v| v.live_bindings())
             .and_then(|b| b.take_focus_move())
         else {
             return false;
@@ -7293,7 +7362,7 @@ impl Engine {
         // is the later navigation and the one that happens: a URL a
         // listener assigned on the way is not left for the next turn.
         if navigate.is_some() {
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.take_navigation_requests();
             }
         }
@@ -7361,7 +7430,7 @@ impl Engine {
             if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
                 if opens_elsewhere(&target) {
                     let opener = opener_for(&target, &rel);
-                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                         if bindings.consume_user_activation() {
                             bindings.request_open(&url, opener, "link");
                         } else {
@@ -7492,7 +7561,7 @@ impl Engine {
     /// again and `<meta http-equiv=refresh>` do, as in Chrome, so Back does
     /// not return to the page that reloaded or refreshed itself.
     pub fn take_script_navigation_with_replace(&mut self, id: EngineViewId) -> Option<(String, bool)> {
-        let bindings = self.views.get(&id)?.bindings.as_ref()?;
+        let bindings = self.views.get(&id)?.live_bindings()?;
         let requested = bindings.take_navigation_requests_with_replace().pop();
         let submit = bindings.take_submit_requests().pop();
         if requested.is_some() {
@@ -7514,7 +7583,7 @@ impl Engine {
     /// `window.open`, and links and forms aimed at another target. Popups refused for
     /// want of a user activation are logged here (`Blocked popup`) and not returned.
     pub fn take_open_requests(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
-        let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) else {
             return Vec::new();
         };
         let (requests, blocked) = bindings.take_open_requests();
@@ -7565,7 +7634,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return None;
         };
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return None;
         };
         if !bindings.consume_user_activation() {
@@ -7634,7 +7703,7 @@ impl Engine {
         let (navigation, submission) = self
             .views
             .get(&id)
-            .and_then(|v| v.bindings.as_ref())
+            .and_then(|v| v.live_bindings())
             .map(|b| b.take_navigation_initiators())
             .unwrap_or_default();
         // A URL wins over a form (`take_script_navigation_with_replace`): with a
@@ -7672,7 +7741,7 @@ impl Engine {
     /// The last form script asked to submit since the previous call, with
     /// its submitter (raw NodeIds).
     fn take_submit_request(&self, id: EngineViewId) -> Option<(usize, Option<usize>)> {
-        self.views.get(&id)?.bindings.as_ref()?.take_submit_requests().pop()
+        self.views.get(&id)?.live_bindings()?.take_submit_requests().pop()
     }
 
     /// Fire one mouse event at the element hit at VIEWPORT coordinates and
@@ -7774,7 +7843,7 @@ impl Engine {
         let Some(view) = self.views.get_mut(&id) else {
             return fallback;
         };
-        let Some(bindings) = view.doc.bindings.as_ref() else {
+        let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) else {
             return fallback;
         };
         // The window has asked to leave this document (`navigate`,
@@ -7847,6 +7916,81 @@ impl Engine {
         inserted.pending()
     }
 
+    /// The views that share `id`'s runtime: a frame's runtime is its parent's (a child realm), so the
+    /// frame tree is one unit. Walks up to the top of the tree, then down.
+    ///
+    /// Only a view's current frames count: after a navigation the old page's frame views stay in
+    /// `frames` until `drive_frames` clears them (`frames_nav` still names the old document), and they
+    /// belong to a runtime that is gone. Following them would retire the new page with the old one's.
+    fn script_tree(&self, id: EngineViewId) -> Vec<EngineViewId> {
+        let current = |v: &ViewState| v.frames_nav == v.nav_id;
+        let mut top = id;
+        while let Some(parent) = self
+            .views
+            .iter()
+            .find(|(_, v)| current(v) && v.frames.values().any(|f| f.view == top))
+            .map(|(parent, _)| *parent)
+        {
+            top = parent;
+        }
+        let mut all = Vec::new();
+        let mut stack = vec![top];
+        while let Some(at) = stack.pop() {
+            if let Some(view) = self.views.get(&at) {
+                all.push(at);
+                if current(view) {
+                    stack.extend(view.frames.values().map(|f| f.view));
+                }
+            }
+        }
+        all
+    }
+
+    /// Retire the script of `id` and of every view that shares its runtime.
+    fn retire_script(&mut self, id: EngineViewId) {
+        for at in self.script_tree(id) {
+            if let Some(view) = self.views.get_mut(&at) {
+                view.doc.script_retired = true;
+            }
+        }
+    }
+
+    /// A view that set its own flag (the sites that hold the view borrowed) retires the views that share
+    /// its runtime, before the next turn runs anything in them.
+    fn spread_retirement(&mut self, id: EngineViewId) {
+        let tree = self.script_tree(id);
+        if tree.iter().any(|at| self.views.get(at).is_some_and(|v| v.doc.script_retired)) {
+            for at in tree {
+                if let Some(view) = self.views.get_mut(&at) {
+                    view.doc.script_retired = true;
+                }
+            }
+        }
+    }
+
+    /// A yielded load whose view was retired (a panic in its script): the tail runs no more script, but the
+    /// load still ends, `PageLoaded` and all (the page is as loaded as it will get).
+    async fn finish_retired_tail(&mut self, id: EngineViewId, nav_id: u64) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.load_tail != Some(nav_id) {
+            return;
+        }
+        view.load_tail = None;
+        if view.nav_id == nav_id {
+            view.live_inserted.abandon();
+        }
+        if let Err(e) = self.publish_yielded_load(id, nav_id).await {
+            warn!(?id, error = %e, "A retired view's yielded load failed while it was finishing");
+        }
+        if let Some(view) = self.views.get(&id) {
+            if view.control.loading_nav() == nav_id {
+                view.control.end_load(nav_id);
+            }
+        }
+    }
+
     fn abandon_load_tail(&mut self, id: EngineViewId, nav_id: u64) {
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -7900,10 +8044,14 @@ impl Engine {
             self.abandon_load_tail(id, nav_id);
             return;
         }
+        if self.views.get(&id).is_some_and(|view| view.doc.script_retired) {
+            self.finish_retired_tail(id, nav_id).await;
+            return;
+        }
         let Some(view) = self.views.get(&id) else {
             return;
         };
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return;
         };
         let inserted = view.live_inserted.clone();
@@ -7917,6 +8065,15 @@ impl Engine {
             !script_js_exhausted(),
         );
         let poisoned = self.note_tail_pump(id, found);
+        if poisoned {
+            if let Some(view) = self.views.get_mut(&id) {
+                view.doc.script_retired = true;
+            }
+        }
+        if poisoned && !self.nav_superseded(id, nav_id) {
+            self.finish_retired_tail(id, nav_id).await;
+            return;
+        }
         if poisoned || self.nav_superseded(id, nav_id) {
             self.abandon_load_tail(id, nav_id);
             return;
@@ -7954,6 +8111,12 @@ impl Engine {
         if view.load_tail != Some(nav_id) {
             return;
         }
+        // A view whose script was retired (a panic in an earlier turn) finishes no more of a load that
+        // would run script: the tail is dropped and the load ends.
+        if view.doc.script_retired {
+            self.abandon_load_tail(id, nav_id);
+            return;
+        }
         view.load_tail = None;
         let Some(bindings) = view.bindings.take() else {
             view.control.end_load(nav_id);
@@ -7968,6 +8131,7 @@ impl Engine {
         let watch = Some(watch);
 
         let mut stopped = nav_cancel::cancelled(watch.as_ref());
+        let mut tail_panicked = false;
         if !stopped {
             self.refresh_layout_for_script(id, &bindings);
             // E54: the images that have settled hear `load` or `error`
@@ -7980,6 +8144,7 @@ impl Engine {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::fire_image_events(&bindings, &events)))
                 });
                 stopped = caught.is_err();
+                tail_panicked |= stopped;
                 self.refresh_layout_for_script(id, &bindings);
             }
         }
@@ -7992,6 +8157,8 @@ impl Engine {
             let step_started = std::time::Instant::now();
             let (caught, load_stopped) = with_script_js(&bindings, || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::at("tail_load");
                     bindings
                         .set_ready_state("complete")
                         .map_err(Self::strip_binding)?;
@@ -8019,6 +8186,7 @@ impl Engine {
                         outcome: ScriptOutcome::EngineFailed(EngineFailure::Panic),
                     });
                     stopped = true;
+                    tail_panicked = true;
                 }
             }
             info!(
@@ -8062,6 +8230,7 @@ impl Engine {
                         outcome: ScriptOutcome::EngineFailed(EngineFailure::Panic),
                     });
                     stopped = true;
+                    tail_panicked = true;
                 }
             }
             info!(
@@ -8099,7 +8268,14 @@ impl Engine {
             view.script_log = log;
             view.bindings = Some(bindings);
         }
-        if stopped || self.nav_superseded(id, nav_id) {
+        // A panic in a yielded load's image event, `load` listener or timer horizon retires the script;
+        // the load itself still finishes (the page is as loaded as it will get), unless a cancel or a
+        // newer navigation took it.
+        let finish_anyway = tail_panicked && !nav_cancel::cancelled(watch.as_ref());
+        if tail_panicked {
+            self.retire_script(id);
+        }
+        if (stopped && !finish_anyway) || self.nav_superseded(id, nav_id) {
             if let Some(view) = self.views.get(&id) {
                 if view.nav_id == nav_id {
                     view.live_inserted.abandon();
@@ -8146,7 +8322,7 @@ impl Engine {
                     .document
                     .as_ref()
                     .is_some_and(|document| document.settle_custom_element_definitions());
-            if let (true, Some(bindings)) = (settled, view.bindings.as_ref()) {
+            if let (true, Some(bindings)) = (settled, view.live_bindings()) {
                 bindings.mark_dirty(DomDirty::Style);
             }
         }
@@ -8158,7 +8334,7 @@ impl Engine {
             && self
                 .views
                 .get(&id)
-                .and_then(|view| view.bindings.as_ref())
+                .and_then(|view| view.live_bindings())
                 .is_some_and(|bindings| bindings.navigation_requested());
         if leaving {
             info!(
@@ -8294,7 +8470,7 @@ impl Engine {
         let referrer = self.subresource_referrer(id);
         let (requests, page_url, policy) = {
             let Some(view) = self.views.get_mut(&id) else { return };
-            let Some(parent) = view.doc.bindings.as_ref() else { return };
+            let Some(parent) = view.doc.live_bindings() else { return };
             let mut stale = Vec::new();
             if view.frames_nav != view.nav_id {
                 // A new document: the old one's frames went with its runtime.
@@ -8348,7 +8524,7 @@ impl Engine {
             let blank = target.scheme() == "about";
             let same_origin = page_url.as_ref().is_some_and(|page| page.origin() == target.origin());
             fn parent_of(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-                engine.views.get(&id).and_then(|v| v.doc.bindings.as_ref())
+                engine.views.get(&id).and_then(|v| v.doc.live_bindings())
             }
             // A frame with a `sandbox` attribute (as it was when the page
             // asked for this navigation) takes the same path, whatever the
@@ -8391,7 +8567,7 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let fetched = loader.fetch(referrer.get_for(target.clone(), RequestDestination::Other)).await;
+                let fetched = loader.fetch(referrer.get_for(target.clone(), RequestDestination::Iframe)).await;
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
@@ -8635,7 +8811,7 @@ impl Engine {
             if let Err(e) = self.relayout_for(fid, RelayoutCause::InitialLoad) {
                 debug!(error = %e, "frames: the frame's first layout failed");
             }
-            if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.bindings.as_ref()) {
+            if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.live_bindings()) {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded");
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded");
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
@@ -8685,7 +8861,7 @@ impl Engine {
             return;
         }
         let Some(view) = self.views.get(&id) else { return };
-        let Some(parent) = view.doc.bindings.as_ref() else { return };
+        let Some(parent) = view.doc.live_bindings() else { return };
         if parent.has_spare() {
             debug!(target: "frames_spare", outcome = "held");
             return;
@@ -8753,7 +8929,7 @@ impl Engine {
     fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
         let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
-        if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.bindings.as_ref())) {
+        if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }
         true
@@ -8846,6 +9022,15 @@ impl Engine {
     /// next turn at once. `real_clock`: see [`Self::pump_live_real`]; the
     /// tree's turn is on one clock, so its frames' turns take the same.
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        self.spread_retirement(id);
+        let out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        // A panic in this view's turn retires the views that share its runtime now, not at the next
+        // pump: an input event into a frame in between must not run script in the panicked runtime.
+        self.spread_retirement(id);
+        out
+    }
+
+    async fn pump_live_on_turns(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their
@@ -8857,7 +9042,7 @@ impl Engine {
                 let ids = view.lay.loaded_images.borrow().detached.iter().map(|&raw| rustkit_dom::NodeId::new(raw)).collect::<Vec<_>>();
                 document.set_busy(ids);
             }
-            if let Some(bindings) = view.doc.bindings.as_ref() {
+            if let Some(bindings) = view.doc.live_bindings() {
                 bindings.sweep_nodes();
             }
         }
@@ -8865,7 +9050,7 @@ impl Engine {
         self.deliver_storage_events(id);
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
                 if let Err(e) = bindings.set_one_round(true) {
                     debug!(error = %e, "the one-round mark failed");
                 }
@@ -8927,7 +9112,7 @@ impl Engine {
         if stopped {
             // The turn's frame still comes (#776): the tree's due animation
             // frame callbacks run once before it returns.
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
                 // The callbacks are page script: the W-gate hold and the frame stage totals
                 // charge their time to the script bucket, not to the turn's `other`.
                 let _script = wgate::script_turn();
@@ -8962,7 +9147,7 @@ impl Engine {
         let at = self
             .views
             .get(&id)
-            .and_then(|v| v.doc.bindings.as_ref())
+            .and_then(|v| v.doc.live_bindings())
             .and_then(|b| b.turn_frame_at(elapsed_ms))?;
         let mut views = vec![id];
         if let Some(v) = self.views.get(&id) {
@@ -8994,7 +9179,7 @@ impl Engine {
         if !one_animation_round() {
             return;
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
             if let Err(e) = bindings.set_tree_turn(open) {
                 debug!(error = %e, open, "frames: the tree's turn mark failed");
             }
@@ -9007,7 +9192,7 @@ impl Engine {
         let asked = self
             .views
             .get(&id)
-            .and_then(|v| v.doc.bindings.as_ref())
+            .and_then(|v| v.doc.live_bindings())
             .is_some_and(|bindings| bindings.has_frame_requests());
         if asked {
             out.next_timer_ms = Some(0);
@@ -9074,6 +9259,9 @@ impl Engine {
         let Some(bindings) = view.doc.bindings.as_ref() else {
             return out;
         };
+        if view.doc.script_retired {
+            return out;
+        }
         let policy = view.doc.script_policy.clone();
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
@@ -9101,6 +9289,21 @@ impl Engine {
         let mut unwound = None;
         // Set when a frame's worth of real time passed between timer tasks.
         let frame_yield = std::cell::Cell::new(false);
+        // A panic out of the page's script (a timer, a response handler, a module, a request take): the
+        // context may be left mid-call, so nothing else runs script in it this turn or any later one (the
+        // load paths stop at `poisoned`). The error is logged as a load-time panic is, and no timer is
+        // due on a retired view.
+        let mut net_panicked = false;
+        macro_rules! retire_turn {
+            () => {{
+                view.doc.script_retired = true;
+                for (source, outcome) in threw.drain(..) {
+                    let record = ScriptRecord { source: source.to_string(), bytes: 0, elapsed_ms: 0, outcome };
+                    inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
+                }
+                return out;
+            }};
+        }
 
         // Timers first: what they ask of the network is answered this turn.
         // Not on the turn that just fired `load`: that turn already ran the
@@ -9115,6 +9318,7 @@ impl Engine {
         // the timers still due run on the next one. Both the content thread
         // and the flag-off live loop use this turn; a handful of timers
         // that finish inside the budget still run together, as before.
+        let mut retired = false;
         let timer_stopped = if defer_post_load_timers {
             false
         } else {
@@ -9130,6 +9334,8 @@ impl Engine {
             let (timers, timer_stopped) = with_script_js(bindings, || {
                 let _job = rustkit_js::DiagJob::enter("timer");
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::before_timers();
                     let (ran, yielded) = if real_clock {
                         bindings.advance_real_timers_for_frame_since(
                             elapsed_ms,
@@ -9152,7 +9358,10 @@ impl Engine {
                     }
                     threw.push(("timers", ScriptOutcome::Threw(e.to_string())));
                 }
-                Err(_) => threw.push(("timers", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("timers", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    retired = true;
+                }
             }
             if tracing {
                 LINKS_TRACE.with(|t| {
@@ -9165,6 +9374,9 @@ impl Engine {
             inspector_glue::drain_errors(bindings, &view.inspector, "timers");
             timer_stopped
         };
+        if retired {
+            retire_turn!();
+        }
         out.yielded_for_frame = frame_yield.get();
         // The animation clock is the document timeline as the timers left
         // it (TIMELINE2: the frame's time once this turn's frame ran), so
@@ -9209,7 +9421,13 @@ impl Engine {
                         ));
                     }
                 }
-                Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    net_panicked = true;
+                }
+            }
+            if net_panicked {
+                retire_turn!();
             }
             // Delivery only: a timer a response handler sets runs on a later
             // turn, when its time has passed, and a request it makes starts
@@ -9227,7 +9445,7 @@ impl Engine {
             let mut answers = script_net::settle_live(live_requests, LIVE_NETWORK_SLICE)
                 .await
                 .into_iter();
-            while !script_js_exhausted() && !script_js_resume_would_be_stopped() {
+            while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
                 let Some((request_id, outcome)) = answers.next() else {
                     break;
                 };
@@ -9235,6 +9453,8 @@ impl Engine {
                 script_net::log_live_handoff(&outcome, "delivered");
                 let (delivered, stopped) = with_script_js(bindings, || {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        #[cfg(test)]
+                        timer_turn_tests_hook::at("deliver");
                         bindings.deliver_net_response(request_id, outcome)
                     }))
                 });
@@ -9246,8 +9466,14 @@ impl Engine {
                         }
                         threw.push(("network", ScriptOutcome::Threw(e.to_string())));
                     }
-                    Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                    Err(_) => {
+                        threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                        net_panicked = true;
+                    }
                 }
+            }
+            if net_panicked {
+                retire_turn!();
             }
             for (at, answer) in answers.enumerate() {
                 script_net::log_live_handoff(&answer.1, "parked");
@@ -9286,7 +9512,13 @@ impl Engine {
                     out.in_flight = live_requests.len();
                 }
                 Ok(_) => {}
-                Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    net_panicked = true;
+                }
+            }
+            if net_panicked {
+                retire_turn!();
             }
             // The modules a dynamic `import()` asked for, the same way: an
             // answer that has come is supplied while the turn has budget,
@@ -9305,12 +9537,20 @@ impl Engine {
                     out.requests += 1;
                     supplied_modules = true;
                     let (supplied, _) = with_script_js(bindings, || {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.supply_module(&url, outcome)))
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            #[cfg(test)]
+                            timer_turn_tests_hook::at("module");
+                            bindings.supply_module(&url, outcome)
+                        }))
                     });
                     if supplied.is_err() {
                         threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                        net_panicked = true;
                         break;
                     }
+                }
+                if net_panicked {
+                    retire_turn!();
                 }
                 for (at, module) in arrived.enumerate() {
                     live_modules.insert(at, Box::pin(std::future::ready(module)));
@@ -9328,7 +9568,13 @@ impl Engine {
                             live_modules_started,
                             &inspector,
                         )),
-                        Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                        Err(_) => {
+                            threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                            net_panicked = true;
+                        }
+                    }
+                    if net_panicked {
+                        retire_turn!();
                     }
                 }
                 out.in_flight += live_modules.len();
@@ -9360,11 +9606,15 @@ impl Engine {
                 threw.extend(found.threw.into_iter().map(|message| ("network", ScriptOutcome::Threw(message))));
                 if found.poisoned {
                     threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    net_panicked = true;
                 }
                 for record in found.records {
                     if view.doc.script_log.len() < MAX_LIVE_SCRIPT_RECORDS {
                         inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
                     }
+                }
+                if net_panicked {
+                    retire_turn!();
                 }
             }
         }
@@ -9616,7 +9866,7 @@ impl Engine {
     /// installed here by the app.
     pub fn set_clipboard(&mut self, clipboard: SharedClipboard) {
         for view in self.views.values() {
-            if let Some(bindings) = view.bindings.as_ref() {
+            if let Some(bindings) = view.live_bindings() {
                 bindings.set_clipboard(clipboard.clone());
             }
         }
@@ -9653,7 +9903,7 @@ impl Engine {
         } else {
             self.clipboard_readers.remove(&id);
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_clipboard_read_allowed(allowed);
         }
     }
@@ -9823,7 +10073,7 @@ impl Engine {
             // then tell the page.
             let mut stopped = None;
             if let Some(view) = self.views.get(&id) {
-                if let Some(bindings) = view.bindings.as_ref() {
+                if let Some(bindings) = view.live_bindings() {
                     bindings.sync_control_value(focused, value);
                     // As `fire_mouse`: a document being left hears no
                     // `input`; its control's value is kept current all the
@@ -9864,7 +10114,7 @@ impl Engine {
         node: usize,
         command: &rustkit_dom::forms::EditCommand,
     ) -> Option<bool> {
-        let bindings = self.views.get(&id)?.bindings.as_ref()?;
+        let bindings = self.views.get(&id)?.live_bindings()?;
         let _turn = rustkit_js::DiagTurn::enter("live");
         let armed = arm_live_turn(&self.config, bindings);
         let outcome = bindings.user_edit(node, command).unwrap_or_else(|e| {
@@ -9962,7 +10212,7 @@ impl Engine {
         if !self.fire_key(id, Some(focused), "keypress", 0x0D, "", false, false, false) {
             return None;
         }
-        let Some(bindings) = self.views.get(&id)?.bindings.as_ref() else {
+        let Some(bindings) = self.views.get(&id)?.live_bindings() else {
             return self
                 .form_submission_for_focus(id)
                 .and_then(|sub| self.submission_here(id, sub));
@@ -10038,7 +10288,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return true;
         };
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return true;
         };
         // As `fire_mouse`: a document being left hears no key.
@@ -10142,7 +10392,7 @@ impl Engine {
         // What script set in this turn (a select's option, a field's value) before it
         // submitted: the writes reach the control states only at the turn's flush,
         // and the submission is built before it (NAV-FORMS).
-        if let Some(bindings) = view.bindings.as_ref() {
+        if let Some(bindings) = view.live_bindings() {
             Self::apply_script_control_writes(
                 &mut view.lay.edit_states.borrow_mut(),
                 &mut view.lay.checked_states.borrow_mut(),
@@ -11178,6 +11428,7 @@ impl Engine {
         // between two scripts (LAT15): then the view holds them again, so
         // the window's input reaches the page's listeners.
         let mut slot = Some(bindings);
+        let load_poisoned = Cell::new(false);
         self.run_page_scripts_with(
             id,
             &mut feed,
@@ -11188,6 +11439,7 @@ impl Engine {
             watch,
             yield_inserted,
             serve,
+            &load_poisoned,
         )
         .await;
         let parked = script_net::take_parked_deliveries();
@@ -11206,6 +11458,8 @@ impl Engine {
             if let Some(bindings) = slot {
                 view.bindings = Some(bindings);
             }
+            // A panic in a script, listener or timer of the load: no later turn runs script in that context.
+            view.doc.script_retired |= load_poisoned.get();
         }
     }
 
@@ -11300,6 +11554,7 @@ impl Engine {
         watch: Option<&NavWatch>,
         yield_inserted: bool,
         mut serve: Option<&mut ServeFn<'_>>,
+        poisoned: &Cell<bool>,
     ) {
         let Some(bindings) = slot.as_ref() else { return };
         let horizon_ms = self.config.timer_horizon_ms;
@@ -11333,7 +11588,6 @@ impl Engine {
 
         // A panic inside the JS engine leaves its state unknowable: record
         // it and run nothing more on this page.
-        let poisoned = Cell::new(false);
         // `f` is given the source's label.
         let run = |bindings: &DomBindings, source: String, bytes: usize, f: &dyn Fn(&str) -> Result<(), String>| {
             // Lifecycle steps (`DOMContentLoaded`, `load`, timers) still run
@@ -12114,6 +12368,8 @@ impl Engine {
                 let (caught, stopped) = with_script_js(bindings, || {
                     let _job = rustkit_js::DiagJob::enter("timer");
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        #[cfg(test)]
+                        timer_turn_tests_hook::before_timers();
                         if virtual_frames {
                             bindings.run_timers_for_virtual_frame(horizon_ms, remaining, LIVE_FRAME_MS)
                         } else {
@@ -12906,6 +13162,8 @@ impl Engine {
             // The word was handed to this document at the commit above.
             bindings.set_view_control(Some(view.control.clone()));
             view.bindings = Some(bindings);
+            // A fresh runtime: the document it runs is not the one a panic retired.
+            view.doc.script_retired = false;
             view.script_policy = script_policy.clone();
         }
 
@@ -13059,7 +13317,7 @@ impl Engine {
                         .document
                         .as_ref()
                         .is_some_and(|d| d.settle_custom_element_definitions());
-                if let (true, Some(bindings)) = (settled, view.bindings.as_ref()) {
+                if let (true, Some(bindings)) = (settled, view.live_bindings()) {
                     bindings.mark_dirty(DomDirty::Style);
                 }
             }
@@ -13074,7 +13332,7 @@ impl Engine {
                 && self
                     .views
                     .get(&id)
-                    .and_then(|view| view.bindings.as_ref())
+                    .and_then(|view| view.live_bindings())
                     .is_some_and(|bindings| bindings.navigation_requested());
             if leaving {
                 info!(?id, "Page asked to navigate: not waiting for images its scripts added");
@@ -13399,6 +13657,8 @@ impl Engine {
             // The word was handed to this document at the commit above.
             bindings.set_view_control(Some(view.control.clone()));
             view.bindings = Some(bindings);
+            // A fresh runtime: the document it runs is not the one a panic retired.
+            view.doc.script_retired = false;
         }
 
         // Fonts the document declares inline (data:/file:/local paths) must
@@ -13525,7 +13785,11 @@ impl Engine {
         let run = |source: String, bytes: usize, f: &dyn Fn() -> Result<(), String>| {
             let started = std::time::Instant::now();
             let (caught, stopped) = with_script_js(&bindings, || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::before_load_script();
+                    f()
+                }))
             });
             let elapsed_ms = started.elapsed().as_millis() as u64;
             let outcome = if stopped {
@@ -13643,6 +13907,8 @@ impl Engine {
             log.append(&mut view.script_log);
             view.script_log = log;
             view.bindings = Some(bindings);
+            // A panic in a script of the load: no later turn runs script in that context.
+            view.doc.script_retired |= poisoned.get();
         }
         cancelled
     }
@@ -14372,7 +14638,7 @@ impl Engine {
         });
         // Script reads of geometry (getBoundingClientRect, offsetWidth, ...)
         // answer from this layout, measured on the first read.
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
@@ -14392,11 +14658,11 @@ impl Engine {
             view.scroll_offset.1.min(max_scroll_y),
         );
         // window.scrollX/scrollY and the clamp on scrollTo read these.
-        if let Some(bindings) = view.bindings.as_ref() {
+        if let Some(bindings) = view.live_bindings() {
             bindings.set_scroll_state(view.scroll_offset, view.max_scroll_offset);
         }
         view.inspector.laid_out();
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
 
@@ -14834,7 +15100,7 @@ impl Engine {
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
         // Script reads of computed style answer from the restyled boxes.
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
@@ -14842,7 +15108,7 @@ impl Engine {
         view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(walked));
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
         self.render(id)?;
@@ -14933,7 +15199,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &laid, ListBuild::RootClass);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
@@ -14941,7 +15207,7 @@ impl Engine {
         view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(0));
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
         self.render(id)?;
@@ -15207,14 +15473,14 @@ impl Engine {
             focus_now.store(with);
         }
         // Script reads of computed style answer from the restyled boxes.
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
         view.animation_list_behind = false;
         view.frame_generation += 1;
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
         let snapshot = started.elapsed();
@@ -15794,7 +16060,7 @@ impl Engine {
         if events.is_empty() {
             return Ok(laid);
         }
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return Ok(laid);
         };
         for event in &events {
@@ -15915,7 +16181,7 @@ impl Engine {
         // the frame.
         // LAT8: a frame that changed nothing keeps the geometry and styles
         // script already read (the animations' state is still renewed).
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             if changes.is_empty() {
                 publish_animations(bindings, &view.lay);
             } else {
@@ -15923,7 +16189,7 @@ impl Engine {
             }
         }
         if !changes.is_empty() {
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.set_forced_layout(self.forced_layout_for(id));
             }
         }
@@ -23924,7 +24190,7 @@ impl Engine {
     /// After a Stop (LAT15 R1): the document left on screen reads
     /// `complete`, as Chrome's does, once its interrupt word is lowered.
     pub(crate) fn settle_ready_state(&self, id: EngineViewId) {
-        settle_ready_state(self.views.get(&id).and_then(|view| view.bindings.as_ref()));
+        settle_ready_state(self.views.get(&id).and_then(|view| view.live_bindings()));
     }
 
     pub fn stop(&mut self, id: EngineViewId) -> bool {
@@ -23953,7 +24219,7 @@ impl Engine {
                 // browser's Stop cancels the fetches still out: none of them
                 // runs or hears an event afterwards.
                 view.live_inserted.abandon();
-                if let Some(bindings) = view.bindings.as_ref() {
+                if let Some(bindings) = view.live_bindings() {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_inserted_scripts()));
                 }
                 self.lctx.image_manager.begin_navigation(id.0, view.decode_epoch);
@@ -24102,7 +24368,7 @@ impl Engine {
         // The document this load committed stays on screen. It read
         // `loading` from the commit (LAT15); stopped, it reads `complete`.
         if committed {
-            settle_ready_state(view.bindings.as_ref());
+            settle_ready_state(view.live_bindings());
         }
         // A cancel during a render-blocking sheet (or before the first
         // layout) leaves the committed document never laid out: lay it out
@@ -25895,7 +26161,7 @@ impl Engine {
         if due.is_empty() {
             return false;
         }
-        let (Some(bindings), Some(document)) = (view.doc.bindings.as_ref(), view.doc.document.as_ref()) else {
+        let (Some(bindings), Some(document)) = (view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired), view.doc.document.as_ref()) else {
             return false;
         };
         // A link counts as fired once its event went out, so one is never
@@ -25935,7 +26201,8 @@ impl Engine {
             view.doc.sheet_link_events.insert(*owner, url.clone());
             fired += 1;
             if caught.is_err() {
-                warn!(?id, "A stylesheet link listener's turn panicked; its other links fire on the next turn");
+                warn!(?id, "A stylesheet link listener's turn panicked; the view's script is retired");
+                view.doc.script_retired = true;
                 break;
             }
         }
@@ -26444,7 +26711,7 @@ impl Engine {
     async fn settle_media(&mut self, id: EngineViewId) -> media::HostTick {
         let none = media::HostTick::default();
         let Some(view) = self.views.get(&id) else { return none };
-        let (Some(document), Some(bindings)) = (view.document.clone(), view.bindings.as_ref()) else {
+        let (Some(document), Some(bindings)) = (view.document.clone(), view.live_bindings()) else {
             return none;
         };
         let reload = bindings.take_media_loads();
@@ -26465,7 +26732,7 @@ impl Engine {
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
             // MSE-M2: a blob: URL may name a MediaSource (the bindings keep them).
             let attach = |url: &str| {
-                let bindings = self.views.get(&id).and_then(|v| v.bindings.as_ref());
+                let bindings = self.views.get(&id).and_then(|v| v.live_bindings());
                 match bindings.map(|b| b.mse_attach(url)) {
                     Some(Ok(Some(Some(source)))) => media::MseAttach::Attached(source),
                     Some(Ok(Some(None))) => media::MseAttach::Refused,
@@ -26495,7 +26762,7 @@ impl Engine {
                 .filter(|n| n.get_attribute("controls").is_some() && n.shadow_root().is_none())
                 .map(|n| n.id.raw())
                 .collect();
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 for node in wanting {
                     if let Err(e) = bindings.build_media_controls(node) {
                         debug!(?id, error = %e, "media controls build failed");
@@ -26547,7 +26814,7 @@ impl Engine {
         }
         let mut tick = view.media.tick_host();
         tick.resized |= view.media.poll(backend.as_ref());
-        if let Some(bindings) = view.doc.bindings.as_ref() {
+        if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
             tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
             view.doc.media.play_mse(|| bindings.clock_now_ms() / 1000.0);
             view.doc.media.feed_mse_audio(|id, from, to, f| {
@@ -26563,7 +26830,7 @@ impl Engine {
         // A playing element's position moved with no event: pushed so its getters read
         // it (taken before the events, which carry their own state).
         let quiet = view.media.take_quiet_states();
-        if let Some(bindings) = view.doc.bindings.as_ref() {
+        if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
             let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
             for (node, state) in quiet {
                 if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
@@ -27004,7 +27271,7 @@ impl Engine {
         let (stopped, writes) = self
             .views
             .get(&id)
-            .and_then(|view| view.bindings.as_ref())
+            .and_then(|view| view.live_bindings())
             .map(|bindings| (bindings.take_stopped_image_writes(), bindings.take_image_writes()))
             .unwrap_or_default();
         let released = self.release_stopped_images(id, stopped);
@@ -27199,6 +27466,8 @@ impl Engine {
     /// Tell the elements. A listener's exception is queued in the bindings
     /// like any other listener's.
     fn fire_image_events(bindings: &DomBindings, events: &[ImageEvent]) {
+        #[cfg(test)]
+        timer_turn_tests_hook::at("image");
         for event in events {
             let _ = match event {
                 ImageEvent::Load { node, width, height, url } => bindings.fire_image_load(*node, *width, *height, url),
@@ -27225,10 +27494,11 @@ impl Engine {
         if events.is_empty() {
             return (relaid_out, false);
         }
-        let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) else {
+        let Some(bindings) = self.views.get(&id).and_then(|view| view.live_bindings()) else {
             return (relaid_out, false);
         };
         let mut fired = 0;
+        let mut panicked = false;
         for event in &events {
             if fired > 0 && script_js_exhausted() {
                 break;
@@ -27243,9 +27513,15 @@ impl Engine {
             });
             fired += 1;
             if caught.is_err() {
-                warn!(?id, "An image listener's turn panicked; its other events wait for the next turn");
+                warn!(?id, "An image listener's turn panicked; the view's script is retired");
+                panicked = true;
                 break;
             }
+        }
+        if panicked {
+            // The context may be left mid-call: no more script in it, so nothing is owed to a later turn.
+            self.retire_script(id);
+            return (relaid_out, false);
         }
         info!(count = fired, left = events.len() - fired, "Images settled: firing load/error");
         let more = fired < events.len();
@@ -31228,7 +31504,7 @@ impl Engine {
         let held = self
             .views
             .get(&id)
-            .and_then(|v| v.bindings.as_ref())
+            .and_then(|v| v.live_bindings())
             .is_some_and(|b| b.resize_held());
         if !held {
             return Ok(());
@@ -31268,10 +31544,14 @@ impl Engine {
         let _hold = wgate::hold("script");
         let doc = &mut self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?.doc;
 
-        let bindings = doc
-            .bindings
-            .as_ref()
-            .ok_or(EngineError::JsError("JavaScript not initialized".into()))?;
+        let retired = doc.script_retired;
+        let bindings = doc.bindings.as_ref().filter(|_| !retired).ok_or_else(|| {
+            EngineError::JsError(if retired {
+                "JavaScript stopped: the engine panicked in this page's script".into()
+            } else {
+                "JavaScript not initialized".into()
+            })
+        })?;
 
         // A script that threw may still have written to the DOM before it
         // did, so the flush runs either way.
@@ -31319,7 +31599,7 @@ impl Engine {
             return;
         }
         let events = web_storage::take_events(tab);
-        let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) else {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) else {
             return;
         };
         for event in events {
@@ -31377,7 +31657,7 @@ impl Engine {
         // Observers report from the layout as it now stands. A callback that
         // changes the page gets one more flush and one more report, bounded.
         for _ in 0..3 {
-            let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+            let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) else {
                 break;
             };
             if bindings.tick_observers() == 0 {
@@ -31510,7 +31790,7 @@ impl Engine {
             && !element_scrolled
             && !canvas_painted;
         if layer_only && self.paint_animation_frame(id)? {
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.take_script_mutations();
             }
             if scrolled {
@@ -32247,7 +32527,7 @@ impl Engine {
                 {
                     view.view_focused = true;
                     view.view_blurred = false;
-                    if let Some(bindings) = view.bindings.as_ref() {
+                    if let Some(bindings) = view.live_bindings() {
                         let _ = bindings.set_view_focused(true);
                     }
                     let _ = self
@@ -32265,7 +32545,7 @@ impl Engine {
                 {
                     view.view_focused = false;
                     view.view_blurred = true;
-                    if let Some(bindings) = view.bindings.as_ref() {
+                    if let Some(bindings) = view.live_bindings() {
                         let _ = bindings.set_view_focused(false);
                     }
                     // A drag whose release went to another window ends here.
@@ -32753,7 +33033,7 @@ impl Engine {
     ) -> bool {
         let same_document = self.views.get(&id).is_some_and(|view| {
             view.nav_id == nav_id
-                && view.bindings.as_ref().is_some_and(|bindings| bindings.is_internal_page())
+                && view.live_bindings().is_some_and(|bindings| bindings.is_internal_page())
         });
         if !same_document {
             return false;
@@ -46340,7 +46620,7 @@ mod node_identity_tests {
         engine.load_html(id, FRAGMENT_PAGE).expect("load_html");
         let url = Url::parse("https://example.com/page?q=1").unwrap();
         let view = engine.views.get_mut(&id).expect("view");
-        view.bindings.as_ref().expect("bindings").set_location(&url).expect("location");
+        view.live_bindings().expect("bindings").set_location(&url).expect("location");
         view.url = Some(url);
         js(
             &mut engine,
@@ -46505,7 +46785,7 @@ mod node_identity_tests {
     fn a_navigation_script_starts_is_handed_to_the_embedder() {
         let (mut engine, id) = submit_page();
         let doc = Url::parse("https://example.com/page").unwrap();
-        engine.views.get(&id).unwrap().bindings.as_ref().unwrap().set_location(&doc).unwrap();
+        engine.views.get(&id).unwrap().live_bindings().unwrap().set_location(&doc).unwrap();
         assert_eq!(engine.take_script_navigation(id), None);
 
         // A submit button clicked by script, as a timer or a handler would.
@@ -62172,7 +62452,7 @@ mod script_dom_flush_tests {
         assert!(engine.execute_script(view, "throw new Error('x')").is_err());
         assert!(engine.views[&view].display_list.is_some());
         assert_eq!(
-            engine.views[&view].bindings.as_ref().unwrap().take_dirty(),
+            engine.views[&view].live_bindings().unwrap().take_dirty(),
             DomDirty::Clean
         );
     }

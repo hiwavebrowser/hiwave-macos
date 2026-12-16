@@ -164,6 +164,8 @@ mod editing_tests;
 #[cfg(test)]
 mod traversal_tests;
 #[cfg(test)]
+mod document_all_tests;
+#[cfg(test)]
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
@@ -2879,6 +2881,8 @@ impl DomBindings {
         } else {
             runtime.install_with_host(include_str!("web_animations.js"))?;
         }
+        runtime.register_html_dda_function("__rk_html_dda")?;
+        runtime.install_script(include_str!("web_document_all.js"))?;
         // CH3.A7: the engine's own globals (`__rustkit_*`, `__rk*`) stay
         // out of `Object.keys(window)` and for-in, which list none of them
         // in Chromium. They stay configurable: setup scripts redefine some.

@@ -26,6 +26,7 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
+pub mod fetch_site;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
@@ -62,7 +63,30 @@ fn redirect_request(
     };
     if (method == Method::GET || method == Method::HEAD) && body.is_none() {
         let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
-        return (next, HeaderMap::new(), None);
+        // A request whose caller set its Fetch Metadata keeps it, and its Accept, across the hop:
+        // a redirected script is still a script. `Sec-Fetch-Site` only loses trust along the chain.
+        let mut kept = HeaderMap::new();
+        if headers.contains_key("sec-fetch-dest") {
+            for name in [
+                "accept",
+                "accept-language",
+                "sec-fetch-dest",
+                "sec-fetch-mode",
+                "sec-fetch-user",
+                "upgrade-insecure-requests",
+            ] {
+                if let Some(v) = headers.get(name) {
+                    kept.insert(HeaderName::from_static(name), v.clone());
+                }
+            }
+            if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+                kept.insert(
+                    HeaderName::from_static("sec-fetch-site"),
+                    HeaderValue::from_static(fetch_site::after_redirect(site, from, to)),
+                );
+            }
+        }
+        return (next, kept, None);
     }
     let code = status.as_u16();
     let becomes_get = ((code == 301 || code == 302) && method == Method::POST) || code == 303;
@@ -76,6 +100,12 @@ fn redirect_request(
     } else {
         (method.clone(), body.clone())
     };
+    // Every hop recomputes Sec-Fetch-Site, a POST's (307/308) and a POST turned GET (301/302/303) too:
+    // the least trusted relation over the chain (R2 on #1936).
+    if let Some(site) = next.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        let site = fetch_site::after_redirect(site, from, to);
+        next.insert(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static(site));
+    }
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
@@ -92,6 +122,19 @@ fn redirect_request(
         }
     }
     (next_method, next, next_body)
+}
+
+/// The transport's default for a known header, or `None` to send none. A caller that set
+/// `Sec-Fetch-Dest` owns the request's Fetch Metadata (rustkit-net's `fetch_metadata`), so the
+/// navigation defaults (`Upgrade-Insecure-Requests`, `Sec-Fetch-*`) stay off: a script, a stylesheet
+/// or an XHR is not a top-level navigation (REQUEST-DEST-HEADERS).
+fn header_default(name: &str, default: Option<&'static str>, headers: &HeaderMap) -> Option<&'static str> {
+    let navigation_only = name == "upgrade-insecure-requests" || name.starts_with("sec-fetch-");
+    if navigation_only && headers.contains_key("sec-fetch-dest") {
+        None
+    } else {
+        default
+    }
 }
 
 /// HTTP client errors.
@@ -960,13 +1003,25 @@ image/avif,image/webp,*/*;q=0.8",
             ("referer", None),
             ("cookie", None),
         ];
+        // Fetch Metadata goes to potentially trustworthy URLs only (https, loopback), as in Chrome 148:
+        // on plain http to anything else no Sec-Fetch-* is sent, the caller's included (R2 on #1936).
+        let metadata_ok = identity::sends_client_hints(url.scheme(), host);
+        let withheld = |name: &str| !metadata_ok && name.starts_with("sec-fetch-");
         let mut written: Vec<&str> = vec![];
         for (name, default) in ORDERED {
+            if withheld(name) {
+                written.push(name);
+                continue;
+            }
             let value = headers
                 .get(*name)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
-                .or_else(|| default.map(str::to_string));
+                .or_else(|| {
+                    // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
+                    let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
+                    header_default(name, default, headers).map(str::to_string)
+                });
             if let Some(v) = value {
                 writeln!(request, "{}: {}\r", canonical(name), v)?;
                 written.push(name);
@@ -975,7 +1030,11 @@ image/avif,image/webp,*/*;q=0.8",
 
         // Remaining caller headers, canonical casing, after the known set.
         for (name, value) in headers.iter() {
-            if name.as_str() == "host" || written.contains(&name.as_str()) || is_identity_header(name.as_str()) {
+            if name.as_str() == "host"
+                || written.contains(&name.as_str())
+                || is_identity_header(name.as_str())
+                || withheld(name.as_str())
+            {
                 continue;
             }
             if let Ok(v) = value.to_str() {
@@ -1161,10 +1220,23 @@ fn parse_status_line(line: &str) -> Result<(Version, StatusCode), HttpError> {
     Ok((version, status))
 }
 
-/// The `Accept-Encoding` sent on requests. `decode_content_encoding` can undo
-/// all of it, and `br` as well: brotli is decoded when a server sends it
-/// unasked, but asking for it would change what every server sends us.
-const ACCEPT_ENCODING: &str = "gzip, deflate";
+/// The `Accept-Encoding` sent to a potentially trustworthy URL: Chrome 148's exact string
+/// (ACCEPT-ENCODING 4a and 4b). `decode_content_encoding` undoes each of them,
+/// capped; zstd frames are held to an 8 MiB window (`ZSTD_MAX_WINDOW`).
+/// Bodies are decoded whole once read, not streamed.
+const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
+/// The `Accept-Encoding` sent to any other (plain-http) URL, as Chrome 148: middleboxes on plain http
+/// mangle br and zstd.
+const ACCEPT_ENCODING_PLAIN: &str = "gzip, deflate";
+
+/// The `Accept-Encoding` a request to `url` is sent with unless the caller set one.
+pub fn accept_encoding_for(url: &Url) -> &'static str {
+    if identity::sends_client_hints(url.scheme(), url.host_str().unwrap_or("")) {
+        ACCEPT_ENCODING
+    } else {
+        ACCEPT_ENCODING_PLAIN
+    }
+}
 
 /// Connection-specific header fields (RFC 9113 §8.1.2) plus `host`
 /// (carried by `:authority`). Must not appear on an HTTP/2 request.
@@ -1258,7 +1330,7 @@ image/avif,image/webp,*/*;q=0.8",
             .get(*name)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
-            .or_else(|| default.map(str::to_string));
+            .or_else(|| header_default(name, *default, headers).map(str::to_string));
         if let Some(v) = value {
             out.push((
                 HeaderName::from_static(*name),
@@ -1321,8 +1393,8 @@ fn decode_content_encoding_capped(
             }
             Err(e) => Err(e),
         },
-        // Not in `ACCEPT_ENCODING`, and sent all the same by some servers.
         "br" => brotli_decompressor::Decompressor::new(&body[..], 4096).take(limit).read_to_end(&mut out),
+        "zstd" => decode_zstd(&body, limit, &mut out),
         other => {
             warn!(encoding = other, "Unsupported Content-Encoding; body left encoded");
             return Ok(body);
@@ -1334,7 +1406,8 @@ fn decode_content_encoding_capped(
         }
     }
     if let Err(e) = result {
-        if out.is_empty() {
+        let corrupt = e.get_ref().is_some_and(|inner| inner.is::<ZstdChecksumMismatch>() || inner.is::<ZstdCorrupt>());
+        if out.is_empty() || corrupt {
             return Err(HttpError::InvalidResponse(format!(
                 "Content-Encoding {encoding}: {e}"
             )));
@@ -1344,6 +1417,138 @@ fn decode_content_encoding_capped(
     headers.remove("content-encoding");
     headers.remove("content-length");
     Ok(Bytes::from(out))
+}
+
+/// The largest zstd window accepted: RFC 9659 §3 lets a client refuse frames whose window is over 8 MiB, and
+/// Chrome does. The window is the decoder's allocation, so it is checked before any is made.
+const ZSTD_MAX_WINDOW: u64 = 8 * 1024 * 1024;
+
+/// A frame that carries a content checksum but was cut off before its four checksum bytes: ruzstd reads
+/// them right after the last block, before that block's output can be drained, so up to a window of
+/// output would be lost. Chrome 148 shows all of it. Decode the frame again with the checksum flag
+/// cleared; when that decodes cleanly the only thing missing was the checksum, so `out` keeps the whole
+/// frame and the body ends as cut off (the caller keeps the prefix with a warning). Otherwise None: the
+/// first error stands.
+fn zstd_without_checksum(frame: &[u8], room: u64, out: &mut Vec<u8>, before: usize) -> Option<std::io::Error> {
+    use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+    use std::io::Read;
+    const CHECKSUM_FLAG: u8 = 0x04; // RFC 8878 §3.1.1.1.1: Frame_Header_Descriptor bit 2
+    if frame.get(4).is_none_or(|d| d & CHECKSUM_FLAG == 0) {
+        return None;
+    }
+    let mut copy = frame.to_vec();
+    copy[4] &= !CHECKSUM_FLAG;
+    let mut decoder = FrameDecoder::new();
+    decoder.set_max_window_size(ZSTD_MAX_WINDOW);
+    let mut src = &copy[..];
+    let mut whole = Vec::new();
+    StreamingDecoder::new_with_decoder(&mut src, decoder).ok()?.take(room).read_to_end(&mut whole).ok()?;
+    // What is left can only be the part of the checksum that did arrive (under four bytes); more means
+    // something else followed: not just a missing checksum. Output that reached the cap is handed back
+    // too, so the caller's cap check (which comes first) reports `BodyTooLarge`.
+    if src.len() >= 4 && (whole.len() as u64) < room {
+        return None;
+    }
+    out.truncate(before);
+    out.extend_from_slice(&whole);
+    Some(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "zstd frame cut off before its checksum"))
+}
+
+/// A zstd frame whose content checksum does not match what it decoded to: the body fails whole, even with
+/// output decoded (Chrome 148: net::ERR_CONTENT_DECODING_FAILED, nothing shown).
+#[derive(Debug)]
+struct ZstdChecksumMismatch;
+
+impl std::fmt::Display for ZstdChecksumMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("content checksum mismatch")
+    }
+}
+
+impl std::error::Error for ZstdChecksumMismatch {}
+
+/// A zstd body that is corrupt, not cut off (#1944 R1): Chrome 148 fails the whole response, even when
+/// earlier frames decoded; only input that ran out keeps what decoded.
+#[derive(Debug)]
+struct ZstdCorrupt(String);
+
+impl std::fmt::Display for ZstdCorrupt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ZstdCorrupt {}
+
+/// True when the error, or anything in its source chain, is input that ran out (ruzstd reads its source
+/// with `read_exact`, so a body cut off anywhere ends in `UnexpectedEof`).
+fn ran_out(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(e);
+    while let Some(x) = cur {
+        if let Some(io) = x.downcast_ref::<std::io::Error>() {
+            if io.kind() == std::io::ErrorKind::UnexpectedEof {
+                return true;
+            }
+            if let Some(inner) = io.get_ref() {
+                cur = Some(inner);
+                continue;
+            }
+        }
+        cur = x.source();
+    }
+    false
+}
+
+/// A zstd decoding error as the caller judges it: cut off (kept prefix) or corrupt (the body fails).
+fn zstd_error(e: &(dyn std::error::Error + 'static)) -> std::io::Error {
+    if ran_out(e) {
+        std::io::Error::new(std::io::ErrorKind::UnexpectedEof, e.to_string())
+    } else {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, ZstdCorrupt(e.to_string()))
+    }
+}
+
+/// Decode a zstd body (RFC 8878) into `out`, frame after frame (skippable frames skipped), reading at most
+/// `limit` decoded bytes. Every frame's window is held to [`ZSTD_MAX_WINDOW`].
+fn decode_zstd(body: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<usize> {
+    use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
+    use ruzstd::decoding::{FrameDecoder, StreamingDecoder};
+    use std::io::Read;
+    let start = out.len();
+    let mut src = body;
+    while !src.is_empty() && (out.len() as u64) < limit {
+        let frame_start = src;
+        let mut frame = FrameDecoder::new();
+        frame.set_max_window_size(ZSTD_MAX_WINDOW);
+        match StreamingDecoder::new_with_decoder(&mut src, frame) {
+            Ok(mut decoder) => {
+                let room = limit - out.len() as u64;
+                let before = out.len();
+                if let Err(e) = (&mut decoder).take(room).read_to_end(out) {
+                    return Err(zstd_without_checksum(frame_start, room, out, before).unwrap_or_else(|| zstd_error(&e)));
+                }
+                // Read to its end (not stopped by the cap): a frame carrying a content checksum must match
+                // it, as in Chrome. A frame cut off before its checksum fails above and keeps its prefix.
+                let frame = decoder.into_frame_decoder();
+                if (out.len() as u64) < limit {
+                    if let (Some(sent), Some(got)) = (frame.get_checksum_from_data(), frame.get_calculated_checksum()) {
+                        if sent != got {
+                            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, ZstdChecksumMismatch));
+                        }
+                    }
+                }
+            }
+            Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame { length, .. })) => {
+                let skip = usize::try_from(length).unwrap_or(usize::MAX);
+                if skip > src.len() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "zstd skippable frame cut off"));
+                }
+                src = &src[skip..];
+            }
+            Err(e) => return Err(zstd_error(&e)),
+        }
+    }
+    Ok(out.len() - start)
 }
 
 /// RFC 9112 §6.3: these responses carry no body regardless of framing headers.
@@ -2048,6 +2253,49 @@ mod tests {
         assert!(lower.contains("\r\nsec-ch-ua-platform: \""), "{request}");
     }
 
+    /// R2 on #1936: like Chrome 148, no `Sec-Fetch-*` to a URL that is not potentially trustworthy
+    /// (plain http to anything but loopback), whether the caller set them (rustkit-net's metadata, or a
+    /// redirect hop from https) or the transport would default them. Other headers still go.
+    #[test]
+    fn no_fetch_metadata_to_a_url_that_is_not_potentially_trustworthy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().build().unwrap();
+        let sent = |headers: HeaderMap, url: &str| -> String {
+            let url = Url::parse(url).unwrap();
+            rt.block_on(async {
+                let (near, mut far) = tokio::io::duplex(1 << 16);
+                let server = tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let n = far.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        got.extend_from_slice(&buf[..n]);
+                    }
+                    far.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();
+                    String::from_utf8_lossy(&got).to_ascii_lowercase()
+                });
+                let host = url.host_str().unwrap().to_string();
+                let _ = client.send_request(near, &host, &Method::GET, &url, &headers, &None).await;
+                server.await.unwrap()
+            })
+        };
+        let mut sub = HeaderMap::new();
+        for (n, v) in [("accept", "*/*"), ("sec-fetch-dest", "script"), ("sec-fetch-mode", "no-cors"), ("sec-fetch-site", "cross-site")] {
+            sub.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
+        }
+        for headers in [sub.clone(), HeaderMap::new()] {
+            let plain = sent(headers.clone(), "http://example.test/a.js");
+            assert!(!plain.contains("\r\nsec-fetch-"), "{plain}");
+            assert!(plain.contains("\r\naccept: "), "{plain}");
+            let loopback = sent(headers, "http://127.0.0.1:9/a.js");
+            assert!(loopback.contains("\r\nsec-fetch-dest: "), "{loopback}");
+        }
+    }
+
     #[test]
     fn requests_gzip_and_decodes_it() {
         // Serves gzip only to a client that asks for it, as real sites do;
@@ -2174,9 +2422,109 @@ mod tests {
         let partial = decode("gzip", cut).unwrap();
         assert!(!partial.is_empty() && big.starts_with(&partial));
 
-        // Cannot be undone here: left alone.
-        assert_eq!(&decode("zstd", b"xyz".to_vec()).unwrap()[..], b"xyz");
+        // Cannot be undone here: left alone. (zstd could until ACCEPT-ENCODING 4b decoded it; a body that is
+        // not zstd is an error now, see `content_encoding_decodes_zstd`.)
+        assert_eq!(&decode("compress", b"xyz".to_vec()).unwrap()[..], b"xyz");
         assert!(decode("gzip", b"not gzip".to_vec()).is_err());
+    }
+
+    /// ACCEPT-ENCODING 4b: "hello zstd hello zstd hello zstd world\n" x 40 (1560 bytes), zstd level 19 with
+    /// a content checksum (python-zstandard 0.19 / libzstd), and a second frame, "second frame\n".
+    const ZSTD_HELLO: [u8; 41] = [
+        0x28, 0xb5, 0x2f, 0xfd, 0x64, 0x18, 0x05, 0xdd, 0x00, 0x00, 0x88, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x7a,
+        0x73, 0x74, 0x64, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x0a, 0x02, 0x00, 0xee, 0x29, 0xf5, 0x17, 0x2b, 0xc5,
+        0x0b, 0x0f, 0xbd, 0xf4, 0x71,
+    ];
+    const ZSTD_SECOND: [u8; 22] = [
+        0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x0d, 0x69, 0x00, 0x00, 0x73, 0x65, 0x63, 0x6f, 0x6e, 0x64, 0x20, 0x66, 0x72,
+        0x61, 0x6d, 0x65, 0x0a,
+    ];
+    /// "x" x 100 in a frame with no content size, so its window descriptor (byte 5) stands alone.
+    fn zstd_x100_with_window(descriptor: u8) -> Vec<u8> {
+        vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, descriptor, 0x45, 0x00, 0x00, 0x10, 0x78, 0x78, 0x01, 0x00, 0x3f, 0x01, 0x2c]
+    }
+
+    fn zstd(body: Vec<u8>, max: Option<usize>) -> Result<Bytes, HttpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("zstd"));
+        decode_content_encoding_capped(Bytes::from(body), &mut headers, max)
+    }
+
+    /// #1944 R1: a later zstd frame that fails. Chrome 148.0.7778.216 (docs/diagnostics/2026-12-16/
+    /// accept-encoding/later_frame_probe.mjs, later_frame.json): a second frame with a wrong checksum, or bytes
+    /// that are not a frame, fail the whole response (ERR_CONTENT_DECODING_FAILED); a second frame cut off keeps
+    /// the first frame's output (3607 of 3607 bytes) and nothing of the cut one.
+    #[test]
+    fn a_later_zstd_frame_that_is_corrupt_fails_the_body_and_one_cut_off_keeps_the_earlier_frames() {
+        let text = b"hello zstd hello zstd hello zstd world\n".repeat(40);
+        let not_a_frame = [ZSTD_HELLO.to_vec(), b"not a frame at all, just bytes".to_vec()].concat();
+        assert!(matches!(zstd(not_a_frame, None), Err(HttpError::InvalidResponse(_))));
+        // Byte 6 of the second frame is its block header: block type 3 is reserved (RFC 8878 §3.1.1.2.2).
+        let mut reserved = ZSTD_SECOND.to_vec();
+        reserved[6] = (13 << 3) | (3 << 1) | 1;
+        let corrupt = [ZSTD_HELLO.to_vec(), reserved].concat();
+        assert!(matches!(zstd(corrupt, None), Err(HttpError::InvalidResponse(_))));
+        let mut bad_sum = ZSTD_HELLO.to_vec();
+        let last = bad_sum.len() - 1;
+        bad_sum[last] ^= 0xff;
+        assert!(matches!(zstd([ZSTD_HELLO.to_vec(), bad_sum].concat(), None), Err(HttpError::InvalidResponse(_))));
+        let cut = [ZSTD_HELLO.to_vec(), ZSTD_HELLO[..20].to_vec()].concat();
+        assert_eq!(&zstd(cut, None).unwrap()[..], &text[..]);
+    }
+
+    /// ACCEPT-ENCODING 4b: a zstd body is decoded (RFC 8878), frames one after another included; the window
+    /// is limited to 8 MiB (RFC 9659 §3: a client may refuse more, and Chrome does); the decoded size is
+    /// capped like gzip's and brotli's; a body that is not zstd is an error. Chrome 148 asks for it.
+    #[test]
+    fn content_encoding_decodes_zstd() {
+        let text = b"hello zstd hello zstd hello zstd world\n".repeat(40);
+        assert_eq!(&zstd(ZSTD_HELLO.to_vec(), None).unwrap()[..], &text[..]);
+        let both = [ZSTD_HELLO.to_vec(), ZSTD_SECOND.to_vec()].concat();
+        assert_eq!(&zstd(both, None).unwrap()[..], &[&text[..], b"second frame\n"].concat()[..]);
+
+        // Window 8 MiB (descriptor 0x68): decoded. 16 MiB (0x70): refused, before any allocation.
+        assert_eq!(&zstd(zstd_x100_with_window(0x68), None).unwrap()[..], &[b'x'; 100][..]);
+        assert!(zstd(zstd_x100_with_window(0x70), None).is_err());
+
+        assert!(matches!(zstd(ZSTD_HELLO.to_vec(), Some(1000)), Err(HttpError::BodyTooLarge(1000))));
+        assert!(zstd(vec![0xff; 16], None).is_err());
+        assert!(zstd(ZSTD_HELLO[..12].to_vec(), None).is_err());
+
+        // And we ask for it, with Chrome 148's exact string.
+        assert_eq!(ACCEPT_ENCODING, "gzip, deflate, br, zstd");
+    }
+
+    /// `"checksummed zstd body, as Chrome verifies it"`, as Node 25's `zlib.zstdCompressSync` encodes it
+    /// with `ZSTD_c_checksumFlag` on (descriptor 0x24): the last four bytes are the content checksum.
+    const ZSTD_CHECKSUMMED: [u8; 57] = [
+        0x28, 0xb5, 0x2f, 0xfd, 0x24, 0x2c, 0x61, 0x01, 0x00, 0x63, 0x68, 0x65, 0x63, 0x6b, 0x73, 0x75, 0x6d,
+        0x6d, 0x65, 0x64, 0x20, 0x7a, 0x73, 0x74, 0x64, 0x20, 0x62, 0x6f, 0x64, 0x79, 0x2c, 0x20, 0x61, 0x73,
+        0x20, 0x43, 0x68, 0x72, 0x6f, 0x6d, 0x65, 0x20, 0x76, 0x65, 0x72, 0x69, 0x66, 0x69, 0x65, 0x73, 0x20,
+        0x69, 0x74, 0xbd, 0x2b, 0x73, 0x11,
+    ];
+
+    /// Chrome 148 verifies the zstd content checksum (libzstd's default): a wrong one fails the resource
+    /// (net::ERR_CONTENT_DECODING_FAILED, nothing shown), while a frame cut off before its checksum bytes
+    /// shows what decoded (docs/diagnostics/2026-12-16/accept-encoding/chrome-148-zstd-checksum.json).
+    /// Run by `cargo test -p rustkit-http --lib content_encoding`.
+    #[test]
+    fn content_encoding_zstd_checksum_is_verified_like_chrome() {
+        let text = b"checksummed zstd body, as Chrome verifies it";
+        assert_eq!(&zstd(ZSTD_CHECKSUMMED.to_vec(), None).unwrap()[..], &text[..]);
+        let mut bad = ZSTD_CHECKSUMMED.to_vec();
+        *bad.last_mut().unwrap() ^= 0xff;
+        match zstd(bad, None) {
+            Err(HttpError::InvalidResponse(m)) => assert!(m.contains("checksum"), "{m}"),
+            other => panic!("a wrong checksum must fail the body, got {other:?}"),
+        }
+        // Cut off before the checksum: what decoded is kept, as for the other codings and as Chrome does.
+        let cut = ZSTD_CHECKSUMMED[..ZSTD_CHECKSUMMED.len() - 4].to_vec();
+        assert_eq!(&zstd(cut, None).unwrap()[..], &text[..]);
+        let half = ZSTD_CHECKSUMMED[..ZSTD_CHECKSUMMED.len() - 2].to_vec();
+        assert_eq!(&zstd(half, None).unwrap()[..], &text[..]);
+        // Cut inside the block: still an error with nothing decoded (as before), and the cap still holds.
+        assert!(zstd(ZSTD_CHECKSUMMED[..20].to_vec(), None).is_err());
+        assert!(matches!(zstd(ZSTD_CHECKSUMMED[..53].to_vec(), Some(10)), Err(HttpError::BodyTooLarge(10))));
     }
 
     /// `"hello hello hello hello world"` fifty times (1450 bytes), as Node's
@@ -2218,11 +2566,11 @@ mod tests {
         assert!(decode(vec![0xff; 16]).is_err());
         assert!(decode(BROTLI_HELLO[..20].to_vec()).is_err());
 
-        // We still do not ask for it.
-        assert!(!ACCEPT_ENCODING.contains("br"));
+        // We ask for it (ACCEPT-ENCODING 4a; the whole string is checked in `content_encoding_decodes_zstd`).
+        assert!(ACCEPT_ENCODING.split(", ").any(|c| c == "br"));
     }
 
-    /// The same over a socket: the request asks for gzip and deflate only,
+    /// The same over a socket: the request carries Chrome 148's Accept-Encoding,
     /// the server answers in brotli, the caller gets the text.
     #[test]
     fn a_brotli_response_to_a_request_that_did_not_ask_is_decoded() {
@@ -2262,9 +2610,56 @@ mod tests {
             .unwrap();
 
         let request = server.join().unwrap();
-        assert!(request.contains("\r\naccept-encoding: gzip, deflate\r\n"), "{request}");
+        assert!(request.contains("\r\naccept-encoding: gzip, deflate, br, zstd\r\n"), "{request}");
         assert_eq!(response.text().unwrap(), "hello hello hello hello world".repeat(50));
         assert!(response.headers.get("content-encoding").is_none());
+    }
+
+    /// Chrome 148 offers br and zstd only to a potentially trustworthy URL (https, or loopback over plain
+    /// http), and `gzip, deflate` to any other plain-http one: middleboxes on plain http mangle them
+    /// (docs/diagnostics/2026-12-16/accept-encoding/chrome-148-accept-encoding-scheme.json). Run by
+    /// `cargo test -p rustkit-http --lib accept_encoding`.
+    #[test]
+    fn accept_encoding_offers_br_and_zstd_only_to_potentially_trustworthy_urls() {
+        use std::io::{Read, Write};
+
+        struct ToLoopback;
+        impl Resolve for ToLoopback {
+            fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> ResolveFuture<'a> {
+                Box::pin(async move { Ok(vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))]) })
+            }
+        }
+        let sent = |host: &str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+                String::from_utf8_lossy(&request).to_ascii_lowercase()
+            });
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let client = Client::builder().build().unwrap().with_resolver(Arc::new(ToLoopback));
+            rt.block_on(client.request(Method::GET, &format!("http://{host}:{port}/"), HeaderMap::new(), None))
+                .unwrap();
+            let request = server.join().unwrap();
+            request
+                .lines()
+                .find_map(|l| l.strip_prefix("accept-encoding: "))
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        assert_eq!(sent("probe.test"), "gzip, deflate");
+        assert_eq!(sent("127.0.0.1"), "gzip, deflate, br, zstd");
+        assert_eq!(sent("localhost"), "gzip, deflate, br, zstd");
     }
 
     #[test]
