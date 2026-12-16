@@ -942,13 +942,24 @@ impl ResourceLoader {
                             // As the HTTP client does: a followed hop is a GET with fresh headers, the same
                             // destination and mode, and the chain's least trusted Sec-Fetch-Site.
                             let next_site = rustkit_http::fetch_site::after_redirect(site, &current.url, &next_url);
+                            // A cors request's Origin rides along (`null` once a hop taints it), and the
+                            // referrer policy too, applied again to the hop's URL below (#1974 redirect hop).
+                            let origin = current
+                                .headers
+                                .get(http::header::ORIGIN)
+                                .and_then(|v| v.to_str().ok())
+                                .map(|o| rustkit_http::origin_after_redirect(o, &current.url, &next_url));
                             current = Request::get(next_url);
                             current.credentials = request.credentials;
                             current.id = request.id;
                             current.destination = request.destination;
                             current.mode = request.mode;
                             current.referrer = request.referrer.clone();
+                            current.referrer_policy = request.referrer_policy;
                             current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
+                            if let Some(value) = origin.and_then(|o| HeaderValue::from_str(&o).ok()) {
+                                current.headers.insert(http::header::ORIGIN, value);
+                            }
                         }
                         None => {
                             // The response answers the original URL, not the loopback one it travelled to: the
@@ -1012,9 +1023,8 @@ impl ResourceLoader {
         }
 
         // Referer, as the request's policy allows (never the raw referrer
-        // URL, and never a caller-set header that could say more). A GET's redirect
-        // is followed with fresh headers; a request with a body (a form POST) carries
-        // it along, the policy applied again to each hop's URL (rustkit-http's
+        // URL, and never a caller-set header that could say more). Every redirect hop,
+        // a GET's and a POST's, applies the policy again to the hop's URL (rustkit-http's
         // `redirect_request`, `RefererRule`).
         headers.remove(HeaderName::from_static("referer"));
         if let Some(value) = request
@@ -1031,8 +1041,8 @@ impl ResourceLoader {
         let policy = request.referrer_policy;
         let rule: Option<rustkit_http::RefererRule> = request
             .referrer
-            .is_some()
-            .then(|| std::sync::Arc::new(move |sent: &Url, to: &Url| policy.compute_referrer(sent, to)) as _);
+            .clone()
+            .map(|referrer| std::sync::Arc::new(move |to: &Url| policy.compute_referrer(&referrer, to)) as _);
 
         // Execute request using rustkit-http
         let http_response = client

@@ -39,8 +39,10 @@ pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFutur
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
 /// it (measured with a form POST, 2026-12-09).
 ///
-/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD) and carries nothing else:
-///   the long-standing behaviour for page loads, unchanged here.
+/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD). It carries its Fetch Metadata and
+///   Accept when the caller set them, its `Origin` when it had one (a cors request; see
+///   [`origin_after_redirect`]), and with a [`RefererRule`] the Referer the rule gives the hop's URL.
+///   Nothing else.
 /// - A POST after a 301 or 302, and any method but GET or HEAD after a 303, becomes a GET with
 ///   no body, and drops the body's headers (Content-Type, Content-Length, Content-Encoding,
 ///   Content-Language, Content-Location) and Origin.
@@ -52,10 +54,23 @@ pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFutur
 ///   policy), the rule applied again to the hop's URL, as Fetch's main fetch does on every hop
 ///   (POST-FORM-REFERRER). Without one, it shrinks to the origin alone across origins and goes on
 ///   an https to http downgrade.
-/// What a request's Referer becomes on a redirect hop: from the Referer it carried so far and the hop's
-/// URL, the next one, or `None` for none. rustkit-net builds it from the request's referrer policy, so
-/// a hop follows the policy as the first request did (Fetch main fetch, "determine request's referrer").
-pub type RefererRule = Arc<dyn Fn(&Url, &Url) -> Option<String> + Send + Sync>;
+/// What a request's Referer is for a URL: the request's referrer (the document URL) under its referrer
+/// policy, or `None` for none. rustkit-net builds it from the request's policy, so each redirect hop
+/// follows the policy as the first request did (Fetch main fetch, "determine request's referrer").
+pub type RefererRule = Arc<dyn Fn(&Url) -> Option<String> + Send + Sync>;
+
+/// The `Origin` a cors request sends on the hop `from` -> `to` (Fetch "HTTP-redirect fetch", the tainted
+/// origin flag): `null` once a hop leaves the current URL's origin while the request's origin is not that
+/// current origin, and `null` stays `null`; otherwise the request's origin. Chrome 148,
+/// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json.
+pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
+    let current = from.origin().ascii_serialization();
+    if origin == "null" || (from.origin() != to.origin() && origin != current) {
+        "null".to_string()
+    } else {
+        origin.to_string()
+    }
+}
 
 fn redirect_request(
     method: &Method,
@@ -95,6 +110,16 @@ fn redirect_request(
                 );
             }
         }
+        // A cors request keeps its Origin across the hop (the HOLD on #1967): without it, a server that
+        // answers CORS only to an Origin refuses the redirected script.
+        if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
+            if let Ok(value) = HeaderValue::from_str(&origin_after_redirect(origin, from, to)) {
+                kept.insert(ORIGIN, value);
+            }
+        }
+        if let Some(value) = rule.and_then(|rule| rule(to)).and_then(|v| HeaderValue::from_str(&v).ok()) {
+            kept.insert(REFERER, value);
+        }
         return (next, kept, None);
     }
     let code = status.as_u16();
@@ -116,13 +141,10 @@ fn redirect_request(
         next.insert(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static(site));
     }
     if let Some(rule) = rule {
-        let sent = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
-        if let Some(sent) = sent {
-            match rule(&sent, to).and_then(|v| HeaderValue::from_str(&v).ok()) {
-                Some(value) => next.insert(REFERER, value),
-                None => next.remove(REFERER),
-            };
-        }
+        match rule(to).and_then(|v| HeaderValue::from_str(&v).ok()) {
+            Some(value) => next.insert(REFERER, value),
+            None => next.remove(REFERER),
+        };
     }
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);

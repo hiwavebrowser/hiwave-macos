@@ -264,8 +264,9 @@ fn a_redirect_hop_takes_its_referer_from_the_rule() {
     let body = Some(Bytes::from_static(b"a=1"));
     let from = Url::parse("http://a.test/submit").unwrap();
     let cross = Url::parse("http://b.test/landing").unwrap();
-    let same_only: RefererRule = Arc::new(|sent: &Url, to: &Url| (sent.origin() == to.origin()).then(|| sent.to_string()));
-    let keep: RefererRule = Arc::new(|sent: &Url, _: &Url| Some(sent.to_string()));
+    let page = Url::parse("http://a.test/page?x=1").unwrap();
+    let same_only: RefererRule = Arc::new(move |to: &Url| (page.origin() == to.origin()).then(|| page.to_string()));
+    let keep: RefererRule = Arc::new(|_: &Url| Some("http://a.test/page?x=1".to_string()));
     for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::FOUND] {
         let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&same_only));
         assert!(next.get("referer").is_none(), "{status}");
@@ -305,4 +306,19 @@ fn a_followed_cors_get_keeps_its_origin_until_a_redirect_taints_it() {
     let from = Url::parse("http://b.test/s.js").unwrap();
     let to = Url::parse("http://c.test/s.js").unwrap();
     assert!(redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, None).1.get("origin").is_none());
+}
+
+/// #1974 (redirect hop): a followed GET takes each hop's Referer from the rule, the request's policy applied to
+/// the hop's URL; before, a GET hop sent none. Chrome 148 (chrome-148-redirect-hop.json): `img-default-b-to-c`
+/// sends the page's origin on both hops, `img-unsafe-b-to-c` the full URL, `img-noref-a-to-a` none.
+#[test]
+fn a_followed_get_takes_its_referer_from_the_rule() {
+    let from = Url::parse("http://b.test/i.png").unwrap();
+    let to = Url::parse("http://c.test/i.png").unwrap();
+    let origin_only: RefererRule = Arc::new(|_: &Url| Some("http://a.test/".to_string()));
+    let none: RefererRule = Arc::new(|_: &Url| None);
+    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&origin_only));
+    assert_eq!(next.get("referer").unwrap(), "http://a.test/");
+    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&none));
+    assert!(next.get("referer").is_none());
 }
