@@ -84,6 +84,20 @@ def test_a_failed_check_mid_gesture_aborts_before_the_next_post():
         assert code == 5, (fail, code, out)
         assert out["posted"] == posted and out["aborted_at"] == posted, (fail, out)
         assert fail.split(":")[1] in out["check"], (fail, out)
+        # #1952 R2 PASS item: a gesture cut off after a wheel was posted ends it (phase ended, no delta), so
+        # HiWave does not keep a scroll under way; one cut off before anything was posted sends nothing.
+        assert out["ended_sent"] is (posted > 0), (fail, out)
+
+
+def test_the_checks_run_before_the_wait_so_they_do_not_delay_a_post():
+    """#1952 R2 PASS item: each step's checks run before it waits for its due time, so a slow check (the window
+    list, every 5th step) cannot push that post late. HWDRIVE_DRY_CHECK_MS makes the dry window-owner check take that
+    long: with a 10 ms owner check on a 16.667 ms schedule the posts stay on time."""
+    if not shutil.which("swiftc"):
+        return
+    code, out = run_env({"HWDRIVE_DRY_CHECK_MS": "10"}, "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
+    assert code == 0, out
+    assert out["interval_max_ms"] < 16.667 + 3, out
 
 
 def test_a_dry_gesture_with_no_failure_reports_every_step_time():
