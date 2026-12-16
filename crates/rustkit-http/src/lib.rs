@@ -2641,6 +2641,31 @@ mod h2_window_tests {
         (port, granted_rx)
     }
 
+    /// #1957 R1 (Prometheus): a download over h2 has no ceiling (it may be any size), while a page fetch over
+    /// h2 keeps the default one. `get_streaming`'s h2 branch is `h2_download`; it needs TLS ALPN to be
+    /// reached from `get_streaming`, so the branch is driven here over plain TCP.
+    #[tokio::test]
+    async fn an_h2_download_over_the_default_cap_completes_and_a_page_fetch_does_not() {
+        let len = DEFAULT_DECODED_CAP + (1 << 20);
+        let (port, _) = serve_h2_once(len).await;
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut download = tokio::time::timeout(Duration::from_secs(120), client.h2_download(tcp, &url))
+            .await
+            .expect("h2 download hung")
+            .expect("a download over the page cap completes");
+        let mut body = Vec::new();
+        std::io::Read::read_to_end(&mut download.reader, &mut body).unwrap();
+        assert_eq!(body.len(), len);
+
+        let (port, _) = serve_h2_once(len).await;
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let page = client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None).await;
+        assert!(matches!(page, Err(HttpError::BodyTooLarge(_))), "a page fetch keeps the cap: {:?}", page.map(|r| r.body.len()));
+    }
+
     async fn fetch(port: u16) -> RawResponse {
         let client = Client::new().unwrap();
         let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
