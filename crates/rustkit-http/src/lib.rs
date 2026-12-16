@@ -2004,6 +2004,28 @@ mod tests {
         ));
     }
 
+    /// GZIP-FIRST-MEMBER: Chrome 148.0.7778.216 decodes only the first gzip member and ignores whatever follows
+    /// it (docs/diagnostics/2026-12-16/accept-encoding/later_frame_probe.mjs, later_frame.json: two valid members,
+    /// a second with a wrong CRC, bytes that are not a member, or a second cut off all give the first member's
+    /// 3607 bytes, never an error). A body must not become more, or fail, because of what comes after.
+    #[test]
+    fn gzip_decodes_the_first_member_only_as_chrome_does() {
+        let first = b"<p>first frame </p>".repeat(200);
+        let second = gzip(&b"<p>second frame </p>".repeat(200));
+        let mut bad_crc = second.clone();
+        let at = bad_crc.len() - 5;
+        bad_crc[at] ^= 0xff;
+        let cut = second[..second.len() / 2].to_vec();
+        for (what, tail) in [("a valid second member", second.clone()), ("a second member with a wrong CRC", bad_crc),
+                             ("bytes that are not a member", b"not a member, just bytes".to_vec()), ("a second member cut off", cut)] {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-encoding", HeaderValue::from_static("gzip"));
+            let body = [gzip(&first), tail].concat();
+            let got = decode_content_encoding(Bytes::from(body), &mut headers);
+            assert_eq!(got.as_deref().ok(), Some(&first[..]), "{what}");
+        }
+    }
+
     pub(super) fn gzip(data: &[u8]) -> Vec<u8> {
         let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut enc, data).unwrap();
