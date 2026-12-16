@@ -2667,7 +2667,7 @@ mod h2_window_tests {
             .expect("h2 download hung")
             .expect("a download over the page cap completes");
         let mut body = Vec::new();
-        std::io::Read::read_to_end(&mut download.reader, &mut body).unwrap();
+        tokio::io::AsyncReadExt::read_to_end(&mut download.reader, &mut body).await.unwrap();
         assert_eq!(body.len(), len);
 
         let (port, _) = serve_h2_once(len).await;
