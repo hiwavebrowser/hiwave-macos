@@ -1,0 +1,9 @@
+{
+  "chrome": "Chrome/148.0.7778.216",
+  "note": "page and worker scripts served by a local http server (probe worker-stack-probe.mjs)",
+  "caught": "RangeError|true|Maximum call stack size exceeded",
+  "uncaught": { "message": "Uncaught RangeError: Maximum call stack size exceeded", "defaultPrevented": false, "lineno": "number" },
+  "viaToString": "RangeError",
+  "nativeReentry1500": "1500",
+  "nativeReentry4000": "RangeError:1672"
+}
