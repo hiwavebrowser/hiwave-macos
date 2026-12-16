@@ -1,0 +1,192 @@
+{
+ "cases": {
+  "default-get-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=&m=get&t=same",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "default-get-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "default-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=&m=post&t=same",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "default-post-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "cross-site"
+  },
+  "no-referrer-get-same": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "no-referrer-get-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "no-referrer-post-same": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "null",
+   "site": "same-origin"
+  },
+  "no-referrer-post-cross": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "null",
+   "site": "cross-site"
+  },
+  "origin-get-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "origin-get-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "origin-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "origin-post-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "cross-site"
+  },
+  "same-origin-get-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=same-origin&m=get&t=same",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "same-origin-get-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "same-origin-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=same-origin&m=post&t=same",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "same-origin-post-cross": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "null",
+   "site": "cross-site"
+  },
+  "strict-origin-get-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "strict-origin-get-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "strict-origin-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "strict-origin-post-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "cross-site"
+  },
+  "no-referrer-when-downgrade-get-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade&m=get&t=same",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "no-referrer-when-downgrade-get-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade&m=get&t=cross",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "no-referrer-when-downgrade-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade&m=post&t=same",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "no-referrer-when-downgrade-post-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade&m=post&t=cross",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "cross-site"
+  },
+  "unsafe-url-get-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url&m=get&t=same",
+   "origin": "-",
+   "site": "same-origin"
+  },
+  "unsafe-url-get-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url&m=get&t=cross",
+   "origin": "-",
+   "site": "cross-site"
+  },
+  "unsafe-url-post-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url&m=post&t=same",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "unsafe-url-post-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url&m=post&t=cross",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "cross-site"
+  },
+  "default-post-blank": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=&m=post&t=blank",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  },
+  "no-referrer-post-blank": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "null",
+   "site": "same-origin"
+  },
+  "origin-post-blank": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT",
+   "site": "same-origin"
+  }
+ },
+ "chrome": "148.0.7778.216",
+ "note": "Referer/Origin ports replaced by PORT"
+}
