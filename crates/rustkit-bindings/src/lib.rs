@@ -197,6 +197,8 @@ mod frame_sandbox_tests;
 #[cfg(test)]
 mod web_worker_tests;
 #[cfg(test)]
+mod locale_from_host_tests;
+#[cfg(test)]
 mod web_named_access_tests;
 #[cfg(test)]
 mod child_realm_tests;
@@ -472,6 +474,20 @@ fn identity_script(user_agent: &str) -> String {
     include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
 }
 
+/// `navigator.language` and `navigator.languages` from the host's languages (rustkit_common::locale, LOCALE-FROM-HOST): the
+/// same list the `Accept-Language` header is made of. `languages` is one frozen array, as Chrome's is.
+fn languages_script() -> String {
+    let langs = rustkit_common::locale::navigator_languages();
+    // BCP 47 tags hold only ASCII letters, digits and `-`: a Rust debug string is a JS string literal for them.
+    let list = langs.iter().map(|t| format!("{t:?}")).collect::<Vec<_>>().join(",");
+    format!(
+        "(function (g, list) {{ var nav = g.navigator; if (!nav) return; var frozen = Object.freeze(list.slice()); \
+         Object.defineProperty(nav, 'language', {{ get: function () {{ return frozen[0]; }}, configurable: true, enumerable: true }}); \
+         Object.defineProperty(nav, 'languages', {{ get: function () {{ return frozen; }}, configurable: true, enumerable: true }}); \
+         }})(globalThis, [{list}]);"
+    )
+}
+
 impl Default for JsNavigator {
     fn default() -> Self {
         Self {
@@ -479,8 +495,8 @@ impl Default for JsNavigator {
             app_version: rustkit_common::identity::app_version_for(rustkit_common::identity::user_agent()).to_string(),
             user_agent: rustkit_common::identity::user_agent().to_string(),
             platform: NAVIGATOR_PLATFORM.to_string(),
-            language: "en-US".to_string(),
-            languages: vec!["en-US".to_string(), "en".to_string()],
+            language: rustkit_common::locale::navigator_language(),
+            languages: rustkit_common::locale::navigator_languages(),
             online: true,
             cookie_enabled: true,
             hardware_concurrency: num_cpus::get(),
@@ -3553,8 +3569,6 @@ impl DomBindings {
                     assign: function(url) { this.href = url; }
                 },
                 navigator: {
-                    language: 'en-US',
-                    languages: ['en-US', 'en'],
                     platform: '__NAVIGATOR_PLATFORM__',
                     onLine: true
                 },
@@ -3621,7 +3635,12 @@ impl DomBindings {
         // network identity profile, the one the HTTP layer sends
         // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
         // (`set_user_agent`).
-        runtime.evaluate_script(&identity_script(rustkit_common::identity::user_agent()))?;
+        // One script with the languages: a second evaluate_script is another parse in every realm (binding_parse_once_tests).
+        runtime.evaluate_script(&format!(
+            "{}\n{}",
+            identity_script(rustkit_common::identity::user_agent()),
+            languages_script()
+        ))?;
 
         // The monotonic clock behind `performance.now()` (STR-9), before web_platform.js reads it.
         // It counts from here for a page, and for a frame's realm from where its page's does: one
