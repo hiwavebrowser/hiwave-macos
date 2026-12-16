@@ -7916,12 +7916,17 @@ impl Engine {
 
     /// The views that share `id`'s runtime: a frame's runtime is its parent's (a child realm), so the
     /// frame tree is one unit. Walks up to the top of the tree, then down.
+    ///
+    /// Only a view's current frames count: after a navigation the old page's frame views stay in
+    /// `frames` until `drive_frames` clears them (`frames_nav` still names the old document), and they
+    /// belong to a runtime that is gone. Following them would retire the new page with the old one's.
     fn script_tree(&self, id: EngineViewId) -> Vec<EngineViewId> {
+        let current = |v: &ViewState| v.frames_nav == v.nav_id;
         let mut top = id;
         while let Some(parent) = self
             .views
             .iter()
-            .find(|(_, v)| v.frames.values().any(|f| f.view == top))
+            .find(|(_, v)| current(v) && v.frames.values().any(|f| f.view == top))
             .map(|(parent, _)| *parent)
         {
             top = parent;
@@ -7931,7 +7936,9 @@ impl Engine {
         while let Some(at) = stack.pop() {
             if let Some(view) = self.views.get(&at) {
                 all.push(at);
-                stack.extend(view.frames.values().map(|f| f.view));
+                if current(view) {
+                    stack.extend(view.frames.values().map(|f| f.view));
+                }
             }
         }
         all
@@ -9014,6 +9021,14 @@ impl Engine {
     /// tree's turn is on one clock, so its frames' turns take the same.
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         self.spread_retirement(id);
+        let out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        // A panic in this view's turn retires the views that share its runtime now, not at the next
+        // pump: an input event into a frame in between must not run script in the panicked runtime.
+        self.spread_retirement(id);
+        out
+    }
+
+    async fn pump_live_on_turns(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their

@@ -363,3 +363,53 @@ fn live_bindings_is_none_once_retired_and_the_field_is_left_alone() {
     assert!(engine.views[&id].doc.live_bindings().is_none(), "retired: no script context");
     assert!(engine.views[&id].doc.bindings.is_some(), "the bindings are kept (the DOM and layout stay)");
 }
+
+fn frame_page() -> (Engine, EngineViewId, EngineViewId, Rt, Server) {
+    let page = "<html><body><iframe src='/child.html' width=100 height=50></iframe></body></html>";
+    let child = ("/child.html", "text/html", "<html><body><div id=c>c</div></body></html>".to_string());
+    let server = serve_routes(vec![("/", "text/html", page.to_string()), child]);
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt.block_on(engine.load_url(id, url)).expect("load_url");
+    let start = std::time::Instant::now();
+    while engine.views[&id].frames.is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
+        rt.block_on(engine.pump_live(id, start.elapsed().as_millis() as u64));
+    }
+    let frame = engine.views[&id].frames.values().next().map(|f| f.view).expect("the page has a frame view");
+    (engine, id, frame, rt, server)
+}
+
+/// The old page's frame views stay in the tab's list until `drive_frames` clears them. A retired page that
+/// had a frame, navigated: the stale (retired) frame must not retire the new page, and the new page's
+/// script runs.
+#[test]
+fn navigating_a_retired_page_that_had_a_frame_leaves_the_new_page_running() {
+    let (mut engine, id, _frame, _rt, _server) = frame_page();
+    timer_turn_tests_hook::PANIC_NEXT.with(|n| n.set(true));
+    engine.execute_script(id, "setTimeout(function () {}, 0)").expect("timer");
+    turns(&mut engine, id, 4);
+    timer_turn_tests_hook::PANIC_NEXT.with(|n| n.set(false));
+    assert!(engine.script_retired(id), "the page is retired");
+    engine
+        .load_html(id, "<html><body><script>setTimeout(function () { window.__t = 1; }, 0);</script></body></html>")
+        .expect("load_html");
+    assert!(!engine.script_retired(id), "the new document's runtime is not retired");
+    turns(&mut engine, id, 6);
+    assert!(!engine.script_retired(id), "the stale frame did not retire the new page");
+    assert!(peek(&engine, id, "String(window.__t)").contains('1'), "the new page's timer ran: {}", peek(&engine, id, "String(window.__t)"));
+}
+
+/// A panic in a frame's own turn retires its page at once, not at the next pump: an input event into the
+/// page between the two must not run script in the panicked runtime.
+#[test]
+fn a_panic_in_a_frames_turn_retires_the_page_before_the_next_pump() {
+    let (mut engine, id, frame, rt, _server) = frame_page();
+    assert!(!engine.script_retired(id));
+    timer_turn_tests_hook::PANIC_NEXT.with(|n| n.set(true));
+    rt.block_on(engine.pump_live_on(frame, 16, false));
+    timer_turn_tests_hook::PANIC_NEXT.with(|n| n.set(false));
+    assert!(engine.script_retired(frame), "the frame is retired");
+    assert!(engine.script_retired(id), "and its page, now");
+}
