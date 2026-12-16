@@ -2283,6 +2283,28 @@ impl IWebContent for RustKitView {
 mod tests {
     use super::*;
 
+    // EVERYDAY-TASKS real-window leg (D2): the replay proxy a test-hooks build reads from the environment
+    // is loopback http only: a recording is served from this machine, never through a remote host.
+    // The reader itself is compiled only with `test-hooks`; the parser is plain and tested here.
+    #[test]
+    fn the_replay_proxy_is_a_loopback_http_url_only() {
+        for ok in ["http://127.0.0.1:8080", "http://127.0.0.1:61234/", "http://localhost:9000", "http://[::1]:9000"] {
+            assert!(super::replay_proxy_url(Some(ok)).is_some(), "{ok}");
+        }
+        for bad in [
+            None,
+            Some(""),
+            Some("not a url"),
+            Some("https://127.0.0.1:8080"),
+            Some("http://10.0.0.5:8080"),
+            Some("http://proxy.example:8080"),
+            Some("http://127.0.0.1"),
+            Some("http://user:pw@127.0.0.1:8080"),
+        ] {
+            assert!(super::replay_proxy_url(bad).is_none(), "{bad:?}");
+        }
+    }
+
     /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
     /// data" asks `confirm()`) gets its dialog answered or taken down, never
     /// left waiting. With no window to show it on (this headless view), the
