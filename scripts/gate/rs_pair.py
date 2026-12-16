@@ -31,7 +31,14 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
    candidate's alone included: the cap, not a slowdown, so never lost. The same holds for the
    app-budget arm: a memory cut on either run's arm leaves the arm's rows out, as a note.
 
+9. With `--recheck BASE_BIN CAND_BIN WORKTREE` (REPLAY-FIRST, #1934), every site with a loss (any of the
+   above, `:cut` and `:app-budget:` included) is settled on replay before the verdict, at most
+   recheck.MAX_RECHECKS sites: one live HAR with BASE_BIN (under <out-dir>/recheck/har/), then each binary
+   replayed twice through the worktree's tools/replay/server.py. All four frames byte-identical: the site's
+   losses are a live variant (a note), not lost. Frames that differ, no verdict, or past the cap: lost as before.
+
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
+     [--recheck BASE_BIN CAND_BIN WORKTREE]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
 is skipped), prints the report and ends with `RS-PAIR GREEN|RED: lost [...]`. Exit 0 GREEN, 1 RED,
 2 usage error (missing run directory, an arm with no site JSON, malformed JSON).
@@ -200,6 +207,34 @@ def load_run(d):
     return out
 
 
+def apply_recheck(res, base, settle, cap=None):
+    """Rule 9: `settle(site_id, url)` returns (recheck kind, verdict line) for each site with a loss, in
+    order, at most `cap` sites (recheck.MAX_RECHECKS). A LIVE_VARIANT site's losses leave `lost` as a note."""
+    import recheck
+    budget = recheck.Budget(recheck.MAX_RECHECKS if cap is None else cap)
+    sites = []
+    for item in res["lost"]:
+        sid = item.split(":", 1)[0]
+        if sid not in sites:
+            sites.append(sid)
+    for sid in sites:
+        url = (base.get(sid) or {}).get("url")
+        if not url:
+            res["notes"].append("%s: no URL in the base record, not rechecked" % sid)
+            continue
+        if not budget.take():
+            res["notes"].append("%s: past the %d replay rechecks, judged on its live captures" % (sid, budget.cap))
+            continue
+        kind, line = settle(sid, url)
+        res["notes"].append("%s: %s" % (sid, line))
+        if kind == recheck.LIVE_VARIANT:
+            gone = [x for x in res["lost"] if x.split(":", 1)[0] == sid]
+            res["lost"] = [x for x in res["lost"] if x.split(":", 1)[0] != sid]
+            res["notes"].append("%s: %s live-variant (replay identical), not lost" % (sid, gone))
+    res["green"] = not res["lost"]
+    return res
+
+
 def report(res):
     lines = ["RS-PAIR (base -> cand; P pass, f fail)"] + res["rows"]
     lines += ["NOTE %s" % n for n in res["notes"]]
@@ -217,6 +252,8 @@ def main(argv=None):
     cp.add_argument("--base", default="base", help="base arm's subdirectory (default base)")
     cp.add_argument("--cand", default="cand", help="candidate arm's subdirectory (default cand)")
     cp.add_argument("--flakes", help="comma-separated live-variant site ids (default %s)" % ",".join(FLAKES))
+    cp.add_argument("--recheck", nargs=3, metavar=("BASE_BIN", "CAND_BIN", "WORKTREE"),
+                    help="settle each site with a loss on offline replay first (rule 9)")
     a = ap.parse_args(argv)
     bd, cd = Path(a.out_dir) / a.base, Path(a.out_dir) / a.cand
     for d in (bd, cd):
@@ -230,6 +267,15 @@ def main(argv=None):
         print("rs_pair: %s" % e, file=sys.stderr)
         return 2
     res = compare(base, cand, flakes)
+    if a.recheck and res["lost"]:
+        import recheck
+        bb, cb, wt = (Path(x) for x in a.recheck)
+        out = Path(a.out_dir) / "recheck"
+
+        def settle(sid, url):
+            return recheck.run(sid, url, [("base", bb), ("head", cb)], out / "har" / sid, out, wt,
+                               wt / "tools/replay/server.py", note=lambda line: print("  " + line))
+        res = apply_recheck(res, base, settle)
     print(report(res))
     return 0 if res["green"] else 1
 

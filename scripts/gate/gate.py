@@ -39,6 +39,7 @@ import alarm  # noqa: E402
 import config  # noqa: E402
 import known  # noqa: E402
 import lanes  # noqa: E402
+import recheck  # noqa: E402
 import runner  # noqa: E402
 import stages  # noqa: E402
 from store import Store, os_name  # noqa: E402
@@ -190,36 +191,16 @@ def cmd_replay(args, store):
     base = store.bank(b.previous) / "parity-capture"
     head = ctx.dir / "bins/parity-capture"
     hdir = store.har(site) / ("batch%d" % b.number)
-    hdir.mkdir(parents=True, exist_ok=True)
-    har = hdir / "rustkit.har.gz"
-    if not har.exists():
+    if not (hdir / "rustkit.har.gz").exists():
         ctx.wait_lock("replay-" + site)
         ctx.wait_load("replay-" + site)
-        raw = hdir / "raw.har"
-        subprocess.run([str(base), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "30000", "--dump-har", str(raw)],
-                       capture_output=True, text=True, timeout=180)
-        sys.path.insert(0, str(ctx.wt / "scripts"))
-        import realsite_har
-        st = realsite_har.archive_inputs(hdir, "rustkit", raw, 50 * 1024 * 1024)
-        ctx.note("replay %s: HAR archived in the store: %s" % (site, {k: st.get(k) for k in ("har_gz_bytes", "entries", "error")}))
     arms = [("base", base), ("head", head)]
     if args.member:
         arms.append(("pc-after%d" % args.member, ctx.dir / "bins" / ("pc-after%d" % args.member)))
-    frames, cuts = {}, {}
-    for arm, binary in arms:
-        for k in (1, 2):
-            out = ctx.dir / "replay" / site / ("%s%d" % (arm, k))
-            subprocess.run([sys.executable, "scripts/realsite_har.py", "replay", "--har", str(har), "--capture-bin", str(binary),
-                            "--out", str(out), "--server", str(store.replay_server)], cwd=str(ctx.wt), capture_output=True, text=True)
-            f = out / "rustkit.ppm"
-            frames[(arm, k)] = stages.sha1(f)[:12] if f.exists() else "MISSING"
-            cuts[(arm, k)] = stages.capture_settle.dir_cut_reason(out)
-            ctx.note("replay %s %s%d: frame %s%s" % (site, arm, k, frames[(arm, k)],
-                                                    " (NOT COMPARABLE: %s)" % cuts[(arm, k)] if cuts[(arm, k)] else ""))
-    same, line = stages.replay_verdict(site, frames, cuts)
+    kind, line = recheck.run(site, url, arms, hdir, ctx.dir / "replay", ctx.wt, store.replay_server, note=ctx.note)
     ctx.log(line)
-    print("identical" if same else json.dumps({"%s%d" % k: v for k, v in frames.items()}))
-    return 0 if same else 1
+    print("identical" if kind == recheck.LIVE_VARIANT else kind)
+    return 0 if kind == recheck.LIVE_VARIANT else 1
 
 
 def cmd_bank(args, store):

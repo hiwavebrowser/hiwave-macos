@@ -678,6 +678,32 @@ def ab_flakes(ctx) -> set:
     return flakes
 
 
+def recheck_budget():
+    import recheck
+    return recheck.Budget()
+
+
+def ab_recheck(ctx, site, A, B, budget, record=None, replay=None) -> bool:
+    """Replay-recheck one A/B mover (REPLAY-FIRST, #1934): True when base x2 and head x2 replay
+    byte-identical (a live variant for this run, a NOTE). False, with a NOTE saying why, when the frames
+    differ, the recheck gave no verdict, or the stage's MAX_RECHECKS are spent: the caller judges it as before."""
+    import recheck
+    sid = site["id"]
+    if not budget.take():
+        ctx.log("NOTE-JUDGE A/B mover %s: past the stage's %d replay rechecks, judged on its live captures" % (sid, budget.cap))
+        return False
+    kind, line = recheck.run(sid, site["url"], [("base", A), ("head", B)], ctx.store.har(sid) / ("batch%d" % ctx.batch.number),
+                             ctx.dir / "recheck", ctx.wt, ctx.store.replay_server, note=ctx.note,
+                             record=record or recheck.record_har, replay=replay or recheck.replay_capture)
+    ctx.note(line)
+    if kind == recheck.LIVE_VARIANT:
+        ctx.log("NOTE A/B mover %s: live-variant for this run (replay base x2 = head x2 byte-identical)" % sid)
+        return True
+    ctx.log("NOTE A/B mover %s: replay recheck %s, judged on its live captures" % (
+        sid, "frames differ" if kind == recheck.DIFFER else "gave no verdict"))
+    return False
+
+
 def stage_ab(ctx) -> bool:
     sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
@@ -689,8 +715,14 @@ def stage_ab(ctx) -> bool:
     flakes = ab_flakes(ctx)
     for line in ab_cut_notes(table.read_text(), len(sites)):
         ctx.log(line)
+    by_id = {s["id"]: s for s in sites}
+    budget = recheck_budget()
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
+            continue
+        # REPLAY-FIRST (#1934): a mover is replayed offline before it is judged; 4/4 identical frames make
+        # it a live variant for this run. Frames that differ, or no verdict, leave it judged as before.
+        if r["site"] in by_id and ab_recheck(ctx, by_id[r["site"]], A, B, budget):
             continue
         if r["site"] in flakes:
             ctx.log("NOTE-JUDGE A/B mover %s is a known live-variant site: settle it on offline replay (gate.py replay %s)" % (r["site"], r["site"]))
@@ -893,21 +925,9 @@ def rw_fail_notes(k: int, result: dict) -> list[str]:
 
 
 def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, str]:
-    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING;
-    `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
-    NOT COMPARABLE, neither identical nor a mover."""
-    cut = {k: v for k, v in (cuts or {}).items() if v}
-    if cut and all(k[0] != "base" for k in cut) and not all(capture_settle.is_memory_cut(v) for v in cut.values()):
-        return False, "NOTE-JUDGE replay %s: %s (base settled; %s) -> bisect with --member and judge" % (
-            site, capture_settle.CAND_ONLY, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
-    if cut:
-        return False, "NOTE replay %s: NOT COMPARABLE (settle cut short: %s) -> rerun the replay on an idle machine" % (
-            site, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
-    same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
-    if same:
-        return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))
-    return False, "NOTE-JUDGE replay %s: frames differ on replay %s -> bisect with --member and judge vs Chrome 148" % (
-        site, {"%s%d" % k: v for k, v in frames.items()})
+    """(identical, the times.txt line) for a replay recheck: see recheck.verdict."""
+    import recheck
+    return recheck.verdict(site, frames, cuts)
 
 
 def rw_smoke_checks(path: Path = Path(__file__).resolve().parent / "rw_smoke.txt") -> list[str]:
