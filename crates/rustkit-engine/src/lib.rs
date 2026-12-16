@@ -18373,9 +18373,9 @@ impl layout_ctx::LayoutCtx {
                     // 40x30 poster is a 40x30 box, 268 wide gives 268x201); one whose poster is missing or broken
                     // stays 300x150 with no ratio.
                     let poster = (tag_lower == "video" && video_size.is_none())
-                        .then(|| attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty()))
+                        .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
                         .flatten()
-                        .and_then(|p| self.resolve_resource_url(p))
+                        .map(|(_, u)| u)
                         .and_then(|u| self.image_manager.get_cached(&u).map(|img| (u.to_string(), img)))
                         .map(|(u, img)| (u, img.natural_width as f32, img.natural_height as f32))
                         .filter(|(_, w, h)| *w > 0.0 && *h > 0.0);
@@ -25777,16 +25777,20 @@ impl Engine {
         let mut posters = Vec::new();
         for video in document.get_elements_by_tag_name_shadow_including("video") {
             let NodeType::Element { attributes, .. } = &video.node_type else { continue };
-            let Some(src) = attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty()) else { continue };
-            let resolved = match base_url {
-                Some(base) => base.join(src).ok(),
-                None => Url::parse(src).ok(),
-            };
-            if let Some(url) = resolved {
-                posters.push((src.to_string(), url));
-            }
+            posters.extend(Self::video_poster_target(attributes, base_url));
         }
         posters
+    }
+
+    /// The poster a `<video>` names, as written and resolved against `base`: the one resolver the fetch
+    /// ([`Self::video_posters`]) and the layout of the box share, so they cannot look up different URLs.
+    fn video_poster_target(attributes: &rustkit_dom::AttrMap, base: Option<&Url>) -> Option<(String, Url)> {
+        let src = attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty())?;
+        let resolved = match base {
+            Some(base) => base.join(src).ok(),
+            None => Url::parse(src).ok(),
+        };
+        resolved.map(|url| (src.to_string(), url))
     }
 
     /// Every `<img>` that names an image: its raw NodeId, the source as
