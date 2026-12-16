@@ -157,7 +157,9 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             let inject = tx.clone();
             let control = Watchdog::shared().view_control();
             let c = control.clone();
-            let thread = std::thread::Builder::new().name(format!("worker-{id}")).spawn(move || {
+            // A page thread's stack and native-recursion budget (rustkit_js::spawn_script_thread): on Rust's 2 MiB
+            // default and no budget, recursion a page survives aborted the whole process from a worker.
+            let thread = rustkit_js::spawn_script_thread(&format!("worker-{id}"), move || {
                 #[cfg(test)]
                 let label = name.clone();
                 worker_main(source, name, loc, rx, reply_rx, tx, c);
