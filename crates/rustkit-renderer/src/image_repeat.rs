@@ -145,6 +145,22 @@ pub(super) fn quad(
     Some((rect, uv, sampling))
 }
 
+/// A clipped piece's UVs with whole tiles taken off the wrapping axes: the sampler repeats, so the
+/// texels are the same, but the values the GPU interpolates across the piece stay small (a far piece
+/// of a 50,000 px box would otherwise carry UVs in the tens of thousands, where an `f32` is coarse).
+pub(super) fn rebase(tex: [f32; 4], sampling: Sampling) -> [f32; 4] {
+    let [mut left, mut top, mut right, mut bottom] = tex;
+    if matches!(sampling, Sampling::X | Sampling::Both) {
+        let whole = left.min(right).floor();
+        (left, right) = (left - whole, right - whole);
+    }
+    if matches!(sampling, Sampling::Y | Sampling::Both) {
+        let whole = top.min(bottom).floor();
+        (top, bottom) = (top - whole, bottom - whole);
+    }
+    [left, top, right, bottom]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +228,18 @@ mod tests {
         assert!(uv.iter().all(|n| n.is_finite()), "{uv:?}");
         assert!((uv[3] - uv[1] - 25_000.0).abs() < 1.0, "{uv:?}");
         assert!((0.0..1.0).contains(&uv[0]) && (0.0..1.0).contains(&uv[1]), "{uv:?}");
+    }
+
+    /// A far piece of a tall repeat keeps its phase and loses its whole tiles; a clamped axis is untouched.
+    #[test]
+    fn rebase_takes_whole_tiles_off_the_wrapping_axes_only() {
+        let far = [0.25, 24_999.75, 3.25, 25_010.5];
+        let both = rebase(far, Sampling::Both);
+        assert_eq!(both, [0.25, 0.75, 3.25, 11.5]);
+        assert_eq!(rebase(far, Sampling::X), [0.25, 24_999.75, 3.25, 25_010.5], "y is clamped: its UVs are the image's");
+        assert_eq!(rebase(far, Sampling::Y), [0.25, 0.75, 3.25, 11.5]);
+        assert_eq!(rebase(far, Sampling::Clamp), far);
+        let flipped = rebase([5.5, 0.0, 2.5, 1.0], Sampling::X);
+        assert_eq!(flipped, [3.5, 0.0, 0.5, 1.0], "the smaller end sets the whole tiles");
     }
 }

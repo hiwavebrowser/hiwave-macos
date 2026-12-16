@@ -6723,6 +6723,8 @@ impl Renderer {
         for ([[x0, y0], [x1, y1], [x2, y2], [x3, y3]], [tex_left, tex_top, tex_right, tex_bottom], coverage) in
             self.textured_pieces(draw_rect, tex)
         {
+            let [tex_left, tex_top, tex_right, tex_bottom] =
+                image_repeat::rebase([tex_left, tex_top, tex_right, tex_bottom], sampling);
             let color = [tint[0], tint[1], tint[2], tint[3] * coverage];
             self.push_sampled_quad(
                 url,
