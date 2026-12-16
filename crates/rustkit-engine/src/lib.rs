@@ -525,6 +525,8 @@ mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
+mod script_crossorigin_mode_tests;
+#[cfg(all(test, feature = "headless"))]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod relayout_cause_engine_tests;
