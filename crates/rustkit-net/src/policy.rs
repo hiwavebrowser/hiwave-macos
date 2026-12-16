@@ -1470,6 +1470,59 @@ mod tests {
         assert_eq!(last.headers.get("origin").map(String::as_str), Some("null"), "origin is tainted after a cross-origin redirect");
     }
 
+    /// Fetch Metadata §2.4: a fetch()/XHR redirect chain's `Sec-Fetch-Site` is the least trusted
+    /// relation between the page and any URL of the chain, not the last hop's alone (Chrome 148:
+    /// same-origin → cross-site → back to the page's origin arrives `cross-site`). The hops are
+    /// followed here, not by the transport. Run by `cargo test -p rustkit-net --lib policy`.
+    #[tokio::test]
+    async fn sec_fetch_site_is_the_least_trusted_relation_over_a_script_redirect_chain() {
+        let home = Arc::new(Mutex::new(0u16));
+        let back = |home: Arc<Mutex<u16>>| {
+            move |r: &Seen| {
+                let code = if r.path.contains("302") { 302 } else { 307 };
+                let to = format!("http://127.0.0.1:{}/end", *home.lock().unwrap());
+                resp(code, &[("Location", &to), ("Access-Control-Allow-Origin", "*")], b"")
+            }
+        };
+        // Another site (a host name, not the page's IP literal) and the same site on another port.
+        let other = serve(back(home.clone())).await;
+        let sibling = serve(back(home.clone())).await;
+        let (o, s) = (other.port, sibling.port);
+        let a = serve(move |r| match r.path.as_str() {
+            "/end" => resp(200, &[("Access-Control-Allow-Origin", "*")], b"end"),
+            p if p.starts_with("/via-other") => {
+                let code = if p.ends_with("302") { 302 } else { 307 };
+                resp(code, &[("Location", &format!("http://localhost:{o}/bounce{code}"))], b"")
+            }
+            _ => resp(307, &[("Location", &format!("http://127.0.0.1:{s}/bounce"))], b""),
+        })
+        .await;
+        *home.lock().unwrap() = a.port;
+        let p = allow_ports(page(&format!("http://127.0.0.1:{}/", a.port)), &[a.port, o, s]);
+        let l = loader();
+        let site_at_end = |srv: &Server| {
+            let end = srv.seen().into_iter().filter(|r| r.path == "/end").last().expect("/end reached");
+            end.headers.get("sec-fetch-site").cloned().unwrap_or_default()
+        };
+
+        let mut post = ScriptRequest::get(a.url("/via-other-307"));
+        post.method = Method::POST;
+        post.body = Some(Bytes::from_static(b"x"));
+        post.headers.insert("content-type", HeaderValue::from_static("text/plain"));
+        p.execute(&l, post).await.expect("307 chain");
+        let first = a.seen().into_iter().find(|r| r.path == "/via-other-307").unwrap();
+        assert_eq!(first.headers.get("sec-fetch-site").map(String::as_str), Some("same-origin"));
+        assert_eq!(other.seen()[0].headers.get("sec-fetch-site").map(String::as_str), Some("cross-site"));
+        assert_eq!(site_at_end(&a), "cross-site", "307 POST back to the page's origin after another site");
+
+        p.execute(&l, ScriptRequest::get(a.url("/via-other-302"))).await.expect("302 chain");
+        assert_eq!(site_at_end(&a), "cross-site", "302 GET back to the page's origin after another site");
+
+        p.execute(&l, ScriptRequest::get(a.url("/via-sibling"))).await.expect("same-site chain");
+        assert_eq!(sibling.seen()[0].headers.get("sec-fetch-site").map(String::as_str), Some("same-site"));
+        assert_eq!(site_at_end(&a), "same-site", "back to the page's origin after a same-site hop");
+    }
+
     #[tokio::test]
     async fn the_hop_cap_trips() {
         let me = Arc::new(Mutex::new(0u16));
