@@ -22,10 +22,13 @@ Each item gets a verdict:
          working folder or names on its command line; a name on the keep-list (scripts/maint/
          disk_sweep.keep, plus --keep); a seed or shared build target; gate-state runs newer than
          --retention-days (7, DISK-SWEEP's rule); the Ladybird build and the benchmark folder.
-  SAFE   nothing running from it, unchanged for --safe-days (3), and: a repo whose HEAD is in develop
-         or whose PR was merged or closed, with no uncommitted change; any idle cargo target (it is
-         build output); an ignored folder or scratch older than --days inside / beside such work.
-  CHECK  everything else (unmerged work, no PR, dirty, recent, or not measurable).
+  SAFE   nothing running from it, unchanged for --safe-days (3), and: a linked worktree (never a main
+         checkout) whose HEAD is in develop or whose PR was merged or closed, with no untracked or
+         modified file (git-ignored files do not count), no commit that is on no remote, and no stash;
+         any idle cargo target (it is build output); an ignored folder or scratch older than --days
+         inside / beside such work.
+  CHECK  everything else (unmerged work, no PR, a main checkout, untracked or modified files, local-only
+         commits, stashes, recent, or not measurable).
 
 Sizes use `du -sk` where it exists (a per-item --du-timeout, default 600 s) and a Python walk
 elsewhere; an item whose size could not be read in time has size null and says so.
@@ -238,13 +241,22 @@ def repo_facts(path: Path, prs: PRs) -> dict:
     f["base_ref_date"] = git(path, "log", "-1", "--format=%cs", base) if base else None
     rc, _ = run(["git", "-C", str(path), "merge-base", "--is-ancestor", "HEAD", base]) if base else (None, "")
     f["head_in_base"] = (rc == 0) if rc in (0, 1) else None
-    st = git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no", timeout=300)
-    f["dirty"] = None if st is None else bool(st)
-    if f["branch"] and f["branch"] != "HEAD":
-        up = git(path, "rev-list", "--count", "@{u}..HEAD")
-        f["unpushed"] = int(up) if up and up.isdigit() else None
-    else:
-        f["unpushed"] = None
+    # untracked files count (ignored ones do not: target/ and the like are cargo output, sized separately)
+    st = git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", timeout=300)
+    lines = [] if st is None else st.splitlines()
+    f["untracked"] = None if st is None else sum(1 for l in lines if l.startswith("??"))
+    f["modified"] = None if st is None else sum(1 for l in lines if not l.startswith("??"))
+    f["dirty"] = None if st is None else bool(lines)
+    # commits on HEAD that no remote-tracking ref has (whether or not the branch has an upstream)
+    up = git(path, "rev-list", "--count", "HEAD", "--not", "--remotes")
+    f["unpushed"] = int(up) if up and up.isdigit() else None
+    stash = git(path, "stash", "list")
+    f["stashes"] = None if stash is None else len(stash.splitlines())
+    gd, cd = git(path, "rev-parse", "--absolute-git-dir"), git(path, "rev-parse", "--git-common-dir")
+    if gd and cd and not os.path.isabs(cd):
+        cd = os.path.normpath(os.path.join(str(path), cd))
+    # a linked worktree has its own git dir under the common one; a main checkout's git dir is the common one
+    f["worktree"] = None if not (gd and cd) else os.path.realpath(gd) != os.path.realpath(cd)
     pr = prs.state(slug_of(git(path, "remote", "get-url", "origin")), f["branch"])
     f["pr_state"], f["pr"] = (pr if pr else (None, None))
     gd = git(path, "rev-parse", "--absolute-git-dir")
@@ -307,8 +319,16 @@ class Rules:
         done = f["head_in_base"] or f["pr_state"] in ("MERGED", "CLOSED")
         if not done:
             return "CHECK", ("HEAD not in %s, no merged/closed PR" % f["base_ref"]) if f["base_ref"] else "no develop/main ref"
+        if f.get("worktree") is not True:
+            return "CHECK", "main repo checkout, not a worktree" if f.get("worktree") is False else "worktree status unknown"
         if f["dirty"] is not False:
-            return "CHECK", "uncommitted changes" if f["dirty"] else "status unreadable"
+            if f["dirty"] is None:
+                return "CHECK", "status unreadable"
+            return "CHECK", "%d untracked, %d modified files" % (f.get("untracked") or 0, f.get("modified") or 0)
+        if f.get("unpushed") != 0:
+            return "CHECK", ("%d commits on no remote" % f["unpushed"]) if f.get("unpushed") else "unpushed count unreadable"
+        if f.get("stashes") != 0:
+            return "CHECK", ("%d stashes" % f["stashes"]) if f.get("stashes") else "stash list unreadable"
         if (item["age_days"] or 0) < self.a.safe_days:
             return "CHECK", "changed in the last %d days" % self.a.safe_days
         return "SAFE", ("HEAD in %s" % f["base_ref"]) if f["head_in_base"] else "PR #%s %s" % (f["pr"], f["pr_state"].lower())

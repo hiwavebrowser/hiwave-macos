@@ -93,6 +93,49 @@ class LeftoversTest(unittest.TestCase):
         age(self.wt / "merged")
         self.assertEqual(self.scan()["merged"]["verdict"], "CHECK")
 
+    def test_an_untracked_file_is_check(self):
+        (self.wt / "merged" / "out").mkdir()
+        (self.wt / "merged" / "out" / "result.json").write_text("{}")
+        age(self.wt / "merged")
+        got = self.scan()["merged"]
+        self.assertEqual(got["verdict"], "CHECK", got)
+        self.assertIn("1 untracked", got["why"])
+
+    def test_ignored_files_do_not_make_it_check(self):
+        (self.wt / "merged" / "target" / "debug" / "y").write_bytes(b"1")
+        age(self.wt / "merged")
+        self.assertEqual(self.scan()["merged"]["verdict"], "SAFE")
+
+    def test_a_main_checkout_is_never_safe(self):
+        c = self.wt / "clone"
+        sh(self.t, "git", "clone", "-q", str(self.t / "origin.git"), str(c))
+        sh(c, "git", "checkout", "-q", "-b", "feature")   # merged (HEAD in origin/develop), not on develop
+        age(c)
+        got = self.scan()["clone"]
+        self.assertTrue(got["git"]["head_in_base"])
+        self.assertEqual(got["verdict"], "CHECK", got)
+        self.assertIn("main repo checkout", got["why"])
+
+    def test_a_stash_is_never_safe(self):
+        m = self.wt / "merged"
+        (m / "a.txt").write_text("stashed")
+        sh(m, "git", "stash", "-q")
+        age(m)
+        got = self.scan()["merged"]
+        self.assertEqual(got["verdict"], "CHECK", got)
+        self.assertIn("stash", got["why"])
+
+    def test_commits_on_no_remote_are_never_safe(self):
+        m = self.wt / "merged"
+        sh(m, "git", "commit", "-q", "--allow-empty", "-m", "local only")
+        age(m)
+        states = self.t / "prs.json"   # its PR merged (a squash, say), but this commit is on no remote
+        states.write_text(json.dumps([{"headRefName": "merged-work", "state": "MERGED", "number": 9}]))
+        got = self.scan("--pr-states", str(states))["merged"]
+        self.assertEqual(got["git"]["pr_state"], "MERGED", got)
+        self.assertEqual(got["verdict"], "CHECK", got)
+        self.assertIn("1 commits on no remote", got["why"])
+
     def test_busy_is_keep(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=str(self.wt / "merged"))
         try:
