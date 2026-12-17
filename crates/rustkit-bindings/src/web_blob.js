@@ -201,7 +201,7 @@
             files.forEach(function (f) { out.push([name, f]); });
             return out;
         }
-        if (type === 'hidden' && name === '_charset_') { out.push([name, 'UTF-8']); return out; }
+        if (type === 'hidden' && name.toLowerCase() === '_charset_') { out.push([name, 'UTF-8']); return out; }
         v = el.value === undefined || el.value === null ? '' : String(el.value);
         if (type === 'color') v = sanitizeColor(v);
         if (type === 'range') v = sanitizeRange(el, v);
