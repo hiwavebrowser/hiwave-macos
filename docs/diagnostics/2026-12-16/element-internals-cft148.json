@@ -127,6 +127,11 @@
    "value": "false|true|true|false"
   },
   {
+   "name": "entryOrderSubmitter",
+   "src": "(function(){customElements.define('x-u',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<input name=a value=1><button name=go value=pressed type=submit>go</button><x-u name=b></x-u><input name=c value=3><input type=submit name=other value=o>';document.body.appendChild(f);f.querySelector('x-u').i.setFormValue('B');return Array.from(new FormData(f,f.querySelector('button'))).map(function(e){return e.join('=')}).join(';')+'|'+Array.from(new FormData(f)).map(function(e){return e.join('=')}).join(';')})()",
+   "value": "a=1;go=pressed;b=B;c=3|a=1;b=B;c=3"
+  },
+  {
    "name": "entryOrderMixed",
    "src": "(function(){customElements.define('x-t',class extends HTMLElement{static formAssociated=true;constructor(){super();this.i=this.attachInternals()}});var f=document.createElement('form');f.innerHTML='<input name=a value=1 dirname=a.dir><fieldset disabled><input name=dis value=x></fieldset><x-t name=b></x-t><select name=s><option value=o1 selected disabled>1</option><option value=o2>2</option></select><textarea name=t dirname=t.dir>tx</textarea><input type=checkbox name=ck><input type=checkbox name=ck2 checked><select name=m multiple><option value=m1 selected>1</option><option value=m2 selected>2</option></select><x-t name=e></x-t><input name=z value=9>';document.body.appendChild(f);var xs=f.querySelectorAll('x-t');xs[0].i.setFormValue('B');xs[1].i.setFormValue('E');return Array.from(new FormData(f)).map(function(e){return e.join('=')}).join(';')})()",
    "value": "a=1;a.dir=ltr;b=B;t=tx;t.dir=ltr;ck2=on;m=m1;m=m2;e=E;z=9"
