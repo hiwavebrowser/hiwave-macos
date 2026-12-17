@@ -1,6 +1,6 @@
 # DISK-LEFTOVERS: what is on disk, and what can go
 
-2026-12-17. Inventory only: nothing was deleted. Deleting waits for Pete's approval of the SAFE list (a later
+2026-12-17. Inventory only: nothing was deleted. Deleting waits for the owner's approval of the SAFE list (a later
 `--apply` would act on SAFE items only, after a fresh scan).
 
 ## The tool
@@ -39,7 +39,7 @@ python3 tools/disk/leftovers.py --children "<gate-store>/runs" "<gate-store>/ban
 
 **The plain answer: by today's rules only about 39 GB across both machines is SAFE.** Almost all the space is in
 build targets that the rules keep (busy or on the keep-list) and in gate runs inside the 7-day retention. The real
-reclaim is in four policy changes, each a CHECK for the lead and Pete, not a delete this tool may make:
+reclaim is in four policy changes, each a CHECK for the lead and the owner, not a delete this tool may make:
 
 | Policy change | Where | Frees (measured) |
 |---|---|---|

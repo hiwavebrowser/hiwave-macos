@@ -19,7 +19,7 @@ What it lists, under each ROOT (walked to --depth, default 4):
 
 Each item gets a verdict:
   KEEP   develop / master / main; a branch with an open PR; anything a running process has as its
-         working folder or names on its command line; a name on the keep-list (scripts/maint/
+         working folder, holds a file open in, or names on its command line; a name on the keep-list (scripts/maint/
          disk_sweep.keep, plus --keep); a seed or shared build target; gate-state runs newer than
          --retention-days (7, DISK-SWEEP's rule); the Ladybird build and the benchmark folder.
   SAFE   nothing running from it, unchanged for --safe-days (3), and: a linked worktree (never a main
@@ -150,7 +150,8 @@ def inside(child: str, parent: str) -> bool:
 # ------------------------------------------------------------------ what is running
 
 def running_paths():
-    """(cwds, cmdlines) of live processes this user can see. Each a list of strings."""
+    """(held, cmdlines) of live processes this user can see. `held`: every working folder and every file held open
+    (macOS `lsof -Fn`, Linux /proc/<pid>/fd); an item containing one is KEEP. Each a list of strings."""
     cwds, cmds = [], []
     if sys.platform.startswith("linux"):
         for pid in os.listdir("/proc"):
@@ -160,6 +161,17 @@ def running_paths():
                 cwds.append(os.readlink("/proc/%s/cwd" % pid))
             except OSError:
                 pass
+            try:
+                fds = os.listdir("/proc/%s/fd" % pid)
+            except OSError:
+                fds = []
+            for fd in fds:
+                try:
+                    t = os.readlink("/proc/%s/fd/%s" % (pid, fd))
+                except OSError:
+                    continue
+                if t.startswith("/"):
+                    cwds.append(t)
             for f in ("cmdline", "environ"):
                 try:
                     cmds.append(Path("/proc/%s/%s" % (pid, f)).read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"))
@@ -171,8 +183,10 @@ def running_paths():
                       timeout=120)
         cmds = [l for l in out.splitlines() if l.strip()]
     else:  # macOS / BSD
-        rc, out = run(["lsof", "-a", "-d", "cwd", "-Fn", "-u", str(os.getuid())], timeout=120)
-        cwds = [l[1:] for l in out.splitlines() if l.startswith("n")]
+        # every open file and working folder of this user's processes (cwd, txt, numbered fds); sockets and pipes
+        # have no absolute path and are dropped
+        rc, out = run(["lsof", "-n", "-P", "-w", "-Fn", "-u", str(os.getuid())], timeout=300)
+        cwds = sorted({l[1:] for l in out.splitlines() if l.startswith("n/")})
         rc, out = run(["ps", "-axwwE", "-o", "command="], timeout=60)
         cmds = out.splitlines()
     return cwds, cmds

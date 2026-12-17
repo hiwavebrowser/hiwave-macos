@@ -148,6 +148,27 @@ class LeftoversTest(unittest.TestCase):
             self.skipTest("cwd of other processes is not read on Windows")
         self.assertEqual(got["merged"]["verdict"], "KEEP", got["merged"])
 
+    def test_a_file_held_open_is_keep(self):
+        # The child's argv, environment and cwd name neither the worktree nor the file (the path comes on stdin);
+        # only its open descriptor points there.
+        held = self.wt / "merged" / "a.txt"
+        code = ("import sys,time; f=open(sys.stdin.readline().strip()); "
+                "sys.stdout.write('held\\n'); sys.stdout.flush(); time.sleep(30)")
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=str(self.t), stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+        try:
+            p.stdin.write(str(held) + "\n")
+            p.stdin.flush()
+            self.assertEqual(p.stdout.readline().strip(), "held")
+            got = self.scan()
+        finally:
+            p.kill()
+            p.wait()
+        if sys.platform == "win32":
+            self.skipTest("open files of other processes are not read on Windows")
+        self.assertEqual(got["merged"]["verdict"], "KEEP", got["merged"])
+        self.assertIn("running process", got["merged"]["why"])
+
     def test_never_deletes(self):
         before = sorted(str(p) for p in self.t.rglob("*"))
         self.scan()
