@@ -267,3 +267,27 @@ def test_a_running_job_counts_until_now_though_its_last_write_is_older_than_a_sh
     path.write_text("[x INFO Worker] Job completed.\n")
     os.utime(path, (now - 8, now - 8))
     assert ci_windows.overlapping([str(diag)], now - 4, now - 1) == []
+
+
+# Delta R2 on #2002 (6393069048).
+def test_a_record_with_an_impossible_date_is_not_checked_never_a_hit_or_a_crash(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    job(diag, T0 - 100, T0 - 50)
+    (diag / "Worker_20261399-256199-utc.log").write_text("x\n")
+    with pytest.raises(ci_windows.NotChecked):
+        ci_windows.overlapping([str(diag)], T0, T0 + 20)
+
+
+def test_the_cli_says_not_checked_on_any_unexpected_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ci_windows, "overlapping", lambda *a: 1 / 0)
+    monkeypatch.setattr(sys, "argv", ["ci_windows.py", "--from", str(T0), "--to", str(T0 + 20)])
+    assert ci_windows.main() == 2
+    assert "not checked" in capsys.readouterr().err
+
+
+def test_an_empty_runner_folder_is_not_checked(tmp_path):
+    # A live runner always keeps its listener log in `_diag`: an empty one is not a runner's records.
+    diag = tmp_path / "actions-runner" / "_diag"
+    diag.mkdir(parents=True)
+    with pytest.raises(ci_windows.NotChecked):
+        ci_windows.overlapping([str(diag)], T0, T0 + 20)
