@@ -558,6 +558,8 @@ mod font_face_src_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_submit_entries_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+mod form_data_form_engine_tests;
+#[cfg(all(test, feature = "headless"))]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod redirect_base_tests;
