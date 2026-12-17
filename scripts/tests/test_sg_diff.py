@@ -1,37 +1,38 @@
 """sg-diff reports a disagreement between two engines.
 
-`typeof Error.isError` is undefined on Node and a function on the Boa fork.
-The runner must print that as one JSON difference. The live test re-measures
-both engines when sg-boa is built.
+A fake pair of engines is the check CI runs: one program, two different
+results, one JSON difference. The live test is lane-only. CI does not build
+the shell, so it skips unless sg-shell and Node are both on the machine, and
+then it only checks that both shells ran a fixed program.
 
     python scripts/tests/test_sg_diff.py
 """
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 TOOL = REPO / "tools" / "sg-diff"
 sys.path.insert(0, str(TOOL))
 
-import corpus  # noqa: E402
 import sg_diff  # noqa: E402
 
-# Measured: Node prints "undefined", the Boa fork prints "function".
-KNOWN_JS = "typeof Error.isError"
-NODE_ERROR_ISERROR = "undefined"
-BOA_ERROR_ISERROR = "function"
+LEFT_TEXT = "left-value"
+RIGHT_TEXT = "right-value"
+PROGRAM = {"source": "known", "name": "case", "js": "1+1"}
 
 
 def engine_that_prints(text: str, directory: Path) -> list[str]:
     path = directory / "engine.py"
-    # Distinct files when both engines share a directory: the caller passes one dir per engine.
     path.write_text(
         "import pathlib, sys\n"
         "pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')\n"
@@ -41,8 +42,14 @@ def engine_that_prints(text: str, directory: Path) -> list[str]:
     return [sys.executable, str(path)]
 
 
-def sg_boa() -> Path | None:
-    name = "sg-boa.exe" if os.name == "nt" else "sg-boa"
+def engine_file(directory: Path, body: str) -> list[str]:
+    path = directory / "engine.py"
+    path.write_text(body, encoding="utf-8")
+    return [sys.executable, str(path)]
+
+
+def sg_shell() -> Path | None:
+    name = "sg-shell.exe" if os.name == "nt" else "sg-shell"
     roots = []
     if os.environ.get("CARGO_TARGET_DIR"):
         roots.append(Path(os.environ["CARGO_TARGET_DIR"]))
@@ -56,6 +63,8 @@ def sg_boa() -> Path | None:
 
 class Corpus(unittest.TestCase):
     def test_keeps_js_programs_and_counts_the_rest(self):
+        import corpus
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "nums_cases.json").write_text(
@@ -75,6 +84,8 @@ class Corpus(unittest.TestCase):
         self.assertEqual(programs, [{"source": "nums_cases.json", "name": "add", "js": "1+1"}])
 
     def test_generator_writes_only_the_given_file(self):
+        import corpus
+
         committed = REPO / "tools" / "parity_oracle" / "eval_order_cases.json"
         before = committed.read_bytes()
         with tempfile.TemporaryDirectory() as tmp:
@@ -85,6 +96,8 @@ class Corpus(unittest.TestCase):
         self.assertTrue(all(p["js"] and p["source"] == "gen_eval_order_cases.py" for p in programs))
 
     def test_real_corpus_has_programs_and_skips(self):
+        import corpus
+
         programs, skipped = corpus.load_corpus(REPO / "tools" / "parity_oracle")
         self.assertGreater(len(programs), 0)
         self.assertGreater(skipped, 0)
@@ -97,19 +110,17 @@ class Report(unittest.TestCase):
             root = Path(tmp)
             (root / "L").mkdir()
             (root / "R").mkdir()
-            left = engine_that_prints(NODE_ERROR_ISERROR, root / "L")
-            right = engine_that_prints(BOA_ERROR_ISERROR, root / "R")
-            rows, summary = sg_diff.compare_programs(
-                [{"source": "known", "name": "error-iserror", "js": KNOWN_JS}],
-                left,
-                right,
-                timeout=5,
-            )
-        self.assertEqual(summary, {"compared": 1, "differences": 1, "engine_errors": 0})
+            left = engine_that_prints(LEFT_TEXT, root / "L")
+            right = engine_that_prints(RIGHT_TEXT, root / "R")
+            rows, summary = sg_diff.compare_programs([PROGRAM], left, right, timeout=5)
+        self.assertEqual(
+            summary,
+            {"compared": 1, "differences": 1, "engine_errors": 0, "both_errors": 0},
+        )
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["name"], "error-iserror")
-        self.assertEqual(rows[0]["left"], NODE_ERROR_ISERROR)
-        self.assertEqual(rows[0]["right"], BOA_ERROR_ISERROR)
+        self.assertEqual(rows[0]["name"], "case")
+        self.assertEqual(rows[0]["left"], LEFT_TEXT)
+        self.assertEqual(rows[0]["right"], RIGHT_TEXT)
         self.assertEqual(json.loads(json.dumps(rows[0]))["source"], "known")
 
     def test_agreement_prints_nothing_but_the_summary(self):
@@ -127,9 +138,11 @@ class Report(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8",
             )
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        body = json.loads(proc.stdout)
+        self.assertGreaterEqual(body.pop("elapsed_s"), 0)
         self.assertEqual(
-            json.loads(proc.stdout),
-            {"compared": 1, "differences": 0, "engine_errors": 0, "skipped": 0},
+            body,
+            {"compared": 1, "differences": 0, "engine_errors": 0, "both_errors": 0, "skipped": 0},
         )
 
     def test_engine_failure_is_a_difference(self):
@@ -145,27 +158,146 @@ class Report(unittest.TestCase):
                 timeout=5,
             )
         self.assertEqual(summary["engine_errors"], 1)
+        self.assertEqual(summary["both_errors"], 0)
         self.assertEqual(summary["differences"], 1)
         self.assertEqual(rows[0]["left_error"], "exit 3")
         self.assertEqual(rows[0]["right"], "ok")
 
+    def test_same_engine_error_is_not_a_difference(self):
+        bad = [sys.executable, "-c", "import sys; sys.exit(3)"]
+        rows, summary = sg_diff.compare_programs([PROGRAM], bad, bad, timeout=5)
+        self.assertEqual(rows, [])
+        self.assertEqual(summary["differences"], 0)
+        self.assertEqual(summary["both_errors"], 1)
+        self.assertEqual(summary["engine_errors"], 0)
+
+    def test_over_cap_stops_the_engine(self):
+        old = getattr(sg_diff, "OUTPUT_CAP", 1_000_000)
+        sg_diff.OUTPUT_CAP = 64
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "L").mkdir()
+                (root / "R").mkdir()
+                huge = engine_file(
+                    root / "L",
+                    "import sys, time\n"
+                    "sys.stdout.buffer.write(b'x' * 200)\n"
+                    "sys.stdout.buffer.flush()\n"
+                    "time.sleep(30)\n",
+                )
+                other = engine_that_prints("ok", root / "R")
+                started = time.monotonic()
+                rows, summary = sg_diff.compare_programs([PROGRAM], huge, other, timeout=3)
+                elapsed = time.monotonic() - started
+        finally:
+            sg_diff.OUTPUT_CAP = old
+        self.assertLess(elapsed, 2.5, rows)
+        self.assertEqual(rows[0]["left_error"], "output too large")
+        self.assertEqual(summary["engine_errors"], 1)
+        self.assertEqual(summary["differences"], 1)
+
+    def test_reported_stdout_is_clipped(self):
+        old = getattr(sg_diff, "REPORT_CAP", 4096)
+        sg_diff.REPORT_CAP = 16
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "L").mkdir()
+                (root / "R").mkdir()
+                left = engine_that_prints("a" * 100, root / "L")
+                right = engine_that_prints("b" * 100, root / "R")
+                rows, _summary = sg_diff.compare_programs([PROGRAM], left, right, timeout=5)
+        finally:
+            sg_diff.REPORT_CAP = old
+        self.assertEqual(rows[0]["left"], "a" * 16 + "…(100 bytes)")
+        self.assertEqual(rows[0]["right"], "b" * 16 + "…(100 bytes)")
+
+    def test_out_saves_programs_and_drops_the_rest(self):
+        old_files = getattr(sg_diff, "SAVE_FILES", 200)
+        old_bytes = getattr(sg_diff, "SAVE_BYTES", 64 * 1024)
+        sg_diff.SAVE_FILES = 1
+        sg_diff.SAVE_BYTES = 4
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "corpus"
+                out = Path(tmp) / "out"
+                root.mkdir()
+                (root / "E").mkdir()
+                (root / "few_cases.json").write_text(
+                    json.dumps(
+                        {
+                            "cases": [
+                                {"name": "a", "js": "1"},
+                                {"name": "b", "js": "12345"},
+                                {"name": "c", "js": "2"},
+                            ]
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                (root / "F").mkdir()
+                left = engine_that_prints("L", root / "E")
+                right = engine_that_prints("R", root / "F")
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = sg_diff.main(
+                        ["--left", *left, "--right", *right, "--corpus", str(root),
+                         "--out", str(out), "--timeout", "5"]
+                    )
+                saved = sorted(out.iterdir()) if out.is_dir() else []
+                text = buf.getvalue()
+        finally:
+            sg_diff.SAVE_FILES = old_files
+            sg_diff.SAVE_BYTES = old_bytes
+        self.assertEqual(rc, 1, text)
+        body = json.loads(text.strip().splitlines()[-1])
+        self.assertEqual(body["saved"], 1)
+        self.assertEqual(body["dropped"], 2)
+        self.assertEqual([p.name for p in saved], ["few_cases.json-a.js"])
+        self.assertEqual(saved[0].read_text(encoding="utf-8"), "1")
+
+    def test_generate_temp_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "corpus"
+            root.mkdir()
+            (root / "E").mkdir()
+            (root / "one_cases.json").write_text(
+                json.dumps({"cases": [{"name": "n", "js": "1"}]}), encoding="utf-8"
+            )
+            gen = Path(tmp) / "generated"
+            gen.mkdir()
+            real = sg_diff.tempfile.mkdtemp
+            sg_diff.tempfile.mkdtemp = lambda *args, **kwargs: str(gen)
+            cmd = engine_that_prints("same", root / "E")
+            try:
+                with redirect_stdout(io.StringIO()):
+                    rc = sg_diff.main(
+                        ["--left", *cmd, "--right", *cmd, "--corpus", str(root),
+                         "--generate", "1", "--timeout", "5"]
+                    )
+            finally:
+                sg_diff.tempfile.mkdtemp = real
+            self.assertIn(rc, (0, 1))
+            self.assertFalse(gen.exists(), "generate directory leaked")
+
 
 class Live(unittest.TestCase):
-    def test_error_iserror_differs_between_node_and_boa(self):
-        boa = sg_boa()
+    def test_shells_run_a_fixed_program(self):
+        shell = sg_shell()
         node = shutil.which("node")
-        if boa is None or node is None:
-            self.skipTest("node and sg-boa are both required")
+        script = REPO / "tools" / "sg" / "node_shell.js"
+        if shell is None or node is None or not script.is_file():
+            self.skipTest("lane-only: sg-shell and node are both required")
         rows, summary = sg_diff.compare_programs(
-            [{"source": "known", "name": "error-iserror", "js": KNOWN_JS}],
-            [node, str(TOOL / "node_eval.mjs")],
-            [str(boa)],
-            timeout=30,
+            [{"source": "fixed", "name": "add", "js": "1+1"}],
+            [str(shell)],
+            [node, str(script)],
+            timeout=60,
         )
         self.assertEqual(summary["engine_errors"], 0, rows)
-        self.assertEqual(summary["differences"], 1, rows)
-        self.assertEqual(rows[0]["left"], NODE_ERROR_ISERROR)
-        self.assertEqual(rows[0]["right"], BOA_ERROR_ISERROR)
+        self.assertEqual(summary["both_errors"], 0, rows)
+        self.assertEqual(summary["differences"], 0, rows)
 
 
 if __name__ == "__main__":
