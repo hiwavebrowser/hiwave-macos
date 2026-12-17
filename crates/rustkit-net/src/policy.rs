@@ -1477,6 +1477,39 @@ mod tests {
         assert_eq!(last.headers.get("origin").map(String::as_str), Some("null"), "origin is tainted after a cross-origin redirect");
     }
 
+    /// POLICY-TAINT-RULE (#1967): a hop taints the request's origin only when it crosses origins and
+    /// the origin it leaves is not the page's (Fetch §4.4 HTTP-redirect fetch). Chrome 148
+    /// (docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-crossorigin-redirect.json): a
+    /// fetch() redirected within another origin keeps the page's `Origin`; from there back to the
+    /// page's origin it is `null`. Run by `cargo test -p rustkit-net --lib policy`.
+    #[tokio::test]
+    async fn a_hop_taints_the_origin_only_when_it_crosses_origins_away_from_another() {
+        let page_server = serve(|r| resp(200, &[("Access-Control-Allow-Origin", r.headers.get("origin").map(String::as_str).unwrap_or("-"))], b"home")).await;
+        let home = page_server.port;
+        let other = serve(move |r| match r.path.as_str() {
+            "/within" => resp(302, &[("Location", "/landed"), ("Access-Control-Allow-Origin", "*")], b""),
+            "/back" => resp(302, &[("Location", &format!("http://page.test:{home}/back-landed")), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"landed"),
+        })
+        .await;
+        let p = allow_ports(page(&format!("http://page.test:{home}/")), &[home, other.port]);
+        let l = loader().with_resolver(Arc::new(PageTest));
+        p.execute(&l, get(other.url("/within").as_str())).await.expect("within");
+        let landed = other.seen().into_iter().find(|r| r.path == "/landed").expect("landed");
+        assert_eq!(landed.headers.get("origin").map(String::as_str), Some(format!("http://page.test:{home}").as_str()));
+        p.execute(&l, get(other.url("/back").as_str())).await.expect("back");
+        let back = page_server.seen().into_iter().find(|r| r.path == "/back-landed").expect("back landed");
+        assert_eq!(back.headers.get("origin").map(String::as_str), Some("null"));
+    }
+
+    /// `page.test` is loopback here: the test's page origin has a server of its own.
+    struct PageTest;
+    impl rustkit_http::Resolve for PageTest {
+        fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> rustkit_http::ResolveFuture<'a> {
+            Box::pin(async move { Ok(vec![std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), port)]) })
+        }
+    }
+
     /// Fetch Metadata §2.4: a fetch()/XHR redirect chain's `Sec-Fetch-Site` is the least trusted
     /// relation between the page and any URL of the chain, not the last hop's alone (Chrome 148:
     /// same-origin → cross-site → back to the page's origin arrives `cross-site`). The hops are

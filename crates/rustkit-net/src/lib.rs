@@ -2075,3 +2075,51 @@ mod unsafe_method_invalidates_cache_tests {
         });
     }
 }
+
+/// #1967 (R2 question carried to R1): a CORS request, one that carries `Origin`, is never answered from the
+/// memory cache. The cache is keyed by URL alone, and the entry may be a no-cors load's of the same URL: a
+/// response without the Access-Control-Allow-Origin the server gives a request with an Origin (a CORS
+/// response varies by `Origin`), which the CORS check would then refuse. Run by `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cors_request_cache_tests {
+    use super::*;
+    use wiremock::matchers::{header_exists, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn a_request_with_an_origin_is_not_answered_from_a_no_cors_loads_cache_entry() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/s.js"))
+                .and(header_exists("origin"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("cache-control", "max-age=600")
+                        .insert_header("access-control-allow-origin", "*")
+                        .set_body_string("cors"),
+                )
+                .with_priority(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/s.js"))
+                .respond_with(ResponseTemplate::new(200).insert_header("cache-control", "max-age=600").set_body_string("plain"))
+                .mount(&server)
+                .await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/s.js", server.uri())).unwrap();
+            let client = loader.client.clone();
+            loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("no-cors").text().await.unwrap();
+            assert!(
+                loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("again").from_cache,
+                "the premise: a repeat GET is served from the cache"
+            );
+            let cors = Request::get(url.clone()).header(http::header::ORIGIN, HeaderValue::from_static("https://a.test"));
+            let response = loader.fetch_with(cors, &client, true).await.expect("cors");
+            assert!(!response.from_cache, "a CORS request was answered from the cache");
+            assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
+        });
+    }
+}

@@ -25,6 +25,7 @@ type Seen = Arc<Mutex<HashMap<String, String>>>;
 
 const PAGE: &str = "https://a.test/";
 const OTHER: &str = "https://b.test";
+const THIRD: &str = "https://c.test";
 
 /// A stand-in replay proxy on loopback: [`PAGE`] answers `page`; any other URL is a script that records itself
 /// and throws, with Access-Control-Allow-Origin (the request's Origin) only when its path says `allowed` and
@@ -62,6 +63,27 @@ fn serve(page: String, seen: Seen) -> u16 {
                 // As CORS servers commonly do, the answer allows the request's own Origin, and only when it
                 // has one: a CORS request sent without Origin is refused.
                 let origin = header("origin");
+                // #1967 R2: redirected crossorigin scripts. A 302 also allows the request's Origin only when
+                // its path says `allowed`.
+                let location = match path.as_str() {
+                    "/redir-allowed.js" => Some(format!("{OTHER}/redir-target-allowed.js")),
+                    "/xredir-allowed.js" => Some(format!("{THIRD}/xredir-target-allowed.js")),
+                    "/redir-bare.js" => Some(format!("{OTHER}/redir-bare-target-allowed.js")),
+                    _ => None,
+                };
+                if let Some(location) = location {
+                    seen.lock().unwrap().insert(
+                        path.clone(),
+                        format!("{} origin={}", header("sec-fetch-mode").unwrap_or_else(|| "-".into()), origin.as_deref().unwrap_or("-")),
+                    );
+                    let acao = origin
+                        .filter(|_| path.contains("allowed"))
+                        .map(|o| format!("access-control-allow-origin: {o}\r\n"))
+                        .unwrap_or_default();
+                    let reply = format!("HTTP/1.1 302 Found\r\nlocation: {location}\r\n{acao}content-length: 0\r\nconnection: close\r\n\r\n");
+                    let _ = stream.write_all(reply.as_bytes());
+                    return;
+                }
                 let (ct, body, acao) = match original.as_str() {
                     PAGE => ("text/html", page.clone(), None),
                     _ => {
@@ -115,7 +137,10 @@ document.addEventListener('error', function (e) {{ if (e.target && e.target.src)
 <script src="{b}/co-denied.js" crossorigin></script>
 <script src="{b}/plain.js"></script>
 <script>var s = document.createElement('script'); s.crossOrigin = 'anonymous'; s.src = '{b}/inserted-co-denied.js'; document.head.appendChild(s);
-var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '{b}/inserted-co-allowed.js'; document.head.appendChild(t);</script>"#
+var t = document.createElement('script'); t.crossOrigin = 'anonymous'; t.src = '{b}/inserted-co-allowed.js'; document.head.appendChild(t);</script>
+<script src="{b}/redir-allowed.js" crossorigin></script>
+<script src="{b}/xredir-allowed.js" crossorigin></script>
+<script src="{b}/redir-bare.js" crossorigin></script>"#
     );
     let port = serve(page, seen.clone());
     let proxy = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
@@ -222,4 +247,25 @@ fn a_crossorigin_script_the_cors_check_allows_reports_its_errors_in_full() {
         "errors: {}",
         l.errors
     );
+}
+
+/// #1967 R2 (6376322098): a redirected `<script crossorigin>`, as Chrome 148 runs it
+/// (docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-crossorigin-redirect.json). Within the other
+/// origin the followed hop keeps the page's `Origin` and the script runs. Across to a third origin the hop's
+/// `Origin` is `null`, its Access-Control-Allow-Origin `null` passes, and the script runs. A redirect whose 302
+/// carries no Access-Control-Allow-Origin is a network error: every hop of a CORS request is checked.
+#[test]
+fn a_redirected_crossorigin_script_keeps_its_origin_and_is_checked_on_every_hop() {
+    let l = load();
+    assert_eq!(l.seen.get("/redir-target-allowed.js").map(String::as_str), Some("cors origin=https://a.test"), "{:?}", l.seen);
+    assert_eq!(
+        l.seen.get("https://c.test/xredir-target-allowed.js").map(String::as_str),
+        Some("cors origin=null"),
+        "{:?}",
+        l.seen
+    );
+    assert!(l.ran.contains("/redir-target-allowed.js"), "ran: {}", l.ran);
+    assert!(l.ran.contains("https://c.test/xredir-target-allowed.js"), "ran: {}", l.ran);
+    assert!(!l.ran.contains("redir-bare"), "ran: {}", l.ran);
+    assert!(l.element_errors.contains("/redir-bare.js"), "element errors: {}", l.element_errors);
 }
