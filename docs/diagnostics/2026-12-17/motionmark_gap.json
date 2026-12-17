@@ -1,5 +1,5 @@
 {
- "what": "MotionMark 1.3.2 on aftermath, 2026-12-16/17: full-suite runs and fixed-complexity per-frame stage medians (tools/stress/frame_stages.py); see MOTIONMARK-GAP.md",
+ "what": "MotionMark 1.3.2 on aftermath, 2026-12-16/17: full-suite runs and fixed-complexity per-frame stage medians (tools/stress/frame_stages.py); see MOTIONMARK-GAP.md; full-hw-1 excluded (see its excluded_reason), so HiWave full-suite figures are N=2",
  "full_runs": [
   {
    "label": "full-ch-1",
@@ -29,7 +29,8 @@
    ],
    "started": "2026-12-16T23:03:46-05:00",
    "load_before": 1.63,
-   "binary_sha1": "d7c8cd59c2a0"
+   "binary_sha1": "d7c8cd59c2a0",
+   "excluded": false
   },
   {
    "label": "full-ch-2",
@@ -59,7 +60,8 @@
    ],
    "started": "2026-12-16T23:16:31-05:00",
    "load_before": 1.18,
-   "binary_sha1": "d7c8cd59c2a0"
+   "binary_sha1": "d7c8cd59c2a0",
+   "excluded": false
   },
   {
    "label": "full-ch-3",
@@ -89,7 +91,8 @@
    ],
    "started": "2026-12-16T23:29:14-05:00",
    "load_before": 1.46,
-   "binary_sha1": "d7c8cd59c2a0"
+   "binary_sha1": "d7c8cd59c2a0",
+   "excluded": false
   },
   {
    "label": "full-hw-1",
@@ -119,7 +122,9 @@
    ],
    "started": "2026-12-16T22:56:39-05:00",
    "load_before": 1.89,
-   "binary_sha1": "4126d1da4bcc"
+   "binary_sha1": "4126d1da4bcc",
+   "excluded": true,
+   "excluded_reason": "a 29 s CI compile job on an aftermath runner started as this run ended (about 1 s overlap); the watcher did not flag it, excluded under the rule that a run with CI beside it does not count; not re-run"
   },
   {
    "label": "full-hw-2",
@@ -149,7 +154,8 @@
    ],
    "started": "2026-12-16T23:09:51-05:00",
    "load_before": 2.2,
-   "binary_sha1": "4126d1da4bcc"
+   "binary_sha1": "4126d1da4bcc",
+   "excluded": false
   },
   {
    "label": "full-hw-3",
@@ -179,7 +185,8 @@
    ],
    "started": "2026-12-16T23:22:36-05:00",
    "load_before": 2.04,
-   "binary_sha1": "4126d1da4bcc"
+   "binary_sha1": "4126d1da4bcc",
+   "excluded": false
   }
  ],
  "cells": [

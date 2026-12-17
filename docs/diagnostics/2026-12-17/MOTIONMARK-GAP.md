@@ -7,12 +7,13 @@ measurement a plan rests on: scores per subtest, per-frame time by stage at fixe
 
 ## Short answer
 
-- **Same machine, same day: HiWave 290.2 vs Chrome 12,068, a 41.6x gap**, not the 28x the README
+- **Same machine, same day: HiWave 289.1 vs Chrome 12,068, a 41.7x gap**, not the 28x the README
   shows. The README's Chrome figure (8,082) was measured on the MacBook on 11-12/13; HiWave's 286 is
-  aftermath. Chrome for Testing 148 on aftermath scores 12,057-12,142 (N=3). The README's Chrome
+  aftermath. HiWave N=2 (287.9 and 290.2; a third run is excluded, below); Chrome for Testing 148
+  on aftermath scores 12,057-12,142 (N=3). The README's Chrome
   row should be re-based to aftermath (or carry the machine).
-- **The 286 is one subtest's artefact on top of real costs.** Design scores **1** in 2 of 3 runs
-  (11.2 in the third) and in every nightly run since 12-13. MotionMark's score is the geometric
+- **The 286 is one subtest's artefact on top of real costs.** Design scores **1** in both kept runs
+  (11.2 in the excluded third) and in every nightly run since 12-13. MotionMark's score is the geometric
   mean of 8 subtests, so Design at 1 vs ~20 is the difference between ~290 and ~410: the nightly
   history is bimodal on Design alone (12-03..12-12: 278-442, all of the spread from Design 1..29).
   Design's own steady-state cost would put it near 190 (model below); its score is set by long
@@ -58,6 +59,7 @@ measurement a plan rests on: scores per subtest, per-frame time by stage at fixe
 - **Suite:** MotionMark 1.3.2 at the pin (`0e740d50`), local copy, loopback server; every record's
   offline checks clean.
 - **Full suite:** 3 HiWave and 3 Chrome runs, interleaved (H, C, H, C, H, C), 2026-12-16 22:56-23:35.
+  HiWave run #1 is excluded (CI overlap, below), so HiWave is N = 2; it was not re-run.
 - **Fixed complexity:** each of the 8 subtests at 10, 100 and 1000 elements with the suite's fixed
   controller (`run.py --only S --complexity N --test-interval 10`, 15 s at 1000, `--frame-stages`).
   N = 1 run per engine at 10, N = 2 per engine at 100 and 1000; engines interleaved per cell.
@@ -75,34 +77,37 @@ measurement a plan rests on: scores per subtest, per-frame time by stage at fixe
   23:41-00:11, 00:11-00:38, 02:12-02:36 and 05:11-05:42 local time; the jobs at 23:43-23:47, 00:17-00:19,
   02:32 and 05:29 fell in waits the watcher held or in the three set-aside runs). Start loads of the
   kept fixed runs: 0.37-2.87 (1-minute), end loads 0.54-2.56. One overlap of about 1 s: a 29 s CI compile job started as full-suite HiWave run #1
-  ended; that run is the 396.4 one (its Design subtest ran minutes earlier) and the median (290.2)
-  does not use it. A live process count was not sampled during the chunks; the CI-account rustc
+  (`full-hw-1`, 396.4) ended. The watcher did not flag it, but under the rule above it counts as run
+  beside CI: it is **excluded** (marked so in `motionmark_gap.json`, with the reason) and the full-suite
+  HiWave figures are N = 2. A live process count was not sampled during the chunks; the CI-account rustc
   count was 4-7 at 05:56-05:57 (mmgap-6's window), when that chunk was stopped.
 - **Model** (for the estimates): per subtest, HiWave's busy time per MotionMark frame (busy per
   presented frame divided by the rAF ticks it carried) is fitted as a line through the 100 and 1000
   cells (Images: 10 and 100; its 1000 cell hung). The score is read as the element count where that
-  line crosses 16.7 ms. It reproduces the measured median score within 10% on 6 of 8 subtests
-  (Arcs 1131 vs 1018, Leaves 984 vs 1003, Paths 3242 vs 3403, Lines 2164 vs 1978, Images 46 vs 48,
-  Suits 979 vs 1044); it does **not** on Multiply (424 vs 146) and Design (194 vs 1), whose scores
+  line crosses 16.67 ms (ticks as measured, not rounded). It reproduces the measured median score
+  (N = 2) within 11% on 6 of 8 subtests (Arcs 1,111 vs 1,012, Leaves 984 vs 998, Paths 3,226 vs 3,423,
+  Lines 2,163 vs 2,050, Images 46 vs 51, Suits 979 vs 1,003); it does **not** on Multiply (424 vs 135)
+  and Design (193 vs 1), whose scores
   are set by the ramp's long frames (below). A work item is priced by taking its stage out of both
   cells, refitting, and taking the ratio; the overall factor is the geometric mean of the 8 ratios.
 
 ## 1. Scores per subtest, same machine
 
-Full suite, median (min-max), N = 3 each, aftermath. "Share of gap" is the subtest's
-ln(Chrome/HiWave)/8 over ln(12,068/290.2): how much of the overall log gap it carries.
+Full suite, aftermath. HiWave: median (min-max) of N = 2 (`full-hw-1` excluded); Chrome: median
+(min-max) of N = 3. "Share of gap" is the subtest's ln(Chrome/HiWave)/8 over ln(12,068/289.1): how
+much of the overall log gap it carries.
 
 | subtest | HiWave | Chrome 148 (aftermath) | Chrome 148 (MacBook, 11-12/13, README's) | gap | share of gap |
 |---|---:|---:|---:|---:|---:|
-| Multiply | 145.9 (124.5-160.3) | 8,325 (8,325-8,325; the subtest's cap) | 6,420 | 57x | 14% |
-| Canvas Arcs | 1,017.6 (1,005.3-1,023.5) | 49,557 (49,152-49,800) | 31,338 | 49x | 13% |
-| Leaves | 1,002.7 (992.5-1,005.9) | 7,650 (7,632-7,670) | 5,399 | 7.6x | 7% |
-| Paths | 3,403.2 (3,357.3-3,442.1) | 122,215 (121,892-122,756) | 78,997 | 36x | 12% |
-| Canvas Lines | 1,977.5 (1,962.0-2,123.1) | 116,553 (115,773-116,554) | 70,572 | 59x | 14% |
-| Images | 48.1 (47.9-54.1) | 1,234 (1,206-1,250) | 799 | 26x | 11% |
-| Design | 1.0 (1.0-11.2) | 1,300 (1,233-1,307) | 827 | 1,300x | 24% |
-| Suits | 1,043.7 (962.2-1,044.9) | 6,466 (6,457-6,469) | 4,664 | 6.2x | 6% |
-| **overall** | **290.2 (287.9-396.4)** | **12,068 (12,057-12,142)** | 8,082 | **42x** | |
+| Multiply | 135.2 (124.5-145.9) | 8,325 (8,325-8,325; the subtest's cap) | 6,420 | 62x | 14% |
+| Canvas Arcs | 1,011.5 (1,005.3-1,017.6) | 49,557 (49,152-49,800) | 31,338 | 49x | 13% |
+| Leaves | 997.6 (992.5-1,002.7) | 7,650 (7,632-7,670) | 5,399 | 7.7x | 7% |
+| Paths | 3,422.6 (3,403.2-3,442.1) | 122,215 (121,892-122,756) | 78,997 | 36x | 12% |
+| Canvas Lines | 2,050.3 (1,977.5-2,123.1) | 116,553 (115,773-116,554) | 70,572 | 57x | 14% |
+| Images | 51.1 (48.1-54.1) | 1,234 (1,206-1,250) | 799 | 24x | 11% |
+| Design | 1.0 (1.0-1.0) | 1,300 (1,233-1,307) | 827 | 1,300x | 24% |
+| Suits | 1,003.0 (962.2-1,043.7) | 6,466 (6,457-6,469) | 4,664 | 6.4x | 6% |
+| **overall** | **289.1 (287.9-290.2)** | **12,068 (12,057-12,142)** | 8,082 | **42x** | |
 
 The nightly (12-16 02:00, develop `116c462f2`, the README's 286) had 285.6 and 286.6 with Design 1.
 Every subtest but Design has been flat since 12-03 in the nightly (Multiply 115-162, Arcs 969-1,107,
@@ -214,7 +219,7 @@ mechanism behind a flag, L = a subsystem.
 
 | rank | item | subtests | estimated effect | how derived | size | depends on |
 |---:|---|---|---|---|---|---|
-| 1 | **Design and Multiply ramp long frames**: find and remove the 37-70 ms frames that follow an element-count change (element insert/remove -> next frame's full rebuild, text shaping, or a GC); make Design's score report its capability | Design, Multiply | Design 1 -> ~20 (the per-ramp median today) is **x1.45 overall (290 -> ~420)**; to the steady-state model (194) x1.93. Multiply 146 -> 424 (model) is x1.14 | Design: the nightly's bimodal history (Design 20-29 runs score 400-440); Multiply: model vs measured | M (diagnose first: a ramp probe with the frame stage line per frame around each complexity change) | none |
+| 1 | **Design and Multiply ramp long frames**: find and remove the 37-70 ms frames that follow an element-count change (element insert/remove -> next frame's full rebuild, text shaping, or a GC); make Design's score report its capability | Design, Multiply | Design 1 -> ~20 (the per-ramp median today) is **x1.45 overall (290 -> ~420)**; to the steady-state model (194) x1.93. Multiply 135 -> 424 (model) is x1.15 | Design: the nightly's bimodal history (Design 20-29 runs score 400-440); Multiply: model vs measured | M (diagnose first: a ramp probe with the frame stage line per frame around each complexity change) | none |
 | 2 | **GPU canvas on by default** (`HIWAVE_GPU_CANVAS=1`, A1 exists) so the CPU raster leaves the frame | Arcs, Lines, Paths | Arcs x5.8, Lines x2.6, Paths x2.0: **x1.53 overall (to ~440)**, before the GPU replay's own cost | canvas raster stage set to 0 in the model | S-M (flip + whatever the flag's real-window and pixel gates find; GPU replay cost measured in mmgap-6b) | GPU canvas A1 correctness gates; mmgap-6b numbers |
 | 3 | **No box-tree rebuild for style writes that move no box** (colour, transform, opacity): restyle the written elements, reuse the tree | Multiply, Design, Leaves | build -90%: Multiply x2.2, Design x1.8, Leaves x1.2: **x1.22 overall** | build stage x0.1 in the model | M-L (INCREMENTAL_RESTYLE PR 2-5 territory) | STYLE-PAINT-CHECK (on develop) |
 | 4 | **Suits SVG pre-pass skipped when the SVG did not change** (memo across frames) | Suits | svg -> 0: Suits x1.63, **x1.07 overall** | svg stage 0 in the model | S-M | #1992 (part of it) |
