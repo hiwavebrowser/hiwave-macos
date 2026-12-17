@@ -30,8 +30,9 @@
 #    ~/Repos/gate-state/queue and ~/gate-queue; each is resolved through symlinks and read once.
 #    FAIL CLOSED: when no queue root exists, the whole gate-store step is skipped and logged
 #    ("SKIP gate store"), since a running job's batch could not be protected.
-#    Landed batches are the ones with a bank/batchNNN entry. The runs of the two newest landed batches,
-#    and of any batch numbered past the newest landed one (not landed yet), are never touched either.
+#    Landed batches are the batch merges on develop ($DISK_SWEEP_REPO, $DISK_SWEEP_DEVELOP_REF), never bank/
+#    names. The runs of the two newest landed batches, and of any batch numbered past the newest landed one
+#    (not landed yet), are never touched either; when no batch merge can be read, no run is touched.
 #    bank/ itself is never touched. Only batchNNN names are matched; runs named otherwise (lane or PR
 #    runs) are protected by the idle rule alone.
 # 4. Every deletion is logged, with what it freed (from df), to $DISK_SWEEP_LOG (default
@@ -77,6 +78,8 @@ STORE=${HIWAVE_GATE_STORE:-$HOME/Library/Application Support/hiwave/gate-store}
 QUEUES=${DISK_SWEEP_QUEUES:-${GATE_QUEUE_DIR:-$HOME/Repos/gate-state/queue:$HOME/gate-queue}}
 LOG=${DISK_SWEEP_LOG:-$HOME/Library/Logs/hiwave/disk-sweep.log}
 KEEP_FILE=${DISK_SWEEP_KEEP:-$HERE/disk_sweep.keep}
+REPO=${DISK_SWEEP_REPO:-$HOME/Repos/hiwave-macos}       # where develop's batch merges are read (landed batches)
+DEV_REF=${DISK_SWEEP_DEVELOP_REF:-origin/develop}
 FLOOR_GB=${DISK_SWEEP_FLOOR_GB:-60}
 TARGET_IDLE_MIN=720       # 12 h
 WORKTREE_IDLE_MIN=10080   # 7 days
@@ -317,12 +320,21 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
     LIVE_BATCHES="$LIVE_BATCHES $(find -L "$q" -name done -prune -o -type f -name '*.cmd' -print0 2>/dev/null \
       | xargs -0 cat 2>/dev/null | grep -oE 'batch[0-9]+' | sort -u | tr '\n' ' ')"
   done <<< "$QROOTS_NL"
-  # Landed = has a bank entry. Keep the two newest landed batches' runs, and every batch past the newest landed.
-  LANDED=$(find "$STORE_REAL/bank" -mindepth 1 -maxdepth 1 -type d -name 'batch*' 2>/dev/null \
-    | sed -n 's|.*/batch\([0-9][0-9]*\)$|\1|p' | sort -n | tail -2 | tr '\n' ' ')
+  # Landed = a batch merge on develop ("Merge pull request #N from <org>/batch/NNN", first parent), read from
+  # $DISK_SWEEP_REPO at $DISK_SWEEP_DEVELOP_REF; never from bank/ names, which hold eval entries too (R2 6397057983).
+  # A stale fetch only makes the newest landed batch older, so more runs count as not landed: safe. When no batch
+  # merge can be read, no run is touched (fail closed).
+  LANDED=$(git -C "$REPO" log "$DEV_REF" --first-parent --merges -n 500 --format=%s 2>/dev/null \
+    | sed -n 's|^Merge pull request #[0-9]* from [^ /]*/batch/\([0-9][0-9]*\)$|\1|p' | sort -n | tail -2 | tr '\n' ' ')
   NEWEST_LANDED=$(echo $LANDED | awk '{print $NF}')
-  [ -n "$LANDED" ] && log "landed batches kept whole: $LANDED; any batch past ${NEWEST_LANDED} is not landed yet and kept whole"
-  for run in "$STORE_REAL"/runs/*/; do
+  if [ -z "$NEWEST_LANDED" ]; then
+    log "SKIP gate store runs: no landed batch could be read from $REPO $DEV_REF; no run is touched"
+    RUNS_GLOB=""
+  else
+    log "landed batches kept whole: $LANDED; any batch past ${NEWEST_LANDED} is not landed yet and kept whole"
+    RUNS_GLOB=runs
+  fi
+  for run in ${RUNS_GLOB:+"$STORE_REAL"/runs/*/}; do
     run=${run%/}
     [ -d "$run" ] && [ ! -L "$run" ] || continue
     name=$(basename "$run")
@@ -332,7 +344,7 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
     done
     if [ -n "$held" ]; then log "KEEP (a gate job names $held) $run"; continue; fi
     num=$(echo "$name" | sed -n 's/^batch\([0-9][0-9]*\).*/\1/p')
-    if [ -n "$num" ] && [ -n "$NEWEST_LANDED" ]; then
+    if [ -n "$num" ]; then
       case " $LANDED " in *" $num "*) log "KEEP (one of the two newest landed batches) $run"; continue ;; esac
       if [ "$num" -gt "$NEWEST_LANDED" ]; then log "KEEP (batch $num is not landed yet) $run"; continue; fi
     fi
