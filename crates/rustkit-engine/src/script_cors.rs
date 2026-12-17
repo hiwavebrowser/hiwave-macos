@@ -40,27 +40,50 @@ pub(crate) fn cors_request(mut request: Request, credentials: CredentialsMode) -
 }
 
 /// The CORS check on a crossorigin script's response, for the document at `document`: `Ok` when it may run.
-/// A response that stayed in the document's origin all the way needs no check.
+///
+/// Every response of the chain is checked once the request has left the document's origin, each redirect
+/// included (Fetch §4.4, #1967 R2), against the request's `Origin` as that hop sent it: the document's
+/// origin, or `null` after a hop that crossed origins away from another
+/// ([`rustkit_http::origin_after_redirect`]). A response that stayed in the document's origin all the way
+/// needs no check.
 pub(crate) fn check(document: Option<&Url>, response: &Response, credentials: CredentialsMode) -> Result<(), String> {
     let Some(document) = document else {
         return Err("no document origin".into());
     };
-    let origin = document.origin();
-    let same = response.redirect_chain.iter().all(|(url, _)| url.origin() == origin) && response.url.origin() == origin;
-    if same {
-        return Ok(());
+    let page = document.origin();
+    let mut origin = page.ascii_serialization();
+    let mut cors = false;
+    let hops = response
+        .redirect_chain
+        .iter()
+        .map(|(url, _)| url)
+        .zip(response.redirect_headers.iter().map(Some).chain(std::iter::repeat(None)))
+        .chain(std::iter::once((&response.url, Some(&response.headers))))
+        .collect::<Vec<_>>();
+    for (i, (url, headers)) in hops.iter().enumerate() {
+        cors |= url.origin() != page;
+        if cors {
+            // A redirect whose headers were not kept (a cache entry, say) cannot pass.
+            let Some(headers) = headers else {
+                return Err(format!("no headers for the redirect at {url}"));
+            };
+            let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+            match CorsChecker::new().check_response(
+                &origin,
+                header("access-control-allow-origin"),
+                header("access-control-allow-credentials"),
+                credentials == CredentialsMode::Include,
+            ) {
+                CorsResult::Allowed => {}
+                CorsResult::Denied(why) => return Err(why),
+                other => return Err(format!("{other:?}")),
+            }
+        }
+        if let Some((next, _)) = hops.get(i + 1) {
+            origin = rustkit_http::origin_after_redirect(&origin, url, next);
+        }
     }
-    let header = |name: &str| response.headers.get(name).and_then(|v| v.to_str().ok());
-    match CorsChecker::new().check_response(
-        &origin.ascii_serialization(),
-        header("access-control-allow-origin"),
-        header("access-control-allow-credentials"),
-        credentials == CredentialsMode::Include,
-    ) {
-        CorsResult::Allowed => Ok(()),
-        CorsResult::Denied(why) => Err(why),
-        other => Err(format!("{other:?}")),
-    }
+    Ok(())
 }
 
 #[cfg(test)]

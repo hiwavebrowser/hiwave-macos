@@ -964,7 +964,9 @@ impl FetchPolicy {
                 if leaves_origin && (!next.username().is_empty() || next.password().is_some()) {
                     return Err(Denial::Redirect("cross-origin redirect with credentials in URL".into()));
                 }
-                if !self.page_origin.same_origin(&next_origin) && !self.page_origin.same_origin(&cur_origin) {
+                // POLICY-TAINT-RULE: a hop taints the origin when it crosses origins away from one that is not
+                // the page's (Fetch §4.4 HTTP-redirect fetch; Chrome 148): within another origin it stays.
+                if leaves_origin && !self.page_origin.same_origin(&cur_origin) {
                     hop.tainted = true;
                 }
                 hop.headers.remove("proxy-authorization");

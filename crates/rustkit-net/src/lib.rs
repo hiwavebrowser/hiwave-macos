@@ -504,6 +504,9 @@ pub struct Response {
     /// Redirects followed to get here: each URL that redirected, and its
     /// status.
     pub redirect_chain: Vec<(Url, StatusCode)>,
+    /// Each redirect response's headers, in the order of `redirect_chain` (a CORS request checks every
+    /// hop, Fetch §4.4).
+    pub redirect_headers: Vec<HeaderMap>,
     body: ResponseBody,
 }
 
@@ -548,6 +551,7 @@ impl Response {
             from_cache: false,
             encoded_body_size: None,
             redirect_chain,
+            redirect_headers: Vec::new(),
             body: ResponseBody::Full(body),
         }
     }
@@ -874,6 +878,7 @@ impl ResourceLoader {
                 from_cache: false,
                 encoded_body_size: None,
                 redirect_chain: Vec::new(),
+                redirect_headers: Vec::new(),
                 body: ResponseBody::Full(Bytes::from(body)),
             });
         }
@@ -919,6 +924,7 @@ impl ResourceLoader {
                 let hop_client = client.clone().with_follow_redirects(false);
                 let mut current = request.clone();
                 let mut chain: Vec<(Url, StatusCode)> = Vec::new();
+                let mut chain_headers: Vec<HeaderMap> = Vec::new();
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
@@ -967,6 +973,7 @@ impl ResourceLoader {
                                 }
                             }
                             chain.push((current.url.clone(), response.status));
+                            chain_headers.push(response.headers.clone());
                             // As the HTTP client does: a followed hop is a GET with fresh headers, the same
                             // destination and mode, and the chain's least trusted Sec-Fetch-Site.
                             let next_site = rustkit_http::fetch_site::after_redirect(site, &current.url, &next_url);
@@ -995,6 +1002,7 @@ impl ResourceLoader {
                             response.url = current.url.clone();
                             if !chain.is_empty() {
                                 response.redirect_chain = chain;
+                                response.redirect_headers = chain_headers;
                             }
                             return Ok(response);
                         }
@@ -1010,7 +1018,11 @@ impl ResourceLoader {
         }
 
         // Check cache for GET requests
-        let cache_key = if use_cache && request.method == Method::GET && self.cache.enabled() {
+        // A CORS request (one with an `Origin`) is never answered from the cache, which is keyed by URL
+        // alone: the entry may be a no-cors load's, without the Access-Control-Allow-Origin a request with
+        // an Origin gets (#1967). It is not stored either: the next no-cors load fetches its own.
+        let cors = request.headers.contains_key(http::header::ORIGIN);
+        let cache_key = if use_cache && !cors && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);
             if let Some(cached) = self.cache.get(&key) {
                 debug!(url = %request.url, "Serving from cache");
@@ -1031,6 +1043,7 @@ impl ResourceLoader {
                     from_cache: true,
                     encoded_body_size: None,
                     redirect_chain: Vec::new(),
+                    redirect_headers: Vec::new(),
                     body: ResponseBody::Full(cached.body),
                 });
             }
@@ -1177,6 +1190,7 @@ impl ResourceLoader {
             from_cache: false,
             encoded_body_size: Some(http_response.encoded_body_size),
             redirect_chain: http_response.redirect_chain,
+            redirect_headers: http_response.redirect_headers,
             body: ResponseBody::Full(http_response.body),
         })
     }

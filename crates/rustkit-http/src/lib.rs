@@ -237,6 +237,9 @@ pub struct Response {
     /// The redirects followed to get here, in order: each URL that answered
     /// with a redirect, and its status.
     pub redirect_chain: Vec<(Url, StatusCode)>,
+    /// Each redirect response's headers, in the order of `redirect_chain`: a CORS request checks
+    /// every hop (Fetch §4.4).
+    pub redirect_headers: Vec<HeaderMap>,
 }
 
 impl Response {
@@ -826,6 +829,7 @@ impl Client {
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
+                followed.redirect_headers.insert(0, response.headers.clone());
                 return Ok(followed);
             }
         }
@@ -838,6 +842,7 @@ impl Client {
             url,
             encoded_body_size: response.encoded_len,
             redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         })
     }
 
@@ -2256,6 +2261,7 @@ mod tests {
             url: Url::parse("https://example.com").unwrap(),
             encoded_body_size: 5,
             redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         };
 
         assert!(response.is_success());
