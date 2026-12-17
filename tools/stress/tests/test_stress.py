@@ -1379,3 +1379,25 @@ def test_the_socket_watch_follows_a_multi_process_engine_to_its_helpers():
     assert run.descendants([10], ps) == [10, 11, 12, 13]
     assert run.descendants([14], ps) == [14, 15]
     assert run.descendants([99], ps) == [99]
+
+
+def test_stopping_a_multi_process_engine_ends_its_helpers_too(tmp_path):
+    # A helper left running after its run (a Ladybird renderer) would load every run after it.
+    spawn = ("import subprocess, sys, time; c = subprocess.Popen([sys.executable, '-c', "
+             "'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)']); "
+             "print(c.pid, flush=True); time.sleep(120)")
+    proc = run.Proc([sys.executable, "-c", spawn], tmp_path / "app.log", tree=True)
+    deadline = __import__("time").time() + 20
+    while not (tmp_path / "app.log").read_text().strip() and __import__("time").time() < deadline:
+        __import__("time").sleep(0.1)
+    helper = int((tmp_path / "app.log").read_text().split()[0])
+    assert run.pid_alive(helper)
+    proc.stop()
+    for _ in range(50):
+        if not run.pid_alive(helper):
+            break
+        __import__("time").sleep(0.1)
+    alive = run.pid_alive(helper)
+    if alive:
+        os.kill(helper, 9)  # this test's own helper, by pid
+    assert not alive, "the helper outlived its run"
