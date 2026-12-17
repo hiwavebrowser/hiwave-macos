@@ -183,7 +183,9 @@ def _latest_ok(kind, good, found, head, is_ancestor, develop_merge, after) -> tu
 
 
 def commits_after(wt, sha: str, head: str) -> list[str]:
-    r = subprocess.run(["git", "-C", str(wt), "rev-list", "%s..%s" % (sha, head)], capture_output=True, text=True)
+    """The PR's own commits after `sha`: first parents only, so the develop commits a develop merge brings in
+    are not counted as unreviewed PR commits (GATE-R2-FIRST-PARENT, #1980 in batch 240)."""
+    r = subprocess.run(["git", "-C", str(wt), "rev-list", "--first-parent", "%s..%s" % (sha, head)], capture_output=True, text=True)
     return r.stdout.split()
 
 
