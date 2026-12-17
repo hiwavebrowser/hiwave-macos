@@ -28,7 +28,7 @@ use url::Url;
 
 use crate::security::{
     check_mixed_content, ContentSecurityPolicy, CorsChecker, CorsResult, CspDirective, CspSource,
-    MixedContentResult, MixedContentType, Origin,
+    MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
 };
 use crate::{
     CredentialsMode, NetError, RedirectMode, Request, RequestDestination, RequestId,
@@ -57,6 +57,22 @@ pub struct ScriptRequest {
     pub redirect: RedirectMode,
     /// `Fetch`, `Xhr` or `Script` (module loads); anything else is treated as `Fetch`.
     pub destination: RequestDestination,
+    /// The request's referrer (Fetch §5.4 `RequestInit.referrer`), before its policy applies.
+    pub referrer: ScriptReferrer,
+    /// The request's own referrer policy (`RequestInit.referrerPolicy`); `None` takes the page's
+    /// ([`FetchPolicy::set_referrer_policy`]).
+    pub referrer_policy: Option<ReferrerPolicy>,
+}
+
+/// A script request's referrer (FETCH-REFERRER-POLICY): the page (`about:client`, the default),
+/// none (`referrer: ""`), or a URL of the page's own origin. A URL of any other origin is the
+/// page, as Chrome 148 sends it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ScriptReferrer {
+    #[default]
+    Client,
+    NoReferrer,
+    Url(Url),
 }
 
 impl ScriptRequest {
@@ -71,6 +87,8 @@ impl ScriptRequest {
             credentials: CredentialsMode::SameOrigin,
             redirect: RedirectMode::Follow,
             destination: RequestDestination::Fetch,
+            referrer: ScriptReferrer::Client,
+            referrer_policy: None,
         }
     }
 }
@@ -310,6 +328,8 @@ pub struct FetchPolicy {
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
+    /// The page's referrer policy, for the requests that set none of their own.
+    referrer_policy: Mutex<ReferrerPolicy>,
     #[cfg(test)]
     address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
@@ -517,6 +537,7 @@ impl FetchPolicy {
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
+            referrer_policy: Mutex::new(ReferrerPolicy::default()),
             limits,
             page_url,
             #[cfg(test)]
@@ -524,6 +545,13 @@ impl FetchPolicy {
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// FETCH-REFERRER-POLICY: the page's referrer policy (its `Referrer-Policy` header, then its
+    /// `<meta name=referrer>`), which every script request that sets no `referrerPolicy` of its
+    /// own follows, as navigations and subresources already do.
+    pub fn set_referrer_policy(&self, policy: ReferrerPolicy) {
+        *self.referrer_policy.lock().unwrap() = policy;
     }
 
     /// The policy's clock: the request bucket refills by it.
@@ -1666,6 +1694,93 @@ mod tests {
         let sent = s.seen();
         assert!(sent.iter().all(|r| r.headers.get("origin").map(String::as_str) == Some("http://page.test")));
         assert!(sent.iter().all(|r| !r.headers.contains_key("cookie")));
+    }
+
+    // ---- FETCH-REFERRER-POLICY: the page's policy and the request's own -----
+    // Chrome 148 (docs/diagnostics/2026-12-16/fetch-referrer-policy/chrome-148-fetch-referrer-policy.json):
+    // fetch(), XHR and sendBeacon follow the page's <meta name=referrer>; a request's
+    // `referrerPolicy` wins over the page's; `referrer: ""` sends none, a same-origin URL is sent
+    // as given, and a URL of another origin is the page. Run by `cargo test -p rustkit-net --lib`.
+
+    /// Every request's Referer at the server, "-" when none, in order.
+    fn referers(s: &Server) -> Vec<String> {
+        s.seen().iter().map(|r| r.headers.get("referer").cloned().unwrap_or_else(|| "-".into())).collect()
+    }
+
+    fn referrer_server() -> impl std::future::Future<Output = Server> {
+        serve(|r| {
+            if r.method == "OPTIONS" {
+                return resp(204, &[("Access-Control-Allow-Origin", "http://page.test"), ("Access-Control-Allow-Methods", "PUT"), ("Access-Control-Allow-Headers", "x-token")], b"");
+            }
+            resp(200, &[("Access-Control-Allow-Origin", "http://page.test")], b"ok")
+        })
+    }
+
+    #[tokio::test]
+    async fn a_no_referrer_page_sends_no_referer_from_its_scripts() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::NoReferrer);
+        let l = loader();
+        p.execute(&l, get(s.url("/get").as_str())).await.expect("get");
+        // A preflighted request: neither the OPTIONS nor the PUT carries one.
+        let mut put = get(s.url("/put").as_str());
+        put.method = Method::PUT;
+        put.body = Some(Bytes::from_static(b"x"));
+        put.headers.insert("x-token", HeaderValue::from_static("1"));
+        p.execute(&l, put).await.expect("put");
+        assert_eq!(referers(&s), ["-", "-", "-"]);
+    }
+
+    #[tokio::test]
+    async fn a_pages_policy_shapes_the_referer_of_its_scripts() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        let l = loader();
+        // The default, strict-origin-when-cross-origin: the origin to another origin.
+        p.execute(&l, get(s.url("/default").as_str())).await.expect("default");
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        p.execute(&l, get(s.url("/unsafe").as_str())).await.expect("unsafe-url");
+        p.set_referrer_policy(ReferrerPolicy::SameOrigin);
+        p.execute(&l, get(s.url("/same").as_str())).await.expect("same-origin");
+        assert_eq!(referers(&s), ["http://page.test/", "http://page.test/a/page.html?q=1", "-"]);
+    }
+
+    #[tokio::test]
+    async fn a_requests_own_referrer_policy_wins_over_the_pages() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::NoReferrer);
+        let l = loader();
+        let with = |path: &str, policy: ReferrerPolicy| {
+            let mut r = get(s.url(path).as_str());
+            r.referrer_policy = Some(policy);
+            r
+        };
+        p.execute(&l, with("/unsafe", ReferrerPolicy::UnsafeUrl)).await.expect("unsafe-url");
+        p.execute(&l, with("/origin", ReferrerPolicy::Origin)).await.expect("origin");
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        p.execute(&l, with("/none", ReferrerPolicy::NoReferrer)).await.expect("no-referrer");
+        assert_eq!(referers(&s), ["http://page.test/a/page.html?q=1", "http://page.test/", "-"]);
+    }
+
+    #[tokio::test]
+    async fn a_requests_referrer_is_none_its_own_origins_url_or_the_page() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        let l = loader();
+        let with = |path: &str, referrer: ScriptReferrer| {
+            let mut r = get(s.url(path).as_str());
+            r.referrer = referrer;
+            r
+        };
+        p.execute(&l, with("/empty", ScriptReferrer::NoReferrer)).await.expect("empty");
+        let own = Url::parse("http://page.test/other?x=1").unwrap();
+        p.execute(&l, with("/own", ScriptReferrer::Url(own))).await.expect("own origin");
+        let foreign = Url::parse("http://elsewhere.test/spoof").unwrap();
+        p.execute(&l, with("/foreign", ScriptReferrer::Url(foreign))).await.expect("other origin");
+        assert_eq!(referers(&s), ["-", "http://page.test/other?x=1", "http://page.test/a/page.html?q=1"]);
     }
 
     #[tokio::test]

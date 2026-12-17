@@ -708,6 +708,8 @@ mod outline_apply_tests;
 #[cfg(test)]
 mod computed_read_unit_tests;
 #[cfg(test)]
+mod fetch_referrer_policy_tests;
+#[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
 mod request_dest_headers_tests;
