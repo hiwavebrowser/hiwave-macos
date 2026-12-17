@@ -1171,6 +1171,8 @@ mod button_width_tests;
 #[cfg(all(test, feature = "headless"))]
 mod microtask_cap_tests;
 #[cfg(all(test, feature = "headless"))]
+mod mm_style_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
@@ -57815,7 +57817,20 @@ fn kept_boxes_outside_the_root(
     ids.iter().filter_map(|id| counts.get(id)).sum::<usize>() != inside
 }
 
+/// MM-STYLE-WRITE-NO-MOVE, tests only: the boxes `box_of_node` and `box_of_node_mut` have looked at.
+#[cfg(test)]
+thread_local! {
+    static BOX_LOOKUP_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn box_lookup_visits_for_test() -> u64 {
+    BOX_LOOKUP_VISITS.with(|c| c.get())
+}
+
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
+    #[cfg(test)]
+    BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
     if tree.node_id == Some(raw) {
         return Some(tree);
     }
@@ -57823,6 +57838,8 @@ fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
 }
 
 fn box_of_node_mut(tree: &mut LayoutBox, raw: usize) -> Option<&mut LayoutBox> {
+    #[cfg(test)]
+    BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
     if tree.node_id == Some(raw) {
         return Some(tree);
     }
