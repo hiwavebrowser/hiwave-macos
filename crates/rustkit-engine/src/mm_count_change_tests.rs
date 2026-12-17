@@ -1,0 +1,83 @@
+//! MM-COUNT-CHANGE-FRAMES: the frame that changes how many elements a page shows does work in
+//! proportion to the change and to what is shown, not to every element the page holds.
+//! MotionMark's Multiply keeps every tile in the document (`display: none`) and reveals more of
+//! them as its ramp goes up: on develop that frame restyles the whole document (1,500 tiles:
+//! 1,526 elements and 95-207 ms, against 13-63 on the frames between) because the paint-only
+//! script restyle path refuses a box that came or went (`script: a box came or went`) and the
+//! full build restyles every element, hidden or not. Counters gate this, wall-clock is only
+//! printed. The page follows MotionMark 1.3.2 `core/resources/multiply.js` (tile
+//! `display none -> block` and a per-frame `transform` and `background-color` on each shown
+//! tile); the counts are the engine's own `work_counters`.
+//! Run by `cargo test -p rustkit-engine --lib --features headless mm_count_change_tests`
+//! (batch gate stage 1).
+
+use super::*;
+use crate::work_counters::{force_on_for_this_thread, work_counters};
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+}
+
+fn engine_with(page: &str) -> (Engine, EngineViewId) {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    engine.load_html(view, page).expect("load_html");
+    (engine, view)
+}
+
+/// `total` tiles, hidden; `tune(n)` shows `n` more, `animate(t)` is one frame's writes.
+fn multiply(total: usize) -> String {
+    format!(
+        "<!doctype html><style>body{{margin:0}}.tile{{position:absolute}}\
+.div-0{{background:#f00}}.div-1{{background:#0f0}}.div-2{{background:#00f}}.div-3{{background:#ff0}}\
+.div-4{{background:#0ff}}.div-5{{background:#f0f}}.div-6{{background:#888}}</style>\
+<div id=stage style='position:relative;width:800px;height:600px'></div><script>\
+var tiles=[],idx=0,total={total},stage=document.getElementById('stage');\
+for(var i=0;i<total;i++){{var d=document.createElement('div');d.className='tile div-'+(i%7);\
+d.style.left=(i*13%760)+'px';d.style.top=(i*7%560)+'px';d.style.width='20px';d.style.height='20px';\
+d.style.display='none';stage.appendChild(d);tiles.push({{e:d,r:i*3,a:false}})}}\
+window.tune=function(c){{idx=Math.max(0,Math.min(idx+c,total))}};\
+window.animate=function(t){{for(var i=0;i<idx;i++){{var k=tiles[i];k.a=true;k.e.style.display='block';k.r+=3;\
+k.e.style.transform='rotate('+k.r+'deg)';k.e.style.backgroundColor='hsla('+(t%360)+',100%,50%,0.5)'}}\
+for(var i=idx;i<total&&tiles[i].a;i++){{tiles[i].a=false;tiles[i].e.style.display='none'}}}};</script>"
+    )
+}
+
+/// One frame: `script`, then the live turn. The elements restyled and boxes laid out, and the
+/// milliseconds (printed, never asserted).
+fn frame(engine: &mut Engine, view: EngineViewId, script: &str) -> (u64, u64) {
+    let before = work_counters().unwrap();
+    let started = std::time::Instant::now();
+    engine.execute_script(view, script).unwrap();
+    rt().block_on(engine.pump_live(view, 16));
+    let done = work_counters().unwrap().since(&before);
+    eprintln!(
+        "frame {script:<28} restyled={:5} laid={:4} items={:4} {:6.1} ms",
+        done.elements_restyled,
+        done.boxes_laid_out,
+        done.display_items,
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    (done.elements_restyled, done.boxes_laid_out)
+}
+
+#[test]
+fn the_frame_that_shows_more_tiles_restyles_what_is_shown_not_the_whole_document() {
+    force_on_for_this_thread(true);
+    let total = 600;
+    let (mut engine, view) = engine_with(&multiply(total));
+    // The ramp's first steps, and a few frames between: the steady state at 40 tiles shown.
+    for step in 0..4 {
+        frame(&mut engine, view, "tune(10);animate(1);1");
+        for t in 0..3 {
+            frame(&mut engine, view, &format!("animate({});1", 2 + step * 3 + t));
+        }
+    }
+    let (steady, _) = frame(&mut engine, view, "animate(99);1");
+    assert!(steady <= 60, "a frame between steps restyles the shown tiles (40): {steady}");
+    // The step: 10 more tiles show. 50 shown, 10 of them new; the other 550 are still hidden.
+    let (stepped, laid) = frame(&mut engine, view, "tune(10);animate(100);1");
+    force_on_for_this_thread(false);
+    assert!(stepped <= 4 * 50 + 50, "the step restyles about what is shown (50), not all {total}: {stepped}");
+    assert!(laid <= 4 * 50 + 50, "and lays out about what is shown: {laid}");
+}
