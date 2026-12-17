@@ -164,6 +164,8 @@ mod editing_tests;
 #[cfg(test)]
 mod traversal_tests;
 #[cfg(test)]
+mod document_all_tests;
+#[cfg(test)]
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
@@ -188,6 +190,8 @@ mod timeline_tests;
 mod named_collections_tests;
 #[cfg(test)]
 mod unhandled_rejection_tests;
+#[cfg(test)]
+mod video_poster_tests;
 #[cfg(test)]
 mod frame_sandbox_tests;
 #[cfg(test)]
@@ -2879,6 +2883,8 @@ impl DomBindings {
         } else {
             runtime.install_with_host(include_str!("web_animations.js"))?;
         }
+        runtime.register_html_dda_function("__rk_html_dda")?;
+        runtime.install_script(include_str!("web_document_all.js"))?;
         // CH3.A7: the engine's own globals (`__rustkit_*`, `__rk*`) stay
         // out of `Object.keys(window)` and for-in, which list none of them
         // in Chromium. They stay configurable: setup scripts redefine some.
@@ -3194,6 +3200,13 @@ impl DomBindings {
     /// builds the submission; nothing navigates until it does.
     pub fn take_submit_requests(&self) -> Vec<(usize, Option<usize>)> {
         self.dom_host.borrow_mut().take_submit_requests()
+    }
+
+    /// The own referrer policy (`rel=noreferrer` as `no-referrer`, else `referrerpolicy`) of the link behind
+    /// the last navigation request [`Self::take_navigation_requests_with_replace`] took, once. None: the
+    /// page's policy holds (a script's or a form's navigation, or a link without one).
+    pub fn take_navigation_referrer_policy(&self) -> Option<String> {
+        self.dom_host.borrow_mut().take_navigation_referrer_policy()
     }
 
     /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]

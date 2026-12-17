@@ -98,6 +98,22 @@ fn a_hover_rule_colours_the_icon_and_reverts() {
     assert_eq!(path_fills(&engine, view), vec![BLACK; 4], "left");
 }
 
+/// Only the custom property's selector mentions hover. Cached paint must
+/// still follow that selector when the pointer enters and leaves.
+#[test]
+fn a_hovered_ancestor_changes_the_variable_used_by_a_paint_rule() {
+    let html = PAGE.replace(
+        "#b1:hover svg path{fill:rgb(255,0,0)}",
+        "#b1:hover{--ink:red} #b1 svg path{fill:var(--ink,black)}",
+    );
+    let (mut engine, view) = page(&html);
+    assert_eq!(path_fills(&engine, view), vec![BLACK; 4]);
+    crate::hover_restyle_tests::hover(&mut engine, view, ON_B1);
+    assert_eq!(path_fills(&engine, view), vec![RED, BLACK, BLACK, BLACK]);
+    crate::hover_restyle_tests::hover(&mut engine, view, NOWHERE);
+    assert_eq!(path_fills(&engine, view), vec![BLACK; 4]);
+}
+
 /// The hover that changes only the icon's colour is a paint-only restyle:
 /// the layout is skipped (no miss to a full relayout), and the frame is
 /// the one a full relayout paints.

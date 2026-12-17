@@ -86,6 +86,7 @@ class Member:
     same_bin: bool = False   # test-only / tooling member: its capture bin must be byte-identical to the one before it
     allow_draft: bool = False   # preflight refuses a draft member unless this is set (rule 10)
     allow_no_r1: bool = False   # preflight refuses a member with no R1 CLEAR on its head unless this is set
+    allow_no_r2: bool = False   # preflight and merge refuse a member with no R2 PASS review on its head unless this is set
     gated_head: bool = False    # accept the file's head when it is an ancestor of the live pull head (nits pushed mid-batch)
     resolve: dict[str, Path] = field(default_factory=dict)   # conflicted path -> file holding its resolved content
 
@@ -95,6 +96,7 @@ class Member:
 
 
 AB_CLOCKS = ("real", "pinned", "both")
+AB_INPUTS = ("live", "both", "replay")
 # an accepted move's approval: a GitHub PR or issue, or one comment / review on it
 APPROVAL_LINK = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+"
                            r"(#(issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+))?$")
@@ -137,6 +139,9 @@ class Batch:
     # shown the pinned clock's flake count and wall time), "pinned" (parity-capture --deterministic-clock),
     # or "both": the real-clock table is judged and the pinned one is reported beside it.
     ab_clock: str = "real"
+    # REPLAY-FIRST v2 (scripts/gate/replayset.py): what the A/B loads. "live" (until a side-by-side batch has run),
+    # "both" (live judged, replay reported beside it) or "replay" (replay judged, live where replay cannot settle).
+    ab_input: str = "live"
     stages_skip: list[str] = field(default_factory=list)
     accepted_moves: list[AcceptedMove] = field(default_factory=list)   # WPT moves accepted for this batch only
     # LINUX-HEADLESS-OFFLOAD (scripts/gate/linux.py): the seat whose `linux-verdict` replaces the Mac's
@@ -206,6 +211,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
                      resolve=resolve)
         mem.allow_draft = bool(m.get("allow_draft", False))
         mem.allow_no_r1 = bool(m.get("allow_no_r1", False))
+        mem.allow_no_r2 = bool(m.get("allow_no_r2", False))
         mem.gated_head = bool(m.get("gated_head", False))
         members.append(mem)
     if not members:
@@ -258,6 +264,10 @@ def parse(text: str, path: Path | None = None) -> Batch:
         if d["ab_clock"] not in AB_CLOCKS:
             raise ConfigError("batch: ab_clock must be one of %s" % (AB_CLOCKS,))
         b.ab_clock = d["ab_clock"]
+    if "ab_input" in d:
+        if d["ab_input"] not in AB_INPUTS:
+            raise ConfigError("batch: ab_input must be one of %s" % (AB_INPUTS,))
+        b.ab_input = d["ab_input"]
     return b
 
 
