@@ -2236,3 +2236,64 @@ mod cors_hop_stop_tests {
         });
     }
 }
+
+/// #1967 R1 (6384872359): a request's credentials mode is judged on every hop, as Fetch does. A `same-origin`
+/// request (`crossorigin`, anonymous) that starts in its page's origin sends no cookies once a redirect has taken
+/// it to another origin; an `include` one (`use-credentials`) sends them on every hop. Chrome 148,
+/// docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-crossorigin-cookie.json. Run by
+/// `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cookies_per_hop_tests {
+    use super::*;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn a_same_origin_request_sends_no_cookies_past_a_redirect_out_of_its_origin() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (a, b) = (MockServer::start().await, MockServer::start().await);
+            Mock::given(path("/redir"))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", format!("{}/target", b.uri()).as_str()))
+                .mount(&a)
+                .await;
+            Mock::given(path("/target"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("access-control-allow-origin", a.uri().as_str())
+                        .insert_header("access-control-allow-credentials", "true"),
+                )
+                .mount(&b)
+                .await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let page = Url::parse(&format!("{}/page", a.uri())).unwrap();
+            // One host, two ports: the cookie goes to both origins (cookies ignore the port).
+            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http);
+            let script = |credentials: CredentialsMode| {
+                let mut r = Request::get(Url::parse(&format!("{}/redir", a.uri())).unwrap())
+                    .header(http::header::ORIGIN, HeaderValue::from_str(&a.uri()).unwrap());
+                r.mode = Some(policy::RequestMode::Cors);
+                r.destination = RequestDestination::Script;
+                r.credentials = credentials;
+                r.referrer = Some(page.clone());
+                r
+            };
+            let cookie = |server: &MockServer| {
+                let server = server;
+                async move {
+                    server
+                        .received_requests()
+                        .await
+                        .unwrap()
+                        .iter()
+                        .map(|r| r.headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("-").to_string())
+                        .collect::<Vec<_>>()
+                }
+            };
+            loader.fetch(script(CredentialsMode::SameOrigin)).await.expect("anonymous");
+            loader.fetch(script(CredentialsMode::Include)).await.expect("use-credentials");
+            assert_eq!(cookie(&a).await, ["sid=1", "sid=1"], "the first hop is the page's origin");
+            assert_eq!(cookie(&b).await, ["-", "sid=1"], "anonymous: none past the redirect; use-credentials: sent");
+        });
+    }
+}
