@@ -137,7 +137,8 @@ class Smoke(unittest.TestCase):
                    "    pub fn wheel_at(&mut self, x: f32) {\n"  # 5
                    "        if x > 0.0 { self.y(); }\n"        # 6
                    "    }\n"                                   # 7
-                   "}\n")                                      # 8
+                   "}\n"                                       # 8
+                   + "".join("fn %s() {}\n" % f for f in stages.RW_ENGINE_LIB_FNS if f != "wheel_at"))  # 9.. (all present)
             for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", "full"), ("@@ -3 +3 @@\n-a\n+b\n", "smoke"),
                                ("@@ -2,0 +3,2 @@\n+a\n+b\n", "smoke"), ("@@ -7,2 +7,0 @@\n-a\n-b\n", "full")):
                 def fake(ctx, *a, check=True, hunk=hunk):
