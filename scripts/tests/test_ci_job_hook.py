@@ -18,6 +18,7 @@ Pure Python standard library plus bash (script-guards CI lane).
 Run: python3 scripts/tests/test_ci_job_hook.py
 """
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -30,13 +31,24 @@ DONE_HOOK = ROOT / "scripts" / "gate" / "ci_job_completed.sh"
 GATE_BUSY = ROOT / "scripts" / "gate" / "gate_busy.sh"
 
 
+def gate_side(markers_dir, body):
+    """Source gate_busy.sh against `markers_dir` and run `body` (no host file, no CI account)."""
+    env = dict(os.environ)
+    env.pop("GATE_BUSY_CI_USER", None)
+    env.update(GATE_BUSY_ENV=os.devnull, GATE_BUSY_DIR=str(markers_dir), HOME=str(markers_dir))
+    return subprocess.run(["bash", "-c", '. "%s" >/dev/null 2>&1; %s' % (GATE_BUSY, body)], env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
 class Hook(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.locks = self.dir / "locks"
         self.locks.mkdir()
-        self.holder = subprocess.Popen(["sleep", "300"])
+        # GATE_BUSY_HELD is the $$ of the bash job that called gate_timed_begin: the holder here is a shell too.
+        self.holder = subprocess.Popen(["bash", "-c", "sleep 300; :"], start_new_session=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.procs = [self.holder]
 
     def tearDown(self):
@@ -44,6 +56,10 @@ class Hook(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
                 p.wait()
+        try:
+            os.killpg(self.holder.pid, signal.SIGKILL)   # the holder's own group: its sleep child too
+        except (ProcessLookupError, PermissionError):
+            pass
         self.tmp.cleanup()
 
     def env(self, **kw):
@@ -169,6 +185,32 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.lock("ci.yield."), [])
         self.assertEqual(self.lock("ci.busy."), ["ci.busy.7.build"])
 
+    def test_a_waiter_that_switches_to_yielding_drops_ci_waiting(self):
+        """R2 6396645373: a job waiting on gate.busy, then gate.busy comes down (the settle backed off) while
+        gate.handed is 20+ min old. The job yields, and must not leave its ci.waiting.K behind: the gate's quiet
+        check counts it, so the timed run would wait on the job that is waiting for it, until the CI cap."""
+        handed = self.mark("gate.handed", age_s=21 * 60)
+        busy = self.mark("gate.busy")
+        p = self.start()
+        self.assertTrue(self.waits(p))
+        self.assertEqual(len(self.lock("ci.waiting.7.build.")), 1)
+        busy.unlink()
+        self.assertTrue(self.waits(p, 1.5), "gate.handed is 20+ min old: the job now yields")
+        self.assertEqual(self.lock("ci.waiting."), [], "the switch to yielding takes ci.waiting.K down")
+        self.assertEqual(len(self.lock("ci.yield.7.build.")), 1)
+        g = gate_side(self.dir, "_gb_any && echo ci || echo quiet; gate_busy_ci_waiting && echo waiting || echo none")
+        self.assertEqual(g.stdout.split(), ["quiet", "none"], g.stderr)
+        handed.unlink()
+        self.assertTrue(self.finishes(p))
+
+    def test_a_non_shell_process_named_in_an_old_gate_handed_does_not_hold_ci(self):
+        """R2 should-fix 3: after a reboot or a long time the pid in gate.handed can belong to something else.
+        The holder of a timed run is the bash job that called gate_timed_begin."""
+        other = subprocess.Popen(["sleep", "300"])
+        self.procs.append(other)
+        self.mark("gate.handed", pid=other.pid, age_s=21 * 60)
+        self.assertTrue(self.finishes(self.start(), 3))
+
     def test_the_cap_still_applies_to_a_yielder(self):
         self.mark("gate.handed", age_s=21 * 60)
         p = self.start(CI_WAIT_CAP_S=1)
@@ -211,6 +253,33 @@ class GateSide(unittest.TestCase):
         (self.dir / "locks" / "ci.waiting.7.build.123").write_text("x\n")
         p = self.sh("_gb_any && echo ci || echo quiet")
         self.assertEqual(p.stdout.split(), ["ci"], p.stderr)
+
+    def test_a_marker_with_a_yield_sibling_is_not_counted(self):
+        """A killed hook can leave ci.waiting.K / ci.busy.<run>.<job> beside its ci.yield.K: a job that yields is
+        never CI to the timed run (coordinator, with R2 6396645373)."""
+        locks = self.dir / "locks"
+        (locks / "ci.waiting.7.build.123").write_text("x\n")
+        (locks / "ci.yield.7.build.123").write_text("x\n")
+        (locks / "ci.busy.7.build").write_text("x\n")
+        p = self.sh("_gb_any && echo ci || echo quiet; gate_busy_ci_waiting && echo waiting || echo none; "
+                    "_gb_held && echo held || echo free")
+        self.assertEqual(p.stdout.split(), ["quiet", "none", "free"], p.stderr)
+
+    def test_a_busy_marker_without_a_yield_sibling_still_counts(self):
+        locks = self.dir / "locks"
+        (locks / "ci.busy.7.build").write_text("x\n")
+        (locks / "ci.yield.8.build.123").write_text("x\n")    # another run's yielder
+        p = self.sh("_gb_any && echo ci || echo quiet; _gb_held && echo held || echo free")
+        self.assertEqual(p.stdout.split(), ["ci", "held"], p.stderr)
+
+    def test_gb_take_keeps_gate_handed_up_through_its_settle(self):
+        """R2 should-fix 1: the older whole-job path (_gb_take) keeps the age the same way."""
+        src = GATE_BUSY.read_text()
+        body = src[src.index("_gb_take() {"):]
+        body = body[:body.index("\n}\n")]
+        settle = body.index('sleep "${GATE_BUSY_SETTLE:-6}"')
+        self.assertNotIn("_gb_unmark handed", body[:settle])
+        self.assertIn("_gb_unmark handed", body[settle:])
 
     def test_remarking_gate_handed_keeps_its_age(self):
         """gate_timed_begin re-marks gate.handed after a back-off in the settle: that must not reset the clock."""
