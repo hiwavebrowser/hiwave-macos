@@ -213,8 +213,21 @@ def stage_merge(ctx) -> bool:
             if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
                 return False
-            if not {"r1-clear", "r2-pass"} & set(live["labels"]) or "no-check" in live["labels"]:
-                ctx.log("STOP: #%d labels %s (needs r1-clear or r2-pass, never no-check)" % (m.pr, live["labels"]))
+            if "no-check" in live["labels"]:
+                ctx.log("STOP: #%d carries no-check" % m.pr)
+                return False
+            # GATE-R2-FROM-REVIEWS: R2 from the latest R2 review on the head; the r2-pass/r2-fail labels are display only.
+            import review
+            anc = lambda s, h: is_ancestor(ctx.wt, s, h)
+            try:
+                doc = review.gh_review_doc(m.pr)
+            except RuntimeError as e:
+                ctx.log("STOP: #%d review check: %s" % (m.pr, e))
+                return False
+            probs = review.r2_problems(m, doc, anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
+                                       after=lambda s, h: review.commits_after(ctx.wt, s, h))
+            if probs:
+                ctx.log("STOP: %s" % probs[0])
                 return False
         if not head_accepted(m, fetched, lambda x, y: is_ancestor(ctx.wt, x, y)):
             ctx.log("STOP: fetched head of #%d is not %s" % (m.pr, m.short))
@@ -1179,9 +1192,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("#%d is based on %s, not develop" % (m.pr, live["base"]))
             if "no-check" in live["labels"]:
                 probs.append("#%d carries no-check" % m.pr)
-            elif not {"r1-clear", "r2-pass"} & set(live["labels"]):
-                # the merge stage refuses this too, but only after base gate 0 and the base capture build
-                probs.append("#%d labels %s: needs r1-clear or r2-pass" % (m.pr, live["labels"]))
+            # R1 and R2 come from the reviews (review.check below); r1-clear and r2-pass are display-only labels.
             try:
                 import review
                 anc = lambda s, h: subprocess.run(["git", "-C", str(ctx.wt), "merge-base", "--is-ancestor", s, h],

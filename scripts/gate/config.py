@@ -86,6 +86,7 @@ class Member:
     same_bin: bool = False   # test-only / tooling member: its capture bin must be byte-identical to the one before it
     allow_draft: bool = False   # preflight refuses a draft member unless this is set (rule 10)
     allow_no_r1: bool = False   # preflight refuses a member with no R1 CLEAR on its head unless this is set
+    allow_no_r2: bool = False   # preflight and merge refuse a member with no R2 PASS review on its head unless this is set
     gated_head: bool = False    # accept the file's head when it is an ancestor of the live pull head (nits pushed mid-batch)
     resolve: dict[str, Path] = field(default_factory=dict)   # conflicted path -> file holding its resolved content
 
@@ -210,6 +211,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
                      resolve=resolve)
         mem.allow_draft = bool(m.get("allow_draft", False))
         mem.allow_no_r1 = bool(m.get("allow_no_r1", False))
+        mem.allow_no_r2 = bool(m.get("allow_no_r2", False))
         mem.gated_head = bool(m.get("gated_head", False))
         members.append(mem)
     if not members:
