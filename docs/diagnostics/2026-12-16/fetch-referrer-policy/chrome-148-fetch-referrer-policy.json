@@ -1,6 +1,6 @@
 {
  "chrome": "148.0.7778.216",
- "page": "http://127.0.0.1:62140/page?p=POLICY",
+ "page": "http://127.0.0.1:60642/page?p=POLICY",
  "cases": {
   "default-beacon-cross": {
    "method": "POST",
@@ -70,6 +70,21 @@
   "init-same-path-same": {
    "method": "GET",
    "referer": "http://127.0.0.1:PORT/other?x=1",
+   "origin": "-"
+  },
+  "inserted-fetch-same": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-"
+  },
+  "inserted-timer-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "inserted-xhr-sync-same": {
+   "method": "GET",
+   "referer": "-",
    "origin": "-"
   },
   "no-referrer-beacon-cross": {
@@ -225,6 +240,26 @@
   "origin-xhr-same": {
    "method": "GET",
    "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "redirect-bogus-origin-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "redirect-bogus-origin-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "redirect-no-referrer-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "redirect-no-referrer-same": {
+   "method": "GET",
+   "referer": "-",
    "origin": "-"
   },
   "same-origin-beacon-cross": {

@@ -60,3 +60,32 @@ fn a_pages_scripts_follow_its_referrer_policy_and_their_own() {
     assert_eq!(sent("/r/fetch-init").as_deref(), Some(other.as_str()));
     assert_eq!(sent("/r/fetch-foreign-init").as_deref(), Some(page.as_str()));
 }
+
+/// #1989 R2: a `<meta name=referrer>` that script inserts applies at once, as in Chrome, to the
+/// requests that follow it: in the same inline script (fetch and synchronous XHR) and in a timer.
+const INSERTED: &str = r#"<!doctype html><html><head></head><body>
+<script>
+function meta(policy) { var m = document.createElement('meta'); m.name = 'referrer'; m.content = policy; document.head.appendChild(m); }
+meta('no-referrer');
+var s = new XMLHttpRequest(); s.open('GET', '/r/inserted-sync', false); s.send();
+fetch('/r/inserted-fetch');
+setTimeout(function () { meta('origin'); fetch('/r/timer-fetch'); }, 10);
+</script></body></html>"#;
+
+#[test]
+fn a_meta_referrer_that_script_inserts_applies_to_the_requests_after_it() {
+    let server = serve_byte_routes(vec![("/page?q=1", "text/html", INSERTED.as_bytes().to_vec())]);
+    let (mut engine, id) = engine();
+    let page = format!("http://127.0.0.1:{}/page?q=1", server.port);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(id, Url::parse(&page).unwrap())).expect("load_url");
+    let sent = |path: &str| {
+        let served = server.served(path);
+        assert_eq!(served.len(), 1, "{path} went out once");
+        referer(&served[0].head)
+    };
+    assert_eq!(sent("/r/inserted-sync"), None);
+    assert_eq!(sent("/r/inserted-fetch"), None);
+    let origin = format!("http://127.0.0.1:{}/", server.port);
+    assert_eq!(sent("/r/timer-fetch").as_deref(), Some(origin.as_str()));
+}

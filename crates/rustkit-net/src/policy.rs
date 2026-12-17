@@ -1806,6 +1806,25 @@ mod tests {
         assert_eq!(referers(&s), ["-", "http://page.test/other?x=1", "http://page.test/a/page.html?q=1"]);
     }
 
+    /// #1989 R2: a redirect response's `Referrer-Policy` header becomes the request's policy for
+    /// the hops after it (Fetch §4.4 HTTP-redirect fetch, step "set request's referrer policy").
+    #[tokio::test]
+    async fn a_redirects_referrer_policy_header_governs_the_next_hop() {
+        let s = serve(|r| match r.path.as_str() {
+            "/hop" => resp(302, &[("Location", "/landed"), ("Referrer-Policy", "no-referrer"), ("Access-Control-Allow-Origin", "http://page.test")], b""),
+            "/origin-hop" => resp(302, &[("Location", "/landed-origin"), ("Referrer-Policy", "bogus, origin"), ("Access-Control-Allow-Origin", "http://page.test")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "http://page.test")], b"ok"),
+        })
+        .await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        let l = loader();
+        p.execute(&l, get(s.url("/hop").as_str())).await.expect("hop");
+        p.execute(&l, get(s.url("/origin-hop").as_str())).await.expect("origin hop");
+        let full = "http://page.test/a/page.html?q=1";
+        assert_eq!(referers(&s), [full, "-", full, "http://page.test/"]);
+    }
+
     #[tokio::test]
     async fn a_non_simple_request_preflights_and_is_denied_without_permission() {
         let s = serve(|r| {

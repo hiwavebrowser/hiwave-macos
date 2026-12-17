@@ -3,7 +3,8 @@
 // navigator.sendBeacon() to its own origin and to another site (localhost, same port; CORS allowed). Then, on a
 // default-policy page, fetch() with each `referrerPolicy` option, and with `referrer` inits: "" (none), a
 // same-origin path, "about:client", and a cross-origin URL (which Chrome turns to about:client). The server
-// records each request's Referer and Origin. Run by hand; no CI runs it.
+// records each request's Referer and Origin. Also: a redirect's Referrer-Policy header, and a meta
+// that script inserts (then fetch, sync XHR, and a fetch in a timer). Run by hand; no CI runs it.
 import http from 'http';
 import { writeFileSync } from 'fs';
 import { createRequire } from 'module';
@@ -20,6 +21,11 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const cors = { 'access-control-allow-origin': req.headers.origin || '*', 'access-control-allow-headers': '*' };
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
+  if (u.pathname === '/redir') {
+    res.writeHead(302, { location: `/r?k=${u.searchParams.get('k')}`, 'referrer-policy': u.searchParams.get('p'), ...cors });
+    res.end();
+    return;
+  }
   if (u.pathname === '/page') {
     const policy = u.searchParams.get('p');
     res.writeHead(200, { 'content-type': 'text/html' });
@@ -69,6 +75,24 @@ for (const [name, init] of [['empty', ''], ['same-path', '/other?x=1'], ['about-
     await page.evaluate(([u, r]) => fetch(u, { referrer: r }).catch(() => {}), [`${base}/r?k=init-${name}-${where}`, init]);
   }
 }
+// A redirect response's Referrer-Policy header governs the next hop (#1989 R2), on an unsafe-url page.
+const unsafe = await browser.newPage();
+await unsafe.goto(`${same}/page?p=unsafe-url`);
+for (const [name, policy] of [['no-referrer', 'no-referrer'], ['bogus-origin', 'bogus, origin']]) {
+  for (const [where, base] of [['same', same], ['cross', cross]]) {
+    await unsafe.evaluate((u) => fetch(u).catch(() => {}), `${base}/redir?k=redirect-${name}-${where}&p=${encodeURIComponent(policy)}`);
+  }
+}
+// A <meta name=referrer> that script inserts applies to the next fetch at once, also in a timer.
+const inserted = await browser.newPage();
+await inserted.goto(`${same}/page?p=`);
+await inserted.evaluate(async (base) => {
+  const meta = (p) => { const m = document.createElement('meta'); m.name = 'referrer'; m.content = p; document.head.appendChild(m); };
+  meta('no-referrer');
+  fetch(`${base}/r?k=inserted-fetch-same`);
+  const x = new XMLHttpRequest(); x.open('GET', `${base}/r?k=inserted-xhr-sync-same`, false); x.send();
+  await new Promise((r) => setTimeout(() => { meta('origin'); fetch(`${base}/r?k=inserted-timer-fetch-same`).then(r, r); }, 10));
+}, same);
 await wait(300);
 await browser.close();
 server.close();
