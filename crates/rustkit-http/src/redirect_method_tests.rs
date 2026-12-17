@@ -322,3 +322,25 @@ fn a_followed_get_takes_its_referer_from_the_rule() {
     let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&none));
     assert!(next.get("referer").is_none());
 }
+
+/// #1998 R2: a cors POST to another origin, redirected there by a 301, 302 or 303, is a GET that keeps the
+/// page's Origin; the same POST from a page on that origin sends none on the GET. Chrome 148,
+/// docs/diagnostics/2026-12-16/replay-redirect-method/chrome-148-redirect-method.json (`cross-*`, `same-*`).
+#[test]
+fn a_cors_post_redirected_to_a_get_keeps_an_origin_other_than_its_own() {
+    use http::header::{CONTENT_TYPE, ORIGIN};
+    let from = Url::parse("http://b.test/post").unwrap();
+    let to = Url::parse("http://b.test/landed").unwrap();
+    let body = Some(Bytes::from_static(b"a=1"));
+    for status in [StatusCode::MOVED_PERMANENTLY, StatusCode::FOUND, StatusCode::SEE_OTHER] {
+        for (page, want) in [("http://a.test", Some("http://a.test")), ("http://b.test", None)] {
+            let mut h = HeaderMap::new();
+            h.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+            h.insert(ORIGIN, HeaderValue::from_static(page));
+            let (m, next, b) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None);
+            assert_eq!((m, b), (Method::GET, None), "{status}");
+            assert_eq!(next.get(ORIGIN).and_then(|v| v.to_str().ok()), want, "{status} from page {page}");
+            assert!(next.get(CONTENT_TYPE).is_none(), "{status}");
+        }
+    }
+}

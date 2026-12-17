@@ -1949,13 +1949,16 @@ mod replay_proxy_tests {
         );
     }
 
-    /// As `stub_replay_proxy`, logging each request's original URL with its method, body and Content-Type
-    /// ("-" when none). `/rNNN` answers status NNN to `/landed?k=NNN` on the same origin.
-    async fn stub_replay_proxy_methods() -> (Url, Arc<std::sync::Mutex<Vec<(String, String, String, String)>>>) {
+    /// One request the methods stub saw: original URL, method, body, Content-Type, Origin ("-" when none).
+    type Hop = (String, String, String, String, String);
+
+    /// As `stub_replay_proxy`, logging each request's original URL with its method, body, Content-Type and
+    /// Origin ("-" when none). `/rNNN` answers status NNN to `/landed?k=NNN` on the same origin.
+    async fn stub_replay_proxy_methods() -> (Url, Arc<std::sync::Mutex<Vec<Hop>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let seen: Arc<std::sync::Mutex<Vec<(String, String, String, String)>>> = Default::default();
+        let seen: Arc<std::sync::Mutex<Vec<Hop>>> = Default::default();
         let log = seen.clone();
         tokio::spawn(async move {
             loop {
@@ -1994,7 +1997,7 @@ mod replay_proxy_tests {
                     let method = head.split(' ').next().unwrap_or("").to_string();
                     let original = field("x-original-url");
                     let body = if body.is_empty() { "-".to_string() } else { body };
-                    log.lock().unwrap().push((original.clone(), method, body, field("content-type")));
+                    log.lock().unwrap().push((original.clone(), method, body, field("content-type"), field("origin")));
                     let code = Url::parse(&original)
                         .ok()
                         .and_then(|u| u.path().strip_prefix("/r").and_then(|c| c.parse::<u16>().ok()));
@@ -2013,33 +2016,43 @@ mod replay_proxy_tests {
 
     /// REPLAY-REFERER-BASE: a POST redirected under replay is followed as live (`rustkit_http::redirect_request`):
     /// after a 301, 302 or 303 it becomes a GET without a body or Content-Type; after a 307 or 308 it keeps its
-    /// method, body and Content-Type. Chrome 148, docs/diagnostics/2026-12-16/replay-redirect-method/
-    /// chrome-148-redirect-method.json. Run by `cargo test -p rustkit-net --lib replay_proxy_tests`.
+    /// method, body and Content-Type. Its Origin: a page posting to its own origin sends none on the GET; a page
+    /// posting to another origin keeps its Origin on every hop (#1998 R2). Chrome 148,
+    /// docs/diagnostics/2026-12-16/replay-redirect-method/chrome-148-redirect-method.json (`same-*`, `cross-*`).
+    /// Run by `cargo test -p rustkit-net --lib replay_proxy_tests`.
     #[tokio::test]
     async fn a_replayed_redirect_of_a_post_keeps_the_method_and_body_on_307_and_308() {
         let (proxy, seen) = stub_replay_proxy_methods().await;
         let mut config = LoaderConfig::default();
         config.replay_proxy = Some(proxy);
         let loader = ResourceLoader::new(config).unwrap();
-        for code in [301, 302, 303, 307, 308] {
-            let mut post = Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1"));
-            post.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
-            let response = loader.fetch(post).await.expect("replayed");
-            assert_eq!(response.url.as_str(), format!("http://a.test/landed?k={code}"));
+        // The page's origin: a.test itself (`same-*`), or another one (`cross-*`).
+        for (page, after_get) in [("http://a.test", "-"), ("http://page.test", "http://page.test")] {
+            seen.lock().unwrap().clear();
+            for code in [301, 302, 303, 307, 308] {
+                let mut post =
+                    Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1"));
+                post.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+                post.headers.insert(http::header::ORIGIN, HeaderValue::from_static(page));
+                let response = loader.fetch(post).await.expect("replayed");
+                assert_eq!(response.url.as_str(), format!("http://a.test/landed?k={code}"));
+            }
+            let landed: Vec<Hop> = seen.lock().unwrap().iter().filter(|(url, ..)| url.contains("/landed")).cloned().collect();
+            let s = |k: u16, m: &str, b: &str, t: &str, o: &str| {
+                (format!("http://a.test/landed?k={k}"), m.to_string(), b.to_string(), t.to_string(), o.to_string())
+            };
+            assert_eq!(
+                landed,
+                vec![
+                    s(301, "GET", "-", "-", after_get),
+                    s(302, "GET", "-", "-", after_get),
+                    s(303, "GET", "-", "-", after_get),
+                    s(307, "POST", "a=1", "text/plain", page),
+                    s(308, "POST", "a=1", "text/plain", page),
+                ],
+                "page {page}"
+            );
         }
-        let landed: Vec<(String, String, String, String)> =
-            seen.lock().unwrap().iter().filter(|(url, ..)| url.contains("/landed")).cloned().collect();
-        let s = |k: u16, m: &str, b: &str, t: &str| (format!("http://a.test/landed?k={k}"), m.to_string(), b.to_string(), t.to_string());
-        assert_eq!(
-            landed,
-            vec![
-                s(301, "GET", "-", "-"),
-                s(302, "GET", "-", "-"),
-                s(303, "GET", "-", "-"),
-                s(307, "POST", "a=1", "text/plain"),
-                s(308, "POST", "a=1", "text/plain"),
-            ]
-        );
     }
 
     /// REPLAY-REDIRECT-ABSOLUTE: a replayed 301 to an absolute host is followed back through the proxy.
