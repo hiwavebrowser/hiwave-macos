@@ -52,7 +52,7 @@ fn frame(engine: &mut Engine, view: EngineViewId, script: &str) -> (u64, u64) {
     rt().block_on(engine.pump_live(view, 16));
     let done = work_counters().unwrap().since(&before);
     eprintln!(
-        "frame {script:<28} restyled={:5} laid={:4} items={:4} {:6.1} ms",
+        "frame {script:<28} restyled={:5} laid={:4} items={:4} {:6.1} ms ",
         done.elements_restyled,
         done.boxes_laid_out,
         done.display_items,
@@ -80,4 +80,25 @@ fn the_frame_that_shows_more_tiles_restyles_what_is_shown_not_the_whole_document
     force_on_for_this_thread(false);
     assert!(stepped <= 4 * 50 + 50, "the step restyles about what is shown (50), not all {total}: {stepped}");
     assert!(laid <= 4 * 50 + 50, "and lays out about what is shown: {laid}");
+}
+
+/// The splice is checked against a full build beside it (`RUSTKIT_SCRIPT_SPLICE=verify`): the
+/// fixture's steps splice, and the tree they splice is the one a full build gives.
+#[test]
+fn the_spliced_tree_is_the_tree_a_full_build_gives() {
+    force_on_for_this_thread(true);
+    set_script_splice_for_test(Some(ScriptSplice::Verify));
+    let (hits, differences) = (splices_for_test().0, splice_mismatches_for_test());
+    let (mut engine, view) = engine_with(&multiply(300));
+    for step in 0..5 {
+        frame(&mut engine, view, "tune(10);animate(1);1");
+        frame(&mut engine, view, &format!("animate({});1", 2 + step));
+    }
+    // Hide some again: boxes go.
+    frame(&mut engine, view, "tune(-20);animate(50);1");
+    frame(&mut engine, view, "animate(51);1");
+    set_script_splice_for_test(None);
+    force_on_for_this_thread(false);
+    assert!(splices_for_test().0 - hits >= 4, "the steps splice: {:?}", splices_for_test());
+    assert_eq!(splice_mismatches_for_test() - differences, 0, "no splice differs from a full build");
 }
