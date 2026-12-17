@@ -97,6 +97,35 @@ pub fn str_url_for_log(text: &str) -> String {
 
 
 /// The Referer a request sends: its referrer as its policy allows for its URL (never the raw referrer URL).
+/// CORS-HOP-STOP: the check every redirect of a CORS request (cors mode, with an `Origin`) must pass before it is
+/// followed (Fetch §4.4: a cors request's every response is CORS-checked once it has left its origin). A hop in
+/// the request's own origin, still sent that origin, needs none; any other is checked against the `Origin` it was
+/// sent (`null` once a hop tainted it). `None` for every other request.
+fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
+    if request.mode != Some(policy::RequestMode::Cors) {
+        return None;
+    }
+    let initiator = request.headers.get(http::header::ORIGIN)?.to_str().ok()?.to_string();
+    let include = request.credentials == CredentialsMode::Include;
+    Some(std::sync::Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
+        let origin = sent.get(http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("null");
+        if origin != "null" && url.origin().ascii_serialization() == initiator {
+            return Ok(());
+        }
+        let header = |name: &str| response.get(name).and_then(|v| v.to_str().ok());
+        match CorsChecker::new().check_response(
+            origin,
+            header("access-control-allow-origin"),
+            header("access-control-allow-credentials"),
+            include,
+        ) {
+            CorsResult::Allowed => Ok(()),
+            CorsResult::Denied(why) => Err(why),
+            other => Err(format!("{other:?}")),
+        }
+    }))
+}
+
 fn referer_for(request: &Request) -> Option<HeaderValue> {
     request
         .referrer
@@ -953,6 +982,7 @@ impl ResourceLoader {
                     proxy_target.set_path(req.url.path());
                     proxy_target.set_query(req.url.query());
                     req.url = proxy_target;
+                    let sent = req.headers.clone();
                     let mut response = Box::pin(self.fetch_with(req, if follow { &hop_client } else { client }, false)).await?;
                     let next = if follow && response.status.is_redirection() && chain.len() < self.config.max_redirects {
                         response
@@ -965,6 +995,12 @@ impl ResourceLoader {
                     };
                     match next {
                         Some(next_url) => {
+                            // CORS-HOP-STOP, as the HTTP client does live: a hop that fails a CORS request's
+                            // check ends the chain before its target is asked.
+                            if let Some(check) = cors_hop_check(&request) {
+                                check(&current.url, &sent, &response.headers)
+                                    .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
+                            }
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1084,12 +1120,13 @@ impl ResourceLoader {
 
         // Execute request using rustkit-http
         let http_response = client
-            .request_with_referer_rule(
+            .request_with_hooks(
                 request.method.clone(),
                 request.url.as_str(),
                 headers,
                 request.body.clone(),
                 rule,
+                cors_hop_check(&request),
             )
             .await?;
 
