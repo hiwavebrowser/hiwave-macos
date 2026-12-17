@@ -1,7 +1,7 @@
 # gate_busy.sh (Aftermath): the gate side of the machine-sharing markers in /Users/Shared/hiwave-ci.
-# RULE (Pete, 2026-12-02 19:5x): gate.busy means ONLY "a timed measurement is running" (Speedometer, MotionMark,
+# RULE (owner, 2026-12-02 19:5x): gate.busy means ONLY "a timed measurement is running" (Speedometer, MotionMark,
 # JetStream, any A/B or bisect timing). Functional work (merges, builds, crate suites, scripts, campaign, board,
-# pixel compares, WPT, test262, real-window smoke) holds no marker: CI jobs, the Mac seat's builds and Pete's builds
+# pixel compares, WPT, test262, real-window smoke) holds no marker: CI jobs, the Mac seat's builds and the owner's builds
 # run alongside it.
 # Around each timed run, source this file and call
 #     gate_timed_begin "<what>"      waits for the machine to be quiet, then puts gate.busy up
