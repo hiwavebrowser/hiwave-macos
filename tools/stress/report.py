@@ -222,7 +222,8 @@ def session_runs(args, a, b):
         out.setdefault(k, ([], [], [], [], []))
         out[k][3 if r["label"] == a else 4].append(r)
         if not scored(r):
-            out[k][2].append("%s: not scored (%s)" % (r["_file"], ("ci overlap" if r["_ci"] else "load") if not r["_valid"] else r.get("status")))
+            out[k][2].append("%s: not scored (%s)" % (r["_file"], ("ci overlap" if r["_ci"] else "ci not checked" if r["_ci_unchecked"] else "load") if not r["_valid"]
+                                                       else r.get("status")))
             continue
         out[k][0 if r["label"] == a else 1].append(r)
     return out

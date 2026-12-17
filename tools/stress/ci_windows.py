@@ -8,16 +8,26 @@ misses a short job (a 7 s compile inside a 20 s run went unseen twice on 2026-12
 runners themselves wrote instead: a GitHub Actions runner writes one `_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log`
 per job, named for the job's start (UTC, to the second) and last written when the job ends. A job counts
 when its [start, end] meets the window at all, edges included (both are whole seconds). A job still running
-counts until now (its runner's newest record, recently written, without its closing line). On a runner with the pre-job hook (`job-started.sh`, which holds a job
-while a timed run holds gate.busy), the job's work starts when the hook process finishes, as its Worker log
-records: a job held until the run ended did not run beside it. A hook that cannot be shown to be holding the job
-(its process gone, no finish line) does not excuse it: the job counts from its arrival.
+counts until now (its runner's newest record, recently written, without its closing line).
+
+On a runner with the pre-job hook (`job-started.sh`, which holds a job while a timed run holds gate.busy), a job
+works in two spans: from its arrival to the hook's start (the runner downloads and unpacks the job's actions before
+the hook: actions/runner JobExtension InitializeJob, PrepareActionsAsync), and from the hook's release to its end.
+The first always counts. While the hook holds the job (its process alive, and its command the hook's, not a
+reused process id) nothing else does. A hook that cannot be shown to be holding the job (no stamp or process
+line, its process gone with no finish line) does not excuse it: the job counts from its arrival to its end.
 
 HIWAVE_CI_DIAG lists the runners' `_diag` folders (separated by ':'; each may be a glob). Unset, naming a
-folder that is missing, empty, or cannot be listed and searched, a glob that finds none, a record that cannot be
-inspected or has no real date in its name, or any other error: the check cannot tell and says so (NotChecked;
-exit 2). "No CI" is only ever said of records that
-were all read.
+folder that is missing, has no listener log (Runner_*-utc.log: a live runner always keeps one there, so an
+empty folder or a runner's root fails too), or cannot be listed and searched, a glob that finds none, a record
+that cannot be inspected or has no real date in its name, or any other error: the check cannot tell and says so
+(NotChecked; exit 2). "No CI" is only ever said of records that were all read.
+
+Fail closed means a bad setting starves the measurements: a runner removed or re-registered while still named, a
+glob that stops matching, one stray bad Worker_ record, or records the measuring account cannot search make every
+run "not checked" (set aside by the gate, unscored by report.py) until the setting is fixed. The gate prints how
+many timed runs were not checked in its summary (gate_busy.sh `gate_ci_unchecked_summary`), so such a day is seen
+the same day.
 
 Exit code: 0 no CI job in the window, 1 one or more (one line each), 2 the records could not be read.
 """
@@ -26,11 +36,13 @@ import calendar
 import glob
 import os
 import re
+import subprocess
 import sys
 import time
 
 ENV = "HIWAVE_CI_DIAG"
 WORKER = re.compile(r"^Worker_(\d{8}-\d{6})-utc\.log$")
+LISTENER = re.compile(r"^Runner_\d{8}-\d{6}-utc\.log$")
 HOOK = os.environ.get("HIWAVE_CI_HOOK", "job-started.sh")  # the pre-job hook's file name
 STAMP = r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})Z "
 
@@ -62,49 +74,51 @@ def folders(spec=None):
     return sorted(found)
 
 
-def _text(path, tail=None):
-    """A record's text (its last `tail` bytes if given); NotChecked when it cannot be read."""
+def _text(path):
+    """A record's text; NotChecked when it cannot be read."""
     try:
         with open(path, "rb") as f:
-            if tail is not None:
-                f.seek(0, os.SEEK_END)
-                f.seek(max(0, f.tell() - tail))
             return f.read().decode("utf-8", "replace")
     except OSError as e:
         raise NotChecked("runner record %s cannot be read (%s)" % (path, e))
 
 
-def _alive(pid):
-    # Known limit (delta R2 on #2002): a hook process id the system has since given to another process reads as
-    # alive, and that job is skipped as held. Not handled here; see the review.
+def _is_hook(pid):
+    """The process `pid` is alive and its command names the hook (R1 on #2002: a process id the system has since
+    given to another process does not hold the job). Anything that cannot be shown is False: the job counts."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        out = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True, timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return False
-    except PermissionError:
-        return True  # another account's process (the runner's): it exists
-    except OSError:
-        return False
-    return True
+    return out.returncode == 0 and HOOK in out.stdout
+
+
+def _stamp(text, at):
+    """Epoch seconds of the `[YYYY-MM-DD HH:MM:SSZ` stamp opening the line that holds offset `at`; None without one."""
+    line = text[text.rfind("\n", 0, at) + 1:]
+    m = re.match(STAMP, line)
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")) if m else None
 
 
 def hook_state(path):
-    """The job's pre-job hook, from its Worker log: ("none", None) without one, ("released", t) when the hook
-    process finished at t (epoch seconds), ("held", None) while that process is alive. A hook that started but
-    cannot be shown to be holding the job (no process line, or its process is gone with no finish line) is
-    ("unknown", None): the job counts from its arrival (fail closed, R2 on #2002)."""
+    """The job's pre-job hook, from its Worker log, as (state, hook start, release) in epoch seconds:
+    ("none", None, None) without a hook; ("released", start, t) when the hook process finished at t; ("held", start,
+    None) while a live process whose command is the hook runs. A hook that cannot be shown to be holding the job (no
+    stamp or process line, or its process gone or not the hook, with no finish line) is ("unknown", start, None): the
+    job counts from its arrival to its end (fail closed, R2 and R1 on #2002)."""
     text = _text(path)
     at = text.find("/%s'" % HOOK)
     if at < 0:
-        return "none", None
+        return "none", None, None
+    start = _stamp(text, at)
     started = re.compile(r"Process started with process id (\d+)").search(text, at)
-    if not started:
-        return "unknown", None
+    if start is None or not started:
+        return "unknown", start, None
     done = re.compile(STAMP + r"INFO ProcessInvokerWrapper\] Finished process %s " % started.group(1), re.M).search(
         text, started.end())
     if done:
-        return "released", calendar.timegm(time.strptime(done.group(1), "%Y-%m-%d %H:%M:%S"))
-    return ("held", None) if _alive(int(started.group(1))) else ("unknown", None)
+        return "released", start, calendar.timegm(time.strptime(done.group(1), "%Y-%m-%d %H:%M:%S"))
+    return ("held", start, None) if _is_hook(int(started.group(1))) else ("unknown", start, None)
 
 
 # A running job's Worker log is written about every 10 s (R2 on #2002: the longest gap in 1,387 logs was 11 s), so
@@ -122,9 +136,10 @@ def jobs(diag, now=None):
         names = os.listdir(diag)
     except OSError as e:
         raise NotChecked("runner records folder %s cannot be listed (%s)" % (diag, e))
-    if not names:
-        # A live runner always keeps its listener log here: an empty folder is not a runner's records.
-        raise NotChecked("runner records folder %s is empty" % diag)
+    if not any(LISTENER.match(n) for n in names):
+        # A live runner always keeps its listener log (Runner_*-utc.log) here: a folder without one, empty or not, is
+        # not a runner's records folder (a runner's root named instead of its `_diag`, or records renamed).
+        raise NotChecked("runner records folder %s has no listener log (Runner_*-utc.log)" % diag)
     out = []
     for name in names:
         m = WORKER.match(name)
@@ -141,14 +156,31 @@ def jobs(diag, now=None):
         out.append([start, max(start, end), name])
     if out:
         newest = max(out, key=lambda j: j[0])
-        if now - newest[1] <= RUNNING_FRESH_S and COMPLETED not in _text(os.path.join(diag, newest[2]), tail=4096):
+        if now - newest[1] <= RUNNING_FRESH_S and COMPLETED not in _text(os.path.join(diag, newest[2])):
             newest[1] = max(newest[1], int(now + 0.999))
     return [tuple(j) for j in out]
 
 
+def spans(diag, start, end, name):
+    """The spans [from, to] in which the job did work on its runner. Without the pre-job hook: arrival to end. With
+    it: arrival to hook start always (the runner downloads and unpacks the job's actions before it starts the hook:
+    actions/runner JobExtension InitializeJob, PrepareActionsAsync; R1 on #2002), then the release to the end; a hook
+    whose hold cannot be shown leaves the job counted to its end."""
+    state, hook_start, released = hook_state(os.path.join(diag, name))
+    if state == "none" or hook_start is None:
+        return [[start, end]]
+    pre = [start, max(start, min(hook_start, end))]
+    if state == "held":
+        return [pre]
+    if state == "released":
+        return [pre, [max(start, released), end]] if released <= end else [pre]
+    return [[start, end]]
+
+
 def overlapping(spec, t0, t1):
-    """Every CI job whose [start, end] meets [t0, t1] (epoch seconds), as dicts: runner, log, start, end.
-    NotChecked when any of the runners' records cannot be read."""
+    """Every CI job that did work in [t0, t1] (epoch seconds), as dicts: runner, log, start, end (the first and last
+    second of its spans that meet the window), spans (those spans). NotChecked when any of the runners' records
+    cannot be read."""
     t0, t1 = int(t0), int(t1 + 0.999)  # the window out to whole seconds, as the records are
     hits = []
     for diag in folders(spec):
@@ -156,16 +188,10 @@ def overlapping(spec, t0, t1):
         for start, end, name in jobs(diag):
             if not (start <= t1 and end >= t0):
                 continue
-            # A job the pre-job hook held: its work starts when the hook let it go (read only for jobs that
-            # met the window, so a check reads a few logs, not every one).
-            state, released = hook_state(os.path.join(diag, name))
-            if state == "held":
-                continue  # the hook's process is alive: nothing of the job has run
-            if state == "released":
-                if released > t1:
-                    continue
-                start = max(start, released)
-            hits.append({"runner": runner, "log": name, "start": start, "end": end})
+            # The hook is read only for jobs whose record meets the window, so a check reads a few logs, not all.
+            met = [sp for sp in spans(diag, start, end, name) if sp[0] <= t1 and sp[1] >= t0]
+            if met:
+                hits.append({"runner": runner, "log": name, "start": met[0][0], "end": met[-1][1], "spans": met})
     return sorted(hits, key=lambda h: (h["start"], h["runner"]))
 
 
