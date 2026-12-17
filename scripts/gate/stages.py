@@ -1090,6 +1090,10 @@ RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
 RW_ENGINE_LIB = "crates/rustkit-engine/src/lib.rs"
 RW_ENGINE_LIB_FNS = ("scroll_view", "wheel_at", "wheel_phase_at", "focus_at_point", "mouse_down_at_point",
                      "mouse_move_at_point")
+# Input handlers the entry points never call (R2 on #2007); the entry points' own callees are derived (rw_input_fns).
+RW_ENGINE_LIB_HANDLERS = ("scroll_at", "click_at_point", "handle_text_key", "handle_key_up", "mouse_leave", "hover_feedback",
+                          "set_scroll_offset", "focus_view", "note_input")
+RW_CALL_DEPTH = 2
 
 
 def rw_full_paths(paths) -> list[str]:
@@ -1134,12 +1138,28 @@ def changed_new_lines(diff_u0: str) -> list[tuple[int, int]]:
     return out
 
 
+def rw_input_fns(text: str) -> list[str]:
+    """The input functions of lib.rs: the entry points, the `self.<fn>(` calls in their bodies RW_CALL_DEPTH levels
+    deep (only those defined in the file), and the named handlers."""
+    lines = text.splitlines()
+    found, frontier = list(RW_ENGINE_LIB_FNS), list(RW_ENGINE_LIB_FNS)
+    for _ in range(RW_CALL_DEPTH):
+        spans = fn_spans(text, frontier)
+        calls = []
+        for lo, hi in spans.values():
+            calls += re.findall(r"\bself\.([A-Za-z_]\w*)\s*\(", "\n".join(lines[lo - 1:hi]))
+        defined = fn_spans(text, sorted(set(calls) - set(found)))
+        frontier = sorted(defined)
+        found += frontier
+    return found + [h for h in RW_ENGINE_LIB_HANDLERS if h not in found]
+
+
 def rw_lib_hunks(diff_u0: str, head_text: str) -> list[str]:
-    """The RW_ENGINE_LIB_FNS that a changed line of lib.rs falls inside."""
-    spans = fn_spans(head_text, RW_ENGINE_LIB_FNS)
+    """The input functions of lib.rs (rw_input_fns) that a changed line falls inside."""
+    fns = rw_input_fns(head_text)
+    spans = fn_spans(head_text, fns)
     ranges = changed_new_lines(diff_u0)
-    return [f for f in RW_ENGINE_LIB_FNS if f in spans
-            and any(a <= spans[f][1] and b >= spans[f][0] for a, b in ranges)]
+    return [f for f in fns if f in spans and any(a <= spans[f][1] and b >= spans[f][0] for a, b in ranges)]
 
 
 def resolve_rw_set(ctx) -> str:

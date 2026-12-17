@@ -25,6 +25,17 @@ def batch(extra=""):
 
 
 class Smoke(unittest.TestCase):
+    def test_an_edit_in_an_input_callee_or_handler_of_the_real_lib_asks_for_full(self):
+        # R2 on #2007: the input logic lives in the entry points' callees and in handlers they never name.
+        src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()
+        lines = src.splitlines()
+        for name in ("mouse_down_with", "handle_text_key", "scroll_at"):
+            span = stages.fn_spans(src, (name,))[name]
+            hunk = "@@ -%d +%d @@\n-a\n+b\n" % (span[0] + 1, span[0] + 1)
+            self.assertIn(name, stages.rw_lib_hunks(hunk, src), name)
+        self.assertEqual(stages.rw_lib_hunks("@@ -1 +1 @@\n-a\n+b\n", src), [])   # the file's first line
+        self.assertTrue(lines)
+
     def test_rustkit_http_is_a_gate_suite(self):
         # its lib tests ran only in Develop Compile, which is compile-only since TEST-CADENCE
         self.assertIn(("http", "test -p rustkit-http --lib", 1800), stages.SUITES)
