@@ -960,9 +960,13 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         Some("") => ScriptReferrer::NoReferrer,
         Some(url) => ScriptReferrer::Url(Url::parse(url).map_err(|_| "bad referrer".to_string())?),
     };
-    let referrer_policy = match request.referrer_policy.as_str() {
-        "" => None,
-        policy => Some(policy.parse::<rustkit_net::ReferrerPolicy>().map_err(|_| "bad referrer policy".to_string())?),
+    // The request's own policy, else the document's <meta name=referrer> as it stood when the
+    // request was made, else the page's (the policy's).
+    let referrer_policy = match (request.referrer_policy.as_str(), request.document_referrer_policy.as_str()) {
+        ("", "") => None,
+        ("", policy) | (policy, _) => {
+            Some(policy.parse::<rustkit_net::ReferrerPolicy>().map_err(|_| "bad referrer policy".to_string())?)
+        }
     };
 
     Ok(ScriptRequest {

@@ -9362,10 +9362,6 @@ impl Engine {
             return out;
         }
         let policy = view.doc.script_policy.clone();
-        // A <meta name=referrer> script inserted since: the requests of this turn follow it.
-        if let Some(policy) = &policy {
-            policy.set_referrer_policy(referrer.policy);
-        }
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
         let live_requests = &mut view.doc.live_requests;
@@ -13261,7 +13257,8 @@ impl Engine {
             // (load_html) has none.
             let page_policy = FetchPolicy::for_page(url.clone(), None);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
-            // then a <meta name=referrer> the parse has seen); each live turn re-reads it.
+            // then a <meta name=referrer> the parse has seen). A meta that script inserts later
+            // comes with each request (`NetRequest::document_referrer_policy`).
             page_policy.set_referrer_policy(self.subresource_referrer(id).policy);
             script_policy = Some(Arc::new(page_policy));
             bindings.set_module_base(url.as_str());

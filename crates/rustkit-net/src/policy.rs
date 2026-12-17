@@ -1029,6 +1029,11 @@ impl FetchPolicy {
                         hop.headers.remove(h);
                     }
                 }
+                // A redirect's `Referrer-Policy` governs the hops after it (Fetch §4.4 HTTP-redirect
+                // fetch); one with no recognised token leaves the policy as it was.
+                if let Some(policy) = header_str(&resp.headers, "referrer-policy").and_then(ReferrerPolicy::parse_header) {
+                    hop.referrer_policy = policy;
+                }
                 hop.site = fetch_site::after_redirect(hop.site, &hop.url, &next);
                 hop.url = next;
                 redirected = true;

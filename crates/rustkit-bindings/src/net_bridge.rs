@@ -41,6 +41,10 @@ pub struct NetRequest {
     /// fetch()'s `referrerPolicy`; `""` (the default, and XHR) takes the page's.
     #[serde(default)]
     pub referrer_policy: String,
+    /// The document's `<meta name=referrer>` policy when the request was made (the last valid
+    /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
+    #[serde(default)]
+    pub document_referrer_policy: String,
 }
 
 /// The outcome of one request, as the engine hands it back.
