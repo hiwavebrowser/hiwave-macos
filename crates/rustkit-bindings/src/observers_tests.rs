@@ -320,3 +320,30 @@ fn a_scroller_that_is_not_the_viewport_wakes_the_tick() {
     b.tick_observers();
     assert_ne!(ev(&b, "reads"), "0", "an element scrolled: the targets are read again");
 }
+
+#[test]
+fn a_forced_layout_publish_wakes_the_skipped_tick_without_the_end_of_task_republish() {
+    let (b, doc) = watching();
+    let a = doc.get_element_by_id("a").unwrap().id.raw();
+    // The forced layout moves `a` out of the viewport; nothing else publishes after it.
+    b.set_forced_layout(Some(Rc::new(move |_writes| {
+        Some(ForcedGeometry {
+            source: Box::new(move || {
+                let mut boxes = HashMap::new();
+                boxes.insert(a, boxed(0.0, 5000.0, 200.0, 100.0));
+                (boxes, HashMap::new())
+            }),
+            offset_size: None,
+            hit_tester: None,
+            text_rects: None,
+            computed_lines: None,
+            max_scroll: (0.0, 0.0),
+            framed: false,
+        })
+    })));
+    let before = ev(&b, "log.length");
+    b.evaluate("document.getElementById('a').setAttribute('data-x', '1'); document.getElementById('a').offsetWidth;")
+        .unwrap();
+    b.tick_observers();
+    assert_eq!(ev(&b, &format!("log.slice({before}).join()")), "iafalse");
+}
