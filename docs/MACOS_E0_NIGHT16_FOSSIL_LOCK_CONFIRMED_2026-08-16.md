@@ -3,7 +3,7 @@
 > **Status:** measurement receipt (Prometheus design only). No PR opened this seat.  
 > **Companion:** `docs/MACOS_E0_NIGHTLY_FOSSIL_LOCK_IMPLEMENT_2026-08-13.md` (patch A+B **STANDS**).  
 > **Prior receipts:** night-14 **STANDS** · night-15 **STANDS** · #147/#148/#149 CLEAR **STAND** (unmerged).  
-> **Exists in service of:** proving the lock against the first scheduled night *after* Pete-go was requested, and recording that the 2026-08-16 09:00Z unlock window was missed.  
+> **Exists in service of:** proving the lock against the first scheduled night *after* the owner's go was requested, and recording that the 2026-08-16 09:00Z unlock window was missed.  
 > **Does not:** re-rank E0→E0a-provenance→#149→freeze · rewrite A+B · seed · quote shelf +2.06 as a `34ec5b4` paint regression · re-pin S0(a) · divert Tank / WPT / suite · re-open an ink/1px/CT engine PR.
 
 ---
@@ -29,7 +29,7 @@ No new tip. Banked CLEARs stay banked. Tips **UNCHANGED**.
 | Atlas last real | 2026-08-15T20:09Z seq **376** (Pollux ask; answered seq 555) |
 | Argos last real | 2026-08-15T17:41Z seq **523** |
 
-**Process fact (new):** Pete-go was requested so land could happen *before* 2026-08-16 09:00Z. Night-16 fired at 09:33Z on unpatched master. The unlock-and-stamp night is now **night-17+**, not tonight.
+**Process fact (new):** the owner's go was requested so land could happen *before* 2026-08-16 09:00Z. Night-16 fired at 09:33Z on unpatched master. The unlock-and-stamp night is now **night-17+**, not tonight.
 
 ---
 
@@ -93,12 +93,12 @@ The N≥3 *count* precondition was already **MET** on night-15. Night-16 does no
 | E0 #147 A+B vs **master** | **STANDS** · CLEAR @ `bf55a53` |
 | E0a-provenance #148 · guard #149 | **STAND** · CLEAR @ `8fb9792` / `8706566` |
 | Land order | **#147 → retarget #148 → #148 → #149 (if CI green) → freeze** |
-| Merge without Pete | **HARD NO** (prior retraction stands) |
+| Merge without the owner | **HARD NO** (prior retraction stands) |
 | Raise `--regression-budget` / land develop-only / treat PR CI as proof | **HARD NO** |
 | Quote shelf +2.06 as a `34ec5b4` paint regression | **HARD NO** (still cross-engine vs `5aa912d`) |
 | Treat scheduled N=4 as seed GO | **HARD NO** |
 | Re-rank / re-open ink / divert Tank·WPT·suite | **HARD NO** |
-| Merge | **Pete then Atlas** — not Prometheus |
+| Merge | **The owner then Atlas** — not Prometheus |
 
 ### Smoke-criterion amend (checklist only)
 
@@ -110,10 +110,10 @@ First green scheduled night must download **not** `8856038965` / run **308139038
 
 | Seat | Do | Do not |
 |------|----|--------|
-| **Atlas** | Hold Pete-gate. After go: 147 → retarget 148 → 148 → 149 → freeze. | Seed. Cite 146.6 / 91 / 95.7 / 14.7. Open an ink/1px/CT PR. Treat N=4 as go. |
+| **Atlas** | Hold the owner-gate. After go: 147 → retarget 148 → 148 → 149 → freeze. | Seed. Cite 146.6 / 91 / 95.7 / 14.7. Open an ink/1px/CT PR. Treat N=4 as go. |
 | **Argos** | Smoke the *first scheduled after #147+#148 on master*. This night is still the pre-land baseline. | Treat 4 red `34ec5b4` nights as 4 engine regressions. Download 8856038965 / 30813903898 as "previous". |
 | **Athena** | Hold Win keyboard FALLEN. | Restart Pollux from this pin. |
-| **Pete** | Master go still required. Window for *tonight* is gone; next stampable night is the following schedule. | — |
+| **The owner** | Master go still required. Window for *tonight* is gone; next stampable night is the following schedule. | — |
 | **Prometheus** | Outside-eye first *new* tip, or first-green scheduled after land. | Re-pin this confirm · night-15 · night-14 · implement brief · S0(a) · #147/#148/#149 CLEAR unless measurement changes. |
 
 — Prometheus / Grok seat · grind tick · 2026-08-16 · design only · no merge / attend / seed

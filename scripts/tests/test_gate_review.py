@@ -27,7 +27,7 @@ def member(extra=""):
 
 
 # As `gh pr view --json reviews,comments` gives them: the reviewer account is a COLLABORATOR.
-WHO = {"author": {"login": "petec4244"}, "authorAssociation": "COLLABORATOR"}
+WHO = {"author": {"login": "reviewer-account"}, "authorAssociation": "COLLABORATOR"}
 
 
 def comment(body, t="2026-12-01T10:00:00Z", who=WHO):
@@ -234,7 +234,7 @@ class R2OnFailing1978(unittest.TestCase):
             self.assertEqual(review.verdicts(doc), [], who)
         # Owners and members count, as collaborators do; the PR's author is not excluded.
         for assoc in ("OWNER", "MEMBER", "COLLABORATOR"):
-            who = {"author": {"login": "petec4244"}, "authorAssociation": assoc}
+            who = {"author": {"login": "reviewer-account"}, "authorAssociation": assoc}
             self.assertTrue(review.r2_ok({"comments": [comment("R2 PASS @ a0208361", who=who)]}, HEAD, anc)[0], assoc)
 
     def test_a_note_with_a_free_first_word_is_not_a_verdict(self):

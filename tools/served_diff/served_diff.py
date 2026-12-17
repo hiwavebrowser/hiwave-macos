@@ -3,7 +3,7 @@
 
     served_diff.py --capture-bin PARITY_CAPTURE [--site ID ...] [--out DIR] [--md FILE]
 
-Report-only (UNKNOWN-BROWSER arm, Pete approved 2026-12-15); nothing here feeds a gate verdict.
+Report-only (UNKNOWN-BROWSER arm, the owner approved 2026-12-15); nothing here feeds a gate verdict.
 
 Four loads per site, from the real-site board's list (websuite/realsite-top20.json), in this order:
 chrome (a), hiwave, chrome-as-hiwave, chrome (b).

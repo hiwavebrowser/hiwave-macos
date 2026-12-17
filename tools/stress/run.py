@@ -927,7 +927,7 @@ def headless_pacing(binary):
 # is not a default-engine score.
 TURN_BUDGET_ENV = "HIWAVE_STRESS_TURN_BUDGET_MS"
 # The engine's own allowance (`EngineConfig::live_turn_budget_ms`), for messages. A running script is
-# stopped at 30 s (`LIVE_SCRIPT_STOP_MS`, Pete 2026-11-21) or at a raised allowance, whichever is higher.
+# stopped at 30 s (`LIVE_SCRIPT_STOP_MS`, owner 2026-11-21) or at a raised allowance, whichever is higher.
 ENGINE_TURN_BUDGET_MS = 5000
 # What parity-capture's --live-turn-budget-ms takes at most (an hour).
 TURN_BUDGET_MAX_MS = 3600000

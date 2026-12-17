@@ -1,7 +1,7 @@
 //! LAT14: animation frames after a document replacement, and frames of a
 //! page whose Web Animations target elements no build visits.
 //!
-//! Pete's hand test of 2026-11-08 logged every CSS animation tick on live
+//! The owner's hand test of 2026-11-08 logged every CSS animation tick on live
 //! pages as `relayout cause=animation ... dirty_nodes=0 would_path=full
 //! full_reason=no_dom_record`: a full build and layout per frame (670 ms
 //! on wikipedia, 453 times), with LAT2's paint-only path never engaging.
@@ -126,7 +126,7 @@ const PULSE_PAGE: &str = "<!doctype html><style>body{margin:0}\
     @keyframes pulse{0%{opacity:1}50%{opacity:.2}100%{opacity:1}}\
     </style><div id=p></div><p>text below</p>";
 
-/// Pete's hand test: the page before ran a Web Animation; every frame of
+/// The owner's hand test: the page before ran a Web Animation; every frame of
 /// the next page's paint-only CSS animation was a full relayout.
 #[test]
 fn the_last_documents_web_animation_does_not_lay_out_the_next_documents_frames() {

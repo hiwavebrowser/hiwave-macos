@@ -2,7 +2,7 @@
 //! block next to an `<img>`). google's doodle area is that shape: a
 //! `height: calc(100% - 200px)` block in a `height: 100%` grid item of a
 //! 230px grid. RustKit resolved the percentage against the viewport (600 in
-//! an 800px view), Chrome against the item (30). Pete's hand test 12-06.
+//! an 800px view), Chrome against the item (30). The owner's hand test 12-06.
 //!
 //! As in the block arm (GR6), an item with a height of its own or one that
 //! stretches to its row is a definite base (`a`, `b`); a start-aligned auto

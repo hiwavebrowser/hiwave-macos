@@ -154,7 +154,7 @@ First-parent merges on `develop` after `481db9cb` through this tip (oldest first
 | `c0667111` | 2026-10-06 20:07 | #561 | fix(bindings): inherit window from Window.prototype -> EventTarget.prototype |
 | `27111418` | 2026-10-06 20:27 | #559 | fix(js): bump Boa from 0.20 to 0.22 |
 | `50e77c83` | 2026-10-06 20:36 | #477 | test: cover image loader, h2 header strip, calc shorthand, and subresource budget survivors |
-| `3c1f48ee` | 2026-10-06 21:38 | #565 | docs(diagnostics): Pete hand-test diagnostics (eBay images, top-20 icons, menus behind images) |
+| `3c1f48ee` | 2026-10-06 21:38 | #565 | docs(diagnostics): the owner hand-test diagnostics (eBay images, top-20 icons, menus behind images) |
 | `5f6a36f2` | 2026-10-06 22:31 | #573 | feat(app): 60 s script budget for pages in the live app (Z I0, approved) |
 | `94742deb` | 2026-10-06 22:32 | #576 | docs(diagnostics): reduced repro — svg use (#565 extend) |
 | `2cd07c34` | 2026-10-06 22:48 | #577 | docs(diagnostics): reduced repro — mask-image (#565 extend) |
