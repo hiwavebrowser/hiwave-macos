@@ -25586,12 +25586,19 @@ impl layout_ctx::LayoutCtx {
         for n in chain.into_iter().rev() {
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
             let keyed = KeyedElement::of(tag_name, attributes);
-            // A custom-property rule that reads siblings (or children) may decide this element:
-            // its fold is not kept, and, being new, it moves every fold below it.
-            let volatile = rules.nonlocal_var_keys.iter().any(|keys| Engine::keys_may_match_keyed(keys, &keyed));
+            // The rules that read siblings (or children) are matched afresh: a fold is kept only
+            // while the same ones match.
+            let reading: Vec<usize> = rules
+                .nonlocal_vars
+                .iter()
+                .filter(|(_, keys, _)| Engine::keys_may_match_keyed(keys, &keyed))
+                .filter(|(_, _, members)| {
+                    members.iter().any(|(member, _)| SelectorMatcher.node_matches(&n, member, checked) == Some(true))
+                })
+                .map(|(order, ..)| *order)
+                .collect();
             if let Some((stamp, kept)) = parent_stamp
-                .filter(|_| !volatile)
-                .and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules_key, parent))
+                .and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules_key, &reading, parent))
             {
                 base = kept;
                 parent_stamp = Some(stamp);
@@ -25649,7 +25656,7 @@ impl layout_ctx::LayoutCtx {
             );
             base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
             if let Some(parent) = parent_stamp {
-                parent_stamp = Some(svg_prepass::custom_keep(&n, attributes, rules_key, parent, base.clone()));
+                parent_stamp = Some(svg_prepass::custom_keep(&n, attributes, rules_key, reading, parent, base.clone()));
             }
             memo.insert(n.id.raw(), base.clone());
         }
@@ -25758,7 +25765,7 @@ impl layout_ctx::LayoutCtx {
         let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
         let reads_state = selectors().any(|selector| STATE.iter().any(|t| selector.contains(t)));
-        let nonlocal_var_keys: Vec<Rc<Vec<SubjectKey>>> = vars
+        let nonlocal_vars: Vec<(usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)> = vars
             .iter()
             .filter(|(_, source, index, ..)| {
                 let selector = match *source {
@@ -25767,7 +25774,7 @@ impl layout_ctx::LayoutCtx {
                 };
                 NON_LOCAL.iter().any(|t| selector.contains(t))
             })
-            .map(|(_, _, _, keys, _)| keys.clone())
+            .map(|(order, _, _, keys, members)| (*order, keys.clone(), members.clone()))
             .collect();
         let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
@@ -25803,7 +25810,7 @@ impl layout_ctx::LayoutCtx {
             paint,
             vars,
             id: svg_prepass::next_rules_id(),
-            nonlocal_var_keys,
+            nonlocal_vars,
             local,
             reads_state,
             vars_read_state,
@@ -25870,11 +25877,11 @@ pub(crate) struct SvgPaintRules {
     vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
-    /// SVG-CUSTOM-PROPS-MEMO: a number for this set of rules, and the subject keys of the
-    /// custom-property rules that read more than an element and its ancestors (element state is
-    /// keyed by `svg_prepass::state_epoch`).
+    /// SVG-CUSTOM-PROPS-MEMO: a number for this set of rules, and the custom-property rules that
+    /// read more than an element and its ancestors (order, subject keys, members); element state
+    /// is keyed by `svg_prepass::state_epoch`.
     pub(crate) id: u64,
-    pub(crate) nonlocal_var_keys: Vec<Rc<Vec<SubjectKey>>>,
+    pub(crate) nonlocal_vars: Vec<(usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// A paint rule reads element state (CH2.E19).
     pub(crate) reads_state: bool,
     /// SVG-ATTR-VAR: a custom-property rule reads element state; the paint

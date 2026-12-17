@@ -55,6 +55,8 @@ struct CustomEntry {
     node: Weak<Node>,
     attrs: AttrMap,
     rules: u64,
+    /// The sibling-reading rules (`SvgPaintRules::nonlocal_vars`, by order) that matched it.
+    reading: Vec<usize>,
     parent: u64,
     stamp: u64,
     result: Arc<CustomProperties>,
@@ -109,17 +111,30 @@ pub(crate) fn custom_stamp(node: &Rc<Node>) -> Option<u64> {
 }
 
 /// The kept fold of `node` if it is still the one `attrs`, `rules` and `parent` would give.
-pub(crate) fn custom_kept(node: &Rc<Node>, attrs: &AttrMap, rules: u64, parent: u64) -> Option<(u64, Arc<CustomProperties>)> {
+pub(crate) fn custom_kept(
+    node: &Rc<Node>,
+    attrs: &AttrMap,
+    rules: u64,
+    reading: &[usize],
+    parent: u64,
+) -> Option<(u64, Arc<CustomProperties>)> {
     CUSTOM.with(|m| {
         let m = m.borrow();
         let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
-        (std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)) && e.rules == rules && e.parent == parent && e.attrs == *attrs)
+        (std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)) && e.rules == rules && e.parent == parent && e.reading == reading && e.attrs == *attrs)
             .then(|| (e.stamp, e.result.clone()))
     })
 }
 
 /// Keep `result` as `node`'s fold; the new stamp.
-pub(crate) fn custom_keep(node: &Rc<Node>, attrs: &AttrMap, rules: u64, parent: u64, result: Arc<CustomProperties>) -> u64 {
+pub(crate) fn custom_keep(
+    node: &Rc<Node>,
+    attrs: &AttrMap,
+    rules: u64,
+    reading: Vec<usize>,
+    parent: u64,
+    result: Arc<CustomProperties>,
+) -> u64 {
     CUSTOM.with(|m| {
         let mut m = m.borrow_mut();
         m.next += 1;
@@ -129,7 +144,7 @@ pub(crate) fn custom_keep(node: &Rc<Node>, attrs: &AttrMap, rules: u64, parent: 
         }
         m.entries.insert(
             Rc::as_ptr(node) as usize,
-            CustomEntry { node: Rc::downgrade(node), attrs: attrs.clone(), rules, parent, stamp, result },
+            CustomEntry { node: Rc::downgrade(node), attrs: attrs.clone(), rules, reading, parent, stamp, result },
         );
         stamp
     })
