@@ -97,3 +97,22 @@ fn one_engine_is_one_run() {
 fn lone_surrogates_are_made_well_formed() {
     assert_eq!(run("print('a\\ud800b')"), "a\u{FFFD}b\n# ok\n");
 }
+
+#[test]
+fn the_shells_state_cannot_be_reached_by_the_program_or_its_jobs() {
+    // R2 should-fix (a): a job (or the program) that writes the reserved names, or calls them, cannot change the end or the lines.
+    assert_eq!(run("Promise.resolve().then(() => { globalThis.__sg_end = 'Hijack'; globalThis.__sg_entry = () => 'x'; });"), "# ok\n");
+    assert_eq!(run("print('a'); __sg_run('print(\"again\"); throw 1'); delete globalThis.__sg_end; print('b');"), "a\nb\n# ok\n");
+    assert_eq!(run("throw new RangeError('r'); "), "# throw RangeError\n");
+    assert_eq!(run("Promise.resolve().then(() => { __sg_run = 1; }); throw new RangeError('r');"), "# throw RangeError\n");
+}
+
+#[test]
+fn a_job_that_replaces_the_reader_functions_changes_nothing() {
+    // The discriminating half of the test above: the program throws and prints, then a job tries to make the shell read
+    // "normal" and "no lines". With writable entry points this would give `# ok` and no `kept` line.
+    assert_eq!(
+        run("print('kept'); Promise.resolve().then(() => { globalThis.__sg_end = () => null; globalThis.__sg_count = () => 0; }); throw new RangeError('r');"),
+        "kept\n# throw RangeError\n"
+    );
+}

@@ -5,11 +5,24 @@
 const fs = require('fs');
 const vm = require('vm');
 
+// Read the input first: a missing file is a usage error (exit 2, as sg-shell), reported before any handler below can hide it.
+const file = process.argv[2];
+if (!file) {
+  process.stderr.write('usage: node node_shell.js FILE|-\n');
+  process.exit(2);
+}
+let source;
+try {
+  source = fs.readFileSync(file === '-' ? 0 : file, 'utf8');
+} catch (e) {
+  process.stderr.write('node_shell: ' + file + ': ' + e.message + '\n');
+  process.exit(2);
+}
+
 // A rejection nobody handles, or an exception inside a job, must not end this process or the program's end.
 process.on('unhandledRejection', () => {});
 process.on('uncaughtException', () => {});
 
-const source = fs.readFileSync(process.argv[2] === '-' ? 0 : process.argv[2], 'utf8');
 const lines = [];
 const context = vm.createContext({});
 context.print = function print(...args) {
