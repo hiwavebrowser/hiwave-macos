@@ -1401,3 +1401,47 @@ def test_stopping_a_multi_process_engine_ends_its_helpers_too(tmp_path):
     if alive:
         os.kill(helper, 9)  # this test's own helper, by pid
     assert not alive, "the helper outlived its run"
+
+
+def _wait(cond, secs=20):
+    t = __import__("time")
+    end = t.time() + secs
+    while not cond() and t.time() < end:
+        t.sleep(0.1)
+    return cond()
+
+
+def test_helpers_are_ended_even_when_the_engine_s_main_process_died_first(tmp_path):
+    # R2 on #1999 (6392869480): helpers were collected only while the main process was alive, so a Ladybird whose
+    # ui process died first left its (reparented) helpers running. They are tracked while the run goes.
+    spawn = ("import subprocess, sys, time; c = subprocess.Popen([sys.executable, '-c', "
+             "'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)']); "
+             "print(c.pid, flush=True); time.sleep(3)")
+    proc = run.Proc([sys.executable, "-c", spawn], tmp_path / "app.log", tree=True)
+    assert _wait(lambda: (tmp_path / "app.log").read_text().strip())
+    helper = int((tmp_path / "app.log").read_text().split()[0])
+    assert _wait(lambda: not proc.alive())  # the main process ends on its own; the helper is reparented
+    assert run.pid_alive(helper)
+    proc.stop()
+    gone = _wait(lambda: not run.pid_alive(helper), 5)
+    if not gone:
+        os.kill(helper, 9)  # this test's own helper, by pid
+    assert gone, "a helper of a main process that died first outlived its run"
+
+
+def test_a_helper_is_killed_only_while_it_is_still_the_same_process(tmp_path):
+    # R2 on #1999: a pid listed during the run may belong to another process by the time it is killed. Each helper's
+    # identity (start time and command) is recorded when it is seen and checked again just before the kill.
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        ident = run.process_identity(other.pid)
+        assert ident and str(other.pid) not in ident
+        assert run.same_process(other.pid, ident)
+        assert not run.same_process(other.pid, "Thu Jan  1 00:00:00 1970 not-this-one")
+        proc = run.Proc([sys.executable, "-c", "pass"], tmp_path / "app.log", tree=True)
+        proc.helpers[other.pid] = "Thu Jan  1 00:00:00 1970 not-this-one"  # its pid, recorded for another process
+        proc.stop()
+        assert other.poll() is None, "a process that took a helper's pid was killed"
+    finally:
+        other.kill()
+        other.wait()
