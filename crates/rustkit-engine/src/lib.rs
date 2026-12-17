@@ -727,6 +727,10 @@ mod adopted_sheets_tests;
 #[cfg(all(test, feature = "headless"))]
 mod named_collections_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+mod element_internals_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+mod xpath_engine_tests;
+#[cfg(all(test, feature = "headless"))]
 mod unhandled_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unicode_range_web_font_tests;
@@ -943,6 +947,8 @@ mod accessibility_tests;
 mod flex_abspos_static_position_tests;
 #[cfg(all(test, feature = "headless"))]
 mod mm_count_change_tests;
+#[cfg(all(test, feature = "headless"))]
+mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod offscreen_animation_frame_tests;
 #[cfg(test)]
