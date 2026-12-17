@@ -25765,7 +25765,7 @@ impl layout_ctx::LayoutCtx {
                 })
         };
         let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
-        const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
+        const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked", ":indeterminate", ":default"];
         let reads_state = selectors().any(|selector| STATE.iter().any(|t| selector.contains(t)));
         let nonlocal_vars: Vec<(usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>, bool)> = vars
             .iter()
@@ -25782,7 +25782,9 @@ impl layout_ctx::LayoutCtx {
                     SheetRef::External(i) => &external[i].rules[*index].selector,
                 };
                 // `:has` and the document-state ones read more than siblings and children.
-                let opaque = [":has", ":target", ":scope", ":defined"].iter().any(|t| selector.contains(t));
+                let opaque = [":has", ":target", ":scope", ":defined", ":indeterminate", ":default"]
+                    .iter()
+                    .any(|t| selector.contains(t));
                 (*order, keys.clone(), members.clone(), opaque)
             })
             .collect();

@@ -113,3 +113,44 @@ fn the_custom_properties_follow_a_sibling() {
     run(&mut engine, view, "document.getElementById('m').className = ''");
     assert_eq!(fills(&engine, view), vec![BLUE], "sibling class off");
 }
+
+/// Custom-property rules that read `:indeterminate` and `:default` (Chrome for Testing 148.0.7778.216:
+/// blue; green once the checkbox before the svg is indeterminate, blue again after; magenta under a
+/// default-checked box, blue with its `checked` attribute off, magenta once it is back).
+#[test]
+fn the_custom_properties_follow_indeterminate_and_default() {
+    let html = "<!DOCTYPE html><style>:root{--c:#00f} input:indeterminate + svg{--c:#0f0} \
+                input:default + svg.d{--c:#f0f} body{margin:0}</style><body><p id=\"t\">0</p>\
+                <div><input type=\"checkbox\" id=\"i\"><svg width=\"10\" height=\"10\">\
+                <rect width=\"10\" height=\"10\" fill=\"var(--c)\"/></svg></div>\
+                <div><input type=\"checkbox\" id=\"k\" checked><svg class=\"d\" width=\"10\" height=\"10\">\
+                <rect width=\"10\" height=\"10\" fill=\"var(--c)\"/></svg></div></body>";
+    let (mut engine, view) = view(html);
+    assert_eq!(fills(&engine, view), vec![BLUE, MAGENTA], "initial");
+    run(&mut engine, view, "document.getElementById('i').indeterminate = true");
+    assert_eq!(fills(&engine, view), vec![GREEN, MAGENTA], "indeterminate on");
+    run(&mut engine, view, "document.getElementById('t').textContent = '1'");
+    assert_eq!(fills(&engine, view), vec![GREEN, MAGENTA], "unrelated change");
+    run(&mut engine, view, "document.getElementById('i').indeterminate = false");
+    assert_eq!(fills(&engine, view), vec![BLUE, MAGENTA], "indeterminate off");
+    run(&mut engine, view, "document.getElementById('k').removeAttribute('checked')");
+    assert_eq!(fills(&engine, view), vec![BLUE, BLUE], "default off");
+    run(&mut engine, view, "document.getElementById('k').setAttribute('checked', '')");
+    assert_eq!(fills(&engine, view), vec![BLUE, MAGENTA], "default on");
+}
+
+/// The fold cache is pruned of dead nodes once per doubling of its size, not on every insert past a
+/// threshold: with 20,000 live entries a scan per insert is ~12,000 full scans.
+#[test]
+fn the_fold_cache_prunes_once_per_doubling() {
+    let doc = rustkit_dom::Document::parse_html(&format!("<!DOCTYPE html><body>{}</body>", "<i></i>".repeat(20_000)))
+        .expect("parse");
+    let kept: Vec<_> = (0..60_000).filter_map(|raw| doc.get_node(rustkit_dom::NodeId::new(raw))).collect();
+    assert!(kept.len() > 20_000, "{} nodes", kept.len());
+    let before = svg_prepass::custom_prunes();
+    for n in &kept {
+        svg_prepass::custom_keep(n, &Default::default(), 1, Vec::new(), 0, 0, Default::default());
+    }
+    let scans = svg_prepass::custom_prunes() - before;
+    assert!(scans <= 3, "{scans} full scans of the fold cache for 20,000 inserts");
+}

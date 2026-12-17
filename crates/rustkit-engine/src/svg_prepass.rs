@@ -68,6 +68,22 @@ struct CustomEntry {
 struct CustomMemo {
     entries: HashMap<usize, CustomEntry>,
     next: u64,
+    /// The size at which dead nodes' entries are next swept: twice what survived the last sweep.
+    sweep_at: usize,
+}
+
+/// The fewest entries before the first sweep for dead nodes.
+const SWEEP_FLOOR: usize = 8192;
+
+#[cfg(test)]
+thread_local! {
+    static PRUNES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many full scans of the fold cache this thread has made (tests).
+#[cfg(test)]
+pub(crate) fn custom_prunes() -> usize {
+    PRUNES.with(std::cell::Cell::get)
 }
 
 thread_local! {
@@ -195,8 +211,11 @@ pub(crate) fn custom_keep(
         let mut m = m.borrow_mut();
         m.next += 1;
         let stamp = m.next;
-        if m.entries.len() >= 8192 {
+        if m.entries.len() >= m.sweep_at.max(SWEEP_FLOOR) {
             m.entries.retain(|_, e| e.node.strong_count() > 0);
+            m.sweep_at = m.entries.len() * 2;
+            #[cfg(test)]
+            PRUNES.with(|p| p.set(p.get() + 1));
         }
         m.entries.insert(
             Rc::as_ptr(node) as usize,
