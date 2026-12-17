@@ -43,6 +43,10 @@ log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # at 256 and passed 552/552 at 10240 (2026-12-15). AFTERMATH_LANES_NOFILE overrides it.
 NOFILE=${AFTERMATH_LANES_NOFILE:-10240}
 ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $NOFILE (it is $(ulimit -n))"
+# KEEP-RULES (2026-12-17, approved): lane builds keep no incremental state. Each lane target held 3-13 GB of it, and
+# lane jobs rebuild from a cloned warm target rather than edit in place. A job may set its own; AFTERMATH_LANES_INCREMENTAL
+# overrides the default.
+export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine
   local m p

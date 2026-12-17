@@ -22,15 +22,18 @@
 #    with commits on no branch or remote ref), DIRTY (changed or untracked files), IGNORED-FILES
 #    (ignored files other than target*) or IDLE-CLEAN (none of those). Symlinks: SKIP (symlink).
 # 3. Gate store ($HIWAVE_GATE_STORE, default ~/Library/Application Support/hiwave/gate-store):
-#    in runs/<run>/ idle 7 days, the heavy subdirs bins/, rs-pair/, ab/, camp/ and board-*work/ are
+#    in runs/<run>/ idle 2 days ($DISK_SWEEP_RUN_IDLE_MIN; 7 days before KEEP-RULES 2026-12-17), the heavy
+#    subdirs bins/, rs-pair/, ab/, camp/ and board-*work/ are
 #    deleted; logs, times.txt, state.json, *.toml and results files stay. A run whose batch any
 #    queued, held or running job names (every *.cmd under each queue root, done/ excepted) is never
 #    touched. Queue roots: $DISK_SWEEP_QUEUES (colon-separated), else $GATE_QUEUE_DIR, else
 #    ~/Repos/gate-state/queue and ~/gate-queue; each is resolved through symlinks and read once.
 #    FAIL CLOSED: when no queue root exists, the whole gate-store step is skipped and logged
 #    ("SKIP gate store"), since a running job's batch could not be protected.
-#    Only batchNNN names are matched; runs named otherwise (lane or PR runs) are protected by the
-#    7-day idle rule alone.
+#    Landed batches are the ones with a bank/batchNNN entry. The runs of the two newest landed batches,
+#    and of any batch numbered past the newest landed one (not landed yet), are never touched either.
+#    bank/ itself is never touched. Only batchNNN names are matched; runs named otherwise (lane or PR
+#    runs) are protected by the idle rule alone.
 # 4. Every deletion is logged, with what it freed (from df), to $DISK_SWEEP_LOG (default
 #    ~/Library/Logs/hiwave/disk-sweep.log). When free space is then under $DISK_SWEEP_FLOOR_GB
 #    (default 60; 150 on Aftermath, set in its plist), one exchange alert is posted, at most once a
@@ -77,8 +80,9 @@ KEEP_FILE=${DISK_SWEEP_KEEP:-$HERE/disk_sweep.keep}
 FLOOR_GB=${DISK_SWEEP_FLOOR_GB:-60}
 TARGET_IDLE_MIN=720       # 12 h
 WORKTREE_IDLE_MIN=10080   # 7 days
-RUN_IDLE_MIN=10080        # 7 days
+RUN_IDLE_MIN=${DISK_SWEEP_RUN_IDLE_MIN:-2880}   # 2 days (KEEP-RULES 2026-12-17; was 7)
 case "$FLOOR_GB" in ''|*[!0-9]*) die "DISK_SWEEP_FLOOR_GB is not a number: $FLOOR_GB" ;; esac
+case "$RUN_IDLE_MIN" in ''|*[!0-9]*) die "DISK_SWEEP_RUN_IDLE_MIN is not a number: $RUN_IDLE_MIN" ;; esac
 for v in "$WT_ROOT" "$GROK_ROOT" "$C2X_ROOT" "$STORE" "$LOG" "$KEEP_FILE"; do
   case "$v" in /?*) ;; *) die "a path is empty or relative: '$v'" ;; esac
 done
@@ -313,6 +317,11 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
     LIVE_BATCHES="$LIVE_BATCHES $(find -L "$q" -name done -prune -o -type f -name '*.cmd' -print0 2>/dev/null \
       | xargs -0 cat 2>/dev/null | grep -oE 'batch[0-9]+' | sort -u | tr '\n' ' ')"
   done <<< "$QROOTS_NL"
+  # Landed = has a bank entry. Keep the two newest landed batches' runs, and every batch past the newest landed.
+  LANDED=$(find "$STORE_REAL/bank" -mindepth 1 -maxdepth 1 -type d -name 'batch*' 2>/dev/null \
+    | sed -n 's|.*/batch\([0-9][0-9]*\)$|\1|p' | sort -n | tail -2 | tr '\n' ' ')
+  NEWEST_LANDED=$(echo $LANDED | awk '{print $NF}')
+  [ -n "$LANDED" ] && log "landed batches kept whole: $LANDED; any batch past ${NEWEST_LANDED} is not landed yet and kept whole"
   for run in "$STORE_REAL"/runs/*/; do
     run=${run%/}
     [ -d "$run" ] && [ ! -L "$run" ] || continue
@@ -322,6 +331,11 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
       case "$name" in "$b"|"$b"[!0-9]*) held=$b ;; esac
     done
     if [ -n "$held" ]; then log "KEEP (a gate job names $held) $run"; continue; fi
+    num=$(echo "$name" | sed -n 's/^batch\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$num" ] && [ -n "$NEWEST_LANDED" ]; then
+      case " $LANDED " in *" $num "*) log "KEEP (one of the two newest landed batches) $run"; continue ;; esac
+      if [ "$num" -gt "$NEWEST_LANDED" ]; then log "KEEP (batch $num is not landed yet) $run"; continue; fi
+    fi
     recent "$run" 2 $RUN_IDLE_MIN && continue
     for sub in "$run"/bins "$run"/rs-pair "$run"/ab "$run"/camp "$run"/board-*work; do
       [ -d "$sub" ] && delete gate-run "$sub" "$run"
