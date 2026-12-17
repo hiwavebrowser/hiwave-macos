@@ -6,7 +6,7 @@
 //! layer and its heading, buttons and dashboard card in a later
 //! `relative z-10` block. Chrome 148 paints the block over the image (its
 //! hit test at the heading returns the heading); RustKit paints the image
-//! last, so the first screen is the picture alone (Pete's hand test
+//! last, so the first screen is the picture alone (the owner's hand test
 //! 10-27). Layout is identical in both engines on this page; only the
 //! order of the fills differs.
 

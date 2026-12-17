@@ -1,5 +1,5 @@
 //! LAT22: a component page (hundreds of shadow roots sharing a large sheet)
-//! that runs a Web Animation and reads a rect every frame. Pete's hand test
+//! that runs a Web Animation and reads a rect every frame. The owner's hand test
 //! of 2026-11-11 on such a page: 429 forced layouts in one visit, 418 of
 //! them `animation:rect`, each a full build of about 0.5 s, 224 s in all.
 

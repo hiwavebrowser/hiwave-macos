@@ -215,7 +215,7 @@ def test_the_lane_runs_where_coretext_is():
 
 
 def test_the_lane_is_not_skipped_on_pull_requests():
-    # Batch-level CI (Pete 2026-11-13, #1125): the heavy lane runs on push,
+    # Batch-level CI (owner 2026-11-13, #1125): the heavy lane runs on push,
     # schedule, dispatch and on the batch PR (head batch/NN), not on every
     # member PR. Exactly that condition is allowed; anything else that keeps
     # the lane off pull_request (or off the batch PR) still fails.

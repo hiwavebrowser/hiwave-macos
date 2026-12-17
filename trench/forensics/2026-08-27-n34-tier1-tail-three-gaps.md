@@ -71,7 +71,7 @@ move a hair toward Chrome.
   box is a separate change with its own blast radius." It is; it is the next lane,
   and these two tests are its exact-match probes.
 - lba001 (0.0173%): the remaining column of ~1% AA coverage; the tolerance
-  decision from n33 still stands with Pete, now for one test.
+  decision from n33 still stands with the owner, now for one test.
 - empty-span-size-002 (0.0102%): outline paint (n21).
 - `reanchor_absolute` does not fix a percentage `height` on the abspos child itself
   (calculate_block_height still sees the stand-in height on the first pass).

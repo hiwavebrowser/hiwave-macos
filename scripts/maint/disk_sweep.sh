@@ -1,6 +1,6 @@
 #!/bin/bash
 # DISK-SWEEP: periodic (launchd, every 6 h by default) clean-up of build leftovers, so a machine does not fill up with cargo targets
-# and old gate runs nobody removed (Pete 2026-12-10: Aftermath kept filling up).
+# and old gate runs nobody removed (owner 2026-12-10: Aftermath kept filling up).
 #
 #   disk_sweep.sh [--dry-run]
 #

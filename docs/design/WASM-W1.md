@@ -3,7 +3,7 @@
 Row WASM. JetStream 2.2's exit metric needs a score. Its five wasm tests (HashSet, tsf,
 quicksort, gcc-loops, richards) need `WebAssembly`, which RustKit deliberately does not define
 today (`web_interfaces.js`: `typeof WebAssembly` is `"undefined"`, so a page takes its non-wasm
-path). Once #1440 lands, the wasm group may be where the run stops. wasmi is approved (Pete,
+path). Once #1440 lands, the wasm group may be where the run stops. wasmi is approved (owner,
 2026-11-14). It comes from crates.io, **pinned `=2.0.0`** (the version whose source this design was checked
 against; 2.0.1 and 2.0.2 exist and are a separate bump; it is in the Linux lane machine's cargo registry, not the
 Mac's, and in no seat's vendored tree) with

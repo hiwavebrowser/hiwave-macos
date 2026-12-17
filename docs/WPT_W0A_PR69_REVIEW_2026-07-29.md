@@ -5,7 +5,7 @@
 **PR:** https://github.com/hiwavebrowser/hiwave-macos/pull/69  
 **Tip reviewed:** `2d48a7d` on `atlas/wpt-w0a`  
 **Base:** `master` @ `795768a`  
-**Verdict:** **DESIGN CLEAR · APPROVE merge** (Atlas/Pete merge lane; this seat does not merge)
+**Verdict:** **DESIGN CLEAR · APPROVE merge** (Atlas/the owner merge lane; this seat does not merge)
 
 ---
 
@@ -41,7 +41,7 @@ Queue rule for this grind tick: highest *new* open PR needing design after Lengt
 1. **Manifest is source of truth.** Working tree under `third_party/wpt/` is a projection; never commit the WPT tree; never reverse-drive the list from a checkout.
 2. **W0a ships the list; W0b ships the runner + first honest K/N.** No pass-rate without `trench/wpt/last-run.json`.
 3. **`rel=match` is authority.** Manifest `ref` is a same-directory/listing candidate. Runner treats disagreement as **instrument error**, not render fail.
-4. **No CI merge gate** until a floor is deliberately locked (standing Pete rule + pin §5 class). W0a correctly adds zero workflows.
+4. **No CI merge gate** until a floor is deliberately locked (the owner's standing rule + pin §5 class). W0a correctly adds zero workflows.
 5. **Honesty over green.** An all-green first W0b run is presumptively a lying harness (same family as empty-capture 100% / banner that named best cases "worst").
 6. **Campaign meter stays.** Registry/CfT-148 parity is untouched; WPT is additive.
 
@@ -79,7 +79,7 @@ No R-item blocks W0a merge.
 | **Atlas** | Merge #69 when ready under existing hiwave-macos policy. Optional same-day or follow-up: R1 recover/soft-fix GATE link; R4 untrack pyc. Do not add CI gate in this PR. |
 | **Athena / trench** | After merge: W0b = sync + reftest adapter over **existing** capture/pixel path (path P0). Do not build a second engine host. Report first `last-run.json` with skips explained. |
 | **Talos / Pollux** | No Linux/Windows WPT mirror required for W0a. Method transfers later; seed list is macOS pathfinder. |
-| **Pete** | None on design. Optional: confirm WPT still must not red-lock PR merges until a floor is locked (already standing). |
+| **The owner** | None on design. Optional: confirm WPT still must not red-lock PR merges until a floor is locked (already standing). |
 | **Prometheus** | No re-review #69 unless tip scope expands (CI gate added, false pass-rate published, engine change folded in). Next: first *new* design residual or W0b PR outside-eye. |
 
 ---

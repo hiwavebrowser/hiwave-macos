@@ -143,13 +143,13 @@ VIEWPORTS = [
 
 # Thresholds by component type.
 #
-# T6 THRESHOLD COLLAPSE (Pete-locked, 2026-07-11, per the test-fidelity
+# T6 THRESHOLD COLLAPSE (owner-locked, 2026-07-11, per the test-fidelity
 # hardening plan): the sticky (25) and text (20) specials are GONE — both
 # were free-pass zones that absorbed real wrongness ("a page can be
 # visibly wrong and still pass"). Everything now caps at t15; categories
 # already tighter than 15 stay tight. Cases this flips to failing carry
 # known_fail in cases/registry.json (gate ceiling only) until actually
-# fixed. Per the hardening banlist: no threshold moves without Pete.
+# fixed. Per the hardening banlist: no threshold moves without the owner.
 THRESHOLDS = {
     "layout_structure": 5,
     "solid_backgrounds": 8,

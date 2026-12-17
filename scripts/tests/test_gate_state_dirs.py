@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GATE-STATE-RELOCATE (Pete 2026-12-09: "the tool was cluttering the home folder"): the Aftermath serial runner
+"""GATE-STATE-RELOCATE (owner 2026-12-09: "the tool was cluttering the home folder"): the Aftermath serial runner
 (scripts/gate/aftermath_runner.sh) and the lanes runner (scripts/gate/aftermath_lanes.sh) read and write only under
 $GATE_QUEUE_DIR and $GATE_ARTIFACT_DIR, which default to ~/repos/gate-state/{queue,artifacts}. Nothing else may
 appear in $HOME.

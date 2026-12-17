@@ -9,7 +9,7 @@ Noon digest only — no pings between.
 
 **Metric: 1 of 4 → 1 of 4** (baseline night, nothing claimed)
 
-- Pinned the metric and stop condition in `BASELINE.md` on Pete's go.
+- Pinned the metric and stop condition in `BASELINE.md` on the owner's go.
 - Verified the one existing answerable tool rather than assuming it:
   `crates/hiwave-mcp/smoke.py` passes and asserts `.hero border_box =
   432.0x152.0` from `hiwave_layout` — a value derivable by hand from the
@@ -17,7 +17,7 @@ Noon digest only — no pings between.
   computed it rather than that the call returned something.
 - **Cannot yet answer:** display list, computed style + winning rule, staged
   diff. Three of four.
-- **Decisions needed from Pete:** none.
+- **Decisions needed from the owner:** none.
 
 First working night targets `hiwave_display_list`.
 
@@ -102,7 +102,7 @@ rect comes back `440x160` — exactly what hand-derivation predicts — and the
    is a **no-op on both supported platforms** — on macOS both gates match, on
    Windows both exclude — and it is an enabling change, not metric work. It is
    a separate commit so it can be reverted on its own. Flagging it because it
-   is outside the trench's remit and Pete may want it handled differently.
+   is outside the trench's remit and the owner may want it handled differently.
 
 2. There was no GPU adapter either (`No suitable GPU adapter found`). Fixed by
    installing `mesa-vulkan-drivers` (lavapipe, software Vulkan) in the
@@ -146,7 +146,7 @@ metrics and reports `0/20 pairs`. Confirmed pre-existing by checking out
 `master` and reproducing it there identically; rustkit-layout does not depend
 on either crate this night touched.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Is a Linux-verified receipt acceptable, or does this trench need a macOS
    runner?** Tonight's assertions were chosen to be platform-independent —
@@ -284,7 +284,7 @@ was invisible before because the surviving value looks unremarkable. I did
 would change rendering across the whole parity corpus on a night whose
 metric is export coverage. `hiwave_style` reports the flag, so an
 `important: true` declaration sitting in `overridden` is now visible as an
-engine bug rather than a reporting artefact. Flagging for Pete below.
+engine bug rather than a reporting artefact. Flagging for the owner below.
 
 ### What the engine still cannot answer
 
@@ -350,7 +350,7 @@ tonight's code. I did not run `cargo fmt`, because it would reformat a lot
 of unrelated code and CI gates neither fmt nor clippy. Say the word if you
 want the crates formatted as their own commit.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **`!important` is dead in the cascade — fix it, or record it and move
    on?** It is a real correctness bug (see above) and it is now *visible*
@@ -560,7 +560,7 @@ The runner needed `mesa-vulkan-drivers` installed again (fresh container;
 environment only, nothing committed — and `apt-get update` first, since the
 cached index 404s).
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **4 of 4 is reached — stop, or open a new loop?** `BASELINE.md`'s stop
    condition is met and I am stopping per the instruction. If a follow-on is

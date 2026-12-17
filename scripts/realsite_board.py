@@ -85,7 +85,7 @@ BLANK_MIN_FRACTION = 0.02
 # the floor in Chrome too (coordinator, 2026-12-07).
 BLANK_CHROME_RATIO = 0.5
 READABLE_MIN = 0.80
-# Pete 2026-11-06: "raise the real site board to 20% looks right for now"
+# owner 2026-11-06: "raise the real site board to 20% looks right for now"
 # (was 15 % since T1). docs/GATES.md lists every gate.
 LOOKS_RIGHT_MAX = 20.0
 CHROME_SETTLE_MS = 5000
