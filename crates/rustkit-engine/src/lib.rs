@@ -1158,6 +1158,8 @@ mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
 #[cfg(all(test, feature = "headless"))]
+mod post_form_referrer_tests;
+#[cfg(all(test, feature = "headless"))]
 mod post_navigation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod post_onload_requests_tests;
@@ -2239,6 +2241,8 @@ struct ArmedPost {
     content_type: String,
     /// The page that submitted the form: the Referer's source and the Origin's.
     from: Url,
+    /// That page's referrer policy: the POST's Referer, and whether its Origin is `null` (POST-FORM-REFERRER).
+    policy: ReferrerPolicy,
     armed_at: std::time::Instant,
     /// `navs_begun` when armed: the POST goes with navigation `after_nav + 1` and no other.
     after_nav: u64,
@@ -4978,6 +4982,33 @@ pub struct OpenPost {
     pub content_type: String,
     /// The page that submitted the form: the Referer and the Origin.
     pub from: Url,
+    /// That page's referrer policy, which the POST follows (POST-FORM-REFERRER).
+    pub policy: ReferrerPolicy,
+}
+
+/// The `Origin` of a POST from the page at `from` to `to` under `policy` (Fetch "append a request `Origin`
+/// header"): `null` for an opaque origin, for `no-referrer`, for `same-origin` to another origin, and for the
+/// downgrade-aware policies on https to non-https; else `from`'s origin. A blob: page has its real origin,
+/// though it sends no Referer (Chrome 148, chrome-148-post-referrer.json `blob-post-same`).
+fn post_origin(policy: ReferrerPolicy, from: &Url, to: &Url) -> String {
+    let origin = from.origin();
+    let url::Origin::Tuple(scheme, ..) = &origin else {
+        return "null".to_string();
+    };
+    let downgrade = scheme == "https" && to.scheme() != "https";
+    let null = match policy {
+        ReferrerPolicy::NoReferrer => true,
+        ReferrerPolicy::NoReferrerWhenDowngrade
+        | ReferrerPolicy::StrictOrigin
+        | ReferrerPolicy::StrictOriginWhenCrossOrigin => downgrade,
+        ReferrerPolicy::SameOrigin => origin != to.origin(),
+        ReferrerPolicy::Origin | ReferrerPolicy::OriginWhenCrossOrigin | ReferrerPolicy::UnsafeUrl => false,
+    };
+    if null {
+        "null".to_string()
+    } else {
+        origin.ascii_serialization()
+    }
 }
 
 /// A link's own referrer policy from its `rel` and `referrerpolicy` (None: the page's holds).
@@ -7725,6 +7756,7 @@ impl Engine {
     /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
     /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
     fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        let policy = self.subresource_referrer(id).policy;
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
         }
@@ -7746,7 +7778,7 @@ impl Engine {
         if sub.is_post() {
             let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
                 (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
-                    OpenPost { body, content_type, from }
+                    OpenPost { body, content_type, from, policy }
                 }
                 _ => {
                     info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
@@ -7772,6 +7804,7 @@ impl Engine {
             body: post.body,
             content_type: post.content_type,
             from: post.from,
+            policy: post.policy,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
@@ -10425,6 +10458,7 @@ impl Engine {
     /// submitting page's Origin and its Referer (POST-NAVIGATION). A GET clears anything armed, so
     /// the next load is never a stale POST.
     fn arm_submission(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> String {
+        let policy = self.subresource_referrer(id).policy;
         let Some(view) = self.views.get(&id) else {
             return sub.url;
         };
@@ -10434,6 +10468,7 @@ impl Engine {
                 body,
                 content_type,
                 from,
+                policy,
                 armed_at: std::time::Instant::now(),
                 after_nav: view.navs_begun,
             }),
@@ -12882,13 +12917,16 @@ impl Engine {
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
                     request = request.header(http::header::CONTENT_TYPE, value);
                 }
-                if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
+                // The page's referrer policy holds for a POST as for a GET, and decides its Origin
+                // (POST-FORM-REFERRER).
+                let origin = post_origin(armed.policy, &armed.from, &url);
+                if let Ok(value) = http::HeaderValue::from_str(&origin) {
                     request = request.header(http::header::ORIGIN, value);
                 }
                 // A form the user submitted is user-activated (Chrome 148); one held without an initiator
                 // (a form aimed at a new tab, armed by the embedder) stays as before.
                 request.user_activation = initiator.as_ref().is_none_or(|i| i.user);
-                request.referrer(armed.from)
+                request.referrer(armed.from).referrer_policy(armed.policy)
             }
             None => match &initiator {
                 Some(i) => {

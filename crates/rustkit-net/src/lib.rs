@@ -970,13 +970,24 @@ impl ResourceLoader {
                             // As the HTTP client does: a followed hop is a GET with fresh headers, the same
                             // destination and mode, and the chain's least trusted Sec-Fetch-Site.
                             let next_site = rustkit_http::fetch_site::after_redirect(site, &current.url, &next_url);
+                            // A cors request's Origin rides along (`null` once a hop taints it), and the
+                            // referrer policy too, applied again to the hop's URL below (#1974 redirect hop).
+                            let origin = current
+                                .headers
+                                .get(http::header::ORIGIN)
+                                .and_then(|v| v.to_str().ok())
+                                .map(|o| rustkit_http::origin_after_redirect(o, &current.url, &next_url));
                             current = Request::get(next_url);
                             current.credentials = request.credentials;
                             current.id = request.id;
                             current.destination = request.destination;
                             current.mode = request.mode;
                             current.referrer = request.referrer.clone();
+                            current.referrer_policy = request.referrer_policy;
                             current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
+                            if let Some(value) = origin.and_then(|o| HeaderValue::from_str(&o).ok()) {
+                                current.headers.insert(http::header::ORIGIN, value);
+                            }
                         }
                         None => {
                             // The response answers the original URL, not the loopback one it travelled to: the
@@ -1040,10 +1051,9 @@ impl ResourceLoader {
         }
 
         // Referer, as the request's policy allows (never the raw referrer
-        // URL, and never a caller-set header that could say more). A GET's redirect
-        // is followed with fresh headers; a request with a body (a form POST) carries
-        // this value along, shortened to the origin across origins (rustkit-http's
-        // `redirect_request`).
+        // URL, and never a caller-set header that could say more). Every redirect hop,
+        // a GET's and a POST's, applies the policy again to the hop's URL (rustkit-http's
+        // `redirect_request`, `RefererRule`).
         // Under replay it was computed against the original URL before the rewrite to the proxy.
         if !request.is_replay_proxied {
             headers.remove(HeaderName::from_static("referer"));
@@ -1052,13 +1062,21 @@ impl ResourceLoader {
             }
         }
 
+        // Each redirect hop's Referer follows the same policy, applied to the hop's URL (POST-FORM-REFERRER).
+        let policy = request.referrer_policy;
+        let rule: Option<rustkit_http::RefererRule> = request
+            .referrer
+            .clone()
+            .map(|referrer| std::sync::Arc::new(move |to: &Url| policy.compute_referrer(&referrer, to)) as _);
+
         // Execute request using rustkit-http
         let http_response = client
-            .request(
+            .request_with_referer_rule(
                 request.method.clone(),
                 request.url.as_str(),
                 headers,
                 request.body.clone(),
+                rule,
             )
             .await?;
 
@@ -1764,6 +1782,78 @@ mod replay_proxy_tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![s("http://a.test/", "script", "same-origin"), s("http://www.a.test/home", "script", "same-site")]
+        );
+    }
+
+    /// As `stub_replay_proxy`, logging each request's original URL with its Origin and Referer. `b.test/s.js`
+    /// answers 302 to `c.test/s.js` (across origins), `b.test/t.js` 302 to `b.test/u.js` (within one).
+    async fn stub_replay_proxy_hops() -> (Url, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String, String)>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let field = |name: &str| {
+                        text.lines()
+                            .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)))
+                            .map_or("-".to_string(), |(_, v)| v.trim().to_string())
+                    };
+                    let original = field("x-original-url");
+                    log.lock().unwrap().push((original.clone(), field("origin"), field("referer")));
+                    let to = match original.as_str() {
+                        "http://b.test/s.js" => Some("http://c.test/s.js"),
+                        "http://b.test/t.js" => Some("http://b.test/u.js"),
+                        _ => None,
+                    };
+                    let reply = match to {
+                        Some(to) => format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+                        None => "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string(),
+                    };
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+    }
+
+    /// #1974 (redirect hop) and the HOLD on #1967: a followed hop under replay keeps the request's Origin (the
+    /// page's, or `null` once a redirect has crossed origins: Fetch's tainted origin) and applies the request's
+    /// referrer policy to its own URL. Chrome 148, docs/diagnostics/2026-12-16/post-form-referrer/
+    /// chrome-148-redirect-hop.json (`script-b-to-b`, `script-b-to-c`, `img-unsafe-b-to-c`).
+    /// Run by `cargo test -p rustkit-net --lib replay_proxy_tests`.
+    #[tokio::test]
+    async fn a_replayed_hop_keeps_the_origin_and_the_referrer_policy() {
+        let (proxy, seen) = stub_replay_proxy_hops().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let loader = ResourceLoader::new(config).unwrap();
+        let script = |url: &str, policy: ReferrerPolicy| {
+            let mut r = Request::get(Url::parse(url).unwrap()).referrer_policy(policy);
+            r.destination = RequestDestination::Script;
+            r.mode = Some(policy::RequestMode::Cors);
+            r.referrer = Some(Url::parse("http://a.test/page?x=1").unwrap());
+            r.headers.insert(http::header::ORIGIN, HeaderValue::from_static("http://a.test"));
+            r
+        };
+        loader.fetch(script("http://b.test/t.js", ReferrerPolicy::default())).await.expect("within one origin");
+        loader.fetch(script("http://b.test/s.js", ReferrerPolicy::UnsafeUrl)).await.expect("across origins");
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                s("http://b.test/t.js", "http://a.test", "http://a.test/"),
+                s("http://b.test/u.js", "http://a.test", "http://a.test/"),
+                s("http://b.test/s.js", "http://a.test", "http://a.test/page?x=1"),
+                s("http://c.test/s.js", "null", "http://a.test/page?x=1"),
+            ]
         );
     }
 
