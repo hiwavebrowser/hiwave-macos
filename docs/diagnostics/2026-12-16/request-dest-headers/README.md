@@ -35,7 +35,8 @@ on (`HIWAVE_NESTED_CONTEXTS=1`); with them off, which is the default, HiWave doe
 - **No `Origin`** on CORS-mode subresources (module script, font, crossorigin script).
 - **The `localhost` (cross-site) requests** were not made by either HiWave build, so they are not compared
   here. The cross-site values are covered by `rustkit-net` `fetch_metadata` unit tests.
-- **Media range requests** read `empty` / `no-cors`; Chrome sends `video` / `audio`.
+- **Media range requests** read `empty` / `no-cors`; Chrome sends `video` / `audio` (fixed by MEDIA-DEST:
+  `media_probe.mjs`, `chrome-148-media.json`).
 
 ## Follow-up rows
 
