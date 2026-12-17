@@ -13,6 +13,7 @@
 
 use super::*;
 
+const BLUE: (u8, u8, u8) = (0, 0, 255);
 const RED: (u8, u8, u8) = (255, 0, 0);
 const GREEN: (u8, u8, u8) = (0, 255, 0);
 const MAGENTA: (u8, u8, u8) = (255, 0, 255);
@@ -94,4 +95,21 @@ fn the_custom_properties_follow_the_pointer() {
     engine.mouse_move_at_point(view, 300.0, 200.0);
     engine.relayout(view).expect("relayout");
     assert_eq!(fills(&engine, view), vec![RED], "left");
+}
+
+/// A custom-property rule that reads a sibling (Chrome 148: blue, green once the `<i>` before the
+/// svg has the class, blue again with it off).
+#[test]
+fn the_custom_properties_follow_a_sibling() {
+    let html = "<!DOCTYPE html><style>:root{--c:#00f} .m + svg{--c:#0f0} body{margin:0}</style>\
+                <body><p id=\"t\">0</p><div><i id=\"m\"></i><svg width=\"10\" height=\"10\">\
+                <rect width=\"10\" height=\"10\" fill=\"var(--c)\"/></svg></div></body>";
+    let (mut engine, view) = view(html);
+    assert_eq!(fills(&engine, view), vec![BLUE], "initial");
+    run(&mut engine, view, "document.getElementById('m').className = 'm'");
+    assert_eq!(fills(&engine, view), vec![GREEN], "sibling class on");
+    run(&mut engine, view, "document.getElementById('t').textContent = '1'");
+    assert_eq!(fills(&engine, view), vec![GREEN], "unrelated change");
+    run(&mut engine, view, "document.getElementById('m').className = ''");
+    assert_eq!(fills(&engine, view), vec![BLUE], "sibling class off");
 }
