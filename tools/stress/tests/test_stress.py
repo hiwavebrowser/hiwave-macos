@@ -1432,7 +1432,7 @@ def test_helpers_are_ended_even_when_the_engine_s_main_process_died_first(tmp_pa
 
 def test_a_helper_is_killed_only_while_it_is_still_the_same_process(tmp_path):
     # R2 on #1999: a pid listed during the run may belong to another process by the time it is killed. Each helper's
-    # identity (start time and command) is recorded when it is seen and checked again just before the kill.
+    # identity (its start time; an exec keeps it) is recorded when it is seen and checked again just before the kill.
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         ident = run.process_identity(other.pid)

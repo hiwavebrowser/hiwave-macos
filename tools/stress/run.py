@@ -917,11 +917,11 @@ def handle_pids(handle):
 
 
 def process_identity(pid):
-    """Who `pid` is: its start time and command (`ps -o lstart=,command=`), or None when there is no such process. A
-    pid can be given to another process once its own ends; the pair cannot."""
+    """Who `pid` is: its start time (`ps -o lstart=`), or None when there is no such process. A pid can be given to
+    another process once its own ends, which then has its own start time; an exec keeps both pid and start time, so a
+    helper that execs into another command is still itself (gate 246 on #2010)."""
     try:
-        r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart=,command="], capture_output=True, text=True,
-                           timeout=10)
+        r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart="], capture_output=True, text=True, timeout=10)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     out = r.stdout.strip()
