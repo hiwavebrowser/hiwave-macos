@@ -25332,6 +25332,7 @@ impl layout_ctx::LayoutCtx {
         let mut memo = HashMap::new();
         // The rules match against the view's element state (CH2.E19).
         let _state = WalkCheckedScope::enter_for_svg_paint(state);
+        svg_prepass::note_state(state);
         if paint_rules.is_empty() {
             return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new(), memo);
         }
@@ -25566,6 +25567,9 @@ impl layout_ctx::LayoutCtx {
         let mut base: Arc<CustomProperties> = Arc::default();
         // SVG-CUSTOM-PROPS-MEMO: the stamp of `base`'s fold (0: the top), while it is known.
         let keep = rules.vars_local && registered_props::current().is_none();
+        // A rule that reads element state is read under the state of this pass.
+        let epoch = if rules.vars_read_state { svg_prepass::state_epoch() & 0xffff_ffff } else { 0 };
+        let rules_key = rules.id << 32 | epoch;
         let mut parent_stamp: Option<u64> = keep.then_some(0);
         while let Some(n) = at {
             if let Some(known) = memo.get(&n.id.raw()) {
@@ -25582,7 +25586,7 @@ impl layout_ctx::LayoutCtx {
         for n in chain.into_iter().rev() {
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
             if let Some((stamp, kept)) =
-                parent_stamp.and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules.id, parent))
+                parent_stamp.and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules_key, parent))
             {
                 base = kept;
                 parent_stamp = Some(stamp);
@@ -25641,7 +25645,7 @@ impl layout_ctx::LayoutCtx {
             );
             base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
             if let Some(parent) = parent_stamp {
-                parent_stamp = Some(svg_prepass::custom_keep(&n, attributes, rules.id, parent, base.clone()));
+                parent_stamp = Some(svg_prepass::custom_keep(&n, attributes, rules_key, parent, base.clone()));
             }
             memo.insert(n.id.raw(), base.clone());
         }
@@ -25791,7 +25795,7 @@ impl layout_ctx::LayoutCtx {
             paint,
             vars,
             id: svg_prepass::next_rules_id(),
-            vars_local: !vars_read_state && vars_selectors_local,
+            vars_local: vars_selectors_local,
             local,
             reads_state,
             vars_read_state,
@@ -25859,7 +25863,7 @@ pub(crate) struct SvgPaintRules {
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
     /// SVG-CUSTOM-PROPS-MEMO: a number for this set of rules, and whether no custom-property
-    /// rule reads more than the element and its ancestors, nor any element state.
+    /// rule reads more than the element and its ancestors (element state is keyed by `svg_prepass::state_epoch`).
     pub(crate) id: u64,
     pub(crate) vars_local: bool,
     /// A paint rule reads element state (CH2.E19).

@@ -78,3 +78,20 @@ fn the_custom_properties_follow_the_ancestors_and_their_style() {
     run(&mut engine, view, "document.body.style.setProperty('--c', '#00ffff')");
     assert_eq!(fills(&engine, view), vec![MAGENTA; 3], "the nearer ancestor still wins");
 }
+
+/// A custom-property rule that reads `:hover` of an ancestor (Chrome 148: red, green while the
+/// pointer is over `.th`, red again once it leaves).
+#[test]
+fn the_custom_properties_follow_the_pointer() {
+    let html = "<!DOCTYPE html><style>:root{--c:#00f} .th{--c:#f00} .th:hover svg{--c:#0f0} body{margin:0}</style>\
+                <body><div class=\"th\" style=\"width:100px;height:50px\"><svg width=\"10\" height=\"10\">\
+                <rect width=\"10\" height=\"10\" fill=\"var(--c)\"/></svg></div></body>";
+    let (mut engine, view) = view(html);
+    assert_eq!(fills(&engine, view), vec![RED], "initial");
+    engine.mouse_move_at_point(view, 5.0, 5.0);
+    engine.relayout(view).expect("relayout");
+    assert_eq!(fills(&engine, view), vec![GREEN], "hovered");
+    engine.mouse_move_at_point(view, 300.0, 200.0);
+    engine.relayout(view).expect("relayout");
+    assert_eq!(fills(&engine, view), vec![RED], "left");
+}

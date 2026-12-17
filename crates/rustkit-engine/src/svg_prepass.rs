@@ -71,6 +71,26 @@ thread_local! {
     static RULES_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// The element state the last paint pass matched against, and a number that moves when it does.
+    static STATE: RefCell<(Option<crate::SvgElementState>, u64)> = const { RefCell::new((None, 0)) };
+}
+
+/// The paint pass is about to match against `state`.
+pub(crate) fn note_state(state: &crate::SvgElementState) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.0.as_ref() != Some(state) {
+            *s = (Some(state.clone()), s.1 + 1);
+        }
+    });
+}
+
+/// A number that moves whenever the element state a paint pass matched against does.
+pub(crate) fn state_epoch() -> u64 {
+    STATE.with(|s| s.borrow().1)
+}
+
 /// A number no other set of paint rules on this thread has.
 pub(crate) fn next_rules_id() -> u64 {
     RULES_IDS.with(|c| {
