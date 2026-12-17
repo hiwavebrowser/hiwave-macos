@@ -50,6 +50,7 @@ on a stale index or a `## Patch` section here.
 - [ic-proto-chain](patches/ic-proto-chain.md): a read found two or more prototype levels up is cached behind a chain guard (`ic-proto-chain`)
 - [ic-set-dedupe](patches/ic-set-dedupe.md): one inline cache entry per shape (`ic-set-dedupe`)
 - [interrupt](patches/interrupt.md): a cross-thread interrupt word
+- [intl-default-locale](patches/intl-default-locale.md): Intl's DefaultLocale is the embedder's, en-US until set (`intl-default-locale`)
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)
 - [js-perf2-index-access](patches/js-perf2-index-access.md): `a[i]` and `a[i] = v` without the general path (`js-perf2`, item 2)
 - [js-perf2-register-copies](patches/js-perf2-register-copies.md): fewer register copies in the bytecode compiler (`js-perf2`, item 6)

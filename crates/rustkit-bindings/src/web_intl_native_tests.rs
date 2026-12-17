@@ -125,3 +125,58 @@ fn a_worker_formats_as_the_page_does() {
     assert!(pump_until(&b, "seen !== null"), "no answer");
     assert_eq!(ev(&b, "String(seen)"), "$5.00|50%|function");
 }
+
+/// R1 on #1986: the engine's Intl answered `DefaultLocale ( )` with the raw OS locale (`fr-CA`, `en-AU`), where Chrome says `fr`
+/// and `en-GB`, and disagreed with the shim's `en-US`. It is `en-US` until the embedder sets it, and the tag it sets after
+/// (`intl-default-locale` patch). One test owns the process-wide default.
+#[test]
+fn the_engines_default_locale_is_the_embedders_and_en_us_until_set() {
+    let b = crate::web_worker_tests::bound();
+    let probe = "[new Intl.Collator().resolvedOptions().locale, new Intl.PluralRules().resolvedOptions().locale, \
+                 new Intl.ListFormat().resolvedOptions().locale].join()";
+    assert_eq!(crate::web_worker_tests::ev(&b, probe), "en-US,en-US,en-US", "unset: en-US, whatever the OS says");
+    assert!(rustkit_js::set_intl_default_locale("de"));
+    let b = crate::web_worker_tests::bound();
+    assert_eq!(crate::web_worker_tests::ev(&b, probe), "de,de,de");
+    assert!(!rustkit_js::set_intl_default_locale("not a locale"), "a malformed tag is refused");
+    assert_eq!(crate::web_worker_tests::ev(&crate::web_worker_tests::bound(), probe), "de,de,de", "and changes nothing");
+    assert!(rustkit_js::set_intl_default_locale("en-US"));
+}
+
+/// R1 on #1986: hostile input to the engine's Intl and to the shim's four constructors throws a JS error or answers; it never
+/// panics (a panic in a host function takes the page's content thread down).
+#[test]
+fn hostile_intl_input_never_panics() {
+    let b = crate::web_worker_tests::bound();
+    let long = "x".repeat(70_000);
+    let script = format!(
+        "var long = '{long}'; var out = []; \
+         function t(name, f) {{ try {{ f(); out.push(name + ':ok'); }} catch (e) {{ out.push(name + ':' + (e && e.name)); }} }} \
+         t('nf-long-tag', function () {{ new Intl.NumberFormat(long).format(1); }}); \
+         t('nf-huge-max', function () {{ new Intl.NumberFormat('en-US', {{ maximumFractionDigits: 1e9 }}).format(1); }}); \
+         t('nf-huge-min', function () {{ new Intl.NumberFormat('en-US', {{ minimumFractionDigits: 100 }}).format(1); }}); \
+         t('nf-bad-style', function () {{ new Intl.NumberFormat('en-US', {{ style: 'nope' }}); }}); \
+         t('nf-bad-currency', function () {{ new Intl.NumberFormat('en-US', {{ style: 'currency', currency: 'x'.repeat(1e5) }}); }}); \
+         t('nf-nan-inf', function () {{ var f = new Intl.NumberFormat('en-US'); f.format(NaN); f.format(Infinity); f.format(-0); f.format(1e308); f.format(10n ** 30n); }}); \
+         t('dtf-long-tag', function () {{ new Intl.DateTimeFormat(long).format(0); }}); \
+         t('dtf-bad-date', function () {{ new Intl.DateTimeFormat('en-US').format(NaN); }}); \
+         t('dtf-huge-date', function () {{ new Intl.DateTimeFormat('en-US').format(8.64e15); }}); \
+         t('dtf-bad-tz', function () {{ new Intl.DateTimeFormat('en-US', {{ timeZone: long }}); }}); \
+         t('loc-long', function () {{ new Intl.Locale(long); }}); \
+         t('loc-bad', function () {{ new Intl.Locale('en-', {{ calendar: '!' }}); }}); \
+         t('loc-maximize', function () {{ new Intl.Locale('und').maximize(); new Intl.Locale('zz-ZZ-u-nu-x').minimize(); }}); \
+         t('rtf-bad', function () {{ new Intl.RelativeTimeFormat('en').format(1e308, 'day'); new Intl.RelativeTimeFormat('en').format(NaN, 'day'); }}); \
+         t('col-long', function () {{ new Intl.Collator(long).compare('a', 'b'); }}); \
+         t('col-bad-opt', function () {{ new Intl.Collator('en', {{ sensitivity: 'x', caseFirst: 7 }}); }}); \
+         t('plural-huge', function () {{ new Intl.PluralRules('en', {{ maximumFractionDigits: 1e9 }}).select(1); }}); \
+         t('list-long', function () {{ new Intl.ListFormat(long).format(['a', 'b']); }}); \
+         t('seg-long', function () {{ var s = new Intl.Segmenter(long); [...s.segment('a'.repeat(1e5))]; }}); \
+         t('tolocale-bad', function () {{ (1).toLocaleString(long); new Date(NaN).toLocaleString('en-US'); 'a'.localeCompare('b', long); }}); \
+         t('canonical', function () {{ Intl.getCanonicalLocales([long, 'EN-us', '']); }}); \
+         out.join('|')"
+    );
+    let got = crate::web_worker_tests::ev(&b, &script);
+    assert!(got.contains("nf-nan-inf:ok"), "{got}");
+    assert!(got.starts_with("nf-long-tag:"), "the probe did not run: {}", &got[..got.len().min(300)]);
+    assert!(!got.contains("InternalError") && !got.contains("panic"), "{got}");
+}
