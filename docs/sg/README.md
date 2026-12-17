@@ -20,10 +20,14 @@ the fork are the reference; conformance never drops; `unsafe` stays in `sg-heap`
 
 ## The engine contract (`sg-engine`)
 
-A program is source text run by an indirect `eval` in a fresh global (top-level `var` and functions are global; `let`/`const` stay local to the program). It prints with `print(...args)` (each argument through `String`, joined by one space,
-one line per call); it ends normally or an exception escapes it. The rendered result is the print lines then `# ok` or
-`# throw <Name>`, where `<Name>` is the exception's `name` (`Uncaught` when the thrown value is not an object with a string
-`name`). Messages are never compared.
+The full text is the header of `crates/sg-engine/src/lib.rs`; in short:
+
+- A program is source text run by an indirect `eval` in a fresh global (top-level `var` and functions are global; `let`/`const` stay local to the program).
+- It prints with `print(...args)`: each argument through `String`, joined by one space, one entry per call, kept exactly (an empty entry stays, an embedded newline stays); lone surrogates become U+FFFD.
+- The end is decided by the synchronous run: normal, or an exception escaped, recorded as its `name` (`Uncaught` when the thrown value is not an object with a string `name`, or reading `name` throws). Messages are never compared.
+- Promise jobs then run to completion and what they print counts; a job cannot change the end (unhandled rejections and exceptions inside jobs are ignored). There are no timers.
+- One engine is one run (`Engine::run` takes `self`).
+- The rendered result is the entries, then `# ok` or `# throw <Name>`.
 
 ```
 cargo run -p sg-engine --bin sg-shell -- program.js          # the Boa fork

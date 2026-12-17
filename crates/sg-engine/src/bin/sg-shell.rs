@@ -33,8 +33,7 @@ fn main() {
     };
     // Boa's realm wants the script thread, as every host runs it.
     let out = rustkit_js::spawn_script_thread("sg-shell", move || {
-        let mut engine = BoaEngine::new().expect("engine");
-        engine.run(&source).render()
+        BoaEngine::new().expect("engine").run(&source).render()
     })
     .expect("script thread")
     .join()
