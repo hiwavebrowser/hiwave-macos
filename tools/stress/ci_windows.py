@@ -8,7 +8,9 @@ misses a short job (a 7 s compile inside a 20 s run went unseen twice on 2026-12
 runners themselves wrote instead: a GitHub Actions runner writes one `_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log`
 per job, named for the job's start (UTC, to the second) and last written when the job ends. A job counts
 when its [start, end] meets the window at all, edges included (both are whole seconds). A job still running
-has a recent last write, so it counts too.
+has a recent last write, so it counts too. On a runner with the pre-job hook (`job-started.sh`, which holds a job
+while a timed run holds gate.busy), the job's work starts when the hook process finishes, as its Worker log
+records: a job held until the run ended did not run beside it.
 
 HIWAVE_CI_DIAG lists the runners' `_diag` folders (separated by ':'; each may be a glob). Unset, or naming
 no folder that can be read, the check cannot tell and says so (NotChecked; exit 2): "no CI" is only ever
@@ -26,6 +28,8 @@ import time
 
 ENV = "HIWAVE_CI_DIAG"
 WORKER = re.compile(r"^Worker_(\d{8}-\d{6})-utc\.log$")
+HOOK = os.environ.get("HIWAVE_CI_HOOK", "job-started.sh")  # the pre-job hook's file name
+STAMP = r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})Z "
 
 
 class NotChecked(Exception):
@@ -43,6 +47,34 @@ def folders(spec=None):
     if not found:
         raise NotChecked("no readable runner records folder in %s" % ":".join(spec))
     return found
+
+
+def hook_end(path):
+    """When the job's pre-job hook process finished (epoch seconds), from its Worker log; None without one."""
+    try:
+        with open(path, errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    at = text.find("/%s'" % HOOK)
+    if at < 0:
+        return None
+    started = re.compile(r"Process started with process id (\d+)").search(text, at)
+    if not started:
+        return None
+    done = re.compile(STAMP + r"INFO ProcessInvokerWrapper\] Finished process %s " % started.group(1), re.M).search(text, started.end())
+    if not done:
+        return None  # the hook is still holding the job
+    return calendar.timegm(time.strptime(done.group(1), "%Y-%m-%d %H:%M:%S"))
+
+
+def _hook_running(path):
+    """The job's pre-job hook was started and has not finished: the job is still being held."""
+    try:
+        with open(path, errors="replace") as f:
+            return ("/%s'" % HOOK) in f.read()
+    except OSError:
+        return False
 
 
 def jobs(diag):
@@ -68,8 +100,18 @@ def overlapping(spec, t0, t1):
     for diag in folders(spec):
         runner = os.path.basename(os.path.dirname(os.path.abspath(diag)))
         for start, end, name in jobs(diag):
-            if start <= t1 and end >= t0:
-                hits.append({"runner": runner, "log": name, "start": start, "end": end})
+            if not (start <= t1 and end >= t0):
+                continue
+            # A job the pre-job hook held: its work starts when the hook let it go (read only for jobs that
+            # met the window, so a check reads a few logs, not every one).
+            released = hook_end(os.path.join(diag, name))
+            if released is not None:
+                if released > t1:
+                    continue
+                start = max(start, released)
+            elif _hook_running(os.path.join(diag, name)):
+                continue  # still held: nothing of the job has run
+            hits.append({"runner": runner, "log": name, "start": start, "end": end})
     return sorted(hits, key=lambda h: (h["start"], h["runner"]))
 
 
