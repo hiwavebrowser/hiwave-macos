@@ -1445,3 +1445,40 @@ def test_a_helper_is_killed_only_while_it_is_still_the_same_process(tmp_path):
     finally:
         other.kill()
         other.wait()
+
+
+# #1999 follow-up (coordinator 12-17): the sandbox's own deny log is a detector for every sandboxed engine. Any
+# outbound connect the loopback-only sandbox refused to a process of the run's tree, during the run, makes it invalid.
+DENY_LOG = """Timestamp               Ty Process[PID:TID]
+2026-12-17 10:43:44.076 E  kernel[0:108072a] (Sandbox) Sandbox: RequestServer(4242) deny(1) network-outbound remote:*:80
+2026-12-17 10:43:45.001 E  kernel[0:144c] (Sandbox) 12 duplicate reports for Sandbox: WebContent(4243) deny(1) network-outbound /private/var/run/mDNSResponder
+2026-12-17 10:43:45.500 E  kernel[0:144c] (Sandbox) Sandbox: nsattributedstringagent(24971) deny(1) network-outbound /private/var/run/mDNSResponder
+2026-12-17 10:43:46.661 E  kernel[0:144c] (Sandbox) Sandbox: RequestServer(4242) deny(1) file-read-data /etc/hosts
+"""
+
+
+def test_the_sandbox_deny_log_names_the_run_s_refused_connects_and_nothing_else():
+    got = run.sandbox_denials_from(DENY_LOG, {4242, 4243})
+    assert got == ["RequestServer(4242) network-outbound remote:*:80",
+                   "WebContent(4243) network-outbound /private/var/run/mDNSResponder"], got
+    assert run.sandbox_denials_from(DENY_LOG, {1}) == []
+
+
+def test_a_refused_connect_makes_the_run_off_machine():
+    left = run.off_machine("ladybird", None, [], [], None, denials=["RequestServer(4242) network-outbound remote:*:80"])
+    assert left == {"sandbox_denials": ["RequestServer(4242) network-outbound remote:*:80"]}
+    assert run.off_machine("ladybird", None, [], [], None, denials=[]) == {}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the loopback-only sandbox is macOS sandbox-exec")
+def test_a_process_under_the_stress_sandbox_that_tries_to_leave_is_seen_in_the_deny_log(tmp_path):
+    # 203.0.113.1 is TEST-NET-3 (RFC 5737): the sandbox refuses the connect, nothing leaves the machine.
+    t0 = __import__("time").time()
+    probe = tmp_path / "leave.py"
+    probe.write_text("import socket\ns = socket.socket()\ns.settimeout(3)\n"
+                     "try:\n    s.connect(('203.0.113.1', 80))\nexcept OSError:\n    pass\n")
+    launcher = run.sandboxed(sys.executable, tmp_path)
+    p = subprocess.Popen([str(launcher), str(probe)])
+    p.wait(timeout=30)
+    got = run.sandbox_denials(t0, __import__("time").time(), {p.pid})
+    assert got and "network-outbound" in got[0], got
