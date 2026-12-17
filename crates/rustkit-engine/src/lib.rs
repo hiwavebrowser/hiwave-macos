@@ -14414,15 +14414,17 @@ impl Engine {
             // paint only (the ones the short path takes) may still build just the written elements
             // and splice them into the kept box tree, so a box that comes or goes (a tile shown
             // with `display`) does not restyle every element of the page.
-            if !boxes && script_splice_mode() != ScriptSplice::Off {
+            if !boxes && script_restyle_enabled() && script_splice_mode() != ScriptSplice::Off {
                 if let Ok((roots, false)) = script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
                     *view.lay.splice_roots.borrow_mut() = Some(roots);
                     view.lay.want_script_unlaid.set(true);
+                    SCRIPT_SPLICE_ACTIVE.with(|a| a.set(true));
                 }
             }
             *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
         }
         let layout_skipped = self.relayout_uncounted(id);
+        SCRIPT_SPLICE_ACTIVE.with(|a| a.set(false));
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
             view.lay.splice_identity.borrow_mut().clear();
@@ -17031,7 +17033,7 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         // A removal may consume the saved tree without retaining a new one.
         let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
-        let splicing = splice.is_some();
+        let splicing = splice.is_some() && SCRIPT_SPLICE_ACTIVE.with(std::cell::Cell::get);
         let mut spliced_single = false;
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -56987,6 +56989,13 @@ fn script_splice_mode() -> ScriptSplice {
         Some("verify") => ScriptSplice::Verify,
         _ => ScriptSplice::On,
     })
+}
+
+thread_local! {
+    /// This relayout's splice roots are the script splice's (`script_splice_mode`), not a forced
+    /// read's or a retained-styles mode's: its builds number elements in document order and
+    /// `verify` checks them.
+    static SCRIPT_SPLICE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
