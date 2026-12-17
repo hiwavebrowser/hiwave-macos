@@ -86,7 +86,9 @@ use thin_vec::ThinVec;
 pub(crate) use declarations::{
     global_declaration_instantiation_context, prepare_eval_declaration_instantiation,
 };
-pub(crate) use function::FunctionCompiler;
+pub use function::{LazyCounts, lazy_counts, set_lazy_mode};
+pub(crate) use function::lazy_enabled;
+pub(crate) use function::{EvalContextGuard, FunctionCompiler, LazyFunction, LazyShape};
 pub(crate) use jump_control::JumpControlInfo;
 pub(crate) use register::*;
 
@@ -560,6 +562,9 @@ pub struct ByteCompiler<'ctx> {
     /// Whether the function is in a `with` statement.
     pub(crate) in_with: bool,
 
+    /// HIWAVE PATCH (lazy-reparse): the strictness the scope analysis of the script that holds this code started with.
+    pub(crate) script_strict: bool,
+
     /// Used to determine if a we emitted a `CreateUnmappedArgumentsObject` opcode
     pub(crate) emitted_mapped_arguments_object_opcode: bool,
 
@@ -690,6 +695,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             #[cfg(feature = "annex-b")]
             annex_b_function_names: Vec::new(),
             in_with,
+            script_strict: strict,
             emitted_mapped_arguments_object_opcode: false,
 
             global_lexs: Vec::new(),
@@ -2817,6 +2823,49 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
+    /// HIWAVE PATCH (lazy-reparse): the code block of a function, or a stub that compiles it at its first call
+    /// (`HIWAVE_LAZY_FN`, off by default; see `function::LazyMode`).
+    fn compile_or_stub(
+        &mut self,
+        fc: FunctionCompiler,
+        parameters: &FormalParameterList,
+        body: &FunctionBody,
+        scopes: &FunctionScopes,
+        contains_direct_eval: bool,
+        eligible: bool,
+        shape: LazyShape,
+    ) -> Gc<CodeBlock> {
+        let lazy = function::lazy_mode() != function::LazyMode::Off
+            && eligible
+            && !contains_direct_eval
+            && !self.in_with
+            && !EvalContextGuard::in_eval_context()
+            && fc.has_start()
+            && function::reparsable(parameters, body, shape);
+        if lazy {
+            fc.compile_stub(
+                parameters,
+                body,
+                self.variable_scope.clone(),
+                self.lexical_scope.clone(),
+                scopes,
+                contains_direct_eval,
+                shape,
+                self.interner,
+            )
+        } else {
+            fc.compile(
+                parameters,
+                body,
+                self.variable_scope.clone(),
+                self.lexical_scope.clone(),
+                scopes,
+                contains_direct_eval,
+                self.interner,
+            )
+        }
+    }
+
     /// Compiles a function AST Node into bytecode, and returns its index into
     /// the `functions` array.
     pub(crate) fn function(&mut self, function: FunctionSpec<'_>) -> u32 {
@@ -2844,24 +2893,18 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let spanned_source_text = SpannedSourceText::new(self.source_text(), linear_span);
 
-        let code = FunctionCompiler::new(spanned_source_text)
+        let fc = FunctionCompiler::new(spanned_source_text)
             .name(name)
             .generator(generator)
             .r#async(r#async)
             .strict(self.strict())
             .arrow(arrow)
             .in_with(self.in_with)
+            .script_strict(self.script_strict)
             .name_scope(name_scope.cloned())
-            .source_path(self.source_path.clone())
-            .compile(
-                parameters,
-                body,
-                self.variable_scope.clone(),
-                self.lexical_scope.clone(),
-                scopes,
-                function.contains_direct_eval,
-                self.interner,
-            );
+            .source_path(self.source_path.clone());
+        let eligible = !generator && !r#async;
+        let code = self.compile_or_stub(fc, parameters, body, scopes, function.contains_direct_eval, eligible, if arrow { LazyShape::Arrow } else { LazyShape::Function { named: name_scope.is_some() } });
 
         self.push_function_to_constants(code)
     }
@@ -2911,6 +2954,10 @@ impl<'ctx> ByteCompiler<'ctx> {
             ..
         } = function;
 
+        // HIWAVE PATCH (lazy-reparse): a computed key (`[expr]() {}`) is part of the method's text but is evaluated in
+        // the scope around the object, so the text on its own may not parse (`[this.#p]`, `[new.target]`,
+        // `[super.x]`, `[await k]`, `[yield]`): such a method is compiled with its script.
+        let literal_key = name.is_some();
         let name = if let Some(name) = name {
             let name = name.sym().to_js_string(self.interner());
             match kind {
@@ -2924,7 +2971,7 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let spanned_source_text = SpannedSourceText::new(self.source_text(), linear_span);
 
-        let code = FunctionCompiler::new(spanned_source_text)
+        let fc = FunctionCompiler::new(spanned_source_text)
             .name(name)
             .generator(generator)
             .r#async(r#async)
@@ -2932,17 +2979,11 @@ impl<'ctx> ByteCompiler<'ctx> {
             .arrow(arrow)
             .method(true)
             .in_with(self.in_with)
+            .script_strict(self.script_strict)
             .name_scope(name_scope.cloned())
-            .source_path(self.source_path.clone())
-            .compile(
-                parameters,
-                body,
-                self.variable_scope.clone(),
-                self.lexical_scope.clone(),
-                scopes,
-                function.contains_direct_eval,
-                self.interner,
-            );
+            .source_path(self.source_path.clone());
+        let eligible = !generator && !r#async && literal_key;
+        let code = self.compile_or_stub(fc, parameters, body, scopes, function.contains_direct_eval, eligible, LazyShape::Method);
 
         let index = self.push_function_to_constants(code);
         let dst = self.register_allocator.alloc();
@@ -2974,7 +3015,7 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let spanned_source_text = SpannedSourceText::new(self.source_text(), linear_span);
 
-        let code = FunctionCompiler::new(spanned_source_text)
+        let fc = FunctionCompiler::new(spanned_source_text)
             .name(name)
             .generator(generator)
             .r#async(r#async)
@@ -2982,17 +3023,10 @@ impl<'ctx> ByteCompiler<'ctx> {
             .arrow(arrow)
             .method(true)
             .in_with(self.in_with)
+            .script_strict(self.script_strict)
             .name_scope(function.name_scope.cloned())
-            .source_path(self.source_path.clone())
-            .compile(
-                parameters,
-                body,
-                self.variable_scope.clone(),
-                self.lexical_scope.clone(),
-                scopes,
-                function.contains_direct_eval,
-                self.interner,
-            );
+            .source_path(self.source_path.clone());
+        let code = self.compile_or_stub(fc, parameters, body, scopes, function.contains_direct_eval, false, LazyShape::Method);
 
         let index = self.push_function_to_constants(code);
         let dst = self.register_allocator.alloc();
@@ -3188,6 +3222,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             global_fns: self.global_fns.into_boxed_slice(),
             global_vars: self.global_vars.into_boxed_slice(),
             debug_id: CodeBlock::get_next_codeblock_id(),
+            lazy: None,
             regexp_literals: Default::default(),
             #[cfg(feature = "trace")]
             traced: Cell::new(false),

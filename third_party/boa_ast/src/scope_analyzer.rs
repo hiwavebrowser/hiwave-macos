@@ -2642,3 +2642,20 @@ pub(crate) fn eval_declaration_instantiation_scope(
     // 19. Return unused.
     Ok(result)
 }
+
+/// HIWAVE PATCH (lazy-reparse): `Script::analyze_scope` with the analysis
+/// strictness given, not read from the script.
+///
+/// # Errors
+/// The reason of any break in the analysis.
+pub fn analyze_script_in_scope(
+    script: &mut Script,
+    strict: bool,
+    outer: &Scope,
+    interner: &Interner,
+) -> Result<(), &'static str> {
+    collect_bindings(script, strict, false, outer, interner)?;
+    analyze_binding_escapes(script, false, outer.clone(), interner)?;
+    optimize_scope_indices(script, outer);
+    Ok(())
+}

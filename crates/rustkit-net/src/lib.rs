@@ -95,6 +95,16 @@ pub fn str_url_for_log(text: &str) -> String {
     out.trim_end().to_string()
 }
 
+
+/// The Referer a request sends: its referrer as its policy allows for its URL (never the raw referrer URL).
+fn referer_for(request: &Request) -> Option<HeaderValue> {
+    request
+        .referrer
+        .as_ref()
+        .and_then(|referrer| request.referrer_policy.compute_referrer(referrer, &request.url))
+        .and_then(|value| HeaderValue::try_from(value).ok())
+}
+
 #[cfg(test)]
 mod url_for_log_tests {
     use super::{str_url_for_log, url_for_log};
@@ -191,6 +201,10 @@ pub enum RequestDestination {
     Image,
     /// Web font.
     Font,
+    /// A `<video>`'s media (`Sec-Fetch-Dest: video`). The shield treats it as media.
+    Video,
+    /// An `<audio>`'s media (`Sec-Fetch-Dest: audio`). The shield treats it as media.
+    Audio,
     /// Anything else (unknown).
     Other,
     /// A script's `fetch()` call (governed by [`policy::FetchPolicy`]).
@@ -222,6 +236,10 @@ pub struct Request {
     pub referrer_policy: ReferrerPolicy,
     /// Whether this request has already been rewritten to a replay proxy.
     pub is_replay_proxied: bool,
+    /// A top-level navigation a document started (`referrer` set) with a user gesture: a link the user
+    /// clicked, a form they submitted, a click handler's `location` change. It sends `Sec-Fetch-User: ?1`;
+    /// without it only a navigation no document started (one the user typed) does (NAV-INITIATOR-METADATA).
+    pub user_activation: bool,
 }
 
 impl Request {
@@ -240,6 +258,7 @@ impl Request {
             destination: RequestDestination::Other,
             mode: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 
@@ -258,6 +277,7 @@ impl Request {
             destination: RequestDestination::Other,
             mode: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 
@@ -915,6 +935,14 @@ impl ResourceLoader {
                             req.headers.insert(HeaderName::from_static("host"), val);
                         }
                     }
+                    // URL-dependent headers are computed here, against the original URL, as a live load would
+                    // send them; below the URL becomes the loopback proxy's (#1959 R2). `fetch_with` leaves a
+                    // replay-proxied request's Referer as set here. (Origin is set by the CORS layer above, from
+                    // the original URL; Sec-Fetch-Site is only the navigation default.)
+                    req.headers.remove(HeaderName::from_static("referer"));
+                    if let Some(value) = referer_for(&req) {
+                        req.headers.insert(HeaderName::from_static("referer"), value);
+                    }
                     let mut proxy_target = proxy.clone();
                     proxy_target.set_path(req.url.path());
                     proxy_target.set_query(req.url.query());
@@ -1016,14 +1044,11 @@ impl ResourceLoader {
         // is followed with fresh headers; a request with a body (a form POST) carries
         // this value along, shortened to the origin across origins (rustkit-http's
         // `redirect_request`).
-        headers.remove(HeaderName::from_static("referer"));
-        if let Some(value) = request
-            .referrer
-            .as_ref()
-            .and_then(|referrer| request.referrer_policy.compute_referrer(referrer, &request.url))
-        {
-            if let Ok(val) = HeaderValue::try_from(value) {
-                headers.insert(HeaderName::from_static("referer"), val);
+        // Under replay it was computed against the original URL before the rewrite to the proxy.
+        if !request.is_replay_proxied {
+            headers.remove(HeaderName::from_static("referer"));
+            if let Some(value) = referer_for(&request) {
+                headers.insert(HeaderName::from_static("referer"), value);
             }
         }
 
@@ -1623,7 +1648,15 @@ mod replay_proxy_tests {
 
     /// A stand-in replay server on loopback: answers by the `x-original-url` header, as `tools/replay/server.py` does.
     async fn stub_replay_proxy() -> (Url, Arc<std::sync::Mutex<Vec<String>>>) {
+        let (proxy, seen, _) = stub_replay_proxy_with_referers().await;
+        (proxy, seen)
+    }
+
+    /// As [`stub_replay_proxy`], also logging each request's Referer ("" when none).
+    async fn stub_replay_proxy_with_referers() -> (Url, Arc<std::sync::Mutex<Vec<String>>>, Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let referers: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let refs = referers.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
@@ -1632,6 +1665,7 @@ mod replay_proxy_tests {
             loop {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 let log = log.clone();
+                let refs = refs.clone();
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 8192];
                     let n = sock.read(&mut buf).await.unwrap_or(0);
@@ -1643,6 +1677,8 @@ mod replay_proxy_tests {
                         .trim()
                         .to_string();
                     log.lock().unwrap().push(original.clone());
+                    let referer = text.lines().find_map(|l| l.strip_prefix("referer: ")).unwrap_or("").trim().to_string();
+                    refs.lock().unwrap().push(referer);
                     let reply = if original == "http://a.test/" || original.ends_with("/redir") {
                         "HTTP/1.1 301 Moved Permanently\r\nlocation: http://www.a.test/home\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
                     } else {
@@ -1652,7 +1688,30 @@ mod replay_proxy_tests {
                 });
             }
         });
-        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen, referers)
+    }
+
+    /// #1959 R2 (6370181499): under replay the Referer is computed against the ORIGINAL URL, as on a live load,
+    /// not the loopback proxy URL (an https page to http://127.0.0.1 is a downgrade, so the default policy sent
+    /// none, and a referrer change could not show on the replay A/B). Default policy, strict-origin-when-cross-origin.
+    #[tokio::test]
+    async fn under_replay_the_referer_is_computed_against_the_original_url() {
+        let (proxy, _, referers) = stub_replay_proxy_with_referers().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let loader = ResourceLoader::new(config).unwrap();
+        let page = Url::parse("https://a.test/page?q=1").unwrap();
+        for url in ["https://a.test/img.png", "https://b.test/x.js", "http://c.test/y.js"] {
+            let mut request = Request::get(Url::parse(url).unwrap()).referrer(page.clone());
+            // A caller-set Referer never says more than the policy allows, under replay too.
+            request.headers.insert("referer", HeaderValue::from_static("https://a.test/secret"));
+            loader.fetch(request).await.expect("replayed");
+        }
+        assert_eq!(
+            *referers.lock().unwrap(),
+            vec!["https://a.test/page?q=1".to_string(), "https://a.test/".to_string(), String::new()],
+            "same-origin: the full URL; cross-origin: the origin; a downgrade: none"
+        );
     }
 
     /// As `stub_replay_proxy`, logging each request's original URL with its Sec-Fetch-Dest and -Site.

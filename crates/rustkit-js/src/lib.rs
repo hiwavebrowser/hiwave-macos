@@ -2657,6 +2657,28 @@ impl JsRuntime {
         self.register_native(name, length, Box::new(move |args, _| function(args)), false, Some(op_arg))
     }
 
+    /// Register `name` in the current realm: a function that answers with a new object carrying the
+    /// `[[IsHTMLDDA]]` slot (Annex B.3.6): `typeof` "undefined", falsy, `== null`. This is what `document.all`
+    /// is; the page-facing prototype and members are set by script. Each call makes a distinct object.
+    pub fn register_html_dda_function(&mut self, name: &str) -> Result<(), JsError> {
+        #[cfg(feature = "boa")]
+        {
+            use boa_engine::{builtins::is_html_dda::IsHTMLDDA, JsObject, JsString, NativeFunction};
+            let native = NativeFunction::from_copy_closure(|_this, _args, context| {
+                let proto = context.intrinsics().constructors().object().prototype();
+                Ok(JsObject::from_proto_and_data(Some(proto), IsHTMLDDA).into())
+            });
+            self.context
+                .register_global_callable(JsString::from(name), 0, native)
+                .map_err(|e| JsError::ExecutionError(e.to_string()))
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = name;
+            Err(JsError::NotInitialized)
+        }
+    }
+
     /// Register `name` in the current realm: a function that answers with a
     /// native handle (see [`handle`]): an object owning the Rust value
     /// `function` returns, released after the object is collected; `null` when
