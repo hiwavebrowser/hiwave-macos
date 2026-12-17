@@ -651,7 +651,7 @@ impl Default for LoaderConfig {
     fn default() -> Self {
         Self {
             user_agent: rustkit_http::default_user_agent(),
-            accept_language: "en-US,en;q=0.9".to_string(),
+            accept_language: rustkit_common::locale::accept_language(),
             default_timeout: Duration::from_secs(30),
             max_redirects: 10,
             cookies_enabled: true,
@@ -2073,5 +2073,41 @@ mod unsafe_method_invalidates_cache_tests {
             loader.fetch_with(post, &client, true).await.expect("post");
             assert!(!loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
         });
+    }
+}
+
+#[cfg(test)]
+mod accept_language_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// LOCALE-FROM-HOST: a request carries the host's first language as Chrome 148 sends it (`fr-FR,fr;q=0.9` for an OS list of fr-CA
+    /// then en-US: the second entry appears nowhere), the language `navigator.language` reads too. This test owns the process-wide
+    /// override in this crate's tests.
+    #[tokio::test]
+    async fn a_request_carries_the_host_languages() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        rustkit_common::locale::set_host_languages(Some(vec!["fr-CA".to_string(), "en-US".to_string()]));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+            let al = text.lines().find_map(|l| l.strip_prefix("accept-language: ")).unwrap_or("").trim().to_string();
+            log.lock().unwrap().push(al);
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+                .await;
+        });
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap());
+        let loader = ResourceLoader::new(config).unwrap();
+        loader.fetch(Request::get(Url::parse("http://a.test/").unwrap())).await.expect("fetched");
+        rustkit_common::locale::set_host_languages(None);
+        assert_eq!(*seen.lock().unwrap(), vec!["fr-fr,fr;q=0.9".to_string()]);
     }
 }
