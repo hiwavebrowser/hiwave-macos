@@ -63,6 +63,12 @@ pub type RefererRule = Arc<dyn Fn(&Url) -> Option<String> + Send + Sync>;
 /// origin flag): `null` once a hop leaves the current URL's origin while the request's origin is not that
 /// current origin, and `null` stays `null`; otherwise the request's origin. Chrome 148,
 /// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json.
+/// A check on each redirect response before it is followed: the hop's URL, the headers the request
+/// sent it, and the redirect's own headers. `Err` stops the chain there with
+/// [`HttpError::RedirectRefused`]: rustkit-net's CORS check on a CORS request (CORS-HOP-STOP; Fetch §4.4
+/// HTTP-redirect fetch checks each response of a cors request).
+pub type HopCheck = Arc<dyn Fn(&Url, &HeaderMap, &HeaderMap) -> Result<(), String> + Send + Sync>;
+
 pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
     let current = from.origin().ascii_serialization();
     if origin == "null" || (from.origin() != to.origin() && origin != current) {
@@ -207,6 +213,11 @@ pub enum HttpError {
 
     #[error("Too many redirects")]
     TooManyRedirects,
+
+    /// A redirect the request's [`HopCheck`] refused (a CORS request whose hop fails the CORS check):
+    /// its target is never asked (CORS-HOP-STOP).
+    #[error("Redirect refused: {0}")]
+    RedirectRefused(String),
 
     #[error("Unsupported scheme: {0}")]
     UnsupportedScheme(String),
@@ -745,8 +756,21 @@ impl Client {
         body: Option<Bytes>,
         rule: Option<RefererRule>,
     ) -> Result<Response, HttpError> {
+        self.request_with_hooks(method, url, headers, body, rule, None).await
+    }
+
+    /// [`Self::request_with_referer_rule`], with a [`HopCheck`] each redirect must pass before it is followed.
+    pub async fn request_with_hooks(
+        &self,
+        method: Method,
+        url: &str,
+        headers: HeaderMap,
+        body: Option<Bytes>,
+        rule: Option<RefererRule>,
+        check: Option<HopCheck>,
+    ) -> Result<Response, HttpError> {
         let parsed_url = Url::parse(url).map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
-        self.request_url(method, parsed_url, headers, body, 0, rule).await
+        self.request_url(method, parsed_url, headers, body, 0, rule, check).await
     }
 
     /// Internal request implementation with redirect counting.
@@ -758,6 +782,7 @@ impl Client {
         body: Option<Bytes>,
         redirect_count: usize,
         rule: Option<RefererRule>,
+        check: Option<HopCheck>,
     ) -> Result<Response, HttpError> {
         if redirect_count > self.config.max_redirects {
             return Err(HttpError::TooManyRedirects);
@@ -811,6 +836,10 @@ impl Client {
                 let redirect_url = url
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
+                // CORS-HOP-STOP: a hop the check refuses ends the chain; its target is never asked.
+                if let Some(check) = &check {
+                    check(&url, &headers, &response.headers).map_err(HttpError::RedirectRefused)?;
+                }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
@@ -823,6 +852,7 @@ impl Client {
                     next_body,
                     redirect_count + 1,
                     rule,
+                    check,
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
