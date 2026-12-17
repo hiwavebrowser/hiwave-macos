@@ -37,7 +37,13 @@ fn frame(engine: &mut Engine, view: EngineViewId, script: &str) -> (u64, u64, u6
     let done = work_counters().unwrap().since(&before);
     let looked = box_lookup_visits_for_test() - visits;
     let now = crate::frame_stages::frame_stage_totals();
-    eprintln!("  build {:.1} display_list {:.1} snapshot {:.1} layout {:.1} script {:.1} ms", now.build_ms - stages.build_ms, now.display_list_ms - stages.display_list_ms, now.snapshot_ms - stages.snapshot_ms, now.layout_ms - stages.layout_ms, now.script_ms - stages.script_ms);
+    eprintln!(
+        "  build {:.1} display_list {:.1} layout {:.1} script {:.1} ms",
+        now.build_ms - stages.build_ms,
+        now.display_list_ms - stages.display_list_ms,
+        now.layout_ms - stages.layout_ms,
+        now.script_ms - stages.script_ms
+    );
     eprintln!(
         "frame {script:<16} restyled={:5} laid={:5} items={:5} lookups={looked:8} miss={:?} {:6.1} ms",
         done.elements_restyled,
