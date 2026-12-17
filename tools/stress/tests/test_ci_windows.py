@@ -14,6 +14,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
@@ -151,3 +153,117 @@ def test_a_job_held_by_the_pre_job_hook_until_the_run_ended_did_not_run_beside_i
     hooked_job(diag, T0 + 2, T0 + 12, T0 + 40)
     hits = ci_windows.overlapping([str(diag)], T0, T0 + 20)
     assert len(hits) == 1 and hits[0]["start"] == T0 + 12, hits
+
+
+# R2 on #2002 (6392861978): every way the records can fail to be read is "not checked", never clean.
+def gone_pid():
+    """A process id with no process behind it."""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_a_hook_with_no_finish_line_and_no_live_process_counts_the_job_from_its_arrival(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    path = job(diag, T0 + 2, T0 + 15)
+    stamp = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")  # noqa: E731
+    path.write_text("[%s INFO ProcessInvokerWrapper]   Arguments: '-e /x/job-started.sh'\n" % stamp(T0 + 3)
+                    + "[%s INFO ProcessInvokerWrapper] Process started with process id %d, waiting for process exit.\n"
+                    % (stamp(T0 + 3), gone_pid())
+                    + "[%s INFO StepsRunner] Processing step\n" % stamp(T0 + 5))
+    os.utime(path, (T0 + 15, T0 + 15))
+    hits = ci_windows.overlapping([str(diag)], T0, T0 + 20)
+    assert len(hits) == 1 and hits[0]["start"] == T0 + 2, hits
+    # A hook whose arguments line has no process line after it cannot be shown to hold the job either.
+    path.write_text("[%s INFO ProcessInvokerWrapper]   Arguments: '-e /x/job-started.sh'\n" % stamp(T0 + 3))
+    os.utime(path, (T0 + 15, T0 + 15))
+    assert len(ci_windows.overlapping([str(diag)], T0, T0 + 20)) == 1
+
+
+def test_a_hook_whose_process_is_alive_is_still_holding_the_job(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    path = job(diag, T0 + 2, T0 + 15)
+    stamp = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")  # noqa: E731
+    path.write_text("[%s INFO ProcessInvokerWrapper]   Arguments: '-e /x/job-started.sh'\n" % stamp(T0 + 3)
+                    + "[%s INFO ProcessInvokerWrapper] Process started with process id %d, waiting for process exit.\n"
+                    % (stamp(T0 + 3), os.getpid()))
+    os.utime(path, (T0 + 15, T0 + 15))
+    assert ci_windows.overlapping([str(diag)], T0, T0 + 20) == []
+
+
+def two_runners(tmp_path):
+    good, bad = tmp_path / "actions-runner-2" / "_diag", tmp_path / "actions-runner-3" / "_diag"
+    job(good, T0 - 100, T0 - 50)
+    job(bad, T0 + 3, T0 + 10)
+    return good, bad
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_an_unreadable_runner_folder_beside_a_good_one_is_not_checked(tmp_path):
+    good, bad = two_runners(tmp_path)
+    bad.chmod(0o000)
+    try:
+        with pytest.raises(ci_windows.NotChecked):
+            ci_windows.overlapping([str(tmp_path / "actions-runner-*" / "_diag")], T0, T0 + 20)
+    finally:
+        bad.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_runner_folder_that_lists_but_cannot_be_searched_is_not_checked(tmp_path):
+    good, bad = two_runners(tmp_path)
+    bad.chmod(0o444)
+    try:
+        with pytest.raises(ci_windows.NotChecked):
+            ci_windows.overlapping([str(good), str(bad)], T0, T0 + 20)
+    finally:
+        bad.chmod(0o755)
+
+
+def test_a_named_runner_folder_that_does_not_exist_is_not_checked(tmp_path):
+    good, bad = two_runners(tmp_path)
+    with pytest.raises(ci_windows.NotChecked):
+        ci_windows.overlapping([str(good), str(tmp_path / "actions-runner-9" / "_diag")], T0, T0 + 20)
+
+
+def test_run_py_keeps_its_record_when_the_check_fails_in_any_way(tmp_path, monkeypatch):
+    # After a measurement nothing here may end run.py: the record is written with ci_overlap null.
+    def boom(*a):
+        raise OSError("listing failed")
+    monkeypatch.setattr(ci_windows, "overlapping", boom)
+    assert run.ci_overlap(T0, T0 + 20) is None
+    monkeypatch.setattr(ci_windows, "overlapping", lambda *a: 1 / 0)
+    assert run.ci_overlap(T0, T0 + 20) is None
+
+
+def test_report_does_not_score_a_run_whose_ci_check_was_not_made(tmp_path):
+    def rec(label, n, overlap, key=True):
+        r = {"schema": 1, "suite": "speedometer", "engine": "chrome", "label": label, "status": "ok", "score": 60.0 - n,
+             "partial": False, "binary_sha1": label * 5, "suite_sha": "0" * 40, "wall_s": 20.0,
+             "load_avg_before": [1.0, 1.0, 1.0], "sub_scores": {}, "live_turn_budget_ms": None}
+        if key:
+            r["ci_overlap"] = overlap
+        (tmp_path / ("speedometer_%s_%d.json" % (label, n))).write_text(json.dumps(r))
+    rec("base", 0, [])
+    rec("cand", 0, [])
+    rec("cand", 1, None)            # records not read: not a clean run
+    rec("cand", 2, None, key=False)  # from before the field: scored as before
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--compare", "base", "cand", "--json", str(tmp_path)],
+                       capture_output=True, text=True)
+    cand = {r["suite"]: r for r in json.loads(p.stdout)}["speedometer"]["cand"]
+    assert cand["n"] == 2 and cand["discarded"] == 1 and cand.get("ci_unchecked") == 1, cand
+
+
+def test_a_running_job_counts_until_now_though_its_last_write_is_older_than_a_short_window(tmp_path):
+    # A running job's log is written about every 10 s: its mtime can be 11 s old. The runner's newest record without
+    # its closing line is a job still running.
+    diag = tmp_path / "actions-runner-4" / "_diag"
+    now = int(__import__("time").time())
+    path = job(diag, now - 60, now - 8)
+    path.write_text("[x INFO Worker] steps running\n")
+    os.utime(path, (now - 8, now - 8))
+    hits = ci_windows.overlapping([str(diag)], now - 4, now - 1)
+    assert len(hits) == 1, hits
+    path.write_text("[x INFO Worker] Job completed.\n")
+    os.utime(path, (now - 8, now - 8))
+    assert ci_windows.overlapping([str(diag)], now - 4, now - 1) == []
