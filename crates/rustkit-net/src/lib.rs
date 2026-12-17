@@ -101,6 +101,28 @@ pub fn str_url_for_log(text: &str) -> String {
 /// followed (Fetch §4.4: a cors request's every response is CORS-checked once it has left its origin). A hop in
 /// the request's own origin, still sent that origin, needs none; any other is checked against the `Origin` it was
 /// sent (`null` once a hop tainted it). `None` for every other request.
+/// #1967 R1: a `same-origin` request's cookies, judged on every hop as Fetch does: sent while every hop so far is
+/// in the request's origin (its document's), and on no hop once one has left it (the response is no longer
+/// `basic`). `None` (the client's jar decides alone) for a navigation, an `include` or an `omit` request:
+/// [`sends_cookies`] already gave those the jar or none.
+fn cookies_per_hop(request: &Request) -> Option<rustkit_http::CookieRule> {
+    // Under replay each hop is its own request to the proxy: the replay loop asks this rule per hop instead.
+    if request.credentials != CredentialsMode::SameOrigin
+        || request.destination == RequestDestination::Document
+        || request.is_replay_proxied
+    {
+        return None;
+    }
+    let origin = request.referrer.as_ref().unwrap_or(&request.url).origin();
+    let left = std::sync::atomic::AtomicBool::new(false);
+    Some(std::sync::Arc::new(move |url: &Url| {
+        if url.origin() != origin {
+            left.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        !left.load(std::sync::atomic::Ordering::Relaxed)
+    }))
+}
+
 fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     if request.mode != Some(policy::RequestMode::Cors) {
         return None;
@@ -951,6 +973,9 @@ impl ResourceLoader {
             if !request.is_replay_proxied {
                 let follow = client.follows_redirects();
                 let hop_client = client.clone().with_follow_redirects(false);
+                // #1967 R1: a hop past which a `same-origin` request sends no cookies goes without the jar.
+                let hop_cookies = cookies_per_hop(&request);
+                let hop_client_no_cookies = hop_client.clone().with_cookies(None);
                 let mut current = request.clone();
                 let mut chain: Vec<(Url, StatusCode)> = Vec::new();
                 let mut chain_headers: Vec<HeaderMap> = Vec::new();
@@ -983,7 +1008,12 @@ impl ResourceLoader {
                     proxy_target.set_query(req.url.query());
                     req.url = proxy_target;
                     let sent = req.headers.clone();
-                    let mut response = Box::pin(self.fetch_with(req, if follow { &hop_client } else { client }, false)).await?;
+                    let hop = match (follow, hop_cookies.as_ref().is_some_and(|sends| !sends(&current.url))) {
+                        (true, true) => &hop_client_no_cookies,
+                        (true, false) => &hop_client,
+                        (false, _) => client,
+                    };
+                    let mut response = Box::pin(self.fetch_with(req, hop, false)).await?;
                     let next = if follow && response.status.is_redirection() && chain.len() < self.config.max_redirects {
                         response
                             .headers
@@ -1125,8 +1155,11 @@ impl ResourceLoader {
                 request.url.as_str(),
                 headers,
                 request.body.clone(),
-                rule,
-                cors_hop_check(&request),
+                rustkit_http::RedirectHooks {
+                    referer: rule,
+                    check: cors_hop_check(&request),
+                    cookies: cookies_per_hop(&request),
+                },
             )
             .await?;
 
