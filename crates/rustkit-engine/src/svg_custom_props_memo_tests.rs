@@ -154,3 +154,30 @@ fn the_fold_cache_prunes_once_per_doubling() {
     let scans = svg_prepass::custom_prunes() - before;
     assert!(scans <= 3, "{scans} full scans of the fold cache for 20,000 inserts");
 }
+
+/// A `:has` rule whose selector list matches by a different member as the page changes wins by that
+/// member's specificity (Chrome for Testing 148.0.7778.216: red through `div:has(.x)` against the
+/// plain `#k`, green once `#k:has(.y)` matches too, red again without `.y`).
+#[test]
+fn a_has_rule_wins_by_the_member_that_matches() {
+    let html = "<!DOCTYPE html><style>:root{--c:#00f} div:has(.x), #k:has(.y){--c:#0f0} #k{--c:#f00} \
+                body{margin:0}</style><body><div id=\"k\"><i id=\"m\" class=\"x\"></i>\
+                <svg width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\" fill=\"var(--c)\"/></svg></div></body>";
+    let (mut engine, view) = view(html);
+    assert_eq!(fills(&engine, view), vec![RED], "initial");
+    run(&mut engine, view, "document.getElementById('m').className = 'x y'");
+    assert_eq!(fills(&engine, view), vec![GREEN], "the id member matches");
+    run(&mut engine, view, "document.getElementById('m').className = 'x'");
+    assert_eq!(fills(&engine, view), vec![RED], "without .y");
+}
+
+/// A new document starts the fold cache empty: its keys are node addresses, and the old page's
+/// entries are dead weight (or, once a node's allocation is reused, a wrong answer's neighbour).
+#[test]
+fn a_new_document_empties_the_fold_cache() {
+    let (mut engine, view) = view(&page(5));
+    assert!(svg_prepass::custom_entries() >= 5, "{} entries after the load", svg_prepass::custom_entries());
+    engine.load_html(view, "<!DOCTYPE html><body><p>plain</p></body>").expect("load_html");
+    engine.relayout(view).expect("relayout");
+    assert_eq!(svg_prepass::custom_entries(), 0, "entries kept from the last document");
+}

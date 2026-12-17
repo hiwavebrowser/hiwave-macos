@@ -80,6 +80,12 @@ thread_local! {
     static PRUNES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// How many nodes the fold cache holds (tests).
+#[cfg(test)]
+pub(crate) fn custom_entries() -> usize {
+    CUSTOM.with(|m| m.borrow().entries.len())
+}
+
 /// How many full scans of the fold cache this thread has made (tests).
 #[cfg(test)]
 pub(crate) fn custom_prunes() -> usize {
