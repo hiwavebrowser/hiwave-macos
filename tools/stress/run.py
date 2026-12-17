@@ -611,6 +611,7 @@ class SocketWatch:
         self.pids, self.interval, self.peers, self.stop = [], interval, set(), threading.Event()
         self.tree = tree
         self.samples, self.failed = 0, 0  # samples that answered, samples that did not
+        self.seen = set()  # every pid sampled (the run's process tree, for the sandbox's deny log)
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
@@ -625,6 +626,7 @@ class SocketWatch:
             if self.tree and pids:
                 ps = process_table()
                 pids = descendants(pids, ps) if ps is not None else pids
+            self.seen.update(pids)
             for pid in pids:
                 out = netstat_sockets(pid) if WINDOWS else lsof_sockets(pid)
                 if out is None:
@@ -734,9 +736,69 @@ def log_off_machine(path):
     return sorted(h for h in hosts if not is_loopback(h))
 
 
-def off_machine(engine, sink, watch_peers, log_hosts, events):
+# The loopback-only sandbox's own record of what it refused (kernel "Sandbox: <name>(<pid>) deny(1) network-outbound
+# <target>", also inside "N duplicate reports for ..."): an engine whose request never shows in its own log or on a
+# socket (Ladybird's network helper, R2 on #1999) is still seen trying to leave. Read with `log show` over the run.
+DENY_LINE = re.compile(r"Sandbox: ([^\s()]+)\((\d+)\) deny\(\d+\) (network-outbound)\s*(\S*)")
+
+
+def sandbox_denials_from(text, pids):
+    """"<name>(<pid>) network-outbound <target>" for each refused connect of one of `pids` in `log show` output,
+    first seen first, each once."""
+    out = []
+    for m in DENY_LINE.finditer(text):
+        if int(m.group(2)) in pids:
+            item = ("%s(%s) %s %s" % m.groups()).strip()
+            if item not in out:
+                out.append(item)
+    return out
+
+
+def sandbox_denials(t0, t1, pids):
+    """The run's refused connects (sandbox_denials_from) between epoch seconds t0 and t1; None when the log could
+    not be read (then this check is not counted among the run's offline checks)."""
+    fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))  # noqa: E731
+    try:
+        r = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", fmt(t0 - 1), "--end", fmt(t1 + 2),
+                            "--predicate", 'sender == "Sandbox" AND eventMessage CONTAINS "network-outbound"'],
+                           capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return sandbox_denials_from(r.stdout, set(pids)) if r.returncode == 0 else None
+
+
+DENY_CANARY_WAIT_S = 20.0  # the kernel's reports reach the log asynchronously
+CANARY = ("import socket\ns = socket.socket()\ns.settimeout(3)\ntry:\n    s.connect(('203.0.113.1', 80))\n"
+          "except OSError:\n    pass\n")  # TEST-NET-3 (RFC 5737): refused by the sandbox, routed nowhere besides
+
+
+def deny_log_check(t0, t1, pids, work):
+    """(the run's refused connects, True) once this run's canary, started under the same sandbox but outside the
+    run's tree, is itself seen refused in the log; (None, False) when it is not (the log cannot be read, or this
+    machine does not report sandbox denials): then nothing is said of the run either way."""
+    try:
+        probe = pathlib.Path(work) / "deny-canary.py"
+        probe.write_text(CANARY)
+        canary = subprocess.Popen([str(sandboxed(sys.executable, pathlib.Path(work))), str(probe)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        canary.wait(timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    end = time.time() + DENY_CANARY_WAIT_S
+    while True:
+        if sandbox_denials(t0, time.time(), {canary.pid}):
+            denials = sandbox_denials(t0, max(t1, time.time()), set(pids) - {canary.pid})
+            return (denials, True) if denials is not None else (None, False)
+        if time.time() >= end:
+            return None, False
+        time.sleep(1.0)
+
+
+def off_machine(engine, sink, watch_peers, log_hosts, events, denials=None):
     """Everything this run saw leave the machine, by how it was seen."""
     seen = {}
+    if denials:
+        seen["sandbox_denials"] = list(denials)
     if sink is not None:
         page = [h for h in sorted(set(sink.hosts)) if h.split(" ")[-1] not in CHROME_OWN_HOSTS]
         if page:
@@ -841,6 +903,16 @@ class NoLock:
 
 class NotOffline(Exception):
     """The run cannot be made without leaving this machine."""
+
+
+def handle_pids(handle):
+    """The pids a run's handle knows: its process and, for a multi-process engine, the helpers it recorded."""
+    out = set()
+    proc = getattr(handle, "proc", None)
+    if proc is not None and getattr(proc, "pid", None):
+        out.add(proc.pid)
+    out.update(getattr(handle, "helpers", {}) or {})
+    return out
 
 
 def process_identity(pid):
@@ -1865,6 +1937,7 @@ def main():
     sink = Sink() if args.engine == "chrome" else None
     handle = None
     watch, watch_peers = None, []
+    tree_pids = set()  # every process of the run's tree seen (the socket watch's samples, the handle's pids)
     status, exit_code = "not-started", None
 
     def bail(signum, frame):
@@ -1953,6 +2026,9 @@ def main():
                         print("census2x: %s; going on from the next run" % status, file=sys.stderr)
                     if not census.after(status, record.progress):
                         break
+                    if watch is not None:
+                        tree_pids |= watch.seen
+                    tree_pids |= handle_pids(handle)
                     watch_peers = (watch_peers or []) + (watch.close() if watch is not None else [])
                     watch = None
                     exit_code = handle.stop()
@@ -1965,8 +2041,10 @@ def main():
                 status = "interrupted"
             finally:
                 if watch is not None:
+                    tree_pids |= watch.seen
                     watch_peers = (watch_peers or []) + watch.close()
                 if handle is not None:
+                    tree_pids |= handle_pids(handle)
                     exit_code = handle.stop()
     finally:
         httpd.shutdown()
@@ -1994,7 +2072,10 @@ def main():
     events = headless_events(work / "events.jsonl") if args.engine == "hiwave-headless" else None
     log_hosts = sorted(set(log_off_machine(work / "app.log") + log_off_machine(work / "seed.log"))) \
         if args.engine != "chrome" else []
-    left = off_machine(args.engine, sink, watch_peers, log_hosts, events)
+    # The sandbox's own deny log (#1999 follow-up): every sandboxed engine, over the whole run, the run's tree only.
+    denials, deny_log_read = (deny_log_check(started, time.time(), tree_pids, work)
+                              if SANDBOXED and args.engine != "chrome" and tree_pids else (None, False))
+    left = off_machine(args.engine, sink, watch_peers, log_hosts, events, denials)
     if args.engine.startswith("hiwave") and handle is not None:
         # (Ladybird keeps no request log: the sandbox and the socket watch are its checks.)
         try:
@@ -2064,6 +2145,7 @@ def main():
         "live_turn_budget_ms": turn_budget,
         "offline_checks": (["sink_proxy"] if sink is not None else
                            (["loopback-only sandbox"] if SANDBOXED else [])
+                           + (["sandbox deny log (canary seen)"] if deny_log_read else [])
                            + [
                             "sockets (%d samples, %d failed)" % ((watch.samples, watch.failed) if watch else (0, 0)),
                             "engine_log_urls"]

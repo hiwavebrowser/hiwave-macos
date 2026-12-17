@@ -1503,7 +1503,6 @@ def test_the_deny_log_counts_only_when_this_run_s_own_canary_is_seen_in_it(tmp_p
     monkeypatch.setattr(run, "sandbox_denials", log)
     monkeypatch.setattr(run, "DENY_CANARY_WAIT_S", 0.2)
     assert run.deny_log_check(0, 1, {4242}, tmp_path) == (None, False)
-    seen_canary = {}
 
     def log2(t0, t1, pids):
         return ["Python(%d) network-outbound remote:*:80" % next(iter(pids))] if 4242 not in pids else ["x(4242) network-outbound remote:*:80"]
