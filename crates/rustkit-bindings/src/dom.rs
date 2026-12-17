@@ -370,6 +370,9 @@ pub(crate) struct DomHost {
     pub(crate) geometry_source: Option<PendingGeometry>,
     /// How many times a pending source was built (`DomBindings::geometry_builds`).
     pub(crate) geometry_builds: u64,
+    /// Bumped by each published layout or computed-style table: what the observer tick reads
+    /// (`DomBindings::observer_key`) has changed when it moves.
+    pub(crate) layout_epoch: u64,
     /// Lays out the document the engine last published a layout of.
     pub(crate) forced_layout: Option<ForcedLayout>,
     /// LAT22 probe: the element of the geometry read in progress.
