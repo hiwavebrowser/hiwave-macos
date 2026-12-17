@@ -77,6 +77,12 @@ class Hook(unittest.TestCase):
             os.utime(f, (t, t))
         return f
 
+    def starving(self):
+        """A timed run that has waited long enough, for a test: gate.handed written now, after its holder started,
+        with CI_STARVE_MIN=0 (a real process cannot be made 20 min old in a test; the age rule itself is the
+        19-min and 60-s cases)."""
+        return self.mark("gate.handed")
+
     def dead_pid(self):
         p = subprocess.Popen(["true"])
         p.wait()
@@ -148,8 +154,8 @@ class Hook(unittest.TestCase):
 
     # -- starvation priority ----------------------------------------------------------------------------------------
     def test_a_timed_run_waiting_20_min_holds_new_ci_jobs(self):
-        handed = self.mark("gate.handed", age_s=21 * 60)
-        p = self.start()
+        handed = self.starving()
+        p = self.start(CI_STARVE_MIN=0)
         self.assertTrue(self.waits(p), "after 20 min on gate.handed, new CI jobs must make way")
         self.assertEqual(len(self.lock("ci.yield.7.build.")), 1)
         # what the gate's quiet check counts as CI must be absent, or the timed run waits on its own yielder
@@ -161,19 +167,26 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.lock("ci.yield."), [])
         self.assertEqual(self.lock("ci.busy."), ["ci.busy.7.build"])
 
-    def test_the_starvation_age_is_a_setting(self):
-        self.mark("gate.handed", age_s=3 * 60)
-        p = self.start(CI_STARVE_MIN=2)
-        self.assertTrue(self.waits(p))
-        self.assertEqual(len(self.lock("ci.yield.")), 1)
+    def test_a_holder_younger_than_gate_handed_does_not_hold_ci(self):
+        """R2 6396948391: a pid reused by a shell started after gate.handed was written is not the timed run."""
+        self.mark("gate.handed", age_s=3 * 60)       # written 3 min ago; the holder (a bash) started just now
+        self.assertTrue(self.finishes(self.start(CI_STARVE_MIN=2), 3))
+        later = self.mark("gate.handed")              # and a bash started 2 s after a fresh marker
+        os.utime(later, (time.time() - 3, time.time() - 3))
+        fresh = subprocess.Popen(["bash", "-c", "sleep 300; :"], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.procs.append(fresh)
+        self.mark("gate.handed", pid=fresh.pid, age_s=3)
+        self.assertTrue(self.finishes(self.start(CI_STARVE_MIN=0), 3))
+        os.killpg(fresh.pid, signal.SIGKILL)
 
     def test_an_old_gate_handed_with_a_dead_holder_does_not_hold_ci(self):
         self.mark("gate.handed", pid=self.dead_pid(), age_s=90 * 60)
         self.assertTrue(self.finishes(self.start(), 3))
 
     def test_a_yielder_keeps_its_marker_when_the_timed_run_takes_gate_busy(self):
-        handed = self.mark("gate.handed", age_s=21 * 60)
-        p = self.start()
+        handed = self.starving()
+        p = self.start(CI_STARVE_MIN=0)
         self.assertTrue(self.waits(p))
         busy = self.mark("gate.busy")      # the timed run got its quiet and put gate.busy up ...
         handed.unlink()                    # ... and took gate.handed down
@@ -189,9 +202,9 @@ class Hook(unittest.TestCase):
         """R2 6396645373: a job waiting on gate.busy, then gate.busy comes down (the settle backed off) while
         gate.handed is 20+ min old. The job yields, and must not leave its ci.waiting.K behind: the gate's quiet
         check counts it, so the timed run would wait on the job that is waiting for it, until the CI cap."""
-        handed = self.mark("gate.handed", age_s=21 * 60)
+        handed = self.starving()
         busy = self.mark("gate.busy")
-        p = self.start()
+        p = self.start(CI_STARVE_MIN=0)
         self.assertTrue(self.waits(p))
         self.assertEqual(len(self.lock("ci.waiting.7.build.")), 1)
         busy.unlink()
@@ -212,8 +225,8 @@ class Hook(unittest.TestCase):
         self.assertTrue(self.finishes(self.start(), 3))
 
     def test_the_cap_still_applies_to_a_yielder(self):
-        self.mark("gate.handed", age_s=21 * 60)
-        p = self.start(CI_WAIT_CAP_S=1)
+        self.starving()
+        p = self.start(CI_WAIT_CAP_S=1, CI_STARVE_MIN=0)
         self.assertTrue(self.finishes(p, 5))
         self.assertIn("FORCED", self.log())
         self.assertEqual(self.lock("ci.yield."), [])
