@@ -64,6 +64,8 @@ fn frame(engine: &mut Engine, view: EngineViewId, script: &str) -> (u64, u64) {
 #[test]
 fn the_frame_that_shows_more_tiles_restyles_what_is_shown_not_the_whole_document() {
     force_on_for_this_thread(true);
+    // On, whatever `RUSTKIT_SCRIPT_SPLICE` says: a verify sweep builds twice and counts both.
+    set_script_splice_for_test(Some(ScriptSplice::On));
     let total = 600;
     let (mut engine, view) = engine_with(&multiply(total));
     // The ramp's first steps, and a few frames between: the steady state at 40 tiles shown.
@@ -77,6 +79,7 @@ fn the_frame_that_shows_more_tiles_restyles_what_is_shown_not_the_whole_document
     assert!(steady <= 60, "a frame between steps restyles the shown tiles (40): {steady}");
     // The step: 10 more tiles show. 50 shown, 10 of them new; the other 550 are still hidden.
     let (stepped, laid) = frame(&mut engine, view, "tune(10);animate(100);1");
+    set_script_splice_for_test(None);
     force_on_for_this_thread(false);
     assert!(stepped <= 4 * 50 + 50, "the step restyles about what is shown (50), not all {total}: {stepped}");
     assert!(laid <= 4 * 50 + 50, "and lays out about what is shown: {laid}");
@@ -124,4 +127,17 @@ fn a_write_that_restyles_a_radio_group_is_not_spliced() {
     assert_eq!(splice_mismatches_for_test() - differences, 0, "no splice differs from a full build");
     assert_eq!(splices_for_test().0 - hits, 0, "the document names :indeterminate, so nothing splices");
     assert!(colour.contains("rgb(8, 8, 8)"), "a is indeterminate again: {colour}");
+}
+
+/// RustKit computes no CSS counters yet (`content: counter(x)` gives no string). When it does, a box
+/// that comes or goes, or a written box whose counter properties changed, numbers boxes no write
+/// reached, so `spliced_build` must refuse the splice for a kept tree that uses counters (the note
+/// there says so). This test fails when `counter()` starts to compute, to send you to that note.
+#[test]
+fn counters_do_not_compute_yet_so_the_splice_need_not_refuse_them() {
+    assert_eq!(
+        rustkit_css::content::content_string("counter(item)"),
+        None,
+        "counter() now computes: make spliced_build refuse a splice when the kept tree uses counters"
+    );
 }

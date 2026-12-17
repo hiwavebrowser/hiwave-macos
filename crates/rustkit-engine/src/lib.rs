@@ -16939,7 +16939,8 @@ impl layout_ctx::LayoutCtx {
         // later boxes the same way, and anywhere in the document. RustKit computes and draws none
         // of them yet (`rustkit_css::content::content_string`); when it does, a box that comes or
         // goes, or a written box whose counter properties changed, must refuse the splice the same
-        // way when the kept tree uses counters.
+        // way when the kept tree uses counters. `counters_do_not_compute_yet_so_the_splice_need_not_refuse_them`
+        // (mm_count_change_tests) fails when `counter()` starts to compute, to send you here.
         let plain_parent = |b: &LayoutBox| {
             matches!(b.box_type, BoxType::Block)
                 && block_level(b)
