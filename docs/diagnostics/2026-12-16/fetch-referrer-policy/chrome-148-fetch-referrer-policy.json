@@ -1,0 +1,321 @@
+{
+ "chrome": "148.0.7778.216",
+ "page": "http://127.0.0.1:62140/page?p=POLICY",
+ "cases": {
+  "default-beacon-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "default-beacon-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "default-fetch-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "default-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "default-xhr-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "default-xhr-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "init-about-client-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "init-about-client-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "init-cross-url-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "init-cross-url-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "init-empty-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "init-empty-same": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-"
+  },
+  "init-same-path-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "init-same-path-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/other?x=1",
+   "origin": "-"
+  },
+  "no-referrer-beacon-cross": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-beacon-same": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-fetch-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-fetch-same": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-"
+  },
+  "no-referrer-when-downgrade-beacon-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-when-downgrade-beacon-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-when-downgrade-fetch-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-when-downgrade-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade",
+   "origin": "-"
+  },
+  "no-referrer-when-downgrade-xhr-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-when-downgrade-xhr-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer-when-downgrade",
+   "origin": "-"
+  },
+  "no-referrer-xhr-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "no-referrer-xhr-same": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-"
+  },
+  "nrpage-option-unsafe-url-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=no-referrer",
+   "origin": "-"
+  },
+  "option-no-referrer-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "option-no-referrer-same": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "-"
+  },
+  "option-origin-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "option-origin-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "option-origin-when-cross-origin-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "option-origin-when-cross-origin-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "option-same-origin-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "option-same-origin-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "option-strict-origin-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "option-strict-origin-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "option-unsafe-url-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "option-unsafe-url-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=",
+   "origin": "-"
+  },
+  "origin-beacon-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "origin-beacon-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "origin-fetch-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "origin-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "origin-xhr-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "origin-xhr-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "same-origin-beacon-cross": {
+   "method": "POST",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "same-origin-beacon-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=same-origin",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "same-origin-fetch-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "same-origin-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=same-origin",
+   "origin": "-"
+  },
+  "same-origin-xhr-cross": {
+   "method": "GET",
+   "referer": "-",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "same-origin-xhr-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=same-origin",
+   "origin": "-"
+  },
+  "strict-origin-beacon-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "strict-origin-beacon-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "strict-origin-fetch-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "strict-origin-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "strict-origin-xhr-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "strict-origin-xhr-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/",
+   "origin": "-"
+  },
+  "unsafe-url-beacon-cross": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "unsafe-url-beacon-same": {
+   "method": "POST",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "unsafe-url-fetch-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "unsafe-url-fetch-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url",
+   "origin": "-"
+  },
+  "unsafe-url-xhr-cross": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url",
+   "origin": "http://127.0.0.1:PORT"
+  },
+  "unsafe-url-xhr-same": {
+   "method": "GET",
+   "referer": "http://127.0.0.1:PORT/page?p=unsafe-url",
+   "origin": "-"
+  }
+ }
+}
