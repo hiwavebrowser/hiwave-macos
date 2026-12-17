@@ -19,12 +19,12 @@ use super::*;
 const PARENT: &str = "<html><head><title>parent-title</title></head><body><p id=p>parent text</p></body></html>";
 const CHILD: &str = "<html><head><title>child-title</title></head><body><div id=c>child text</div><input id=i></body></html>";
 
-struct Tree {
-    parent: DomBindings,
-    child: DomBindings,
+pub(super) struct Tree {
+    pub(super) parent: DomBindings,
+    pub(super) child: DomBindings,
 }
 
-fn tree() -> Tree {
+pub(super) fn tree() -> Tree {
     let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     parent.set_document(Rc::new(Document::parse_html(PARENT).unwrap())).unwrap();
     let child = parent.new_child().unwrap();
@@ -34,7 +34,7 @@ fn tree() -> Tree {
     Tree { parent, child }
 }
 
-fn ev(b: &DomBindings, script: &str) -> String {
+pub(super) fn ev(b: &DomBindings, script: &str) -> String {
     match b.evaluate(script) {
         Ok(JsValue::String(s)) => s,
         Ok(JsValue::Boolean(x)) => x.to_string(),

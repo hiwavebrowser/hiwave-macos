@@ -96,3 +96,32 @@ fn segmenter_follows_the_locale_data() {
         );
     }
 }
+
+/// R2 on #1986: a child realm installs the shim lazily, and the engine's Intl is there from the start, so the four shim-owned
+/// constructors read before the install were the engine's and failed `instanceof` after it. Reading one installs first.
+#[test]
+fn a_frames_shim_owned_constructors_are_one_object_before_and_after_the_install() {
+    let t = crate::child_realm_tests::tree();
+    let probe = "var A = Intl.NumberFormat, D = Intl.DateTimeFormat, L = Intl.Locale, R = Intl.RelativeTimeFormat; \
+                 (1234.5).toLocaleString(); \
+                 [A === Intl.NumberFormat, new A() instanceof Intl.NumberFormat, D === Intl.DateTimeFormat, L === Intl.Locale, \
+                  R === Intl.RelativeTimeFormat, new A('en-US', { style: 'currency', currency: 'USD' }).format(5)].join()";
+    assert_eq!(crate::child_realm_tests::ev(&t.child, probe), "true,true,true,true,true,$5.00");
+    // And with the install triggered by toLocaleString first, the other order.
+    let fresh = t.parent.new_child().unwrap();
+    assert_eq!(
+        crate::child_realm_tests::ev(&fresh, "(1).toLocaleString(); [new Intl.NumberFormat('en-US', { style: 'percent' }).format(0.5), Intl.NumberFormat === Intl.NumberFormat].join()"),
+        "50%,true"
+    );
+}
+
+/// R2 on #1986: a worker's Intl is the page's (the engine's four constructors it formats worse are the shim's there too).
+#[test]
+fn a_worker_formats_as_the_page_does() {
+    use crate::web_worker_tests::{bound, ev, pump_until, serve};
+    let b = bound();
+    b.evaluate("var seen = null, w = new Worker('http://a.test/l.js'); w.onmessage = function (e) { seen = e.data; };").unwrap();
+    serve(&b, "postMessage(new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(5) + '|' + new Intl.NumberFormat('en-US', { style: 'percent' }).format(0.5) + '|' + typeof Intl.ListFormat);");
+    assert!(pump_until(&b, "seen !== null"), "no answer");
+    assert_eq!(ev(&b, "String(seen)"), "$5.00|50%|function");
+}
