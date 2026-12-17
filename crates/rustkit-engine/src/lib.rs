@@ -933,6 +933,8 @@ mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(all(test, feature = "headless"))]
+mod observer_tick_skip_tests;
+#[cfg(all(test, feature = "headless"))]
 mod offscreen_animation_frame_tests;
 #[cfg(test)]
 mod offset_parent_tests;
