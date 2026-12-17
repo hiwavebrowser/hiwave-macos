@@ -2005,9 +2005,9 @@ mod replay_proxy_tests {
                         .and_then(|u| u.path().strip_prefix("/r").and_then(|c| c.parse::<u16>().ok()));
                     let reply = match code {
                         Some(code) => format!(
-                            "HTTP/1.1 {code} Redirect\r\nlocation: http://a.test/landed?k={code}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            "HTTP/1.1 {code} Redirect\r\nlocation: http://a.test/landed?k={code}\r\naccess-control-allow-origin: *\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
                         ),
-                        None => "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string(),
+                        None => "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\naccess-control-allow-origin: *\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string(),
                     };
                     let _ = sock.write_all(reply.as_bytes()).await;
                 });
