@@ -1,0 +1,4974 @@
+{
+ "what": "MotionMark 1.3.2 on aftermath, 2026-12-16/17: full-suite runs and fixed-complexity per-frame stage medians (tools/stress/frame_stages.py); see MOTIONMARK-GAP.md",
+ "full_runs": [
+  {
+   "label": "full-ch-1",
+   "engine": "chrome",
+   "score": 12142.332418795942,
+   "sub_scores": {
+    "Multiply": 8325,
+    "Canvas Arcs": 49556.81314128303,
+    "Leaves": 7669.690141645307,
+    "Paths": 121892.112701527,
+    "Canvas Lines": 116553.00285261575,
+    "Images": 1250.3342564897555,
+    "Design": 1299.6374800898025,
+    "Suits": 6468.50750247071
+   },
+   "design_ramps": [
+    1305.33,
+    1380.96,
+    1172.35,
+    1362.96,
+    1318.72,
+    1238.05,
+    1351.69,
+    1157.41,
+    1091.67,
+    1341.58
+   ],
+   "started": "2026-12-16T23:03:46-05:00",
+   "load_before": 1.63,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "label": "full-ch-2",
+   "engine": "chrome",
+   "score": 12067.898555737662,
+   "sub_scores": {
+    "Multiply": 8325,
+    "Canvas Arcs": 49152.09085908106,
+    "Leaves": 7632.406607344651,
+    "Paths": 122214.51311387827,
+    "Canvas Lines": 115772.75706490208,
+    "Images": 1205.8440487414043,
+    "Design": 1307.4273182073007,
+    "Suits": 6456.952790850233
+   },
+   "design_ramps": [
+    1553.14,
+    1360.62,
+    1241.57,
+    1509.85,
+    1313.21,
+    1342.62,
+    1380.95,
+    1337.05,
+    1270.63,
+    1330.01
+   ],
+   "started": "2026-12-16T23:16:31-05:00",
+   "load_before": 1.18,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "label": "full-ch-3",
+   "engine": "chrome",
+   "score": 12057.031867870164,
+   "sub_scores": {
+    "Multiply": 8325,
+    "Canvas Arcs": 49799.52129022582,
+    "Leaves": 7650.3058331122475,
+    "Paths": 122755.61600744429,
+    "Canvas Lines": 116554.23703227329,
+    "Images": 1234.1258383567083,
+    "Design": 1233.23918072384,
+    "Suits": 6466.344944072178
+   },
+   "design_ramps": [
+    1107.84,
+    1236.14,
+    1295.68,
+    1225.56,
+    1142.24,
+    1232.78,
+    1602.78,
+    1273.62,
+    1284.04,
+    1097.48
+   ],
+   "started": "2026-12-16T23:29:14-05:00",
+   "load_before": 1.46,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "label": "full-hw-1",
+   "engine": "hiwave-headless",
+   "score": 396.4015200040244,
+   "sub_scores": {
+    "Multiply": 160.2546266879947,
+    "Canvas Arcs": 1023.4661184494045,
+    "Leaves": 1005.8708825407955,
+    "Paths": 3357.3308300752574,
+    "Canvas Lines": 1962.0034912682086,
+    "Images": 47.92461751193457,
+    "Design": 11.202707224475457,
+    "Suits": 1044.9142443316046
+   },
+   "design_ramps": [
+    157,
+    27,
+    180,
+    41.11,
+    41.77,
+    48.69,
+    47.61,
+    46.73,
+    63.49,
+    49.4
+   ],
+   "started": "2026-12-16T22:56:39-05:00",
+   "load_before": 1.89,
+   "binary_sha1": "4126d1da4bcc"
+  },
+  {
+   "label": "full-hw-2",
+   "engine": "hiwave-headless",
+   "score": 290.21065365873056,
+   "sub_scores": {
+    "Multiply": 145.92411417769372,
+    "Canvas Arcs": 1017.6093252844915,
+    "Leaves": 1002.6673193427123,
+    "Paths": 3442.0503735540346,
+    "Canvas Lines": 2123.0789395962424,
+    "Images": 48.0604521373415,
+    "Design": 1,
+    "Suits": 962.2116062764553
+   },
+   "design_ramps": [
+    1,
+    26,
+    1,
+    1,
+    17.13,
+    14.13,
+    18.42,
+    16.19,
+    13.26,
+    14.98
+   ],
+   "started": "2026-12-16T23:09:51-05:00",
+   "load_before": 2.2,
+   "binary_sha1": "4126d1da4bcc"
+  },
+  {
+   "label": "full-hw-3",
+   "engine": "hiwave-headless",
+   "score": 287.9297760470497,
+   "sub_scores": {
+    "Multiply": 124.52628841924255,
+    "Canvas Arcs": 1005.3457231049609,
+    "Leaves": 992.4627217963406,
+    "Paths": 3403.248593231243,
+    "Canvas Lines": 1977.5312475945748,
+    "Images": 54.12387005817609,
+    "Design": 1,
+    "Suits": 1043.7490251931965
+   },
+   "design_ramps": [
+    22,
+    430.3,
+    91,
+    1,
+    79,
+    19,
+    14,
+    15,
+    10.95,
+    18.41
+   ],
+   "started": "2026-12-16T23:22:36-05:00",
+   "load_before": 2.04,
+   "binary_sha1": "4126d1da4bcc"
+  }
+ ],
+ "cells": [
+  {
+   "subtest": "Multiply",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-multiply-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-16T23:49:58-05:00",
+     "load_before": 2.71,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.672504173622706,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 741,
+      "frames": 431,
+      "stages": {
+       "script_ms": 0.33,
+       "host_ms": 0.15,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 2.431,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.012,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.684,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.075,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.052,
+       "present_ms": 0.0,
+       "other_ms": 1.692,
+       "busy_ms": 5.21,
+       "wait_ms": 11.432
+      },
+      "frame_interval_ms": 16.6575,
+      "script_less_raster_ms": 0.33,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.182,
+      "host_less_raster_ms": 0.15,
+      "host_calls_per_frame": 43.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 30.0,
+        "ms": 0.1515,
+        "us_per_call": 5.048
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0014,
+        "us_per_call": 0.123
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0003,
+        "us_per_call": 0.167
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-multiply-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-16T23:50:51-05:00",
+     "load_before": 1.76,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.666666666666668,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.074,
+       "style": 0.129,
+       "layout": 0.001,
+       "paint": 0.188,
+       "main_other": 0.176,
+       "compositor": 0.612,
+       "raster_workers": 0.0,
+       "gpu_main": 0.2355,
+       "display": 0.456
+      },
+      "frame_interval_ms": 16.664,
+      "main_busy_ms": 0.574
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Multiply",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-multiply-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-16T23:52:04-05:00",
+     "load_before": 1.38,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.674991652754592,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 741,
+      "frames": 429,
+      "stages": {
+       "script_ms": 1.993,
+       "host_ms": 1.077,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 2.208,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.033,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.454,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.068,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.047,
+       "present_ms": 0.0,
+       "other_ms": 1.454,
+       "busy_ms": 6.348,
+       "wait_ms": 10.06
+      },
+      "frame_interval_ms": 16.6585,
+      "script_less_raster_ms": 1.993,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.915,
+      "host_less_raster_ms": 1.077,
+      "host_calls_per_frame": 313.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 300.69,
+        "ms": 1.0804,
+        "us_per_call": 3.593
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.02,
+        "ms": 0.0012,
+        "us_per_call": 0.112
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0003,
+        "us_per_call": 0.17
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-multiply-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-16T23:54:13-05:00",
+     "load_before": 1.12,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.669949916527546,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 740,
+      "frames": 429,
+      "stages": {
+       "script_ms": 1.988,
+       "host_ms": 1.065,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 2.322,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.033,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.507,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.078,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.053,
+       "present_ms": 0.0,
+       "other_ms": 1.498,
+       "busy_ms": 6.605,
+       "wait_ms": 9.896
+      },
+      "frame_interval_ms": 16.6765,
+      "script_less_raster_ms": 1.988,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.921,
+      "host_less_raster_ms": 1.065,
+      "host_calls_per_frame": 313.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 300.69,
+        "ms": 1.0683,
+        "us_per_call": 3.553
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.02,
+        "ms": 0.0015,
+        "us_per_call": 0.135
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0006,
+        "us_per_call": 0.299
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-multiply-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-16T23:52:56-05:00",
+     "load_before": 1.17,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.2215,
+       "style": 0.324,
+       "layout": 0.001,
+       "paint": 0.564,
+       "main_other": 0.201,
+       "compositor": 0.6205,
+       "raster_workers": 0.0,
+       "gpu_main": 0.305,
+       "display": 0.499
+      },
+      "frame_interval_ms": 16.6735,
+      "main_busy_ms": 1.318
+     }
+    },
+    {
+     "label": "fs-multiply-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-16T23:55:06-05:00",
+     "load_before": 0.73,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.2215,
+       "style": 0.334,
+       "layout": 0.001,
+       "paint": 0.5515,
+       "main_other": 0.189,
+       "compositor": 0.6165,
+       "raster_workers": 0.0,
+       "gpu_main": 0.312,
+       "display": 0.515
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 1.298
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Multiply",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-multiply-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-16T23:56:23-05:00",
+     "load_before": 0.82,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 34.52700460829493,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 272,
+      "frames": 149,
+      "stages": {
+       "script_ms": 27.683,
+       "host_ms": 15.849,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 37.921,
+       "layout_ms": 0.247,
+       "display_list_ms": 0.236,
+       "snapshot_ms": 0.002,
+       "svg_ms": 0.359,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.193,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.124,
+       "present_ms": 0.0,
+       "other_ms": 1.788,
+       "busy_ms": 68.417,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 68.4285,
+      "script_less_raster_ms": 27.683,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 11.831,
+      "host_less_raster_ms": 15.849,
+      "host_calls_per_frame": 6022.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 6000.0,
+        "ms": 15.8871,
+        "us_per_call": 2.648
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 17.95,
+        "ms": 0.0013,
+        "us_per_call": 0.074
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 3.97,
+        "ms": 0.0007,
+        "us_per_call": 0.181
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-multiply-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-16T23:58:44-05:00",
+     "load_before": 1.33,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 35.007751756440285,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 261,
+      "frames": 147,
+      "stages": {
+       "script_ms": 28.085,
+       "host_ms": 16.153,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 38.332,
+       "layout_ms": 0.268,
+       "display_list_ms": 0.239,
+       "snapshot_ms": 0.002,
+       "svg_ms": 0.366,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.187,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.12,
+       "present_ms": 0.0,
+       "other_ms": 1.828,
+       "busy_ms": 69.296,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 69.3065,
+      "script_less_raster_ms": 28.085,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 11.962,
+      "host_less_raster_ms": 16.153,
+      "host_calls_per_frame": 6022.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 6000.0,
+        "ms": 16.1908,
+        "us_per_call": 2.698
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 17.95,
+        "ms": 0.0014,
+        "us_per_call": 0.076
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 3.97,
+        "ms": 0.0007,
+        "us_per_call": 0.178
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-multiply-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-16T23:57:21-05:00",
+     "load_before": 2.16,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.7845,
+       "style": 0.9965,
+       "layout": 0.001,
+       "paint": 1.738,
+       "main_other": 0.141,
+       "compositor": 0.557,
+       "raster_workers": 0.0,
+       "gpu_main": 0.7705,
+       "display": 0.3305
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 3.6975
+     }
+    },
+    {
+     "label": "fs-multiply-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-16T23:59:42-05:00",
+     "load_before": 1.19,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.669165739710788,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.808,
+       "style": 0.981,
+       "layout": 0.001,
+       "paint": 1.712,
+       "main_other": 0.135,
+       "compositor": 0.548,
+       "raster_workers": 0.0,
+       "gpu_main": 0.7615,
+       "display": 0.3205
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 3.756
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Canvas Arcs",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-arcs-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T02:12:46-05:00",
+     "load_before": 2.35,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.690401337792643,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 742,
+      "frames": 432,
+      "stages": {
+       "script_ms": 0.316,
+       "host_ms": 0.056,
+       "canvas_raster_ms": 0.557,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.581,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.203,
+       "busy_ms": 1.104,
+       "wait_ms": 15.402
+      },
+      "frame_interval_ms": 16.606,
+      "script_less_raster_ms": -0.236,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 11.0,
+      "js_ms": 0.259,
+      "host_less_raster_ms": -0.499,
+      "host_calls_per_frame": 65.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 9.0,
+        "ms": 0.0143,
+        "us_per_call": 1.585
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 9.0,
+        "ms": 0.0106,
+        "us_per_call": 1.177
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 10.0,
+        "ms": 0.0056,
+        "us_per_call": 0.558
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 10.0,
+        "ms": 0.0053,
+        "us_per_call": 0.528
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 9.0,
+        "ms": 0.0052,
+        "us_per_call": 0.575
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0045,
+        "us_per_call": 4.52
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 1.0,
+        "ms": 0.0037,
+        "us_per_call": 3.651
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 1.0,
+        "ms": 0.0026,
+        "us_per_call": 2.598
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0019,
+        "us_per_call": 0.172
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 2.0,
+        "ms": 0.0015,
+        "us_per_call": 0.763
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0008,
+        "us_per_call": 0.424
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-arcs-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T02:14:23-05:00",
+     "load_before": 2.87,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.052,
+       "style": 0.01,
+       "layout": 0.001,
+       "paint": 0.072,
+       "main_other": 0.222,
+       "compositor": 0.411,
+       "raster_workers": 0.0,
+       "gpu_main": 0.245,
+       "display": 0.422
+      },
+      "frame_interval_ms": 16.668,
+      "main_busy_ms": 0.36
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Canvas Arcs",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-arcs-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T02:15:40-05:00",
+     "load_before": 1.7,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.69160267111853,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 742,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.0865,
+       "host_ms": 0.278,
+       "canvas_raster_ms": 2.9025,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 2.9525,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.184,
+       "busy_ms": 4.2775,
+       "wait_ms": 12.2135
+      },
+      "frame_interval_ms": 16.609,
+      "script_less_raster_ms": -1.8185,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 101.0,
+      "js_ms": 0.8045,
+      "host_less_raster_ms": -2.611,
+      "host_calls_per_frame": 533.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 81.0,
+        "ms": 0.0809,
+        "us_per_call": 0.998
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 81.0,
+        "ms": 0.055,
+        "us_per_call": 0.679
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 100.0,
+        "ms": 0.0334,
+        "us_per_call": 0.334
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 100.0,
+        "ms": 0.0318,
+        "us_per_call": 0.318
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 19.0,
+        "ms": 0.0268,
+        "us_per_call": 1.411
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 81.0,
+        "ms": 0.0267,
+        "us_per_call": 0.33
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 19.0,
+        "ms": 0.0147,
+        "us_per_call": 0.771
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 38.0,
+        "ms": 0.0127,
+        "us_per_call": 0.335
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0114,
+        "us_per_call": 11.379
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0017,
+        "us_per_call": 0.157
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0008,
+        "us_per_call": 0.392
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-arcs-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T02:17:49-05:00",
+     "load_before": 1.14,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.69337228714524,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.118,
+       "host_ms": 0.284,
+       "canvas_raster_ms": 2.9535,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 3.0095,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.182,
+       "busy_ms": 4.363,
+       "wait_ms": 12.1815
+      },
+      "frame_interval_ms": 16.58,
+      "script_less_raster_ms": -1.8555,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 101.0,
+      "js_ms": 0.8375,
+      "host_less_raster_ms": -2.67,
+      "host_calls_per_frame": 533.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 81.0,
+        "ms": 0.0797,
+        "us_per_call": 0.984
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 81.0,
+        "ms": 0.0565,
+        "us_per_call": 0.698
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 100.0,
+        "ms": 0.0339,
+        "us_per_call": 0.339
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 100.0,
+        "ms": 0.0319,
+        "us_per_call": 0.319
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 81.0,
+        "ms": 0.0271,
+        "us_per_call": 0.335
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 19.0,
+        "ms": 0.026,
+        "us_per_call": 1.367
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 19.0,
+        "ms": 0.0149,
+        "us_per_call": 0.785
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 38.0,
+        "ms": 0.0124,
+        "us_per_call": 0.327
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0116,
+        "us_per_call": 11.554
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0016,
+        "us_per_call": 0.148
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0007,
+        "us_per_call": 0.357
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-arcs-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T02:16:32-05:00",
+     "load_before": 1.3,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66583333333333,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.092,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.07,
+       "main_other": 0.2305,
+       "compositor": 0.409,
+       "raster_workers": 0.0,
+       "gpu_main": 0.41,
+       "display": 0.411
+      },
+      "frame_interval_ms": 16.6725,
+      "main_busy_ms": 0.411
+     }
+    },
+    {
+     "label": "fs-arcs-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T02:18:42-05:00",
+     "load_before": 1.43,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6625,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.085,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.063,
+       "main_other": 0.2035,
+       "compositor": 0.39,
+       "raster_workers": 0.0,
+       "gpu_main": 0.3815,
+       "display": 0.3845
+      },
+      "frame_interval_ms": 16.669,
+      "main_busy_ms": 0.36
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Canvas Arcs",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-arcs-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T02:19:59-05:00",
+     "load_before": 1.49,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.87312710911136,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 1010,
+      "frames": 595,
+      "stages": {
+       "script_ms": 3.365,
+       "host_ms": 0.938,
+       "canvas_raster_ms": 11.596,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 11.687,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.001,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.082,
+       "busy_ms": 15.123,
+       "wait_ms": 1.436
+      },
+      "frame_interval_ms": 16.627,
+      "script_less_raster_ms": -8.238,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 1001.0,
+      "js_ms": 2.427,
+      "host_less_raster_ms": -10.661,
+      "host_calls_per_frame": 5253.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 778.76,
+        "ms": 0.2422,
+        "us_per_call": 0.311
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 778.76,
+        "ms": 0.1767,
+        "us_per_call": 0.227
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 1023.33,
+        "ms": 0.1144,
+        "us_per_call": 0.112
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 1023.33,
+        "ms": 0.1099,
+        "us_per_call": 0.107
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 244.58,
+        "ms": 0.0971,
+        "us_per_call": 0.397
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 778.76,
+        "ms": 0.0917,
+        "us_per_call": 0.118
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 244.58,
+        "ms": 0.0549,
+        "us_per_call": 0.225
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 489.15,
+        "ms": 0.0507,
+        "us_per_call": 0.104
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.02,
+        "ms": 0.0241,
+        "us_per_call": 23.508
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.16,
+        "ms": 0.0009,
+        "us_per_call": 0.084
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.05,
+        "ms": 0.0003,
+        "us_per_call": 0.147
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-arcs-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T02:22:19-05:00",
+     "load_before": 0.64,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.865534308211473,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 1010,
+      "frames": 594,
+      "stages": {
+       "script_ms": 3.3535,
+       "host_ms": 0.923,
+       "canvas_raster_ms": 11.563,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 11.654,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.001,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.082,
+       "busy_ms": 15.0815,
+       "wait_ms": 1.463
+      },
+      "frame_interval_ms": 16.646,
+      "script_less_raster_ms": -8.1915,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 1001.0,
+      "js_ms": 2.4275,
+      "host_less_raster_ms": -10.635,
+      "host_calls_per_frame": 5253.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 778.76,
+        "ms": 0.2388,
+        "us_per_call": 0.307
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 778.76,
+        "ms": 0.1742,
+        "us_per_call": 0.224
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 1023.33,
+        "ms": 0.1121,
+        "us_per_call": 0.11
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 1023.33,
+        "ms": 0.1093,
+        "us_per_call": 0.107
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 244.58,
+        "ms": 0.097,
+        "us_per_call": 0.396
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 778.76,
+        "ms": 0.0846,
+        "us_per_call": 0.109
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 244.58,
+        "ms": 0.0542,
+        "us_per_call": 0.222
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 489.15,
+        "ms": 0.0508,
+        "us_per_call": 0.104
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.02,
+        "ms": 0.0247,
+        "us_per_call": 24.124
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.16,
+        "ms": 0.001,
+        "us_per_call": 0.086
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.05,
+        "ms": 0.0003,
+        "us_per_call": 0.167
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-arcs-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T02:20:56-05:00",
+     "load_before": 1.22,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.451,
+       "style": 0.008,
+       "layout": 0.001,
+       "paint": 0.059,
+       "main_other": 0.2745,
+       "compositor": 0.367,
+       "raster_workers": 0.0,
+       "gpu_main": 1.484,
+       "display": 0.372
+      },
+      "frame_interval_ms": 16.6705,
+      "main_busy_ms": 0.789
+     }
+    },
+    {
+     "label": "fs-arcs-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T02:23:16-05:00",
+     "load_before": 0.37,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66749721913237,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.472,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.063,
+       "main_other": 0.287,
+       "compositor": 0.388,
+       "raster_workers": 0.0,
+       "gpu_main": 1.5125,
+       "display": 0.402
+      },
+      "frame_interval_ms": 16.67,
+      "main_busy_ms": 0.828
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Leaves",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-leaves-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:01:06-05:00",
+     "load_before": 0.95,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.686727879799665,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 744,
+      "frames": 434,
+      "stages": {
+       "script_ms": 0.6565,
+       "host_ms": 0.2625,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 0.406,
+       "layout_ms": 0.014,
+       "display_list_ms": 0.044,
+       "snapshot_ms": 0.003,
+       "svg_ms": 0.009,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.217,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.151,
+       "present_ms": 0.0,
+       "other_ms": 0.427,
+       "busy_ms": 1.813,
+       "wait_ms": 14.603
+      },
+      "frame_interval_ms": 16.526,
+      "script_less_raster_ms": 0.6565,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.402,
+      "host_less_raster_ms": 0.2625,
+      "host_calls_per_frame": 33.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 20.75,
+        "ms": 0.2436,
+        "us_per_call": 11.736
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0018,
+        "us_per_call": 0.167
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0011,
+        "us_per_call": 0.566
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-leaves-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:01:59-05:00",
+     "load_before": 1.24,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66831385642738,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.094,
+       "style": 0.088,
+       "layout": 0.002,
+       "paint": 0.179,
+       "main_other": 0.2045,
+       "compositor": 0.708,
+       "raster_workers": 0.0,
+       "gpu_main": 0.492,
+       "display": 0.489
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 0.579
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Leaves",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-leaves-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:03:16-05:00",
+     "load_before": 1.07,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.670784641068447,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 433,
+      "stages": {
+       "script_ms": 2.784,
+       "host_ms": 1.397,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 1.157,
+       "layout_ms": 0.023,
+       "display_list_ms": 0.147,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.004,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.102,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.073,
+       "present_ms": 0.0,
+       "other_ms": 0.4,
+       "busy_ms": 4.626,
+       "wait_ms": 11.933
+      },
+      "frame_interval_ms": 16.626,
+      "script_less_raster_ms": 2.784,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 1.389,
+      "host_less_raster_ms": 1.397,
+      "host_calls_per_frame": 221.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 207.46,
+        "ms": 1.4103,
+        "us_per_call": 6.798
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0015,
+        "us_per_call": 0.138
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0005,
+        "us_per_call": 0.269
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-leaves-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T00:05:26-05:00",
+     "load_before": 1.13,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.66914858096828,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 744,
+      "frames": 433,
+      "stages": {
+       "script_ms": 2.748,
+       "host_ms": 1.384,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 1.144,
+       "layout_ms": 0.023,
+       "display_list_ms": 0.146,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.004,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.097,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.07,
+       "present_ms": 0.0,
+       "other_ms": 0.396,
+       "busy_ms": 4.56,
+       "wait_ms": 12.03
+      },
+      "frame_interval_ms": 16.643,
+      "script_less_raster_ms": 2.748,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 1.364,
+      "host_less_raster_ms": 1.384,
+      "host_calls_per_frame": 221.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 207.46,
+        "ms": 1.3907,
+        "us_per_call": 6.704
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0014,
+        "us_per_call": 0.129
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0005,
+        "us_per_call": 0.225
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-leaves-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:04:08-05:00",
+     "load_before": 0.99,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66828046744574,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.23,
+       "style": 0.248,
+       "layout": 0.015,
+       "paint": 1.5885,
+       "main_other": 0.307,
+       "compositor": 0.812,
+       "raster_workers": 0.0,
+       "gpu_main": 0.539,
+       "display": 0.4515
+      },
+      "frame_interval_ms": 16.67,
+      "main_busy_ms": 2.413
+     }
+    },
+    {
+     "label": "fs-leaves-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T00:06:19-05:00",
+     "load_before": 1.11,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.665,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.24,
+       "style": 0.251,
+       "layout": 0.016,
+       "paint": 1.626,
+       "main_other": 0.318,
+       "compositor": 0.8615,
+       "raster_workers": 0.0,
+       "gpu_main": 0.5575,
+       "display": 0.459
+      },
+      "frame_interval_ms": 16.673,
+      "main_busy_ms": 2.4775
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Leaves",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-leaves-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:07:37-05:00",
+     "load_before": 1.09,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.895197294250284,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 582,
+      "frames": 335,
+      "stages": {
+       "script_ms": 24.243,
+       "host_ms": 12.889,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 5.918,
+       "layout_ms": 0.098,
+       "display_list_ms": 0.606,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.015,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.223,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.145,
+       "present_ms": 0.0,
+       "other_ms": 1.236,
+       "busy_ms": 32.321,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 32.3345,
+      "script_less_raster_ms": 24.243,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 11.356,
+      "host_less_raster_ms": 12.889,
+      "host_calls_per_frame": 4168.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 3766.44,
+        "ms": 11.7513,
+        "us_per_call": 3.12
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 16.69,
+        "ms": 0.0011,
+        "us_per_call": 0.065
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 3.62,
+        "ms": 0.0005,
+        "us_per_call": 0.148
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-leaves-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T00:09:58-05:00",
+     "load_before": 0.87,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.884999999999998,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 552,
+      "frames": 318,
+      "stages": {
+       "script_ms": 24.506,
+       "host_ms": 13.105,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 6.1115,
+       "layout_ms": 0.097,
+       "display_list_ms": 0.624,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.015,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.231,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.154,
+       "present_ms": 0.0,
+       "other_ms": 1.288,
+       "busy_ms": 32.869,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 32.881,
+      "script_less_raster_ms": 24.506,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 11.3815,
+      "host_less_raster_ms": 13.105,
+      "host_calls_per_frame": 4172.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 3982.45,
+        "ms": 12.6039,
+        "us_per_call": 3.165
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 17.42,
+        "ms": 0.0011,
+        "us_per_call": 0.065
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 3.83,
+        "ms": 0.0006,
+        "us_per_call": 0.163
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-leaves-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:08:34-05:00",
+     "load_before": 0.83,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.51,
+       "style": 0.549,
+       "layout": 0.017,
+       "paint": 0.953,
+       "main_other": 0.475,
+       "compositor": 0.952,
+       "raster_workers": 0.0,
+       "gpu_main": 1.232,
+       "display": 0.1895
+      },
+      "frame_interval_ms": 16.671,
+      "main_busy_ms": 2.5385
+     }
+    },
+    {
+     "label": "fs-leaves-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T00:10:56-05:00",
+     "load_before": 0.98,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.571,
+       "style": 0.664,
+       "layout": 0.021,
+       "paint": 1.1315,
+       "main_other": 0.574,
+       "compositor": 1.1175,
+       "raster_workers": 0.0,
+       "gpu_main": 1.496,
+       "display": 0.203
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 2.965
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Paths",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-paths-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T05:12:18-05:00",
+     "load_before": 1.55,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.707324414715718,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 741,
+      "frames": 432,
+      "stages": {
+       "script_ms": 0.297,
+       "host_ms": 0.043,
+       "canvas_raster_ms": 0.088,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.113,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.2025,
+       "busy_ms": 0.6115,
+       "wait_ms": 15.9775
+      },
+      "frame_interval_ms": 16.69,
+      "script_less_raster_ms": 0.2095,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 8.0,
+      "js_ms": 0.254,
+      "host_less_raster_ms": -0.045,
+      "host_calls_per_frame": 59.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 6.79,
+        "ms": 0.0095,
+        "us_per_call": 1.405
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 6.79,
+        "ms": 0.0088,
+        "us_per_call": 1.298
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 7.79,
+        "ms": 0.0044,
+        "us_per_call": 0.564
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0041,
+        "us_per_call": 4.076
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 6.79,
+        "ms": 0.0039,
+        "us_per_call": 0.572
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 6.79,
+        "ms": 0.0038,
+        "us_per_call": 0.556
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 5.0,
+        "ms": 0.0026,
+        "us_per_call": 0.523
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0019,
+        "us_per_call": 0.173
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "bezierCurveTo",
+        "calls": 2.0,
+        "ms": 0.0018,
+        "us_per_call": 0.88
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "quadraticCurveTo",
+        "calls": 2.0,
+        "ms": 0.0015,
+        "us_per_call": 0.753
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0009,
+        "us_per_call": 0.425
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-paths-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T05:13:11-05:00",
+     "load_before": 1.3,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.666666666666668,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.057,
+       "style": 0.01,
+       "layout": 0.001,
+       "paint": 0.08,
+       "main_other": 0.245,
+       "compositor": 0.4195,
+       "raster_workers": 0.0,
+       "gpu_main": 0.2295,
+       "display": 0.464
+      },
+      "frame_interval_ms": 16.669,
+      "main_busy_ms": 0.398
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Paths",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-paths-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T05:14:23-05:00",
+     "load_before": 1.16,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.697658862876256,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 742,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.281,
+       "host_ms": 0.261,
+       "canvas_raster_ms": 0.768,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.807,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.194,
+       "busy_ms": 2.285,
+       "wait_ms": 14.578
+      },
+      "frame_interval_ms": 16.898,
+      "script_less_raster_ms": 0.5125,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 46.0,
+      "js_ms": 1.02,
+      "host_less_raster_ms": -0.5035,
+      "host_calls_per_frame": 344.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 46.8,
+        "ms": 0.0657,
+        "us_per_call": 1.403
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 46.8,
+        "ms": 0.0482,
+        "us_per_call": 1.03
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 47.8,
+        "ms": 0.0246,
+        "us_per_call": 0.515
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 46.8,
+        "ms": 0.0242,
+        "us_per_call": 0.516
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 46.8,
+        "ms": 0.0238,
+        "us_per_call": 0.51
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 44.0,
+        "ms": 0.0224,
+        "us_per_call": 0.509
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "quadraticCurveTo",
+        "calls": 34.0,
+        "ms": 0.0212,
+        "us_per_call": 0.624
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "bezierCurveTo",
+        "calls": 21.0,
+        "ms": 0.0145,
+        "us_per_call": 0.689
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.007,
+        "us_per_call": 7.011
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0019,
+        "us_per_call": 0.171
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0008,
+        "us_per_call": 0.398
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-paths-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T05:16:32-05:00",
+     "load_before": 1.09,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.695852842809366,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 742,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.27,
+       "host_ms": 0.258,
+       "canvas_raster_ms": 0.759,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.795,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.205,
+       "busy_ms": 2.281,
+       "wait_ms": 14.447
+      },
+      "frame_interval_ms": 16.665,
+      "script_less_raster_ms": 0.488,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 46.0,
+      "js_ms": 1.008,
+      "host_less_raster_ms": -0.4985,
+      "host_calls_per_frame": 344.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 46.8,
+        "ms": 0.0658,
+        "us_per_call": 1.407
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 46.8,
+        "ms": 0.0472,
+        "us_per_call": 1.009
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 46.8,
+        "ms": 0.0241,
+        "us_per_call": 0.516
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 47.8,
+        "ms": 0.0236,
+        "us_per_call": 0.493
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 46.8,
+        "ms": 0.0212,
+        "us_per_call": 0.453
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 44.0,
+        "ms": 0.0209,
+        "us_per_call": 0.476
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "quadraticCurveTo",
+        "calls": 34.0,
+        "ms": 0.0205,
+        "us_per_call": 0.602
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "bezierCurveTo",
+        "calls": 21.0,
+        "ms": 0.0137,
+        "us_per_call": 0.65
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0074,
+        "us_per_call": 7.375
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0018,
+        "us_per_call": 0.164
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0009,
+        "us_per_call": 0.432
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-paths-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T05:15:15-05:00",
+     "load_before": 0.92,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66583333333333,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.0705,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.065,
+       "main_other": 0.2145,
+       "compositor": 0.389,
+       "raster_workers": 0.0,
+       "gpu_main": 0.303,
+       "display": 0.397
+      },
+      "frame_interval_ms": 16.672,
+      "main_busy_ms": 0.3615
+     }
+    },
+    {
+     "label": "fs-paths-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T05:17:24-05:00",
+     "load_before": 1.19,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.665,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.075,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.07,
+       "main_other": 0.2265,
+       "compositor": 0.412,
+       "raster_workers": 0.0,
+       "gpu_main": 0.3195,
+       "display": 0.4125
+      },
+      "frame_interval_ms": 16.673,
+      "main_busy_ms": 0.382
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Paths",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-paths-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T05:18:41-05:00",
+     "load_before": 0.87,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.716822742474918,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 1040,
+      "frames": 609,
+      "stages": {
+       "script_ms": 3.534,
+       "host_ms": 0.791,
+       "canvas_raster_ms": 2.746,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 2.808,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.001,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.082,
+       "busy_ms": 6.431,
+       "wait_ms": 10.208
+      },
+      "frame_interval_ms": 16.665,
+      "script_less_raster_ms": 0.788,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 497.0,
+      "js_ms": 2.748,
+      "host_less_raster_ms": -1.958,
+      "host_calls_per_frame": 3499.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 496.83,
+        "ms": 0.1957,
+        "us_per_call": 0.394
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 496.83,
+        "ms": 0.1646,
+        "us_per_call": 0.331
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 497.83,
+        "ms": 0.0854,
+        "us_per_call": 0.172
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 524.55,
+        "ms": 0.0812,
+        "us_per_call": 0.155
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 496.83,
+        "ms": 0.0811,
+        "us_per_call": 0.163
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 496.83,
+        "ms": 0.0772,
+        "us_per_call": 0.155
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "quadraticCurveTo",
+        "calls": 254.23,
+        "ms": 0.0493,
+        "us_per_call": 0.194
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "bezierCurveTo",
+        "calls": 225.09,
+        "ms": 0.0454,
+        "us_per_call": 0.201
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0152,
+        "us_per_call": 15.139
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.03,
+        "ms": 0.0013,
+        "us_per_call": 0.116
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.01,
+        "ms": 0.0004,
+        "us_per_call": 0.201
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-paths-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T05:21:02-05:00",
+     "load_before": 1.4,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.729386160714288,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 1038,
+      "frames": 609,
+      "stages": {
+       "script_ms": 3.521,
+       "host_ms": 0.79,
+       "canvas_raster_ms": 2.689,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 2.752,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.001,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.079,
+       "busy_ms": 6.357,
+       "wait_ms": 10.299
+      },
+      "frame_interval_ms": 16.6645,
+      "script_less_raster_ms": 0.829,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 497.0,
+      "js_ms": 2.732,
+      "host_less_raster_ms": -1.897,
+      "host_calls_per_frame": 3499.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 496.83,
+        "ms": 0.1951,
+        "us_per_call": 0.393
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 496.83,
+        "ms": 0.158,
+        "us_per_call": 0.318
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 497.83,
+        "ms": 0.083,
+        "us_per_call": 0.167
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 524.55,
+        "ms": 0.0814,
+        "us_per_call": 0.155
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 496.83,
+        "ms": 0.0793,
+        "us_per_call": 0.16
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 496.83,
+        "ms": 0.077,
+        "us_per_call": 0.155
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "quadraticCurveTo",
+        "calls": 254.23,
+        "ms": 0.0484,
+        "us_per_call": 0.191
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "bezierCurveTo",
+        "calls": 225.09,
+        "ms": 0.0446,
+        "us_per_call": 0.198
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0147,
+        "us_per_call": 14.675
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.03,
+        "ms": 0.0014,
+        "us_per_call": 0.125
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.01,
+        "ms": 0.0004,
+        "us_per_call": 0.216
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-paths-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T05:19:38-05:00",
+     "load_before": 0.95,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.666666666666668,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.285,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.062,
+       "main_other": 0.269,
+       "compositor": 0.377,
+       "raster_workers": 0.0,
+       "gpu_main": 0.821,
+       "display": 0.379
+      },
+      "frame_interval_ms": 16.668,
+      "main_busy_ms": 0.622
+     }
+    },
+    {
+     "label": "fs-paths-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T05:22:30-05:00",
+     "load_before": 2.8,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.668333333333337,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.311,
+       "style": 0.011,
+       "layout": 0.002,
+       "paint": 0.084,
+       "main_other": 0.3345,
+       "compositor": 0.455,
+       "raster_workers": 0.0,
+       "gpu_main": 0.921,
+       "display": 0.486
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 0.7465
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Canvas Lines",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-lines-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T02:24:40-05:00",
+     "load_before": 1.33,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.689833055091817,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 432,
+      "stages": {
+       "script_ms": 0.5465,
+       "host_ms": 0.116,
+       "canvas_raster_ms": 0.684,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.7115,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.1985,
+       "busy_ms": 1.4575,
+       "wait_ms": 15.0805
+      },
+      "frame_interval_ms": 16.575,
+      "script_less_raster_ms": -0.132,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 23.0,
+      "js_ms": 0.431,
+      "host_less_raster_ms": -0.565,
+      "host_calls_per_frame": 111.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillGradient",
+        "calls": 4.0,
+        "ms": 0.0233,
+        "us_per_call": 5.816
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 14.0,
+        "ms": 0.0168,
+        "us_per_call": 1.203
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 14.0,
+        "ms": 0.014,
+        "us_per_call": 1.001
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "gradientStop",
+        "calls": 4.0,
+        "ms": 0.0129,
+        "us_per_call": 3.218
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 8.0,
+        "ms": 0.0115,
+        "us_per_call": 1.432
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 14.0,
+        "ms": 0.0078,
+        "us_per_call": 0.555
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 11.0,
+        "ms": 0.006,
+        "us_per_call": 0.543
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 4.0,
+        "ms": 0.0052,
+        "us_per_call": 1.292
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 10.0,
+        "ms": 0.005,
+        "us_per_call": 0.5
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0047,
+        "us_per_call": 4.717
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 10.0,
+        "ms": 0.0046,
+        "us_per_call": 0.457
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 4.0,
+        "ms": 0.0028,
+        "us_per_call": 0.709
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0019,
+        "us_per_call": 0.174
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0007,
+        "us_per_call": 0.354
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-lines-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T02:25:33-05:00",
+     "load_before": 1.18,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66831385642738,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 433,
+      "stages": {
+       "script": 0.075,
+       "style": 0.01,
+       "layout": 0.001,
+       "paint": 0.076,
+       "main_other": 0.242,
+       "compositor": 0.421,
+       "raster_workers": 0.0,
+       "gpu_main": 0.275,
+       "display": 0.493
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 0.409
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Canvas Lines",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-lines-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T02:26:50-05:00",
+     "load_before": 1.04,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.699966555183945,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.8405,
+       "host_ms": 0.4235,
+       "canvas_raster_ms": 1.4145,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 1.454,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.185,
+       "busy_ms": 3.565,
+       "wait_ms": 12.984
+      },
+      "frame_interval_ms": 16.52,
+      "script_less_raster_ms": 0.038,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 113.0,
+      "js_ms": 1.4325,
+      "host_less_raster_ms": -1.0455,
+      "host_calls_per_frame": 651.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 104.0,
+        "ms": 0.092,
+        "us_per_call": 0.884
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 104.0,
+        "ms": 0.0772,
+        "us_per_call": 0.742
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 104.0,
+        "ms": 0.0457,
+        "us_per_call": 0.44
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 101.0,
+        "ms": 0.0418,
+        "us_per_call": 0.414
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 100.0,
+        "ms": 0.039,
+        "us_per_call": 0.39
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 100.0,
+        "ms": 0.038,
+        "us_per_call": 0.38
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillGradient",
+        "calls": 4.0,
+        "ms": 0.0197,
+        "us_per_call": 4.937
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "gradientStop",
+        "calls": 4.0,
+        "ms": 0.0119,
+        "us_per_call": 2.967
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 8.0,
+        "ms": 0.0101,
+        "us_per_call": 1.256
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0082,
+        "us_per_call": 8.152
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 4.0,
+        "ms": 0.0044,
+        "us_per_call": 1.093
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 4.0,
+        "ms": 0.0025,
+        "us_per_call": 0.625
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0017,
+        "us_per_call": 0.158
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0008,
+        "us_per_call": 0.406
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-lines-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T02:28:59-05:00",
+     "load_before": 1.1,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.695317725752506,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 742,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.6805,
+       "host_ms": 0.3855,
+       "canvas_raster_ms": 1.34,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 1.383,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.002,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.2055,
+       "busy_ms": 3.4205,
+       "wait_ms": 13.0475
+      },
+      "frame_interval_ms": 16.441,
+      "script_less_raster_ms": 0.071,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 113.0,
+      "js_ms": 1.2955,
+      "host_less_raster_ms": -0.9875,
+      "host_calls_per_frame": 651.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 104.0,
+        "ms": 0.0847,
+        "us_per_call": 0.815
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 104.0,
+        "ms": 0.0728,
+        "us_per_call": 0.7
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 104.0,
+        "ms": 0.0437,
+        "us_per_call": 0.42
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 101.0,
+        "ms": 0.0388,
+        "us_per_call": 0.384
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 100.0,
+        "ms": 0.0367,
+        "us_per_call": 0.367
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 100.0,
+        "ms": 0.0354,
+        "us_per_call": 0.354
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillGradient",
+        "calls": 4.0,
+        "ms": 0.0193,
+        "us_per_call": 4.821
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "gradientStop",
+        "calls": 4.0,
+        "ms": 0.0124,
+        "us_per_call": 3.097
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0096,
+        "us_per_call": 9.593
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 8.0,
+        "ms": 0.0095,
+        "us_per_call": 1.185
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 4.0,
+        "ms": 0.0043,
+        "us_per_call": 1.087
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 4.0,
+        "ms": 0.0026,
+        "us_per_call": 0.644
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0018,
+        "us_per_call": 0.167
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0009,
+        "us_per_call": 0.446
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-lines-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T02:27:42-05:00",
+     "load_before": 1.0,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.663333333333334,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.122,
+       "style": 0.01,
+       "layout": 0.001,
+       "paint": 0.078,
+       "main_other": 0.249,
+       "compositor": 0.423,
+       "raster_workers": 0.0,
+       "gpu_main": 0.3465,
+       "display": 0.506
+      },
+      "frame_interval_ms": 16.6715,
+      "main_busy_ms": 0.461
+     }
+    },
+    {
+     "label": "fs-lines-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T02:29:51-05:00",
+     "load_before": 0.97,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.109,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.065,
+       "main_other": 0.218,
+       "compositor": 0.4,
+       "raster_workers": 0.0,
+       "gpu_main": 0.332,
+       "display": 0.4205
+      },
+      "frame_interval_ms": 16.674,
+      "main_busy_ms": 0.405
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Canvas Lines",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-lines-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T02:31:08-05:00",
+     "load_before": 0.91,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.687538975501113,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 1039,
+      "frames": 609,
+      "stages": {
+       "script_ms": 4.355,
+       "host_ms": 1.029,
+       "canvas_raster_ms": 4.706,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 4.789,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.0,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.074,
+       "busy_ms": 9.22,
+       "wait_ms": 7.346
+      },
+      "frame_interval_ms": 16.619,
+      "script_less_raster_ms": -0.331,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 1013.0,
+      "js_ms": 3.326,
+      "host_less_raster_ms": -3.67,
+      "host_calls_per_frame": 6051.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 1008.9,
+        "ms": 0.2792,
+        "us_per_call": 0.277
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 1008.9,
+        "ms": 0.2011,
+        "us_per_call": 0.199
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 1008.9,
+        "ms": 0.1473,
+        "us_per_call": 0.146
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 1005.88,
+        "ms": 0.1307,
+        "us_per_call": 0.13
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 1004.88,
+        "ms": 0.1218,
+        "us_per_call": 0.121
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 1004.88,
+        "ms": 0.1179,
+        "us_per_call": 0.117
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0193,
+        "us_per_call": 19.21
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillGradient",
+        "calls": 4.02,
+        "ms": 0.0062,
+        "us_per_call": 1.536
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 8.04,
+        "ms": 0.0029,
+        "us_per_call": 0.358
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "gradientStop",
+        "calls": 4.02,
+        "ms": 0.0029,
+        "us_per_call": 0.714
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.03,
+        "ms": 0.0014,
+        "us_per_call": 0.126
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 4.02,
+        "ms": 0.0013,
+        "us_per_call": 0.315
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 4.02,
+        "ms": 0.0006,
+        "us_per_call": 0.154
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.01,
+        "ms": 0.0005,
+        "us_per_call": 0.237
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-lines-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T02:34:52-05:00",
+     "load_before": 1.34,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.68503893214683,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 1039,
+      "frames": 609,
+      "stages": {
+       "script_ms": 4.369,
+       "host_ms": 1.033,
+       "canvas_raster_ms": 4.731,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 4.809,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.0,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.075,
+       "busy_ms": 9.253,
+       "wait_ms": 7.351
+      },
+      "frame_interval_ms": 16.645,
+      "script_less_raster_ms": -0.343,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 1013.0,
+      "js_ms": 3.334,
+      "host_less_raster_ms": -3.695,
+      "host_calls_per_frame": 6051.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "strokeColor",
+        "calls": 1008.9,
+        "ms": 0.2744,
+        "us_per_call": 0.272
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "stroke",
+        "calls": 1008.9,
+        "ms": 0.2065,
+        "us_per_call": 0.205
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "beginPath",
+        "calls": 1008.9,
+        "ms": 0.145,
+        "us_per_call": 0.144
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineWidth",
+        "calls": 1005.88,
+        "ms": 0.1316,
+        "us_per_call": 0.131
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "moveTo",
+        "calls": 1004.88,
+        "ms": 0.1263,
+        "us_per_call": 0.126
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "lineTo",
+        "calls": 1004.88,
+        "ms": 0.1201,
+        "us_per_call": 0.119
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "clearRect",
+        "calls": 1.0,
+        "ms": 0.0167,
+        "us_per_call": 16.62
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillGradient",
+        "calls": 4.02,
+        "ms": 0.0063,
+        "us_per_call": 1.564
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fill",
+        "calls": 8.04,
+        "ms": 0.003,
+        "us_per_call": 0.375
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "gradientStop",
+        "calls": 4.02,
+        "ms": 0.0029,
+        "us_per_call": 0.729
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.03,
+        "ms": 0.0014,
+        "us_per_call": 0.124
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "fillColor",
+        "calls": 4.02,
+        "ms": 0.0013,
+        "us_per_call": 0.316
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "arc",
+        "calls": 4.02,
+        "ms": 0.0006,
+        "us_per_call": 0.153
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.01,
+        "ms": 0.0005,
+        "us_per_call": 0.227
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-lines-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T02:33:29-05:00",
+     "load_before": 2.41,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.66666295884316,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.569,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.063,
+       "main_other": 0.258,
+       "compositor": 0.396,
+       "raster_workers": 0.0,
+       "gpu_main": 0.824,
+       "display": 0.4005
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 0.898
+     }
+    },
+    {
+     "label": "fs-lines-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T02:35:49-05:00",
+     "load_before": 1.18,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.666666666666668,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.563,
+       "style": 0.009,
+       "layout": 0.001,
+       "paint": 0.064,
+       "main_other": 0.262,
+       "compositor": 0.393,
+       "raster_workers": 0.0,
+       "gpu_main": 0.821,
+       "display": 0.415
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 0.8985
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Images",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-images-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T05:23:54-05:00",
+     "load_before": 1.88,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.669165275459097,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 744,
+      "frames": 434,
+      "stages": {
+       "script_ms": 5.456,
+       "host_ms": 0.05,
+       "canvas_raster_ms": 0.043,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.057,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.001,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.086,
+       "busy_ms": 5.6825,
+       "wait_ms": 10.966
+      },
+      "frame_interval_ms": 16.669,
+      "script_less_raster_ms": 5.4075,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 10.0,
+      "js_ms": 5.402,
+      "host_less_raster_ms": 0.008,
+      "host_calls_per_frame": 33.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "getImageData",
+        "calls": 10.0,
+        "ms": 0.0419,
+        "us_per_call": 4.191
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "drawImage",
+        "calls": 0.14,
+        "ms": 0.0129,
+        "us_per_call": 88.825
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "putImageData",
+        "calls": 9.86,
+        "ms": 0.007,
+        "us_per_call": 0.714
+       },
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 0.29,
+        "ms": 0.0015,
+        "us_per_call": 5.254
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0013,
+        "us_per_call": 0.12
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0004,
+        "us_per_call": 0.201
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "imageSource",
+        "calls": 0.14,
+        "ms": 0.0002,
+        "us_per_call": 1.349
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-images-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T05:24:46-05:00",
+     "load_before": 0.78,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.664166666666667,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.2965,
+       "style": 0.009,
+       "layout": 0.002,
+       "paint": 0.107,
+       "main_other": 0.477,
+       "compositor": 0.4705,
+       "raster_workers": 0.0,
+       "gpu_main": 0.113,
+       "display": 0.6635
+      },
+      "frame_interval_ms": 16.6685,
+      "main_busy_ms": 0.904
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Images",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-images-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T05:26:04-05:00",
+     "load_before": 0.76,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 33.412675585284276,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 202,
+      "frames": 108,
+      "stages": {
+       "script_ms": 61.3505,
+       "host_ms": 1.0435,
+       "canvas_raster_ms": 0.646,
+       "build_ms": 0.2155,
+       "layout_ms": 0.013,
+       "display_list_ms": 0.367,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.003,
+       "paint_compare_ms": 0.0,
+       "render_ms": 1.1265,
+       "acquire_ms": 0.0,
+       "execute_ms": 1.106,
+       "present_ms": 0.0,
+       "other_ms": 0.1055,
+       "busy_ms": 62.256,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 62.186,
+      "script_less_raster_ms": 60.7995,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 203.0,
+      "js_ms": 60.4045,
+      "host_less_raster_ms": 0.3895,
+      "host_calls_per_frame": 422.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "getImageData",
+        "calls": 195.45,
+        "ms": 0.8082,
+        "us_per_call": 4.135
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "drawImage",
+        "calls": 3.05,
+        "ms": 0.1418,
+        "us_per_call": 46.435
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "putImageData",
+        "calls": 192.4,
+        "ms": 0.0891,
+        "us_per_call": 0.463
+       },
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 6.11,
+        "ms": 0.0156,
+        "us_per_call": 2.555
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "imageSource",
+        "calls": 3.05,
+        "ms": 0.0019,
+        "us_per_call": 0.634
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 13.86,
+        "ms": 0.0007,
+        "us_per_call": 0.05
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0003,
+        "us_per_call": 0.145
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-images-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T05:28:20-05:00",
+     "load_before": 1.13,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 33.39197324414716,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 201,
+      "frames": 108,
+      "stages": {
+       "script_ms": 62.375,
+       "host_ms": 1.0305,
+       "canvas_raster_ms": 0.649,
+       "build_ms": 0.2145,
+       "layout_ms": 0.013,
+       "display_list_ms": 0.3655,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.003,
+       "paint_compare_ms": 0.0,
+       "render_ms": 1.131,
+       "acquire_ms": 0.0,
+       "execute_ms": 1.109,
+       "present_ms": 0.0,
+       "other_ms": 0.106,
+       "busy_ms": 64.235,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 63.826,
+      "script_less_raster_ms": 61.7745,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 203.0,
+      "js_ms": 61.376,
+      "host_less_raster_ms": 0.3905,
+      "host_calls_per_frame": 422.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "getImageData",
+        "calls": 197.27,
+        "ms": 0.8131,
+        "us_per_call": 4.122
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "drawImage",
+        "calls": 3.12,
+        "ms": 0.1454,
+        "us_per_call": 46.621
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "putImageData",
+        "calls": 194.15,
+        "ms": 0.0882,
+        "us_per_call": 0.455
+       },
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 6.24,
+        "ms": 0.016,
+        "us_per_call": 2.561
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "imageSource",
+        "calls": 3.12,
+        "ms": 0.0018,
+        "us_per_call": 0.574
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 13.92,
+        "ms": 0.0007,
+        "us_per_call": 0.05
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0003,
+        "us_per_call": 0.132
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-images-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T05:26:57-05:00",
+     "load_before": 0.92,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 433,
+      "stages": {
+       "script": 1.361,
+       "style": 0.042,
+       "layout": 0.009,
+       "paint": 0.337,
+       "main_other": 1.688,
+       "compositor": 0.651,
+       "raster_workers": 0.0,
+       "gpu_main": 0.68,
+       "display": 1.699
+      },
+      "frame_interval_ms": 16.67,
+      "main_busy_ms": 3.46
+     }
+    },
+    {
+     "label": "fs-images-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T05:30:31-05:00",
+     "load_before": 1.83,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.667529215358933,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 431,
+      "stages": {
+       "script": 1.288,
+       "style": 0.035,
+       "layout": 0.008,
+       "paint": 0.306,
+       "main_other": 1.596,
+       "compositor": 0.58,
+       "raster_workers": 0.0,
+       "gpu_main": 0.67,
+       "display": 1.584
+      },
+      "frame_interval_ms": 16.668,
+      "main_busy_ms": 3.238
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Images",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-images-1000-hw-1",
+     "status": "hung",
+     "started": "2026-12-17T05:31:49-05:00",
+     "load_before": 1.35,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": null,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 2918,
+      "frames": 9,
+      "stages": {
+       "script_ms": 1385.244,
+       "host_ms": 13.466,
+       "canvas_raster_ms": 6.042,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 4.097,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.036,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.348,
+       "busy_ms": 1390.491,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 1443.9525,
+      "script_less_raster_ms": 1379.018,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 2000.0,
+      "js_ms": 1371.079,
+      "host_less_raster_ms": 7.8,
+      "host_calls_per_frame": 4016.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "getImageData",
+        "calls": 1777.78,
+        "ms": 10.4089,
+        "us_per_call": 5.855
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "putImageData",
+        "calls": 1777.78,
+        "ms": 1.1253,
+        "us_per_call": 0.633
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 14.67,
+        "ms": 0.0017,
+        "us_per_call": 0.114
+       },
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 0.11,
+        "ms": 0.0016,
+        "us_per_call": 14.0
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.22,
+        "ms": 0.0009,
+        "us_per_call": 0.4
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 0.11,
+        "ms": 0.0001,
+        "us_per_call": 1.0
+       },
+       {
+        "name": "__rustkit_dom_root",
+        "op": "",
+        "calls": 0.11,
+        "ms": 0.0001,
+        "us_per_call": 1.0
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-images-1000-hw-2",
+     "status": "hung",
+     "started": "2026-12-17T05:37:22-05:00",
+     "load_before": 1.18,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": null,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 2912,
+      "frames": 9,
+      "stages": {
+       "script_ms": 1388.001,
+       "host_ms": 13.64,
+       "canvas_raster_ms": 5.976,
+       "build_ms": 0.0,
+       "layout_ms": 0.0,
+       "display_list_ms": 4.331,
+       "snapshot_ms": 0.0,
+       "svg_ms": 0.0,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.038,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0,
+       "present_ms": 0.0,
+       "other_ms": 0.319,
+       "busy_ms": 1392.769,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 1445.75,
+      "script_less_raster_ms": 1382.018,
+      "renders_per_frame": 1.0,
+      "canvas_draws_per_frame": 2000.0,
+      "js_ms": 1373.743,
+      "host_less_raster_ms": 7.828,
+      "host_calls_per_frame": 4016.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_canvas",
+        "op": "getImageData",
+        "calls": 1777.78,
+        "ms": 10.5151,
+        "us_per_call": 5.915
+       },
+       {
+        "name": "__rustkit_canvas",
+        "op": "putImageData",
+        "calls": 1777.78,
+        "ms": 1.1669,
+        "us_per_call": 0.656
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 14.67,
+        "ms": 0.0016,
+        "us_per_call": 0.106
+       },
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 0.11,
+        "ms": 0.0014,
+        "us_per_call": 13.0
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.22,
+        "ms": 0.0009,
+        "us_per_call": 0.4
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 0.11,
+        "ms": 0.0001,
+        "us_per_call": 1.0
+       },
+       {
+        "name": "__rustkit_dom_root",
+        "op": "",
+        "calls": 0.11,
+        "ms": 0.0,
+        "us_per_call": 0.0
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-images-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T05:35:29-05:00",
+     "load_before": 0.96,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.80395739910314,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 231,
+      "stages": {
+       "script": 6.438,
+       "style": 0.086,
+       "layout": 0.012,
+       "paint": 1.586,
+       "main_other": 7.511,
+       "compositor": 2.191,
+       "raster_workers": 0.0,
+       "gpu_main": 3.107,
+       "display": 5.5
+      },
+      "frame_interval_ms": 16.67,
+      "main_busy_ms": 15.892
+     }
+    },
+    {
+     "label": "fs-images-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T05:41:01-05:00",
+     "load_before": 1.37,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.701804008908685,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 231,
+      "stages": {
+       "script": 6.205,
+       "style": 0.08,
+       "layout": 0.012,
+       "paint": 1.581,
+       "main_other": 7.504,
+       "compositor": 2.203,
+       "raster_workers": 0.0,
+       "gpu_main": 3.101,
+       "display": 5.473
+      },
+      "frame_interval_ms": 16.664,
+      "main_busy_ms": 15.493
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Design",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-design-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:12:19-05:00",
+     "load_before": 0.89,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.70060200668896,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 432,
+      "stages": {
+       "script_ms": 0.4885,
+       "host_ms": 0.114,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 1.159,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.1395,
+       "snapshot_ms": 0.003,
+       "svg_ms": 0.031,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.206,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.1325,
+       "present_ms": 0.0,
+       "other_ms": 1.273,
+       "busy_ms": 3.402,
+       "wait_ms": 13.347
+      },
+      "frame_interval_ms": 16.565,
+      "script_less_raster_ms": 0.4885,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.369,
+      "host_less_raster_ms": 0.114,
+      "host_calls_per_frame": 31.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 18.0,
+        "ms": 0.1166,
+        "us_per_call": 6.478
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0018,
+        "us_per_call": 0.166
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0009,
+        "us_per_call": 0.47
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-design-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:13:12-05:00",
+     "load_before": 2.17,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.669166666666666,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.083,
+       "style": 0.287,
+       "layout": 0.002,
+       "paint": 0.4095,
+       "main_other": 0.206,
+       "compositor": 0.6945,
+       "raster_workers": 0.0,
+       "gpu_main": 0.7075,
+       "display": 0.553
+      },
+      "frame_interval_ms": 16.667,
+      "main_busy_ms": 0.9835
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Design",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-design-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:14:29-05:00",
+     "load_before": 1.27,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.67255425709516,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.211,
+       "host_ms": 0.388,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 3.859,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.392,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.1,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.164,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.071,
+       "present_ms": 0.0,
+       "other_ms": 5.9755,
+       "busy_ms": 11.678,
+       "wait_ms": 5.103
+      },
+      "frame_interval_ms": 16.583,
+      "script_less_raster_ms": 1.211,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.823,
+      "host_less_raster_ms": 0.388,
+      "host_calls_per_frame": 211.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 198.0,
+        "ms": 0.3812,
+        "us_per_call": 1.925
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0013,
+        "us_per_call": 0.117
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0006,
+        "us_per_call": 0.293
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-design-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T00:16:38-05:00",
+     "load_before": 1.3,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.676644407345574,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 432,
+      "stages": {
+       "script_ms": 1.2175,
+       "host_ms": 0.3865,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 3.902,
+       "layout_ms": 0.0,
+       "display_list_ms": 0.399,
+       "snapshot_ms": 0.001,
+       "svg_ms": 0.103,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.162,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.0745,
+       "present_ms": 0.0,
+       "other_ms": 5.9665,
+       "busy_ms": 11.7345,
+       "wait_ms": 5.2275
+      },
+      "frame_interval_ms": 16.639,
+      "script_less_raster_ms": 1.2175,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.8485,
+      "host_less_raster_ms": 0.3865,
+      "host_calls_per_frame": 211.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 198.0,
+        "ms": 0.3798,
+        "us_per_call": 1.918
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0013,
+        "us_per_call": 0.121
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0006,
+        "us_per_call": 0.284
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-design-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:15:21-05:00",
+     "load_before": 1.34,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.665,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.154,
+       "style": 1.1455,
+       "layout": 0.001,
+       "paint": 1.3165,
+       "main_other": 0.1675,
+       "compositor": 0.727,
+       "raster_workers": 0.0,
+       "gpu_main": 1.638,
+       "display": 0.4005
+      },
+      "frame_interval_ms": 16.671,
+      "main_busy_ms": 2.727
+     }
+    },
+    {
+     "label": "fs-design-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T00:21:38-05:00",
+     "load_before": 2.71,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.105,
+       "style": 1.0245,
+       "layout": 0.001,
+       "paint": 1.1495,
+       "main_other": 0.13,
+       "compositor": 0.6245,
+       "raster_workers": 0.0,
+       "gpu_main": 1.506,
+       "display": 0.2695
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 2.442
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Design",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-design-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:22:56-05:00",
+     "load_before": 1.54,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 60.09650602409638,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 167,
+      "frames": 87,
+      "stages": {
+       "script_ms": 23.085,
+       "host_ms": 8.732,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 44.959,
+       "layout_ms": 26.892,
+       "display_list_ms": 6.199,
+       "snapshot_ms": 0.003,
+       "svg_ms": 1.567,
+       "paint_compare_ms": 0.0,
+       "render_ms": 1.134,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.408,
+       "present_ms": 0.0,
+       "other_ms": 16.46,
+       "busy_ms": 120.455,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 120.4695,
+      "script_less_raster_ms": 23.085,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 14.348,
+      "host_less_raster_ms": 8.732,
+      "host_calls_per_frame": 4018.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 3996.0,
+        "ms": 8.5306,
+        "us_per_call": 2.135
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 18.0,
+        "ms": 0.0018,
+        "us_per_call": 0.099
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 4.0,
+        "ms": 0.001,
+        "us_per_call": 0.25
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-design-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T00:25:13-05:00",
+     "load_before": 1.46,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 58.179260700389094,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 170,
+      "frames": 90,
+      "stages": {
+       "script_ms": 23.316,
+       "host_ms": 8.713,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 44.0545,
+       "layout_ms": 25.6845,
+       "display_list_ms": 6.1005,
+       "snapshot_ms": 0.003,
+       "svg_ms": 1.5565,
+       "paint_compare_ms": 0.0,
+       "render_ms": 1.244,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.4215,
+       "present_ms": 0.0,
+       "other_ms": 14.3805,
+       "busy_ms": 116.3695,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 116.38,
+      "script_less_raster_ms": 23.316,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 14.5715,
+      "host_less_raster_ms": 8.713,
+      "host_calls_per_frame": 4018.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_style_write",
+        "op": "",
+        "calls": 3996.0,
+        "ms": 8.533,
+        "us_per_call": 2.135
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 18.0,
+        "ms": 0.0016,
+        "us_per_call": 0.091
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 4.0,
+        "ms": 0.001,
+        "us_per_call": 0.253
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-design-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:23:54-05:00",
+     "load_before": 1.26,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.666666666666668,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 613,
+      "stages": {
+       "script": 0.386,
+       "style": 4.66,
+       "layout": 0.001,
+       "paint": 5.466,
+       "main_other": 0.143,
+       "compositor": 2.337,
+       "raster_workers": 0.0,
+       "gpu_main": 5.106,
+       "display": 0.198
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 10.633
+     }
+    },
+    {
+     "label": "fs-design-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T00:26:10-05:00",
+     "load_before": 1.58,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 612,
+      "stages": {
+       "script": 0.397,
+       "style": 4.598,
+       "layout": 0.001,
+       "paint": 5.4495,
+       "main_other": 0.143,
+       "compositor": 2.304,
+       "raster_workers": 0.0,
+       "gpu_main": 4.9625,
+       "display": 0.176
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 10.698
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Suits",
+   "complexity": 10,
+   "hiwave": [
+    {
+     "label": "fs-suits-10-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:27:34-05:00",
+     "load_before": 1.09,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.68821368948247,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 360,
+      "stages": {
+       "script_ms": 0.388,
+       "host_ms": 0.046,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 0.1795,
+       "layout_ms": 0.01,
+       "display_list_ms": 0.335,
+       "snapshot_ms": 0.003,
+       "svg_ms": 0.406,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.2515,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.1605,
+       "present_ms": 0.0,
+       "other_ms": 0.3845,
+       "busy_ms": 1.97,
+       "wait_ms": 14.6635
+      },
+      "frame_interval_ms": 16.613,
+      "script_less_raster_ms": 0.388,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.341,
+      "host_less_raster_ms": 0.046,
+      "host_calls_per_frame": 23.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_dom_write",
+        "op": "setAttr",
+        "calls": 10.29,
+        "ms": 0.0432,
+        "us_per_call": 4.201
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.002,
+        "us_per_call": 0.182
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.001,
+        "us_per_call": 0.482
+       },
+       {
+        "name": "__rustkit_dom_collect",
+        "op": "",
+        "calls": 0.07,
+        "ms": 0.0005,
+        "us_per_call": 7.423
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 0.14,
+        "ms": 0.0002,
+        "us_per_call": 1.385
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-suits-10-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:28:26-05:00",
+     "load_before": 1.37,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.665,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.093,
+       "style": 0.098,
+       "layout": 0.014,
+       "paint": 0.169,
+       "main_other": 0.215,
+       "compositor": 0.624,
+       "raster_workers": 0.0,
+       "gpu_main": 0.4735,
+       "display": 0.513
+      },
+      "frame_interval_ms": 16.665,
+      "main_busy_ms": 0.589
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Suits",
+   "complexity": 100,
+   "hiwave": [
+    {
+     "label": "fs-suits-100-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:29:43-05:00",
+     "load_before": 1.21,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.671669449081804,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 744,
+      "frames": 360,
+      "stages": {
+       "script_ms": 1.0885,
+       "host_ms": 0.183,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 0.085,
+       "layout_ms": 0.003,
+       "display_list_ms": 1.4185,
+       "snapshot_ms": 0.001,
+       "svg_ms": 1.461,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.2915,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.141,
+       "present_ms": 0.0,
+       "other_ms": 0.25,
+       "busy_ms": 4.622,
+       "wait_ms": 11.908
+      },
+      "frame_interval_ms": 16.603,
+      "script_less_raster_ms": 1.0885,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.9075,
+      "host_less_raster_ms": 0.183,
+      "host_calls_per_frame": 113.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_dom_write",
+        "op": "setAttr",
+        "calls": 102.83,
+        "ms": 0.1865,
+        "us_per_call": 1.814
+       },
+       {
+        "name": "__rustkit_dom_collect",
+        "op": "",
+        "calls": 0.71,
+        "ms": 0.0015,
+        "us_per_call": 2.125
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0014,
+        "us_per_call": 0.124
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 1.42,
+        "ms": 0.0008,
+        "us_per_call": 0.592
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0005,
+        "us_per_call": 0.251
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-suits-100-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T00:31:53-05:00",
+     "load_before": 1.24,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.680016694490817,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 743,
+      "frames": 360,
+      "stages": {
+       "script_ms": 1.078,
+       "host_ms": 0.185,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 0.085,
+       "layout_ms": 0.003,
+       "display_list_ms": 1.4345,
+       "snapshot_ms": 0.001,
+       "svg_ms": 1.4625,
+       "paint_compare_ms": 0.0,
+       "render_ms": 0.309,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.1465,
+       "present_ms": 0.0,
+       "other_ms": 0.25,
+       "busy_ms": 4.652,
+       "wait_ms": 12.025
+      },
+      "frame_interval_ms": 16.644,
+      "script_less_raster_ms": 1.078,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 0.8935,
+      "host_less_raster_ms": 0.185,
+      "host_calls_per_frame": 119.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_dom_write",
+        "op": "setAttr",
+        "calls": 102.75,
+        "ms": 0.1855,
+        "us_per_call": 1.805
+       },
+       {
+        "name": "__rustkit_dom_collect",
+        "op": "",
+        "calls": 0.69,
+        "ms": 0.0017,
+        "us_per_call": 2.551
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 11.0,
+        "ms": 0.0014,
+        "us_per_call": 0.128
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 1.37,
+        "ms": 0.0008,
+        "us_per_call": 0.605
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 2.0,
+        "ms": 0.0005,
+        "us_per_call": 0.235
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-suits-100-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:30:36-05:00",
+     "load_before": 1.31,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.695041736227044,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.362,
+       "style": 0.36,
+       "layout": 0.018,
+       "paint": 1.51,
+       "main_other": 0.237,
+       "compositor": 0.6715,
+       "raster_workers": 0.0,
+       "gpu_main": 0.777,
+       "display": 0.461
+      },
+      "frame_interval_ms": 16.673,
+      "main_busy_ms": 2.5025
+     }
+    },
+    {
+     "label": "fs-suits-100-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T00:32:45-05:00",
+     "load_before": 1.44,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 434,
+      "stages": {
+       "script": 0.309,
+       "style": 0.3265,
+       "layout": 0.016,
+       "paint": 1.3895,
+       "main_other": 0.22,
+       "compositor": 0.596,
+       "raster_workers": 0.0,
+       "gpu_main": 0.724,
+       "display": 0.395
+      },
+      "frame_interval_ms": 16.671,
+      "main_busy_ms": 2.2975
+     }
+    }
+   ]
+  },
+  {
+   "subtest": "Suits",
+   "complexity": 1000,
+   "hiwave": [
+    {
+     "label": "fs-suits-1000-hw-1",
+     "status": "ok",
+     "started": "2026-12-17T00:34:02-05:00",
+     "load_before": 1.45,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.935288135593222,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 682,
+      "frames": 324,
+      "stages": {
+       "script_ms": 9.5655,
+       "host_ms": 1.885,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 0.123,
+       "layout_ms": 0.004,
+       "display_list_ms": 7.1345,
+       "snapshot_ms": 0.001,
+       "svg_ms": 9.6215,
+       "paint_compare_ms": 0.0,
+       "render_ms": 1.4725,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.645,
+       "present_ms": 0.0,
+       "other_ms": 0.852,
+       "busy_ms": 28.7665,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 28.785,
+      "script_less_raster_ms": 9.5655,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 7.6855,
+      "host_less_raster_ms": 1.885,
+      "host_calls_per_frame": 2076.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_dom_write",
+        "op": "setAttr",
+        "calls": 1690.31,
+        "ms": 1.5854,
+        "us_per_call": 0.938
+       },
+       {
+        "name": "__rustkit_dom_collect",
+        "op": "",
+        "calls": 10.25,
+        "ms": 0.0066,
+        "us_per_call": 0.642
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 20.5,
+        "ms": 0.0061,
+        "us_per_call": 0.299
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 15.53,
+        "ms": 0.0011,
+        "us_per_call": 0.07
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 3.29,
+        "ms": 0.0007,
+        "us_per_call": 0.207
+       }
+      ]
+     }
+    },
+    {
+     "label": "fs-suits-1000-hw-2",
+     "status": "ok",
+     "started": "2026-12-17T00:36:23-05:00",
+     "load_before": 1.07,
+     "binary_sha1": "4126d1da4bcc",
+     "suite_frame_ms": 16.998967082860382,
+     "stage_split": {
+      "engine": "hiwave-headless",
+      "turns": 671,
+      "frames": 318,
+      "stages": {
+       "script_ms": 9.6665,
+       "host_ms": 1.932,
+       "canvas_raster_ms": 0.0,
+       "build_ms": 0.122,
+       "layout_ms": 0.004,
+       "display_list_ms": 7.1685,
+       "snapshot_ms": 0.001,
+       "svg_ms": 9.767,
+       "paint_compare_ms": 0.0,
+       "render_ms": 1.55,
+       "acquire_ms": 0.0,
+       "execute_ms": 0.635,
+       "present_ms": 0.0,
+       "other_ms": 0.8825,
+       "busy_ms": 29.13,
+       "wait_ms": 0.0
+      },
+      "frame_interval_ms": 29.146,
+      "script_less_raster_ms": 9.6665,
+      "renders_per_frame": 2.0,
+      "canvas_draws_per_frame": 0.0,
+      "js_ms": 7.7485,
+      "host_less_raster_ms": 1.932,
+      "host_calls_per_frame": 2078.0,
+      "host_rows_per_frame": [
+       {
+        "name": "__rustkit_dom_write",
+        "op": "setAttr",
+        "calls": 1715.5,
+        "ms": 1.6452,
+        "us_per_call": 0.959
+       },
+       {
+        "name": "__rustkit_dom_collect",
+        "op": "",
+        "calls": 10.43,
+        "ms": 0.0066,
+        "us_per_call": 0.632
+       },
+       {
+        "name": "__rustkit_dom_attr",
+        "op": "",
+        "calls": 20.87,
+        "ms": 0.0061,
+        "us_per_call": 0.291
+       },
+       {
+        "name": "__rustkit_now_ms",
+        "op": "",
+        "calls": 15.69,
+        "ms": 0.0012,
+        "us_per_call": 0.076
+       },
+       {
+        "name": "__rustkit_bc_poll",
+        "op": "",
+        "calls": 3.34,
+        "ms": 0.0008,
+        "us_per_call": 0.229
+       }
+      ]
+     }
+    }
+   ],
+   "chrome": [
+    {
+     "label": "fs-suits-1000-ch-1",
+     "status": "ok",
+     "started": "2026-12-17T00:35:00-05:00",
+     "load_before": 1.67,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.6675,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 614,
+      "stages": {
+       "script": 0.7555,
+       "style": 0.888,
+       "layout": 0.02,
+       "paint": 0.844,
+       "main_other": 0.18,
+       "compositor": 0.273,
+       "raster_workers": 0.0,
+       "gpu_main": 2.022,
+       "display": 0.234
+      },
+      "frame_interval_ms": 16.666,
+      "main_busy_ms": 2.7
+     }
+    },
+    {
+     "label": "fs-suits-1000-ch-2",
+     "status": "ok",
+     "started": "2026-12-17T00:37:21-05:00",
+     "load_before": 1.16,
+     "binary_sha1": "d7c8cd59c2a0",
+     "suite_frame_ms": 16.669999999999998,
+     "stage_split": {
+      "engine": "chrome",
+      "frames": 613,
+      "stages": {
+       "script": 0.774,
+       "style": 0.904,
+       "layout": 0.02,
+       "paint": 0.853,
+       "main_other": 0.182,
+       "compositor": 0.276,
+       "raster_workers": 0.0,
+       "gpu_main": 2.035,
+       "display": 0.24
+      },
+      "frame_interval_ms": 16.67,
+      "main_busy_ms": 2.763
+     }
+    }
+   ]
+  }
+ ]
+}
