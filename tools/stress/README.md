@@ -283,10 +283,14 @@ how. How each engine is observed:
   tree) is itself seen refused there; then `offline_checks` lists
   `sandbox deny log (canary seen)`. When the canary is not seen (the log
   cannot be read, or the machine does not report sandbox denials, as on
-  some laptops) the check says nothing either way and is not listed. For
-  Ladybird this is meant to be the control's evidence: its network helper
-  is refused by the sandbox directly, and its page-level request log does
-  not show it (pending acceptance run).
+  some laptops) the check says nothing either way and is not listed.
+  Measured 2026-12-17 on aftermath: the kernel logs no deny for this
+  profile's refused connects (the canary's connect fails with EPERM and no
+  `network-outbound` line appears; SBPL refuses `(with report)` on a deny),
+  so there the check is never listed and costs its canary wait
+  (`DENY_CANARY_WAIT_S`). The Ladybird control is caught by its own log
+  instead: `--suite control --engine ladybird` ends `invalid` with
+  `engine_log_urls: 203.0.113.1`.
 - **positive control**: `--suite control` serves a page that tries one
   off-machine fetch (TEST-NET-3) and then reports a score. It must end
   `invalid` on every engine; run it when the harness or the app's logging
