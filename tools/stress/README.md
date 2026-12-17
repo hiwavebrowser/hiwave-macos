@@ -141,13 +141,22 @@ samples went unseen twice on 2026-12-17). Each runner writes one
 `_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log` per job, named for its start and
 last written at its end; `ci_windows.py` lists the jobs whose span meets a
 window (`--from`/`--to`, epoch seconds; exit 1 when there is one, 2 when the
-records cannot be read). `HIWAVE_CI_DIAG` names the runners' `_diag` folders
-(':'-separated, globs allowed). Every record carries `ci_overlap` (the jobs;
-`[]` none; `null` when the records were not read), and `report.py` leaves a
-run with any out and counts it in `disc`. On Aftermath, `gate_busy.sh` runs
-the same check over each timed run's window when its watch stops, so the
-gate's timed stages, the c2x passes and the periodic runs set such a run
-aside too.
+records cannot all be read). `HIWAVE_CI_DIAG` names the runners' `_diag`
+folders (':'-separated, globs allowed). It fails closed: a named folder that
+is missing, a glob that finds none, a folder that cannot be listed and
+searched, or a record that cannot be inspected is exit 2, never "no CI". A
+runner's newest record without its closing `Job completed.` line, written in
+the last two minutes, is a job still running and counts until now (a running
+job's log is written only about every 10 s). A job held by the pre-job hook
+counts from when the hook let it go; a hook that started but whose process is
+gone with no finish line counts from the job's arrival. Every record carries
+`ci_overlap` (the jobs; `[]` none; `null` when the check was not made), and
+`report.py` leaves a run with any out, or with `null`, and counts both in
+`disc` (the `null` ones also in `ci?`); `run.py` never stops on a failed
+check, it keeps the record. On Aftermath, `gate_busy.sh` runs the same check
+over each timed run's window when its watch stops, so the gate's timed
+stages, the c2x passes and the periodic runs set such a run aside too, and
+set it aside when the check cannot be made.
 
 ## The run record
 

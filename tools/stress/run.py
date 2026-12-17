@@ -1490,10 +1490,16 @@ def hold_timed_lock(name, wait_s=None, work=None):
 
 def ci_overlap(t0, t1):
     """CI-OVERLAP-DETECT: the CI jobs whose run met [t0, t1], from the runners' own job records
-    (ci_windows.py, HIWAVE_CI_DIAG); [] for none, None when the records could not be read (not checked)."""
+    (ci_windows.py, HIWAVE_CI_DIAG); [] for none, None when the records could not all be read or the check failed
+    in any way (not checked: never raised, so the record is still written)."""
     try:
         return ci_windows.overlapping(None, t0, t1)
-    except ci_windows.NotChecked:
+    except ci_windows.NotChecked as e:
+        print("CI NOT CHECKED: %s; report.py does not score this run" % e, file=sys.stderr)
+        return None
+    except Exception as e:  # noqa: BLE001  after a measurement nothing here may end the run: keep the record
+        print("CI NOT CHECKED: the check failed (%s: %s); report.py does not score this run"
+              % (type(e).__name__, e), file=sys.stderr)
         return None
 
 
