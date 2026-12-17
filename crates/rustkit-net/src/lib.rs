@@ -2134,6 +2134,68 @@ mod cors_request_cache_tests {
             let response = loader.fetch_with(cors, &client, true).await.expect("cors");
             assert!(!response.from_cache, "a CORS request was answered from the cache");
             assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
+/// CORS-HOP-STOP (#1967 R2 6384853883): a CORS request (cors mode, with an `Origin`) is checked on every
+/// redirect while it is followed, and stops at the first hop that fails: the target is never asked. Chrome 148
+/// (docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-crossorigin-redirect.json, `redir-bare.js`):
+/// the 302 without Access-Control-Allow-Origin fails the script, and its target is never requested. A hop that
+/// allows the Origin is followed. Live and under replay. Run by `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cors_hop_stop_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn cors(url: Url) -> Request {
+        let mut r = Request::get(url).header(http::header::ORIGIN, HeaderValue::from_static("http://a.test"));
+        r.mode = Some(policy::RequestMode::Cors);
+        r.destination = RequestDestination::Script;
+        r
+    }
+
+    #[test]
+    fn a_cors_redirect_without_allow_origin_stops_before_its_target() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET")).and(path("/bare")).respond_with(ResponseTemplate::new(302).insert_header("location", "/bare-target")).mount(&server).await;
+            Mock::given(method("GET"))
+                .and(path("/allowed"))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", "/allowed-target").insert_header("access-control-allow-origin", "http://a.test"))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).insert_header("access-control-allow-origin", "*").set_body_string("ok")).mount(&server).await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = |p: &str| Url::parse(&format!("{}{p}", server.uri())).unwrap();
+            assert!(loader.fetch(cors(url("/bare"))).await.is_err(), "a hop that fails the CORS check is an error");
+            loader.fetch(cors(url("/allowed"))).await.expect("a hop that allows the Origin is followed");
+            let asked: Vec<String> = server.received_requests().await.unwrap().iter().map(|r| r.url.path().to_string()).collect();
+            assert_eq!(asked, ["/bare", "/allowed", "/allowed-target"]);
+        });
+    }
+
+    #[test]
+    fn under_replay_a_cors_redirect_without_allow_origin_stops_before_its_target() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            // A stand-in replay proxy: the original URL rides in `x-original-url`, as tools/replay/server.py reads it.
+            Mock::given(wiremock::matchers::header("x-original-url", "http://b.test/bare"))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", "http://b.test/bare-target"))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).insert_header("access-control-allow-origin", "*").set_body_string("ok")).mount(&server).await;
+            let mut config = LoaderConfig::default();
+            config.replay_proxy = Some(Url::parse(&server.uri()).unwrap());
+            let loader = ResourceLoader::new(config).unwrap();
+            assert!(loader.fetch(cors(Url::parse("http://b.test/bare").unwrap())).await.is_err(), "a hop that fails the CORS check is an error");
+            let asked: Vec<String> = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter_map(|r| r.headers.get("x-original-url").and_then(|v| v.to_str().ok()).map(str::to_string))
+                .collect();
+            assert_eq!(asked, ["http://b.test/bare"]);
         });
     }
 }
