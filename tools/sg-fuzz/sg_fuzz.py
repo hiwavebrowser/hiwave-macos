@@ -1,0 +1,191 @@
+"""Seeded generator of small JavaScript programs for the shell contract.
+
+Each source is one expression. The shell file wraps it in `print`, which is
+the same wrap sg-diff uses, so a saved `*_cases.json` replays there. A program
+is kept only when Node finishes it twice in under a second with the same output.
+
+    python tools/sg-fuzz/sg_fuzz.py --seed 1 --count 20 --out tools/sg-fuzz/sample_cases.json
+"""
+
+import argparse
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+NODE_SHELL = REPO / "tools" / "sg" / "node_shell.js"
+
+
+def shell_program(src: str) -> str:
+    """The file the shell runs: print the expression, then the shell records the end."""
+    return "print((\n" + src + "\n))\n"
+
+
+def _one(rng: random.Random) -> str:
+    """One expression. Loops are a literal 0..3. No clocks and no randomness in the program."""
+    loop_n = rng.randrange(0, 4)
+    left = rng.randint(-2, 4)
+    right = rng.randint(0, 4)
+    extra = rng.randint(1, 3)
+    op = rng.choice(["+", "-", "*"])
+    cmpop = rng.choice([">", "<", ">="])
+    word = rng.choice(["ab", "cd", "xy"])
+    cut = rng.randrange(0, 2)
+    lines = [
+        "(() => {",
+        "  function f(x) {",
+        f"    let y = x {op} {left};",
+        "    const z = y;",
+        f"    if (z {cmpop} {right}) {{",
+        f"      y = z + {extra};",
+        "    }",
+        "    return y;",
+        "  }",
+        "  function make(n) {",
+        "    return function (x) { return x + n; };",
+        "  }",
+        f"  let g = make({right});",
+        f"  let arr = [{left}, {right}, {extra}];",
+        f'  let obj = {{k: arr[0], s: "{word}"}};',
+        f"  let extra = obj.s.slice(0, {cut}).length;",
+        "  let acc = g(0);",
+        f"  for (let i = 0; i < {loop_n}; i++) {{",
+        "    acc = acc + arr[i % 3];",
+        "  }",
+        "  try {",
+        "    acc = f(acc) + obj.k + extra;",
+        "  } catch (e) {",
+        "    acc = extra;",
+        "  }",
+        "  return acc;",
+        "})()",
+    ]
+    return "\n".join(lines)
+
+
+def generate(seed: int, count: int) -> list[str]:
+    """`count` programs. The same seed returns the same list."""
+    rng = random.Random(seed)
+    return [_one(rng) for _ in range(count)]
+
+
+def select(programs: list[str], run, timeout: float = 1.0) -> list[str]:
+    """Keep programs whose two runs both finish inside `timeout` and match."""
+    kept = []
+    for src in programs:
+        first, elapsed = run(src, timeout)
+        if first is None or elapsed >= timeout:
+            continue
+        second, again = run(src, timeout)
+        if second is None or again >= timeout or first != second:
+            continue
+        kept.append(src)
+    return kept
+
+
+def write_corpus(path: Path, programs: list[str]) -> None:
+    """`*_cases.json` with a string `js` on each case, which sg-diff replays."""
+    cases = [{"name": f"fuzz-{i:03d}", "js": src} for i, src in enumerate(programs)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"cases": cases}, indent=2) + "\n", encoding="utf-8")
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    if proc.poll() is None:
+        proc.kill()
+    if proc.stdout is not None:
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_shell(src: str, timeout: float, node: list[str]) -> tuple[str | None, float]:
+    """Run one program. `(None, elapsed)` when it does not finish in time or exits non-zero."""
+    fd, path = tempfile.mkstemp(suffix=".js")
+    proc = None
+    started = time.monotonic()
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(shell_program(src))
+        try:
+            proc = subprocess.Popen(
+                [*node, path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            return None, time.monotonic() - started
+        box: list[bytes] = []
+
+        def reader() -> None:
+            try:
+                box.append(proc.stdout.read())
+            except Exception:
+                box.append(b"")
+
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+        thread.join(timeout)
+        elapsed = time.monotonic() - started
+        if thread.is_alive():
+            _stop(proc)
+            thread.join(timeout=5)
+            return None, elapsed
+        try:
+            rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _stop(proc)
+            return None, time.monotonic() - started
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+        if rc != 0:
+            return None, elapsed
+        data = box[0] if box else b""
+        return data.decode("utf-8", "replace"), elapsed
+    finally:
+        if proc is not None and proc.poll() is None:
+            _stop(proc)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate a shell corpus from a seed")
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--count", type=int, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--timeout", type=float, default=1.0)
+    parser.add_argument("--node", nargs="+", default=["node", str(NODE_SHELL)])
+    args = parser.parse_args(argv)
+    if args.count < 0:
+        print("count must be >= 0", file=sys.stderr)
+        return 2
+    programs = generate(args.seed, args.count)
+
+    def run(src: str, timeout: float) -> tuple[str | None, float]:
+        return run_shell(src, timeout, args.node)
+
+    kept = select(programs, run, args.timeout)
+    write_corpus(args.out, kept)
+    print(json.dumps({"seed": args.seed, "count": args.count, "kept": len(kept)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
