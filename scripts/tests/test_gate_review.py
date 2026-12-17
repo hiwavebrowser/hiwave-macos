@@ -288,5 +288,31 @@ class HidStop(unittest.TestCase):
         self.assertIn("input seen", stages.hid_stop_reason('  STOP (HID safety): {"error":"input seen"}\n'))
 
 
+
+class OlderHeadThroughADevelopMerge(unittest.TestCase):
+    """#1980 in batch 240: R2 PASS on bd148fedf, then only a merge of develop; the develop commits that merge
+    brings in are develop's, not the PR's, so the review still stands for the head (GATE-R2-FIRST-PARENT)."""
+
+    def test_only_the_prs_own_commits_after_the_reviewed_head_are_counted(self):
+        import subprocess, tempfile
+        d = Path(tempfile.mkdtemp())
+        def g(*a):
+            return subprocess.run(["git", "-C", str(d)] + list(a), capture_output=True, text=True, check=True).stdout.strip()
+        g("init", "-q", "-b", "main")
+        g("config", "user.email", "t@example.invalid"); g("config", "user.name", "t")
+        def commit(msg):
+            (d / "f").write_text(msg); g("add", "f"); g("commit", "-q", "-m", msg); return g("rev-parse", "HEAD")
+        commit("base")
+        g("checkout", "-q", "-b", "dev"); (d / "g").write_text("1"); g("add", "g"); g("commit", "-q", "-m", "d1")
+        (d / "g").write_text("2"); g("add", "g"); g("commit", "-q", "-m", "d2"); dev = g("rev-parse", "HEAD")
+        g("update-ref", "refs/remotes/origin/develop", dev)
+        g("checkout", "-q", "main"); g("checkout", "-q", "-b", "pr"); reviewed = commit("pr work")
+        g("merge", "-q", "--no-edit", "dev"); head = g("rev-parse", "HEAD")
+        after = review.commits_after(d, reviewed, head)
+        self.assertEqual(after, [head])
+        self.assertTrue(all(review.is_develop_merge(d, c) for c in after))
+        commit("more pr work")  # a PR commit after the review is still counted
+        self.assertEqual(len(review.commits_after(d, reviewed, g("rev-parse", "HEAD"))), 2)
+
 if __name__ == "__main__":
     unittest.main()
