@@ -22,19 +22,22 @@ for(var i=0;i<{total};i++){{var d=document.createElement('div');d.className='til
 d.style.left=(i*13%760)+'px';d.style.top=(i*7%560)+'px';stage.appendChild(d);tiles.push(d)}}\
 window.paint=function(a,b,t){{tiles[a].style.transform='rotate('+t+'deg)';\
 tiles[b].style.backgroundColor='hsl('+(t%360)+',100%,50%)'}};\
-window.many=function(n,t){{for(var i=0;i<n;i++){{tiles[i].style.transform='rotate('+(t+i)+'deg)';\
-tiles[i].style.backgroundColor='hsl('+((t+i)%360)+',100%,50%)'}}}};</script>"
+window.many=function(n,t){{for(var i=0;i<n;i++){{var k=tiles[(i*53)%tiles.length];\
+k.style.transform='rotate('+(t+i)+'deg)';k.style.backgroundColor='hsl('+((t+i)%360)+',100%,50%)'}}}};</script>"
     )
 }
 
 fn frame(engine: &mut Engine, view: EngineViewId, script: &str) -> (u64, u64, u64) {
     let before = work_counters().unwrap();
     let visits = box_lookup_visits_for_test();
+    let stages = crate::frame_stages::frame_stage_totals();
     let started = std::time::Instant::now();
     engine.execute_script(view, script).unwrap();
     rt().block_on(engine.pump_live(view, 16));
     let done = work_counters().unwrap().since(&before);
     let looked = box_lookup_visits_for_test() - visits;
+    let now = crate::frame_stages::frame_stage_totals();
+    eprintln!("  build {:.1} display_list {:.1} snapshot {:.1} layout {:.1} script {:.1} ms", now.build_ms - stages.build_ms, now.display_list_ms - stages.display_list_ms, now.snapshot_ms - stages.snapshot_ms, now.layout_ms - stages.layout_ms, now.script_ms - stages.script_ms);
     eprintln!(
         "frame {script:<16} restyled={:5} laid={:5} items={:5} lookups={looked:8} miss={:?} {:6.1} ms",
         done.elements_restyled,
