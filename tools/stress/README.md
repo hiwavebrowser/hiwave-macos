@@ -49,6 +49,11 @@ python3 tools/stress/run.py --suite speedometer --engine hiwave-headless --binar
 CFT="<repo>/.browsers/chrome/mac_arm-148.0.7778.216/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 python3 tools/stress/run.py --suite speedometer --engine chrome --binary "$CFT" --label cft148
 
+# Ladybird reference (a release build from source; headless, loopback-only sandbox over its whole
+# process tree). The binary is --binary or STRESS_LADYBIRD; the record's `ladybird_build` (commit,
+# preset, CMake options, compiler) comes from build-receipt.json above the binary, or STRESS_LADYBIRD_RECEIPT
+STRESS_LADYBIRD="<Ladybird.app>/Contents/MacOS/ladybird" python3 tools/stress/run.py --suite motionmark --engine ladybird
+
 # Report
 python3 tools/stress/report.py                          # median, min-max, N
 python3 tools/stress/report.py --subs                   # with per-subtest medians
@@ -370,7 +375,14 @@ python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary t
     --quick --chrome-ref <chrome census2x result>.json
 python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary <parity-capture> --counters
 python3 tools/stress/run.py --suite census2x --engine hiwave-headless --ab <base> <head> --chrome-ref <chrome>.json
+python3 tools/stress/run.py --suite census2x --engine ladybird --quick --chrome-ref <chrome>.json
 ```
+
+- Ladybird (`--engine ladybird`) takes `--chrome-ref` like the HiWave engines, but not `--counters`
+  or `--ab`. On Aftermath the c2x job records whether the Ladybird build is there (`ladybird.txt`,
+  with its commit); it does not run it on every pass. A weekly job does (Sundays from 03:00, queued by
+  the c2x trigger behind any gate, same idle and CI rules as a pass): one census2x quick run against the
+  newest Chrome reference and one MotionMark run.
 
 - `--quick` (the default): 1x and 2x, 3 iterations. `--full`: every scale, 10 iterations.
   `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1` and `RUSTKIT_WORK_COUNTERS=1` (the engine's `window.__hiwaveBench.snapshot()` reads the work counters); a counter pass,
