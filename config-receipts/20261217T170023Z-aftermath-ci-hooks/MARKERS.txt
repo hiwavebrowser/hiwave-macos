@@ -1,0 +1,12 @@
+Machine-sharing markers on Aftermath (Pete's rule, deployed 2026-12-02 21:4x ET)
+
+gate.busy   = a TIMED measurement is running right now (Speedometer, MotionMark, JetStream, an A/B or bisect
+              timing). Nothing else. Functional gate stages (merges, builds, crate suites, campaign, board,
+              A/B pixel compare, WPT, test262, real-window smoke) do NOT hold it.
+gate.handed = a gate timed run is waiting to start (for CI or an outside build/app to finish). CI ignores it.
+
+For other queues on this machine:
+- builds and functional steps wait on nothing (they may run beside the gate's functional stages and CI);
+- a TIMED step waits only on gate.busy and the CI locks (locks/ci.busy.* without a matching ci.waiting.*),
+  and must not run beside a build, CI job or Pete's app (set it aside and rerun if one appears).
+The gate's own timed runs wait for no outside build/app and no CI, and set themselves aside if one appears.
