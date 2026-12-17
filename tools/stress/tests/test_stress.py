@@ -1480,5 +1480,33 @@ def test_a_process_under_the_stress_sandbox_that_tries_to_leave_is_seen_in_the_d
     launcher = run.sandboxed(sys.executable, tmp_path)
     p = subprocess.Popen([str(launcher), str(probe)])
     p.wait(timeout=30)
-    got = run.sandbox_denials(t0, __import__("time").time(), {p.pid})
+    got = []
+    for _ in range(20):  # the kernel's report reaches the log asynchronously
+        got = run.sandbox_denials(t0, __import__("time").time(), {p.pid}) or []
+        if got:
+            break
+        __import__("time").sleep(1)
+    if not got and not (run.sandbox_denials(t0, __import__("time").time(), set(range(1, 1 << 22))) or []):
+        pytest.skip("this machine logs no sandbox network denials at all (the kernel's sandbox reports are off here)")
     assert got and "network-outbound" in got[0], got
+
+
+def test_the_deny_log_counts_only_when_this_run_s_own_canary_is_seen_in_it(tmp_path, monkeypatch):
+    # A machine whose kernel does not report sandbox denials would read as "nothing refused" for a run it never saw
+    # (fail open). Each run's check starts a canary under the same sandbox, outside the run's tree; only if the
+    # canary's own refused connect is in the log does the run's answer stand.
+    calls = []
+
+    def log(t0, t1, pids):
+        calls.append(set(pids))
+        return []  # the log answers, but shows nothing: not even the canary
+    monkeypatch.setattr(run, "sandbox_denials", log)
+    monkeypatch.setattr(run, "DENY_CANARY_WAIT_S", 0.2)
+    assert run.deny_log_check(0, 1, {4242}, tmp_path) == (None, False)
+    seen_canary = {}
+
+    def log2(t0, t1, pids):
+        return ["Python(%d) network-outbound remote:*:80" % next(iter(pids))] if 4242 not in pids else ["x(4242) network-outbound remote:*:80"]
+    monkeypatch.setattr(run, "sandbox_denials", log2)
+    denials, ok = run.deny_log_check(0, 1, {4242}, tmp_path)
+    assert ok and denials == ["x(4242) network-outbound remote:*:80"], (denials, ok)
