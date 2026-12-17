@@ -209,7 +209,7 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     }
     let from = Url::parse("https://www.example.com/a.js").unwrap();
     let to = Url::parse("https://cdn.other.test/a.js").unwrap();
-    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None);
+    let (m, next, body) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None, false);
     assert_eq!((m, body), (Method::GET, None));
     let got: Vec<(String, String)> =
         next.iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string())).collect();
@@ -224,7 +224,7 @@ fn a_redirected_subresource_keeps_its_fetch_metadata() {
     );
     // A navigation the transport defaulted: nothing carried, as before.
     let plain = HeaderMap::new();
-    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to, None).1.is_empty());
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &plain, &None, &from, &to, None, false).1.is_empty());
     // The navigation defaults stay off once the caller owns the metadata.
     assert_eq!(header_default("sec-fetch-user", Some("?1"), &next), None);
     assert_eq!(header_default("upgrade-insecure-requests", Some("1"), &next), None);
@@ -245,9 +245,9 @@ fn a_redirected_post_recomputes_sec_fetch_site() {
     let cross = Url::parse("https://tracker.test/collect").unwrap();
     let sibling = Url::parse("https://api.example.com/collect").unwrap();
     for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::PERMANENT_REDIRECT, StatusCode::SEE_OTHER, StatusCode::FOUND] {
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None, false);
         assert_eq!(next.get("sec-fetch-site").unwrap(), "cross-site", "{status}");
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling, None);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &sibling, None, false);
         assert_eq!(next.get("sec-fetch-site").unwrap(), "same-site", "{status}");
         // The other metadata rides along unchanged.
         assert_eq!(next.get("sec-fetch-mode").unwrap(), "cors", "{status}");
@@ -268,12 +268,12 @@ fn a_redirect_hop_takes_its_referer_from_the_rule() {
     let same_only: RefererRule = Arc::new(move |to: &Url| (page.origin() == to.origin()).then(|| page.to_string()));
     let keep: RefererRule = Arc::new(|_: &Url| Some("http://a.test/page?x=1".to_string()));
     for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::FOUND] {
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&same_only));
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&same_only), false);
         assert!(next.get("referer").is_none(), "{status}");
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&keep));
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, Some(&keep), false);
         assert_eq!(next.get("referer").unwrap(), "http://a.test/page?x=1", "{status}");
         // With no rule, the default: the origin alone across origins.
-        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None);
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &cross, None, false);
         assert_eq!(next.get("referer").unwrap(), "http://a.test/", "{status}");
     }
 }
@@ -293,7 +293,7 @@ fn a_followed_cors_get_keeps_its_origin_until_a_redirect_taints_it() {
         }
         h.insert(http::header::ORIGIN, HeaderValue::from_str(origin).unwrap());
         let (from, to) = (Url::parse(from).unwrap(), Url::parse(to).unwrap());
-        let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None);
+        let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &h, &None, &from, &to, None, false);
         next.get("origin").map(|v| v.to_str().unwrap().to_string())
     };
     let some = |v: &str| Some(v.to_string());
@@ -305,7 +305,7 @@ fn a_followed_cors_get_keeps_its_origin_until_a_redirect_taints_it() {
     // A GET without an Origin (a no-cors script, a navigation) gains none.
     let from = Url::parse("http://b.test/s.js").unwrap();
     let to = Url::parse("http://c.test/s.js").unwrap();
-    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, None).1.get("origin").is_none());
+    assert!(redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, None, false).1.get("origin").is_none());
 }
 
 /// #1974 (redirect hop): a followed GET takes each hop's Referer from the rule, the request's policy applied to
@@ -317,9 +317,9 @@ fn a_followed_get_takes_its_referer_from_the_rule() {
     let to = Url::parse("http://c.test/i.png").unwrap();
     let origin_only: RefererRule = Arc::new(|_: &Url| Some("http://a.test/".to_string()));
     let none: RefererRule = Arc::new(|_: &Url| None);
-    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&origin_only));
+    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&origin_only), false);
     assert_eq!(next.get("referer").unwrap(), "http://a.test/");
-    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&none));
+    let (_, next, _) = redirect_request(&Method::GET, StatusCode::FOUND, &HeaderMap::new(), &None, &from, &to, Some(&none), false);
     assert!(next.get("referer").is_none());
 }
 
@@ -337,10 +337,15 @@ fn a_cors_post_redirected_to_a_get_keeps_an_origin_other_than_its_own() {
             let mut h = HeaderMap::new();
             h.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
             h.insert(ORIGIN, HeaderValue::from_static(page));
-            let (m, next, b) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None);
+            let (m, next, b) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None, true);
             assert_eq!((m, b), (Method::GET, None), "{status}");
             assert_eq!(next.get(ORIGIN).and_then(|v| v.to_str().ok()), want, "{status} from page {page}");
             assert!(next.get(CONTENT_TYPE).is_none(), "{status}");
         }
+        // Not a cors request (a form's POST navigation, a no-cors fetch): no Origin on the GET.
+        let mut h = HeaderMap::new();
+        h.insert(ORIGIN, HeaderValue::from_static("http://a.test"));
+        let (_, next, _) = redirect_request(&Method::POST, status, &h, &body, &from, &to, None, false);
+        assert!(next.get(ORIGIN).is_none(), "{status}, not cors");
     }
 }

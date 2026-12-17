@@ -1055,6 +1055,7 @@ impl ResourceLoader {
                                 &current.url,
                                 &next_url,
                                 None,
+                                fetch_metadata::mode(&current) == "cors",
                             );
                             headers.remove(http::header::REFERER);
                             current = Request::get(next_url);
@@ -1166,6 +1167,7 @@ impl ResourceLoader {
                     referer: rule,
                     check: cors_hop_check(&request),
                     cookies: cookies_per_hop(&request),
+                    cors: fetch_metadata::mode(&request) == "cors",
                 },
             )
             .await?;
@@ -2034,6 +2036,7 @@ mod replay_proxy_tests {
                     Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1"));
                 post.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
                 post.headers.insert(http::header::ORIGIN, HeaderValue::from_static(page));
+                post.mode = Some(policy::RequestMode::Cors); // a script's fetch()
                 let response = loader.fetch(post).await.expect("replayed");
                 assert_eq!(response.url.as_str(), format!("http://a.test/landed?k={code}"));
             }
