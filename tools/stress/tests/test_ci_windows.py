@@ -1,0 +1,127 @@
+"""CI-OVERLAP-DETECT: a timed run is checked against the CI runners' own job records, not a sample.
+
+The runners write one `_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log` per job: its name is the job's start (UTC, to
+the second) and the file's last write its end. A short CI job between two samples of a watcher was missed
+twice on 2026-12-17 (a 7 s compile inside a 20 s run). Run by `python3 -m pytest -q tools/stress/tests`
+(script guards: scripts/tests/test_stress_tool.py; the Mac gate's stresspy stage).
+
+    python3 -m pytest -q tools/stress/tests/test_ci_windows.py
+"""
+
+import datetime
+import os
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+
+try:
+    import ci_windows  # noqa: E402
+except ImportError:  # the red, before the checker exists: each test fails on its own
+    ci_windows = None
+
+
+def job(diag, start, end):
+    """A runner's record of one CI job from `start` to `end` (epoch seconds)."""
+    diag.mkdir(parents=True, exist_ok=True)
+    name = "Worker_%s-utc.log" % datetime.datetime.fromtimestamp(start, datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    path = diag / name
+    path.write_text("[job]\n")
+    os.utime(path, (end, end))
+    return path
+
+
+T0 = 1_766_000_000  # a whole second, as the runners' names are
+
+
+def test_a_seven_second_ci_job_inside_a_twenty_second_run_is_flagged(tmp_path):
+    diag = tmp_path / "actions-runner-3" / "_diag"
+    job(diag, T0 + 3, T0 + 10)
+    hits = ci_windows.overlapping([str(diag)], T0, T0 + 20)
+    assert len(hits) == 1, hits
+    assert hits[0]["runner"] == "actions-runner-3" and hits[0]["start"] == T0 + 3 and hits[0]["end"] == T0 + 10, hits
+
+
+def test_jobs_wholly_before_or_after_the_run_are_not_flagged_and_edges_are(tmp_path):
+    diag = tmp_path / "actions-runner-2" / "_diag"
+    job(diag, T0 - 60, T0 - 5)    # ended before the run began
+    job(diag, T0 + 25, T0 + 40)   # began after it ended
+    assert ci_windows.overlapping([str(diag)], T0, T0 + 20) == []
+    job(diag, T0 - 30, T0)        # ends the second the run begins (names and mtimes are whole seconds)
+    job(diag, T0 + 20, T0 + 50)   # begins the second it ends
+    job(diag, T0 - 100, T0 + 100)  # spans the whole run
+    assert len(ci_windows.overlapping([str(diag)], T0, T0 + 20)) == 3
+
+
+def test_several_runners_are_read_and_other_files_are_ignored(tmp_path):
+    for n in (2, 3, 4):
+        job(tmp_path / ("actions-runner-%d" % n) / "_diag", T0 + n, T0 + n + 2)
+    (tmp_path / "actions-runner-2" / "_diag" / "Runner_20251217-000000-utc.log").write_text("listener, not a job")
+    (tmp_path / "actions-runner-2" / "_diag" / "Worker_garbled.log").write_text("x")
+    hits = ci_windows.overlapping([str(tmp_path / "actions-runner-*" / "_diag")], T0, T0 + 20)
+    assert sorted(h["runner"] for h in hits) == ["actions-runner-2", "actions-runner-3", "actions-runner-4"], hits
+
+
+def test_unreadable_or_unset_runner_records_are_an_error_not_a_clean_run(tmp_path, monkeypatch):
+    # "No CI seen" must mean the records were read, never that there were none to read.
+    monkeypatch.delenv(ci_windows.ENV, raising=False)
+    try:
+        ci_windows.overlapping(None, T0, T0 + 20)
+        raise AssertionError("no runner records configured, yet no error")
+    except ci_windows.NotChecked as e:
+        assert ci_windows.ENV in str(e)
+    try:
+        ci_windows.overlapping([str(tmp_path / "nowhere" / "_diag")], T0, T0 + 20)
+        raise AssertionError("a missing records folder passed as clean")
+    except ci_windows.NotChecked:
+        pass
+
+
+def test_the_command_line_exits_1_on_an_overlap_0_on_none_and_2_when_it_cannot_tell(tmp_path):
+    diag = tmp_path / "actions-runner-3" / "_diag"
+    job(diag, T0 + 3, T0 + 10)
+    cli = [sys.executable, str(HERE / "ci_windows.py")]
+    env = dict(os.environ, **{ci_windows.ENV: str(diag)})
+    hit = subprocess.run(cli + ["--from", str(T0), "--to", str(T0 + 20)], env=env, capture_output=True, text=True)
+    assert hit.returncode == 1 and "actions-runner-3" in hit.stdout, (hit.returncode, hit.stdout, hit.stderr)
+    clean = subprocess.run(cli + ["--from", str(T0 + 30), "--to", str(T0 + 50)], env=env, capture_output=True, text=True)
+    assert clean.returncode == 0 and clean.stdout == "", (clean.returncode, clean.stdout, clean.stderr)
+    env.pop(ci_windows.ENV)
+    blind = subprocess.run(cli + ["--from", str(T0), "--to", str(T0 + 20)], env=env, capture_output=True, text=True)
+    assert blind.returncode == 2, (blind.returncode, blind.stdout, blind.stderr)
+
+
+# run.py: every run's record says whether a CI job ran beside it (`ci_overlap`: the jobs, [] for none, None when the
+# runners' records could not be read), and report.py keeps such a run's record but not its score.
+import json  # noqa: E402
+
+import run  # noqa: E402
+
+
+def test_a_run_record_lists_the_ci_jobs_that_overlapped_it(tmp_path, monkeypatch):
+    diag = tmp_path / "actions-runner-3" / "_diag"
+    job(diag, T0 + 3, T0 + 10)
+    monkeypatch.setenv(ci_windows.ENV, str(diag))
+    hits = run.ci_overlap(T0, T0 + 20)
+    assert [h["runner"] for h in hits] == ["actions-runner-3"], hits
+    assert run.ci_overlap(T0 + 30, T0 + 50) == []
+    monkeypatch.delenv(ci_windows.ENV)
+    assert run.ci_overlap(T0, T0 + 20) is None
+
+
+def test_report_discards_a_run_a_ci_job_overlapped(tmp_path):
+    def rec(label, n, overlap):
+        r = {"schema": 1, "suite": "speedometer", "engine": "chrome", "label": label, "status": "ok", "score": 60.0 - 10 * n,
+             "partial": False, "binary_sha1": label * 5, "suite_sha": "0" * 40, "wall_s": 20.0,
+             "load_avg_before": [1.0, 1.0, 1.0], "sub_scores": {}, "live_turn_budget_ms": None, "ci_overlap": overlap}
+        (tmp_path / ("speedometer_%s_%d.json" % (label, n))).write_text(json.dumps(r))
+    rec("base", 0, [])
+    rec("cand", 0, [])
+    rec("cand", 1, [{"runner": "actions-runner-3", "start": T0 + 3, "end": T0 + 10}])  # CI beside it: discarded
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--compare", "base", "cand", "--json", str(tmp_path)],
+                       capture_output=True, text=True)
+    rows = {r["suite"]: r for r in json.loads(p.stdout)}
+    cand = rows["speedometer"]["cand"]
+    assert p.returncode == 0 and cand["n"] == 1 and cand["discarded"] == 1, rows
