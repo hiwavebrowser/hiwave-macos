@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 
 import pytest
@@ -1446,6 +1447,29 @@ def test_a_helper_is_killed_only_while_it_is_still_the_same_process(tmp_path):
         other.kill()
         other.wait()
 
+
+
+def test_a_helper_that_execs_into_another_command_is_still_the_same_process(tmp_path):
+    # Gate 246 on #2010: a process that execs (aftermath's venv python re-execs into Python.app; a real helper may
+    # exec too) keeps its pid and start time but changes its command. It is the same process, so it is still killed.
+    helper = subprocess.Popen([sys.executable, "-c",
+                               "import os, time; time.sleep(1.0); os.execv('/bin/sleep', ['sleep', '61'])"])
+    try:
+        ident = run.process_identity(helper.pid)
+        deadline = time.time() + 10
+        while "sleep 61" not in (subprocess.run(["ps", "-p", str(helper.pid), "-o", "command="], capture_output=True,
+                                                text=True).stdout) and time.time() < deadline:
+            time.sleep(0.1)
+        assert run.same_process(helper.pid, ident), "the exec'd helper no longer counts as itself"
+        proc = run.Proc([sys.executable, "-c", "pass"], tmp_path / "app.log", tree=True)
+        proc.helpers[helper.pid] = ident
+        proc.stop()
+        helper.wait(timeout=10)
+        assert helper.returncode is not None, "an exec'd helper was left running"
+    finally:
+        if helper.poll() is None:
+            helper.kill()
+            helper.wait()
 
 # #1999 follow-up (coordinator 12-17): the sandbox's own deny log is a detector for every sandboxed engine. Any
 # outbound connect the loopback-only sandbox refused to a process of the run's tree, during the run, makes it invalid.
