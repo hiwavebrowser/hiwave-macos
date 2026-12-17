@@ -509,6 +509,7 @@ mod frames_sync_blank_tests;
 mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
 mod clock_at_present_tests;
+mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
 mod window_error_event_tests;
@@ -526,6 +527,8 @@ mod inspector_engine_tests;
 mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inspector_network_tests;
+#[cfg(all(test, feature = "headless"))]
+mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3286,6 +3289,9 @@ pub enum FetchFailure {
     /// No usable HTTP response: a network-level failure, a request the
     /// page's fetch policy refused, or a body that could not be read.
     Transport(String),
+    /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
+    /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
+    Cors(String),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3299,6 +3305,7 @@ impl std::fmt::Display for FetchFailure {
                 None => write!(f, "HTTP {status}"),
             },
             FetchFailure::Transport(message) => f.write_str(message),
+            FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
         }
     }
 }
@@ -3331,7 +3338,8 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
             || matches!(record.source.as_str(), "timers" | "network" | "importmap");
         let lost_in_chromium_too = matches!(
             record.outcome,
-            ScriptOutcome::Nomodule | ScriptOutcome::FetchFailed(FetchFailure::Status(_))
+            ScriptOutcome::Nomodule
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })
@@ -11206,7 +11214,8 @@ impl Engine {
         // Collect in document order.
         enum Body {
             Inline(String),
-            External(Url),
+            /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
+            External(Url, Option<rustkit_net::CredentialsMode>),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
@@ -11255,7 +11264,7 @@ impl Engine {
             let entry = timing.and_then(|timing| match src {
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u)))
+                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
@@ -11336,7 +11345,7 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url))) if is_module => {
+                    Ok((_, Body::External(url, _))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
@@ -11376,9 +11385,9 @@ impl Engine {
                 let page_url = page_url.clone();
                 async move {
                     let mut label = label;
-                    let external = matches!(entry, Ok((_, Body::External(_))));
+                    let external = matches!(entry, Ok((_, Body::External(..))));
                     let requested = match &entry {
-                        Ok((_, Body::External(url))) => Some(url.clone()),
+                        Ok((_, Body::External(url, _))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -11394,7 +11403,7 @@ impl Engine {
                         // JavaScript MIME, 2xx, shield, budgets); its
                         // identity is the URL it ends up at.
                         // One fetch per module URL (see `module_fetches`).
-                        Ok((timing, Body::External(_))) if is_module => match shared_module {
+                        Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
                                 without_detail = match Url::parse(&final_url) {
                                     Ok(landed) => script_error_detail::without_detail(page_url.as_ref(), requested.iter(), &landed),
@@ -11405,20 +11414,37 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url))) => {
+                        Ok((timing, Body::External(url, cors))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
                                     .begin_request(&url, "GET", ResourceType::Script, Some("parser"))
                                     .map(|g| g.timeout_at(deadline, "timed out"));
-                                let fetched = tokio::time::timeout_at(
-                                    deadline,
-                                    loader.fetch(referrer.get_for(url, RequestDestination::Script)),
-                                )
-                                .await;
+                                let request = referrer.get_for(url, RequestDestination::Script);
+                                let request = match cors {
+                                    Some(credentials) => script_cors::cors_request(request, credentials),
+                                    None => request,
+                                };
+                                let fetched = tokio::time::timeout_at(deadline, loader.fetch(request)).await;
+                                // `<script crossorigin>`: a response the CORS check refuses is a network error.
+                                let refused = match (&fetched, cors) {
+                                    (Ok(Ok(response)), Some(credentials)) if response.ok() => {
+                                        script_cors::check(page_url.as_ref(), response, credentials).err()
+                                    }
+                                    _ => None,
+                                };
                                 match fetched {
+                                    Ok(Ok(response)) if response.ok() && refused.is_some() => {
+                                        let why = refused.unwrap_or_default();
+                                        if let Some(guard) = guard {
+                                            guard.received(&response).fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
+                                    }
                                     Ok(Ok(response)) if response.ok() => {
-                                        without_detail = script_error_detail::of_response(page_url.as_ref(), &response);
+                                        // A crossorigin script the CORS check allowed is reported in full.
+                                        without_detail = cors.is_none()
+                                            && script_error_detail::of_response(page_url.as_ref(), &response);
                                         let received = guard.map(|g| g.received(&response));
                                         match response.text().await {
                                             Ok(text) => {
@@ -11440,6 +11466,14 @@ impl Engine {
                                             guard.received(&response).unread();
                                         }
                                         Err(ScriptOutcome::FetchFailed(FetchFailure::Status(response.status.as_u16())))
+                                    }
+                                    // CORS-HOP-STOP: a redirect the CORS check refused, before its target
+                                    // was asked, fails the script as the final response's refusal does.
+                                    Ok(Err(rustkit_net::NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))) => {
+                                        if let Some(guard) = guard {
+                                            guard.fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
                                     }
                                     Ok(Err(e)) => {
                                         inspector::fail_net(guard, &e);
@@ -12013,10 +12047,15 @@ impl Engine {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
-                    // A classic script that will not run: logged in its place.
+                    // A classic script that will not run: logged in its place. One the CORS check refused
+                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
+                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
-                    facts.ended(&inspector, &record, None, None);
+                    facts.ended(&inspector, &record, None, cors.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
+                    if let (true, Some(bindings)) = (cors, slot.as_ref()) {
+                        let _ = bindings.fire_script_event(node_id, "error");
+                    }
                     continue;
                 }
             };

@@ -63,6 +63,26 @@ pub type RefererRule = Arc<dyn Fn(&Url) -> Option<String> + Send + Sync>;
 /// origin flag): `null` once a hop leaves the current URL's origin while the request's origin is not that
 /// current origin, and `null` stays `null`; otherwise the request's origin. Chrome 148,
 /// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json.
+/// A check on each redirect response before it is followed: the hop's URL, the headers the request
+/// sent it, and the redirect's own headers. `Err` stops the chain there with
+/// [`HttpError::RedirectRefused`]: rustkit-net's CORS check on a CORS request (CORS-HOP-STOP; Fetch §4.4
+/// HTTP-redirect fetch checks each response of a cors request).
+pub type HopCheck = Arc<dyn Fn(&Url, &HeaderMap, &HeaderMap) -> Result<(), String> + Send + Sync>;
+
+/// Whether a hop sends and keeps cookies, asked once per hop in order (#1967 R1: Fetch judges a request's
+/// credentials mode on every hop). Only consulted with a jar.
+pub type CookieRule = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
+
+/// What a request's redirect hops follow besides the transport's own rules: each hop's Referer
+/// ([`RefererRule`]), the check each redirect must pass before it is followed ([`HopCheck`]), and
+/// whether each hop sends and keeps cookies ([`CookieRule`]). `None` keeps the default for each.
+#[derive(Clone, Default)]
+pub struct RedirectHooks {
+    pub referer: Option<RefererRule>,
+    pub check: Option<HopCheck>,
+    pub cookies: Option<CookieRule>,
+}
+
 pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
     let current = from.origin().ascii_serialization();
     if origin == "null" || (from.origin() != to.origin() && origin != current) {
@@ -208,6 +228,11 @@ pub enum HttpError {
     #[error("Too many redirects")]
     TooManyRedirects,
 
+    /// A redirect the request's [`HopCheck`] refused (a CORS request whose hop fails the CORS check):
+    /// its target is never asked (CORS-HOP-STOP).
+    #[error("Redirect refused: {0}")]
+    RedirectRefused(String),
+
     #[error("Unsupported scheme: {0}")]
     UnsupportedScheme(String),
 
@@ -237,6 +262,9 @@ pub struct Response {
     /// The redirects followed to get here, in order: each URL that answered
     /// with a redirect, and its status.
     pub redirect_chain: Vec<(Url, StatusCode)>,
+    /// Each redirect response's headers, in the order of `redirect_chain`: a CORS request checks
+    /// every hop (Fetch §4.4).
+    pub redirect_headers: Vec<HeaderMap>,
 }
 
 impl Response {
@@ -745,8 +773,21 @@ impl Client {
         body: Option<Bytes>,
         rule: Option<RefererRule>,
     ) -> Result<Response, HttpError> {
+        self.request_with_hooks(method, url, headers, body, RedirectHooks { referer: rule, ..RedirectHooks::default() })
+            .await
+    }
+
+    /// [`Self::request`], with the [`RedirectHooks`] its hops follow.
+    pub async fn request_with_hooks(
+        &self,
+        method: Method,
+        url: &str,
+        headers: HeaderMap,
+        body: Option<Bytes>,
+        hooks: RedirectHooks,
+    ) -> Result<Response, HttpError> {
         let parsed_url = Url::parse(url).map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
-        self.request_url(method, parsed_url, headers, body, 0, rule).await
+        self.request_url(method, parsed_url, headers, body, 0, hooks).await
     }
 
     /// Internal request implementation with redirect counting.
@@ -757,7 +798,7 @@ impl Client {
         headers: HeaderMap,
         body: Option<Bytes>,
         redirect_count: usize,
-        rule: Option<RefererRule>,
+        hooks: RedirectHooks,
     ) -> Result<Response, HttpError> {
         if redirect_count > self.config.max_redirects {
             return Err(HttpError::TooManyRedirects);
@@ -775,9 +816,10 @@ impl Client {
 
         debug!(method = %method, url = %url, "HTTP request");
 
-        // The jar's cookies for this hop; a caller's own Cookie header stands.
+        // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
+        let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
         let mut headers = headers;
-        if let Some(jar) = &self.cookies {
+        if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
                 if let Some(value) = jar.header_for(&url, false).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
@@ -796,8 +838,8 @@ impl Client {
         .await
         .map_err(|_| HttpError::Timeout)??;
 
-        // Every hop's Set-Cookie is kept, a redirect's included.
-        if let Some(jar) = &self.cookies {
+        // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
+        if let Some(jar) = jar {
             for value in response.headers.get_all(http::header::SET_COOKIE) {
                 if let Ok(value) = value.to_str() {
                     jar.set(&url, value, CookieSource::Http);
@@ -811,21 +853,26 @@ impl Client {
                 let redirect_url = url
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
+                // CORS-HOP-STOP: a hop the check refuses ends the chain; its target is never asked.
+                if let Some(check) = &hooks.check {
+                    check(&url, &headers, &response.headers).map_err(HttpError::RedirectRefused)?;
+                }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, rule.as_ref());
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref());
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
                     next_headers,
                     next_body,
                     redirect_count + 1,
-                    rule,
+                    hooks,
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
+                followed.redirect_headers.insert(0, response.headers.clone());
                 return Ok(followed);
             }
         }
@@ -838,6 +885,7 @@ impl Client {
             url,
             encoded_body_size: response.encoded_len,
             redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         })
     }
 
@@ -2256,6 +2304,7 @@ mod tests {
             url: Url::parse("https://example.com").unwrap(),
             encoded_body_size: 5,
             redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         };
 
         assert!(response.is_success());

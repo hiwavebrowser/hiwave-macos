@@ -4168,14 +4168,14 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `inserted_script(id, url, in_order)`: script inserted this element
+    // `inserted_script(id, url, in_order, crossorigin)`: script inserted this element
     // with this absolute `src`; `in_order` when it is not async (it runs
-    // after the in-order scripts inserted before it). Nothing is fetched
-    // here; the engine takes the queue, with where the page inserted it.
+    // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
+    // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
     let h = host.clone();
     runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
-        3,
+        4,
         Box::new(move |args, caller| {
             if let (Some(JsValue::Number(id)), Some(JsValue::String(url))) = (args.first(), args.get(1)) {
                 let in_order = matches!(args.get(2), Some(JsValue::Boolean(true)));
@@ -4188,6 +4188,10 @@ pub(crate) fn install(
                         in_order,
                         inserted_by: caller,
                         inserted_at: std::time::Instant::now(),
+                        crossorigin: match args.get(3) {
+                            Some(JsValue::String(value)) => Some(value.clone()),
+                            _ => None,
+                        },
                     });
                 }
             }
@@ -9719,7 +9723,8 @@ const WRAPPERS_JS: &str = r#"
     g.__rkScriptInternals = {
         fetch: function (el, url, inOrder) {
             var s = el[SLOT];
-            if (s && s.gen === gen) N.insertedScript(s.id, String(url), !!inOrder);
+            var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
+            if (s && s.gen === gen) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
         },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.

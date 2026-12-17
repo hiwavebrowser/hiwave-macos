@@ -305,6 +305,8 @@ pub struct InsertedScript {
     /// When the page inserted it. The engine takes the queue later, at its
     /// next drain; the gap is the script's `queued_ms` in the Inspector.
     pub inserted_at: std::time::Instant,
+    /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
+    pub crossorigin: Option<String>,
 }
 
 /// Mouse event data for JavaScript binding.
