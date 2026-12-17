@@ -1816,9 +1816,11 @@ mod tests {
     #[tokio::test]
     async fn a_redirects_referrer_policy_header_governs_the_next_hop() {
         let s = serve(|r| match r.path.as_str() {
-            "/hop" => resp(302, &[("Location", "/landed"), ("Referrer-Policy", "no-referrer"), ("Access-Control-Allow-Origin", "http://page.test")], b""),
-            "/origin-hop" => resp(302, &[("Location", "/landed-origin"), ("Referrer-Policy", "bogus, origin"), ("Access-Control-Allow-Origin", "http://page.test")], b""),
-            _ => resp(200, &[("Access-Control-Allow-Origin", "http://page.test")], b"ok"),
+            // `*`: the hop is same-origin but another origin than the page's, which taints the
+            // request's origin (`null`) here.
+            "/hop" => resp(302, &[("Location", "/landed"), ("Referrer-Policy", "no-referrer"), ("Access-Control-Allow-Origin", "*")], b""),
+            "/origin-hop" => resp(302, &[("Location", "/landed-origin"), ("Referrer-Policy", "bogus, origin"), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok"),
         })
         .await;
         let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
