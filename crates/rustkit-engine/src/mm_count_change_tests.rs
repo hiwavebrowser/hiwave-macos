@@ -102,3 +102,26 @@ fn the_spliced_tree_is_the_tree_a_full_build_gives() {
     assert!(splices_for_test().0 - hits >= 4, "the steps splice: {:?}", splices_for_test());
     assert_eq!(splice_mismatches_for_test() - differences, 0, "no splice differs from a full build");
 }
+
+/// A sheet that names `:indeterminate` makes one radio button's `checked` write restyle its group,
+/// which the written element alone does not say: no splice is taken, so none can differ from a
+/// full build (`RUSTKIT_SCRIPT_SPLICE=verify` found `ind_radio_subject` of the indeterminate suite).
+#[test]
+fn a_write_that_restyles_a_radio_group_is_not_spliced() {
+    force_on_for_this_thread(true);
+    set_script_splice_for_test(Some(ScriptSplice::Verify));
+    let (hits, differences) = (splices_for_test().0, splice_mismatches_for_test());
+    let page = "<!doctype html><style>#a:indeterminate{color:rgb(8,8,8)}</style>\
+<input id=a type=radio name=g><input id=b type=radio name=g><p id=p>x</p>";
+    let (mut engine, view) = engine_with(page);
+    frame(&mut engine, view, "document.getElementById('p').style.color='red';1");
+    frame(&mut engine, view, "document.getElementById('b').checked=true;1");
+    let undo = "document.getElementById('b').checked=false;document.getElementById('p').style.color='blue';1";
+    frame(&mut engine, view, undo);
+    let colour = engine.execute_script(view, "getComputedStyle(document.getElementById('a')).color").unwrap();
+    set_script_splice_for_test(None);
+    force_on_for_this_thread(false);
+    assert_eq!(splice_mismatches_for_test() - differences, 0, "no splice differs from a full build");
+    assert_eq!(splices_for_test().0 - hits, 0, "the document names :indeterminate, so nothing splices");
+    assert!(colour.contains("rgb(8, 8, 8)"), "a is indeterminate again: {colour}");
+}

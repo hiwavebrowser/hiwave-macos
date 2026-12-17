@@ -14414,7 +14414,13 @@ impl Engine {
             // paint only (the ones the short path takes) may still build just the written elements
             // and splice them into the kept box tree, so a box that comes or goes (a tile shown
             // with `display`) does not restyle every element of the page.
-            if !boxes && script_restyle_enabled() && script_splice_mode() != ScriptSplice::Off {
+            // A sheet that names `:indeterminate` or `:default` makes one control's write restyle
+            // its radio group and form, which the written elements alone do not say.
+            let form_state = view.lay.rule_reads.borrow().as_ref().is_some_and(|index| {
+                let pseudos = &index.reads.invalidation.pseudos;
+                pseudos.contains_key("indeterminate") || pseudos.contains_key("default")
+            });
+            if !boxes && !form_state && script_restyle_enabled() && script_splice_mode() != ScriptSplice::Off {
                 if let Ok((roots, false)) = script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
                     *view.lay.splice_roots.borrow_mut() = Some(roots);
                     view.lay.want_script_unlaid.set(true);
