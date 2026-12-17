@@ -15,8 +15,9 @@ TOPLEVEL-CLOCK-REAL (its record has no `timer_horizon_ms`: the engine's 5 s
 load horizon moved its top-level page clock ahead of real time; app records
 carry the field from the CLOCK-FOLLOWUP change on, so an app run taken
 between #1637 and it is labelled pre-fix too) is reported under its label with
-" (pre-fix clock)" after it, so it is never compared with a later run. A run that started at a 1-minute load of 3 or more is
-discarded (the `disc` column). A MotionMark ramp run whose lowest complexity
+" (pre-fix clock)" after it, so it is never compared with a later run. A run that started at a 1-minute load of 3 or more, or
+that a CI job ran beside (its `ci_overlap`, from the runners' own job records:
+ci_windows.py), is discarded (the `disc` column). A MotionMark ramp run whose lowest complexity
 step ran below TARGET_FPS (58) is not a score either (the `<fps` column, and
 "not at target fps" where no run is left to score): the ramp's fit around the
 60 fps target has no knee to find (FRAME-FLOOR-HEADLESS).
@@ -78,6 +79,10 @@ def load(dirs, partial, raised=False):
             # The Mac's load rule: a run that started at a 1-minute load of
             # SCORE_LOAD or more keeps its record but not its score.
             r["_valid"] = r["load_avg_before"][0] < SCORE_LOAD
+            # CI-OVERLAP-DETECT: nor does a run a CI job ran beside (run.py's `ci_overlap`, from the runners'
+            # own job records).
+            r["_ci"] = bool(r.get("ci_overlap"))
+            r["_valid"] = r["_valid"] and not r["_ci"]
             r["_below_target"] = below_target_fps(r)
             runs.append(r)
     return runs
@@ -211,7 +216,7 @@ def session_runs(args, a, b):
         out.setdefault(k, ([], [], [], [], []))
         out[k][3 if r["label"] == a else 4].append(r)
         if not scored(r):
-            out[k][2].append("%s: not scored (%s)" % (r["_file"], "load" if not r["_valid"] else r.get("status")))
+            out[k][2].append("%s: not scored (%s)" % (r["_file"], ("ci overlap" if r["_ci"] else "load") if not r["_valid"] else r.get("status")))
             continue
         out[k][0 if r["label"] == a else 1].append(r)
     return out

@@ -61,6 +61,7 @@ REPO = HERE.parent.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import census2x as c2x  # noqa: E402  (beside this file)
+import ci_windows  # noqa: E402  (beside this file)
 sys.path.insert(0, str(REPO / "tools" / "real_window"))
 
 PINS = json.loads((HERE / "pins.json").read_text())["suites"]
@@ -1487,6 +1488,15 @@ def hold_timed_lock(name, wait_s=None, work=None):
     atexit.register(release)
 
 
+def ci_overlap(t0, t1):
+    """CI-OVERLAP-DETECT: the CI jobs whose run met [t0, t1], from the runners' own job records
+    (ci_windows.py, HIWAVE_CI_DIAG); [] for none, None when the records could not be read (not checked)."""
+    try:
+        return ci_windows.overlapping(None, t0, t1)
+    except ci_windows.NotChecked:
+        return None
+
+
 def browser_build(engine, binary, bin_sha):
     if engine != "chrome":
         return bin_sha
@@ -1814,7 +1824,11 @@ def main():
     finally:
         httpd.shutdown()
 
-    wall = round(time.time() - started, 1)
+    ended = time.time()
+    wall = round(ended - started, 1)
+    # Read now, from the runners' records: a CI job of a few seconds between two samples of a watcher is still
+    # there (CI-OVERLAP-DETECT). report.py keeps such a run's record but not its score.
+    ci_jobs = ci_overlap(started, ended)
     score, sub, detail = scores(args.suite, record)
     partial = bool(args.only or args.skip or args.iterations or args.test_interval or args.complexity is not None) \
         or args.suite == "control"
@@ -1876,6 +1890,8 @@ def main():
         "load_avg_before": finite_load(load_before),
         "load_valid": load_before[0] < SCORE_LOAD,
         "load_avg_after": finite_load(load_avg()),
+        # The CI jobs that ran in this run's window ([] none; null: the runners' records were not read).
+        "ci_overlap": ci_jobs,
         "started": datetime.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"),
         "exit_code": exit_code,
         "errors": record.errors,
@@ -1946,6 +1962,9 @@ def main():
         print(c2x.verdict_line(c2_summary))
     if left:
         print("INVALID: this run was not offline: %s" % json.dumps(left), file=sys.stderr)
+    if ci_jobs:
+        print("CI OVERLAP: %s; report.py does not score this run"
+              % "; ".join(ci_windows.describe(j) for j in ci_jobs), file=sys.stderr)
     keep_work(work, out, name, args.keep or status != "ok" or args.frame_stages)
     shutil.rmtree(work, ignore_errors=True)
     cut = run.get("engine_cut")

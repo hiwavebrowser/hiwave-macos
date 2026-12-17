@@ -135,6 +135,20 @@ at a time, and none beside a cargo job. Do not `nice` a suite run: a niced
 run measures the scheduler, not the browser (builds are niced; benchmarks
 are not).
 
+None beside a CI job either, and that is read from the CI runners' own job
+records, not sampled (CI-OVERLAP-DETECT: a 7 s compile between two 5 s
+samples went unseen twice on 2026-12-17). Each runner writes one
+`_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log` per job, named for its start and
+last written at its end; `ci_windows.py` lists the jobs whose span meets a
+window (`--from`/`--to`, epoch seconds; exit 1 when there is one, 2 when the
+records cannot be read). `HIWAVE_CI_DIAG` names the runners' `_diag` folders
+(':'-separated, globs allowed). Every record carries `ci_overlap` (the jobs;
+`[]` none; `null` when the records were not read), and `report.py` leaves a
+run with any out and counts it in `disc`. On Aftermath, `gate_busy.sh` runs
+the same check over each timed run's window when its watch stops, so the
+gate's timed stages, the c2x passes and the periodic runs set such a run
+aside too.
+
 ## The run record
 
 One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
@@ -143,7 +157,7 @@ One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
 the page threw or logged with `console.error`), `last_progress`,
 `log_findings` (lines of the app's log that say a script was stopped or the
 process died), `engine_errors`, `engine_errors_refused`, `frames`,
-`off_machine`, `offline_checks`,
+`off_machine`, `offline_checks`, `ci_overlap`,
 `engine_flags` and, when the run did not finish, `log_tail`.
 
 `errors` is what the page heard: the window's `error` and
