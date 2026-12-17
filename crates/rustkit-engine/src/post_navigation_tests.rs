@@ -80,15 +80,20 @@ content-length=50
 body="a=x+y&b=%C3%A9%26%3D%3B&h=&t=l1%0D%0Al2&c=on&go=Go""####;
 
 /// `serve`'s request log is not needed here: what the server saw comes back in the echo page.
+/// Also on `[::1]` at the same port, so `localhost` reaches it whichever address it resolves to
+/// (the cross-origin form posts there).
 fn serve() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(stream) = stream else { continue };
-            std::thread::spawn(move || answer(stream));
-        }
-    });
+    let listeners = std::iter::once(listener).chain(TcpListener::bind(("::1", port)).ok());
+    for listener in listeners {
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                std::thread::spawn(move || answer(stream));
+            }
+        });
+    }
     port
 }
 
