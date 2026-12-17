@@ -556,6 +556,8 @@ mod resource_url_log_tests;
 #[cfg(all(test, feature = "headless"))]
 mod font_face_src_tests;
 #[cfg(all(test, feature = "headless"))]
+mod form_submit_entries_engine_tests;
+#[cfg(all(test, feature = "headless"))]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod redirect_base_tests;
@@ -10510,6 +10512,81 @@ impl Engine {
         out
     }
 
+    /// A colour input's value as submitted: the colour as lowercase `#rrggbb`, black when it is not one.
+    fn sanitized_colour(value: &str) -> String {
+        match rustkit_css::parse_color(value) {
+            Some(c) if c.a >= 1.0 => format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b),
+            _ => "#000000".to_string(),
+        }
+    }
+
+    /// A range input's value as submitted (HTML value sanitization): a number clamped to [min, max] and rounded to
+    /// the step grid from `min` (ties up; the grid's last point below `max`); the midpoint, rounded the same way,
+    /// when it is not a number. `step=any` does not round.
+    fn sanitized_range(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> String {
+        let num = |k: &str| attr(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
+        let min = num("min").unwrap_or(0.0);
+        let max = num("max").unwrap_or(100.0).max(min);
+        let any = attr("step").is_some_and(|s| s.trim().eq_ignore_ascii_case("any"));
+        let step = num("step").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let wanted = value.trim().parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(min + (max - min) / 2.0);
+        let mut v = wanted.clamp(min, max);
+        if !any {
+            let k = (v - min) / step;
+            // A value already on the grid goes out as it came; otherwise the grid point, rounded to the decimals
+            // of the step and the minimum so that 0.1 steps do not send 0.7000000000000001.
+            if (k - k.round()).abs() > 1e-9 {
+                let mut snapped = min + (k + 0.5).floor() * step;
+                if snapped > max {
+                    snapped -= step;
+                }
+                let decimals = |n: f64| {
+                    let t = format!("{n}");
+                    t.split_once('.').map_or(0, |(_, f)| f.len()).min(12) as i32
+                };
+                let scale = 10f64.powi(decimals(step).max(decimals(min)));
+                v = (snapped * scale).round() / scale;
+            }
+        }
+        format!("{v}")
+    }
+
+    /// The directionality a `dirname` entry reports: the nearest `dir` of ltr or rtl up the tree, or, for `dir=auto`
+    /// on the control itself, that of the first strong character of its value; ltr otherwise.
+    fn text_direction(node: &Rc<Node>, value: &str) -> &'static str {
+        let mut cur = Some(node.clone());
+        while let Some(n) = cur {
+            if let Some(dir) = n.get_attribute("dir") {
+                match dir.trim().to_ascii_lowercase().as_str() {
+                    "ltr" => return "ltr",
+                    "rtl" => return "rtl",
+                    "auto" => {
+                        // On the control: its value; on an ancestor: that element's text.
+                        let own;
+                        let text = if Rc::ptr_eq(&n, node) {
+                            value
+                        } else {
+                            own = n.text_content();
+                            own.as_str()
+                        };
+                        for c in text.chars() {
+                            if matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}') {
+                                return "rtl";
+                            }
+                            if c.is_alphabetic() {
+                                return "ltr";
+                            }
+                        }
+                        return "ltr";
+                    }
+                    _ => {}
+                }
+            }
+            cur = n.parent();
+        }
+        "ltr"
+    }
+
     /// Build the submission of `form`. `submitter` is the button that
     /// submitted it (by raw NodeId): its own name and value go with the
     /// form's data, in tree order. The same limits as
@@ -10693,7 +10770,15 @@ impl Engine {
                 }
                 _ => {
                     let kind = attributes.get("type").map(|t| t.to_lowercase()).unwrap_or_else(|| "text".into());
-                    let skip = matches!(kind.as_str(), "button" | "reset" | "file" | "image")
+                    // A file input with nothing chosen sends one empty file (Chrome 148: `name=` in a GET).
+                    if kind == "file" {
+                        entries.push(FormDataEntry {
+                            name: name.clone(),
+                            value: FormDataValue::File { name: String::new(), content: Vec::new() },
+                        });
+                        continue;
+                    }
+                    let skip = matches!(kind.as_str(), "button" | "reset" | "image")
                         || (kind == "submit" && !is_submitter)
                         || (matches!(kind.as_str(), "checkbox" | "radio")
                             && !self.checked_in(id, node.id.raw(), attributes));
@@ -10718,7 +10803,32 @@ impl Engine {
                                 attributes.get("value").cloned().unwrap_or_default()
                             }
                         });
+                    // A hidden `_charset_` carries the encoding; a colour is sanitised to lowercase #rrggbb (any CSS colour
+                    // Chrome parses, else black); a range is clamped and stepped (Chrome 148).
+                    let value = if kind == "hidden" && name.eq_ignore_ascii_case("_charset_") {
+                        "UTF-8".to_string()
+                    } else if kind == "color" {
+                        Self::sanitized_colour(&value)
+                    } else if kind == "range" {
+                        Self::sanitized_range(&value, &|k| attributes.get(k).cloned())
+                    } else {
+                        value
+                    };
+                    // `dirname` adds the control's directionality after its value, for the text-like types.
+                    let dirname_applies = tag == "textarea"
+                        || !matches!(
+                            kind.as_str(),
+                            "button" | "reset" | "file" | "image" | "submit" | "checkbox" | "radio" | "number" | "date"
+                                | "month" | "week" | "time" | "datetime-local" | "color" | "range"
+                        );
+                    let dir = dirname_applies.then(|| attributes.get("dirname").cloned()).flatten().map(|d| {
+                        let dir = Self::text_direction(&node, &value);
+                        (d, dir)
+                    });
                     entries.push(string(value));
+                    if let Some((dirname, dir)) = dir {
+                        entries.push(FormDataEntry { name: dirname, value: FormDataValue::String(dir.into()) });
+                    }
                 }
             }
         }
