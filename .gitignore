@@ -40,7 +40,7 @@ nul
 .ai/logs/
 .ai/*
 
-# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay, site_ab, served_diff, flight, frames, work_counters, nav_sweep and everyday_tasks)
+# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay, site_ab, served_diff, flight, frames, work_counters, nav_sweep, everyday_tasks, sg, sg-* and fuzz)
 tools/*
 !tools/flight/
 !tools/frames/
@@ -58,6 +58,9 @@ tools/*
 !tools/work_counters/
 !tools/nav_sweep/
 !tools/everyday_tasks/
+!tools/sg/
+!tools/sg-*/
+!tools/fuzz/
 tools/nav_sweep/__pycache__/
 tools/everyday_tasks/__pycache__/
 # EVERYDAY-TASKS recordings and outputs stay on the machine that made them, never in git.
