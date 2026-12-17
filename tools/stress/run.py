@@ -843,6 +843,23 @@ class NotOffline(Exception):
     """The run cannot be made without leaving this machine."""
 
 
+def process_identity(pid):
+    """Who `pid` is: its start time and command (`ps -o lstart=,command=`), or None when there is no such process. A
+    pid can be given to another process once its own ends; the pair cannot."""
+    try:
+        r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart=,command="], capture_output=True, text=True,
+                           timeout=10)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and out else None
+
+
+def same_process(pid, identity):
+    """`pid` is still the process recorded as `identity` (process_identity)."""
+    return identity is not None and process_identity(pid) == identity
+
+
 class Proc:
     """A process this run started; stop() ends that pid and nothing else."""
 
@@ -850,17 +867,39 @@ class Proc:
         self.log_path = log_path
         self.log = open(log_path, "wb")
         self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdout=self.log, stderr=subprocess.STDOUT)
-        # tree: the engine starts helper processes (Ladybird); stop() also ends those still running, by pid.
+        # tree: the engine starts helper processes (Ladybird); stop() also ends those still running. Each helper is
+        # recorded with its identity while the run goes (`helpers`: pid -> process_identity), so one whose parent
+        # died first (and that was reparented) is still known at stop, and a pid is killed only while it is still
+        # that process (R2 on #1999).
         self.tree = tree
+        self.helpers = {}
+        self._watching = threading.Event()
+        if tree:
+            threading.Thread(target=self._track, daemon=True).start()
+
+    def _note_helpers(self):
+        ps = process_table()
+        if not ps:
+            return
+        for pid in descendants([self.proc.pid], ps):
+            if pid != self.proc.pid and pid not in self.helpers:
+                ident = process_identity(pid)
+                if ident:
+                    self.helpers[pid] = ident
+
+    def _track(self):
+        while not self._watching.is_set() and self.proc.poll() is None:
+            self._note_helpers()
+            self._watching.wait(0.5)
 
     def alive(self):
         return self.proc.poll() is None
 
     def stop(self):
-        helpers = []
+        self._watching.set()
         if self.tree and self.proc.poll() is None:
-            ps = process_table()
-            helpers = [p for p in descendants([self.proc.pid], ps) if p != self.proc.pid] if ps else []
+            self._note_helpers()
+        helpers = dict(self.helpers)
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -870,8 +909,8 @@ class Proc:
                 self.proc.wait(timeout=5)
         if helpers:
             time.sleep(2.0)  # the helpers' own shutdown when their parent goes
-            for pid in helpers:
-                if pid_alive(pid):
+            for pid, ident in sorted(helpers.items()):
+                if pid_alive(pid) and same_process(pid, ident):  # checked again just before the kill
                     try:
                         os.kill(pid, signal.SIGKILL)
                     except OSError:
