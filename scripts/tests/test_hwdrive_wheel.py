@@ -8,7 +8,8 @@ event with no delta. `plan` prints that schedule without posting anything, so th
 grant, no window and no app: it compiles tools/real_window/hwdrive.swift and reads the plan.
 
 Run by the script guards (`python3 scripts/tests/test_hwdrive_wheel.py` and `pytest scripts/tests`, CI
-and the gate's scripts stage). Without swiftc it says SKIP and passes.
+and the gate's scripts stage). hwdrive.swift imports AppKit, so off macOS (CI's script guards run on
+Linux, which has swiftc but no AppKit) or without swiftc it says SKIP and passes.
 """
 import json
 import pathlib
@@ -19,6 +20,11 @@ import tempfile
 
 SWIFT = pathlib.Path(__file__).resolve().parents[2] / "tools" / "real_window" / "hwdrive.swift"
 _EXE = []
+
+
+def cannot_build():
+    """hwdrive.swift needs swiftc and AppKit: macOS only."""
+    return sys.platform != "darwin" or not shutil.which("swiftc")
 
 
 def hwdrive():
@@ -37,7 +43,7 @@ def run(*argv):
 
 
 def test_the_wheel_plan_is_a_steady_phased_gesture():
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     code, out = run("wheel", 1, 100, 100, -40, 5, 16.667, "plan")
     assert code == 0, out
@@ -48,7 +54,7 @@ def test_the_wheel_plan_is_a_steady_phased_gesture():
 
 
 def test_a_wheel_gesture_needs_two_steps_and_a_positive_interval():
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     for argv in (("wheel", 1, 100, 100, -40, 1, 16), ("wheel", 1, 100, 100, -40, 5, 0), ("wheel", 1, 100, 100)):
         code, out = run(*argv, "plan")
@@ -65,7 +71,7 @@ def run_env(env, *argv):
 def test_every_step_is_checked_before_it_is_posted():
     """#1952 R2: frontmost and the cursor before every post, the window owner under the point at the first
     step and every OWNER_EVERY (5) steps after it."""
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     code, out = run("wheel", 1, 100, 100, -40, 12, 16.667, "plan")
     assert code == 0, out
@@ -77,7 +83,7 @@ def test_every_step_is_checked_before_it_is_posted():
 def test_a_failed_check_mid_gesture_aborts_before_the_next_post():
     """`dry` runs the gesture's loop and checks without posting; HWDRIVE_DRY_FAIL=<step>:<check> makes that
     check fail at that step. The gesture stops there with code 5: nothing from that step on is posted."""
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     for fail, posted in (("7:frontmost", 7), ("10:owner", 10), ("3:cursor", 3), ("0:frontmost", 0)):
         code, out = run_env({"HWDRIVE_DRY_FAIL": fail}, "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
@@ -92,7 +98,7 @@ def test_a_failed_check_mid_gesture_aborts_before_the_next_post():
 def test_frontmost_and_the_cursor_are_checked_again_right_before_each_post():
     """#1952 R2 (6369669794): the slow window check stays before the wait; the cheap frontmost and cursor checks
     are repeated right before each post. HWDRIVE_DRY_FAIL=<step>:<check>:post fails that re-check."""
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     code, out = run("wheel", 1, 100, 100, -40, 12, 16.667, "plan")
     assert all(e["post_checks"] == ["frontmost", "cursor"] for e in out["plan"]), out["plan"]
@@ -105,7 +111,7 @@ def test_frontmost_and_the_cursor_are_checked_again_right_before_each_post():
 def test_the_abort_sends_ended_only_when_frontmost_and_the_window_still_pass():
     """#1952 R2 (6369669794): right before the abort's "ended", frontmost and the window owner are checked again;
     if either fails it is skipped (it would land in another app). HWDRIVE_DRY_END_FAIL=<check> fails that one."""
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     for end_fail in ("frontmost", "owner"):
         code, out = run_env({"HWDRIVE_DRY_FAIL": "7:cursor", "HWDRIVE_DRY_END_FAIL": end_fail},
@@ -120,7 +126,7 @@ def test_the_checks_run_before_the_wait_so_they_do_not_delay_a_post():
     """#1952 R2 PASS item: each step's checks run before it waits for its due time, so a slow check (the window
     list, every 5th step) cannot push that post late. HWDRIVE_DRY_CHECK_MS makes the dry window-owner check take that
     long: with a 10 ms owner check on a 16.667 ms schedule the posts stay on time."""
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     code, out = run_env({"HWDRIVE_DRY_CHECK_MS": "10"}, "wheel", 1, 100, 100, -40, 12, 16.667, "dry")
     assert code == 0, out
@@ -129,7 +135,7 @@ def test_the_checks_run_before_the_wait_so_they_do_not_delay_a_post():
 
 def test_a_dry_gesture_with_no_failure_reports_every_step_time():
     """The real-window leg marks the gesture's end right after the last wheel, from these times."""
-    if not shutil.which("swiftc"):
+    if cannot_build():
         return
     code, out = run_env({}, "wheel", 1, 100, 100, -40, 6, 16.667, "dry")
     assert code == 0, out
@@ -139,8 +145,8 @@ def test_a_dry_gesture_with_no_failure_reports_every_step_time():
 
 
 if __name__ == "__main__":
-    if not shutil.which("swiftc"):
-        print("SKIP: no swiftc")
+    if cannot_build():
+        print("SKIP: needs macOS and swiftc")
         sys.exit(0)
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
