@@ -131,6 +131,7 @@ fn a_worker_formats_as_the_page_does() {
 /// (`intl-default-locale` patch). One test owns the process-wide default.
 #[test]
 fn the_engines_default_locale_is_the_embedders_and_en_us_until_set() {
+    let _turn = crate::locale_from_host_tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
     let b = crate::web_worker_tests::bound();
     let probe = "[new Intl.Collator().resolvedOptions().locale, new Intl.PluralRules().resolvedOptions().locale, \
                  new Intl.ListFormat().resolvedOptions().locale].join()";

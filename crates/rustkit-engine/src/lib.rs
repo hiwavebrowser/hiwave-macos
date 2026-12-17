@@ -509,6 +509,7 @@ mod frames_sync_blank_tests;
 mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
 mod clock_at_present_tests;
+mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
 mod window_error_event_tests;
@@ -526,6 +527,8 @@ mod inspector_engine_tests;
 mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inspector_network_tests;
+#[cfg(all(test, feature = "headless"))]
+mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -555,6 +558,10 @@ mod error_page_script_tests;
 mod resource_url_log_tests;
 #[cfg(all(test, feature = "headless"))]
 mod font_face_src_tests;
+#[cfg(all(test, feature = "headless"))]
+mod form_submit_entries_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -707,6 +714,8 @@ mod depth_perspective_refuse_tests;
 mod outline_apply_tests;
 #[cfg(test)]
 mod computed_read_unit_tests;
+#[cfg(test)]
+mod fetch_referrer_policy_tests;
 #[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
@@ -1158,6 +1167,8 @@ mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
 #[cfg(all(test, feature = "headless"))]
+mod post_form_referrer_tests;
+#[cfg(all(test, feature = "headless"))]
 mod post_navigation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod post_onload_requests_tests;
@@ -1205,6 +1216,8 @@ mod focus_pseudo_tests;
 mod form_setter_calls_tests;
 #[cfg(all(test, feature = "headless"))]
 mod document_title_tests;
+#[cfg(all(test, feature = "headless"))]
+mod intl_default_locale_tests;
 #[cfg(all(test, feature = "headless"))]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1375,6 +1388,8 @@ mod inert_sheet_tests;
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
 mod live_turn_panic_tests;
+#[cfg(all(test, feature = "headless"))]
+mod lend_safe_point_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2239,6 +2254,8 @@ struct ArmedPost {
     content_type: String,
     /// The page that submitted the form: the Referer's source and the Origin's.
     from: Url,
+    /// That page's referrer policy: the POST's Referer, and whether its Origin is `null` (POST-FORM-REFERRER).
+    policy: ReferrerPolicy,
     armed_at: std::time::Instant,
     /// `navs_begun` when armed: the POST goes with navigation `after_nav + 1` and no other.
     after_nav: u64,
@@ -3274,6 +3291,9 @@ pub enum FetchFailure {
     /// No usable HTTP response: a network-level failure, a request the
     /// page's fetch policy refused, or a body that could not be read.
     Transport(String),
+    /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
+    /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
+    Cors(String),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3287,6 +3307,7 @@ impl std::fmt::Display for FetchFailure {
                 None => write!(f, "HTTP {status}"),
             },
             FetchFailure::Transport(message) => f.write_str(message),
+            FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
         }
     }
 }
@@ -3319,7 +3340,8 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
             || matches!(record.source.as_str(), "timers" | "network" | "importmap");
         let lost_in_chromium_too = matches!(
             record.outcome,
-            ScriptOutcome::Nomodule | ScriptOutcome::FetchFailed(FetchFailure::Status(_))
+            ScriptOutcome::Nomodule
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })
@@ -4978,6 +5000,33 @@ pub struct OpenPost {
     pub content_type: String,
     /// The page that submitted the form: the Referer and the Origin.
     pub from: Url,
+    /// That page's referrer policy, which the POST follows (POST-FORM-REFERRER).
+    pub policy: ReferrerPolicy,
+}
+
+/// The `Origin` of a POST from the page at `from` to `to` under `policy` (Fetch "append a request `Origin`
+/// header"): `null` for an opaque origin, for `no-referrer`, for `same-origin` to another origin, and for the
+/// downgrade-aware policies on https to non-https; else `from`'s origin. A blob: page has its real origin,
+/// though it sends no Referer (Chrome 148, chrome-148-post-referrer.json `blob-post-same`).
+fn post_origin(policy: ReferrerPolicy, from: &Url, to: &Url) -> String {
+    let origin = from.origin();
+    let url::Origin::Tuple(scheme, ..) = &origin else {
+        return "null".to_string();
+    };
+    let downgrade = scheme == "https" && to.scheme() != "https";
+    let null = match policy {
+        ReferrerPolicy::NoReferrer => true,
+        ReferrerPolicy::NoReferrerWhenDowngrade
+        | ReferrerPolicy::StrictOrigin
+        | ReferrerPolicy::StrictOriginWhenCrossOrigin => downgrade,
+        ReferrerPolicy::SameOrigin => origin != to.origin(),
+        ReferrerPolicy::Origin | ReferrerPolicy::OriginWhenCrossOrigin | ReferrerPolicy::UnsafeUrl => false,
+    };
+    if null {
+        "null".to_string()
+    } else {
+        origin.ascii_serialization()
+    }
 }
 
 /// A link's own referrer policy from its `rel` and `referrerpolicy` (None: the page's holds).
@@ -5045,6 +5094,8 @@ impl Engine {
         nav_seq: Arc<AtomicU64>,
     ) -> Result<Self, EngineError> {
         info!("Initializing RustKit Engine");
+        // Before the first page or worker realm: the engine's Intl answers with the host's locale, as the shim and navigator do.
+        rustkit_bindings::set_host_intl_default_locale();
 
         // Initialize ResourceLoader
         let loader_config = LoaderConfig {
@@ -7725,6 +7776,7 @@ impl Engine {
     /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
     /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
     fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        let policy = self.subresource_referrer(id).policy;
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
         }
@@ -7746,7 +7798,7 @@ impl Engine {
         if sub.is_post() {
             let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
                 (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
-                    OpenPost { body, content_type, from }
+                    OpenPost { body, content_type, from, policy }
                 }
                 _ => {
                     info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
@@ -7772,6 +7824,7 @@ impl Engine {
             body: post.body,
             content_type: post.content_type,
             from: post.from,
+            policy: post.policy,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
@@ -10425,6 +10478,7 @@ impl Engine {
     /// submitting page's Origin and its Referer (POST-NAVIGATION). A GET clears anything armed, so
     /// the next load is never a stale POST.
     fn arm_submission(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> String {
+        let policy = self.subresource_referrer(id).policy;
         let Some(view) = self.views.get(&id) else {
             return sub.url;
         };
@@ -10434,6 +10488,7 @@ impl Engine {
                 body,
                 content_type,
                 from,
+                policy,
                 armed_at: std::time::Instant::now(),
                 after_nav: view.navs_begun,
             }),
@@ -10471,6 +10526,81 @@ impl Engine {
         let mut out = String::new();
         walk(option, &mut out);
         out
+    }
+
+    /// A colour input's value as submitted: the colour as lowercase `#rrggbb`, black when it is not one.
+    fn sanitized_colour(value: &str) -> String {
+        match rustkit_css::parse_color(value) {
+            Some(c) if c.a >= 1.0 => format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b),
+            _ => "#000000".to_string(),
+        }
+    }
+
+    /// A range input's value as submitted (HTML value sanitization): a number clamped to [min, max] and rounded to
+    /// the step grid from `min` (ties up; the grid's last point below `max`); the midpoint, rounded the same way,
+    /// when it is not a number. `step=any` does not round.
+    fn sanitized_range(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> String {
+        let num = |k: &str| attr(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
+        let min = num("min").unwrap_or(0.0);
+        let max = num("max").unwrap_or(100.0).max(min);
+        let any = attr("step").is_some_and(|s| s.trim().eq_ignore_ascii_case("any"));
+        let step = num("step").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let wanted = value.trim().parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(min + (max - min) / 2.0);
+        let mut v = wanted.clamp(min, max);
+        if !any {
+            let k = (v - min) / step;
+            // A value already on the grid goes out as it came; otherwise the grid point, rounded to the decimals
+            // of the step and the minimum so that 0.1 steps do not send 0.7000000000000001.
+            if (k - k.round()).abs() > 1e-9 {
+                let mut snapped = min + (k + 0.5).floor() * step;
+                if snapped > max {
+                    snapped -= step;
+                }
+                let decimals = |n: f64| {
+                    let t = format!("{n}");
+                    t.split_once('.').map_or(0, |(_, f)| f.len()).min(12) as i32
+                };
+                let scale = 10f64.powi(decimals(step).max(decimals(min)));
+                v = (snapped * scale).round() / scale;
+            }
+        }
+        format!("{v}")
+    }
+
+    /// The directionality a `dirname` entry reports: the nearest `dir` of ltr or rtl up the tree, or, for `dir=auto`
+    /// on the control itself, that of the first strong character of its value; ltr otherwise.
+    fn text_direction(node: &Rc<Node>, value: &str) -> &'static str {
+        let mut cur = Some(node.clone());
+        while let Some(n) = cur {
+            if let Some(dir) = n.get_attribute("dir") {
+                match dir.trim().to_ascii_lowercase().as_str() {
+                    "ltr" => return "ltr",
+                    "rtl" => return "rtl",
+                    "auto" => {
+                        // On the control: its value; on an ancestor: that element's text.
+                        let own;
+                        let text = if Rc::ptr_eq(&n, node) {
+                            value
+                        } else {
+                            own = n.text_content();
+                            own.as_str()
+                        };
+                        for c in text.chars() {
+                            if matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}') {
+                                return "rtl";
+                            }
+                            if c.is_alphabetic() {
+                                return "ltr";
+                            }
+                        }
+                        return "ltr";
+                    }
+                    _ => {}
+                }
+            }
+            cur = n.parent();
+        }
+        "ltr"
     }
 
     /// Build the submission of `form`. `submitter` is the button that
@@ -10656,7 +10786,15 @@ impl Engine {
                 }
                 _ => {
                     let kind = attributes.get("type").map(|t| t.to_lowercase()).unwrap_or_else(|| "text".into());
-                    let skip = matches!(kind.as_str(), "button" | "reset" | "file" | "image")
+                    // A file input with nothing chosen sends one empty file (Chrome 148: `name=` in a GET).
+                    if kind == "file" {
+                        entries.push(FormDataEntry {
+                            name: name.clone(),
+                            value: FormDataValue::File { name: String::new(), content: Vec::new() },
+                        });
+                        continue;
+                    }
+                    let skip = matches!(kind.as_str(), "button" | "reset" | "image")
                         || (kind == "submit" && !is_submitter)
                         || (matches!(kind.as_str(), "checkbox" | "radio")
                             && !self.checked_in(id, node.id.raw(), attributes));
@@ -10681,7 +10819,32 @@ impl Engine {
                                 attributes.get("value").cloned().unwrap_or_default()
                             }
                         });
+                    // A hidden `_charset_` carries the encoding; a colour is sanitised to lowercase #rrggbb (any CSS colour
+                    // Chrome parses, else black); a range is clamped and stepped (Chrome 148).
+                    let value = if kind == "hidden" && name.eq_ignore_ascii_case("_charset_") {
+                        "UTF-8".to_string()
+                    } else if kind == "color" {
+                        Self::sanitized_colour(&value)
+                    } else if kind == "range" {
+                        Self::sanitized_range(&value, &|k| attributes.get(k).cloned())
+                    } else {
+                        value
+                    };
+                    // `dirname` adds the control's directionality after its value, for the text-like types.
+                    let dirname_applies = tag == "textarea"
+                        || !matches!(
+                            kind.as_str(),
+                            "button" | "reset" | "file" | "image" | "submit" | "checkbox" | "radio" | "number" | "date"
+                                | "month" | "week" | "time" | "datetime-local" | "color" | "range"
+                        );
+                    let dir = dirname_applies.then(|| attributes.get("dirname").cloned()).flatten().map(|d| {
+                        let dir = Self::text_direction(&node, &value);
+                        (d, dir)
+                    });
                     entries.push(string(value));
+                    if let Some((dirname, dir)) = dir {
+                        entries.push(FormDataEntry { name: dirname, value: FormDataValue::String(dir.into()) });
+                    }
                 }
             }
         }
@@ -11055,7 +11218,8 @@ impl Engine {
         // Collect in document order.
         enum Body {
             Inline(String),
-            External(Url),
+            /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
+            External(Url, Option<rustkit_net::CredentialsMode>),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
@@ -11104,7 +11268,7 @@ impl Engine {
             let entry = timing.and_then(|timing| match src {
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u)))
+                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
@@ -11185,7 +11349,7 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url))) if is_module => {
+                    Ok((_, Body::External(url, _))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
@@ -11225,9 +11389,9 @@ impl Engine {
                 let page_url = page_url.clone();
                 async move {
                     let mut label = label;
-                    let external = matches!(entry, Ok((_, Body::External(_))));
+                    let external = matches!(entry, Ok((_, Body::External(..))));
                     let requested = match &entry {
-                        Ok((_, Body::External(url))) => Some(url.clone()),
+                        Ok((_, Body::External(url, _))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -11243,7 +11407,7 @@ impl Engine {
                         // JavaScript MIME, 2xx, shield, budgets); its
                         // identity is the URL it ends up at.
                         // One fetch per module URL (see `module_fetches`).
-                        Ok((timing, Body::External(_))) if is_module => match shared_module {
+                        Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
                                 without_detail = match Url::parse(&final_url) {
                                     Ok(landed) => script_error_detail::without_detail(page_url.as_ref(), requested.iter(), &landed),
@@ -11254,20 +11418,37 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url))) => {
+                        Ok((timing, Body::External(url, cors))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
                                     .begin_request(&url, "GET", ResourceType::Script, Some("parser"))
                                     .map(|g| g.timeout_at(deadline, "timed out"));
-                                let fetched = tokio::time::timeout_at(
-                                    deadline,
-                                    loader.fetch(referrer.get_for(url, RequestDestination::Script)),
-                                )
-                                .await;
+                                let request = referrer.get_for(url, RequestDestination::Script);
+                                let request = match cors {
+                                    Some(credentials) => script_cors::cors_request(request, credentials),
+                                    None => request,
+                                };
+                                let fetched = tokio::time::timeout_at(deadline, loader.fetch(request)).await;
+                                // `<script crossorigin>`: a response the CORS check refuses is a network error.
+                                let refused = match (&fetched, cors) {
+                                    (Ok(Ok(response)), Some(credentials)) if response.ok() => {
+                                        script_cors::check(page_url.as_ref(), response, credentials).err()
+                                    }
+                                    _ => None,
+                                };
                                 match fetched {
+                                    Ok(Ok(response)) if response.ok() && refused.is_some() => {
+                                        let why = refused.unwrap_or_default();
+                                        if let Some(guard) = guard {
+                                            guard.received(&response).fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
+                                    }
                                     Ok(Ok(response)) if response.ok() => {
-                                        without_detail = script_error_detail::of_response(page_url.as_ref(), &response);
+                                        // A crossorigin script the CORS check allowed is reported in full.
+                                        without_detail = cors.is_none()
+                                            && script_error_detail::of_response(page_url.as_ref(), &response);
                                         let received = guard.map(|g| g.received(&response));
                                         match response.text().await {
                                             Ok(text) => {
@@ -11289,6 +11470,14 @@ impl Engine {
                                             guard.received(&response).unread();
                                         }
                                         Err(ScriptOutcome::FetchFailed(FetchFailure::Status(response.status.as_u16())))
+                                    }
+                                    // CORS-HOP-STOP: a redirect the CORS check refused, before its target
+                                    // was asked, fails the script as the final response's refusal does.
+                                    Ok(Err(rustkit_net::NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))) => {
+                                        if let Some(guard) = guard {
+                                            guard.fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
                                     }
                                     Ok(Err(e)) => {
                                         inspector::fail_net(guard, &e);
@@ -11571,9 +11760,17 @@ impl Engine {
         serve: &mut Option<&mut ServeFn<'_>>,
         slot: &mut Option<DomBindings>,
         log: &mut Vec<ScriptRecord>,
+        poisoned: &Cell<bool>,
     ) {
         match (serve.is_some(), watch) {
             (true, Some(watch)) => {
+                // PANIC-LEND-AT-SAFE-POINT: a script of this load panicked, so the context may be left
+                // mid-call and must run no more script. The view is retired at the panic (here, before
+                // the bindings go back to it), not when the load ends: a click or an eval the window
+                // sent meanwhile is served at this safe point and would run in it.
+                if poisoned.get() {
+                    self.retire_script(id);
+                }
                 if let Some(view) = self.views.get_mut(&id) {
                     view.bindings = slot.take();
                 }
@@ -11585,6 +11782,13 @@ impl Engine {
                     log.append(&mut view.script_log);
                 }
                 *slot = self.views.get_mut(&id).and_then(|view| view.bindings.take());
+                // The other way round: a command served here panicked (a timer's turn) and its catch site
+                // retired the view. The load's own cell follows, or its next parser script runs in the
+                // panicked context.
+                self.spread_retirement(id);
+                if self.views.get(&id).is_some_and(|view| view.doc.script_retired) {
+                    poisoned.set(true);
+                }
             }
             _ => tokio::task::yield_now().await,
         }
@@ -11807,7 +12011,7 @@ impl Engine {
                 // navigation it raises the interrupt word, and the old
                 // page's queue can no longer be read.
                 let queued = if leaving { Self::take_queued_requests(slot) } else { Vec::new() };
-                feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log)).await;
+                feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log, poisoned)).await;
                 frame_at = std::time::Instant::now();
                 self.send_leaving_requests(id, queued, &policy, &loader, &inspector, watch);
             }
@@ -11835,7 +12039,7 @@ impl Engine {
                 let arrived = nav_cancel::unless_cancelled(watch, feed.wait_for(position, tick)).await;
                 drop(waiting);
                 if arrived == Some(false) {
-                    feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log)).await;
+                    feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log, poisoned)).await;
                     frame_at = std::time::Instant::now();
                 }
             };
@@ -11847,10 +12051,15 @@ impl Engine {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
-                    // A classic script that will not run: logged in its place.
+                    // A classic script that will not run: logged in its place. One the CORS check refused
+                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
+                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
-                    facts.ended(&inspector, &record, None, None);
+                    facts.ended(&inspector, &record, None, cors.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
+                    if let (true, Some(bindings)) = (cors, slot.as_ref()) {
+                        let _ = bindings.fire_script_event(node_id, "error");
+                    }
                     continue;
                 }
             };
@@ -12164,7 +12373,7 @@ impl Engine {
             && slot.as_ref().is_some_and(|bindings| bindings.navigation_requested())
         {
             let queued = Self::take_queued_requests(slot);
-            feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log)).await;
+            feed.alongside(self.lend_at_safe_point(id, watch, &mut serve, slot, log, poisoned)).await;
             self.send_leaving_requests(id, queued, &policy, &loader, &inspector, watch);
         }
         if poisoned.get() || nav_cancel::cancelled(watch) {
@@ -12882,13 +13091,16 @@ impl Engine {
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
                     request = request.header(http::header::CONTENT_TYPE, value);
                 }
-                if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
+                // The page's referrer policy holds for a POST as for a GET, and decides its Origin
+                // (POST-FORM-REFERRER).
+                let origin = post_origin(armed.policy, &armed.from, &url);
+                if let Ok(value) = http::HeaderValue::from_str(&origin) {
                     request = request.header(http::header::ORIGIN, value);
                 }
                 // A form the user submitted is user-activated (Chrome 148); one held without an initiator
                 // (a form aimed at a new tab, armed by the embedder) stays as before.
                 request.user_activation = initiator.as_ref().is_none_or(|i| i.user);
-                request.referrer(armed.from)
+                request.referrer(armed.from).referrer_policy(armed.policy)
             }
             None => match &initiator {
                 Some(i) => {
@@ -13253,7 +13465,12 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            script_policy = Some(Arc::new(FetchPolicy::for_page(url.clone(), None)));
+            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
+            // then a <meta name=referrer> the parse has seen). A meta that script inserts later
+            // comes with each request (`NetRequest::document_referrer_policy`).
+            page_policy.set_referrer_policy(self.subresource_referrer(id).policy);
+            script_policy = Some(Arc::new(page_policy));
             bindings.set_module_base(url.as_str());
             // The script-network bridge exists only with a policy to
             // answer it, and only if enabled.
