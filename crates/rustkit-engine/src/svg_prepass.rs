@@ -9,7 +9,8 @@
 //! sprite-icon page paid icons x nodes on every relayout, a hover
 //! restyle's included.
 //!
-//! Kept here, per layout context:
+//! Kept here, per layout context (the svg custom-property fold cache is per thread, keyed by node,
+//! swept of dead nodes once per doubling and emptied by `clear_custom` when a document is replaced):
 //! - an id index per tree root, built once per DOM mutation generation
 //!   (`rustkit_dom::mutation_generation`), so a `<use>` resolves with one
 //!   lookup;
@@ -51,12 +52,16 @@ use std::sync::Arc;
 /// the folded value may be the same `Arc`), so a change anywhere above reaches every element
 /// under it. Only for rules that read nothing but an element and its ancestors
 /// (`SvgPaintRules::vars_local`).
+/// A rule that reads more than siblings (by order) that matched an element, and the specificity of the
+/// selector-list member that matched it: which member does can change the winner.
+pub(crate) type Reading = (usize, (usize, usize, usize));
+
 struct CustomEntry {
     node: Weak<Node>,
     attrs: AttrMap,
     rules: u64,
     /// The rules that read more than siblings (`SvgPaintRules::opaque_vars`, by order) that matched it.
-    reading: Vec<usize>,
+    reading: Vec<Reading>,
     /// The attributes of its siblings and of its own children (`neighbourhood`).
     sig: u64,
     parent: u64,
@@ -164,6 +169,13 @@ pub(crate) fn neighbourhood(node: &Rc<Node>) -> u64 {
     h.finish()
 }
 
+/// A new document: the fold cache's entries (and the sibling signatures) belong to the old one.
+pub(crate) fn clear_custom() {
+    CUSTOM.with(|m| *m.borrow_mut() = CustomMemo::default());
+    CHILD_SIGS.with(|c| *c.borrow_mut() = (0, HashMap::new()));
+    STATE.with(|s| *s.borrow_mut() = (None, 0));
+}
+
 /// A number no other set of paint rules on this thread has.
 pub(crate) fn next_rules_id() -> u64 {
     RULES_IDS.with(|c| {
@@ -186,7 +198,7 @@ pub(crate) fn custom_kept(
     node: &Rc<Node>,
     attrs: &AttrMap,
     rules: u64,
-    reading: &[usize],
+    reading: &[Reading],
     sig: u64,
     parent: u64,
 ) -> Option<(u64, Arc<CustomProperties>)> {
@@ -208,7 +220,7 @@ pub(crate) fn custom_keep(
     node: &Rc<Node>,
     attrs: &AttrMap,
     rules: u64,
-    reading: Vec<usize>,
+    reading: Vec<Reading>,
     sig: u64,
     parent: u64,
     result: Arc<CustomProperties>,

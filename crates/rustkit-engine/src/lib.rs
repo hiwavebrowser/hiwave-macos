@@ -2579,6 +2579,7 @@ impl ViewState {
         // did not, and asserting a lifetime the code does not implement is
         // how a silent correctness bug hides in plain sight.
         // (Prometheus, #110 R1 must-fix.)
+        svg_prepass::clear_custom();
         self.lay.edit_states.borrow_mut().clear();
         self.lay.tree_styles.borrow_mut().clear();
         self.lay.checked_states.borrow_mut().clear();
@@ -25589,14 +25590,18 @@ impl layout_ctx::LayoutCtx {
             // What the rules that read siblings can see of the element, and which of the rules that
             // read anything else match it: a fold is kept only while both are the same.
             let sig = if rules.sibling_vars { svg_prepass::neighbourhood(&n) } else { 0 };
-            let reading: Vec<usize> = rules
+            let reading: Vec<svg_prepass::Reading> = rules
                 .opaque_vars
                 .iter()
                 .filter(|(_, keys, _)| Engine::keys_may_match_keyed(keys, &keyed))
-                .filter(|(_, _, members)| {
-                    members.iter().any(|(member, _)| SelectorMatcher.node_matches(&n, member, checked) == Some(true))
+                .filter_map(|(order, _, members)| {
+                    let won = members
+                        .iter()
+                        .filter(|(member, _)| SelectorMatcher.node_matches(&n, member, checked) == Some(true))
+                        .map(|(_, specificity)| *specificity)
+                        .max();
+                    won.map(|specificity| (*order, specificity))
                 })
-                .map(|(order, ..)| *order)
                 .collect();
             if let Some((stamp, kept)) = parent_stamp
                 .and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules_key, &reading, sig, parent))
