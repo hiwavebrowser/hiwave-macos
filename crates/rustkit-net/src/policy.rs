@@ -28,7 +28,7 @@ use url::Url;
 
 use crate::security::{
     check_mixed_content, ContentSecurityPolicy, CorsChecker, CorsResult, CspDirective, CspSource,
-    MixedContentResult, MixedContentType, Origin,
+    MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
 };
 use crate::{
     CredentialsMode, NetError, RedirectMode, Request, RequestDestination, RequestId,
@@ -57,6 +57,22 @@ pub struct ScriptRequest {
     pub redirect: RedirectMode,
     /// `Fetch`, `Xhr` or `Script` (module loads); anything else is treated as `Fetch`.
     pub destination: RequestDestination,
+    /// The request's referrer (Fetch §5.4 `RequestInit.referrer`), before its policy applies.
+    pub referrer: ScriptReferrer,
+    /// The request's own referrer policy (`RequestInit.referrerPolicy`); `None` takes the page's
+    /// ([`FetchPolicy::set_referrer_policy`]).
+    pub referrer_policy: Option<ReferrerPolicy>,
+}
+
+/// A script request's referrer (FETCH-REFERRER-POLICY): the page (`about:client`, the default),
+/// none (`referrer: ""`), or a URL of the page's own origin. A URL of any other origin is the
+/// page, as Chrome 148 sends it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ScriptReferrer {
+    #[default]
+    Client,
+    NoReferrer,
+    Url(Url),
 }
 
 impl ScriptRequest {
@@ -71,6 +87,8 @@ impl ScriptRequest {
             credentials: CredentialsMode::SameOrigin,
             redirect: RedirectMode::Follow,
             destination: RequestDestination::Fetch,
+            referrer: ScriptReferrer::Client,
+            referrer_policy: None,
         }
     }
 }
@@ -310,6 +328,8 @@ pub struct FetchPolicy {
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
+    /// The page's referrer policy, for the requests that set none of their own.
+    referrer_policy: Mutex<ReferrerPolicy>,
     #[cfg(test)]
     address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
@@ -497,6 +517,10 @@ struct Hop {
     /// `Sec-Fetch-Site` for this hop: the least trusted relation between the page and every URL of
     /// the chain so far (Fetch Metadata §2.4). Kept apart from `headers`, which the preflight reads.
     site: &'static str,
+    /// The referrer every hop (and its preflight) goes out with, and the policy that shapes it
+    /// into the `Referer` ([`FetchPolicy::referrer_of`]).
+    referrer: Option<Url>,
+    referrer_policy: ReferrerPolicy,
 }
 
 impl FetchPolicy {
@@ -517,6 +541,7 @@ impl FetchPolicy {
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
+            referrer_policy: Mutex::new(ReferrerPolicy::default()),
             limits,
             page_url,
             #[cfg(test)]
@@ -524,6 +549,27 @@ impl FetchPolicy {
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// FETCH-REFERRER-POLICY: the page's referrer policy (its `Referrer-Policy` header, then its
+    /// `<meta name=referrer>`), which every script request that sets no `referrerPolicy` of its
+    /// own follows, as navigations and subresources already do.
+    pub fn set_referrer_policy(&self, policy: ReferrerPolicy) {
+        *self.referrer_policy.lock().unwrap() = policy;
+    }
+
+    /// A script request's referrer and the policy its `Referer` follows: its own `referrerPolicy`,
+    /// else the page's. The referrer is the page, none (`referrer: ""`), or a URL of the page's own
+    /// origin; a URL of another origin is the page, as Chrome 148 sends it (Fetch §5.4: the
+    /// Request constructor makes it `client`). Checked here as well: the page hands the URL over.
+    fn referrer_of(&self, req: &ScriptRequest) -> (Option<Url>, ReferrerPolicy) {
+        let referrer = match &req.referrer {
+            ScriptReferrer::NoReferrer => None,
+            ScriptReferrer::Url(url) if self.page_origin.same_origin(&Origin::from_url(url)) => Some(url.clone()),
+            ScriptReferrer::Url(_) | ScriptReferrer::Client => Some(self.page_url.clone()),
+        };
+        let policy = req.referrer_policy.unwrap_or_else(|| *self.referrer_policy.lock().unwrap());
+        (referrer, policy)
     }
 
     /// The policy's clock: the request bucket refills by it.
@@ -890,7 +936,10 @@ impl FetchPolicy {
             headers,
             tainted: false,
             site: fetch_site::relation(&self.page_url, &req.url),
+            referrer: None,
+            referrer_policy: ReferrerPolicy::default(),
         };
+        (hop.referrer, hop.referrer_policy) = self.referrer_of(&req);
         let mut redirects = 0usize;
         let mut redirected = false;
 
@@ -964,7 +1013,9 @@ impl FetchPolicy {
                 if leaves_origin && (!next.username().is_empty() || next.password().is_some()) {
                     return Err(Denial::Redirect("cross-origin redirect with credentials in URL".into()));
                 }
-                if !self.page_origin.same_origin(&next_origin) && !self.page_origin.same_origin(&cur_origin) {
+                // POLICY-TAINT-RULE: a hop taints the origin when it crosses origins away from one that is not
+                // the page's (Fetch §4.4 HTTP-redirect fetch; Chrome 148): within another origin it stays.
+                if leaves_origin && !self.page_origin.same_origin(&cur_origin) {
                     hop.tainted = true;
                 }
                 hop.headers.remove("proxy-authorization");
@@ -979,6 +1030,11 @@ impl FetchPolicy {
                     for h in ["content-type", "content-encoding", "content-language", "content-location"] {
                         hop.headers.remove(h);
                     }
+                }
+                // A redirect's `Referrer-Policy` governs the hops after it (Fetch §4.4 HTTP-redirect
+                // fetch); one with no recognised token leaves the policy as it was.
+                if let Some(policy) = header_str(&resp.headers, "referrer-policy").and_then(ReferrerPolicy::parse_header) {
+                    hop.referrer_policy = policy;
                 }
                 hop.site = fetch_site::after_redirect(hop.site, &hop.url, &next);
                 hop.url = next;
@@ -1037,7 +1093,8 @@ impl FetchPolicy {
             _ => CredentialsMode::SameOrigin,
         };
         request.timeout = Some(self.limits.timeout);
-        request.referrer = Some(self.page_url.clone());
+        request.referrer = hop.referrer.clone();
+        request.referrer_policy = hop.referrer_policy;
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
         // cross-origin hit would skip the address vet.
@@ -1101,7 +1158,8 @@ impl FetchPolicy {
         request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
-        request.referrer = Some(self.page_url.clone());
+        request.referrer = hop.referrer.clone();
+        request.referrer_policy = hop.referrer_policy;
         let resp = loader
             .fetch_governed_hop(
                 request,
@@ -1477,6 +1535,39 @@ mod tests {
         assert_eq!(last.headers.get("origin").map(String::as_str), Some("null"), "origin is tainted after a cross-origin redirect");
     }
 
+    /// POLICY-TAINT-RULE (#1967): a hop taints the request's origin only when it crosses origins and
+    /// the origin it leaves is not the page's (Fetch §4.4 HTTP-redirect fetch). Chrome 148
+    /// (docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-crossorigin-redirect.json): a
+    /// fetch() redirected within another origin keeps the page's `Origin`; from there back to the
+    /// page's origin it is `null`. Run by `cargo test -p rustkit-net --lib policy`.
+    #[tokio::test]
+    async fn a_hop_taints_the_origin_only_when_it_crosses_origins_away_from_another() {
+        let page_server = serve(|r| resp(200, &[("Access-Control-Allow-Origin", r.headers.get("origin").map(String::as_str).unwrap_or("-"))], b"home")).await;
+        let home = page_server.port;
+        let other = serve(move |r| match r.path.as_str() {
+            "/within" => resp(302, &[("Location", "/landed"), ("Access-Control-Allow-Origin", "*")], b""),
+            "/back" => resp(302, &[("Location", &format!("http://page.test:{home}/back-landed")), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"landed"),
+        })
+        .await;
+        let p = allow_ports(page(&format!("http://page.test:{home}/")), &[home, other.port]);
+        let l = loader().with_resolver(Arc::new(PageTest));
+        p.execute(&l, get(other.url("/within").as_str())).await.expect("within");
+        let landed = other.seen().into_iter().find(|r| r.path == "/landed").expect("landed");
+        assert_eq!(landed.headers.get("origin").map(String::as_str), Some(format!("http://page.test:{home}").as_str()));
+        p.execute(&l, get(other.url("/back").as_str())).await.expect("back");
+        let back = page_server.seen().into_iter().find(|r| r.path == "/back-landed").expect("back landed");
+        assert_eq!(back.headers.get("origin").map(String::as_str), Some("null"));
+    }
+
+    /// `page.test` is loopback here: the test's page origin has a server of its own.
+    struct PageTest;
+    impl rustkit_http::Resolve for PageTest {
+        fn resolve<'a>(&'a self, _host: &'a str, port: u16) -> rustkit_http::ResolveFuture<'a> {
+            Box::pin(async move { Ok(vec![std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), port)]) })
+        }
+    }
+
     /// Fetch Metadata §2.4: a fetch()/XHR redirect chain's `Sec-Fetch-Site` is the least trusted
     /// relation between the page and any URL of the chain, not the last hop's alone (Chrome 148:
     /// same-origin → cross-site → back to the page's origin arrives `cross-site`). The hops are
@@ -1666,6 +1757,114 @@ mod tests {
         let sent = s.seen();
         assert!(sent.iter().all(|r| r.headers.get("origin").map(String::as_str) == Some("http://page.test")));
         assert!(sent.iter().all(|r| !r.headers.contains_key("cookie")));
+    }
+
+    // ---- FETCH-REFERRER-POLICY: the page's policy and the request's own -----
+    // Chrome 148 (docs/diagnostics/2026-12-16/fetch-referrer-policy/chrome-148-fetch-referrer-policy.json):
+    // fetch(), XHR and sendBeacon follow the page's <meta name=referrer>; a request's
+    // `referrerPolicy` wins over the page's; `referrer: ""` sends none, a same-origin URL is sent
+    // as given, and a URL of another origin is the page. Run by `cargo test -p rustkit-net --lib`.
+
+    /// Every request's Referer at the server, "-" when none, in order.
+    fn referers(s: &Server) -> Vec<String> {
+        s.seen().iter().map(|r| r.headers.get("referer").cloned().unwrap_or_else(|| "-".into())).collect()
+    }
+
+    fn referrer_server() -> impl std::future::Future<Output = Server> {
+        serve(|r| {
+            if r.method == "OPTIONS" {
+                return resp(204, &[("Access-Control-Allow-Origin", "http://page.test"), ("Access-Control-Allow-Methods", "PUT"), ("Access-Control-Allow-Headers", "x-token")], b"");
+            }
+            resp(200, &[("Access-Control-Allow-Origin", "http://page.test")], b"ok")
+        })
+    }
+
+    #[tokio::test]
+    async fn a_no_referrer_page_sends_no_referer_from_its_scripts() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::NoReferrer);
+        let l = loader();
+        p.execute(&l, get(s.url("/get").as_str())).await.expect("get");
+        // A preflighted request: neither the OPTIONS nor the PUT carries one.
+        let mut put = get(s.url("/put").as_str());
+        put.method = Method::PUT;
+        put.body = Some(Bytes::from_static(b"x"));
+        put.headers.insert("x-token", HeaderValue::from_static("1"));
+        p.execute(&l, put).await.expect("put");
+        assert_eq!(referers(&s), ["-", "-", "-"]);
+    }
+
+    #[tokio::test]
+    async fn a_pages_policy_shapes_the_referer_of_its_scripts() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        let l = loader();
+        // The default, strict-origin-when-cross-origin: the origin to another origin.
+        p.execute(&l, get(s.url("/default").as_str())).await.expect("default");
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        p.execute(&l, get(s.url("/unsafe").as_str())).await.expect("unsafe-url");
+        p.set_referrer_policy(ReferrerPolicy::SameOrigin);
+        p.execute(&l, get(s.url("/same").as_str())).await.expect("same-origin");
+        assert_eq!(referers(&s), ["http://page.test/", "http://page.test/a/page.html?q=1", "-"]);
+    }
+
+    #[tokio::test]
+    async fn a_requests_own_referrer_policy_wins_over_the_pages() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::NoReferrer);
+        let l = loader();
+        let with = |path: &str, policy: ReferrerPolicy| {
+            let mut r = get(s.url(path).as_str());
+            r.referrer_policy = Some(policy);
+            r
+        };
+        p.execute(&l, with("/unsafe", ReferrerPolicy::UnsafeUrl)).await.expect("unsafe-url");
+        p.execute(&l, with("/origin", ReferrerPolicy::Origin)).await.expect("origin");
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        p.execute(&l, with("/none", ReferrerPolicy::NoReferrer)).await.expect("no-referrer");
+        assert_eq!(referers(&s), ["http://page.test/a/page.html?q=1", "http://page.test/", "-"]);
+    }
+
+    #[tokio::test]
+    async fn a_requests_referrer_is_none_its_own_origins_url_or_the_page() {
+        let s = referrer_server().await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        let l = loader();
+        let with = |path: &str, referrer: ScriptReferrer| {
+            let mut r = get(s.url(path).as_str());
+            r.referrer = referrer;
+            r
+        };
+        p.execute(&l, with("/empty", ScriptReferrer::NoReferrer)).await.expect("empty");
+        let own = Url::parse("http://page.test/other?x=1").unwrap();
+        p.execute(&l, with("/own", ScriptReferrer::Url(own))).await.expect("own origin");
+        let foreign = Url::parse("http://elsewhere.test/spoof").unwrap();
+        p.execute(&l, with("/foreign", ScriptReferrer::Url(foreign))).await.expect("other origin");
+        assert_eq!(referers(&s), ["-", "http://page.test/other?x=1", "http://page.test/a/page.html?q=1"]);
+    }
+
+    /// #1989 R2: a redirect response's `Referrer-Policy` header becomes the request's policy for
+    /// the hops after it (Fetch §4.4 HTTP-redirect fetch, step "set request's referrer policy").
+    #[tokio::test]
+    async fn a_redirects_referrer_policy_header_governs_the_next_hop() {
+        let s = serve(|r| match r.path.as_str() {
+            // `*`: the hop is same-origin but another origin than the page's, which taints the
+            // request's origin (`null`) here.
+            "/hop" => resp(302, &[("Location", "/landed"), ("Referrer-Policy", "no-referrer"), ("Access-Control-Allow-Origin", "*")], b""),
+            "/origin-hop" => resp(302, &[("Location", "/landed-origin"), ("Referrer-Policy", "bogus, origin"), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok"),
+        })
+        .await;
+        let p = allow_ports(page("http://page.test/a/page.html?q=1"), &[s.port]);
+        p.set_referrer_policy(ReferrerPolicy::UnsafeUrl);
+        let l = loader();
+        p.execute(&l, get(s.url("/hop").as_str())).await.expect("hop");
+        p.execute(&l, get(s.url("/origin-hop").as_str())).await.expect("origin hop");
+        let full = "http://page.test/a/page.html?q=1";
+        assert_eq!(referers(&s), [full, "-", full, "http://page.test/"]);
     }
 
     #[tokio::test]

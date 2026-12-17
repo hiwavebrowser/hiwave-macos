@@ -197,6 +197,8 @@ mod frame_sandbox_tests;
 #[cfg(test)]
 mod web_worker_tests;
 #[cfg(test)]
+mod locale_from_host_tests;
+#[cfg(test)]
 mod web_named_access_tests;
 #[cfg(test)]
 mod child_realm_tests;
@@ -303,6 +305,8 @@ pub struct InsertedScript {
     /// When the page inserted it. The engine takes the queue later, at its
     /// next drain; the gap is the script's `queued_ms` in the Inspector.
     pub inserted_at: std::time::Instant,
+    /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
+    pub crossorigin: Option<String>,
 }
 
 /// Mouse event data for JavaScript binding.
@@ -472,6 +476,21 @@ fn identity_script(user_agent: &str) -> String {
     include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
 }
 
+/// `navigator.language` and `navigator.languages` from the host's languages (rustkit_common::locale, LOCALE-FROM-HOST): the OS
+/// list as Chrome reports it, no base languages (only the `Accept-Language` header adds those). `languages` is one frozen
+/// array, as Chrome's is.
+fn languages_script() -> String {
+    let langs = rustkit_common::locale::navigator_languages();
+    // BCP 47 tags hold only ASCII letters, digits and `-`: a Rust debug string is a JS string literal for them.
+    let list = langs.iter().map(|t| format!("{t:?}")).collect::<Vec<_>>().join(",");
+    format!(
+        "(function (g, list) {{ var nav = g.navigator; if (!nav) return; var frozen = Object.freeze(list.slice()); \
+         Object.defineProperty(nav, 'language', {{ get: function () {{ return frozen[0]; }}, configurable: true, enumerable: true }}); \
+         Object.defineProperty(nav, 'languages', {{ get: function () {{ return frozen; }}, configurable: true, enumerable: true }}); \
+         }})(globalThis, [{list}]);"
+    )
+}
+
 impl Default for JsNavigator {
     fn default() -> Self {
         Self {
@@ -479,8 +498,8 @@ impl Default for JsNavigator {
             app_version: rustkit_common::identity::app_version_for(rustkit_common::identity::user_agent()).to_string(),
             user_agent: rustkit_common::identity::user_agent().to_string(),
             platform: NAVIGATOR_PLATFORM.to_string(),
-            language: "en-US".to_string(),
-            languages: vec!["en-US".to_string(), "en".to_string()],
+            language: rustkit_common::locale::navigator_language(),
+            languages: rustkit_common::locale::navigator_languages(),
             online: true,
             cookie_enabled: true,
             hardware_concurrency: num_cpus::get(),
@@ -613,10 +632,10 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
@@ -3553,8 +3572,6 @@ impl DomBindings {
                     assign: function(url) { this.href = url; }
                 },
                 navigator: {
-                    language: 'en-US',
-                    languages: ['en-US', 'en'],
                     platform: '__NAVIGATOR_PLATFORM__',
                     onLine: true
                 },
@@ -3621,7 +3638,12 @@ impl DomBindings {
         // network identity profile, the one the HTTP layer sends
         // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
         // (`set_user_agent`).
-        runtime.evaluate_script(&identity_script(rustkit_common::identity::user_agent()))?;
+        // One script with the languages: a second evaluate_script is another parse in every realm (binding_parse_once_tests).
+        runtime.evaluate_script(&format!(
+            "{}\n{}",
+            identity_script(rustkit_common::identity::user_agent()),
+            languages_script()
+        ))?;
 
         // The monotonic clock behind `performance.now()` (STR-9), before web_platform.js reads it.
         // It counts from here for a page, and for a frame's realm from where its page's does: one
@@ -3644,7 +3666,7 @@ impl DomBindings {
         runtime.install_script(include_str!("web_platform.js"))?;
 
         // Blob, File, FormData, AbortController/AbortSignal, structuredClone (web_blob.js).
-        runtime.install_script(include_str!("web_blob.js"))?;
+        runtime.install_with_host(include_str!("web_blob.js"))?;
 
         // The observer interfaces and requestIdleCallback (web_observers.js).
         runtime.install_script(include_str!("web_observers.js"))?;
