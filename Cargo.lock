@@ -6064,13 +6064,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sg-boa"
-version = "0.1.0"
-dependencies = [
- "boa_engine",
-]
-
-[[package]]
 name = "sg-bench"
 version = "0.1.0"
 

@@ -50,7 +50,6 @@ tools/*
 !tools/inspector/
 !tools/latency/
 !tools/stress/
-!tools/sg-diff/
 !tools/media_fixtures/
 !tools/replay/
 !tools/site_ab/

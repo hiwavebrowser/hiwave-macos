@@ -55,7 +55,6 @@ members = [
     "crates/rustkit-renderer",
     "crates/rustkit-a11y",
     "crates/hiwave-smoke",
-    "tools/sg-diff/boa",
 ]
 
 [workspace.package]

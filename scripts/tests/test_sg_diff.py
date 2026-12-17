@@ -247,15 +247,15 @@ class Report(unittest.TestCase):
                     )
                 saved = sorted(out.iterdir()) if out.is_dir() else []
                 text = buf.getvalue()
+                self.assertEqual(rc, 1, text)
+                body = json.loads(text.strip().splitlines()[-1])
+                self.assertEqual(body["saved"], 1)
+                self.assertEqual(body["dropped"], 2)
+                self.assertEqual([p.name for p in saved], ["few_cases.json-a.js"])
+                self.assertEqual(saved[0].read_text(encoding="utf-8"), "1")
         finally:
             sg_diff.SAVE_FILES = old_files
             sg_diff.SAVE_BYTES = old_bytes
-        self.assertEqual(rc, 1, text)
-        body = json.loads(text.strip().splitlines()[-1])
-        self.assertEqual(body["saved"], 1)
-        self.assertEqual(body["dropped"], 2)
-        self.assertEqual([p.name for p in saved], ["few_cases.json-a.js"])
-        self.assertEqual(saved[0].read_text(encoding="utf-8"), "1")
 
     def test_generate_temp_is_removed(self):
         with tempfile.TemporaryDirectory() as tmp:

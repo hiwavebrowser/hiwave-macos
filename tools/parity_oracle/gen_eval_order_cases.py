@@ -31,7 +31,9 @@ def key(depth):
     k = R.random()
     if k < 0.4: return "'x'"
     if k < 0.6: return "k"
-    if k < 0.8 and depth > 0: return f"(k = {R.choice(['\"x\"', '\"y\"', '\"n\"'])})"
+    if k < 0.8 and depth > 0:
+        quoted = R.choice(['"x"', '"y"', '"n"'])
+        return f"(k = {quoted})"
     return "'y'"
 
 def num(depth=2):

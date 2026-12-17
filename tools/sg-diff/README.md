@@ -1,24 +1,39 @@
 # sg-diff
 
-Run each JavaScript program in a corpus on two engines and print one JSON
+Run each JavaScript program in a corpus on two shells and print one JSON
 object per difference. The last line is a summary count.
 
-An engine is a command. The runner appends a file path. The engine evaluates
-that file and writes the completion value to stdout, with no extra newline.
-`node_eval.mjs` does this for Node. `sg-boa` (package `tools/sg-diff/boa`) does
-this for the vendored Boa fork.
+An engine is a command. The runner appends a file path. The file is the
+corpus expression wrapped in `print`, so the shell records the value. Each
+shell runs that program with indirect eval in a fresh global and writes the
+print entries, then `# ok` or `# throw <Name>`. Messages are not compared.
+
+`sg-shell` (package `sg-engine`) is one shell. `node tools/sg/node_shell.js`
+is the other. Requires Python 3.11 or newer and Node 20 or newer
+(`toWellFormed`).
 
 ```
-cargo build -p sg-boa
+cargo build -p sg-engine
 python tools/sg-diff/sg_diff.py \
-  --left node tools/sg-diff/node_eval.mjs \
-  --right target/debug/sg-boa \
+  --left target/debug/sg-shell \
+  --right node tools/sg/node_shell.js \
   --corpus tools/parity_oracle
 ```
 
 Corpus files are `*_cases.json`. A case is a program when it has a string
 `js` field; other cases are skipped. `--generate N` adds N programs from
-`tools/parity_oracle/gen_eval_order_cases.py` without rewriting the copy in
-the tree. `--limit N` stops after N programs.
+`tools/parity_oracle/gen_eval_order_cases.py` and deletes that temporary
+directory when the run ends. `--limit N` stops after N programs. `--out DIR`
+writes each differing program as `<source>-<name>.js`, at most 200 files and
+64 KB each. The summary counts how many were saved and how many were dropped.
 
-Exit 0 when the engines agree. Exit 1 when any difference was reported.
+A shell that exits non-zero, times out, or writes more than a megabyte is an
+engine error. The cap is applied while reading, and that process is killed.
+The same error on both sides is `both_errors`, not a difference. Reported
+stdout longer than 4 KB is cut, with a `…(N bytes)` marker.
+
+Exit 0 when the shells agree. Exit 1 when any difference was reported.
+
+The tool lives under `tools/sg-diff/`, which the `tools/sg-*/` gitignore
+exception already keeps. CI runs `scripts/tests/test_sg_diff.py` without
+building `sg-shell`. The live shell check in that file is lane-only.
