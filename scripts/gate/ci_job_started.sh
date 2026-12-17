@@ -29,23 +29,39 @@ live() {   # 0 when marker $1 names a live process (ps, not kill -0: the runner 
   [ -n "$p" ] && ps -p "$p" >/dev/null 2>&1
 }
 held() { live "$D/gate.busy"; }
-starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes or more (its mtime is when it began)
-  [ -e "$D/gate.handed" ] && [ -z "$(find "$D/gate.handed" -mmin "-$STARVE" 2>/dev/null)" ] && live "$D/gate.handed"
+shell_pid() {   # 0 when pid $1 runs a shell: a timed run's holder is the bash job that called gate_timed_begin, so a
+  local c          # pid reused after a reboot or a long time by something else does not make CI wait (R2 should-fix 3)
+  c=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
+  c=${c##*/}; c=${c#-}
+  case "$c" in bash|sh|zsh|dash) return 0 ;; esac
+  return 1
 }
-# Claim first, then look: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.*,
-# so claiming before the check closes the gap between "gate.busy gone" and "CI marked busy".
+starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes or more (its mtime is when it began)
+  local p
+  [ -e "$D/gate.handed" ] && [ -z "$(find "$D/gate.handed" -mmin "-$STARVE" 2>/dev/null)" ] || return 1
+  p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$D/gate.handed" 2>/dev/null)
+  [ -n "$p" ] && shell_pid "$p"
+}
+blocked() { if held; then why=busy; elif starved; then why=yield; else return 1; fi; }
+# Claim, then look again: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.* (or a
+# ci.yield.*), so claiming before the last check closes the gap between "gate.busy gone" and "CI marked busy". The
+# claim is made only when the way looks clear, so a waiting job does not flash ci.busy.* on every poll.
 t0=$(date +%s); waited=""; yielded=""
 while :; do
-  stamp > "$B" 2>/dev/null
-  if held; then why=busy
-  elif starved; then why=yield
-  else break
+  if ! blocked; then
+    stamp > "$B" 2>/dev/null
+    blocked || break
+    rm -f "$B"
   fi
-  rm -f "$B"
-  [ "$why" = yield ] && yielded=1
+  # A job that has yielded once stays a yielder (ci.yield.*): ci.waiting.* in the settle sends the timed run back.
+  # Switching to yielding takes its ci.waiting.* down, or the gate's quiet check would count it (R2 6396645373).
+  if [ "$why" = yield ] && [ -z "$yielded" ]; then yielded=1; rm -f "$W"; fi
   if [ -n "$yielded" ]; then stamp > "$Y" 2>/dev/null; else stamp > "$W" 2>/dev/null; fi
+  if [ -n "$waited" ] && [ "$why" = yield ] && [ -z "${said_yield:-}" ]; then
+    said_yield=1; note "now yields to a timed run waiting $STARVE+ min for quiet (was waiting on gate.busy)"
+  fi
   if [ -z "$waited" ]; then
-    waited=1
+    waited=1; [ "$why" = yield ] && said_yield=1
     if [ "$why" = yield ]; then
       what=$(sed 's/ pid [0-9]*$//' "$D/gate.handed" 2>/dev/null | head -1)
       note "yields to a timed run waiting $STARVE+ min for quiet: $what"; echo "making way for a timed run that has waited $STARVE+ min ($what)"

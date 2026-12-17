@@ -48,12 +48,18 @@ _gb_stale() {   # say once per stale file that it is being ignored
     case " ${_gb_stale_said:-} " in *" $f "*) ;; *) _gb_say "ignoring a stale CI marker (older than 60 min): $(basename "$f")"; _gb_stale_said="${_gb_stale_said:-} $f";; esac
   done
 }
-gate_busy_ci_waiting() { [ -n "$(_gb_fresh 'ci.waiting.*')" ]; }
-_gb_held() {   # a fresh ci.busy.<run>.<job> with no ci.waiting.<run>.<job>.* beside it
+gate_busy_ci_waiting() {   # a fresh ci.waiting.<K> with no ci.yield.<K> beside it (a yielding job is never CI to a timed
+  local w                  # run: CI-HOOK-STARVE; a killed hook can leave both)
+  for w in $(find "$GATE_BUSY_DIR/locks" -name 'ci.waiting.*' -mmin -60 2>/dev/null); do
+    [ -e "$GATE_BUSY_DIR/locks/ci.yield.${w##*/ci.waiting.}" ] || return 0
+  done
+  return 1
+}
+_gb_held() {   # a fresh ci.busy.<run>.<job> with no ci.waiting.<run>.<job>.* or ci.yield.<run>.<job>.* beside it
   local b k
   for b in $(find "$GATE_BUSY_DIR/locks" -name 'ci.busy.*' -mmin -60 2>/dev/null); do
     k=${b##*/ci.busy.}
-    ls "$GATE_BUSY_DIR/locks/ci.waiting.$k."* >/dev/null 2>&1 || return 0
+    ls "$GATE_BUSY_DIR/locks/ci.waiting.$k."* "$GATE_BUSY_DIR/locks/ci.yield.$k."* >/dev/null 2>&1 || return 0
   done
   return 1
 }
@@ -66,7 +72,7 @@ gate_busy_ci_running() {
   _gb_held || return 1
   sleep 1.5; _gb_held
 }
-_gb_any() { [ -n "$(_gb_fresh 'ci.busy.*')" ] || [ -n "$(_gb_fresh 'ci.waiting.*')" ] || gate_busy_ci_procs; }
+_gb_any() { _gb_held || gate_busy_ci_waiting || gate_busy_ci_procs; }   # a ci.busy beside its ci.waiting still counts, via the waiting
 _gb_mark() {     # $1 = busy | handed. gate.handed that already names this run is left as it is: its mtime is how long
   local f=$GATE_BUSY_DIR/gate.$1   # the run has waited, which the CI start hook reads for starvation priority
   [ "$1" = handed ] && grep -q " pid ${GATE_BUSY_HELD:-x}\$" "$f" 2>/dev/null && return 0
@@ -84,9 +90,9 @@ _gb_take() {     # stand back (gate.handed) until CI has been quiet for 30 s in 
       else q=$((q+1)); fi
       sleep 1
     done
-    _gb_mark busy; _gb_unmark handed
+    _gb_mark busy   # gate.handed stays up through the settle, so a back-off keeps its age (CI-HOOK-STARVE)
     sleep "${GATE_BUSY_SETTLE:-6}"
-    gate_busy_ci_running || break
+    gate_busy_ci_running || { _gb_unmark handed; break; }
     _gb_say "a CI job started as the marker went up: standing back again"; said=1
   done
   _gb_stale
