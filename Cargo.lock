@@ -5825,6 +5825,7 @@ dependencies = [
  "raw-window-handle",
  "rustkit-a11y",
  "rustkit-bindings",
+ "rustkit-common",
  "rustkit-compositor",
  "rustkit-core",
  "rustkit-css",
