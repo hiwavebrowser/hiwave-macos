@@ -183,17 +183,28 @@ def _latest_ok(kind, good, found, head, is_ancestor, develop_merge, after) -> tu
 
 
 def commits_after(wt, sha: str, head: str) -> list[str]:
-    r = subprocess.run(["git", "-C", str(wt), "rev-list", "%s..%s" % (sha, head)], capture_output=True, text=True)
+    """The PR's own commits after `sha`: first parents only, so the develop commits a develop merge brings in
+    are not counted as unreviewed PR commits (GATE-R2-FIRST-PARENT, #1980 in batch 240)."""
+    r = subprocess.run(["git", "-C", str(wt), "rev-list", "--first-parent", "%s..%s" % (sha, head)], capture_output=True, text=True)
     return r.stdout.split()
 
 
 def is_develop_merge(wt, commit: str) -> bool:
-    """A merge commit one of whose non-first parents is on origin/develop."""
-    parents = subprocess.run(["git", "-C", str(wt), "rev-list", "--parents", "-n", "1", commit],
-                             capture_output=True, text=True).stdout.split()[1:]
-    return len(parents) >= 2 and any(
-        subprocess.run(["git", "-C", str(wt), "merge-base", "--is-ancestor", p, "origin/develop"], capture_output=True).returncode == 0
-        for p in parents[1:])
+    """A plain merge of develop, which carries an older head's review: every non-first parent is on
+    origin/develop (an octopus with a side branch is not), and the merge's tree is exactly git's own merge of
+    its parents (`merge-tree --write-tree`, clean), so a hand-resolved conflict or code added in the merge
+    commit needs review (#1991 R2). Merges of more than two parents are never carried."""
+    def run(*a):
+        return subprocess.run(["git", "-C", str(wt)] + list(a), capture_output=True, text=True)
+    parents = run("rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
+    if len(parents) != 2:
+        return False
+    if any(run("merge-base", "--is-ancestor", p, "origin/develop").returncode != 0 for p in parents[1:]):
+        return False
+    m = run("merge-tree", "--write-tree", parents[0], parents[1])
+    if m.returncode != 0:  # conflicts (1) or an error: the merge's resolution was by hand
+        return False
+    return m.stdout.split("\n", 1)[0].strip() == run("rev-parse", commit + "^{tree}").stdout.strip()
 
 
 def gh_review_doc(n: int) -> dict:

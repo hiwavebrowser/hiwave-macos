@@ -1,0 +1,141 @@
+{
+ "what": "Chrome for Testing 148.0.7778.216 (the repo pin, binary sha1 prefix d7c8cd59c2a0), headless, Speedometer 3.1 and JetStream 2.2 at their pins, on aftermath, for README rows 62 and 64 (MOTIONMARK-SAME-MACHINE; row 63 is docs/diagnostics/2026-12-17/MOTIONMARK-GAP.md)",
+ "how": "tools/stress/run.py --engine chrome at develop d95f82a1d, through aftermath's serial gate queue, rounds interleaved (S, J per round); each run a timed run under gate_busy.sh (30 s with no CI job and no build first); a run a CI job or build ran beside is kept here, marked, excluded, and made again",
+ "medians": {
+  "speedometer": {
+   "median": 62.7,
+   "min": 62.69,
+   "max": 62.82,
+   "n": 3
+  },
+  "jetstream": {
+   "median": 693.29,
+   "min": 689.49,
+   "max": 697.7,
+   "n": 3,
+   "excluded": 1
+  }
+ },
+ "runs": [
+  {
+   "suite": "jetstream",
+   "round": 1,
+   "score": 651.66,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 34.7,
+   "load_avg_before": [
+    1.25,
+    2.11,
+    2.89
+   ],
+   "started": "2026-12-17T07:51:26-05:00",
+   "off_machine": {},
+   "kept": false,
+   "binary_sha1": "d7c8cd59c2a0",
+   "excluded": "a CI job ran beside it (gate_busy.sh watch); run again as try 2"
+  },
+  {
+   "suite": "jetstream",
+   "round": 1,
+   "score": 689.49,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 32.7,
+   "load_avg_before": [
+    2.71,
+    2.83,
+    3.1
+   ],
+   "started": "2026-12-17T07:53:22-05:00",
+   "off_machine": {},
+   "kept": true,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "suite": "jetstream",
+   "round": 2,
+   "score": 693.29,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 32.7,
+   "load_avg_before": [
+    1.47,
+    2.4,
+    2.9
+   ],
+   "started": "2026-12-17T07:55:31-05:00",
+   "off_machine": {},
+   "kept": true,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "suite": "jetstream",
+   "round": 3,
+   "score": 697.7,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 32.7,
+   "load_avg_before": [
+    1.18,
+    1.95,
+    2.65
+   ],
+   "started": "2026-12-17T07:57:40-05:00",
+   "off_machine": {},
+   "kept": true,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "suite": "speedometer",
+   "round": 1,
+   "score": 62.82,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 19.8,
+   "load_avg_before": [
+    2.47,
+    2.45,
+    3.06
+   ],
+   "started": "2026-12-17T07:50:28-05:00",
+   "off_machine": {},
+   "kept": true,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "suite": "speedometer",
+   "round": 2,
+   "score": 62.69,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 19.5,
+   "load_avg_before": [
+    2.26,
+    2.69,
+    3.03
+   ],
+   "started": "2026-12-17T07:54:33-05:00",
+   "off_machine": {},
+   "kept": true,
+   "binary_sha1": "d7c8cd59c2a0"
+  },
+  {
+   "suite": "speedometer",
+   "round": 3,
+   "score": 62.7,
+   "status": "ok",
+   "partial": false,
+   "wall_s": 19.6,
+   "load_avg_before": [
+    1.22,
+    2.13,
+    2.75
+   ],
+   "started": "2026-12-17T07:56:42-05:00",
+   "off_machine": {},
+   "kept": true,
+   "binary_sha1": "d7c8cd59c2a0"
+  }
+ ]
+}
