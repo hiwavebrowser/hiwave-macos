@@ -2117,6 +2117,8 @@ mod tests {
             })
             .collect();
         assert_eq!(moves, vec![7.0], "one move, from the latest position");
+        let pumps = out.iter().filter(|c| matches!(c, PageCmd::PumpLive { .. })).count();
+        assert_eq!(pumps, 1, "one live turn: the timers run once for the queue (a live turn avg 106 ms)");
         assert_eq!(scrolls, vec![-10.0, -20.0, -20.0, -20.0, -10.0], "the wheel's frame rule is as without moves");
 
         // A press between two moves still keeps both, past the live turns and wheel steps either side.
