@@ -30,9 +30,10 @@ class Smoke(unittest.TestCase):
         self.assertGreaterEqual(len(smoke), 8)
         self.assertEqual([c for c in smoke if c not in driver.Driver.CHECKS], [])
 
-    def test_rw_set_parses_and_defaults_to_full(self):
-        self.assertEqual(batch().rw_set, "full")
+    def test_rw_set_parses_and_defaults_to_auto(self):
+        self.assertEqual(batch().rw_set, "auto")
         self.assertEqual(batch('rw_set = "smoke"').rw_set, "smoke")
+        self.assertEqual(batch('rw_set = "full"').rw_set, "full")
         with self.assertRaises(config.ConfigError):
             batch('rw_set = "some"')
 
@@ -47,7 +48,7 @@ class Smoke(unittest.TestCase):
         self.assertIn("display", stages.rw_invalid(b, dict(all_ran, seat={"display_asleep": True})))
 
     def test_full_validity_still_counts_every_assertion(self):
-        b = batch()
+        b = batch('rw_set = "full"')
         self.assertEqual(stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 572, "FAIL": 1}}), "")
         self.assertIn("!= 573", stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 80}}))
 
@@ -69,11 +70,40 @@ class Smoke(unittest.TestCase):
             self.assertTrue(stages.stage_realwindow(Ctx(batch('rw_set = "smoke"'))))
             self.assertEqual(calls, [(1, ",".join(stages.rw_smoke_checks()))])
             calls.clear()
-            self.assertTrue(stages.stage_realwindow(Ctx(batch())))
+            self.assertTrue(stages.stage_realwindow(Ctx(batch('rw_set = "full"'))))
             self.assertEqual(calls, [(1, None), (2, None)])
         finally:
             stages.rw_pass = orig
             os.environ.pop("HIWAVE_RW_CHECKS", None)
+
+    def test_auto_runs_full_only_when_app_or_event_loop_code_changed(self):
+        class Ctx:
+            def __init__(self, b):
+                self.batch, self.notes = b, []
+
+            def note(self, m):
+                self.notes.append(m)
+        orig = stages.git
+        try:
+            for diff, want in (("crates/rustkit-css/src/lib.rs\ncrates/rustkit-layout/src/flex.rs", "smoke"),
+                               ("crates/rustkit-css/src/lib.rs\ncrates/hiwave-app/src/main.rs", "full"),
+                               ("crates/rustkit-engine/src/presenter.rs", "full"),
+                               ("crates/rustkit-viewhost/src/input_queue.rs", "full"),
+                               ("tools/real_window/driver.py", "full"),
+                               ("", "smoke")):
+                stages.git = lambda ctx, *a, check=True, d=diff: d
+                ctx = Ctx(batch())
+                self.assertEqual(stages.resolve_rw_set(ctx), want, diff)
+                self.assertEqual(ctx.batch.rw_set, want)
+                self.assertIn("rw_set auto -> " + want, ctx.notes[0])
+
+            def boom(ctx, *a, check=True):
+                raise RuntimeError("no such revision")
+            stages.git = boom
+            self.assertEqual(stages.resolve_rw_set(Ctx(batch())), "full")   # an unreadable diff runs the full set
+            self.assertEqual(stages.resolve_rw_set(Ctx(batch('rw_set = "smoke"'))), "smoke")   # explicit wins
+        finally:
+            stages.git = orig
 
 
 if __name__ == "__main__":

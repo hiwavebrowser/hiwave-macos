@@ -1,10 +1,10 @@
 """The gate's stages, in order. Each is `fn(ctx) -> bool` (False = red, the run stops).
 
 light tier: merge (gate 0 + test builds + a capture bin after each member), the members' named tests,
-            every crate's suite, the app x3, script and tool tests, the release / test-hooks /
+            every crate's suite, the app once (x3 in the nightly), script and tool tests, the release / test-hooks /
             parity-capture builds, the count floors, the parity campaign (base once, head x3).
-full tier:  light, then the chrome board, the 19-site A/B, WPT Tier-1, test262 and two real-window
-            passes.
+full tier:  light, then the chrome board, the 19-site A/B, the animation leg, WPT Tier-1, test262 and the
+            real window: SMOKE, or the full set when the batch touches app or event-loop code (rw_set "auto").
 
 What may move: a capture that changes between base and head is attributed to a member with the
 per-merge capture bins (bins/pc-after<pr>). A change at a member whose config says `movers = "none"`
@@ -51,9 +51,11 @@ SUITES = [  # name, cargo args, timeout s
     ("compositor", "test -p rustkit-compositor", 1800),
     ("shell", "test -p hiwave-shell", 1800),
     ("pcpar", "test -p parity-capture", 1800),
+    ("image", "test -p rustkit-image --lib", 1800),         # TEST-CADENCE: was only in the batch-PR CI render-suites
+    ("viewhost", "test -p rustkit-viewhost --lib", 1800),   # TEST-CADENCE: likewise
+    # TEST-CADENCE (2026-12-17): the app crate once per batch; the x3 flake hunt runs in the nightly
+    # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
-    ("app2", "test -p hiwave-app --features rustkit", 1800),
-    ("app3", "test -p hiwave-app --features rustkit", 1800),
 ]
 FLOOR_LOGS = {"engine": ("headless", "r1"), "bindings": ("bindings",), "layout": ("layout",), "js": ("js",), "net": ("net",)}
 
@@ -1056,9 +1058,50 @@ def hid_stop_reason(log: str) -> str:
     return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
+# TEST-CADENCE: with rw_set "auto" (the default) a batch runs the full real-window set only when its diff touches
+# one of these (the app, its window and input, the engine's thread and presenter protocol, the driver itself);
+# every other batch runs SMOKE (startup included). The full set runs x2 in the nightly either way.
+RW_FULL_PATHS = (
+    "crates/hiwave-app/",
+    "crates/hiwave-shell/",
+    "crates/rustkit-viewhost/",
+    "crates/rustkit-compositor/",
+    "crates/rustkit-core/src/input.rs",
+    "crates/rustkit-engine/src/content_thread.rs",
+    "crates/rustkit-engine/src/page_protocol.rs",
+    "crates/rustkit-engine/src/presenter.rs",
+    "crates/rustkit-engine/src/text_input.rs",
+    "tools/real_window/",
+    "scripts/gate/rw_smoke.txt",
+)
+
+
+def rw_full_paths(paths) -> list[str]:
+    """The changed paths that call for the full real-window set."""
+    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in RW_FULL_PATHS))
+
+
+def resolve_rw_set(ctx) -> str:
+    """rw_set "auto" -> "full" or "smoke" from the batch's diff (base..HEAD); a diff that cannot be read is full."""
+    b = ctx.batch
+    if getattr(b, "rw_set", "full") != "auto":
+        return b.rw_set
+    try:
+        paths = git(ctx, "diff", "--name-only", b.base, "HEAD").splitlines()
+    except (RuntimeError, OSError) as e:
+        ctx.note("real window: rw_set auto -> full (diff unreadable: %s)" % e)
+        b.rw_set = "full"
+        return "full"
+    hits = rw_full_paths(paths)
+    b.rw_set = "full" if hits else "smoke"
+    ctx.note("real window: rw_set auto -> %s%s" % (b.rw_set, (" (%s)" % ", ".join(hits[:6])) if hits else
+                                                    " (no app or event-loop path changed)"))
+    return b.rw_set
+
+
 def stage_realwindow(ctx) -> bool:
     # smoke: one pass of the smoke set (the driver reads HIWAVE_RW_CHECKS); full: every check, rw_passes passes
-    if getattr(ctx.batch, "rw_set", "full") == "smoke":
+    if resolve_rw_set(ctx) == "smoke":
         os.environ["HIWAVE_RW_CHECKS"] = ",".join(rw_smoke_checks())
         passes = 1
         ctx.note("real window: SMOKE set, one pass: %s" % os.environ["HIWAVE_RW_CHECKS"])

@@ -253,5 +253,58 @@ class AppBudgetArm(unittest.TestCase):
         res = rs_pair.compare({"msn": site("msn")}, {"msn": site("msn", **self.BLANK)})
         self.assertEqual(res["lost"], ["msn:loads", "msn:readable", "msn:looks_right"])
 
+class Need(unittest.TestCase):
+    """TEST-CADENCE: `rs_pair.py need` runs the live pair only on an A/B mover or candidate-only cut, a request-path
+    change, a default flip or rs_pair = "always"; the nightly pair covers the rest."""
+    QUIET = "msn          within A 0.00%  within B 0.00%  across 0.00% 0.00% 0.00% 0.00%  failed: 0\n"
+    MOVER = "yahoo        within A 0.00%  within B 0.00%  across 0.40% 0.40% 0.40% 0.40%  failed: 0\n"
+    CAND = "ebay         NOT COMPARABLE (B1 settle cut)  CANDIDATE-ONLY CUT (possible slowdown)\n"
+
+    def setUp(self):
+        import config
+        self.config = config
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def batch(self, extra="", member=""):
+        return self.config.parse('number = 1\nbase = "%s"\nbase_tree = "%s"\nworktree = "/x"\n%s\n[[member]]\npr = 7\n'
+                                 'head = "%s"\n%s\n' % ("a" * 40, "b" * 40, extra, "c" * 40, member))
+
+    def table(self, text, name="ab.txt"):
+        (self.run / name).write_text(text)
+
+    def test_a_quiet_batch_skips(self):
+        self.table(self.QUIET)
+        self.assertEqual(rs_pair.need_reasons(self.run, self.batch(), ["crates/rustkit-css/src/lib.rs"]), [])
+
+    def test_a_mover_a_candidate_only_cut_or_a_replay_mover_needs_it(self):
+        self.table(self.QUIET + self.MOVER)
+        self.assertIn("yahoo", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+        self.table(self.QUIET + self.CAND)
+        self.assertIn("ebay", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+        self.table(self.QUIET)
+        (self.run / "times.txt").write_text("[01:02:03] NOTE-JUDGE A/B replay cnn: moved -> bisect with bins/pc-after<pr>\n")
+        self.assertIn("cnn", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+
+    def test_no_ab_table_needs_it(self):
+        self.assertIn("no A/B table", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+
+    def test_a_request_path_change_a_default_flip_or_always_needs_it(self):
+        self.table(self.QUIET)
+        self.assertIn("request paths", " ".join(rs_pair.need_reasons(
+            self.run, self.batch(), ["crates/rustkit-http/src/client.rs"])))
+        self.assertIn("#7", " ".join(rs_pair.need_reasons(self.run, self.batch(member="default_flip = true"), [])))
+        self.assertIn("always", " ".join(rs_pair.need_reasons(self.run, self.batch('rs_pair = "always"'), [])))
+
+    def test_rs_pair_parses_and_refuses_other_values(self):
+        self.assertEqual(self.batch().rs_pair, "auto")
+        self.assertEqual(self.batch('rs_pair = "never"').rs_pair, "never")
+        with self.assertRaises(self.config.ConfigError):
+            self.batch('rs_pair = "sometimes"')
+
+
 if __name__ == "__main__":
     unittest.main()

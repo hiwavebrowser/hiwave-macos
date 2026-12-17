@@ -210,7 +210,7 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 (gate 0, no new warnings), then runs, in order:
 
 1. the headless engine suite, then every crate's suite
-2. the app crate three times, with no flake tolerance
+2. the app crate once, with no flake tolerance (three times in the nightly)
 3. script guards and tool tests
 4. release, test-hooks and parity-capture builds
 5. the parity campaign (`scripts/parity_test.py` cases vs Chrome)
@@ -219,7 +219,14 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 8. the animation leg (`scripts/gate/anim.py`: `fixtures/anim_gate/` with `--animations`, both arms)
 9. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
 10. the real-site board
-11. two full real-window runs (`tools/real_window/driver.py`)
+11. the real window (`tools/real_window/driver.py`): the SMOKE set with
+    app startup on every batch, and two full runs only when the batch
+    touches app or event-loop code (`rw_set = "auto"`,
+    `scripts/gate/stages.py` `RW_FULL_PATHS`); the full set runs nightly
+12. the live real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
+    need` says so: an A/B mover or candidate-only cut, a request-path change
+    or a member marked `default_flip = true`; the nightly runs it develop
+    vs develop
 
 Rules of the gate:
 
@@ -230,6 +237,15 @@ Rules of the gate:
   landing, so `develop` equals what was tested.
 - A number that looks too good is checked before it is reported.
 - The batch report says what was not verified.
+- **Benchmarks are report-only** (Pete, 2026-12-17). A single PR's or
+  landing's benchmark or score dip (census2x 54,305 -> 53,500) never holds
+  the PR and never triggers a rerun. Every develop landing runs the
+  benchmark set (`tools/stress/landing_bench.sh`); `tools/stress/trend.py`
+  posts a TREND row naming the landing range when 4 landings in a row get
+  worse by 2x the suite's noise in total, or the median of the last 5 of 10
+  landings is 2x noise below the first 5 with the slope down. A TREND is a
+  finding to bisect, not a red. Correctness losses are unchanged: a lost
+  PASS, a SMOKE FAIL or a lost site is RED.
 
 ### Real-window runs
 
