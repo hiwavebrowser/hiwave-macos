@@ -31,7 +31,9 @@ ALLOWED = {
 # MDN's loop samples name five cats, one of them this one: allowed in those samples only.
 CATS_DIR = "websuite/js-ladder/01-mdn/"
 CATS_LINE = "const cats = ['Bill', 'Jeff', '%s', 'Biggles', 'Jasmin'];" % FIRST
-SKIP_PREFIXES = ("third_party/", "THIRD_PARTY_NOTICES.md", "tools/parity_oracle/node_modules/")
+# This file too: its rule tests hold made-up home folders, and it builds every real name from parts.
+SKIP_PREFIXES = ("third_party/", "THIRD_PARTY_NOTICES.md", "tools/parity_oracle/node_modules/",
+                 "scripts/tests/test_no_personal_names.py")
 
 
 def flagged(name, line):
