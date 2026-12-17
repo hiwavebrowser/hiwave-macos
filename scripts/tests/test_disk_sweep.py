@@ -58,12 +58,13 @@ def landed_repo(path, batches):
     git("add", "f", cwd=path)
     git("commit", "-q", "-m", "init", cwd=path)
     for n in batches:
-        git("checkout", "-q", "-b", "batch/%d" % n, cwd=path)
-        (path / "f").write_text("%d\n" % n)
-        git("commit", "-q", "-am", "work %d" % n, cwd=path)
+        n = str(n)   # a recut batch is batch/NNNc
+        git("checkout", "-q", "-b", "batch/" + n, cwd=path)
+        (path / "f").write_text(n + "\n")
+        git("commit", "-q", "-am", "work " + n, cwd=path)
         git("checkout", "-q", "develop", cwd=path)
-        git("merge", "-q", "--no-ff", "-m", "Merge pull request #%d from org/batch/%d" % (n + 1000, n),
-            "batch/%d" % n, cwd=path)
+        git("merge", "-q", "--no-ff", "-m", "Merge pull request #%d from org/batch/%s" % (len(n) + 1000, n),
+            "batch/" + n, cwd=path)
     return path
 
 
@@ -275,6 +276,18 @@ class DiskSweep(unittest.TestCase):
     def test_eval_entries_in_the_bank_do_not_move_what_counts_as_landed(self):
         """R2 6397057983 probe 1: bank/batch9893 and batch9895 are eval entries, not landed batches."""
         self.landed_check(["batch241", "batch242", "batch9893", "batch9895", "notes"])
+
+    def test_a_recut_batch_merge_counts_as_landed(self):
+        """R2 6397800238 should-fix: batch/242c (a recut) landed 242; 243 is past it, 240 is not one of the newest two."""
+        fx = self.fx
+        fx.repo = landed_repo(fx.home / "repo-c", [240, 241, "242c"])
+        made = self.make_runs(["batch240", "batch242", "batch243"])
+        r = sweep(fx)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((made["batch240"] / "bins").exists())
+        self.assertTrue((made["batch242"] / "bins").exists())
+        self.assertTrue((made["batch243"] / "bins").exists())
+        self.assertIn("landed batches kept whole: 241 242", fx.log.read_text())
 
     def test_an_empty_bank_does_not_turn_the_protections_off(self):
         """R2 6397057983 probe 2."""
