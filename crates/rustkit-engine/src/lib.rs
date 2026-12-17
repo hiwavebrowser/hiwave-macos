@@ -27972,22 +27972,13 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return SubresourceReferrer::default();
         };
-        let meta_policy = view.document.as_ref().and_then(|document| {
-            document
-                .get_elements_by_tag_name("meta")
-                .iter()
-                .filter_map(|meta| match &meta.node_type {
-                    NodeType::Element { attributes, .. }
-                        if attributes
-                            .get("name")
-                            .is_some_and(|n| n.eq_ignore_ascii_case("referrer")) =>
-                    {
-                        attributes.get("content").and_then(|c| c.trim().parse().ok())
-                    }
-                    _ => None,
-                })
-                .next_back()
-        });
+        // META-REFERRER-STICKY: the policy the document's metas set (when a valid one was
+        // connected or changed; never reverted when it goes), not a scan of the metas there now.
+        let meta_policy = view
+            .document
+            .as_ref()
+            .and_then(|document| document.meta_referrer_policy())
+            .and_then(|token| token.parse().ok());
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),

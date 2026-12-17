@@ -3005,6 +3005,9 @@ fn node_info(
             JsValue::Null
         }
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_net_bridge.js: the document's <meta name=referrer> policy, set when a valid one was
+        // connected or changed and never reverted (META-REFERRER-STICKY); '' when none was set.
+        "metaReferrer" => JsValue::String(node.meta_referrer_policy().unwrap_or("").to_string()),
         // web_forms.js: the generation of what can move a form control
         // (`rustkit_dom::form_generation`), for `form.elements`' cached walk.
         "formGen" => JsValue::Number(rustkit_dom::form_generation() as f64),
@@ -9746,6 +9749,14 @@ const WRAPPERS_JS: &str = r#"
         var s = node != null ? node[SLOT] : undefined;
         if (!s || s.gen !== gen) return;
         N.setSheetDisabled(s.gen, s.id, !!on);
+    };
+    // web_net_bridge.js: the document's <meta name=referrer> policy (the Document node's
+    // `metaReferrer`), '' when none was set or `doc` is another document's.
+    __rk.metaReferrerPolicy = function (doc) {
+        var s = doc != null ? doc[SLOT] : undefined;
+        if (!s || s.gen !== gen) return '';
+        var p = N.info(s.gen, s.id, 'metaReferrer');
+        return typeof p === 'string' ? p : '';
     };
     // web_cssom.js: which sheet a <style> owns now (a number that changes
     // when its children change or it moves); -1 for a node of another
