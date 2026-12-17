@@ -118,5 +118,8 @@ def program(n):
     )
 
 cases = [{"name": f"fuzz-{i:03d}", "js": program(i)} for i in range(int(sys.argv[1]) if len(sys.argv) > 1 else 400)]
-json.dump({"cases": cases}, open("tools/parity_oracle/eval_order_cases.json", "w"), indent=1)
+dest = sys.argv[2] if len(sys.argv) > 2 else "tools/parity_oracle/eval_order_cases.json"
+with open(dest, "w", encoding="utf-8", newline="\n") as fh:
+    json.dump({"cases": cases}, fh, indent=1)
+    fh.write("\n")
 print(len(cases))
