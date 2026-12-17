@@ -25,6 +25,13 @@ def batch(extra=""):
 
 
 class Smoke(unittest.TestCase):
+    def test_a_missing_entry_point_asks_for_full(self):
+        # R2 on #2007: a renamed entry point must not silently drop its derived set to smoke.
+        src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()
+        renamed = src.replace("fn mouse_down_at_point", "fn mouse_down_at_point_v2")
+        self.assertEqual(stages.rw_lib_hunks("@@ -1 +1 @@\n-a\n+b\n", renamed),
+                         ["entry point missing: mouse_down_at_point"])
+
     def test_an_edit_in_an_input_callee_or_handler_of_the_real_lib_asks_for_full(self):
         # R2 on #2007: the input logic lives in the entry points' callees and in handlers they never name.
         src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()

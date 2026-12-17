@@ -1155,7 +1155,12 @@ def rw_input_fns(text: str) -> list[str]:
 
 
 def rw_lib_hunks(diff_u0: str, head_text: str) -> list[str]:
-    """The input functions of lib.rs (rw_input_fns) that a changed line falls inside."""
+    """The input functions of lib.rs (rw_input_fns) that a changed line falls inside. Fails closed: an entry point
+    missing from the candidate's lib.rs (renamed or removed) is a hit of its own, so the batch runs the full set
+    and the gate log says why."""
+    missing = [f for f in RW_ENGINE_LIB_FNS if f not in fn_spans(head_text, (f,))]
+    if missing:
+        return ["entry point missing: %s" % f for f in missing]
     fns = rw_input_fns(head_text)
     spans = fn_spans(head_text, fns)
     ranges = changed_new_lines(diff_u0)
