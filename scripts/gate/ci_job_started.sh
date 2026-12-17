@@ -36,11 +36,26 @@ shell_pid() {   # 0 when pid $1 runs a shell: a timed run's holder is the bash j
   case "$c" in bash|sh|zsh|dash) return 0 ;; esac
   return 1
 }
-starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes or more (its mtime is when it began)
-  local p
-  [ -e "$D/gate.handed" ] && [ -z "$(find "$D/gate.handed" -mmin "-$STARVE" 2>/dev/null)" ] || return 1
+age_s() {     # seconds since file $1 was last written (date -r <file> works in BSD and GNU date)
+  local m; m=$(date -r "$1" +%s 2>/dev/null) || return 1
+  echo $(( $(date +%s) - m ))
+}
+etime_s() {   # seconds process $1 has run, from ps etime ([[dd-]hh:]mm:ss)
+  local e d=0 h=0 m s a b c
+  e=$(ps -o etime= -p "$1" 2>/dev/null | tr -d ' ') && [ -n "$e" ] || return 1
+  case "$e" in *-*) d=${e%%-*}; e=${e#*-} ;; esac
+  IFS=: read -r a b c <<< "$e"
+  if [ -n "$c" ]; then h=$a; m=$b; s=$c; else m=$a; s=$b; fi
+  echo $(( 10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$s ))
+}
+starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes or more (its mtime is when it began),
+  local p age et   # and the process it names is that run: a shell (should-fix 3) that started before the marker was
+  age=$(age_s "$D/gate.handed") || return 1   # written, not a pid reused since (R2 6396948391)
+  [ "$age" -ge $(( STARVE * 60 )) ] || return 1
   p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$D/gate.handed" 2>/dev/null)
-  [ -n "$p" ] && shell_pid "$p"
+  [ -n "$p" ] && shell_pid "$p" || return 1
+  et=$(etime_s "$p") || return 1
+  [ $(( et + 1 )) -ge "$age" ]   # 1 s for the two clocks' rounding
 }
 blocked() { if held; then why=busy; elif starved; then why=yield; else return 1; fi; }
 # Claim, then look again: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.* (or a
