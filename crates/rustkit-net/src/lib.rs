@@ -2204,6 +2204,10 @@ mod cors_request_cache_tests {
             let response = loader.fetch_with(cors, &client, true).await.expect("cors");
             assert!(!response.from_cache, "a CORS request was answered from the cache");
             assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
+        });
+    }
+}
+
 /// CORS-HOP-STOP (#1967 R2 6384853883): a CORS request (cors mode, with an `Origin`) is checked on every
 /// redirect while it is followed, and stops at the first hop that fails: the target is never asked. Chrome 148
 /// (docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-crossorigin-redirect.json, `redir-bare.js`):
