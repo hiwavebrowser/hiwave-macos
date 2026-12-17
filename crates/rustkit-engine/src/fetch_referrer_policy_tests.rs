@@ -100,10 +100,13 @@ const STICKY: &str = r#"<!doctype html><html><head>
 function make(policy) { var m = document.createElement('meta'); m.name = 'referrer'; m.content = policy; return m; }
 document.head.appendChild(make('no-referrer')).remove();
 fetch('/r/after-removed');
-document.head.insertBefore(make('origin'), document.head.firstChild);
-document.head.appendChild(make('no-referrer')).remove();
-document.head.insertBefore(make('unsafe-url'), document.head.firstChild);
-fetch('/r/inserted-first');
+// A fetch takes the policy when it leaves, after this turn's microtasks: the next step waits for a timer.
+setTimeout(function () {
+  document.head.insertBefore(make('origin'), document.head.firstChild);
+  document.head.appendChild(make('no-referrer')).remove();
+  document.head.insertBefore(make('unsafe-url'), document.head.firstChild);
+  fetch('/r/inserted-first');
+}, 10);
 </script></body></html>"#;
 
 #[test]
