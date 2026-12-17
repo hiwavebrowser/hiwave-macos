@@ -9362,6 +9362,10 @@ impl Engine {
             return out;
         }
         let policy = view.doc.script_policy.clone();
+        // A <meta name=referrer> script inserted since: the requests of this turn follow it.
+        if let Some(policy) = &policy {
+            policy.set_referrer_policy(referrer.policy);
+        }
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
         let live_requests = &mut view.doc.live_requests;
@@ -13255,7 +13259,11 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            script_policy = Some(Arc::new(FetchPolicy::for_page(url.clone(), None)));
+            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
+            // then a <meta name=referrer> the parse has seen); each live turn re-reads it.
+            page_policy.set_referrer_policy(self.subresource_referrer(id).policy);
+            script_policy = Some(Arc::new(page_policy));
             bindings.set_module_base(url.as_str());
             // The script-network bridge exists only with a policy to
             // answer it, and only if enabled.

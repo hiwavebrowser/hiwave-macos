@@ -953,6 +953,17 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         "worker" | "script" => RequestDestination::Script,
         _ => return Err("bad destination".into()),
     };
+    // FETCH-REFERRER-POLICY: fetch()'s `referrer` and `referrerPolicy`. The policy re-checks that
+    // a referrer URL is the page's own origin.
+    let referrer = match request.referrer.as_deref() {
+        None | Some("about:client") => ScriptReferrer::Client,
+        Some("") => ScriptReferrer::NoReferrer,
+        Some(url) => ScriptReferrer::Url(Url::parse(url).map_err(|_| "bad referrer".to_string())?),
+    };
+    let referrer_policy = match request.referrer_policy.as_str() {
+        "" => None,
+        policy => Some(policy.parse::<rustkit_net::ReferrerPolicy>().map_err(|_| "bad referrer policy".to_string())?),
+    };
 
     Ok(ScriptRequest {
         id: RequestId::new(),
@@ -964,8 +975,8 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         credentials,
         redirect,
         destination,
-        referrer: ScriptReferrer::Client,
-        referrer_policy: None,
+        referrer,
+        referrer_policy,
     })
 }
 

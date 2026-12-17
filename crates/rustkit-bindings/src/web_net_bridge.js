@@ -114,6 +114,8 @@
                 credentials: text(own(desc, 'credentials') || 'same-origin'),
                 redirect: text(own(desc, 'redirect') || 'follow'),
                 destination: text(own(desc, 'destination') || 'fetch'),
+                referrer: own(desc, 'referrer') == null ? null : text(own(desc, 'referrer')),
+                referrer_policy: text(own(desc, 'referrer_policy') || ''),
                 at_ms: clockAt()
             });
             var out = netSync(stringify(item));
@@ -139,6 +141,8 @@
                 credentials: text(own(desc, 'credentials') || 'same-origin'),
                 redirect: text(own(desc, 'redirect') || 'follow'),
                 destination: text(own(desc, 'destination') || 'fetch'),
+                referrer: own(desc, 'referrer') == null ? null : text(own(desc, 'referrer')),
+                referrer_policy: text(own(desc, 'referrer_policy') || ''),
                 at_ms: clockAt(),
                 beacon: beacon === true
             });

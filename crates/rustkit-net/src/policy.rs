@@ -517,6 +517,10 @@ struct Hop {
     /// `Sec-Fetch-Site` for this hop: the least trusted relation between the page and every URL of
     /// the chain so far (Fetch Metadata §2.4). Kept apart from `headers`, which the preflight reads.
     site: &'static str,
+    /// The referrer every hop (and its preflight) goes out with, and the policy that shapes it
+    /// into the `Referer` ([`FetchPolicy::referrer_of`]).
+    referrer: Option<Url>,
+    referrer_policy: ReferrerPolicy,
 }
 
 impl FetchPolicy {
@@ -552,6 +556,20 @@ impl FetchPolicy {
     /// own follows, as navigations and subresources already do.
     pub fn set_referrer_policy(&self, policy: ReferrerPolicy) {
         *self.referrer_policy.lock().unwrap() = policy;
+    }
+
+    /// A script request's referrer and the policy its `Referer` follows: its own `referrerPolicy`,
+    /// else the page's. The referrer is the page, none (`referrer: ""`), or a URL of the page's own
+    /// origin; a URL of another origin is the page, as Chrome 148 sends it (Fetch §5.4: the
+    /// Request constructor makes it `client`). Checked here as well: the page hands the URL over.
+    fn referrer_of(&self, req: &ScriptRequest) -> (Option<Url>, ReferrerPolicy) {
+        let referrer = match &req.referrer {
+            ScriptReferrer::NoReferrer => None,
+            ScriptReferrer::Url(url) if self.page_origin.same_origin(&Origin::from_url(url)) => Some(url.clone()),
+            ScriptReferrer::Url(_) | ScriptReferrer::Client => Some(self.page_url.clone()),
+        };
+        let policy = req.referrer_policy.unwrap_or_else(|| *self.referrer_policy.lock().unwrap());
+        (referrer, policy)
     }
 
     /// The policy's clock: the request bucket refills by it.
@@ -918,7 +936,10 @@ impl FetchPolicy {
             headers,
             tainted: false,
             site: fetch_site::relation(&self.page_url, &req.url),
+            referrer: None,
+            referrer_policy: ReferrerPolicy::default(),
         };
+        (hop.referrer, hop.referrer_policy) = self.referrer_of(&req);
         let mut redirects = 0usize;
         let mut redirected = false;
 
@@ -1065,7 +1086,8 @@ impl FetchPolicy {
             _ => CredentialsMode::SameOrigin,
         };
         request.timeout = Some(self.limits.timeout);
-        request.referrer = Some(self.page_url.clone());
+        request.referrer = hop.referrer.clone();
+        request.referrer_policy = hop.referrer_policy;
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
         // cross-origin hit would skip the address vet.
@@ -1129,7 +1151,8 @@ impl FetchPolicy {
         request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
-        request.referrer = Some(self.page_url.clone());
+        request.referrer = hop.referrer.clone();
+        request.referrer_policy = hop.referrer_policy;
         let resp = loader
             .fetch_governed_hop(
                 request,
