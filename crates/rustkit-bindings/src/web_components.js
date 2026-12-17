@@ -688,45 +688,10 @@
             return out;
         }
     };
-    // The entry list of a form's own controls (HTML §4.10.21.4 "constructing the entry list", minus file inputs and
-    // newline normalisation), one group per control, for forms that hold a custom element: web_blob.js's constructor
-    // does not skip a control in a disabled fieldset, honour a disabled selected option, take every selected option
-    // of a multiple select or add a `dirname` entry.
-    function inDisabledFieldset(el) {
-        for (var p = el.parentNode, child = el; p && p.nodeType === 1; child = p, p = p.parentNode) {
-            if (p.localName !== 'fieldset' || !p.hasAttribute('disabled')) continue;
-            var legend = null;
-            for (var k = p.firstElementChild; k; k = k.nextElementSibling) { if (k.localName === 'legend') { legend = k; break; } }
-            if (!legend || !legend.contains(el)) return true;
-        }
-        return false;
-    }
-    function controlEntries(el) {
-        var t = el.localName, name = el.getAttribute('name');
-        if (!name || el.hasAttribute('disabled') || inDisabledFieldset(el)) return [];
-        var out = [];
-        if (t === 'select') {
-            Array.prototype.forEach.call(el.options, function (o) { if (o.selected && !o.disabled) out.push([name, o.value]); });
-            return out;
-        }
-        if (t !== 'input' && t !== 'textarea') return out;
-        var type = t === 'input' ? (el.type || 'text').toLowerCase() : 'textarea';
-        if (type === 'checkbox' || type === 'radio') { if (el.checked) out.push([name, el.value]); return out; }
-        if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') return out;
-        out.push([name, el.value]);
-        var dirname = el.getAttribute('dirname');
-        if (dirname) out.push([dirname, 'ltr']);
-        return out;
-    }
-    // Native entries and custom ones in tree order.
-    function merged(form, custom) {
-        var groups = [];
-        Array.prototype.forEach.call(form.elements, function (el) {
-            if (custom.some(function (c) { return c.el === el; })) return;
-            var e = controlEntries(el);
-            if (e.length) groups.push({ el: el, entries: e });
-        });
-        groups = groups.concat(custom);
+    // The form's own controls' entries come from web_blob.js (`__rk.formEntries`, with the submitter's); the
+    // custom elements' groups are merged into them in tree order.
+    function merged(form, custom, submitter) {
+        var groups = __rk.formEntries(form, submitter).concat(custom);
         groups.sort(function (a, b) { return a.el === b.el ? 0 : (a.el.compareDocumentPosition(b.el) & 4) ? -1 : 1; });
         var out = [];
         groups.forEach(function (gr) { gr.entries.forEach(function (e) { out.push(e); }); });
@@ -739,7 +704,7 @@
         var Orig = g.FormData;
         if (typeof Orig !== 'function' || WRAPPED.has(Orig)) return;
         var append = Orig.prototype.append;
-        var Wrapped = function FormData(form) {
+        var Wrapped = function FormData(form, submitter) {
             if (!new.target) return Orig.apply(this, arguments);
             var fd = Reflect.construct(Orig, arguments, new.target === Wrapped ? Orig : new.target);
             if (form !== undefined && form !== null) {
@@ -747,7 +712,7 @@
                 if (custom.length) {
                     var del = Orig.prototype['delete'];
                     Array.from(fd).forEach(function (e) { del.call(fd, e[0]); });
-                    merged(form, custom).forEach(function (e) { append.call(fd, e[0], e[1]); });
+                    merged(form, custom, submitter).forEach(function (e) { append.call(fd, e[0], e[1]); });
                 }
             }
             return fd;
