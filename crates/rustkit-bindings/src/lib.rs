@@ -4260,6 +4260,8 @@ impl DomBindings {
     /// (`set_geometry_source`) on its first read, instead of all of them
     /// with the geometry (LAT8). Call after `set_geometry_source`, which
     /// drops the previous layout's.
+    // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
+    // the observer tick's key (`observer_key`) moves with those, not here.
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
         let mut host = self.dom_host.borrow_mut();
         host.computed_lines = lines;
@@ -4270,6 +4272,8 @@ impl DomBindings {
     /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
     /// read of such an element that no build styled sets `wanted` and
     /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
+    // the observer tick's key (`observer_key`) moves with those, not here.
     pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
         self.dom_host.borrow_mut().hidden_styles = flags;
     }
