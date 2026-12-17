@@ -147,8 +147,25 @@ pub fn redirect_request(
     let mut next = headers.clone();
     next.remove(COOKIE);
     let (next_method, next_body) = if becomes_get {
-        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION, ORIGIN] {
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION] {
             next.remove(name);
+        }
+        // The GET keeps an Origin other than the URL it was posted to (a cors POST to another origin,
+        // Chrome 148 `cross-301/302/303`: the page's Origin), recomputed for the hop; a request posted
+        // to its own origin, a form's included, sends none on the GET (`same-*`) (#1998 R2).
+        let origin = next.get(ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
+        match origin.filter(|o| *o != from.origin().ascii_serialization()) {
+            Some(o) => match HeaderValue::from_str(&origin_after_redirect(&o, from, to)) {
+                Ok(value) => {
+                    next.insert(ORIGIN, value);
+                }
+                Err(_) => {
+                    next.remove(ORIGIN);
+                }
+            },
+            None => {
+                next.remove(ORIGIN);
+            }
         }
         (Method::GET, None)
     } else {
