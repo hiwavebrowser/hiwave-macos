@@ -21,13 +21,13 @@ static OVERRIDE: RwLock<Option<Vec<String>>> = RwLock::new(None);
 
 /// Set the language list instead of reading the OS (a test, or a user setting the app owns). `None` goes back to the OS.
 pub fn set_host_languages(list: Option<Vec<String>>) {
-    *OVERRIDE.write().unwrap() = list.map(|l| l.iter().filter_map(|t| canonical(t)).collect());
+    *OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = list.map(|l| l.iter().filter_map(|t| canonical(t)).collect());
 }
 
 /// The user's first preferred language as a BCP 47 tag (`en-GB`, never `en_GB.UTF-8`), read from the OS once per process (the
 /// override of [`set_host_languages`] is checked first, every time). Never empty.
 pub fn host_language() -> String {
-    if let Some(list) = OVERRIDE.read().unwrap().as_ref() {
+    if let Some(list) = OVERRIDE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if let Some(first) = list.first() {
             return first.clone();
         }
@@ -39,7 +39,7 @@ pub fn host_language() -> String {
 }
 
 /// `tag` as Chrome spells it: `_` is `-`, no encoding or modifier (`.UTF-8`, `@euro`), language lower case, region upper case,
-/// script title case, and no script subtag when a region follows. `None` for what is not a language (`C`, `POSIX`, empty).
+/// script title case, the script kept (`zh-Hant-TW`: `ui_language` reads it) and the region after it. `None` for what is not a language (`C`, `POSIX`, empty).
 pub fn canonical(tag: &str) -> Option<String> {
     let tag = tag.split(['.', '@']).next().unwrap_or("").replace('_', "-");
     let mut parts = tag.split('-').filter(|p| !p.is_empty());
@@ -70,8 +70,7 @@ pub fn canonical(tag: &str) -> Option<String> {
 const BARE: &[&str] = &["ja", "ar", "lt", "fil", "fa", "sw", "am"];
 
 /// Languages whose UI locale is `language-REGION`, whatever region the OS tag carries (measured: `de-AT` and `de-CH` give `de-DE`,
-/// `fr-CA` and `fr-BE` give `fr-FR`, `nl-BE` gives `nl-NL`). Aliases on the left of `=>` in Chromium's resolver are the same
-/// row: `no` is `nb`, `iw` is `he`, `tl` is `fil`.
+/// `fr-CA` and `fr-BE` give `fr-FR`, `nl-BE` gives `nl-NL`). The old codes are rows of their own: `no` is `nb-NO`, `iw` is `he-IL`.
 const REGIONAL: &[(&str, &str)] = &[
     ("de", "de-DE"), ("fr", "fr-FR"), ("it", "it-IT"), ("ko", "ko-KR"), ("ru", "ru-RU"), ("nl", "nl-NL"), ("pl", "pl-PL"),
     ("sv", "sv-SE"), ("da", "da-DK"), ("fi", "fi-FI"), ("tr", "tr-TR"), ("he", "he-IL"), ("hi", "hi-IN"), ("th", "th-TH"),
