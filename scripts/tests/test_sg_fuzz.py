@@ -4,8 +4,10 @@
 """
 
 import json
+import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -39,6 +41,13 @@ class Generate(unittest.TestCase):
         self.assertTrue(bounds)
         self.assertTrue(all(0 <= n <= 3 for n in bounds))
 
+    def test_programs_are_larger_than_one_block(self):
+        programs = sg_fuzz.generate(1, 6)
+        for src in programs:
+            self.assertGreaterEqual(len(src.splitlines()), 60)
+            self.assertGreaterEqual(src.count("function"), 4)
+            self.assertGreaterEqual(src.count("for (let i = 0; i <"), 2)
+
 
 class Filter(unittest.TestCase):
     def test_drops_slow_and_nondeterministic_programs(self):
@@ -57,6 +66,21 @@ class Filter(unittest.TestCase):
 
         kept = sg_fuzz.select(["ok", "slow", "edge", "flip"], run, 1.0)
         self.assertEqual(kept, ["ok"])
+
+    def test_one_second_shell_filter_drops_a_program_that_does_not_finish(self):
+        if shutil.which("node") is None or not sg_fuzz.NODE_SHELL.is_file():
+            self.skipTest("node shell is not available")
+
+        def run(src, timeout):
+            self.assertEqual(timeout, 1.0)
+            return sg_fuzz.run_shell(src, timeout, ["node", str(sg_fuzz.NODE_SHELL)])
+
+        fast = "(() => 1)()"
+        slow = "(() => { while (true) {} return 0; })()"
+        started = time.monotonic()
+        kept = sg_fuzz.select([fast, slow], run, 1.0)
+        self.assertEqual(kept, [fast])
+        self.assertLess(time.monotonic() - started, 8.0)
 
     def test_corpus_file_is_replayable_cases(self):
         programs = sg_fuzz.generate(3, 2)
