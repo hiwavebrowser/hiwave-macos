@@ -2315,18 +2315,15 @@ mod cookies_per_hop_tests {
                 r.referrer = Some(page.clone());
                 r
             };
-            let cookie = |server: &MockServer| {
-                let server = server;
-                async move {
-                    server
-                        .received_requests()
-                        .await
-                        .unwrap()
-                        .iter()
-                        .map(|r| r.headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("-").to_string())
-                        .collect::<Vec<_>>()
-                }
-            };
+            async fn cookie(server: &MockServer) -> Vec<String> {
+                server
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("-").to_string())
+                    .collect()
+            }
             loader.fetch(script(CredentialsMode::SameOrigin)).await.expect("anonymous");
             loader.fetch(script(CredentialsMode::Include)).await.expect("use-credentials");
             assert_eq!(cookie(&a).await, ["sid=1", "sid=1"], "the first hop is the page's origin");
