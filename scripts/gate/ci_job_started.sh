@@ -4,32 +4,55 @@
 # hook waits while it is held by a live process (locks/ci.waiting.*), and the job starts when gate_timed_end takes it
 # down. It does not wait on gate.handed: that is a timed run waiting for CI to finish, so waiting on it would deadlock.
 # MEASURE-VS-CI (2026-12-16): runners 2-4 had no hook, and CI jobs ran over five MotionMark runs in the 02:00 nightly.
+# CI-HOOK-STARVE (2026-12-17): a timed run on gate.handed was starved by CI jobs arriving one after another. Once
+# gate.handed has stood CI_STARVE_MIN (20) minutes, naming a live process, new CI jobs wait too. Such a job marks
+# itself locks/ci.yield.* (not ci.waiting.*, not ci.busy.*): the gate's quiet check counts ci.waiting.* and ci.busy.*
+# as CI, so either would hold the timed run back on the job that is making way for it. It keeps ci.yield.* while the
+# timed run then holds gate.busy, and starts when neither marker holds it. No deadlock: the timed run is already
+# waiting only for quiet, and a yielding job holds nothing the gate looks at.
 # Failsafe: after CI_WAIT_CAP_S (45 min) the job starts anyway; the timed run's watch sees the job and sets that run
 # aside as contaminated. Every wait is logged to locks/waits.log (one line when it starts, one when it ends).
+# In the repo as scripts/gate/ci_job_started.sh; deployed on aftermath as /Users/Shared/hiwave-ci/job-started.sh.
 D=${CI_HOOK_DIR:-/Users/Shared/hiwave-ci}
-CAP=${CI_WAIT_CAP_S:-2700}; POLL=${CI_WAIT_POLL_S:-5}
+CAP=${CI_WAIT_CAP_S:-2700}; POLL=${CI_WAIT_POLL_S:-5}; STARVE=${CI_STARVE_MIN:-20}
 K="${GITHUB_RUN_ID:-0}.${GITHUB_JOB:-job}.$$"
 W="$D/locks/ci.waiting.$K"
+Y="$D/locks/ci.yield.$K"
 B="$D/locks/ci.busy.${GITHUB_RUN_ID:-0}.${GITHUB_JOB:-job}"
 LOG="$D/locks/waits.log"
 RUNNER=$(basename "${RUNNER_ROOT:-$(pwd)}")
 stamp() { echo "$(date '+%F %T') run ${GITHUB_RUN_ID:-?} job ${GITHUB_JOB:-?}"; }
 note() { echo "$(date '+%F %T') $RUNNER run ${GITHUB_RUN_ID:-?} job ${GITHUB_JOB:-?}: $*" >> "$LOG" 2>/dev/null; }
-held() {   # 0 when gate.busy names a live process (ps, not kill -0: the runner account may not signal the gate's)
+live() {   # 0 when marker $1 names a live process (ps, not kill -0: the runner account may not signal the gate's)
   local p
-  p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$D/gate.busy" 2>/dev/null)
+  p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$1" 2>/dev/null)
   [ -n "$p" ] && ps -p "$p" >/dev/null 2>&1
+}
+held() { live "$D/gate.busy"; }
+starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes or more (its mtime is when it began)
+  [ -e "$D/gate.handed" ] && [ -z "$(find "$D/gate.handed" -mmin "-$STARVE" 2>/dev/null)" ] && live "$D/gate.handed"
 }
 # Claim first, then look: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.*,
 # so claiming before the check closes the gap between "gate.busy gone" and "CI marked busy".
-t0=$(date +%s); waited=""
+t0=$(date +%s); waited=""; yielded=""
 while :; do
   stamp > "$B" 2>/dev/null
-  held || break
-  rm -f "$B"; stamp > "$W" 2>/dev/null
+  if held; then why=busy
+  elif starved; then why=yield
+  else break
+  fi
+  rm -f "$B"
+  [ "$why" = yield ] && yielded=1
+  if [ -n "$yielded" ]; then stamp > "$Y" 2>/dev/null; else stamp > "$W" 2>/dev/null; fi
   if [ -z "$waited" ]; then
-    waited=1; what=$(sed 's/ pid [0-9]*$//' "$D/gate.busy" 2>/dev/null | head -1)
-    note "waits for a timed run: $what"; echo "waiting for a timed run on this machine to end ($what)"
+    waited=1
+    if [ "$why" = yield ]; then
+      what=$(sed 's/ pid [0-9]*$//' "$D/gate.handed" 2>/dev/null | head -1)
+      note "yields to a timed run waiting $STARVE+ min for quiet: $what"; echo "making way for a timed run that has waited $STARVE+ min ($what)"
+    else
+      what=$(sed 's/ pid [0-9]*$//' "$D/gate.busy" 2>/dev/null | head -1)
+      note "waits for a timed run: $what"; echo "waiting for a timed run on this machine to end ($what)"
+    fi
   fi
   if [ $(( $(date +%s) - t0 )) -ge "$CAP" ]; then
     stamp > "$B" 2>/dev/null
@@ -39,6 +62,6 @@ while :; do
   fi
   sleep "$POLL"
 done
-rm -f "$W"
+rm -f "$W" "$Y"
 [ -n "$waited" ] && note "started after waiting $(( $(date +%s) - t0 )) s"
 exit 0

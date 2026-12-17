@@ -10,8 +10,9 @@
 # Quiet = for 30 s in a row: no CI job (ci.busy.* or ci.waiting.*, or a process in the runner's work dir), no build or
 # app outside the calling job (cargo, rustc, ninja, cmake, vcpkg, ld, clang/clang++ (C++ builds such as Ladybird's, coordinator
 # 2026-12-03), target/ binaries, hiwave-app, another stress run), no other timed run
-# (another live holder of gate.busy). While it waits, the caller holds gate.handed ("a timed run is waiting"; CI and
-# the Mac seat ignore it). After gate.busy goes up it settles 6 s; a CI job that got in at that instant sends it
+# (another live holder of gate.busy). While it waits, the caller holds gate.handed ("a timed run is waiting"; the Mac
+# seat ignores it, and CI ignores it until it is 20 min old: then new CI jobs make way, as locks/ci.yield.*, which the
+# quiet check does not count; scripts/gate/ci_job_started.sh, CI-HOOK-STARVE). After gate.busy goes up it settles 6 s; a CI job that got in at that instant sends it
 # back to waiting. A CI job that arrives during a run waits (the runner's start hook polls gate.busy) and gets the
 # machine when gate_timed_end takes the marker down; the next gate_timed_begin waits for that CI run's jobs to finish.
 # The watch flags a run that a CI job or a build / app outside the caller ran beside anyway.
@@ -66,8 +67,9 @@ gate_busy_ci_running() {
   sleep 1.5; _gb_held
 }
 _gb_any() { [ -n "$(_gb_fresh 'ci.busy.*')" ] || [ -n "$(_gb_fresh 'ci.waiting.*')" ] || gate_busy_ci_procs; }
-_gb_mark() {     # $1 = busy | handed
-  local f=$GATE_BUSY_DIR/gate.$1
+_gb_mark() {     # $1 = busy | handed. gate.handed that already names this run is left as it is: its mtime is how long
+  local f=$GATE_BUSY_DIR/gate.$1   # the run has waited, which the CI start hook reads for starvation priority
+  [ "$1" = handed ] && grep -q " pid ${GATE_BUSY_HELD:-x}\$" "$f" 2>/dev/null && return 0
   echo "$GATE_BUSY_WHAT since $(date '+%F %T') pid $GATE_BUSY_HELD" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
 }
 _gb_unmark() { grep -q " pid ${GATE_BUSY_HELD:-x}\$" "$GATE_BUSY_DIR/gate.$1" 2>/dev/null && rm -f "$GATE_BUSY_DIR/gate.$1"; return 0; }
@@ -217,9 +219,10 @@ gate_timed_begin() {
       if [ -n "$why" ]; then q=0; [ "$why" != "$said" ] && { _gb_say "timed run waits: $why"; said=$why; }; else q=$((q+1)); fi
       sleep 1
     done
-    _gb_mark busy; _gb_unmark handed
+    _gb_mark busy   # gate.handed stays up through the settle, so a back-off keeps its age (CI-HOOK-STARVE)
     sleep "${GATE_BUSY_SETTLE:-6}"
     if gate_busy_ci_running || gate_busy_ci_waiting; then _gb_say "a CI job came in as the marker went up: waiting again"; _gb_unmark busy; continue; fi
+    _gb_unmark handed
     break
   done
   [ $(( $(date +%s) - t0 )) -gt $(( need + ${GATE_BUSY_SETTLE:-6} + 5 )) ] && _gb_say "timed run starts after waiting $(( $(date +%s) - t0 )) s"
