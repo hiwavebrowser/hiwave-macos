@@ -449,6 +449,8 @@ mod diagnostics_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dialogs_tests;
 #[cfg(all(test, feature = "headless"))]
+mod nav_initiator_metadata_tests;
+#[cfg(all(test, feature = "headless"))]
 mod nested_body_tests;
 mod inspector_page;
 pub use inspector_page::{
@@ -723,6 +725,8 @@ mod unhandled_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unicode_range_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
+mod video_poster_box_tests;
+#[cfg(all(test, feature = "headless"))]
 mod style_media_disabled_tests;
 #[cfg(all(test, feature = "headless"))]
 mod sheet_reuse_tests;
@@ -988,6 +992,8 @@ mod css_transitions_visibility_tests;
 #[cfg(test)]
 mod css_var_depth_tests;
 #[cfg(all(test, feature = "headless"))]
+mod custom_property_resolution_tests;
+#[cfg(all(test, feature = "headless"))]
 mod css_transitions_property_tests;
 #[cfg(all(test, feature = "headless"))]
 mod registered_transition_fastpath_tests;
@@ -1083,6 +1089,7 @@ mod clock_live_timer_tests;
 mod clock_flag_tests;
 mod animations;
 mod registered_props;
+mod custom_properties;
 #[cfg(test)]
 mod ancestor_attribute_tests;
 #[cfg(test)]
@@ -1153,6 +1160,8 @@ mod microtask_cap_tests;
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
+#[cfg(all(test, feature = "headless"))]
+mod post_form_referrer_tests;
 #[cfg(all(test, feature = "headless"))]
 mod post_navigation_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1369,6 +1378,8 @@ mod scroll_into_view_tests;
 mod inert_sheet_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
+#[cfg(all(test, feature = "headless"))]
+mod live_turn_panic_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2080,6 +2091,10 @@ struct DocState {
     initial_layout_deferred: bool,
     /// What the current document's scripts did on load (see [`ScriptRecord`]).
     script_log: Vec<ScriptRecord>,
+    /// A panic came out of this document's JS (a live turn's timers): the context may be left mid-call
+    /// (a frame pushed, the realm and recursion depth unrestored), so no more script runs in it. The load
+    /// paths stop at their own `poisoned`; this is the same for the turns after the load.
+    script_retired: bool,
     /// The document response's `Referrer-Policy` header, if it had a valid one.
     header_referrer_policy: Option<ReferrerPolicy>,
     /// Every image URL the last full `load_images` pass and the post-script
@@ -2166,6 +2181,9 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// Who started the navigation the embedder was last handed (`take_script_navigation*`), for the load of
+    /// that URL: its Sec-Fetch-Site, Sec-Fetch-User and Referer (NAV-INITIATOR-METADATA).
+    nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
@@ -2204,6 +2222,20 @@ fn frame_node(key: &str) -> Option<usize> {
     key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
 }
 
+/// The document that started a navigation, held for the load of its URL ([`DocState::nav_initiator`]). As an
+/// [`ArmedPost`], it goes with navigation `after_nav + 1` of that URL and no other, within `ARMED_POST_TTL`.
+#[derive(Debug, Clone)]
+struct NavInitiator {
+    url: Url,
+    /// The page that asked: the request's referrer (Sec-Fetch-Site's other side, the Referer's source).
+    from: Url,
+    policy: ReferrerPolicy,
+    /// The page had transient user activation when the navigation was taken (a click, a key press).
+    user: bool,
+    armed_at: std::time::Instant,
+    after_nav: u64,
+}
+
 /// A form POST waiting for its navigation to load (POST-NAVIGATION).
 struct ArmedPost {
     /// The action URL the embedder was told to navigate to.
@@ -2212,6 +2244,8 @@ struct ArmedPost {
     content_type: String,
     /// The page that submitted the form: the Referer's source and the Origin's.
     from: Url,
+    /// That page's referrer policy: the POST's Referer, and whether its Origin is `null` (POST-FORM-REFERRER).
+    policy: ReferrerPolicy,
     armed_at: std::time::Instant,
     /// `navs_begun` when armed: the POST goes with navigation `after_nav + 1` and no other.
     after_nav: u64,
@@ -2364,6 +2398,27 @@ struct ViewState {
     /// The app shows every tab in one view, so `sessionStorage` is keyed by
     /// this when it is set, and by the view's own tab otherwise.
     app_storage_tab: Option<u64>,
+}
+
+impl Engine {
+    /// Whether a panic retired this view's script (`DocState::script_retired`).
+    #[cfg(test)]
+    pub(crate) fn script_retired(&self, id: EngineViewId) -> bool {
+        self.views.get(&id).is_some_and(|view| view.doc.script_retired)
+    }
+}
+
+impl DocState {
+    /// The page's script context, unless a panic retired it (`script_retired`): then none, and every
+    /// path that would run page script (input events, `execute_script`, a live turn) sees a document
+    /// without one.
+    fn live_bindings(&self) -> Option<&DomBindings> {
+        if self.script_retired {
+            None
+        } else {
+            self.bindings.as_ref()
+        }
+    }
 }
 
 impl std::ops::Deref for ViewState {
@@ -3363,7 +3418,7 @@ pub struct LivePump {
 
 /// The bindings of view `id`'s document (the drain's `parent_of`, outside it).
 fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-    engine.views.get(&id).and_then(|v| v.doc.bindings.as_ref())
+    engine.views.get(&id).and_then(|v| v.doc.live_bindings())
 }
 
 /// How many frames deep a page may nest (JETSTREAM-IFRAME-SYNC phase 2a: a
@@ -3869,6 +3924,43 @@ pub(crate) mod link_event_tests_hook {
         });
         if hit {
             panic!("link_event_tests_hook: a listener turn panics");
+        }
+    }
+}
+
+/// A test's way to make a live turn's timers panic: a timer slice that panics before it runs anything,
+/// so the timers it held are still due on the next turn (LIVE-TURN-PANIC-RETIRE).
+#[cfg(test)]
+pub(crate) mod timer_turn_tests_hook {
+    use std::cell::Cell;
+    thread_local! {
+        pub(crate) static PANIC_NEXT: Cell<bool> = const { Cell::new(false) };
+        /// The next script or lifecycle step `load_html` runs panics.
+        pub(crate) static PANIC_LOAD_SCRIPT: Cell<bool> = const { Cell::new(false) };
+    }
+    thread_local! {
+        /// Panic at the next call of `at` with this name (the catch sites of LIVE-TURN-PANIC-RETIRE).
+        pub(crate) static PANIC_AT: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+    }
+    pub(crate) fn at(name: &'static str) {
+        if PANIC_AT.with(|n| {
+            let hit = *n.borrow() == Some(name);
+            if hit {
+                *n.borrow_mut() = None;
+            }
+            hit
+        }) {
+            panic!("timer_turn_tests_hook: {name} panics");
+        }
+    }
+    pub(crate) fn before_load_script() {
+        if PANIC_LOAD_SCRIPT.with(|n| n.replace(false)) {
+            panic!("timer_turn_tests_hook: a load script panics");
+        }
+    }
+    pub(crate) fn before_timers() {
+        if PANIC_NEXT.with(|n| n.replace(false)) {
+            panic!("timer_turn_tests_hook: the timers panic");
         }
     }
 }
@@ -4898,6 +4990,41 @@ pub struct OpenPost {
     pub content_type: String,
     /// The page that submitted the form: the Referer and the Origin.
     pub from: Url,
+    /// That page's referrer policy, which the POST follows (POST-FORM-REFERRER).
+    pub policy: ReferrerPolicy,
+}
+
+/// The `Origin` of a POST from the page at `from` to `to` under `policy` (Fetch "append a request `Origin`
+/// header"): `null` for an opaque origin, for `no-referrer`, for `same-origin` to another origin, and for the
+/// downgrade-aware policies on https to non-https; else `from`'s origin. A blob: page has its real origin,
+/// though it sends no Referer (Chrome 148, chrome-148-post-referrer.json `blob-post-same`).
+fn post_origin(policy: ReferrerPolicy, from: &Url, to: &Url) -> String {
+    let origin = from.origin();
+    let url::Origin::Tuple(scheme, ..) = &origin else {
+        return "null".to_string();
+    };
+    let downgrade = scheme == "https" && to.scheme() != "https";
+    let null = match policy {
+        ReferrerPolicy::NoReferrer => true,
+        ReferrerPolicy::NoReferrerWhenDowngrade
+        | ReferrerPolicy::StrictOrigin
+        | ReferrerPolicy::StrictOriginWhenCrossOrigin => downgrade,
+        ReferrerPolicy::SameOrigin => origin != to.origin(),
+        ReferrerPolicy::Origin | ReferrerPolicy::OriginWhenCrossOrigin | ReferrerPolicy::UnsafeUrl => false,
+    };
+    if null {
+        "null".to_string()
+    } else {
+        origin.ascii_serialization()
+    }
+}
+
+/// A link's own referrer policy from its `rel` and `referrerpolicy` (None: the page's holds).
+fn link_referrer_policy(rel: Option<&str>, referrerpolicy: Option<&str>) -> Option<ReferrerPolicy> {
+    if rel.is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("noreferrer"))) {
+        return Some(ReferrerPolicy::NoReferrer);
+    }
+    referrerpolicy.and_then(|p| p.trim().parse().ok())
 }
 
 /// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
@@ -5090,6 +5217,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5112,6 +5240,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5234,6 +5363,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5256,6 +5386,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5395,6 +5526,7 @@ impl Engine {
                 external_stylesheets: Rc::default(),
                 initial_layout_deferred: false,
                 script_log: Vec::new(),
+                script_retired: false,
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
@@ -5417,6 +5549,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -5619,7 +5752,7 @@ impl Engine {
             // As `fire_mouse`: a document being left hears no `resize`;
             // `innerWidth`/`innerHeight` are kept current all the same.
             let leaving = view.control.stops_all();
-            if let Some(bindings) = view.doc.bindings.as_ref() {
+            if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
                 let sized = bindings.set_dimensions(bounds.width as f64, bounds.height as f64);
                 if leaving {
                     debug!(?id, "Resize event not dispatched: the document is being left");
@@ -5760,7 +5893,7 @@ impl Engine {
             publish(self);
         }
         if let Some(doc) = self.views.get_mut(&id).map(|v| &mut v.doc) {
-            if let Some(bindings) = doc.bindings.as_ref() {
+            if let Some(bindings) = doc.bindings.as_ref().filter(|_| !doc.script_retired) {
                 let _loan = forced_reuse::LayoutLoan::new(&mut doc.layout, &doc.lay);
                 bindings.set_scroll_state(offset, max);
                 // The page hears the scroll, and its observers report.
@@ -5867,7 +6000,7 @@ impl Engine {
         } else {
             self.views
                 .get(&id)
-                .and_then(|v| v.bindings.as_ref())
+                .and_then(|v| v.live_bindings())
                 .map_or((false, false), |bindings| (bindings.wants_wheel(), bindings.wheel_blocking()))
         };
         // The window already showed this step. Use the absolute position
@@ -6073,7 +6206,7 @@ impl Engine {
         if let Err(e) = self.render(id) {
             debug!(?id, ?e, "Render at the new element scroll failed; the next wake draws it");
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.notify_element_scrolled(node);
         }
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
@@ -6350,7 +6483,7 @@ impl Engine {
         // The page's focus follows, and has the last word: it refuses a
         // disabled control, and a `focus` or `blur` listener may move the
         // focus again.
-        let told = self.views.get(&id).and_then(|v| v.bindings.as_ref()).map(|bindings| {
+        let told = self.views.get(&id).and_then(|v| v.live_bindings()).map(|bindings| {
             if let Err(e) = bindings.set_focus(target) {
                 debug!(?id, error = %e, "focus listener threw");
             }
@@ -6426,7 +6559,7 @@ impl Engine {
         let Some(moved) = self
             .views
             .get(&id)
-            .and_then(|v| v.bindings.as_ref())
+            .and_then(|v| v.live_bindings())
             .and_then(|b| b.take_focus_move())
         else {
             return false;
@@ -7288,6 +7421,7 @@ impl Engine {
         let focused = self.focused_tag(id);
         // The listeners may have moved or replaced what is under the point;
         // the default action reads the layout they left behind.
+        let from_form = submitted.is_some();
         let navigate = if submitted.is_some() {
             submitted
         } else if not_cancelled && elsewhere.is_none() {
@@ -7303,9 +7437,18 @@ impl Engine {
         // is the later navigation and the one that happens: a URL a
         // listener assigned on the way is not left for the next turn.
         if navigate.is_some() {
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.take_navigation_requests();
+                // The dropped request's link policy goes with it.
+                bindings.take_navigation_referrer_policy();
             }
+        }
+        // The embedder loads what the click asked for: it carries this page as its initiator, with the
+        // click's user activation and the link's own referrer policy over the page's (a form has none
+        // that counts: Chrome 148 ignores its `rel=noreferrer`) (NAV-INITIATOR-METADATA).
+        if let Some(url) = &navigate {
+            let own = if from_form { None } else { self.link_referrer_policy_at_point(id, viewport_x, viewport_y) };
+            self.hold_nav_initiator(id, url, own);
         }
         self.settle_pointer_restyle(id);
         ClickOutcome { focused, navigate }
@@ -7371,7 +7514,7 @@ impl Engine {
             if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
                 if opens_elsewhere(&target) {
                     let opener = opener_for(&target, &rel);
-                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                         if bindings.consume_user_activation() {
                             bindings.request_open(&url, opener, "link");
                         } else {
@@ -7410,6 +7553,21 @@ impl Engine {
             let attr = |name: &str| node.get_attribute(name).map(str::to_string).unwrap_or_default();
             Some((attr("target"), attr("rel")))
         })
+    }
+
+    /// The referrer policy of the link at a VIEWPORT point, when it has its own: `rel=noreferrer` is
+    /// no-referrer, else a valid `referrerpolicy` (Chrome 148, chrome-148.json `/link-noref`, `/link-nrp`,
+    /// `/link-origin`).
+    fn link_referrer_policy_at_point(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<ReferrerPolicy> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        self.element_chain(id, raw).into_iter().find_map(|n| {
+            let node = self.node(id, n)?;
+            let tag = node.tag_name()?;
+            if !(tag.eq_ignore_ascii_case("a") || tag.eq_ignore_ascii_case("area")) || node.get_attribute("href").is_none() {
+                return None;
+            }
+            Some(link_referrer_policy(node.get_attribute("rel"), node.get_attribute("referrerpolicy")))
+        })?
     }
 
     /// `url` parsed, when it has a fragment and is otherwise the view's URL.
@@ -7502,11 +7660,29 @@ impl Engine {
     /// again and `<meta http-equiv=refresh>` do, as in Chrome, so Back does
     /// not return to the page that reloaded or refreshed itself.
     pub fn take_script_navigation_with_replace(&mut self, id: EngineViewId) -> Option<(String, bool)> {
-        let bindings = self.views.get(&id)?.bindings.as_ref()?;
+        let taken = self.take_script_navigation_inner(id);
+        // A link's own referrer policy, taken with its request (an invalid one leaves the page's). It is
+        // always taken, so none is left for a later one, and it counts only for a navigation request: a
+        // form's submission keeps the page's policy.
+        let own = self
+            .views
+            .get(&id)
+            .and_then(|v| v.live_bindings())
+            .and_then(|b| b.take_navigation_referrer_policy())
+            .and_then(|p| p.parse::<ReferrerPolicy>().ok());
+        let (url, replace, requested) = taken?;
+        self.hold_nav_initiator(id, &url, own.filter(|_| requested));
+        Some((url, replace))
+    }
+
+    /// The navigation script asked for, with whether it replaces the entry and whether it was a navigation
+    /// request (else a form's submission).
+    fn take_script_navigation_inner(&mut self, id: EngineViewId) -> Option<(String, bool, bool)> {
+        let bindings = self.views.get(&id)?.live_bindings()?;
         let requested = bindings.take_navigation_requests_with_replace().pop();
         let submit = bindings.take_submit_requests().pop();
-        if requested.is_some() {
-            return requested;
+        if let Some((url, replace)) = requested {
+            return Some((url, replace, true));
         }
         let (form, submitter) = submit?;
         let form = self
@@ -7517,14 +7693,33 @@ impl Engine {
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
             .and_then(|sub| self.submission_here(id, sub))
-            .map(|url| (url, false))
+            .map(|url| (url, false, false))
+    }
+
+    /// Hold who started the navigation to `url` for its load (NAV-INITIATOR-METADATA): this page, its
+    /// referrer policy, and whether it has transient user activation now. The embedder loads the URL it
+    /// was handed next; any other load (typed, history) has no initiator and reads as the user's.
+    /// `own`: the link's referrer policy, over the page's.
+    fn hold_nav_initiator(&mut self, id: EngineViewId, url: &str, own: Option<ReferrerPolicy>) {
+        let referrer = self.subresource_referrer(id);
+        let Some(view) = self.views.get(&id) else { return };
+        let (Ok(url), Some(from)) = (Url::parse(url), referrer.url.clone()) else { return };
+        let user = view.bindings.as_ref().is_some_and(|b| b.has_transient_activation());
+        *view.nav_initiator.borrow_mut() = Some(NavInitiator {
+            url,
+            from,
+            policy: own.unwrap_or(referrer.policy),
+            user,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
     }
 
     /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
     /// `window.open`, and links and forms aimed at another target. Popups refused for
     /// want of a user activation are logged here (`Blocked popup`) and not returned.
     pub fn take_open_requests(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
-        let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) else {
             return Vec::new();
         };
         let (requests, blocked) = bindings.take_open_requests();
@@ -7569,13 +7764,14 @@ impl Engine {
     /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
     /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
     fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        let policy = self.subresource_referrer(id).policy;
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
         }
         let Some(view) = self.views.get(&id) else {
             return None;
         };
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return None;
         };
         if !bindings.consume_user_activation() {
@@ -7590,7 +7786,7 @@ impl Engine {
         if sub.is_post() {
             let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
                 (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
-                    OpenPost { body, content_type, from }
+                    OpenPost { body, content_type, from, policy }
                 }
                 _ => {
                     info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
@@ -7616,6 +7812,7 @@ impl Engine {
             body: post.body,
             content_type: post.content_type,
             from: post.from,
+            policy: post.policy,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
@@ -7644,7 +7841,7 @@ impl Engine {
         let (navigation, submission) = self
             .views
             .get(&id)
-            .and_then(|v| v.bindings.as_ref())
+            .and_then(|v| v.live_bindings())
             .map(|b| b.take_navigation_initiators())
             .unwrap_or_default();
         // A URL wins over a form (`take_script_navigation_with_replace`): with a
@@ -7682,7 +7879,7 @@ impl Engine {
     /// The last form script asked to submit since the previous call, with
     /// its submitter (raw NodeIds).
     fn take_submit_request(&self, id: EngineViewId) -> Option<(usize, Option<usize>)> {
-        self.views.get(&id)?.bindings.as_ref()?.take_submit_requests().pop()
+        self.views.get(&id)?.live_bindings()?.take_submit_requests().pop()
     }
 
     /// Fire one mouse event at the element hit at VIEWPORT coordinates and
@@ -7784,7 +7981,7 @@ impl Engine {
         let Some(view) = self.views.get_mut(&id) else {
             return fallback;
         };
-        let Some(bindings) = view.doc.bindings.as_ref() else {
+        let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) else {
             return fallback;
         };
         // The window has asked to leave this document (`navigate`,
@@ -7857,6 +8054,81 @@ impl Engine {
         inserted.pending()
     }
 
+    /// The views that share `id`'s runtime: a frame's runtime is its parent's (a child realm), so the
+    /// frame tree is one unit. Walks up to the top of the tree, then down.
+    ///
+    /// Only a view's current frames count: after a navigation the old page's frame views stay in
+    /// `frames` until `drive_frames` clears them (`frames_nav` still names the old document), and they
+    /// belong to a runtime that is gone. Following them would retire the new page with the old one's.
+    fn script_tree(&self, id: EngineViewId) -> Vec<EngineViewId> {
+        let current = |v: &ViewState| v.frames_nav == v.nav_id;
+        let mut top = id;
+        while let Some(parent) = self
+            .views
+            .iter()
+            .find(|(_, v)| current(v) && v.frames.values().any(|f| f.view == top))
+            .map(|(parent, _)| *parent)
+        {
+            top = parent;
+        }
+        let mut all = Vec::new();
+        let mut stack = vec![top];
+        while let Some(at) = stack.pop() {
+            if let Some(view) = self.views.get(&at) {
+                all.push(at);
+                if current(view) {
+                    stack.extend(view.frames.values().map(|f| f.view));
+                }
+            }
+        }
+        all
+    }
+
+    /// Retire the script of `id` and of every view that shares its runtime.
+    fn retire_script(&mut self, id: EngineViewId) {
+        for at in self.script_tree(id) {
+            if let Some(view) = self.views.get_mut(&at) {
+                view.doc.script_retired = true;
+            }
+        }
+    }
+
+    /// A view that set its own flag (the sites that hold the view borrowed) retires the views that share
+    /// its runtime, before the next turn runs anything in them.
+    fn spread_retirement(&mut self, id: EngineViewId) {
+        let tree = self.script_tree(id);
+        if tree.iter().any(|at| self.views.get(at).is_some_and(|v| v.doc.script_retired)) {
+            for at in tree {
+                if let Some(view) = self.views.get_mut(&at) {
+                    view.doc.script_retired = true;
+                }
+            }
+        }
+    }
+
+    /// A yielded load whose view was retired (a panic in its script): the tail runs no more script, but the
+    /// load still ends, `PageLoaded` and all (the page is as loaded as it will get).
+    async fn finish_retired_tail(&mut self, id: EngineViewId, nav_id: u64) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.load_tail != Some(nav_id) {
+            return;
+        }
+        view.load_tail = None;
+        if view.nav_id == nav_id {
+            view.live_inserted.abandon();
+        }
+        if let Err(e) = self.publish_yielded_load(id, nav_id).await {
+            warn!(?id, error = %e, "A retired view's yielded load failed while it was finishing");
+        }
+        if let Some(view) = self.views.get(&id) {
+            if view.control.loading_nav() == nav_id {
+                view.control.end_load(nav_id);
+            }
+        }
+    }
+
     fn abandon_load_tail(&mut self, id: EngineViewId, nav_id: u64) {
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -7910,10 +8182,14 @@ impl Engine {
             self.abandon_load_tail(id, nav_id);
             return;
         }
+        if self.views.get(&id).is_some_and(|view| view.doc.script_retired) {
+            self.finish_retired_tail(id, nav_id).await;
+            return;
+        }
         let Some(view) = self.views.get(&id) else {
             return;
         };
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return;
         };
         let inserted = view.live_inserted.clone();
@@ -7927,6 +8203,15 @@ impl Engine {
             !script_js_exhausted(),
         );
         let poisoned = self.note_tail_pump(id, found);
+        if poisoned {
+            if let Some(view) = self.views.get_mut(&id) {
+                view.doc.script_retired = true;
+            }
+        }
+        if poisoned && !self.nav_superseded(id, nav_id) {
+            self.finish_retired_tail(id, nav_id).await;
+            return;
+        }
         if poisoned || self.nav_superseded(id, nav_id) {
             self.abandon_load_tail(id, nav_id);
             return;
@@ -7964,6 +8249,12 @@ impl Engine {
         if view.load_tail != Some(nav_id) {
             return;
         }
+        // A view whose script was retired (a panic in an earlier turn) finishes no more of a load that
+        // would run script: the tail is dropped and the load ends.
+        if view.doc.script_retired {
+            self.abandon_load_tail(id, nav_id);
+            return;
+        }
         view.load_tail = None;
         let Some(bindings) = view.bindings.take() else {
             view.control.end_load(nav_id);
@@ -7978,6 +8269,7 @@ impl Engine {
         let watch = Some(watch);
 
         let mut stopped = nav_cancel::cancelled(watch.as_ref());
+        let mut tail_panicked = false;
         if !stopped {
             self.refresh_layout_for_script(id, &bindings);
             // E54: the images that have settled hear `load` or `error`
@@ -7990,6 +8282,7 @@ impl Engine {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::fire_image_events(&bindings, &events)))
                 });
                 stopped = caught.is_err();
+                tail_panicked |= stopped;
                 self.refresh_layout_for_script(id, &bindings);
             }
         }
@@ -8002,6 +8295,8 @@ impl Engine {
             let step_started = std::time::Instant::now();
             let (caught, load_stopped) = with_script_js(&bindings, || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::at("tail_load");
                     bindings
                         .set_ready_state("complete")
                         .map_err(Self::strip_binding)?;
@@ -8029,6 +8324,7 @@ impl Engine {
                         outcome: ScriptOutcome::EngineFailed(EngineFailure::Panic),
                     });
                     stopped = true;
+                    tail_panicked = true;
                 }
             }
             info!(
@@ -8072,6 +8368,7 @@ impl Engine {
                         outcome: ScriptOutcome::EngineFailed(EngineFailure::Panic),
                     });
                     stopped = true;
+                    tail_panicked = true;
                 }
             }
             info!(
@@ -8109,7 +8406,14 @@ impl Engine {
             view.script_log = log;
             view.bindings = Some(bindings);
         }
-        if stopped || self.nav_superseded(id, nav_id) {
+        // A panic in a yielded load's image event, `load` listener or timer horizon retires the script;
+        // the load itself still finishes (the page is as loaded as it will get), unless a cancel or a
+        // newer navigation took it.
+        let finish_anyway = tail_panicked && !nav_cancel::cancelled(watch.as_ref());
+        if tail_panicked {
+            self.retire_script(id);
+        }
+        if (stopped && !finish_anyway) || self.nav_superseded(id, nav_id) {
             if let Some(view) = self.views.get(&id) {
                 if view.nav_id == nav_id {
                     view.live_inserted.abandon();
@@ -8156,7 +8460,7 @@ impl Engine {
                     .document
                     .as_ref()
                     .is_some_and(|document| document.settle_custom_element_definitions());
-            if let (true, Some(bindings)) = (settled, view.bindings.as_ref()) {
+            if let (true, Some(bindings)) = (settled, view.live_bindings()) {
                 bindings.mark_dirty(DomDirty::Style);
             }
         }
@@ -8168,7 +8472,7 @@ impl Engine {
             && self
                 .views
                 .get(&id)
-                .and_then(|view| view.bindings.as_ref())
+                .and_then(|view| view.live_bindings())
                 .is_some_and(|bindings| bindings.navigation_requested());
         if leaving {
             info!(
@@ -8304,7 +8608,7 @@ impl Engine {
         let referrer = self.subresource_referrer(id);
         let (requests, page_url, policy) = {
             let Some(view) = self.views.get_mut(&id) else { return };
-            let Some(parent) = view.doc.bindings.as_ref() else { return };
+            let Some(parent) = view.doc.live_bindings() else { return };
             let mut stale = Vec::new();
             if view.frames_nav != view.nav_id {
                 // A new document: the old one's frames went with its runtime.
@@ -8358,7 +8662,7 @@ impl Engine {
             let blank = target.scheme() == "about";
             let same_origin = page_url.as_ref().is_some_and(|page| page.origin() == target.origin());
             fn parent_of(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-                engine.views.get(&id).and_then(|v| v.doc.bindings.as_ref())
+                engine.views.get(&id).and_then(|v| v.doc.live_bindings())
             }
             // A frame with a `sandbox` attribute (as it was when the page
             // asked for this navigation) takes the same path, whatever the
@@ -8645,7 +8949,7 @@ impl Engine {
             if let Err(e) = self.relayout_for(fid, RelayoutCause::InitialLoad) {
                 debug!(error = %e, "frames: the frame's first layout failed");
             }
-            if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.bindings.as_ref()) {
+            if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.live_bindings()) {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded");
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded");
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
@@ -8695,7 +8999,7 @@ impl Engine {
             return;
         }
         let Some(view) = self.views.get(&id) else { return };
-        let Some(parent) = view.doc.bindings.as_ref() else { return };
+        let Some(parent) = view.doc.live_bindings() else { return };
         if parent.has_spare() {
             debug!(target: "frames_spare", outcome = "held");
             return;
@@ -8763,7 +9067,7 @@ impl Engine {
     fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
         let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
-        if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.bindings.as_ref())) {
+        if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }
         true
@@ -8856,6 +9160,15 @@ impl Engine {
     /// next turn at once. `real_clock`: see [`Self::pump_live_real`]; the
     /// tree's turn is on one clock, so its frames' turns take the same.
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        self.spread_retirement(id);
+        let out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        // A panic in this view's turn retires the views that share its runtime now, not at the next
+        // pump: an input event into a frame in between must not run script in the panicked runtime.
+        self.spread_retirement(id);
+        out
+    }
+
+    async fn pump_live_on_turns(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their
@@ -8867,7 +9180,7 @@ impl Engine {
                 let ids = view.lay.loaded_images.borrow().detached.iter().map(|&raw| rustkit_dom::NodeId::new(raw)).collect::<Vec<_>>();
                 document.set_busy(ids);
             }
-            if let Some(bindings) = view.doc.bindings.as_ref() {
+            if let Some(bindings) = view.doc.live_bindings() {
                 bindings.sweep_nodes();
             }
         }
@@ -8875,7 +9188,7 @@ impl Engine {
         self.deliver_storage_events(id);
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
                 if let Err(e) = bindings.set_one_round(true) {
                     debug!(error = %e, "the one-round mark failed");
                 }
@@ -8937,7 +9250,7 @@ impl Engine {
         if stopped {
             // The turn's frame still comes (#776): the tree's due animation
             // frame callbacks run once before it returns.
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
                 // The callbacks are page script: the W-gate hold and the frame stage totals
                 // charge their time to the script bucket, not to the turn's `other`.
                 let _script = wgate::script_turn();
@@ -8972,7 +9285,7 @@ impl Engine {
         let at = self
             .views
             .get(&id)
-            .and_then(|v| v.doc.bindings.as_ref())
+            .and_then(|v| v.doc.live_bindings())
             .and_then(|b| b.turn_frame_at(elapsed_ms))?;
         let mut views = vec![id];
         if let Some(v) = self.views.get(&id) {
@@ -9004,7 +9317,7 @@ impl Engine {
         if !one_animation_round() {
             return;
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
             if let Err(e) = bindings.set_tree_turn(open) {
                 debug!(error = %e, open, "frames: the tree's turn mark failed");
             }
@@ -9017,7 +9330,7 @@ impl Engine {
         let asked = self
             .views
             .get(&id)
-            .and_then(|v| v.doc.bindings.as_ref())
+            .and_then(|v| v.doc.live_bindings())
             .is_some_and(|bindings| bindings.has_frame_requests());
         if asked {
             out.next_timer_ms = Some(0);
@@ -9084,6 +9397,9 @@ impl Engine {
         let Some(bindings) = view.doc.bindings.as_ref() else {
             return out;
         };
+        if view.doc.script_retired {
+            return out;
+        }
         let policy = view.doc.script_policy.clone();
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
@@ -9111,6 +9427,21 @@ impl Engine {
         let mut unwound = None;
         // Set when a frame's worth of real time passed between timer tasks.
         let frame_yield = std::cell::Cell::new(false);
+        // A panic out of the page's script (a timer, a response handler, a module, a request take): the
+        // context may be left mid-call, so nothing else runs script in it this turn or any later one (the
+        // load paths stop at `poisoned`). The error is logged as a load-time panic is, and no timer is
+        // due on a retired view.
+        let mut net_panicked = false;
+        macro_rules! retire_turn {
+            () => {{
+                view.doc.script_retired = true;
+                for (source, outcome) in threw.drain(..) {
+                    let record = ScriptRecord { source: source.to_string(), bytes: 0, elapsed_ms: 0, outcome };
+                    inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
+                }
+                return out;
+            }};
+        }
 
         // Timers first: what they ask of the network is answered this turn.
         // Not on the turn that just fired `load`: that turn already ran the
@@ -9125,6 +9456,7 @@ impl Engine {
         // the timers still due run on the next one. Both the content thread
         // and the flag-off live loop use this turn; a handful of timers
         // that finish inside the budget still run together, as before.
+        let mut retired = false;
         let timer_stopped = if defer_post_load_timers {
             false
         } else {
@@ -9140,6 +9472,8 @@ impl Engine {
             let (timers, timer_stopped) = with_script_js(bindings, || {
                 let _job = rustkit_js::DiagJob::enter("timer");
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::before_timers();
                     let (ran, yielded) = if real_clock {
                         bindings.advance_real_timers_for_frame_since(
                             elapsed_ms,
@@ -9162,7 +9496,10 @@ impl Engine {
                     }
                     threw.push(("timers", ScriptOutcome::Threw(e.to_string())));
                 }
-                Err(_) => threw.push(("timers", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("timers", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    retired = true;
+                }
             }
             if tracing {
                 LINKS_TRACE.with(|t| {
@@ -9175,6 +9512,9 @@ impl Engine {
             inspector_glue::drain_errors(bindings, &view.inspector, "timers");
             timer_stopped
         };
+        if retired {
+            retire_turn!();
+        }
         out.yielded_for_frame = frame_yield.get();
         // The animation clock is the document timeline as the timers left
         // it (TIMELINE2: the frame's time once this turn's frame ran), so
@@ -9219,7 +9559,13 @@ impl Engine {
                         ));
                     }
                 }
-                Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    net_panicked = true;
+                }
+            }
+            if net_panicked {
+                retire_turn!();
             }
             // Delivery only: a timer a response handler sets runs on a later
             // turn, when its time has passed, and a request it makes starts
@@ -9237,7 +9583,7 @@ impl Engine {
             let mut answers = script_net::settle_live(live_requests, LIVE_NETWORK_SLICE)
                 .await
                 .into_iter();
-            while !script_js_exhausted() && !script_js_resume_would_be_stopped() {
+            while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
                 let Some((request_id, outcome)) = answers.next() else {
                     break;
                 };
@@ -9245,6 +9591,8 @@ impl Engine {
                 script_net::log_live_handoff(&outcome, "delivered");
                 let (delivered, stopped) = with_script_js(bindings, || {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        #[cfg(test)]
+                        timer_turn_tests_hook::at("deliver");
                         bindings.deliver_net_response(request_id, outcome)
                     }))
                 });
@@ -9256,8 +9604,14 @@ impl Engine {
                         }
                         threw.push(("network", ScriptOutcome::Threw(e.to_string())));
                     }
-                    Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                    Err(_) => {
+                        threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                        net_panicked = true;
+                    }
                 }
+            }
+            if net_panicked {
+                retire_turn!();
             }
             for (at, answer) in answers.enumerate() {
                 script_net::log_live_handoff(&answer.1, "parked");
@@ -9296,7 +9650,13 @@ impl Engine {
                     out.in_flight = live_requests.len();
                 }
                 Ok(_) => {}
-                Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                Err(_) => {
+                    threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    net_panicked = true;
+                }
+            }
+            if net_panicked {
+                retire_turn!();
             }
             // The modules a dynamic `import()` asked for, the same way: an
             // answer that has come is supplied while the turn has budget,
@@ -9315,12 +9675,20 @@ impl Engine {
                     out.requests += 1;
                     supplied_modules = true;
                     let (supplied, _) = with_script_js(bindings, || {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.supply_module(&url, outcome)))
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            #[cfg(test)]
+                            timer_turn_tests_hook::at("module");
+                            bindings.supply_module(&url, outcome)
+                        }))
                     });
                     if supplied.is_err() {
                         threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                        net_panicked = true;
                         break;
                     }
+                }
+                if net_panicked {
+                    retire_turn!();
                 }
                 for (at, module) in arrived.enumerate() {
                     live_modules.insert(at, Box::pin(std::future::ready(module)));
@@ -9338,7 +9706,13 @@ impl Engine {
                             live_modules_started,
                             &inspector,
                         )),
-                        Err(_) => threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic))),
+                        Err(_) => {
+                            threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                            net_panicked = true;
+                        }
+                    }
+                    if net_panicked {
+                        retire_turn!();
                     }
                 }
                 out.in_flight += live_modules.len();
@@ -9370,11 +9744,15 @@ impl Engine {
                 threw.extend(found.threw.into_iter().map(|message| ("network", ScriptOutcome::Threw(message))));
                 if found.poisoned {
                     threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                    net_panicked = true;
                 }
                 for record in found.records {
                     if view.doc.script_log.len() < MAX_LIVE_SCRIPT_RECORDS {
                         inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
                     }
+                }
+                if net_panicked {
+                    retire_turn!();
                 }
             }
         }
@@ -9626,7 +10004,7 @@ impl Engine {
     /// installed here by the app.
     pub fn set_clipboard(&mut self, clipboard: SharedClipboard) {
         for view in self.views.values() {
-            if let Some(bindings) = view.bindings.as_ref() {
+            if let Some(bindings) = view.live_bindings() {
                 bindings.set_clipboard(clipboard.clone());
             }
         }
@@ -9663,7 +10041,7 @@ impl Engine {
         } else {
             self.clipboard_readers.remove(&id);
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_clipboard_read_allowed(allowed);
         }
     }
@@ -9833,7 +10211,7 @@ impl Engine {
             // then tell the page.
             let mut stopped = None;
             if let Some(view) = self.views.get(&id) {
-                if let Some(bindings) = view.bindings.as_ref() {
+                if let Some(bindings) = view.live_bindings() {
                     bindings.sync_control_value(focused, value);
                     // As `fire_mouse`: a document being left hears no
                     // `input`; its control's value is kept current all the
@@ -9874,7 +10252,7 @@ impl Engine {
         node: usize,
         command: &rustkit_dom::forms::EditCommand,
     ) -> Option<bool> {
-        let bindings = self.views.get(&id)?.bindings.as_ref()?;
+        let bindings = self.views.get(&id)?.live_bindings()?;
         let _turn = rustkit_js::DiagTurn::enter("live");
         let armed = arm_live_turn(&self.config, bindings);
         let outcome = bindings.user_edit(node, command).unwrap_or_else(|e| {
@@ -9972,7 +10350,7 @@ impl Engine {
         if !self.fire_key(id, Some(focused), "keypress", 0x0D, "", false, false, false) {
             return None;
         }
-        let Some(bindings) = self.views.get(&id)?.bindings.as_ref() else {
+        let Some(bindings) = self.views.get(&id)?.live_bindings() else {
             return self
                 .form_submission_for_focus(id)
                 .and_then(|sub| self.submission_here(id, sub));
@@ -10048,7 +10426,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return true;
         };
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return true;
         };
         // As `fire_mouse`: a document being left hears no key.
@@ -10088,6 +10466,7 @@ impl Engine {
     /// submitting page's Origin and its Referer (POST-NAVIGATION). A GET clears anything armed, so
     /// the next load is never a stale POST.
     fn arm_submission(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> String {
+        let policy = self.subresource_referrer(id).policy;
         let Some(view) = self.views.get(&id) else {
             return sub.url;
         };
@@ -10097,6 +10476,7 @@ impl Engine {
                 body,
                 content_type,
                 from,
+                policy,
                 armed_at: std::time::Instant::now(),
                 after_nav: view.navs_begun,
             }),
@@ -10152,7 +10532,7 @@ impl Engine {
         // What script set in this turn (a select's option, a field's value) before it
         // submitted: the writes reach the control states only at the turn's flush,
         // and the submission is built before it (NAV-FORMS).
-        if let Some(bindings) = view.bindings.as_ref() {
+        if let Some(bindings) = view.live_bindings() {
             Self::apply_script_control_writes(
                 &mut view.lay.edit_states.borrow_mut(),
                 &mut view.lay.checked_states.borrow_mut(),
@@ -11206,6 +11586,7 @@ impl Engine {
         // between two scripts (LAT15): then the view holds them again, so
         // the window's input reaches the page's listeners.
         let mut slot = Some(bindings);
+        let load_poisoned = Cell::new(false);
         self.run_page_scripts_with(
             id,
             &mut feed,
@@ -11216,6 +11597,7 @@ impl Engine {
             watch,
             yield_inserted,
             serve,
+            &load_poisoned,
         )
         .await;
         let parked = script_net::take_parked_deliveries();
@@ -11234,6 +11616,8 @@ impl Engine {
             if let Some(bindings) = slot {
                 view.bindings = Some(bindings);
             }
+            // A panic in a script, listener or timer of the load: no later turn runs script in that context.
+            view.doc.script_retired |= load_poisoned.get();
         }
     }
 
@@ -11328,6 +11712,7 @@ impl Engine {
         watch: Option<&NavWatch>,
         yield_inserted: bool,
         mut serve: Option<&mut ServeFn<'_>>,
+        poisoned: &Cell<bool>,
     ) {
         let Some(bindings) = slot.as_ref() else { return };
         let horizon_ms = self.config.timer_horizon_ms;
@@ -11361,7 +11746,6 @@ impl Engine {
 
         // A panic inside the JS engine leaves its state unknowable: record
         // it and run nothing more on this page.
-        let poisoned = Cell::new(false);
         // `f` is given the source's label.
         let run = |bindings: &DomBindings, source: String, bytes: usize, f: &dyn Fn(&str) -> Result<(), String>| {
             // Lifecycle steps (`DOMContentLoaded`, `load`, timers) still run
@@ -12147,6 +12531,8 @@ impl Engine {
                 let (caught, stopped) = with_script_js(bindings, || {
                     let _job = rustkit_js::DiagJob::enter("timer");
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        #[cfg(test)]
+                        timer_turn_tests_hook::before_timers();
                         if virtual_frames {
                             bindings.run_timers_for_virtual_frame(horizon_ms, remaining, LIVE_FRAME_MS)
                         } else {
@@ -12545,18 +12931,42 @@ impl Engine {
             self.views.get(&id).is_some_and(|view| view.navs_begun == armed.after_nav + 1)
         });
         let method = if armed.is_some() { "POST" } else { "GET" };
+        // Who started this navigation, if the page did (NAV-INITIATOR-METADATA), taken like the armed POST:
+        // for this URL, the view's next navigation, within the TTL.
+        let initiator = self
+            .views
+            .get(&id)
+            .and_then(|view| {
+                let taken = view.nav_initiator.borrow_mut().take();
+                taken.filter(|i| {
+                    i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
+                })
+            });
         let request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
                 if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
                     request = request.header(http::header::CONTENT_TYPE, value);
                 }
-                if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
+                // The page's referrer policy holds for a POST as for a GET, and decides its Origin
+                // (POST-FORM-REFERRER).
+                let origin = post_origin(armed.policy, &armed.from, &url);
+                if let Ok(value) = http::HeaderValue::from_str(&origin) {
                     request = request.header(http::header::ORIGIN, value);
                 }
-                request.referrer(armed.from)
+                // A form the user submitted is user-activated (Chrome 148); one held without an initiator
+                // (a form aimed at a new tab, armed by the embedder) stays as before.
+                request.user_activation = initiator.as_ref().is_none_or(|i| i.user);
+                request.referrer(armed.from).referrer_policy(armed.policy)
             }
-            None => Request::get(url.clone()),
+            None => match &initiator {
+                Some(i) => {
+                    let mut request = Request::get(url.clone()).referrer(i.from.clone()).referrer_policy(i.policy);
+                    request.user_activation = i.user;
+                    request
+                }
+                None => Request::get(url.clone()),
+            },
         }
         .destination(RequestDestination::Document);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
@@ -12939,6 +13349,8 @@ impl Engine {
             // The word was handed to this document at the commit above.
             bindings.set_view_control(Some(view.control.clone()));
             view.bindings = Some(bindings);
+            // A fresh runtime: the document it runs is not the one a panic retired.
+            view.doc.script_retired = false;
             view.script_policy = script_policy.clone();
         }
 
@@ -13092,7 +13504,7 @@ impl Engine {
                         .document
                         .as_ref()
                         .is_some_and(|d| d.settle_custom_element_definitions());
-                if let (true, Some(bindings)) = (settled, view.bindings.as_ref()) {
+                if let (true, Some(bindings)) = (settled, view.live_bindings()) {
                     bindings.mark_dirty(DomDirty::Style);
                 }
             }
@@ -13107,7 +13519,7 @@ impl Engine {
                 && self
                     .views
                     .get(&id)
-                    .and_then(|view| view.bindings.as_ref())
+                    .and_then(|view| view.live_bindings())
                     .is_some_and(|bindings| bindings.navigation_requested());
             if leaving {
                 info!(?id, "Page asked to navigate: not waiting for images its scripts added");
@@ -13432,6 +13844,8 @@ impl Engine {
             // The word was handed to this document at the commit above.
             bindings.set_view_control(Some(view.control.clone()));
             view.bindings = Some(bindings);
+            // A fresh runtime: the document it runs is not the one a panic retired.
+            view.doc.script_retired = false;
         }
 
         // Fonts the document declares inline (data:/file:/local paths) must
@@ -13558,7 +13972,11 @@ impl Engine {
         let run = |source: String, bytes: usize, f: &dyn Fn() -> Result<(), String>| {
             let started = std::time::Instant::now();
             let (caught, stopped) = with_script_js(&bindings, || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    timer_turn_tests_hook::before_load_script();
+                    f()
+                }))
             });
             let elapsed_ms = started.elapsed().as_millis() as u64;
             let outcome = if stopped {
@@ -13676,6 +14094,8 @@ impl Engine {
             log.append(&mut view.script_log);
             view.script_log = log;
             view.bindings = Some(bindings);
+            // A panic in a script of the load: no later turn runs script in that context.
+            view.doc.script_retired |= poisoned.get();
         }
         cancelled
     }
@@ -14405,7 +14825,7 @@ impl Engine {
         });
         // Script reads of geometry (getBoundingClientRect, offsetWidth, ...)
         // answer from this layout, measured on the first read.
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
@@ -14425,11 +14845,11 @@ impl Engine {
             view.scroll_offset.1.min(max_scroll_y),
         );
         // window.scrollX/scrollY and the clamp on scrollTo read these.
-        if let Some(bindings) = view.bindings.as_ref() {
+        if let Some(bindings) = view.live_bindings() {
             bindings.set_scroll_state(view.scroll_offset, view.max_scroll_offset);
         }
         view.inspector.laid_out();
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
 
@@ -14867,7 +15287,7 @@ impl Engine {
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
         // Script reads of computed style answer from the restyled boxes.
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
@@ -14875,7 +15295,7 @@ impl Engine {
         view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(walked));
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
         self.render(id)?;
@@ -14966,7 +15386,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &laid, ListBuild::RootClass);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.layout = Some(laid);
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
@@ -14974,7 +15394,7 @@ impl Engine {
         view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(0));
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
         self.render(id)?;
@@ -15240,14 +15660,14 @@ impl Engine {
             focus_now.store(with);
         }
         // Script reads of computed style answer from the restyled boxes.
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             let _snapshot_time = time_stage(Stage::Snapshot);
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
         view.animation_list_behind = false;
         view.frame_generation += 1;
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
         }
         let snapshot = started.elapsed();
@@ -15827,7 +16247,7 @@ impl Engine {
         if events.is_empty() {
             return Ok(laid);
         }
-        let Some(bindings) = view.bindings.as_ref() else {
+        let Some(bindings) = view.live_bindings() else {
             return Ok(laid);
         };
         for event in &events {
@@ -15948,7 +16368,7 @@ impl Engine {
         // the frame.
         // LAT8: a frame that changed nothing keeps the geometry and styles
         // script already read (the animations' state is still renewed).
-        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+        if let (Some(bindings), Some(layout)) = (view.live_bindings(), view.layout.as_ref()) {
             if changes.is_empty() {
                 publish_animations(bindings, &view.lay);
             } else {
@@ -15956,7 +16376,7 @@ impl Engine {
             }
         }
         if !changes.is_empty() {
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.set_forced_layout(self.forced_layout_for(id));
             }
         }
@@ -17329,7 +17749,9 @@ impl layout_ctx::LayoutCtx {
                         tag_name,
                         attributes,
                         &stylesheets,
-                        &css_vars,
+                        // The document element has no inherited author declarations.
+                        // Its own matched root rules still enter the ordinary cascade.
+                        &HashMap::new(),
                         &[],
                         &[],
                         SiblingContext::SOLE.with_children(true),
@@ -18400,9 +18822,27 @@ impl layout_ctx::LayoutCtx {
                         .then(|| self.with_building_lay(|lay| lay.media_sizes.borrow().get(&node.id.raw()).cloned()))
                         .flatten()
                         .flatten();
-                    let (url, natural_width, natural_height) = match video_size {
-                        Some((w, h, key)) => (key, w as f32, h as f32),
-                        None => (
+                    // A video with no media yet and a loaded `poster` is the poster's size and ratio (Chrome 148: a
+                    // 40x30 poster is a 40x30 box, 268 wide gives 268x201); one whose poster is missing or broken
+                    // stays 300x150 with no ratio.
+                    let target = (tag_lower == "video" && video_size.is_none())
+                        .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
+                        .flatten()
+                        .map(|(_, u)| u);
+                    let cached = target.as_ref().and_then(|u| self.image_manager.get_cached(u));
+                    // A poster still on its way (or that never comes) changes the box when it lands, and a reused
+                    // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
+                    if target.is_some() && cached.is_none() {
+                        note_tree_unusable();
+                    }
+                    let poster = target
+                        .zip(cached)
+                        .map(|(u, img)| (u.to_string(), img.natural_width as f32, img.natural_height as f32))
+                        .filter(|(_, w, h)| *w > 0.0 && *h > 0.0);
+                    let (url, natural_width, natural_height) = match (video_size, poster) {
+                        (Some((w, h, key)), _) => (key, w as f32, h as f32),
+                        (None, Some(poster)) => poster,
+                        (None, None) => (
                             format!("{}{}:{}", rustkit_layout::NO_RATIO_KEY_PREFIX, tag_lower, node.id.raw()),
                             300.0,
                             if tag_lower == "video" { 150.0 } else { 54.0 },
@@ -20094,38 +20534,13 @@ impl layout_ctx::LayoutCtx {
         // used to hand `var(--c)` to the value parser as text, which dropped
         // it: chrome.html's `::before`/`::after` lost every colour.
         let inherited_vars = parent.map(|p| p.custom_properties.clone()).unwrap_or_default();
-        let mut declared_vars: Vec<(&str, Option<&str>)> = Vec::new();
-        for important_pass in [false, true] {
-            let rules = if important_pass { &important_rules } else { &matching_rules };
-            for (_, rule) in rules {
-                for decl in &rule.declarations {
-                    if decl.important != important_pass || !decl.property.starts_with("--") {
-                        continue;
-                    }
-                    match &decl.value {
-                        rustkit_css::PropertyValue::Specified(s) => {
-                            declared_vars.push((decl.property.as_str(), Some(s.as_str())))
-                        }
-                        rustkit_css::PropertyValue::Initial => {
-                            declared_vars.push((decl.property.as_str(), None))
-                        }
-                        rustkit_css::PropertyValue::Inherit => {}
-                    }
-                }
-            }
-        }
-        let vars = Engine::element_custom_properties(&inherited_vars, &declared_vars);
+        let declared_vars = custom_properties::declarations(
+            matching_rules.iter().map(|r| r.1),
+            important_rules.iter().map(|r| r.1),
+            &[],
+        );
         let registry = registered_props::current();
-        let vars = match registry.as_deref() {
-            Some(registry) => registered_props::fix_up(
-                Some(registry),
-                vars,
-                &inherited_vars,
-                &declared_vars,
-                parent.is_none(),
-            ),
-            None => vars,
-        };
+        let vars = custom_properties::resolve(&inherited_vars, &declared_vars, registry.as_deref());
 
         // Apply matching rules: normal declarations, then `!important` ones
         // (CSS Cascade 4 §6.1), specificity order within each.
@@ -20158,7 +20573,7 @@ impl layout_ctx::LayoutCtx {
                     // `inherit` takes the generating element's value, as an
                     // element's does its parent's: `:before, :after
                     // { box-sizing: inherit }` is half of the common reset.
-                    match self.resolve_css_variables_or_invalid(value_str, &*vars) {
+                    match self.resolve_declaration(&declaration.property, value_str, &*vars) {
                         Some(resolved) => self.apply_cascaded(
                             &mut pseudo_style,
                             parent,
@@ -21286,53 +21701,14 @@ impl layout_ctx::LayoutCtx {
         // declaration of it, so the element's other custom properties
         // that read it (`--tw-gradient-stops`) take the moving value too.
         let overridden = registered_props::override_values();
-        let mut declared_vars: Vec<(&str, Option<&str>)> = Vec::new();
-        for important_pass in [false, true] {
-            for (rule, _, _) in rules_for(important_pass) {
-                for decl in &rule.declarations {
-                    if decl.important != important_pass || !decl.property.starts_with("--") {
-                        continue;
-                    }
-                    match &decl.value {
-                        rustkit_css::PropertyValue::Specified(s) => {
-                            declared_vars.push((decl.property.as_str(), Some(s.as_str())))
-                        }
-                        rustkit_css::PropertyValue::Initial => {
-                            declared_vars.push((decl.property.as_str(), None))
-                        }
-                        rustkit_css::PropertyValue::Inherit => {}
-                    }
-                }
-            }
-            for declaration in &inline_decls {
-                if let Some((property, value)) = declaration.split_once(':') {
-                    let property = property.trim();
-                    if !property.starts_with("--") {
-                        continue;
-                    }
-                    let (value, important) = split_important(value.trim());
-                    if important == important_pass {
-                        declared_vars.push((property, Some(value)));
-                    }
-                }
-            }
-        }
+        let mut declared_vars = custom_properties::declarations(
+            rules_for(false).iter().map(|r| r.0),
+            rules_for(true).iter().map(|r| r.0),
+            &inline_decls,
+        );
         declared_vars.extend(overridden.iter().map(|(k, v)| (k.as_str(), Some(v.as_str()))));
-        let vars = Engine::element_custom_properties(&inherited_vars, &declared_vars);
-        // TRANS-F: registered properties (initial values, `inherits`,
-        // invalid values) and a running transition's override.
         let registry = registered_props::current();
-        let vars = if registry.is_some() || registered_props::override_active() {
-            registered_props::fix_up(
-                registry.as_deref(),
-                vars,
-                &inherited_vars,
-                &declared_vars,
-                parent_style.is_none(),
-            )
-        } else {
-            vars
-        };
+        let vars = custom_properties::resolve(&inherited_vars, &declared_vars, registry.as_deref());
         let css_vars: &CustomProperties = &vars;
 
         // Provenance is recorded from INSIDE this loop rather than by a
@@ -21440,7 +21816,7 @@ impl layout_ctx::LayoutCtx {
                     // still wins, as `unset` (CSS Variables 1 §3), so an
                     // earlier `width: 50px` does not survive it (CH2.E14b).
                     let Some(resolved_value) =
-                        self.resolve_css_variables_or_invalid(&value_str, css_vars)
+                        self.resolve_declaration(&decl.property, &value_str, css_vars)
                     else {
                         self.apply_invalid_at_computed_value_time(
                             &mut style,
@@ -21716,7 +22092,7 @@ impl layout_ctx::LayoutCtx {
                 }
                 // Resolve CSS variables in the value; an unresolvable `var()`
                 // makes the declaration `unset` (CSS Variables 1 §3).
-                let Some(resolved_value) = self.resolve_css_variables_or_invalid(value, css_vars)
+                let Some(resolved_value) = self.resolve_declaration(&property, value, css_vars)
                 else {
                     self.apply_invalid_at_computed_value_time(style, parent_style, &property);
                     continue;
@@ -23957,7 +24333,7 @@ impl Engine {
     /// After a Stop (LAT15 R1): the document left on screen reads
     /// `complete`, as Chrome's does, once its interrupt word is lowered.
     pub(crate) fn settle_ready_state(&self, id: EngineViewId) {
-        settle_ready_state(self.views.get(&id).and_then(|view| view.bindings.as_ref()));
+        settle_ready_state(self.views.get(&id).and_then(|view| view.live_bindings()));
     }
 
     pub fn stop(&mut self, id: EngineViewId) -> bool {
@@ -23986,7 +24362,7 @@ impl Engine {
                 // browser's Stop cancels the fetches still out: none of them
                 // runs or hears an event afterwards.
                 view.live_inserted.abandon();
-                if let Some(bindings) = view.bindings.as_ref() {
+                if let Some(bindings) = view.live_bindings() {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_inserted_scripts()));
                 }
                 self.lctx.image_manager.begin_navigation(id.0, view.decode_epoch);
@@ -24135,7 +24511,7 @@ impl Engine {
         // The document this load committed stays on screen. It read
         // `loading` from the commit (LAT15); stopped, it reads `complete`.
         if committed {
-            settle_ready_state(view.bindings.as_ref());
+            settle_ready_state(view.live_bindings());
         }
         // A cancel during a render-blocking sheet (or before the first
         // layout) leaves the committed document never laid out: lay it out
@@ -24774,7 +25150,8 @@ impl layout_ctx::LayoutCtx {
     /// in the document tree take document rules: those do not reach into a
     /// shadow tree.
     ///
-    /// Not modelled: cascade layers (ranked as unlayered), element-scoped
+    /// Not modelled: cascade layers for the paint rules (ranked as unlayered; custom-property
+    /// rules are layered, `SvgPaintRules::layered`), element-scoped
     /// custom properties, shadow-tree sheets, `initial` and `revert*` (left
     /// out, so the presentation attribute or the inherited value stands
     /// where Chrome would use the initial or user-agent value).
@@ -24977,11 +25354,13 @@ impl layout_ctx::LayoutCtx {
                 (*order, sheet_rule(*source, *rule), keys.clone(), members.clone())
             })
             .collect();
-        let root_vars = &rules.root_vars;
+        // Share the same per-node custom properties between author paint
+        // declarations and presentation attributes. Populate only on var().
+        let mut memo = HashMap::new();
         // The rules match against the view's element state (CH2.E19).
         let _state = WalkCheckedScope::enter_for_svg_paint(state);
         if paint_rules.is_empty() {
-            return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new());
+            return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new(), memo);
         }
 
         fn walk(node: &Rc<Node>, under: bool, reached: &dyn Fn(usize) -> bool, f: &mut impl FnMut(&Rc<Node>, bool)) {
@@ -25013,7 +25392,7 @@ impl layout_ctx::LayoutCtx {
             });
         let reached = |raw: usize| reach.as_ref().is_none_or(|(reached, _)| reached.contains(&raw));
         let checked = &state.checked;
-        let compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
+        let mut compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
             #[cfg(test)]
             SVG_PAINT_COMPUTES.with(|c| c.set(c.get() + 1));
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { return None };
@@ -25037,15 +25416,24 @@ impl layout_ctx::LayoutCtx {
                 let Some(specificity) = specificity else { continue };
                 for decl in &rule.declarations {
                     let rustkit_css::PropertyValue::Specified(value) = &decl.value else { continue };
-                    if SVG_TRANSITION_PROPERTIES.contains(&decl.property.as_str()) {
-                        let value = self.resolve_css_variables(value, root_vars);
-                        transitions.push((decl.important, specificity, order, decl.property.as_str(), value));
+                    let property = decl.property.as_str();
+                    let transition = SVG_TRANSITION_PROPERTIES.contains(&property);
+                    if !transition && !SVG_PAINT_PROPERTIES.contains(&property) {
                         continue;
                     }
-                    if !SVG_PAINT_PROPERTIES.contains(&decl.property.as_str()) {
+                    let value = if next_var(value).is_some() {
+                        let vars = self.svg_custom_properties(n, &rules, checked, &mut memo);
+                        let Some(value) = self.resolve_css_variables_or_invalid(value, &*vars) else {
+                            continue;
+                        };
+                        value
+                    } else {
+                        resolve_light_dark(value.clone())
+                    };
+                    if transition {
+                        transitions.push((decl.important, specificity, order, property, value));
                         continue;
                     }
-                    let value = self.resolve_css_variables(value, root_vars);
                     if value.trim().is_empty() || value.contains(';') || (value.contains('"') && value.contains('\'')) {
                         continue;
                     }
@@ -25129,7 +25517,7 @@ impl layout_ctx::LayoutCtx {
             });
         }
         drop(prepass);
-        self.with_svg_attr_vars(document, &rules, checked, styles)
+        self.with_svg_attr_vars(document, &rules, checked, styles, memo)
     }
 
     /// SVG-ATTR-VAR: `styles` with the `var()` of every svg element's
@@ -25137,7 +25525,7 @@ impl layout_ctx::LayoutCtx {
     /// the element's own custom properties: the `--*` declarations of the
     /// author rules (`SvgPaintRules::vars`) and `style` attributes on it and
     /// its ancestors, HTML ones included, folded down from the root as the
-    /// cascade folds them (`Engine::element_custom_properties`). Chrome 148
+    /// cascade folds them (`custom_properties::resolve`). Chrome 148
     /// computes github's hero `<rect fill="var(--brand-color-canvas-subtle)">`
     /// from a rule on an HTML ancestor; RustKit handed rustkit-svg the raw
     /// `var(...)`, which painted black.
@@ -25155,8 +25543,8 @@ impl layout_ctx::LayoutCtx {
         rules: &SvgPaintRules,
         checked: &HashMap<usize, bool>,
         mut styles: HashMap<usize, SvgPaintStyle>,
+        mut memo: HashMap<usize, Arc<CustomProperties>>,
     ) -> HashMap<usize, SvgPaintStyle> {
-        let mut memo: HashMap<usize, Arc<CustomProperties>> = HashMap::new();
         let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
         let mut any = false;
         for svg_el in document.get_elements_by_tag_name("svg") {
@@ -25223,9 +25611,13 @@ impl layout_ctx::LayoutCtx {
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
-                let rule = match *source {
-                    SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
-                    SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                let rule = if rules.layered.is_empty() {
+                    match *source {
+                        SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
+                        SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                    }
+                } else {
+                    rules.layered.iter().find(|(at, _)| at == source).and_then(|(_, s)| s.rules.get(*index))
                 };
                 let Some(rule) = rule else { continue };
                 let specificity = members
@@ -25241,41 +25633,26 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
             }
-            matched.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+            // As the main cascade: layers in order, reversed for `!important`; `custom_properties::declarations`
+            // reads `revert-layer` against input sorted this way.
+            matched.sort_by(|a, b| {
+                let layers = if a.0 {
+                    b.3.layer_order.cmp(&a.3.layer_order)
+                } else {
+                    a.3.layer_order.cmp(&b.3.layer_order)
+                };
+                a.0.cmp(&b.0).then(layers).then((a.1, a.2).cmp(&(b.1, b.2)))
+            });
             let inline_decls: Vec<String> = attributes
                 .get("style")
                 .map(|s| rustkit_css::split_declaration_list(s))
                 .unwrap_or_default();
-            let mut declared: Vec<(&str, Option<&str>)> = Vec::new();
-            for important_pass in [false, true] {
-                for (important, _, _, rule) in &matched {
-                    if *important != important_pass {
-                        continue;
-                    }
-                    for decl in &rule.declarations {
-                        if decl.important != important_pass || !decl.property.starts_with("--") {
-                            continue;
-                        }
-                        match &decl.value {
-                            rustkit_css::PropertyValue::Specified(v) => declared.push((decl.property.as_str(), Some(v.as_str()))),
-                            rustkit_css::PropertyValue::Initial => declared.push((decl.property.as_str(), None)),
-                            rustkit_css::PropertyValue::Inherit => {}
-                        }
-                    }
-                }
-                for declaration in &inline_decls {
-                    let Some((property, value)) = declaration.split_once(':') else { continue };
-                    let property = property.trim();
-                    if !property.starts_with("--") {
-                        continue;
-                    }
-                    let (value, important) = split_important(value.trim());
-                    if important == important_pass {
-                        declared.push((property, Some(value)));
-                    }
-                }
-            }
-            base = Engine::element_custom_properties(&base, &declared);
+            let declared = custom_properties::declarations(
+                matched.iter().filter(|r| !r.0).map(|r| r.3),
+                matched.iter().filter(|r| r.0).map(|r| r.3),
+                &inline_decls,
+            );
+            base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
             memo.insert(n.id.raw(), base.clone());
         }
         base
@@ -25316,7 +25693,7 @@ impl layout_ctx::LayoutCtx {
                 return kept;
             }
         }
-        let mut root_vars: HashMap<String, String> = HashMap::new();
+        let mut paint_uses_vars = false;
         let mut paint = Vec::new();
         let mut vars = Vec::new();
         // A `<link>` sheet whose media does not match this viewport (or
@@ -25331,6 +25708,16 @@ impl layout_ctx::LayoutCtx {
                 SheetRef::External(i) => (SheetRef::External(i), &external[i]),
             })
         });
+        let sources: Vec<(SheetRef, &Stylesheet)> = sources.collect();
+        // Cascade layers, for the custom-property rules only (paint rules still rank as unlayered): copies of the
+        // sheets with their layers ranked as the main cascade does, made only when some sheet has a layer.
+        let layered = if sources.iter().any(|(_, s)| !s.layer_statements.is_empty() || s.rules.iter().any(|r| r.layer.is_some())) {
+            let mut copies: Vec<Stylesheet> = sources.iter().map(|(_, s)| Stylesheet::clone(s)).collect();
+            rustkit_css::assign_layer_order(&mut copies);
+            sources.iter().map(|(source, _)| *source).zip(copies).collect()
+        } else {
+            Vec::new()
+        };
         let mut order = 0;
         for (source, sheet) in sources {
             for (index, rule) in sheet.rules.iter().enumerate() {
@@ -25342,19 +25729,15 @@ impl layout_ctx::LayoutCtx {
                         || SVG_TRANSITION_PROPERTIES.contains(&d.property.as_str())
                 }) {
                     let keys = self.subject_keys(&rule.selector);
+                    paint_uses_vars |= rule.declarations.iter().any(|decl| {
+                        (SVG_PAINT_PROPERTIES.contains(&decl.property.as_str())
+                            || SVG_TRANSITION_PROPERTIES.contains(&decl.property.as_str()))
+                            && matches!(&decl.value, rustkit_css::PropertyValue::Specified(v) if next_var(v).is_some())
+                    });
                     paint.push((order, source, index, keys, selector_members(&rule.selector)));
                 }
                 if rule.declarations.iter().any(|d| d.property.starts_with("--")) {
                     vars.push((order, source, index, self.subject_keys(&rule.selector), selector_members(&rule.selector)));
-                }
-                if selects_the_root(&rule.selector) {
-                    for decl in &rule.declarations {
-                        if let (true, rustkit_css::PropertyValue::Specified(v)) =
-                            (decl.property.starts_with("--"), &decl.value)
-                        {
-                            root_vars.insert(decl.property.clone(), v.clone());
-                        }
-                    }
                 }
                 order += 1;
             }
@@ -25365,24 +25748,18 @@ impl layout_ctx::LayoutCtx {
         const NON_LOCAL: &[&str] = &[
             "+", "~", ":has", ":nth", ":first", ":last", ":only", ":empty", ":defined", ":target", ":scope",
         ];
-        let local = paint.iter().all(|(_, source, index, ..)| {
-            let selector = match *source {
-                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                SheetRef::External(i) => &external[i].rules[*index].selector,
-            };
-            !NON_LOCAL.iter().any(|t| selector.contains(t))
-        });
-        // CH2.E19: whether a paint rule reads element state, so the map
-        // follows the pointer, the focus and checkedness; conservative, by
-        // the selector text.
+        // A variable used by a paint rule can depend on a different
+        // selector. Include those selectors in reuse and hover checks.
+        let selectors = || {
+            paint.iter().chain(vars.iter().filter(|_| paint_uses_vars))
+                .map(|(_, source, index, ..)| match *source {
+                    SheetRef::Inline(i) => inline[i].rules[*index].selector.as_str(),
+                    SheetRef::External(i) => external[i].rules[*index].selector.as_str(),
+                })
+        };
+        let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
-        let reads_state = paint.iter().any(|(_, source, index, ..)| {
-            let selector = match *source {
-                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                SheetRef::External(i) => &external[i].rules[*index].selector,
-            };
-            STATE.iter().any(|t| selector.contains(t))
-        });
+        let reads_state = selectors().any(|selector| STATE.iter().any(|t| selector.contains(t)));
         let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
@@ -25392,12 +25769,6 @@ impl layout_ctx::LayoutCtx {
         });
         // HOVER-FULL-REBUILD: whether a paint rule can read the state of an
         // element's descendants (`:has`), or of its earlier siblings.
-        let selectors = || {
-            paint.iter().map(|(_, source, index, ..)| match *source {
-                SheetRef::Inline(i) => inline[i].rules[*index].selector.as_str(),
-                SheetRef::External(i) => external[i].rules[*index].selector.as_str(),
-            })
-        };
         let reads_below = selectors().any(|selector| selector.contains(":has"));
         // By state (`SvgElementState::state_changes`' bits): a paint rule
         // has the pseudo-class with a `+` or `~` after it, so a change of
@@ -25419,9 +25790,9 @@ impl layout_ctx::LayoutCtx {
             external: Rc::downgrade(external),
             viewport: viewport_bits,
             order: sheet_order.to_vec(),
+            layered,
             paint,
             vars,
-            root_vars,
             local,
             reads_state,
             vars_read_state,
@@ -25479,11 +25850,13 @@ pub(crate) struct SvgPaintRules {
     viewport: Option<(u32, u32)>,
     /// The sheets' cascade order and link media (`sheet_document_order`).
     order: Vec<(SheetRef, String)>,
+    /// The sheets that count, copied with their `@layer` ranks assigned (`Rule::layer_order`); empty when no
+    /// sheet has a layer, and the rules are then the sheets' own.
+    layered: Vec<(SheetRef, Stylesheet)>,
     /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
     paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// SVG-ATTR-VAR: the rules that declare a custom property, as `paint`.
     vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
-    root_vars: HashMap<String, String>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
     /// A paint rule reads element state (CH2.E19).
@@ -25788,6 +26161,27 @@ impl Engine {
             .collect()
     }
 
+    /// The `poster` of every `<video>` that names one: a video with no media is sized by it.
+    fn video_posters(document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
+        let mut posters = Vec::new();
+        for video in document.get_elements_by_tag_name_shadow_including("video") {
+            let NodeType::Element { attributes, .. } = &video.node_type else { continue };
+            posters.extend(Self::video_poster_target(attributes, base_url));
+        }
+        posters
+    }
+
+    /// The poster a `<video>` names, as written and resolved against `base`: the one resolver the fetch
+    /// ([`Self::video_posters`]) and the layout of the box share, so they cannot look up different URLs.
+    fn video_poster_target(attributes: &rustkit_dom::AttrMap, base: Option<&Url>) -> Option<(String, Url)> {
+        let src = attributes.get("poster").map(|p| p.trim()).filter(|p| !p.is_empty())?;
+        let resolved = match base {
+            Some(base) => base.join(src).ok(),
+            None => Url::parse(src).ok(),
+        };
+        resolved.map(|url| (src.to_string(), url))
+    }
+
     /// Every `<img>` that names an image: its raw NodeId, the source as
     /// written, and that resolved.
     fn img_elements(document: &Document, base_url: Option<&Url>, env: &image_source::Env) -> Vec<(usize, String, Url)> {
@@ -25928,7 +26322,7 @@ impl Engine {
         if due.is_empty() {
             return false;
         }
-        let (Some(bindings), Some(document)) = (view.doc.bindings.as_ref(), view.doc.document.as_ref()) else {
+        let (Some(bindings), Some(document)) = (view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired), view.doc.document.as_ref()) else {
             return false;
         };
         // A link counts as fired once its event went out, so one is never
@@ -25968,7 +26362,8 @@ impl Engine {
             view.doc.sheet_link_events.insert(*owner, url.clone());
             fired += 1;
             if caught.is_err() {
-                warn!(?id, "A stylesheet link listener's turn panicked; its other links fire on the next turn");
+                warn!(?id, "A stylesheet link listener's turn panicked; the view's script is retired");
+                view.doc.script_retired = true;
                 break;
             }
         }
@@ -26302,6 +26697,7 @@ impl Engine {
             offscreen.remove(url);
         }
         images.extend(backgrounds);
+        images.extend(Self::video_posters(document.as_ref(), base_url));
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
         }
@@ -26477,7 +26873,7 @@ impl Engine {
     async fn settle_media(&mut self, id: EngineViewId) -> media::HostTick {
         let none = media::HostTick::default();
         let Some(view) = self.views.get(&id) else { return none };
-        let (Some(document), Some(bindings)) = (view.document.clone(), view.bindings.as_ref()) else {
+        let (Some(document), Some(bindings)) = (view.document.clone(), view.live_bindings()) else {
             return none;
         };
         let reload = bindings.take_media_loads();
@@ -26498,7 +26894,7 @@ impl Engine {
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
             // MSE-M2: a blob: URL may name a MediaSource (the bindings keep them).
             let attach = |url: &str| {
-                let bindings = self.views.get(&id).and_then(|v| v.bindings.as_ref());
+                let bindings = self.views.get(&id).and_then(|v| v.live_bindings());
                 match bindings.map(|b| b.mse_attach(url)) {
                     Some(Ok(Some(Some(source)))) => media::MseAttach::Attached(source),
                     Some(Ok(Some(None))) => media::MseAttach::Refused,
@@ -26528,7 +26924,7 @@ impl Engine {
                 .filter(|n| n.get_attribute("controls").is_some() && n.shadow_root().is_none())
                 .map(|n| n.id.raw())
                 .collect();
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 for node in wanting {
                     if let Err(e) = bindings.build_media_controls(node) {
                         debug!(?id, error = %e, "media controls build failed");
@@ -26546,7 +26942,12 @@ impl Engine {
                 .into_iter()
                 .map(|f| {
                     let range = format!("bytes={}-{}", f.start, f.end - 1);
-                    let request = referrer.get_for(f.url, RequestDestination::Other).header(
+                    let destination = if f.video {
+                        RequestDestination::Video
+                    } else {
+                        RequestDestination::Audio
+                    };
+                    let request = referrer.get_for(f.url, destination).header(
                         http::header::RANGE,
                         http::HeaderValue::from_str(&range).expect("ascii"),
                     );
@@ -26580,7 +26981,7 @@ impl Engine {
         }
         let mut tick = view.media.tick_host();
         tick.resized |= view.media.poll(backend.as_ref());
-        if let Some(bindings) = view.doc.bindings.as_ref() {
+        if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
             tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
             view.doc.media.play_mse(|| bindings.clock_now_ms() / 1000.0);
             view.doc.media.feed_mse_audio(|id, from, to, f| {
@@ -26596,7 +26997,7 @@ impl Engine {
         // A playing element's position moved with no event: pushed so its getters read
         // it (taken before the events, which carry their own state).
         let quiet = view.media.take_quiet_states();
-        if let Some(bindings) = view.doc.bindings.as_ref() {
+        if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
             let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
             for (node, state) in quiet {
                 if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
@@ -27037,7 +27438,7 @@ impl Engine {
         let (stopped, writes) = self
             .views
             .get(&id)
-            .and_then(|view| view.bindings.as_ref())
+            .and_then(|view| view.live_bindings())
             .map(|bindings| (bindings.take_stopped_image_writes(), bindings.take_image_writes()))
             .unwrap_or_default();
         let released = self.release_stopped_images(id, stopped);
@@ -27232,6 +27633,8 @@ impl Engine {
     /// Tell the elements. A listener's exception is queued in the bindings
     /// like any other listener's.
     fn fire_image_events(bindings: &DomBindings, events: &[ImageEvent]) {
+        #[cfg(test)]
+        timer_turn_tests_hook::at("image");
         for event in events {
             let _ = match event {
                 ImageEvent::Load { node, width, height, url } => bindings.fire_image_load(*node, *width, *height, url),
@@ -27258,10 +27661,11 @@ impl Engine {
         if events.is_empty() {
             return (relaid_out, false);
         }
-        let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) else {
+        let Some(bindings) = self.views.get(&id).and_then(|view| view.live_bindings()) else {
             return (relaid_out, false);
         };
         let mut fired = 0;
+        let mut panicked = false;
         for event in &events {
             if fired > 0 && script_js_exhausted() {
                 break;
@@ -27276,9 +27680,15 @@ impl Engine {
             });
             fired += 1;
             if caught.is_err() {
-                warn!(?id, "An image listener's turn panicked; its other events wait for the next turn");
+                warn!(?id, "An image listener's turn panicked; the view's script is retired");
+                panicked = true;
                 break;
             }
+        }
+        if panicked {
+            // The context may be left mid-call: no more script in it, so nothing is owed to a later turn.
+            self.retire_script(id);
+            return (relaid_out, false);
         }
         info!(count = fired, left = events.len() - fired, "Images settled: firing load/error");
         let more = fired < events.len();
@@ -27827,21 +28237,30 @@ impl layout_ctx::LayoutCtx {
         value: &str,
         css_vars: &dyn VarSource,
     ) -> Option<String> {
-        if !value.contains("var(") {
+        if next_var(value).is_none() {
             return Some(resolve_light_dark(value.to_string()));
         }
-        let mut stack: Vec<&str> = Vec::new();
-        let mut budget = VAR_EXPANSION_BUDGET;
         let mut invalid = false;
-        let out = substitute_css_vars(
-            value,
-            &[css_vars],
-            &mut stack,
-            &mut budget,
-            &mut false,
-            &mut invalid,
-        );
+        let out = substitute_css_vars(value, css_vars, None, &mut invalid);
         (!invalid).then(|| resolve_light_dark(out))
+    }
+
+    /// A variable can exist but substitute an invalid size, including
+    /// the empty token stream. That declaration still wins and resets the
+    /// size. Leave literal values to the ordinary parser and defer ch to
+    /// the font-aware pass.
+    fn resolve_declaration(&self, name: &str, raw: &str, vars: &dyn VarSource) -> Option<String> {
+        let value = self.resolve_css_variables_or_invalid(raw, vars)?;
+        if matches!(name, "width" | "height" | "inline-size" | "block-size")
+            && next_var(raw).is_some()
+            && !has_ch_unit(&value)
+            && parse_size_length(value.trim()).is_none()
+            && !value.trim().eq_ignore_ascii_case("inherit")
+            && !(matches!(name, "width" | "inline-size") && is_width_keyword(value.trim()))
+        {
+            return None;
+        }
+        Some(value)
     }
 
     /// A declaration invalid at computed-value time computes as `unset`
@@ -27859,100 +28278,21 @@ impl layout_ctx::LayoutCtx {
     }
 
     fn resolve_css_variables(&self, value: &str, css_vars: &dyn VarSource) -> String {
-        if !value.contains("var(") {
+        if next_var(value).is_none() {
             return resolve_light_dark(value.to_string());
         }
-        let mut stack: Vec<&str> = Vec::new();
-        let mut budget = VAR_EXPANSION_BUDGET;
-        resolve_light_dark(substitute_css_vars(
-            value,
-            &[css_vars],
-            &mut stack,
-            &mut budget,
-            &mut false,
-            &mut false,
-        ))
+        resolve_light_dark(substitute_css_vars(value, css_vars, None, &mut false))
     }
 }
 
+#[cfg(test)]
 impl Engine {
-
-    /// The custom properties in effect on one element: the inherited map
-    /// with this element's winning `--*` declarations applied, each resolved
-    /// here, at computed-value time, against this element's own map (so a
-    /// child that redefines `--base` does not change an inherited
-    /// `--c: var(--base)`). `declared` is in cascade order, last one wins;
-    /// `None` is `initial`. A property in a reference cycle is invalid at
-    /// computed-value time (CSS Variables 1 §2.3) and is dropped, so a use
-    /// site's own fallback applies. The inherited Arc is shared unless some
-    /// resolved value actually differs from it: Tailwind sets ~30 `--tw-*`
-    /// on every element via `*`, and those must not copy the map each time.
     fn element_custom_properties(
         inherited: &Arc<CustomProperties>,
         declared: &[(&str, Option<&str>)],
     ) -> Arc<CustomProperties> {
-        if declared.is_empty() {
-            return inherited.clone();
-        }
-        let mut own: HashMap<String, String> = HashMap::new();
-        let mut unset: Vec<&str> = Vec::new();
-        for &(name, value) in declared {
-            match value {
-                Some(v) => {
-                    own.insert(name.to_string(), v.to_string());
-                    unset.retain(|n| *n != name);
-                }
-                None => {
-                    own.remove(name);
-                    unset.push(name);
-                }
-            }
-        }
-        // `initial` names are hidden from the inherited layer while
-        // resolving the others.
-        let visible = MaskedVars {
-            vars: inherited,
-            hidden: &unset,
-        };
-        let mut resolved: Vec<(String, Option<String>)> = Vec::with_capacity(own.len());
-        for (name, raw) in &own {
-            let value = if raw.contains("var(") {
-                let mut stack: Vec<&str> = vec![name.as_str()];
-                let mut budget = VAR_EXPANSION_BUDGET;
-                let (mut cycle, mut invalid) = (false, false);
-                let v = substitute_css_vars(
-                    raw,
-                    &[&own, &visible],
-                    &mut stack,
-                    &mut budget,
-                    &mut cycle,
-                    &mut invalid,
-                );
-                (!cycle && !invalid).then_some(v)
-            } else {
-                Some(raw.clone())
-            };
-            resolved.push((name.clone(), value));
-        }
-        // Only what differs from the inherited set goes on this element's
-        // layer; `None` hides the inherited value.
-        let mut layer: HashMap<String, Option<String>> = HashMap::new();
-        for n in unset {
-            if inherited.contains_key(n) {
-                layer.insert(n.to_string(), None);
-            }
-        }
-        for (n, v) in resolved {
-            if inherited.get(&n) != v.as_deref() {
-                layer.insert(n, v);
-            }
-        }
-        if layer.is_empty() {
-            return inherited.clone();
-        }
-        Arc::new(CustomProperties::over(inherited, layer))
+        custom_properties::resolve(inherited, declared, None)
     }
-
 }
 
 impl layout_ctx::LayoutCtx {
@@ -31261,7 +31601,7 @@ impl Engine {
         let held = self
             .views
             .get(&id)
-            .and_then(|v| v.bindings.as_ref())
+            .and_then(|v| v.live_bindings())
             .is_some_and(|b| b.resize_held());
         if !held {
             return Ok(());
@@ -31301,10 +31641,14 @@ impl Engine {
         let _hold = wgate::hold("script");
         let doc = &mut self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?.doc;
 
-        let bindings = doc
-            .bindings
-            .as_ref()
-            .ok_or(EngineError::JsError("JavaScript not initialized".into()))?;
+        let retired = doc.script_retired;
+        let bindings = doc.bindings.as_ref().filter(|_| !retired).ok_or_else(|| {
+            EngineError::JsError(if retired {
+                "JavaScript stopped: the engine panicked in this page's script".into()
+            } else {
+                "JavaScript not initialized".into()
+            })
+        })?;
 
         // A script that threw may still have written to the DOM before it
         // did, so the flush runs either way.
@@ -31352,7 +31696,7 @@ impl Engine {
             return;
         }
         let events = web_storage::take_events(tab);
-        let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) else {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) else {
             return;
         };
         for event in events {
@@ -31410,7 +31754,7 @@ impl Engine {
         // Observers report from the layout as it now stands. A callback that
         // changes the page gets one more flush and one more report, bounded.
         for _ in 0..3 {
-            let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+            let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) else {
                 break;
             };
             if bindings.tick_observers() == 0 {
@@ -31543,7 +31887,7 @@ impl Engine {
             && !element_scrolled
             && !canvas_painted;
         if layer_only && self.paint_animation_frame(id)? {
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
                 bindings.take_script_mutations();
             }
             if scrolled {
@@ -32280,7 +32624,7 @@ impl Engine {
                 {
                     view.view_focused = true;
                     view.view_blurred = false;
-                    if let Some(bindings) = view.bindings.as_ref() {
+                    if let Some(bindings) = view.live_bindings() {
                         let _ = bindings.set_view_focused(true);
                     }
                     let _ = self
@@ -32298,7 +32642,7 @@ impl Engine {
                 {
                     view.view_focused = false;
                     view.view_blurred = true;
-                    if let Some(bindings) = view.bindings.as_ref() {
+                    if let Some(bindings) = view.live_bindings() {
                         let _ = bindings.set_view_focused(false);
                     }
                     // A drag whose release went to another window ends here.
@@ -32786,7 +33130,7 @@ impl Engine {
     ) -> bool {
         let same_document = self.views.get(&id).is_some_and(|view| {
             view.nav_id == nav_id
-                && view.bindings.as_ref().is_some_and(|bindings| bindings.is_internal_page())
+                && view.live_bindings().is_some_and(|bindings| bindings.is_internal_page())
         });
         if !same_document {
             return false;
@@ -34049,6 +34393,20 @@ fn parse_gap_length(value: &str) -> Option<rustkit_css::Length> {
         rustkit_css::Length::Zero => Some(rustkit_css::Length::Px(0.0)),
         other => Some(other),
     }
+}
+
+/// A width keyword that is not a `Length` but one the `width` arm records on its own
+/// (`container_query::note_width_value`, layout's `width_max_content`). The computed-value-time gate in
+/// `resolve_declaration` lets these through for `width` and `inline-size` only: Chrome substitutes `var()`
+/// before it parses, so `--w: max-content; width: var(--w)` is `width: max-content` (#1929 R1). The `height`
+/// arm records nothing, and `fit-content()`, `calc-size()`, `anchor-size()` and `stretch` are not sized yet,
+/// so those stay invalid at computed-value time (R2).
+fn is_width_keyword(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "auto" | "min-content" | "max-content" | "fit-content" | "-webkit-min-content" | "-webkit-max-content"
+            | "-webkit-fit-content" | "-webkit-fill-available"
+    )
 }
 
 /// A length for `width`/`height` and their `min-`/`max-` forms.
@@ -46373,7 +46731,7 @@ mod node_identity_tests {
         engine.load_html(id, FRAGMENT_PAGE).expect("load_html");
         let url = Url::parse("https://example.com/page?q=1").unwrap();
         let view = engine.views.get_mut(&id).expect("view");
-        view.bindings.as_ref().expect("bindings").set_location(&url).expect("location");
+        view.live_bindings().expect("bindings").set_location(&url).expect("location");
         view.url = Some(url);
         js(
             &mut engine,
@@ -46538,7 +46896,7 @@ mod node_identity_tests {
     fn a_navigation_script_starts_is_handed_to_the_embedder() {
         let (mut engine, id) = submit_page();
         let doc = Url::parse("https://example.com/page").unwrap();
-        engine.views.get(&id).unwrap().bindings.as_ref().unwrap().set_location(&doc).unwrap();
+        engine.views.get(&id).unwrap().live_bindings().unwrap().set_location(&doc).unwrap();
         assert_eq!(engine.take_script_navigation(id), None);
 
         // A submit button clicked by script, as a timer or a handler would.
@@ -55792,6 +56150,16 @@ fn pseudo_positioning_disabled() -> bool {
     *SET.get_or_init(|| std::env::var("RK_NO_PSEUDO_POS").is_ok())
 }
 
+/// A recording build's tree is not kept for the next one: a box in it takes its size from something a reused tree
+/// cannot refresh (a `<video>`'s poster, which loads between two builds).
+fn note_tree_unusable() {
+    STYLE_MEMO.with(|m| {
+        if let Some(memo) = m.borrow_mut().as_mut() {
+            memo.tree_unusable = true;
+        }
+    });
+}
+
 /// A recording build with tree reuse on notes each `<img>` box's size
 /// hints under its identity, for `refresh_image_sizes`.
 fn note_snapshot_image(image_box: &LayoutBox, width: Option<f32>, height: Option<f32>) {
@@ -60612,10 +60980,73 @@ mod aspect_ratio_empty_block_tests {
     }
 }
 
-/// Upper bound on the bytes a single `var()` expansion may produce. Real
-/// pages stay far below it (a long box-shadow chain is a few hundred bytes);
-/// it only stops pathological exponential fan-out.
+/// Upper bound on what a single `var()` expansion may produce, in bytes, where a quoted string and an
+/// unquoted `url()` count as one (see [`budget_cost`]). Real pages stay far below it (a long box-shadow chain is
+/// a few hundred bytes); it only stops pathological exponential fan-out. Blink's own limit is 65,536 tokens, and
+/// a data URI is one token however long it is, so it must not count by its length.
 const VAR_EXPANSION_BUDGET: usize = 64 * 1024;
+
+/// The ceiling behind [`VAR_EXPANSION_BUDGET`]: the bytes one substitution may copy in all, over every frame
+/// and every splice, whatever its tokens cost, so a fan-out of long `url()` tokens (one token each) still
+/// stops, and a stack of nested frames cannot each hold a large output.
+const VAR_EXPANSION_BYTES: usize = 8 * 1024 * 1024;
+
+/// What is left of a substitution's budgets: `tokens` is [`VAR_EXPANSION_BUDGET`]'s (a local declaration has its
+/// own), `bytes` is [`VAR_EXPANSION_BYTES`]'s (one for the whole substitution).
+struct Budget {
+    tokens: usize,
+    bytes: usize,
+}
+
+/// What `s` costs against [`VAR_EXPANSION_BUDGET`]: one per byte, except that a quoted string and an unquoted
+/// `url(...)` token cost one each (they are one CSS token), as in Blink's token-counted substitution limit.
+fn budget_cost(s: &str) -> usize {
+    if !s.contains(['"', '\'']) && !s.contains('(') {
+        return s.len();
+    }
+    let b = s.as_bytes();
+    let (mut i, mut cost) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                let start = i;
+                while i < b.len() && b[i] != q {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                // An unterminated string is not a token yet: its bytes count.
+                cost += if i < b.len() { 1 } else { b.len() - start };
+                i += 1;
+            }
+            b'u' | b'U' if b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"url("))
+                && !(i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'-' | b'_'))) =>
+            {
+                let mut j = i + 4;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if matches!(b.get(j), Some(b'"' | b'\'')) || j >= b.len() {
+                    // `url("...")`: the string is the one token, the rest are bytes.
+                    cost += j - i;
+                    i = j;
+                } else {
+                    let start = i;
+                    while j < b.len() && b[j] != b')' {
+                        j += if b[j] == b'\\' { 2 } else { 1 };
+                    }
+                    // An unterminated `url(` is bytes, not a token.
+                    cost += if j < b.len() { 1 } else { b.len() - start };
+                    i = (j + 1).min(b.len());
+                }
+            }
+            _ => {
+                i += 1;
+                cost += 1;
+            }
+        }
+    }
+    cost
+}
 
 /// Replace each `light-dark(<light>, <dark>)` with its light argument (CSS
 /// Color 5 §8.1). RustKit renders the light scheme and does not track
@@ -60675,74 +61106,113 @@ fn matching_close_paren(s: &str) -> Option<usize> {
 
 /// Where `var()` looks a custom property up: `(name as stored, value)`.
 trait VarSource {
+    /// Computed values must never be interpreted as fresh declarations.
+    fn computed(&self) -> bool {
+        false
+    }
     fn var(&self, name: &str) -> Option<(&str, &str)>;
 }
 
 impl VarSource for HashMap<String, String> {
     fn var(&self, name: &str) -> Option<(&str, &str)> {
-        self.get_key_value(name).map(|(k, v)| (k.as_str(), v.as_str()))
+        self.get_key_value(name)
+            .map(|(k, v)| (k.as_str(), v.as_str()))
     }
 }
 
 impl VarSource for CustomProperties {
+    fn computed(&self) -> bool {
+        true
+    }
     fn var(&self, name: &str) -> Option<(&str, &str)> {
         self.get_key_value(name)
     }
 }
 
-/// An inherited set with some names hidden (`initial`), without copying it.
-struct MaskedVars<'a> {
-    vars: &'a CustomProperties,
-    hidden: &'a [&'a str],
+/// Token positions outside strings, CSS escapes and comments. Both the
+/// function search and the parenthesis table must ignore quoted text.
+fn css_syntax(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
+    let mut bytes = text.bytes().enumerate().peekable();
+    let mut quote = None;
+    std::iter::from_fn(move || {
+        while let Some((at, byte)) = bytes.next() {
+            if byte == b'\\' {
+                bytes.next();
+            } else if let Some(q) = quote {
+                if q == byte {
+                    quote = None;
+                }
+            } else if matches!(byte, b'\'' | b'"') {
+                quote = Some(byte);
+            } else if byte == b'/' && bytes.next_if(|(_, b)| *b == b'*').is_some() {
+                while let Some((_, b)) = bytes.next() {
+                    if b == b'*' && bytes.next_if(|(_, b)| *b == b'/').is_some() {
+                        break;
+                    }
+                }
+            } else {
+                return Some((at, byte));
+            }
+        }
+        None
+    })
 }
 
-impl VarSource for MaskedVars<'_> {
-    fn var(&self, name: &str) -> Option<(&str, &str)> {
-        if self.hidden.contains(&name) {
+fn next_var(value: &str) -> Option<usize> {
+    // The cheap byte test first (the old `contains("var(")`, without its case): most values with a `(` (`rgb()`,
+    // `calc()`, `url()`) have no `var(` and skip the tokenizer scan below.
+    if !value.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"var(")) {
+        return None;
+    }
+    css_syntax(value).find_map(|(at, byte)| {
+        if !matches!(byte, b'v' | b'V') || !value.get(at..)?.get(..4)?.eq_ignore_ascii_case("var(")
+        {
             return None;
         }
-        self.vars.get_key_value(name)
-    }
+        let ident =
+            value.get(..at)?.chars().next_back().is_some_and(|c| {
+                !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
+            });
+        (!ident).then_some(at)
+    })
 }
 
-/// How deep `var()` substitution may go: fallbacks inside fallbacks and variables whose values
-/// refer to other variables, together. Chrome 148 resolves a fallback chain 10000 deep and a chain
+/// Nesting limit within a declaration, including raw-map references.
+/// Local dependencies are memoized and bounded by the number of declarations. Chrome 148 resolves a fallback chain 10000 deep and a chain
 /// of 5000 custom properties; past roughly that it stops answering in any useful time.
 const VAR_MAX_NESTING: usize = 10_000;
 
 /// Left-to-right `var()` substitution. The text a substitution produces is
-/// already fully resolved, so it is appended and never re-scanned; `stack`
-/// holds the variables being resolved (cycle detection). Every byte written
-/// at every level is charged to `budget`; once it is spent, the expansion
-/// stops, so pathological fan-out costs bounded work, not just bounded output.
-///
-/// `layers` are searched in order, first hit wins (an element's own `--*`
-/// over the ones it inherited). `cycle` is set when a reference was refused
-/// because its variable was already on the stack. `invalid` is set when a
-/// reference to an unset (or itself invalid) variable had no fallback.
-///
-/// The nesting (a variable's value, a fallback) is walked with a stack of frames, not by recursion:
-/// a page nests as deep as it likes. Past [`VAR_MAX_NESTING`] levels a reference is invalid at
-/// computed-value time, as an unset one with no fallback is.
-fn substitute_css_vars<'a: 'v, 'v>(
+/// already fully resolved and never re-scanned. The raw source cache
+/// records active references. Each local declaration has its own
+/// byte limit. A separate work bound covers raw expansion even when
+/// every reference expands to the empty string.
+fn substitute_css_vars<'v>(
     value: &'v str,
-    layers: &[&'a dyn VarSource],
-    stack: &mut Vec<&'a str>,
-    budget: &mut usize,
-    cycle: &mut bool,
+    vars: &'v dyn VarSource,
+    mut local: Option<&mut custom_properties::Resolver<'v>>,
     invalid: &mut bool,
 ) -> String {
-    fn push(out: &mut String, s: &str, budget: &mut usize) {
-        let n = s.len().min(*budget);
-        // Stay on a char boundary when truncating at the cap.
-        let mut n2 = n;
-        while !s.is_char_boundary(n2) {
-            n2 -= 1;
+    use custom_properties::Read;
+    let mut raw_steps = VAR_EXPANSION_BUDGET;
+    let mut budget = Budget { tokens: VAR_EXPANSION_BUDGET, bytes: VAR_EXPANSION_BYTES };
+    fn push(frame: &mut Frame<'_>, s: &str, budget: &mut Budget) {
+        // A spent budget stays spent: nothing more is costed, scanned or copied.
+        if budget.tokens == 0 || budget.bytes == 0 {
+            frame.invalid |= !s.is_empty();
+            return;
         }
-        out.push_str(&s[..n2]);
-        *budget -= n2;
-        if n2 < s.len() {
-            *budget = 0;
+        match (budget.tokens.checked_sub(budget_cost(s)), budget.bytes.checked_sub(s.len())) {
+            (Some(tokens), Some(bytes)) => {
+                budget.tokens = tokens;
+                budget.bytes = bytes;
+                frame.out.push_str(s);
+            }
+            _ => {
+                frame.invalid = true;
+                budget.tokens = 0;
+                budget.bytes = 0;
+            }
         }
     }
     /// Would these two neighbouring characters run together into one token
@@ -60755,9 +61225,17 @@ fn substitute_css_vars<'a: 'v, 'v>(
     enum Role<'v> {
         /// The value asked for.
         Top,
-        /// A variable's own value (the variable is on `stack` meanwhile): if it is invalid, the
-        /// reference takes `fallback`.
-        Value { fallback: Option<&'v str> },
+        /// Raw map entries share the top-level budget.
+        Raw {
+            key: &'v str,
+            fallback: Option<&'v str>,
+        },
+        /// Each local entry has a separate budget, restored on return.
+        Local {
+            key: &'v str,
+            fallback: Option<&'v str>,
+            outer_budget: usize,
+        },
         /// A reference's fallback: its invalid flag is the referring text's.
         Fallback,
     }
@@ -60768,6 +61246,7 @@ fn substitute_css_vars<'a: 'v, 'v>(
         out: String,
         invalid: bool,
         role: Role<'v>,
+        depth: usize,
         /// The text this one is part of (the value, or a variable's own value), in `sources`.
         source: usize,
     }
@@ -60781,140 +61260,232 @@ fn substitute_css_vars<'a: 'v, 'v>(
         close: Vec<u32>,
     }
     fn source<'v>(sources: &mut Vec<Source<'v>>, text: &'v str) -> usize {
-        if let Some(i) = sources.iter().position(|s| std::ptr::eq(s.text, text)) {
-            return i;
-        }
         let mut close = vec![u32::MAX; text.len()];
         let mut open = Vec::new();
-        for (i, b) in text.bytes().enumerate() {
+        for (i, b) in css_syntax(text) {
             match b {
                 b'(' => open.push(i),
                 b')' => {
                     if let Some(at) = open.pop() {
-                        close[at] = i as u32;
+                        if let Some(end) = close.get_mut(at) {
+                            *end = u32::try_from(i).unwrap_or(u32::MAX);
+                        }
                     }
                 }
                 _ => {}
             }
         }
+        let index = sources.len();
         sources.push(Source { text, close });
-        sources.len() - 1
+        index
     }
     fn frame<'v>(text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
-        Frame { rest: text, out: String::new(), invalid: false, role, source }
+        Frame {
+            rest: text,
+            out: String::new(),
+            invalid: false,
+            role,
+            source,
+            depth: 0,
+        }
     }
     /// Append a substituted value to the text that referred to it. Substitution is token-level
     /// (CSS Variables 1 §3): a substituted value never fuses with the text beside it. Tailwind v4
     /// writes `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as text, `0` and
     /// `-200%` became the single invalid `0-200%`. Its bytes were charged where they were made.
-    fn splice(parent: &mut Frame<'_>, piece: &str) {
+    fn splice(parent: &mut Frame<'_>, piece: &str, budget: &mut Budget, computed: bool) {
         if piece.is_empty() {
             return;
         }
         if fuses(parent.out.chars().next_back(), piece.chars().next()) {
-            parent.out.push(' ');
+            push(parent, " ", budget);
         }
-        parent.out.push_str(piece);
+        if computed {
+            push(parent, piece, budget);
+        } else {
+            // Raw expansions and fallback bytes have already been charged.
+            parent.out.push_str(piece);
+        }
         if fuses(piece.chars().next_back(), parent.rest.chars().next()) {
-            parent.out.push(' ');
+            push(parent, " ", budget);
         }
     }
+
     /// Start a reference's fallback, or, with none, make the referring text invalid (CSS
     /// Variables 1 §3). A custom property must honour that: the "space toggle"
     /// `--on: var(--unset) red` is how sites switch themes, and substituting "" turned lyft's
     /// dark theme on.
     fn fall_back<'v>(frames: &mut Vec<Frame<'v>>, fallback: Option<&'v str>) {
-        let parent = frames.last_mut().expect("a referring frame");
-        match fallback {
-            Some(f) => {
-                let source = parent.source;
-                frames.push(nested(frames.len(), f, Role::Fallback, source));
-            }
-            None => parent.invalid = true,
+        let Some(parent) = frames.last_mut() else {
+            return;
+        };
+        if let Some(f) = fallback {
+            let next = nested(parent.depth, f, Role::Fallback, parent.source);
+            frames.push(next);
+        } else {
+            parent.invalid = true;
         }
     }
-    /// A frame one level deeper; past VAR_MAX_NESTING one that is already done and invalid.
     fn nested<'v>(depth: usize, text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
-        if depth >= VAR_MAX_NESTING {
-            Frame { rest: "", out: String::new(), invalid: true, role, source }
-        } else {
-            frame(text, role, source)
+        let mut child = frame(text, role, source);
+        child.depth = depth.saturating_add(1);
+        if child.depth > VAR_MAX_NESTING {
+            child.rest = "";
+            child.invalid = true;
         }
+        child
     }
 
     let mut sources: Vec<Source<'v>> = Vec::new();
     let top_source = source(&mut sources, value);
-    let mut frames = vec![frame(value, Role::Top, top_source)];
-    frames[0].out.reserve(value.len().min(*budget));
-    loop {
-        let top = frames.last_mut().expect("the value's own frame");
-        // The next reference in this text, unless the budget is spent at it or there is none.
-        let reference = top.rest.find("var(").filter(|_| *budget != 0);
-        let at_reference = top.rest.find("var(").is_some();
-        let Some(start) = reference else {
-            // Done: the rest of the text (none when the budget ran out at a reference).
-            if !at_reference {
-                let rest = top.rest;
-                push(&mut top.out, rest, budget);
+    let mut top = frame(value, Role::Top, top_source);
+    top.out.reserve(value.len().min(budget.tokens));
+    let mut frames = vec![top];
+    // Only legacy raw maps can re-enter an already expanded source.
+    let mut raw_sources = HashMap::<&str, (usize, bool)>::new();
+    let computed = vars.computed();
+
+    // Do not take a fallback within a cycle. Continue scanning the
+    // declaration for other edges that could close an overlapping cycle.
+    fn accept<'v>(
+        frames: &mut Vec<Frame<'v>>,
+        sources: &mut Vec<Source<'v>>,
+        budget: &mut Budget,
+        read: Read<'v, '_>,
+        fallback: Option<&'v str>,
+    ) {
+        let Some(parent) = frames.last_mut() else {
+            return;
+        };
+        match read {
+            Read::Value(Some(value)) => splice(parent, value, budget, true),
+            Read::Value(None) => fall_back(frames, fallback),
+            Read::BackEdge => parent.invalid = true,
+            Read::Expand(key, raw) => {
+                let index = source(sources, raw);
+                let outer_budget = std::mem::replace(&mut budget.tokens, VAR_EXPANSION_BUDGET);
+                frames.push(frame(
+                    raw,
+                    Role::Local {
+                        key,
+                        fallback,
+                        outer_budget,
+                    },
+                    index,
+                ));
             }
-            let done = frames.pop().expect("the frame just read");
+        }
+    }
+
+    while let Some(top) = frames.last_mut() {
+        let rest = top.rest;
+        let Some(start) = next_var(rest) else {
+            push(top, rest, &mut budget);
+            let Some(done) = frames.pop() else { break };
             match done.role {
                 Role::Top => {
-                    if done.invalid {
-                        *invalid = true;
-                    }
+                    *invalid |= done.invalid;
                     return done.out;
                 }
-                Role::Value { fallback } => {
-                    stack.pop();
+                Role::Local {
+                    key,
+                    fallback,
+                    outer_budget,
+                } => {
+                    let Some(resolver) = local.as_deref_mut() else {
+                        break;
+                    };
+                    let read = resolver.finish(key, done.out, done.invalid);
+                    budget.tokens = outer_budget;
+                    accept(&mut frames, &mut sources, &mut budget, read, fallback);
+                }
+                Role::Raw { key, fallback } => {
+                    if let Some((_, active)) = raw_sources.get_mut(key) {
+                        *active = false;
+                    }
                     if done.invalid {
-                        // A variable whose own value is invalid counts as unset.
                         fall_back(&mut frames, fallback);
-                    } else {
-                        splice(frames.last_mut().expect("the referring frame"), &done.out);
+                    } else if let Some(parent) = frames.last_mut() {
+                        splice(parent, &done.out, &mut budget, false);
                     }
                 }
                 Role::Fallback => {
-                    let parent = frames.last_mut().expect("the referring frame");
-                    parent.invalid |= done.invalid;
-                    splice(parent, &done.out);
+                    if let Some(parent) = frames.last_mut() {
+                        parent.invalid |= done.invalid;
+                        splice(parent, &done.out, &mut budget, false);
+                    }
                 }
             }
             continue;
         };
-        let rest = top.rest;
-        push(&mut top.out, &rest[..start], budget);
-        let after = &rest[start + 4..];
-        // The `(` of this `var(`, where its source's table has it.
-        let src = &sources[top.source];
-        let open = after.as_ptr() as usize - src.text.as_ptr() as usize - 1;
-        let close = src.close[open];
-        let end = (close != u32::MAX).then(|| close as usize - open - 1);
-        let Some(end) = end else {
+        let Some((prefix, call)) = rest.split_at_checked(start) else {
+            break;
+        };
+        push(top, prefix, &mut budget);
+        let Some(after) = call.get(4..) else { break };
+        // Each rest is a borrowed subslice of its source. Use the close
+        // table so nested fallbacks never rescan their entire contents.
+        let Some(src) = sources.get(top.source) else {
+            break;
+        };
+        let Some(offset) = (after.as_ptr() as usize).checked_sub(src.text.as_ptr() as usize) else {
+            break;
+        };
+        let end = offset
+            .checked_sub(1)
+            .and_then(|open| src.close.get(open))
+            .filter(|&&close| close != u32::MAX)
+            .and_then(|&close| (close as usize).checked_sub(offset));
+        let Some((content, tail)) = end.and_then(|end| after.split_at_checked(end)) else {
             // Malformed var(): keep the remainder verbatim, as before.
-            push(&mut top.out, &rest[start..], budget);
+            push(top, call, &mut budget);
             top.rest = "";
             continue;
         };
-        let content = &after[..end];
-        let (name, fallback) = match content.find(',') {
-            Some(i) => (content[..i].trim(), Some(content[i + 1..].trim())),
+        let (name, fallback) = match content.split_once(',') {
+            Some((name, value)) => (name.trim(), Some(value.trim())),
             None => (content.trim(), None),
         };
-        top.rest = &after[end + 1..];
-        match layers.iter().find_map(|l| l.var(name)) {
-            Some((key, raw)) if !stack.contains(&key) => {
-                stack.push(key);
-                let raw_source = source(&mut sources, raw);
-                frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
+        let Some(tail) = tail.strip_prefix(')') else {
+            break;
+        };
+        top.rest = tail;
+        if let Some(resolver) = local.as_deref_mut() {
+            accept(
+                &mut frames,
+                &mut sources,
+                &mut budget,
+                resolver.read(name),
+                fallback,
+            );
+        } else if computed {
+            match vars.var(name) {
+                Some((_, value)) => splice(top, value, &mut budget, true),
+                None => fall_back(&mut frames, fallback),
             }
-            Some(_) => {
-                *cycle = true;
+        } else {
+            let Some(left) = raw_steps.checked_sub(1) else {
+                break;
+            };
+            raw_steps = left;
+            let Some((key, raw)) = vars.var(name) else {
                 fall_back(&mut frames, fallback);
+                continue;
+            };
+            let (index, active) = raw_sources
+                .entry(key)
+                .or_insert_with(|| (source(&mut sources, raw), false));
+            if *active {
+                fall_back(&mut frames, fallback);
+            } else {
+                *active = true;
+                let child = nested(top.depth, raw, Role::Raw { key, fallback }, *index);
+                frames.push(child);
             }
-            None => fall_back(&mut frames, fallback),
         }
     }
+    *invalid = true;
+    String::new()
 }
 
 // ── url() in an external stylesheet resolves against THAT SHEET's URL
@@ -62205,7 +62776,7 @@ mod script_dom_flush_tests {
         assert!(engine.execute_script(view, "throw new Error('x')").is_err());
         assert!(engine.views[&view].display_list.is_some());
         assert_eq!(
-            engine.views[&view].bindings.as_ref().unwrap().take_dirty(),
+            engine.views[&view].live_bindings().unwrap().take_dirty(),
             DomDirty::Clean
         );
     }

@@ -16,22 +16,22 @@
 //! | Script | script | no-cors (module: cors) | `*/*` |
 //! | Image | image | no-cors | [`IMAGE_ACCEPT`] |
 //! | Font | font | cors | `*/*` |
+//! | Video / Audio | video / audio | no-cors | `*/*`, with `Accept-Encoding: identity;q=1, *;q=0` |
 //! | Fetch / Xhr / Other | empty | cors (Other: no-cors) | `*/*` |
 //!
 //! `Sec-Fetch-Site` is the request's relation to the document that made it
 //! (its `referrer` field); a navigation with no document behind it is one the
-//! user started: `none`. Top-level navigations carry `Sec-Fetch-User: ?1`, an
-//! iframe never does. `Upgrade-Insecure-Requests`
+//! user started: `none`. A top-level navigation carries `Sec-Fetch-User: ?1`
+//! when the user started it (no document behind it) or the document that did
+//! had a user gesture (`user_activation`); an iframe never does. A CORS-mode request
+//! sends the page's `Origin` ([`origin`]). `Upgrade-Insecure-Requests`
 //! goes on navigations only. A header the caller set (a page's `Accept` on
 //! fetch or XHR) is never replaced.
 //!
 //! The transport sends the `Sec-Fetch-*` set only to potentially trustworthy URLs (https, loopback), as
 //! Chrome does, and recomputes `Sec-Fetch-Site` on every redirect hop (rustkit-http).
 //!
-//! Known gaps, left for later rows: a navigation a script or a link started
-//! has no initiator here, so it reads as one the user started (as before);
-//! media range requests read `empty` / `no-cors` (Chrome: `video` / `audio`);
-//! a classic `<script crossorigin>` reads `no-cors`.
+//! Known gaps, left for later rows: a classic `<script crossorigin>` reads `no-cors` (so it sends no `Origin` yet).
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use rustkit_http::fetch_site;
@@ -55,6 +55,8 @@ pub fn dest(destination: RequestDestination) -> &'static str {
         RequestDestination::Script => "script",
         RequestDestination::Image => "image",
         RequestDestination::Font => "font",
+        RequestDestination::Video => "video",
+        RequestDestination::Audio => "audio",
         RequestDestination::Fetch | RequestDestination::Xhr | RequestDestination::Other => "empty",
     }
 }
@@ -72,6 +74,23 @@ pub fn mode(request: &Request) -> &'static str {
         }
         (_, None) => "no-cors",
     }
+}
+
+/// The `Origin` a request sends here (CORS-ORIGIN-HEADER): the page's origin on a CORS-mode request an
+/// element made (module script, font, `<script crossorigin>`), same-origin included, and on a cross-origin
+/// fetch() or XHR; never on a same-origin fetch() or XHR GET, a no-cors request or a navigation (Chrome
+/// 148, chrome-148.json `origin`). An opaque page origin is `null`. A caller's own `Origin` (fetch, XHR, a
+/// form POST) is kept by [`apply`].
+pub fn origin(request: &Request) -> Option<String> {
+    let page = request.referrer.as_ref()?;
+    if mode(request) != "cors" {
+        return None;
+    }
+    let api = matches!(request.destination, RequestDestination::Fetch | RequestDestination::Xhr);
+    if api && page.origin() == request.url.origin() {
+        return None;
+    }
+    Some(page.origin().ascii_serialization())
 }
 
 /// `Sec-Fetch-Site`: `none` for a navigation with no document behind it,
@@ -96,6 +115,10 @@ pub fn site_of(headers: &HeaderMap) -> Option<&'static str> {
     }
 }
 
+/// A media fetch's `Accept-Encoding` (Chrome 148, `chrome-148-media.json`): the resource as it is,
+/// so a byte range is a range of the resource.
+pub const MEDIA_ACCEPT_ENCODING: &str = "identity;q=1, *;q=0";
+
 /// The `Accept` the destination defaults to (`None`: the transport's
 /// navigation default).
 pub fn accept(destination: RequestDestination) -> Option<&'static str> {
@@ -114,9 +137,10 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
         request.destination,
         RequestDestination::Document | RequestDestination::Iframe
     );
-    // Every top-level navigation reads as user-activated, as before: the engine does not yet carry whether a
-    // gesture started it (a form the user submitted is ?1 in Chrome; a script's location change is not).
-    let user = request.destination == RequestDestination::Document;
+    // A top-level navigation is user-activated when no document started it (the user typed it) or when the
+    // one that did had a user gesture (NAV-INITIATOR-METADATA; chrome-148.json `/r/*-nav.html`).
+    let user = request.destination == RequestDestination::Document
+        && (request.referrer.is_none() || request.user_activation);
     let mut set = |name: &'static str, value: &'static str| {
         let name = HeaderName::from_static(name);
         if !headers.contains_key(&name) {
@@ -126,6 +150,12 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     if let Some(value) = accept(request.destination) {
         set("accept", value);
     }
+    if matches!(
+        request.destination,
+        RequestDestination::Video | RequestDestination::Audio
+    ) {
+        set("accept-encoding", MEDIA_ACCEPT_ENCODING);
+    }
     if navigation {
         set("upgrade-insecure-requests", "1");
     }
@@ -134,6 +164,14 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     set("sec-fetch-site", site(request));
     if user {
         set("sec-fetch-user", "?1");
+    }
+    // After `set`'s last use: it borrows `headers`.
+    if let Some(value) = origin(request) {
+        if !headers.contains_key("origin") {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                headers.insert(HeaderName::from_static("origin"), value);
+            }
+        }
     }
 }
 
@@ -146,6 +184,25 @@ mod tests {
         let mut r = Request::get(Url::parse(url).unwrap()).destination(destination);
         r.referrer = from.map(|f| Url::parse(f).unwrap());
         r
+    }
+
+    /// A video's and an audio's fetch, as Chrome 148 sends them (`chrome-148-media.json`).
+    #[test]
+    fn media_fetches_read_video_and_audio_with_an_identity_encoding() {
+        for (destination, name) in [
+            (RequestDestination::Video, "video"),
+            (RequestDestination::Audio, "audio"),
+        ] {
+            let r = req("https://a.example/v.mp4", Some("https://a.example/"), destination);
+            let mut h = HeaderMap::new();
+            apply(&r, &mut h);
+            assert_eq!(h.get("sec-fetch-dest").unwrap(), name);
+            assert_eq!(h.get("sec-fetch-mode").unwrap(), "no-cors");
+            assert_eq!(h.get("sec-fetch-site").unwrap(), "same-origin");
+            assert_eq!(h.get("accept").unwrap(), "*/*");
+            assert_eq!(h.get("accept-encoding").unwrap(), MEDIA_ACCEPT_ENCODING);
+            assert!(h.get("sec-fetch-user").is_none());
+        }
     }
 
     fn sent(r: &Request) -> Vec<(String, String)> {
@@ -218,8 +275,10 @@ mod tests {
                 Some(PAGE),
                 RequestDestination::Fetch
             )),
+            // A cross-origin fetch() sends the page's Origin (chrome-148.json `x:/r/x-fetch`).
             pairs(&[
                 ("accept", "*/*"),
+                ("origin", "https://www.example.com"),
                 ("sec-fetch-dest", "empty"),
                 ("sec-fetch-mode", "cors"),
                 ("sec-fetch-site", "cross-site")
@@ -293,6 +352,82 @@ mod tests {
                 ("sec-fetch-site", "same-origin")
             ])
         );
+    }
+
+    /// NAV-INITIATOR-METADATA: a navigation a document started reads its relation to that document, and
+    /// `Sec-Fetch-User` only with a user gesture (chrome-148.json: `/r/script-nav.html` same-origin and no
+    /// User; `/r/link-nav.html`, `/r/click-nav.html`, `/r/form-nav.html` same-origin and `?1`).
+    #[test]
+    fn a_navigation_a_document_started_reads_its_relation_and_no_user_without_a_gesture() {
+        assert_eq!(
+            sent(&req("https://www.example.com/next", Some(PAGE), RequestDestination::Document)),
+            pairs(&[
+                ("upgrade-insecure-requests", "1"),
+                ("sec-fetch-dest", "document"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-site", "same-origin")
+            ])
+        );
+        assert_eq!(
+            sent(&req("https://other.test/next", Some(PAGE), RequestDestination::Document))
+                .iter()
+                .find(|(k, _)| k == "sec-fetch-site")
+                .map(|(_, v)| v.as_str()),
+            Some("cross-site")
+        );
+    }
+
+    #[test]
+    fn a_navigation_a_document_started_with_a_user_gesture_reads_user() {
+        let mut r = req("https://www.example.com/next", Some(PAGE), RequestDestination::Document);
+        r.user_activation = true;
+        assert!(sent(&r).contains(&("sec-fetch-user".to_string(), "?1".to_string())));
+        // An iframe never does.
+        let mut f = req("https://www.example.com/f", Some(PAGE), RequestDestination::Iframe);
+        f.user_activation = true;
+        assert!(!sent(&f).iter().any(|(k, _)| k == "sec-fetch-user"));
+    }
+
+    fn origin_of(r: &Request) -> Option<String> {
+        sent(r).into_iter().find(|(k, _)| k == "origin").map(|(_, v)| v)
+    }
+
+    /// CORS-ORIGIN-HEADER (chrome-148.json `origin`): an element's CORS request (module script, font,
+    /// `<script crossorigin>`) sends the page's origin, same-origin included; a same-origin fetch() or XHR
+    /// GET does not, a cross-origin one does; no-cors requests and navigations never do.
+    #[test]
+    fn cors_requests_send_origin_as_chrome_148_does() {
+        let page = "https://www.example.com/page";
+        let mut module = req("https://www.example.com/m.js", Some(page), RequestDestination::Script);
+        module.mode = Some(RequestMode::Cors);
+        assert_eq!(origin_of(&module).as_deref(), Some("https://www.example.com"), "module script");
+        let font = req("https://www.example.com/f.woff2", Some(page), RequestDestination::Font);
+        assert_eq!(origin_of(&font).as_deref(), Some("https://www.example.com"), "font");
+        let cross_font = req("https://cdn.other.test/f.woff2", Some(page), RequestDestination::Font);
+        assert_eq!(origin_of(&cross_font).as_deref(), Some("https://www.example.com"), "cross-origin font");
+
+        let fetch = req("https://www.example.com/api", Some(page), RequestDestination::Fetch);
+        assert_eq!(origin_of(&fetch), None, "same-origin fetch() GET");
+        let xhr = req("https://www.example.com/api", Some(page), RequestDestination::Xhr);
+        assert_eq!(origin_of(&xhr), None, "same-origin XHR GET");
+        let cross_fetch = req("https://api.other.test/x", Some(page), RequestDestination::Fetch);
+        assert_eq!(origin_of(&cross_fetch).as_deref(), Some("https://www.example.com"), "cross-origin fetch()");
+
+        let classic = req("https://www.example.com/c.js", Some(page), RequestDestination::Script);
+        assert_eq!(origin_of(&classic), None, "no-cors classic script");
+        let nav = req("https://www.example.com/next", Some(page), RequestDestination::Document);
+        assert_eq!(origin_of(&nav), None, "navigation");
+        let orphan = req("https://www.example.com/f.woff2", None, RequestDestination::Font);
+        assert_eq!(origin_of(&orphan), None, "no document: no origin to send");
+    }
+
+    #[test]
+    fn an_origin_the_caller_set_stays() {
+        let mut r = req("https://api.other.test/x", Some("https://www.example.com/"), RequestDestination::Fetch);
+        r.headers.insert("origin", HeaderValue::from_static("https://set.by.caller"));
+        let mut h = r.headers.clone();
+        apply(&r, &mut h);
+        assert_eq!(h.get("origin").unwrap(), "https://set.by.caller");
     }
 
     #[test]
