@@ -55,8 +55,10 @@ struct CustomEntry {
     node: Weak<Node>,
     attrs: AttrMap,
     rules: u64,
-    /// The sibling-reading rules (`SvgPaintRules::nonlocal_vars`, by order) that matched it.
+    /// The rules that read more than siblings (`SvgPaintRules::opaque_vars`, by order) that matched it.
     reading: Vec<usize>,
+    /// The attributes of its siblings and of its own children (`neighbourhood`).
+    sig: u64,
     parent: u64,
     stamp: u64,
     result: Arc<CustomProperties>,
@@ -93,6 +95,53 @@ pub(crate) fn state_epoch() -> u64 {
     STATE.with(|s| s.borrow().1)
 }
 
+thread_local! {
+    /// Per DOM generation: a hash of each element's children (by node), as `neighbourhood` asks.
+    static CHILD_SIGS: RefCell<(u64, HashMap<usize, u64>)> = RefCell::new((0, HashMap::new()));
+}
+
+fn children_sig(node: &Rc<Node>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let gen = rustkit_dom::mutation_generation();
+    let at = Rc::as_ptr(node) as usize;
+    if let Some(known) = CHILD_SIGS.with(|c| {
+        let c = c.borrow();
+        (c.0 == gen).then(|| c.1.get(&at).copied()).flatten()
+    }) {
+        return known;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for child in node.children() {
+        (Rc::as_ptr(&child) as usize).hash(&mut h);
+        if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &child.node_type {
+            tag_name.hash(&mut h);
+            for (name, value) in attributes.iter() {
+                name.hash(&mut h);
+                value.hash(&mut h);
+            }
+        }
+    }
+    let sig = h.finish();
+    CHILD_SIGS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != gen {
+            *c = (gen, HashMap::new());
+        }
+        c.1.insert(at, sig);
+    });
+    sig
+}
+
+/// What a rule that reads siblings, or the children of an element, can see of `node`: its
+/// siblings and its own children, with their attributes.
+pub(crate) fn neighbourhood(node: &Rc<Node>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    node.parent().map(|p| children_sig(&p)).hash(&mut h);
+    children_sig(node).hash(&mut h);
+    h.finish()
+}
+
 /// A number no other set of paint rules on this thread has.
 pub(crate) fn next_rules_id() -> u64 {
     RULES_IDS.with(|c| {
@@ -116,12 +165,13 @@ pub(crate) fn custom_kept(
     attrs: &AttrMap,
     rules: u64,
     reading: &[usize],
+    sig: u64,
     parent: u64,
 ) -> Option<(u64, Arc<CustomProperties>)> {
     CUSTOM.with(|m| {
         let m = m.borrow();
         let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
-        (std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)) && e.rules == rules && e.parent == parent && e.reading == reading && e.attrs == *attrs)
+        (std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)) && e.rules == rules && e.parent == parent && e.reading == reading && e.sig == sig && e.attrs == *attrs)
             .then(|| (e.stamp, e.result.clone()))
     })
 }
@@ -132,6 +182,7 @@ pub(crate) fn custom_keep(
     attrs: &AttrMap,
     rules: u64,
     reading: Vec<usize>,
+    sig: u64,
     parent: u64,
     result: Arc<CustomProperties>,
 ) -> u64 {
@@ -144,7 +195,7 @@ pub(crate) fn custom_keep(
         }
         m.entries.insert(
             Rc::as_ptr(node) as usize,
-            CustomEntry { node: Rc::downgrade(node), attrs: attrs.clone(), rules, reading, parent, stamp, result },
+            CustomEntry { node: Rc::downgrade(node), attrs: attrs.clone(), rules, reading, sig, parent, stamp, result },
         );
         stamp
     })
