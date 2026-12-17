@@ -67,9 +67,32 @@ def run_engine(cmd: list[str], src: str, timeout: float) -> tuple[str, str | Non
 def compare_programs(
     programs: list[dict], left_cmd: list[str], right_cmd: list[str], timeout: float
 ) -> tuple[list[dict], dict]:
-    """Not yet: the runner does not compare the engines."""
-    del left_cmd, right_cmd, timeout
-    return [], {"compared": len(programs), "differences": 0, "engine_errors": 0}
+    """Differences only. Summary counts every program that was run."""
+    rows = []
+    engine_errors = 0
+    for program in programs:
+        left, left_error = run_engine(left_cmd, program["js"], timeout)
+        right, right_error = run_engine(right_cmd, program["js"], timeout)
+        if left_error or right_error:
+            engine_errors += 1
+        if left_error or right_error or left != right:
+            row = {
+                "source": program["source"],
+                "name": program["name"],
+                "left": left,
+                "right": right,
+            }
+            if left_error:
+                row["left_error"] = left_error
+            if right_error:
+                row["right_error"] = right_error
+            rows.append(row)
+    summary = {
+        "compared": len(programs),
+        "differences": len(rows),
+        "engine_errors": engine_errors,
+    }
+    return rows, summary
 
 
 def main(argv: list[str] | None = None) -> int:
