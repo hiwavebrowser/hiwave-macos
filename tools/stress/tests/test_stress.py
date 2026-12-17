@@ -1300,3 +1300,82 @@ def test_the_resident_memory_probe_is_for_jetstream_runs_only():
     for suite in ("speedometer", "motionmark", "census2x", "control"):
         assert not run.rss_probe_wanted(suite, "hiwave-headless"), suite
     assert not run.rss_probe_wanted("jetstream", "chrome")
+
+
+# STRESS-LADYBIRD-ARM: Ladybird, a release build from source, as a third arm. Its binary comes from --binary or
+# STRESS_LADYBIRD (no host path in the repository); its build (commit, preset, CMake options) from the build
+# receipt the build job wrote beside its source.
+def test_the_ladybird_arm_takes_its_binary_from_the_environment(monkeypatch, tmp_path):
+    base = ["run.py", "--suite", "motionmark", "--engine", "ladybird", "--out", str(tmp_path / "out")]
+    monkeypatch.delenv(run.TURN_BUDGET_ENV, raising=False)
+    monkeypatch.delenv("STRESS_LADYBIRD", raising=False)
+    monkeypatch.setattr(sys, "argv", base)
+    with pytest.raises(SystemExit) as e:
+        run.main()
+    assert "STRESS_LADYBIRD" in str(e.value.code), e.value.code
+    monkeypatch.setenv("STRESS_LADYBIRD", str(tmp_path / "nothing"))
+    with pytest.raises(SystemExit) as e:
+        run.main()
+    assert "no binary at" in str(e.value.code) and "nothing" in str(e.value.code), e.value.code
+    # It has no HiWave watchdog to raise, as Chrome has none.
+    monkeypatch.setenv(run.TURN_BUDGET_ENV, "60000")
+    with pytest.raises(SystemExit) as e:
+        run.main()
+    assert "HiWave engines only" in str(e.value.code), e.value.code
+    assert not (tmp_path / "out").exists()
+
+
+def test_census2x_on_ladybird_takes_a_chrome_reference_but_no_hiwave_only_option(monkeypatch, tmp_path):
+    monkeypatch.delenv(run.TURN_BUDGET_ENV, raising=False)
+    base = ["run.py", "--suite", "census2x", "--engine", "ladybird", "--binary", str(tmp_path / "nothing"),
+            "--out", str(tmp_path / "out")]
+    for extra in (["--counters"], ["--ab", "a", "b"]):
+        monkeypatch.setattr(sys, "argv", base + extra)
+        assert run.main() == 2, extra
+    monkeypatch.setattr(sys, "argv", base + ["--chrome-ref", str(tmp_path / "ref.json")])
+    with pytest.raises(SystemExit) as e:
+        run.main()
+    assert "no binary at" in str(e.value.code), e.value.code
+
+
+def test_ladybird_is_started_headless_on_a_fresh_profile_with_its_own_sandbox_off():
+    argv = run.ladybird_argv("/l/sandboxed-ladybird", "http://127.0.0.1:1/index.html", "/w/profile-1")
+    assert argv[0] == "/l/sandboxed-ladybird" and argv[-1] == "http://127.0.0.1:1/index.html", argv
+    for arg in ("--headless=manual", "--profile-path", "/w/profile-1", "--window-width", "1280",
+                "--window-height", "800", "--disable-sandbox"):
+        assert arg in argv, (arg, argv)
+    # The record lists what it was started with, less the run's own paths.
+    assert run.LADYBIRD_ARGS == [a for a in argv[1:-1] if a != "/w/profile-1" and a != "--profile-path"]
+
+
+def test_ladybird_build_is_read_from_its_receipt(monkeypatch, tmp_path):
+    binary = tmp_path / "src" / "Build" / "release" / "bin" / "Ladybird.app" / "Contents" / "MacOS" / "ladybird"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"not really ladybird")
+    receipt = {"engine": "ladybird", "sha": "f" * 40, "preset": "Release",
+               "options": {"LADYBIRD_ENABLE_UPDATE_CHECK": "OFF"}, "compiler": "clang 21",
+               "built": "2026-12-04T01:16:06-05:00", "executable_sha1": run.sha1(binary)}
+    (tmp_path / "build-receipt.json").write_text(json.dumps(receipt))
+    monkeypatch.delenv("STRESS_LADYBIRD_RECEIPT", raising=False)
+    build = run.ladybird_build(binary)
+    assert build == {"commit": "f" * 40, "preset": "Release", "options": {"LADYBIRD_ENABLE_UPDATE_CHECK": "OFF"},
+                     "compiler": "clang 21", "built": "2026-12-04T01:16:06-05:00", "receipt_matches_binary": True}, build
+    assert run.browser_build("ladybird", binary, "abc") == "ladybird %s Release" % ("f" * 12)
+    # A binary the receipt does not describe (rebuilt since) says so; the commit is then only the receipt's word.
+    binary.write_bytes(b"rebuilt")
+    assert run.ladybird_build(binary)["receipt_matches_binary"] is False
+    # STRESS_LADYBIRD_RECEIPT names a receipt kept elsewhere; with none found, the build is unknown, not guessed.
+    other = tmp_path / "elsewhere.json"
+    other.write_text(json.dumps(dict(receipt, sha="e" * 40)))
+    monkeypatch.setenv("STRESS_LADYBIRD_RECEIPT", str(other))
+    assert run.ladybird_build(binary)["commit"] == "e" * 40
+    monkeypatch.setenv("STRESS_LADYBIRD_RECEIPT", str(tmp_path / "missing.json"))
+    assert run.ladybird_build(binary) == {"commit": None, "receipt": "not found"}
+
+
+def test_the_socket_watch_follows_a_multi_process_engine_to_its_helpers():
+    # Ladybird's network, renderer and GPU are child processes of the one run.py starts (and theirs).
+    ps = "  PID  PPID\n  10     1\n  11    10\n  12    10\n  13    11\n  14     1\n  15    14\n"
+    assert run.descendants([10], ps) == [10, 11, 12, 13]
+    assert run.descendants([14], ps) == [14, 15]
+    assert run.descendants([99], ps) == [99]
