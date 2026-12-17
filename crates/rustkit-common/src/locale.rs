@@ -24,14 +24,18 @@ pub fn set_host_languages(list: Option<Vec<String>>) {
     *OVERRIDE.write().unwrap() = list.map(|l| l.iter().filter_map(|t| canonical(t)).collect());
 }
 
-/// The user's first preferred language as a BCP 47 tag (`en-GB`, never `en_GB.UTF-8`). Never empty.
+/// The user's first preferred language as a BCP 47 tag (`en-GB`, never `en_GB.UTF-8`), read from the OS once per process (the
+/// override of [`set_host_languages`] is checked first, every time). Never empty.
 pub fn host_language() -> String {
     if let Some(list) = OVERRIDE.read().unwrap().as_ref() {
         if let Some(first) = list.first() {
             return first.clone();
         }
     }
-    sys_locale::get_locales().find_map(|tag| canonical(&tag)).unwrap_or_else(|| FALLBACK.to_string())
+    // Once per process, as Chrome reads it at startup: the page (navigator), the loader (Accept-Language) and a worker must agree
+    // for the whole session, and a language changed in the OS mid-session takes effect at the next launch.
+    static OS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    OS.get_or_init(|| sys_locale::get_locales().find_map(|tag| canonical(&tag)).unwrap_or_else(|| FALLBACK.to_string())).clone()
 }
 
 /// `tag` as Chrome spells it: `_` is `-`, no encoding or modifier (`.UTF-8`, `@euro`), language lower case, region upper case,
@@ -174,10 +178,14 @@ pub fn accept_language() -> String {
 mod tests {
     use super::*;
 
+    /// The language override and the environment are process-wide: the tests that set them take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The four pins measured on a Mac with Chrome 148 (tooling seat, fresh profile, per-process `-AppleLanguages`): the OS list,
     /// then `navigator.language`, `navigator.languages`, Intl's default and `Accept-Language`.
     #[test]
     fn the_four_mac_pins() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         for (os, language, intl, header) in [
             (vec!["ja-JP"], "ja", "ja", "ja"),
             (vec!["en-GB"], "en-GB", "en-GB", "en-GB,en;q=0.9"),
@@ -309,6 +317,7 @@ mod tests {
 
     #[test]
     fn only_the_first_language_counts() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         set_host_languages(Some(vec!["en_GB.UTF-8".to_string(), "fr-FR".to_string()]));
         assert_eq!(host_language(), "en-GB");
         assert_eq!(navigator_languages(), vec!["en-GB".to_string()]);
@@ -316,6 +325,21 @@ mod tests {
         set_host_languages(Some(Vec::new()));
         assert!(!host_language().is_empty(), "an empty setting falls back to the OS, and the OS to en-US");
         set_host_languages(None);
+    }
+
+    /// R2 on #1987: Chrome reads the OS language once, at startup. The loader's header is fixed at its build and the page reads
+    /// navigator per realm, so a language changed in the OS mid-session must reach neither (they would disagree). Linux's
+    /// sys-locale reads the environment on every call, which stands in for the OS setting changing.
+    #[test]
+    fn the_os_language_is_read_once_per_process() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        set_host_languages(None);
+        std::env::set_var("LC_ALL", "fr_FR.UTF-8");
+        let first = host_language();
+        std::env::set_var("LC_ALL", "de_DE.UTF-8");
+        let later = host_language();
+        std::env::remove_var("LC_ALL");
+        assert_eq!(later, first, "a language changed in the OS after startup must not reach a later reader");
     }
 
     /// Not measured: Chromium's rule for the regions and scripts the table does not carry. Pinned so a change is seen, not
