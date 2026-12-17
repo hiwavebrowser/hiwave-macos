@@ -91,7 +91,7 @@ class Config(unittest.TestCase):
             cfg(member_tier="medium")
 
     def test_skipped_stages_are_left_out(self):
-        self.assertNotIn("app2", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app2"]'))])
+        self.assertNotIn("app1", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app1"]'))])
 
     # DETERMINISTIC-AB (Atlas 2026-11-30): the A/B's clock is a batch setting, the real clock until a batch
     # side by side has shown the pinned one's flake count and wall time.
