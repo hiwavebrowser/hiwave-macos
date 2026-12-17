@@ -1,10 +1,10 @@
 #!/bin/bash
-# Install DISK-SWEEP's periodic launchd job on this machine (run by hand; Pete approves it on Aftermath).
+# Install DISK-SWEEP's periodic launchd job on this machine (run by hand; the owner approves it on Aftermath).
 #
 #   scripts/maint/install_disk_sweep.sh --floor-gb 60    # the MacBook (no gate queue: gate store skipped)
 #   scripts/maint/install_disk_sweep.sh --floor-gb 150   # aftermath (~/gate-queue -> ~/Repos/gate-state/queue)
 #
-# --interval-hours N: how often launchd runs the sweep (default 6; Pete 12-10).
+# --interval-hours N: how often launchd runs the sweep (default 6; owner 12-10).
 # --queues: the gate and lane queue roots (colon-separated); every *.cmd under them except done/
 # protects the batch it names. Default: whichever of ~/Repos/gate-state/queue and ~/gate-queue exist,
 # resolved through symlinks and deduplicated (on aftermath both are the same folder). With none, the

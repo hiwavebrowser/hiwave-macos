@@ -62,7 +62,7 @@ A probe of `typeof Intl.X` under `intl_bundled`: present are Collator, DateTimeF
 
 All are tier full; each needs red tests from test262 itself and a Chrome 148 pin wherever output is pinned. None is started.
 
-1. **INTL-ON** (+696 on the runner; real pages gain every locale instead of en-US): enable `intl_bundled`; make `web_intl.js` install only what is missing (RelativeTimeFormat first) instead of returning early; pin en-US output on the common calls (`toLocaleString`, `Intl.NumberFormat`/`DateTimeFormat` defaults) against Chrome 148 and run the real-site board, because every page that formats a number or date changes engine. The size and data-set choice (+15 MB all locales, or a trimmed set) is Pete's product call.
+1. **INTL-ON** (+696 on the runner; real pages gain every locale instead of en-US): enable `intl_bundled`; make `web_intl.js` install only what is missing (RelativeTimeFormat first) instead of returning early; pin en-US output on the common calls (`toLocaleString`, `Intl.NumberFormat`/`DateTimeFormat` defaults) against Chrome 148 and run the real-site board, because every page that formats a number or date changes engine. The size and data-set choice (+15 MB all locales, or a trimmed set) is the owner's product call.
 2. **INTL-DTF-METHODS** (<= 153): read what the 60 "not a callable" files call; likely a short list of missing methods, then Temporal arguments.
 3. **INTL-NF** (<= 124): the not-callable and digit-range families.
 4. **INTL-DURATIONFORMAT** (<= 110): new constructor; nothing exists today.

@@ -100,7 +100,7 @@ def test_the_receipt_reaches_the_job_summary():
 
 
 def test_the_lane_is_not_skipped_on_pull_requests():
-    # Batch-level CI (Pete 2026-11-13, #1125): the heavy lane runs on push,
+    # Batch-level CI (owner 2026-11-13, #1125): the heavy lane runs on push,
     # schedule, dispatch and on the batch PR (head batch/NN), not on every
     # member PR. Exactly that condition is allowed; anything else that keeps
     # the lane off pull_request (or off the batch PR) still fails.

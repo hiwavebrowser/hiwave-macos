@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [master, main]
-  # Batch-level CI (Pete 2026-11-13): the heavy macOS suites run once per
+  # Batch-level CI (owner 2026-11-13): the heavy macOS suites run once per
   # batch PR (head branch batch/NN -> develop), not on every PR push; merging
   # the batch PR lands every member PR at once (GitHub marks each merged).
   # workflow_dispatch on a batch branch still works as a manual fallback. PRs keep the cheap checks (selector-key, script-guards,
@@ -41,7 +41,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Runner routing (the AFTERMATH_RUNNER switch), added 2026-12-02; since
-  # 2026-12-04 the self-hosted runner is the PRIMARY macOS runner (Pete's
+  # 2026-12-04 the self-hosted runner is the PRIMARY macOS runner (the owner's
   # decision that day).
   #
   # GitHub's macOS arm64 runners failed to pick up jobs on three batches on
@@ -828,7 +828,7 @@ jobs:
             --max-diff 25
 
       # -----------------------------------------------------------------
-      # Dual oracle (plan §2). ADVISORY for one cycle, per Pete's ratified
+      # Dual oracle (plan §2). ADVISORY for one cycle, per the owner's ratified
       # decision 2 — receipts printed, nothing blocked — then flipped to
       # blocking for A and B in a follow-up that changes only these flags.
       #

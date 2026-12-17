@@ -13,11 +13,12 @@ import {
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { readFile, writeFile, readdir } from 'fs/promises';
+import { homedir } from 'os';
 
 const execAsync = promisify(exec);
 
 // Configuration
-const HIWAVE_ROOT = '/Users/petecopeland/Repos/hiwave/hiwave-macos';
+const HIWAVE_ROOT = `${homedir()}/Repos/hiwave/hiwave-macos`;
 
 // Create server
 const server = new Server(

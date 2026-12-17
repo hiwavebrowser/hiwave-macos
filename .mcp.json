@@ -4,7 +4,7 @@
       "type": "stdio",
       "command": "node",
       "args": [
-        "/Users/petecopeland/Repos/hiwave/hiwave-macos/.ralph/dist/mcp-server-hiwave-parity.js"
+        "~/Repos/hiwave/hiwave-macos/.ralph/dist/mcp-server-hiwave-parity.js"
       ],
       "env": {}
     }

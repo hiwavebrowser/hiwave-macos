@@ -1,11 +1,11 @@
 # Closing the display gap with Chrome — ratified plan
 
-**Status: RATIFIED by Pete, 2026-08-07 evening.** Approved in full: fleet
+**Status: RATIFIED by the owner, 2026-08-07 evening.** Approved in full: fleet
 concentration with subsystem assignments, the livesuite lane, and all three
 outstanding trench decisions (recorded in §5).
 
 Derived from live-session evidence (2026-08-05 → 2026-08-07, sessions driven
-by Pete's hands), not from theory. Companion to
+by the owner's hands), not from theory. Companion to
 `PARITY_FINISH_LINE_PLAN_2026-08-04.md` — this plan does not replace the
 finish-line metric or its queue; it adds the live-site lane and re-tasks the
 fleet onto one engine.
@@ -57,7 +57,7 @@ because nothing measures real pages. New lane:
 
 1. **~15–20 frozen real pages** spanning the classes (Wikipedia article,
    Google home, x.com login, eBay listing, news front page, GitHub, a docs
-   site, …). Generic pages — the corpus lives in the repo; never Pete's
+   site, …). Generic pages — the corpus lives in the repo; never the owner's
    personal tabs.
 2. **Frozen means frozen**: Playwright captures full HTML + subresources into
    deterministic snapshots. No live network in any test run — bot walls and
@@ -108,7 +108,7 @@ own repos, low intensity.
 1. Finish-line conjunction on **N/26** (per the ratified campaign metric), and
 2. Livesuite board ≥ threshold on all frozen sites (threshold set when the
    board has its first stable week), and
-3. A live session in Pete's hands with **no verdict worse than "minor"**.
+3. A live session in the owner's hands with **no verdict worse than "minor"**.
 
 All three. Any banner short of all three names what is missing.
 

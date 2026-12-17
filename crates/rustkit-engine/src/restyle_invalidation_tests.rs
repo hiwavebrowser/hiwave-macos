@@ -783,7 +783,7 @@ fn synthetic_timer_page_ticks_dirty_a_handful_of_nodes() {
 }
 
 // ---------------------------------------------------------------------------
-// LAT6 (Pete's flag-on log, 11-05): walmart inserts or removes one element
+// LAT6 (the owner's flag-on log, 11-05): walmart inserts or removes one element
 // every ~280 ms, and each of those writes was `would_path=full
 // full_reason=has` because some `:has()` rule was in the sheets. A
 // child-list write, or a write to a token a `:has()` argument names, can

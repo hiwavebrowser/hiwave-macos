@@ -1,4 +1,4 @@
-# The real-window SMOKE set: one pass per batch (config rw_set = "smoke"; Pete, 2026-12-01). The full suite (63 checks,
+# The real-window SMOKE set: one pass per batch (config rw_set = "smoke"; the owner, 2026-12-01). The full suite (63 checks,
 # two passes) runs nightly on Aftermath. Picked on coverage and on what the per-batch runs have caught: in 99 full passes
 # over batches 60-158 the only non-blocked FAILs were i0a_close / i0a_layout (batch 71, input-to-paint timing) and the
 # flakes h2 (FLK-RW-SIDEPANEL-RESIZE) and e3_cut_copy (pasteboard); i0a_script caught #666's blocker in October.
