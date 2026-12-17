@@ -14,8 +14,9 @@ records: a job held until the run ended did not run beside it. A hook that canno
 (its process gone, no finish line) does not excuse it: the job counts from its arrival.
 
 HIWAVE_CI_DIAG lists the runners' `_diag` folders (separated by ':'; each may be a glob). Unset, naming a
-folder that is missing or cannot be listed and searched, a glob that finds none, or a record that cannot be
-inspected: the check cannot tell and says so (NotChecked; exit 2). "No CI" is only ever said of records that
+folder that is missing, empty, or cannot be listed and searched, a glob that finds none, a record that cannot be
+inspected or has no real date in its name, or any other error: the check cannot tell and says so (NotChecked;
+exit 2). "No CI" is only ever said of records that
 were all read.
 
 Exit code: 0 no CI job in the window, 1 one or more (one line each), 2 the records could not be read.
@@ -74,6 +75,8 @@ def _text(path, tail=None):
 
 
 def _alive(pid):
+    # Known limit (delta R2 on #2002): a hook process id the system has since given to another process reads as
+    # alive, and that job is skipped as held. Not handled here; see the review.
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -119,12 +122,18 @@ def jobs(diag, now=None):
         names = os.listdir(diag)
     except OSError as e:
         raise NotChecked("runner records folder %s cannot be listed (%s)" % (diag, e))
+    if not names:
+        # A live runner always keeps its listener log here: an empty folder is not a runner's records.
+        raise NotChecked("runner records folder %s is empty" % diag)
     out = []
     for name in names:
         m = WORKER.match(name)
         if not m:
             continue
-        start = calendar.timegm(time.strptime(m.group(1), "%Y%m%d-%H%M%S"))
+        try:
+            start = calendar.timegm(time.strptime(m.group(1), "%Y%m%d-%H%M%S"))
+        except ValueError:
+            raise NotChecked("runner record %s has no real date in its name" % name)
         try:
             end = int(os.stat(os.path.join(diag, name)).st_mtime)
         except OSError as e:
@@ -174,7 +183,10 @@ def main():
     try:
         hits = overlapping(None, args.t0, args.t1)
     except NotChecked as e:
-        print("ci_windows: %s" % e, file=sys.stderr)
+        print("ci_windows: not checked: %s" % e, file=sys.stderr)
+        return 2
+    except Exception as e:  # noqa: BLE001  any other failure is "not checked" (2), never a hit (1) or a traceback
+        print("ci_windows: not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
     for hit in hits:
         print(describe(hit))

@@ -143,8 +143,10 @@ last written at its end; `ci_windows.py` lists the jobs whose span meets a
 window (`--from`/`--to`, epoch seconds; exit 1 when there is one, 2 when the
 records cannot all be read). `HIWAVE_CI_DIAG` names the runners' `_diag`
 folders (':'-separated, globs allowed). It fails closed: a named folder that
-is missing, a glob that finds none, a folder that cannot be listed and
-searched, or a record that cannot be inspected is exit 2, never "no CI". A
+is missing or empty (a live runner always keeps its listener log there), a
+glob that finds none, a folder that cannot be listed and searched, a record
+that cannot be inspected or has no real date in its name, or any other error
+is exit 2, never "no CI". A
 runner's newest record without its closing `Job completed.` line, written in
 the last two minutes, is a job still running and counts until now (a running
 job's log is written only about every 10 s). A job held by the pre-job hook
