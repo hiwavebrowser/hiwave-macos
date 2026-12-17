@@ -1001,6 +1001,8 @@ mod css_transitions_grid_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_computed_paint_tests;
 #[cfg(all(test, feature = "headless"))]
+mod svg_custom_props_memo_tests;
+#[cfg(all(test, feature = "headless"))]
 mod svg_gradient_fill_tests;
 #[cfg(test)]
 mod block_in_inline_tests;
@@ -1241,6 +1243,8 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Nodes whose custom properties an svg `var()` read folded afresh (SVG-CUSTOM-PROPS-MEMO's tests).
+    pub(crate) static SVG_CUSTOM_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg paint rule selector lists split into members, or members' specificities
     /// computed, on this thread (SVG-PAINT-SELECTOR-CACHE's tests).
     pub(crate) static SVG_PAINT_SELECTOR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -25573,6 +25577,8 @@ impl layout_ctx::LayoutCtx {
         let external = rules.external.upgrade();
         for n in chain.into_iter().rev() {
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
+            #[cfg(test)]
+            SVG_CUSTOM_FOLDS.with(|c| c.set(c.get() + 1));
             let keyed = KeyedElement::of(tag_name, attributes);
             // (important, specificity, order, rule)
             let mut matched: Vec<(bool, (usize, usize, usize), usize, &rustkit_css::Rule)> = Vec::new();
