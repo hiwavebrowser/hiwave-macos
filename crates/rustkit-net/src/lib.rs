@@ -967,17 +967,27 @@ impl ResourceLoader {
                                 }
                             }
                             chain.push((current.url.clone(), response.status));
-                            // As the HTTP client does: a followed hop is a GET with fresh headers, the same
-                            // destination and mode, and the chain's least trusted Sec-Fetch-Site.
+                            // As the HTTP client follows it (`rustkit_http::redirect_request`, REPLAY-REFERER-BASE):
+                            // a GET keeps its Origin (`null` once a hop taints it) and fresh headers; a POST after
+                            // a 301/302, or anything but GET/HEAD after a 303, becomes a body-less GET; a 307 or
+                            // 308 keeps its method, body and headers. The same destination and mode, the chain's
+                            // least trusted Sec-Fetch-Site, and the referrer policy, applied again to the hop's
+                            // URL when it is sent (#1974 redirect hop): a Referer carried here would be stale.
                             let next_site = rustkit_http::fetch_site::after_redirect(site, &current.url, &next_url);
-                            // A cors request's Origin rides along (`null` once a hop taints it), and the
-                            // referrer policy too, applied again to the hop's URL below (#1974 redirect hop).
-                            let origin = current
-                                .headers
-                                .get(http::header::ORIGIN)
-                                .and_then(|v| v.to_str().ok())
-                                .map(|o| rustkit_http::origin_after_redirect(o, &current.url, &next_url));
+                            let (method, mut headers, body) = rustkit_http::redirect_request(
+                                &current.method,
+                                response.status,
+                                &current.headers,
+                                &current.body,
+                                &current.url,
+                                &next_url,
+                                None,
+                            );
+                            headers.remove(http::header::REFERER);
                             current = Request::get(next_url);
+                            current.method = method;
+                            current.headers = headers;
+                            current.body = body;
                             current.credentials = request.credentials;
                             current.id = request.id;
                             current.destination = request.destination;
@@ -985,9 +995,6 @@ impl ResourceLoader {
                             current.referrer = request.referrer.clone();
                             current.referrer_policy = request.referrer_policy;
                             current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
-                            if let Some(value) = origin.and_then(|o| HeaderValue::from_str(&o).ok()) {
-                                current.headers.insert(http::header::ORIGIN, value);
-                            }
                         }
                         None => {
                             // The response answers the original URL, not the loopback one it travelled to: the

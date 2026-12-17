@@ -72,7 +72,7 @@ pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
     }
 }
 
-fn redirect_request(
+pub fn redirect_request(
     method: &Method,
     status: StatusCode,
     headers: &HeaderMap,
