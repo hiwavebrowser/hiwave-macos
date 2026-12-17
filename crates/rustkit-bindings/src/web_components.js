@@ -441,7 +441,8 @@
     // id does not run formAssociatedCallback; `:state()` selectors are not matched; `labels` is a plain array of the labelling <label>s; a disabled
     // <fieldset> ancestor does not disable the element; formResetCallback and formStateRestoreCallback never fire.
     var internalsOf = new WeakMap(); // element -> its ElementInternals
-    var records = new WeakMap();     // ElementInternals -> record
+    var records = new WeakMap();     // ElementInternals -> record (the brand of every ElementInternals member)
+    var validityRecords = new WeakMap(); // ValidityState -> record (its own brand: not an ElementInternals)
     function ElementInternals() { throw new TypeError("Failed to construct 'ElementInternals': Illegal constructor"); }
     function CustomStateSet() { throw new TypeError("Failed to construct 'CustomStateSet': Illegal constructor"); }
     function ValidityStateCtor() { throw new TypeError("Failed to construct 'ValidityState': Illegal constructor"); }
@@ -456,6 +457,13 @@
         var r = self !== null && typeof self === 'object' ? records.get(self) : undefined;
         if (!r) throw new TypeError('Illegal invocation');
         return r;
+    }
+    // Is `node` the component or inside it, crossing shadow roots (a shadow root's parent is its host)?
+    function shadowIncludingInclusive(root, node) {
+        for (var n = node, hops = 0; n && hops < 100000; n = n.parentNode || n.host, hops++) {
+            if (n === root) return true;
+        }
+        return false;
     }
     function needAssociated(r, read, name) {
         if (r.def.formAssociated) return;
@@ -491,9 +499,9 @@
     var ValidityProto = (NativeValidity || ValidityStateCtor).prototype;
     if (!NativeValidity) {
         FLAGS.forEach(function (k) {
-            define(ValidityProto, k, function () { var r = records.get(this); if (!r) throw new TypeError('Illegal invocation'); return !!r.flags[k]; });
+            define(ValidityProto, k, function () { var r = this !== null && typeof this === 'object' ? validityRecords.get(this) : undefined; if (!r) throw new TypeError('Illegal invocation'); return !!r.flags[k]; });
         });
-        define(ValidityProto, 'valid', function () { var r = records.get(this); if (!r) throw new TypeError('Illegal invocation'); return isValid(r); });
+        define(ValidityProto, 'valid', function () { var r = this !== null && typeof this === 'object' ? validityRecords.get(this) : undefined; if (!r) throw new TypeError('Illegal invocation'); return isValid(r); });
         Object.defineProperty(ValidityProto, Symbol.toStringTag, { value: 'ValidityState', configurable: true });
         Object.defineProperty(g, 'ValidityState', { value: ValidityStateCtor, writable: true, configurable: true, enumerable: false });
     }
@@ -548,8 +556,8 @@
             FLAGS.forEach(function (k) { if (flags[k]) { next[k] = true; any = true; } });
         }
         if (any && (message === undefined || String(message) === '')) throw new TypeError("Failed to execute 'setValidity' on 'ElementInternals': The second argument should not be empty if one or more flags in the first argument are true.");
-        if (anchor !== undefined && anchor !== null && !(anchor && anchor.nodeType === 1 && r.el.contains(anchor) && anchor !== r.el)) {
-            throw domError("Failed to execute 'setValidity' on 'ElementInternals': The Element argument should be a shadow-including descendant of the target element.", 'NotFoundError');
+        if (anchor !== undefined && anchor !== null && !(anchor && anchor.nodeType === 1 && shadowIncludingInclusive(r.el, anchor))) {
+            throw domError("Failed to execute 'setValidity' on 'ElementInternals': The Element argument should be a shadow-including inclusive descendant of the target element.", 'NotFoundError');
         }
         r.flags = next;
         r.message = any ? String(message) : '';
@@ -632,7 +640,7 @@
         var states = Object.create(CustomStateSet.prototype);
         var r = { el: this, def: st.def, flags: {}, message: '', value: null, aria: {}, validity: validity, states: states };
         records.set(made, r);
-        records.set(validity, r);
+        validityRecords.set(validity, r);
         setOf.set(states, new Set());
         internalsOf.set(this, made);
         return made;
