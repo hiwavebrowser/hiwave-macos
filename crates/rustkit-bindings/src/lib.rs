@@ -4061,6 +4061,7 @@ impl DomBindings {
         host.set_hit_tester(None);
         host.set_text_rects(None);
         host.geometry = geometry;
+        host.layout_epoch += 1;
     }
 
     /// The layout hit test `elementFromPoint` uses. `None` falls back to
@@ -4091,6 +4092,7 @@ impl DomBindings {
         host.computed.borrow_mut().clear();
         host.computed_lines = None;
         host.geometry_source = Some(dom::PendingGeometry { source, offset_size });
+        host.layout_epoch += 1;
         host.renew_forced_budget();
     }
 
@@ -4217,10 +4219,32 @@ impl DomBindings {
     /// records from the geometry as it stands. The engine calls this after a
     /// layout and after a scroll. Returns how many observers have targets.
     pub fn tick_observers(&self) -> usize {
-        match self.host_turn("return typeof __rk.observersTick === 'function' ? __rk.observersTick() : 0", &[]) {
+        // The tick reads each target's rectangle and size; it skips them when the key it
+        // last read under is unchanged (OBSERVER-TICK-SKIP).
+        let key = self.observer_key();
+        let tick = "return typeof __rk.observersTick === 'function' ? __rk.observersTick(__a[0]) : 0";
+        match self.host_turn(tick, &[&key]) {
             Ok(JsValue::Number(n)) if n >= 0.0 => n as usize,
             _ => 0,
         }
+    }
+
+    /// Everything the observer tick reads that the page's script cannot change by itself: the
+    /// layout and computed styles last published, the window's scroll offset and size, every
+    /// element scroller's offset, and script's animated styles. Equal keys, same readings.
+    fn observer_key(&self) -> String {
+        let epoch = self.dom_host.borrow().layout_epoch;
+        let (sx, sy) = {
+            let s = self.scroll.borrow();
+            (s.x, s.y)
+        };
+        let (w, h) = {
+            let win = self.window.borrow();
+            (win.inner_width, win.inner_height)
+        };
+        let scrolls = self.dom_host.borrow().element_scrolls.borrow().generation;
+        let animated = self.dom_host.borrow().animated.borrow().generation;
+        format!("{epoch}/{sx},{sy}/{w},{h}/{scrolls}/{animated}")
     }
 
     /// Whether a resize observation is held for an animation frame (REPORT-CHART-0x0): it is
@@ -4251,12 +4275,15 @@ impl DomBindings {
         host.geometry_source = None;
         host.computed_lines = None;
         *host.computed.borrow_mut() = styles;
+        host.layout_epoch += 1;
     }
 
     /// Format each element's computed style of the layout just published
     /// (`set_geometry_source`) on its first read, instead of all of them
     /// with the geometry (LAT8). Call after `set_geometry_source`, which
     /// drops the previous layout's.
+    // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
+    // the observer tick's key (`observer_key`) moves with those, not here.
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
         let mut host = self.dom_host.borrow_mut();
         host.computed_lines = lines;
@@ -4267,6 +4294,8 @@ impl DomBindings {
     /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
     /// read of such an element that no build styled sets `wanted` and
     /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
+    // the observer tick's key (`observer_key`) moves with those, not here.
     pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
         self.dom_host.borrow_mut().hidden_styles = flags;
     }
