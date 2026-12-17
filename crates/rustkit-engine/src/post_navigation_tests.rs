@@ -80,20 +80,15 @@ content-length=50
 body="a=x+y&b=%C3%A9%26%3D%3B&h=&t=l1%0D%0Al2&c=on&go=Go""####;
 
 /// `serve`'s request log is not needed here: what the server saw comes back in the echo page.
-/// Also on `[::1]` at the same port, so `localhost` reaches it whichever address it resolves to
-/// (the cross-origin form posts there).
 fn serve() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let listeners = std::iter::once(listener).chain(TcpListener::bind(("::1", port)).ok());
-    for listener in listeners {
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
-                std::thread::spawn(move || answer(stream));
-            }
-        });
-    }
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            std::thread::spawn(move || answer(stream));
+        }
+    });
     port
 }
 
@@ -136,8 +131,7 @@ fn answer(mut stream: std::net::TcpStream) {
         )
     };
     let out = if let Some(case) = path.strip_prefix("/p/") {
-        let port = header("host").and_then(|h| h.rsplit_once(':').map(|(_, p)| p.to_string())).unwrap_or_default();
-        reply(200, "", &form_page(case, &port))
+        reply(200, "", &form_page(case))
     } else if method == "POST" && path == "/redir" {
         let code: u16 = query.strip_prefix("code=").and_then(|c| c.parse().ok()).unwrap_or(302);
         reply(code, "Location: /after\r\n", "moved")
@@ -173,7 +167,7 @@ fn answer(mut stream: std::net::TcpStream) {
 
 /// The page Chrome was given: one form, auto-clicked by its script, to `/echo` for the three
 /// encodings or to `/redir?code=N` for a redirect.
-fn form_page(case: &str, port: &str) -> String {
+fn form_page(case: &str) -> String {
     // The submitter's own formenctype wins over the form's enctype (Chrome 148, measured).
     if let Some((enctype, formenctype)) = match case {
         "fencplain" => Some(("", "text/plain")),
@@ -193,8 +187,8 @@ fn form_page(case: &str, port: &str) -> String {
     };
     let action = match case {
         "urlenc" | "multipart" | "textplain" => "/echo".to_string(),
-        // #1998 R2: to another origin (the same server as `localhost`), as a login posts to its auth host.
-        "cross303" => format!("http://localhost:{port}/redir?code=303"),
+        // #1998 R2: to another origin (a second server, `cross303-<its port>`), as a login posts to its auth host.
+        cross if cross.starts_with("cross303-") => format!("http://127.0.0.1:{}/redir?code=303", &cross[9..]),
         "noref303" => "/redir?code=303".to_string(),
         code => format!("/redir?code={code}"),
     };
@@ -333,7 +327,7 @@ fn origin_after(case: &str) -> String {
 /// `noref-same-303`).
 #[test]
 fn a_cross_origin_form_post_redirected_by_303_sends_no_origin() {
-    assert_eq!(origin_after("cross303"), "None");
+    assert_eq!(origin_after(&format!("cross303-{}", serve())), "None");
 }
 
 #[test]
