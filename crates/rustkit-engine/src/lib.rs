@@ -25657,7 +25657,8 @@ impl layout_ctx::LayoutCtx {
             );
             base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
             if let Some(parent) = parent_stamp {
-                parent_stamp = Some(svg_prepass::custom_keep(&n, attributes, rules_key, reading, sig, parent, base.clone()));
+                let stamp = svg_prepass::custom_keep(&n, attributes, rules_key, reading, sig, parent, base.clone());
+                parent_stamp = Some(stamp);
             }
             memo.insert(n.id.raw(), base.clone());
         }

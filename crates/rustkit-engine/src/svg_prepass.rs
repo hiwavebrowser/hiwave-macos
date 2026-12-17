@@ -171,8 +171,13 @@ pub(crate) fn custom_kept(
     CUSTOM.with(|m| {
         let m = m.borrow();
         let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
-        (std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)) && e.rules == rules && e.parent == parent && e.reading == reading && e.sig == sig && e.attrs == *attrs)
-            .then(|| (e.stamp, e.result.clone()))
+        let same = std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node))
+            && e.rules == rules
+            && e.parent == parent
+            && e.reading == reading
+            && e.sig == sig
+            && e.attrs == *attrs;
+        same.then(|| (e.stamp, e.result.clone()))
     })
 }
 
