@@ -11351,6 +11351,14 @@ impl Engine {
                                         }
                                         Err(ScriptOutcome::FetchFailed(FetchFailure::Status(response.status.as_u16())))
                                     }
+                                    // CORS-HOP-STOP: a redirect the CORS check refused, before its target
+                                    // was asked, fails the script as the final response's refusal does.
+                                    Ok(Err(rustkit_net::NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))) => {
+                                        if let Some(guard) = guard {
+                                            guard.fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
+                                    }
                                     Ok(Err(e)) => {
                                         inspector::fail_net(guard, &e);
                                         Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(format!("{e}"))))

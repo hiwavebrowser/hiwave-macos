@@ -1898,7 +1898,8 @@ mod replay_proxy_tests {
                         _ => None,
                     };
                     let reply = match to {
-                        Some(to) => format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+                        // `*`: these cors hops pass the CORS check each redirect must pass (CORS-HOP-STOP).
+                        Some(to) => format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\naccess-control-allow-origin: *\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
                         None => "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string(),
                     };
                     let _ = sock.write_all(reply.as_bytes()).await;
@@ -2312,7 +2313,8 @@ mod cookies_per_hop_tests {
                 r.mode = Some(policy::RequestMode::Cors);
                 r.destination = RequestDestination::Script;
                 r.credentials = credentials;
-                r.referrer = Some(page.clone());
+                // No referrer: a loopback page may reach only its own origin (`page_address_policy`), so the
+                // request is its own origin's (A), as a page's at A is.
                 r
             };
             async fn cookie(server: &MockServer) -> Vec<String> {
