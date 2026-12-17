@@ -232,6 +232,19 @@ how. How each engine is observed:
   log has no `net start` line for the runner page, or whose app did not
   start with `Chrome: RustKit`, is `invalid` (`unobserved`). The request
   log costs a log line per request, on both arms alike.
+- **every sandboxed engine** (hiwave, hiwave-headless, ladybird): after the
+  run, the kernel's sandbox deny log (`log show`, sender `Sandbox`,
+  `network-outbound`) is read for the run's window. Any refused outbound
+  connect from a process of the run's tree (the main process and every
+  helper seen while it lived) makes the run `invalid`, listed under
+  `off_machine.sandbox_denials`. The log is trusted only when this run's
+  canary (a connect to TEST-NET-3 under the same profile, outside the run's
+  tree) is itself seen refused there; then `offline_checks` lists
+  `sandbox deny log (canary seen)`. When the canary is not seen (the log
+  cannot be read, or the machine does not report sandbox denials, as on
+  some laptops) the check says nothing either way and is not listed. For
+  Ladybird this is the control's evidence: its network helper is refused
+  by the sandbox directly, and its page-level request log does not show it.
 - **positive control**: `--suite control` serves a page that tries one
   off-machine fetch (TEST-NET-3) and then reports a score. It must end
   `invalid` on every engine; run it when the harness or the app's logging
