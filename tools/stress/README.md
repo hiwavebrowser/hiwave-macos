@@ -140,6 +140,47 @@ at a time, and none beside a cargo job. Do not `nice` a suite run: a niced
 run measures the scheduler, not the browser (builds are niced; benchmarks
 are not).
 
+None beside a CI job either, and that is read from the CI runners' own job
+records, not sampled (CI-OVERLAP-DETECT: a 7 s compile between two 5 s
+samples went unseen twice on 2026-12-17). Each runner writes one
+`_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log` per job, named for its start and
+last written at its end; `ci_windows.py` lists the jobs whose span meets a
+window (`--from`/`--to`, epoch seconds; exit 1 when there is one, 2 when the
+records cannot all be read). `HIWAVE_CI_DIAG` names the runners' `_diag`
+folders (':'-separated, globs allowed). It fails closed: a named folder that
+is missing or has no listener log (`Runner_*-utc.log`: a live runner always
+keeps one there, so an empty folder or a runner's root fails too), a glob that
+finds none, a folder that cannot be listed and searched, a record that cannot
+be inspected or has no real date in its name, or any other error is exit 2,
+never "no CI". A runner's newest record without its closing `Job completed.`
+line, written in the last two minutes, is a job still running and counts
+until now (a running job's log is written only about every 10 s). A job on a
+runner with the pre-job hook works in two spans: from its arrival to the
+hook's start (the runner downloads and unpacks the job's actions before the
+hook runs), which always counts, and from the hook's release to its end. While
+the hook holds the job (a live process whose command is the hook) nothing else
+counts; a hook that cannot be shown to hold it (its process gone or not the
+hook, no finish line) leaves the job counted from arrival to end. Every record
+carries `ci_overlap` (the jobs, each with its `spans`; `[]` none; `null` when
+the check was not made), and `report.py` leaves a run with any out, or with
+`null`, and counts both in `disc` (the `null` ones also in `ci?`, labelled "ci
+not checked"); `run.py` never stops on a failed check, it keeps the record.
+
+On Aftermath, `scripts/gate/gate_busy.sh` (deployed as `~/gate_busy.sh`) runs
+the same check over each timed run's window when its watch stops, so the
+gate's timed stages, the c2x passes and the periodic runs set such a run aside
+too, and set it aside when the check cannot be made. Its host values (the
+runner folders, the runners' account) come from a host-local file, not the
+repo (see the script's header).
+
+**Fail closed can starve the measurements.** A runner removed or re-registered
+while `HIWAVE_CI_DIAG` still names it, a glob that stops matching, one stray
+bad `Worker_` record, or records the measuring account cannot search make
+every run "not checked": the gate sets each aside and `report.py` scores none
+until the setting is fixed. Each such run is logged, and the gate job prints
+`CI NOT CHECKED: N timed runs since HH:MM ...` in its summary
+(`gate_ci_unchecked_summary`), so a day of them is seen that day.
+
 ## The run record
 
 One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
@@ -148,7 +189,7 @@ One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
 the page threw or logged with `console.error`), `last_progress`,
 `log_findings` (lines of the app's log that say a script was stopped or the
 process died), `engine_errors`, `engine_errors_refused`, `frames`,
-`off_machine`, `offline_checks`,
+`off_machine`, `offline_checks`, `ci_overlap`,
 `engine_flags` and, when the run did not finish, `log_tail`.
 
 `errors` is what the page heard: the window's `error` and

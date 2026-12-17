@@ -370,6 +370,9 @@ pub(crate) struct DomHost {
     pub(crate) geometry_source: Option<PendingGeometry>,
     /// How many times a pending source was built (`DomBindings::geometry_builds`).
     pub(crate) geometry_builds: u64,
+    /// Bumped by each published layout or computed-style table: what the observer tick reads
+    /// (`DomBindings::observer_key`) has changed when it moves.
+    pub(crate) layout_epoch: u64,
     /// Lays out the document the engine last published a layout of.
     pub(crate) forced_layout: Option<ForcedLayout>,
     /// LAT22 probe: the element of the geometry read in progress.
@@ -887,6 +890,8 @@ impl DomHost {
         h.hidden_retried = false;
         h.computed_lines = laid.computed_lines;
         h.geometry_source = Some(PendingGeometry { source: laid.source, offset_size: laid.offset_size });
+        // A new layout the observer tick has not read: its key moves here, not at the task's republish.
+        h.layout_epoch += 1;
         h.hit_tester = laid.hit_tester;
         h.text_rects = laid.text_rects;
         // The document may have grown or shrunk: scrollTo clamps to the new
@@ -4038,6 +4043,17 @@ pub(crate) fn install(
         Box::new(move |_| JsValue::Boolean(d.get() != DomDirty::Clean)),
     )?;
 
+    // `__rustkit_parse_color(text)`: the colour as lowercase `#rrggbb` through the engine's CSS colour parser, or
+    // null when it is not an opaque colour (the colour input's value sanitization, web_blob.js).
+    runtime.register_host_function(
+        "__rustkit_parse_color",
+        1,
+        Box::new(|args| match string_arg(args, 0).and_then(rustkit_css::parse_color) {
+            Some(c) if c.a >= 1.0 => JsValue::String(format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)),
+            _ => JsValue::Null,
+        }),
+    )?;
+
     let h = host.clone();
     let d = dirty.clone();
     let m = mutations.clone();
@@ -4157,14 +4173,14 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `inserted_script(id, url, in_order)`: script inserted this element
+    // `inserted_script(id, url, in_order, crossorigin)`: script inserted this element
     // with this absolute `src`; `in_order` when it is not async (it runs
-    // after the in-order scripts inserted before it). Nothing is fetched
-    // here; the engine takes the queue, with where the page inserted it.
+    // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
+    // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
     let h = host.clone();
     runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
-        3,
+        4,
         Box::new(move |args, caller| {
             if let (Some(JsValue::Number(id)), Some(JsValue::String(url))) = (args.first(), args.get(1)) {
                 let in_order = matches!(args.get(2), Some(JsValue::Boolean(true)));
@@ -4177,6 +4193,10 @@ pub(crate) fn install(
                         in_order,
                         inserted_by: caller,
                         inserted_at: std::time::Instant::now(),
+                        crossorigin: match args.get(3) {
+                            Some(JsValue::String(value)) => Some(value.clone()),
+                            _ => None,
+                        },
                     });
                 }
             }
@@ -4317,6 +4337,8 @@ const WRAPPERS_JS: &str = r#"
     // The DOM's dirty flag (a native registered as a global), for
     // web_observers_live.js.
     __rk.domDirty = g.__rustkit_dom_dirty;
+    __rk.parseColor = g.__rustkit_parse_color;
+    delete g.__rustkit_parse_color;
     // The frame tree's top window as the engine knows it: this window,
     // until it is attached as a frame (`DomBindings::attach_frame`).
     __rk.realTop = g;
@@ -4579,6 +4601,10 @@ const WRAPPERS_JS: &str = r#"
     // It inherits from nothing and owns every hook from the start, so a
     // hook nobody installed reads as its own `undefined`.
     var HOOKS = objCreate(null);
+    // Counts every tree and data write (attributes and character data included), whether or not a
+    // MutationObserver is watching: web_xpath.js's iterators compare it, as Blink compares its DOM tree version.
+    var domVersion = 0;
+    HOOKS.version = function () { return domVersion; };
     HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
     HOOKS.promote = undefined;
@@ -5160,7 +5186,7 @@ const WRAPPERS_JS: &str = r#"
     // throw; an old-document wrapper names no node (-1) and throws NotFoundError.
     function setData(o, op, a, b, method) {
         var s = slotOf(o);
-        var m = HOOKS.mutation && HOOKS.mutation.data(o, op, a);
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(o, op, a);
         // Custom-element reaction: `HOOKS.attrs` answers a closure for a watched attribute (`HOOKS.watched`: the names some definition observes).
         var ar = HOOKS.attrs && (op === 'setAttr' || op === 'removeAttr') && HOOKS.attrs(o, op, a);
         // The steps that follow an attribute write act on three kinds of name only: `on<type>` (handlers),
@@ -5251,7 +5277,7 @@ const WRAPPERS_JS: &str = r#"
         if (child != null) promote(child);
         var c = child == null ? null : here(nodeArg(child, method));
         var isCharData = n.t === 3 || n.t === 8;
-        var m = HOOKS.mutation && HOOKS.mutation.tree(op, parent, node, child);
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.tree(op, parent, node, child);
         var inserted = op === 'insert' && HOOKS.freshScripts && HOOKS.scripts.inserting(node, parent);
         // A fragment's frames are read before it empties (web_frames.js `before`).
         var inside = op === 'insert' && n.t === 11 && HOOKS.frames ? HOOKS.frames.before(node) : null;
@@ -5528,7 +5554,7 @@ const WRAPPERS_JS: &str = r#"
     function putPlain(el, name, text) {
         var s = el != null ? el[SLOT] : undefined;
         if (!s) throw new TypeError('Illegal invocation');
-        var m = HOOKS.mutation && HOOKS.mutation.data(el, 'setAttr', name);
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, 'setAttr', name);
         var ar = HOOKS.attrs && HOOKS.watched[name] === true && HOOKS.attrs(el, 'setAttr', name, true);
         var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute 'setAttribute'.", r);
@@ -5539,7 +5565,7 @@ const WRAPPERS_JS: &str = r#"
     // same write and the same mutation record as `setData`, any case of name.
     function putAttr(el, op, name, text, method) {
         var s = slotOf(el);
-        var m = HOOKS.mutation && HOOKS.mutation.data(el, op, name);
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, op, name);
         var ar = HOOKS.attrs && HOOKS.attrs(el, op, name);
         var r = N.write(gen, op, s.gen === gen ? s.id : -1, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute '" + method + "'.", r);
@@ -6051,7 +6077,7 @@ const WRAPPERS_JS: &str = r#"
     // and `HOOKS.frames.changed` (`src`). It keeps the custom-element reaction (`HOOKS.attrs`). Same write, same mutation record, same errors.
     function putClass(el, text) {
         var s = el[SLOT];
-        var m = HOOKS.mutation && HOOKS.mutation.data(el, 'setAttr', 'class');
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, 'setAttr', 'class');
         var ar = HOOKS.attrs && HOOKS.watched.class === true && HOOKS.attrs(el, 'setAttr', 'class', true);
         var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, 'class', text);
         if (typeof r === 'string') throw new DOMException("Failed to execute 'setAttribute'.", r);
@@ -7171,7 +7197,7 @@ const WRAPPERS_JS: &str = r#"
     }
     function styleWrite(el, op, name, value, priority) {
         var s = slotOf(el);
-        var m = HOOKS.mutation && HOOKS.mutation.data(el, 'setAttr', 'style');
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, 'setAttr', 'style');
         var ar = HOOKS.attrs && HOOKS.watched.style === true && HOOKS.attrs(el, 'setAttr', 'style', true);
         var r = N.styleWrite(gen, s.gen === gen ? s.id : -1, op, name, value, priority);
         if (r === -1) throw new DOMException("Failed to execute 'setAttribute'.", 'NotFoundError');
@@ -9706,7 +9732,8 @@ const WRAPPERS_JS: &str = r#"
     g.__rkScriptInternals = {
         fetch: function (el, url, inOrder) {
             var s = el[SLOT];
-            if (s && s.gen === gen) N.insertedScript(s.id, String(url), !!inOrder);
+            var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
+            if (s && s.gen === gen) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
         },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.

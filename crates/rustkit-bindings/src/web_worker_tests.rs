@@ -41,7 +41,7 @@ fn b64(bytes: &[u8]) -> String {
     out
 }
 
-fn bound() -> DomBindings {
+pub(super) fn bound() -> DomBindings {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(
         Document::parse_html("<html><head></head><body></body></html>").unwrap(),
@@ -54,7 +54,7 @@ fn bound() -> DomBindings {
     b
 }
 
-fn ev(b: &DomBindings, script: &str) -> String {
+pub(super) fn ev(b: &DomBindings, script: &str) -> String {
     match b.evaluate(script).unwrap() {
         JsValue::String(s) => s,
         other => format!("{other:?}"),
@@ -62,7 +62,7 @@ fn ev(b: &DomBindings, script: &str) -> String {
 }
 
 /// Answer every queued worker-script request with `source`.
-fn serve(b: &DomBindings, source: &str) {
+pub(super) fn serve(b: &DomBindings, source: &str) {
     for r in b.take_net_requests() {
         assert_eq!(r.destination, "worker");
         b.deliver_net_response(
@@ -120,7 +120,7 @@ fn pump_while_progressing(b: &DomBindings, done: &str, progress: &str) -> bool {
     }
 }
 
-fn pump_until(b: &DomBindings, done: &str) -> bool {
+pub(super) fn pump_until(b: &DomBindings, done: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
         b.run_timers(0, 100).unwrap();
