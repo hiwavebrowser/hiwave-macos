@@ -1991,13 +1991,13 @@ mod accept_language_tests {
     use super::*;
     use std::sync::Arc;
 
-    /// LOCALE-FROM-HOST: a request carries the host's languages as Chrome 148 sends them (`fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`
-    /// for an OS list of fr-FR then en-US), the one list `navigator.languages` reads too. This test owns the process-wide
+    /// LOCALE-FROM-HOST: a request carries the host's first language as Chrome 148 sends it (`fr-FR,fr;q=0.9` for an OS list of fr-CA
+    /// then en-US: the second entry appears nowhere), the language `navigator.language` reads too. This test owns the process-wide
     /// override in this crate's tests.
     #[tokio::test]
     async fn a_request_carries_the_host_languages() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        rustkit_common::locale::set_host_languages(Some(vec!["fr-FR".to_string(), "en-US".to_string()]));
+        rustkit_common::locale::set_host_languages(Some(vec!["fr-CA".to_string(), "en-US".to_string()]));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
@@ -2018,6 +2018,6 @@ mod accept_language_tests {
         let loader = ResourceLoader::new(config).unwrap();
         loader.fetch(Request::get(Url::parse("http://a.test/").unwrap())).await.expect("fetched");
         rustkit_common::locale::set_host_languages(None);
-        assert_eq!(*seen.lock().unwrap(), vec!["fr-fr,fr;q=0.9,en-us;q=0.8,en;q=0.7".to_string()]);
+        assert_eq!(*seen.lock().unwrap(), vec!["fr-fr,fr;q=0.9".to_string()]);
     }
 }
