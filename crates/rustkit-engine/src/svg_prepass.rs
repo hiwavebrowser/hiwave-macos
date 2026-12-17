@@ -38,6 +38,82 @@ use rustkit_css::Stylesheet;
 use rustkit_dom::Node;
 
 use crate::{SvgPaintRules, SvgPaintStyle};
+use rustkit_css::CustomProperties;
+use rustkit_dom::AttrMap;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+/// SVG-CUSTOM-PROPS-MEMO: what an svg `var()` read folded for one element, kept across passes.
+/// The DOM generation moves with every script write anywhere, so a memo keyed on it was dropped
+/// each turn; this one is checked per element instead: the node is the same, its attributes are
+/// the same, it was folded under the same custom-property rules, and its parent's fold is the
+/// one it was folded from. `stamp` names one fold (a refolded ancestor gets a new one, though
+/// the folded value may be the same `Arc`), so a change anywhere above reaches every element
+/// under it. Only for rules that read nothing but an element and its ancestors
+/// (`SvgPaintRules::vars_local`).
+struct CustomEntry {
+    node: Weak<Node>,
+    attrs: AttrMap,
+    rules: u64,
+    parent: u64,
+    stamp: u64,
+    result: Arc<CustomProperties>,
+}
+
+#[derive(Default)]
+struct CustomMemo {
+    entries: HashMap<usize, CustomEntry>,
+    next: u64,
+}
+
+thread_local! {
+    static CUSTOM: RefCell<CustomMemo> = RefCell::new(CustomMemo::default());
+    static RULES_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A number no other set of paint rules on this thread has.
+pub(crate) fn next_rules_id() -> u64 {
+    RULES_IDS.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    })
+}
+
+/// The stamp of `node`'s kept fold, if it has one.
+pub(crate) fn custom_stamp(node: &Rc<Node>) -> Option<u64> {
+    CUSTOM.with(|m| {
+        let m = m.borrow();
+        let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
+        std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)).then_some(e.stamp)
+    })
+}
+
+/// The kept fold of `node` if it is still the one `attrs`, `rules` and `parent` would give.
+pub(crate) fn custom_kept(node: &Rc<Node>, attrs: &AttrMap, rules: u64, parent: u64) -> Option<(u64, Arc<CustomProperties>)> {
+    CUSTOM.with(|m| {
+        let m = m.borrow();
+        let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
+        (std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)) && e.rules == rules && e.parent == parent && e.attrs == *attrs)
+            .then(|| (e.stamp, e.result.clone()))
+    })
+}
+
+/// Keep `result` as `node`'s fold; the new stamp.
+pub(crate) fn custom_keep(node: &Rc<Node>, attrs: &AttrMap, rules: u64, parent: u64, result: Arc<CustomProperties>) -> u64 {
+    CUSTOM.with(|m| {
+        let mut m = m.borrow_mut();
+        m.next += 1;
+        let stamp = m.next;
+        if m.entries.len() >= 8192 {
+            m.entries.retain(|_, e| e.node.strong_count() > 0);
+        }
+        m.entries.insert(
+            Rc::as_ptr(node) as usize,
+            CustomEntry { node: Rc::downgrade(node), attrs: attrs.clone(), rules, parent, stamp, result },
+        );
+        stamp
+    })
+}
 
 pub(crate) type PaintMap = HashMap<usize, SvgPaintStyle>;
 

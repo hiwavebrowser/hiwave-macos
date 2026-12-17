@@ -25564,9 +25564,13 @@ impl layout_ctx::LayoutCtx {
         let mut chain: Vec<Rc<Node>> = Vec::new();
         let mut at = Some(node.clone());
         let mut base: Arc<CustomProperties> = Arc::default();
+        // SVG-CUSTOM-PROPS-MEMO: the stamp of `base`'s fold (0: the top), while it is known.
+        let keep = rules.vars_local && registered_props::current().is_none();
+        let mut parent_stamp: Option<u64> = keep.then_some(0);
         while let Some(n) = at {
             if let Some(known) = memo.get(&n.id.raw()) {
                 base = known.clone();
+                parent_stamp = parent_stamp.and_then(|_| svg_prepass::custom_stamp(&n));
                 break;
             }
             at = n.parent();
@@ -25577,6 +25581,14 @@ impl layout_ctx::LayoutCtx {
         let external = rules.external.upgrade();
         for n in chain.into_iter().rev() {
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
+            if let Some((stamp, kept)) =
+                parent_stamp.and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules.id, parent))
+            {
+                base = kept;
+                parent_stamp = Some(stamp);
+                memo.insert(n.id.raw(), base.clone());
+                continue;
+            }
             #[cfg(test)]
             SVG_CUSTOM_FOLDS.with(|c| c.set(c.get() + 1));
             let keyed = KeyedElement::of(tag_name, attributes);
@@ -25628,6 +25640,9 @@ impl layout_ctx::LayoutCtx {
                 &inline_decls,
             );
             base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
+            if let Some(parent) = parent_stamp {
+                parent_stamp = Some(svg_prepass::custom_keep(&n, attributes, rules.id, parent, base.clone()));
+            }
             memo.insert(n.id.raw(), base.clone());
         }
         base
@@ -25735,6 +25750,13 @@ impl layout_ctx::LayoutCtx {
         let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
         let reads_state = selectors().any(|selector| STATE.iter().any(|t| selector.contains(t)));
+        let vars_selectors_local = vars.iter().all(|(_, source, index, ..)| {
+            let selector = match *source {
+                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
+                SheetRef::External(i) => &external[i].rules[*index].selector,
+            };
+            !NON_LOCAL.iter().any(|t| selector.contains(t))
+        });
         let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
@@ -25768,6 +25790,8 @@ impl layout_ctx::LayoutCtx {
             layered,
             paint,
             vars,
+            id: svg_prepass::next_rules_id(),
+            vars_local: !vars_read_state && vars_selectors_local,
             local,
             reads_state,
             vars_read_state,
@@ -25834,6 +25858,10 @@ pub(crate) struct SvgPaintRules {
     vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
+    /// SVG-CUSTOM-PROPS-MEMO: a number for this set of rules, and whether no custom-property
+    /// rule reads more than the element and its ancestors, nor any element state.
+    pub(crate) id: u64,
+    pub(crate) vars_local: bool,
     /// A paint rule reads element state (CH2.E19).
     pub(crate) reads_state: bool,
     /// SVG-ATTR-VAR: a custom-property rule reads element state; the paint
