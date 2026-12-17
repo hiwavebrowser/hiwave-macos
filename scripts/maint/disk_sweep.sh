@@ -325,7 +325,7 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
   # A stale fetch only makes the newest landed batch older, so more runs count as not landed: safe. When no batch
   # merge can be read, no run is touched (fail closed).
   LANDED=$(git -C "$REPO" log "$DEV_REF" --first-parent --merges -n 500 --format=%s 2>/dev/null \
-    | sed -n 's|^Merge pull request #[0-9]* from [^ /]*/batch/\([0-9][0-9]*\)$|\1|p' | sort -n | tail -2 | tr '\n' ' ')
+    | sed -n 's|^Merge pull request #[0-9]* from [^ /]*/batch/\([0-9][0-9]*\)[a-z]*$|\1|p' | sort -n | tail -2 | tr '\n' ' ')
   NEWEST_LANDED=$(echo $LANDED | awk '{print $NF}')
   if [ -z "$NEWEST_LANDED" ]; then
     log "SKIP gate store runs: no landed batch could be read from $REPO $DEV_REF; no run is touched"
