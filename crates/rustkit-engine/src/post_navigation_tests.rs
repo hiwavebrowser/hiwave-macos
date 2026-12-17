@@ -131,7 +131,8 @@ fn answer(mut stream: std::net::TcpStream) {
         )
     };
     let out = if let Some(case) = path.strip_prefix("/p/") {
-        reply(200, "", &form_page(case))
+        let port = header("host").and_then(|h| h.rsplit_once(':').map(|(_, p)| p.to_string())).unwrap_or_default();
+        reply(200, "", &form_page(case, &port))
     } else if method == "POST" && path == "/redir" {
         let code: u16 = query.strip_prefix("code=").and_then(|c| c.parse().ok()).unwrap_or(302);
         reply(code, "Location: /after\r\n", "moved")
@@ -167,7 +168,7 @@ fn answer(mut stream: std::net::TcpStream) {
 
 /// The page Chrome was given: one form, auto-clicked by its script, to `/echo` for the three
 /// encodings or to `/redir?code=N` for a redirect.
-fn form_page(case: &str) -> String {
+fn form_page(case: &str, port: &str) -> String {
     // The submitter's own formenctype wins over the form's enctype (Chrome 148, measured).
     if let Some((enctype, formenctype)) = match case {
         "fencplain" => Some(("", "text/plain")),
@@ -187,10 +188,15 @@ fn form_page(case: &str) -> String {
     };
     let action = match case {
         "urlenc" | "multipart" | "textplain" => "/echo".to_string(),
+        // #1998 R2: to another origin (the same server as `localhost`), as a login posts to its auth host.
+        "cross303" => format!("http://localhost:{port}/redir?code=303"),
+        "noref303" => "/redir?code=303".to_string(),
         code => format!("/redir?code={code}"),
     };
+    // #1998 R2: a page with `no-referrer` posts with `Origin: null`.
+    let head = if case == "noref303" { "<head><meta name=\"referrer\" content=\"no-referrer\"></head>" } else { "" };
     format!(
-        "<!doctype html><html><body><form method=\"post\" action=\"{action}\"{enctype}>\n\
+        "<!doctype html><html>{head}<body><form method=\"post\" action=\"{action}\"{enctype}>\n\
 <input name=\"a\" value=\"x y\"><input name=\"b\" value=\"\u{e9}&amp;=;\"><input type=\"hidden\" name=\"h\" value=\"\">\n\
 <textarea name=\"t\">l1\nl2</textarea><input type=\"checkbox\" name=\"c\" checked><input type=\"checkbox\" name=\"d\">\n\
 <input type=\"submit\" id=\"go\" name=\"go\" value=\"Go\"></form>\n\
@@ -296,6 +302,38 @@ fn a_post_redirected_by_307_reaches_the_server_as_in_chrome() {
 #[test]
 fn a_post_redirected_by_308_reaches_the_server_as_in_chrome() {
     check("308", CHROME_308);
+}
+
+/// The Origin the server saw on the request the redirect led to (`origin=` in the echo).
+fn origin_after(case: &str) -> String {
+    let port = serve();
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let page = Url::parse(&format!("http://127.0.0.1:{port}/p/{case}")).unwrap();
+    rt.block_on(engine.load_url(view, page)).expect("the form page loads");
+    let next = engine.take_script_navigation(view).expect("the click on the submit button asked for a navigation");
+    rt.block_on(engine.load_url(view, Url::parse(&next).unwrap())).expect("the submission loads");
+    let got = engine
+        .execute_script(view, "encodeURIComponent(document.getElementById('r') ? document.getElementById('r').textContent : 'NO ECHO PAGE')")
+        .unwrap();
+    let got = decode(got.trim_start_matches("String(\"").trim_end_matches("\")"));
+    assert!(got.contains("path=/after"), "{case}: the redirect was not followed: {got}");
+    got.lines().find_map(|l| l.strip_prefix("origin=")).unwrap_or("missing").to_string()
+}
+
+/// #1998 R2: a form POST navigation keeps no Origin past a 303, whether it posted to another origin
+/// (a login to its auth host) or from a `no-referrer` page (`Origin: null` on the POST). Only a cors
+/// request keeps it. Chrome 148: docs/diagnostics/2026-12-17/form-redirect-origin (`cross-303`,
+/// `noref-same-303`).
+#[test]
+fn a_cross_origin_form_post_redirected_by_303_sends_no_origin() {
+    assert_eq!(origin_after("cross303"), "None");
+}
+
+#[test]
+fn a_no_referrer_form_post_redirected_by_303_sends_no_origin() {
+    assert_eq!(origin_after("noref303"), "None");
 }
 
 // ---- An armed POST belongs to the one load it was armed for ---------------------------------
