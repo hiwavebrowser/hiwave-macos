@@ -474,8 +474,9 @@ fn identity_script(user_agent: &str) -> String {
     include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
 }
 
-/// `navigator.language` and `navigator.languages` from the host's languages (rustkit_common::locale, LOCALE-FROM-HOST): the
-/// same list the `Accept-Language` header is made of. `languages` is one frozen array, as Chrome's is.
+/// `navigator.language` and `navigator.languages` from the host's languages (rustkit_common::locale, LOCALE-FROM-HOST): the OS
+/// list as Chrome reports it, no base languages (only the `Accept-Language` header adds those). `languages` is one frozen
+/// array, as Chrome's is.
 fn languages_script() -> String {
     let langs = rustkit_common::locale::navigator_languages();
     // BCP 47 tags hold only ASCII letters, digits and `-`: a Rust debug string is a JS string literal for them.

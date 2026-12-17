@@ -2,9 +2,9 @@
 //! `navigator.language` / `navigator.languages`, the `Accept-Language` request header, and (when the engine's own Intl takes
 //! over, INTL-ON) Intl's default locale. Nothing else may spell a language.
 //!
-//! Shape (Chrome 148.0.7778.216, measured): the list is the OS preferred languages in order; each regional tag is followed by its
-//! base language unless that is already listed (`en-GB` is `en-GB, en`; `fr-FR, en-US` is `fr-FR, fr, en-US, en`). The header
-//! gives the first entry no q and each later one q 0.9, 0.8, ... down to 0.1 (`fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`).
+//! Shape (Chrome 148.0.7778.216, measured): `navigator.languages` is the OS preferred languages in order (`en-GB` is `["en-GB"]`).
+//! The header follows each regional tag with its base language unless that is already listed (`en-GB` is `en-GB,en;q=0.9`;
+//! `fr-FR, en-US` is `fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`): the first entry has no q, each later one q 0.9, 0.8, ... down to 0.1.
 //!
 //! Not pinned (needs Chrome on a Mac): how Chrome canonicalizes tags it has no UI locale for (`ja-JP` gave `ja`, script tags such
 //! as `zh-Hans-CN`), where the base language lands when two listed variants share it (`en-GB, en-US`), and what it does with a
@@ -87,9 +87,10 @@ pub fn expand(list: &[String]) -> Vec<String> {
     out
 }
 
-/// `navigator.languages`: the host languages, expanded.
+/// `navigator.languages`: the host languages as they are, as Chrome reports them (`en-GB` is `["en-GB"]`; the header adds the
+/// base language, this list does not).
 pub fn navigator_languages() -> Vec<String> {
-    expand(&host_languages())
+    host_languages()
 }
 
 /// `navigator.language`: the first of them.
@@ -113,9 +114,9 @@ pub fn accept_language_for(languages: &[String]) -> String {
     out
 }
 
-/// The `Accept-Language` header the host's languages give.
+/// The `Accept-Language` header the host's languages give: the list [`navigator_languages`] returns, expanded with base languages.
 pub fn accept_language() -> String {
-    accept_language_for(&navigator_languages())
+    accept_language_for(&expand(&host_languages()))
 }
 
 #[cfg(test)]
@@ -177,7 +178,7 @@ mod tests {
     fn what_a_page_and_a_server_see_come_from_one_list() {
         set_host_languages(Some(tags(&["en_GB.UTF-8", "fr-FR"])));
         assert_eq!(host_languages(), tags(&["en-GB", "fr-FR"]));
-        assert_eq!(navigator_languages(), tags(&["en-GB", "en", "fr-FR", "fr"]));
+        assert_eq!(navigator_languages(), tags(&["en-GB", "fr-FR"]), "Chrome's list is the OS list: no base languages");
         assert_eq!(navigator_language(), "en-GB");
         assert_eq!(accept_language(), "en-GB,en;q=0.9,fr-FR;q=0.8,fr;q=0.7");
         set_host_languages(Some(Vec::new()));
