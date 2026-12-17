@@ -100,7 +100,7 @@ def test_the_receipt_reaches_the_job_summary():
 
 
 def test_the_lane_runs_where_the_batch_gate_does_not():
-    # Batch-level CI (Pete 2026-11-13, #1125) ran the heavy lane on the batch
+    # Batch-level CI (the owner, 2026-11-13, #1125) ran the heavy lane on the batch
     # PR; TEST-CADENCE (2026-12-17) moved it off pull requests altogether: the
     # batch gate runs the same crates' suites on the very tree that lands. It
     # still runs on push to master/main, the daily schedule and dispatch.

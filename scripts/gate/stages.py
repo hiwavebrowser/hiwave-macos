@@ -51,6 +51,7 @@ SUITES = [  # name, cargo args, timeout s
     ("compositor", "test -p rustkit-compositor", 1800),
     ("shell", "test -p hiwave-shell", 1800),
     ("pcpar", "test -p parity-capture", 1800),
+    ("http", "test -p rustkit-http --lib", 1800),           # TEST-CADENCE: ran only in Develop Compile, now compile-only
     ("image", "test -p rustkit-image --lib", 1800),         # TEST-CADENCE: was only in the batch-PR CI render-suites
     ("viewhost", "test -p rustkit-viewhost --lib", 1800),   # TEST-CADENCE: likewise
     # TEST-CADENCE (2026-12-17): the app crate once per batch; the x3 flake hunt runs in the nightly
@@ -1071,14 +1072,74 @@ RW_FULL_PATHS = (
     "crates/rustkit-engine/src/page_protocol.rs",
     "crates/rustkit-engine/src/presenter.rs",
     "crates/rustkit-engine/src/text_input.rs",
+    "crates/rustkit-engine/src/select_popup",      # select_popup*.rs
+    "crates/rustkit-engine/src/tab_focus.rs",
+    "crates/rustkit-engine/src/drag_drop.rs",
+    "crates/rustkit-engine/src/window_scroll.rs",
+    "crates/rustkit-engine/src/selection.rs",
+    "crates/rustkit-engine/src/frame_stages.rs",
+    "crates/rustkit-engine/src/wgate.rs",
     "tools/real_window/",
     "scripts/gate/rw_smoke.txt",
 )
+# Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
+RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
+# rustkit-engine's lib.rs is mostly not input code: it calls for the full set only when a changed line (git diff -U0,
+# new side) falls inside one of these functions in the candidate's lib.rs. (`git diff -W` is no use: git has no Rust
+# function rule, so it widens a hunk to the whole impl block.)
+RW_ENGINE_LIB = "crates/rustkit-engine/src/lib.rs"
+RW_ENGINE_LIB_FNS = ("scroll_view", "wheel_at", "wheel_phase_at", "focus_at_point", "mouse_down_at_point",
+                     "mouse_move_at_point")
 
 
 def rw_full_paths(paths) -> list[str]:
-    """The changed paths that call for the full real-window set."""
-    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in RW_FULL_PATHS))
+    """The changed paths that call for the full real-window set (lib.rs is judged by its hunks, rw_lib_hunks)."""
+    return sorted(p for p in paths if any(p == r or p.startswith(r) for r in RW_FULL_PATHS)
+                  or p.rsplit("/", 1)[-1] in RW_FULL_NAMES)
+
+
+def fn_spans(text: str, names) -> dict:
+    """{name: (first line, last line)} (1-based) of each `fn name` in Rust source, by brace depth from its line.
+    A name found more than once spans from its first definition to its last one's end; an unbalanced body runs
+    to the end of the file (the safe side)."""
+    lines = text.splitlines()
+    out = {}
+    for name in names:
+        pat = re.compile(r"\bfn\s+%s\b" % re.escape(name))
+        for i, line in enumerate(lines):
+            if not pat.search(line):
+                continue
+            depth, opened, end = 0, False, len(lines)
+            for j in range(i, len(lines)):
+                code = lines[j].split("//", 1)[0]
+                depth += code.count("{") - code.count("}")
+                opened = opened or "{" in code
+                if opened and depth <= 0:
+                    end = j + 1
+                    break
+                if not opened and code.rstrip().endswith(";"):
+                    end = j + 1   # a declaration without a body
+                    break
+            lo, hi = out.get(name, (i + 1, end))
+            out[name] = (min(lo, i + 1), max(hi, end))
+    return out
+
+
+def changed_new_lines(diff_u0: str) -> list[tuple[int, int]]:
+    """[(first, last)] new-side line ranges of a `git diff -U0`; a pure deletion is the line it sits at."""
+    out = []
+    for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", diff_u0, re.M):
+        start, count = int(m.group(1)), int(m.group(2) or "1")
+        out.append((start, start + max(count, 1) - 1))
+    return out
+
+
+def rw_lib_hunks(diff_u0: str, head_text: str) -> list[str]:
+    """The RW_ENGINE_LIB_FNS that a changed line of lib.rs falls inside."""
+    spans = fn_spans(head_text, RW_ENGINE_LIB_FNS)
+    ranges = changed_new_lines(diff_u0)
+    return [f for f in RW_ENGINE_LIB_FNS if f in spans
+            and any(a <= spans[f][1] and b >= spans[f][0] for a, b in ranges)]
 
 
 def resolve_rw_set(ctx) -> str:
@@ -1093,6 +1154,13 @@ def resolve_rw_set(ctx) -> str:
         b.rw_set = "full"
         return "full"
     hits = rw_full_paths(paths)
+    if RW_ENGINE_LIB in paths:
+        try:
+            fns = rw_lib_hunks(git(ctx, "diff", "-U0", b.base, "HEAD", "--", RW_ENGINE_LIB),
+                               git(ctx, "show", "HEAD:" + RW_ENGINE_LIB))
+        except (RuntimeError, OSError):
+            fns = ["(diff unreadable)"]
+        hits += ["%s: %s" % (RW_ENGINE_LIB, f) for f in fns]
     b.rw_set = "full" if hits else "smoke"
     ctx.note("real window: rw_set auto -> %s%s" % (b.rw_set, (" (%s)" % ", ".join(hits[:6])) if hits else
                                                     " (no app or event-loop path changed)"))

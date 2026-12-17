@@ -25,6 +25,10 @@ def batch(extra=""):
 
 
 class Smoke(unittest.TestCase):
+    def test_rustkit_http_is_a_gate_suite(self):
+        # its lib tests ran only in Develop Compile, which is compile-only since TEST-CADENCE
+        self.assertIn(("http", "test -p rustkit-http --lib", 1800), stages.SUITES)
+
     def test_the_smoke_set_is_known_to_the_driver(self):
         smoke = stages.rw_smoke_checks()
         self.assertGreaterEqual(len(smoke), 8)
@@ -90,12 +94,38 @@ class Smoke(unittest.TestCase):
                                ("crates/rustkit-engine/src/presenter.rs", "full"),
                                ("crates/rustkit-viewhost/src/input_queue.rs", "full"),
                                ("tools/real_window/driver.py", "full"),
+                               ("crates/rustkit-engine/src/select_popup_engine.rs", "full"),
+                               ("crates/rustkit-engine/src/tab_focus.rs", "full"),
+                               ("crates/rustkit-engine/src/drag_drop.rs", "full"),
+                               ("crates/rustkit-engine/src/window_scroll.rs", "full"),
+                               ("crates/rustkit-engine/src/selection.rs", "full"),
+                               ("crates/rustkit-engine/src/frame_stages.rs", "full"),
+                               ("crates/rustkit-engine/src/wgate.rs", "full"),
+                               ("Cargo.lock", "full"),
+                               ("crates/rustkit-css/Cargo.toml", "full"),
                                ("", "smoke")):
                 stages.git = lambda ctx, *a, check=True, d=diff: d
                 ctx = Ctx(batch())
                 self.assertEqual(stages.resolve_rw_set(ctx), want, diff)
                 self.assertEqual(ctx.batch.rw_set, want)
                 self.assertIn("rw_set auto -> " + want, ctx.notes[0])
+
+            # rustkit-engine lib.rs: full only when a changed line is inside an input or scroll entry point
+            lib = "crates/rustkit-engine/src/lib.rs"
+            src = ("impl Engine {\n"                           # 1
+                   "    pub fn layout_now(&mut self) {\n"      # 2
+                   "        let x = 1;\n"                      # 3
+                   "    }\n"                                   # 4
+                   "    pub fn wheel_at(&mut self, x: f32) {\n"  # 5
+                   "        if x > 0.0 { self.y(); }\n"        # 6
+                   "    }\n"                                   # 7
+                   "}\n")                                      # 8
+            for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", "full"), ("@@ -3 +3 @@\n-a\n+b\n", "smoke"),
+                               ("@@ -2,0 +3,2 @@\n+a\n+b\n", "smoke"), ("@@ -7,2 +7,0 @@\n-a\n-b\n", "full")):
+                def fake(ctx, *a, check=True, hunk=hunk):
+                    return hunk if "-U0" in a else src if a[0] == "show" else lib
+                stages.git = fake
+                self.assertEqual(stages.resolve_rw_set(Ctx(batch())), want, hunk)
 
             def boom(ctx, *a, check=True):
                 raise RuntimeError("no such revision")

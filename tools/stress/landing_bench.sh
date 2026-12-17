@@ -14,7 +14,7 @@
 # Each scored run is added to SERIES, then `trend.py check` prints one report line per suite and a TREND line
 # when several landings in a row got worse or the rolling median is falling (the caller posts TREND lines).
 #
-# Pete's rule (2026-12-17): a single landing's or PR's dip never holds anything and never triggers a rerun; these
+# The owner's rule (2026-12-17): a single landing's or PR's dip never holds anything and never triggers a rerun; these
 # numbers are report-only. The caller wraps this in gate_busy.sh's timed-run rules (quiet machine, CI checked);
 # a run set aside there is simply missing from the series. Always exits 0 unless the arguments are wrong.
 set -u

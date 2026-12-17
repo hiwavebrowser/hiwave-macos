@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Benchmark TREND check over develop landings (TEST-CADENCE, Pete 2026-12-17).
+"""Benchmark TREND check over develop landings (TEST-CADENCE, the owner 2026-12-17).
 
-The rule: one PR's or one landing's benchmark dip never holds anything and never triggers a rerun (Pete's example:
+The rule: one PR's or one landing's benchmark dip never holds anything and never triggers a rerun (the owner's example:
 census2x 54,305 -> 53,500). Benchmark numbers on a PR and on a landing are report-only. What this file adds is the
 other half: when several landings in a row get worse, or the rolling series is clearly heading down, it prints a
 TREND row naming the landing range, so someone bisects it. Correctness losses (a lost PASS, a SMOKE FAIL, a lost

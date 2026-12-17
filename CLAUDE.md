@@ -237,7 +237,7 @@ Rules of the gate:
   landing, so `develop` equals what was tested.
 - A number that looks too good is checked before it is reported.
 - The batch report says what was not verified.
-- **Benchmarks are report-only** (Pete, 2026-12-17). A single PR's or
+- **Benchmarks are report-only** (the owner, 2026-12-17). A single PR's or
   landing's benchmark or score dip (census2x 54,305 -> 53,500) never holds
   the PR and never triggers a rerun. Every develop landing runs the
   benchmark set (`tools/stress/landing_bench.sh`); `tools/stress/trend.py`

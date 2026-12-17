@@ -277,27 +277,78 @@ class Need(unittest.TestCase):
         (self.run / name).write_text(text)
 
     def test_a_quiet_batch_skips(self):
-        self.table(self.QUIET)
-        self.assertEqual(rs_pair.need_reasons(self.run, self.batch(), ["crates/rustkit-css/src/lib.rs"]), [])
+        self.table(self.full())
+        self.assertEqual(self.reasons(changed=["crates/rustkit-css/src/lib.rs"]), [])
 
     def test_a_mover_a_candidate_only_cut_or_a_replay_mover_needs_it(self):
         self.table(self.QUIET + self.MOVER)
-        self.assertIn("yahoo", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+        self.assertIn("yahoo", " ".join(self.reasons()))
         self.table(self.QUIET + self.CAND)
-        self.assertIn("ebay", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+        self.assertIn("ebay", " ".join(self.reasons()))
         self.table(self.QUIET)
         (self.run / "times.txt").write_text("[01:02:03] NOTE-JUDGE A/B replay cnn: moved -> bisect with bins/pc-after<pr>\n")
-        self.assertIn("cnn", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+        self.assertIn("cnn", " ".join(self.reasons()))
 
     def test_no_ab_table_needs_it(self):
-        self.assertIn("no A/B table", " ".join(rs_pair.need_reasons(self.run, self.batch(), [])))
+        self.assertIn("no A/B table", " ".join(self.reasons()))
 
     def test_a_request_path_change_a_default_flip_or_always_needs_it(self):
         self.table(self.QUIET)
-        self.assertIn("request paths", " ".join(rs_pair.need_reasons(
-            self.run, self.batch(), ["crates/rustkit-http/src/client.rs"])))
-        self.assertIn("#7", " ".join(rs_pair.need_reasons(self.run, self.batch(member="default_flip = true"), [])))
-        self.assertIn("always", " ".join(rs_pair.need_reasons(self.run, self.batch('rs_pair = "always"'), [])))
+        self.assertIn("request paths", " ".join(self.reasons(changed=["crates/rustkit-http/src/client.rs"])))
+        self.assertIn("#7", " ".join(self.reasons(self.batch(member="default_flip = true"))))
+        self.assertIn("always", " ".join(self.reasons(self.batch('rs_pair = "always"'))))
+
+    # Fail closed (R2 on #2007): any A/B evidence short of a full, scored table means NEEDED.
+    SITES = ["msn", "yahoo", "ebay"]
+
+    def reasons(self, batch=None, changed=(), sites=None):
+        return rs_pair.need_reasons(self.run, batch or self.batch(), list(changed),
+                                    self.SITES if sites is None else sites)
+
+    def full(self):
+        return "".join(self.QUIET.replace("msn         ", s.ljust(12)) for s in self.SITES)
+
+    def test_a_full_quiet_table_skips(self):
+        self.table(self.full())
+        self.assertEqual(self.reasons(), [])
+
+    def test_a_table_with_no_rows_needs_it(self):
+        self.table("clock: pinned\n")
+        self.assertIn("no rows", " ".join(self.reasons()))
+
+    def test_fewer_rows_than_the_site_set_needs_it(self):
+        self.table(self.QUIET)
+        why = " ".join(self.reasons())
+        self.assertIn("not compared", why)
+        self.assertIn("yahoo", why)
+
+    def test_a_not_comparable_site_is_not_a_row(self):
+        self.table(self.full().replace(self.full().splitlines()[2] + "\n", "") +
+                   "ebay         NOT COMPARABLE (A0 settle cut; B1 settle cut)\n")
+        self.assertIn("ebay", " ".join(self.reasons()))
+
+    def test_an_unscored_row_needs_it(self):
+        self.table(self.full().replace("within A 0.00%", "within A n/a%", 1))
+        self.assertIn("unscored", " ".join(self.reasons()))
+
+    def test_an_unreadable_site_set_needs_it(self):
+        self.table(self.full())
+        self.assertIn("site set", " ".join(rs_pair.need_reasons(self.run, self.batch(), [], None)))
+
+    def test_any_exception_in_need_prints_needed_and_exits_0(self):
+        orig = rs_pair.need_reasons
+        rs_pair.need_reasons = lambda *a, **k: 1 / 0
+        cfg = self.run / "b.toml"
+        cfg.write_text('number = 1\nbase = "%s"\nbase_tree = "%s"\nworktree = "/x"\n[[member]]\npr = 7\nhead = "%s"\n'
+                       % ("a" * 40, "b" * 40, "c" * 40))
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = rs_pair.main(["need", str(self.run), "--config", str(cfg), "--worktree", str(self.run)])
+        finally:
+            rs_pair.need_reasons = orig
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.getvalue().startswith("RS-PAIR NEEDED"), out.getvalue())
 
     def test_rs_pair_parses_and_refuses_other_values(self):
         self.assertEqual(self.batch().rs_pair, "auto")

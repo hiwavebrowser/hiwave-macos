@@ -19,7 +19,7 @@ def trends(lines):
     return [l for l in lines if l.startswith("TREND")]
 
 
-def test_petes_single_dip_never_fires(tmp_path):
+def test_the_owners_example_single_dip_never_fires(tmp_path):
     p = series(tmp_path, [54305, 54290, 54320, 54305, 53500])
     out = trend.check(p, {}, None)
     assert trends(out) == []
