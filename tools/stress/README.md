@@ -284,8 +284,9 @@ how. How each engine is observed:
   `sandbox deny log (canary seen)`. When the canary is not seen (the log
   cannot be read, or the machine does not report sandbox denials, as on
   some laptops) the check says nothing either way and is not listed. For
-  Ladybird this is the control's evidence: its network helper is refused
-  by the sandbox directly, and its page-level request log does not show it.
+  Ladybird this is meant to be the control's evidence: its network helper
+  is refused by the sandbox directly, and its page-level request log does
+  not show it (pending acceptance run).
 - **positive control**: `--suite control` serves a page that tries one
   off-machine fetch (TEST-NET-3) and then reports a score. It must end
   `invalid` on every engine; run it when the harness or the app's logging
