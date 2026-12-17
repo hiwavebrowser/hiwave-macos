@@ -60,7 +60,7 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 | WPT, our gate (349 CSS reftests, exact-pixel rule) | 103 pass, 143 fail, 59 unproven, 25 skip, 19 error | Chrome 159 (wpt.fyi stable): 315 / 347 of these tests pass | wpt.fyi nightly: 292 / 346 pass | same tests, different runner and pass rule; not strictly comparable | 2026-12-16 / `822b990a8` |
 | WPT, full suite | not measured | Chrome 159 (wpt.fyi stable): 97.2% of subtests | wpt.fyi nightly: 96.8% of subtests | no | wpt.fyi runs of 2026-12-16 |
 | Speedometer 3.1, headless (higher is better) | 1.88 (median of 5) | 44.99 (median of 3, 2026-11-12/13) | not measured | yes | 2026-12-16 / `116c462f2` |
-| MotionMark 1.3.2, headless (higher is better) | 285.6 and 286.6 (2 runs) | 8,082 (median of 3, 2026-11-12/13) | not measured | yes | 2026-12-16 / `116c462f2` |
+| MotionMark 1.3.2, headless (higher is better) | 290.2 (median of 3, 287.9-396.4) | 12,068 (median of 3, 12,057-12,142; same machine, aftermath) | not measured | yes ([MOTIONMARK-GAP](docs/diagnostics/2026-12-17/MOTIONMARK-GAP.md)) | 2026-12-16 / `f796aeefa` |
 | JetStream 2.2 | no score: the last run stopped at `first-inspector-code-load` | 433.89 (median of 3, 2026-11-12/13) | not measured | no HiWave score to compare | 2026-12-15 / `8ad46e977` |
 | Census2x, our own benchmark (100 = Chrome's speed) | 25.67 (per-run scores 25.46, 25.41, 25.48; spread 0.9%) | 100 by definition | not measured | yes | 2026-12-16 / `153990ebf` |
 | Everyday tasks, replayed (home-page tasks only) | 7 / 11 | 10 / 11 | not measured | yes | 2026-12-16 / PR #1950 branch build |
