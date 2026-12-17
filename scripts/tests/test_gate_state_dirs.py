@@ -142,6 +142,18 @@ class LanesCase(RunnerCase):
         _, queue = self.run_one_job({})
         self.assertIn("nofile 10240", (queue / "done/j1.log").read_text())
 
+    def test_jobs_build_without_incremental_state(self):
+        """KEEP-RULES 2026-12-17 (approved): lane builds run with CARGO_INCREMENTAL=0 (incremental dirs were
+        ~3-13 GB per lane target); a job may still set its own, and AFTERMATH_LANES_INCREMENTAL overrides it."""
+        self.job = JOB + 'echo "incr=${CARGO_INCREMENTAL-unset}"\n'
+        env = {k: v for k, v in os.environ.items() if k != "CARGO_INCREMENTAL"}
+        os.environ.pop("CARGO_INCREMENTAL", None)
+        try:
+            _, queue = self.run_one_job({})
+        finally:
+            os.environ.clear(); os.environ.update(env)
+        self.assertIn("incr=0", (queue / "done/j1.log").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -204,11 +204,51 @@ class DiskSweep(unittest.TestCase):
             self.assertFalse((fx.run_old / sub).exists(), sub)
             self.assertTrue((fx.run_live / sub).exists(), "the running gate's batch is never touched: " + sub)
             self.assertTrue((fx.run_lane / sub).exists(), "a running lane job's batch is never touched: " + sub)
-            self.assertTrue((fx.run_new / sub).exists(), "a run under 7 days old stays: " + sub)
+            self.assertTrue((fx.run_new / sub).exists(), "a run written today stays: " + sub)
         for keep in ("logs", "state.json", "times.txt", "batch.toml", "results.json"):
             self.assertTrue((fx.run_old / keep).exists(), keep)
         # Every deletion is logged with its size.
         self.assertRegex(log, r"DELETE .*target .*KB .*old-task/target")
+
+    def test_runs_keep_2_days_but_the_last_two_landed_and_unlanded_batches_stay(self):
+        """KEEP-RULES 2026-12-17: runs/ heavy subdirs go after 2 days idle, not 7. A landed batch has a bank
+        entry; the two newest landed batches and any batch numbered past the newest landed one (not landed yet)
+        keep their runs whole. bank/ itself is never touched."""
+        fx = self.fx
+        runs, bank = fx.store / "runs", fx.store / "bank"
+        made = {}
+        for name in ("batch240", "batch241", "batch242", "batch242-try1", "batch243", "batch239-try1", "pr-run"):
+            r = runs / name
+            for sub in ("bins", "ab", "logs"):
+                (r / sub).mkdir(parents=True)
+                (r / sub / "f").write_bytes(b"y" * 4096)
+            age(r, 3 * DAY)
+            made[name] = r
+        for name in ("batch238", "batch240", "batch241", "batch242"):
+            (bank / name).mkdir(parents=True)
+            (bank / name / "results.json").write_text("{}")
+            age(bank / name, 30 * DAY)
+        r = sweep(fx)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        gone = lambda n: not (made[n] / "bins").exists() and not (made[n] / "ab").exists()
+        whole = lambda n: (made[n] / "bins").exists() and (made[n] / "ab").exists()
+        self.assertTrue(gone("batch240"), "landed, idle 3 days, not one of the two newest landed")
+        self.assertTrue(gone("batch239-try1"), "an older try that never landed, idle 3 days")
+        self.assertTrue(gone("pr-run"), "a run not named batchNNN: the 2-day rule alone")
+        for n in ("batch241", "batch242", "batch242-try1"):
+            self.assertTrue(whole(n), n + " belongs to one of the two newest landed batches")
+        self.assertTrue(whole("batch243"), "not landed yet (past the newest bank entry)")
+        for n in made:
+            self.assertTrue((made[n] / "logs" / "f").exists(), "logs always stay: " + n)
+        for n in ("batch238", "batch240", "batch241", "batch242"):
+            self.assertTrue((bank / n / "results.json").exists(), "bank/ is never touched: " + n)
+        self.assertTrue((fx.run_new / "bins").exists(), "a run written today stays")
+
+    def test_the_run_idle_age_is_a_setting(self):
+        fx = self.fx
+        r = sweep(fx, DISK_SWEEP_RUN_IDLE_MIN="20160")   # 14 days: batch100 (8 days idle) stays
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((fx.run_old / "bins").exists())
 
     def test_worktree_report_labels_and_symlinks(self):
         fx = self.fx
