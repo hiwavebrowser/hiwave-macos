@@ -1,8 +1,10 @@
-"""Seeded generator of small JavaScript programs for the shell contract.
+"""Seeded generator of JavaScript programs for the shell contract.
 
-Each source is one expression. The shell file wraps it in `print`, which is
-the same wrap sg-diff uses, so a saved `*_cases.json` replays there. A program
-is kept only when Node finishes it twice in under a second with the same output.
+Each source is one expression, larger than a single block: extra functions,
+bounded loops, and string operations on top of the base shape. The shell file
+wraps it in `print`, which is the same wrap sg-diff uses, so a saved
+`*_cases.json` replays there. A program is kept only when Node finishes it
+twice in under a second with the same output.
 
     python tools/sg-fuzz/sg_fuzz.py --seed 1 --count 20 --out tools/sg-fuzz/sample_cases.json
 """
@@ -25,6 +27,57 @@ NODE_SHELL = REPO / "tools" / "sg" / "node_shell.js"
 def shell_program(src: str) -> str:
     """The file the shell runs: print the expression, then the shell records the end."""
     return "print((\n" + src + "\n))\n"
+
+
+def _fn_block(name: str, a: int, b: int, n: int) -> list[str]:
+    return [
+        f"  function {name}(x) {{",
+        f"    let y = x + {a};",
+        "    const z = y;",
+        f"    if (z >= {b}) {{",
+        f"      y = z + {n};",
+        "    }",
+        "    return y;",
+        "  }",
+        f"  acc = {name}(acc);",
+    ]
+
+
+def _for_block(name: str, a: int, b: int, n: int) -> list[str]:
+    return [
+        f"  let {name} = [{a}, {b}, {n}];",
+        f"  for (let i = 0; i < {n}; i++) {{",
+        f"    acc = acc + {name}[i % 3];",
+        "  }",
+    ]
+
+
+def _extra(rng: random.Random, k: int) -> list[str]:
+    """One more block. Loop limits stay a literal 0..3. No clocks."""
+    n = rng.randrange(0, 4)
+    a = rng.randint(-2, 5)
+    b = rng.randint(0, 5)
+    word = rng.choice(["ab", "cd", "xy"]) * rng.randint(2, 5)
+    cut = rng.randrange(0, 2)
+    name = f"p{k}"
+    kind = rng.randrange(0, 4)
+    if kind == 0:
+        return _fn_block(name, a, b, n)
+    if kind == 1:
+        return _for_block(name, a, b, n)
+    if kind == 2:
+        return [
+            f'  let {name} = "{word}";',
+            f"  acc = acc + {name}.slice(0, {cut}).length;",
+        ]
+    return [
+        f'  let {name} = {{k: {a}, s: "{word}"}};',
+        "  try {",
+        f"    acc = acc + {name}.k + {name}.s.slice(0, {cut}).length;",
+        "  } catch (e) {",
+        "    acc = acc + 1;",
+        "  }",
+    ]
 
 
 def _one(rng: random.Random) -> str:
@@ -63,9 +116,13 @@ def _one(rng: random.Random) -> str:
         "  } catch (e) {",
         "    acc = extra;",
         "  }",
-        "  return acc;",
-        "})()",
     ]
+    lines.extend(_fn_block("more", rng.randint(-2, 4), rng.randint(0, 4), rng.randrange(0, 4)))
+    lines.extend(_for_block("moreArr", rng.randint(-2, 4), rng.randint(0, 4), rng.randrange(0, 4)))
+    for k in range(rng.randrange(10, 18)):
+        lines.extend(_extra(rng, k))
+    lines.append("  return acc;")
+    lines.append("})()")
     return "\n".join(lines)
 
 
