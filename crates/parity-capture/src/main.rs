@@ -614,7 +614,7 @@ struct ScriptStats {
     forced_layout_elements: u64,
 }
 
-// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
+// P4 work counters (perf-measurement track, owner 2026-12-02): counts of the work a capture did,
 // the same on every run of the same input on any machine, for a gate that compares work instead
 // of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`
 // (`rustkit_engine::WorkCounters`: bytecode ops, GC allocations, bytes, collections and
@@ -3023,7 +3023,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     }
     let interrupt = interrupts_scripts(args);
     config.interrupt_scripts_at_budget = interrupt;
-    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (Pete,
+    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (owner,
     // 2026-11-21). The tool draws no page the app would not: no shorter stop for a capture
     // (coordinator 12-11; a runaway's memory is --max-rss-mb's).
     if interrupt {

@@ -216,7 +216,7 @@
     }
   },
   "capture_source": {
-    "census": "census2x live capture, 66 of 92 sites (nytimes walled), headless Chrome on Census's own machine, counts only; approved by Pete",
+    "census": "census2x live capture, 66 of 92 sites (nytimes walled), headless Chrome on Census's own machine, counts only; approved by the owner",
     "captured_at": "2026-12-03",
     "file": "FINDINGS-CENSUS-census2x-shapes.json, fields tagged \"2026-12-03 capture\"",
     "receipt": "relayed by the coordinator 2026-12-03; transcribed by hand"

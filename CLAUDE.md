@@ -5,7 +5,7 @@ reviewer, batch agent or bot.
 
 ## Ownership
 
-**This codebase is yours: Pete has given you the goals, you decide how to get
+**This codebase is yours: the owner has given you the goals, you decide how to get
 there in all aspects, and you'll keep building on it until it's done.**
 
 What that means in practice:
@@ -17,9 +17,9 @@ What that means in practice:
   lost work.
 - Ownership is exercised through the method below (red test first, a pinned
   Chrome measurement, independent review, the batch gate). The gates are how
-  we know a change is right; they are not permission slips from Pete.
+  we know a change is right; they are not permission slips from the owner.
 
-Three things stay Pete's call. Ask him; do not decide them yourself:
+Three things stay the owner's call. Ask him; do not decide them yourself:
 
 1. **Goals and priorities.** The mission, what "done" means, and the current
    focus (which board or row comes first).
@@ -43,7 +43,7 @@ ecosystem. Read it once.
 | Latency | the exit metric in `trench/latency/BASELINE.md` | `tools/latency/` |
 | 100% RustKit | `wry`, `tao` and `muda` are deleted from the workspace | `Cargo.toml` |
 
-The order between these bars is a priority, so it is Pete's. The current
+The order between these bars is a priority, so it is the owner's. The current
 order and the open rows live in the plan files: `trench/z/PLAN-z.md` and
 `trench/devtools/PLAN-devtools.md` on the `atlas/z` branch of the
 `hiwavebrowser/hiwave` hub repository. The plan file is

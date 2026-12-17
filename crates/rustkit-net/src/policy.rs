@@ -169,9 +169,9 @@ impl std::fmt::Display for Denial {
     }
 }
 
-/// Per-page caps (Pete's signed values). The request budget is a token bucket: 500 burst, 50/s
+/// Per-page caps (the owner's signed values). The request budget is a token bucket: 500 burst, 50/s
 /// refill, shield-blocked requests free (`max_request_burst`, `request_refill_per_sec`,
-/// `refund_request_token`); approved by Pete 2026-12-03, replacing the 500-per-page-lifetime cap,
+/// `refund_request_token`); approved by owner 2026-12-03, replacing the 500-per-page-lifetime cap,
 /// because pages live on after load (REQUEST-CAP).
 #[derive(Debug, Clone)]
 pub struct FetchLimits {
@@ -2211,7 +2211,7 @@ mod tests {
     }
 
     /// REQUEST-CAP: a tight runaway loop is still stopped: the burst (500) at once, then only the
-    /// refill (50 a second, Pete 2026-12-03: about twice the busiest real stretch on the 26 board
+    /// refill (50 a second, owner 2026-12-03: about twice the busiest real stretch on the 26 board
     /// sites' Chrome recordings, weather.com's ad auction at ~26/s).
     #[test]
     fn a_tight_loop_is_stopped_at_the_burst_and_paced_after() {

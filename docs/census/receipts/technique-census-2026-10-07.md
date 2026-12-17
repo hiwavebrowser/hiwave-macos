@@ -1,7 +1,7 @@
 # Technique census receipt — 2026-10-07
 
 - **Branch**: `census/technique-census-2026-10-07`
-- **Worktree**: `/Users/petecopeland/Repos/.worktrees/census`
+- **Worktree**: `~/Repos/.worktrees/census`
 - **Chrome**: Playwright-bundled Chromium 143.0.7499.4 (`playwright-bundled:chromium-1200`)
   - Path: `~/Library/Caches/ms-playwright/chromium-1200/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`
   - `PARITY_CHROME_PATH` unset; headless

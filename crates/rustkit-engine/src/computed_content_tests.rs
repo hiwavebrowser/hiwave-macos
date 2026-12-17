@@ -4,7 +4,7 @@
 //! from its medium breakpoint up, and `useSplitForm` keeps the form stacked
 //! (`data-issplitform="true"`) while the digits read `1`, or nothing at all.
 //! Chrome 148 at 1280x800 reads `"2"` and puts the field and button in one
-//! row (Pete's hand test 10-27, HT27 N2).
+//! row (the owner's hand test 10-27, HT27 N2).
 
 use super::*;
 

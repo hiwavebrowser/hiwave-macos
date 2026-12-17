@@ -1,5 +1,5 @@
 #!/bin/bash
-# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (Pete 2026-12-04:
+# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (owner 2026-12-04:
 # "start the Aftermath lanes now"; the machine sat at ~7% CPU with one job at a time).
 #
 # The serial runner (aftermath_runner.sh, $GATE_QUEUE_DIR/*.cmd) stays as it is: batch gates, timed runs and the real
@@ -12,7 +12,7 @@
 #   output:  $GATE_QUEUE_DIR/done/<name>.log   stdout+stderr, then "EXIT <code> <time>"; the .cmd moves to done/ after
 #   log:     $GATE_QUEUE_DIR/lanes/lanes.log
 #
-# GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
+# GATE-STATE-RELOCATE (owner 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
 # writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
 # $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself
 # except the transition link ~/gate-queue -> $GATE_QUEUE_DIR (see gate_queue_legacy.sh).

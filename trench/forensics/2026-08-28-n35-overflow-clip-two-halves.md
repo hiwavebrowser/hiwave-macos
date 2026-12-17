@@ -82,7 +82,7 @@ cards clip their content. Dropdowns/tooltips positioned out of a static
   static clipper: correctly clipped (the relative box is inside the clipper).
 - `overflow: clip` honours no `overflow-clip-margin` (treated as 0).
 - Remaining Tier-1 fails: line-break-anywhere-001 0.0173 (AA column,
-  tolerance decision with Pete since n33), empty-span-size-002 0.0121 (outline
+  tolerance decision with the owner since n33), empty-span-size-002 0.0121 (outline
   paint, n21).
 
 ## Receipts
