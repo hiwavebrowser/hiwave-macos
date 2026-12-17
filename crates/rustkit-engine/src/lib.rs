@@ -712,6 +712,8 @@ mod outline_apply_tests;
 #[cfg(test)]
 mod computed_read_unit_tests;
 #[cfg(test)]
+mod fetch_referrer_policy_tests;
+#[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
 mod request_dest_headers_tests;
@@ -13420,7 +13422,12 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            script_policy = Some(Arc::new(FetchPolicy::for_page(url.clone(), None)));
+            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
+            // then a <meta name=referrer> the parse has seen). A meta that script inserts later
+            // comes with each request (`NetRequest::document_referrer_policy`).
+            page_policy.set_referrer_policy(self.subresource_referrer(id).policy);
+            script_policy = Some(Arc::new(page_policy));
             bindings.set_module_base(url.as_str());
             // The script-network bridge exists only with a policy to
             // answer it, and only if enabled.

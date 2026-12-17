@@ -24,7 +24,7 @@ use base64::Engine as _;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use rustkit_bindings::{DomBindings, NetDelivery, NetRequest};
-use rustkit_net::policy::{FetchPolicy, RequestMode, ResponseKind, ScriptRequest, ScriptResponse};
+use rustkit_net::policy::{FetchPolicy, RequestMode, ResponseKind, ScriptReferrer, ScriptRequest, ScriptResponse};
 use rustkit_net::{CredentialsMode, RedirectMode, Request, RequestDestination, RequestId, ResourceLoader};
 use tracing::debug;
 use url::Url;
@@ -953,6 +953,21 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         "worker" | "script" => RequestDestination::Script,
         _ => return Err("bad destination".into()),
     };
+    // FETCH-REFERRER-POLICY: fetch()'s `referrer` and `referrerPolicy`. The policy re-checks that
+    // a referrer URL is the page's own origin.
+    let referrer = match request.referrer.as_deref() {
+        None | Some("about:client") => ScriptReferrer::Client,
+        Some("") => ScriptReferrer::NoReferrer,
+        Some(url) => ScriptReferrer::Url(Url::parse(url).map_err(|_| "bad referrer".to_string())?),
+    };
+    // The request's own policy, else the document's <meta name=referrer> as it stood when the
+    // request was made, else the page's (the policy's).
+    let referrer_policy = match (request.referrer_policy.as_str(), request.document_referrer_policy.as_str()) {
+        ("", "") => None,
+        ("", policy) | (policy, _) => {
+            Some(policy.parse::<rustkit_net::ReferrerPolicy>().map_err(|_| "bad referrer policy".to_string())?)
+        }
+    };
 
     Ok(ScriptRequest {
         id: RequestId::new(),
@@ -964,6 +979,8 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         credentials,
         redirect,
         destination,
+        referrer,
+        referrer_policy,
     })
 }
 
