@@ -15,9 +15,9 @@ Tree: develop `ec0f178da`, `parity-capture` release build, `HIWAVE_NESTED_CONTEX
    (`Job queue execution timeout`). `ML` alone scores 0.80 in 379 s.
 3. **The harness itself cuts a long silent test.** `--stall` defaults to 600 s of silence from the page and reports `hung`; the long
    tests above need `--stall 4000`. A `hung` record with `engine_errors=[]` and a `seconds_since_last_request` near 600 is this.
-4. **Resident memory climbs past 6 GB and is never given back.** Peak 10,506 MB, reached by the last test. It rises in steps with
-   plateaus between them: about +1.9 GB at `multi-inspector-code-load`, about +5.2 GB around `first-inspector-code-load` and
-   `espree-wtb`, about +1.3 GB at `bomb-workers`. A 6144 MB cap (`--max-rss-mb 6144`) ends the run at `first-inspector-code-load`.
+4. **Resident memory climbs past 6 GB and is not given back between tests (the readings after each step stay flat).** The highest reading is 10,506 MB, taken at the start of the last test; memory is sampled only when each test starts, so a true peak inside a test could be higher. It rises in steps with
+   plateaus between them: about +1.9 GB during `multi-inspector-code-load`, +5.2 GB during `first-inspector-code-load`, +1.3 GB during
+   `bomb-workers` (each measured between this test's start and the next test's start). A 6144 MB cap (`--max-rss-mb 6144`) ends the run at `first-inspector-code-load`.
    What holds that memory is not yet known.
 
 ## Commands
@@ -31,9 +31,9 @@ python3 tools/stress/run.py ... --only mandreel --timeout 4000 --stall 4000   # 
 
 Wall time of the first command: 5252 s. All 61 other sub-scores scored; the suite score is partial (4.94) because `mandreel` was not part of it.
 
-## Per test (score, seconds into the run, resident MB after the test, growth in MB)
+## Per test (score, seconds into the run when the test started, resident MB when it started, growth in MB during it)
 
-| test | score | t s | rss MB | grew MB |
+| test | score | start t s | rss at start MB | grew during MB |
 |---|---|---|---|---|
 | UniPoker | 9.22 | 5 | 661 | 40.0 |
 | uglify-js-wtb | 1.14 | 68 | 701 | 291.5 |
@@ -97,5 +97,5 @@ Wall time of the first command: 5252 s. All 61 other sub-scores scored; the suit
 | 3d-raytrace-SP | 7.48 | 5116 | 10506 | 0.0 |
 | 3d-cube-SP | 10.37 | 5190 | 10506 | None |
 
-Growth is the difference to the test before it; the first test has none. Scores are JetStream's own (higher is better); they are only
+`grew during` is the next test's starting resident size minus this test's, so it is what the test left behind, not its peak; the last test has none (`None`). Scores are JetStream's own (higher is better); they are only
 comparable with another run made with the same flags and budget on the same kind of machine.
