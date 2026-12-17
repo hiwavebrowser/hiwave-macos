@@ -724,6 +724,33 @@ impl ParserSheets {
     }
 }
 
+/// The referrer policy tokens a `<meta name=referrer>` may set (Referrer Policy §3).
+pub const REFERRER_POLICY_TOKENS: [&str; 8] = [
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+];
+
+/// The policy token `node` sets as a `<meta name=referrer>` (name and value matched without case or surrounding
+/// space), or `None` when it is not one or its value is not a policy.
+pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
+    match &node.node_type {
+        NodeType::Element { tag_name, attributes, .. }
+            if tag_name.eq_ignore_ascii_case("meta")
+                && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")) =>
+        {
+            let value = attributes.get("content")?.trim().to_ascii_lowercase();
+            REFERRER_POLICY_TOKENS.iter().copied().find(|t| *t == value)
+        }
+        _ => None,
+    }
+}
+
 /// A complete DOM document.
 pub struct Document {
     /// Root node of the document.
@@ -1513,6 +1540,12 @@ impl Document {
         self.nodes.borrow().values().filter(|w| w.strong_count() > 0).count()
     }
 
+    /// The document's `<meta name=referrer>` policy (the last valid one in the tree, read now): a referrer
+    /// policy token, or `None`. (The red baseline of META-REFERRER-STICKY: today's engine behaviour.)
+    pub fn meta_referrer_policy(&self) -> Option<&'static str> {
+        self.get_elements_by_tag_name("meta").iter().filter_map(|m| meta_referrer_token(m)).next_back()
+    }
+
     /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).
     pub fn get_node(&self, id: NodeId) -> Option<Rc<Node>> {
         self.nodes.borrow().get(&id).and_then(Weak::upgrade)
@@ -2245,6 +2278,8 @@ thread_local! {
 mod form_encoding_tests;
 #[cfg(test)]
 mod form_generation_tests;
+#[cfg(test)]
+mod meta_referrer_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
