@@ -125,3 +125,29 @@ def test_report_discards_a_run_a_ci_job_overlapped(tmp_path):
     rows = {r["suite"]: r for r in json.loads(p.stdout)}
     cand = rows["speedometer"]["cand"]
     assert p.returncode == 0 and cand["n"] == 1 and cand["discarded"] == 1, rows
+
+
+def hooked_job(diag, start, hook_end, end, hook="job-started.sh"):
+    """A job on a runner with the pre-job hook: the Worker log shows the hook process and when it finished."""
+    path = job(diag, start, end)
+    stamp = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")  # noqa: E731
+    path.write_text(
+        "[%s INFO ProcessInvokerWrapper]   Arguments: '-e /x/%s'\n" % (stamp(start + 1), hook)
+        + "[%s INFO ProcessInvokerWrapper] Process started with process id 4242, waiting for process exit.\n" % stamp(start + 1)
+        + "[%s INFO ProcessInvokerWrapper] Finished process 4242 with exit code 0, and elapsed time 00:00:05.07.\n" % stamp(hook_end)
+        + "[%s INFO Worker] Job completed.\n" % stamp(end))
+    os.utime(path, (end, end))
+    return path
+
+
+def test_a_job_held_by_the_pre_job_hook_until_the_run_ended_did_not_run_beside_it(tmp_path):
+    # The hook (job-started.sh) holds a job while gate.busy is up: the job's record starts when it arrived, mid-run,
+    # but its work starts when the hook lets it go. 2026-12-17 06:09:25: c2x dev2.2 ended 06:09:29, the job's hook
+    # finished 06:09:32. Counting the arrival would set aside the very runs the hook protects.
+    diag = tmp_path / "actions-runner" / "_diag"
+    hooked_job(diag, T0 + 15, T0 + 23, T0 + 150)
+    assert ci_windows.overlapping([str(diag)], T0, T0 + 20) == []
+    # A hook that let the job go mid-run (its 45 min cap) is a job beside the run.
+    hooked_job(diag, T0 + 2, T0 + 12, T0 + 40)
+    hits = ci_windows.overlapping([str(diag)], T0, T0 + 20)
+    assert len(hits) == 1 and hits[0]["start"] == T0 + 12, hits
