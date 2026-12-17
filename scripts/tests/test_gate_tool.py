@@ -570,7 +570,7 @@ class GatedHeadMovedHead(unittest.TestCase):
         # GATE-R2-FROM-REVIEWS: online, the merge stage reads R2 from the reviews on the member's head.
         doc = {"reviews": [{"body": "R2 %s (head %s)" % (r2, reviewed), "commit": {"oid": reviewed},
                             "submittedAt": "2026-12-01T10:00:00Z", "state": "COMMENTED",
-                            "author": {"login": "petec4244"}, "authorAssociation": "COLLABORATOR"}]}
+                            "author": {"login": "reviewer-account"}, "authorAssociation": "COLLABORATOR"}]}
 
         def review_doc(pr):
             if r2 == "GH-ERROR":

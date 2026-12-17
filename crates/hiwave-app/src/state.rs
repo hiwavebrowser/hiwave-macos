@@ -2680,7 +2680,7 @@ mod focus_auto_idle_tests {
         s
     }
 
-    // Pete's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
+    // The owner's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
     // 13:59:37 and 14:00:11, focus mode came on at 14:00:15. Focus mode is
     // meant to start only after the configured time with no input.
     #[test]

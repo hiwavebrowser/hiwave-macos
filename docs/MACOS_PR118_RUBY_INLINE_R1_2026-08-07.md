@@ -22,7 +22,7 @@
 | Linux **#59** / **#58** | OPEN · CLEAR banked @ `b662494` / `387a8ee` · tips UNCHANGED |
 | umbrella #11 | OPEN · HARD AMEND banked · tip moved to `0b5993d` (docs only; not this unit) |
 | community / tank | open **zero** · tank main **`85ce800`** |
-| CI | Actions dispatching macos; re-arm still Pete word |
+| CI | Actions dispatching macos; re-arm still the owner's word |
 
 Queue rule satisfied: banked CLEARs stay banked; **#118 is first *new* tip** past #117 CLEAR.
 
@@ -138,7 +138,7 @@ Not a merge gate for #118.
 1. Land #118 → master when green (merge commit; base can stay master).
 2. Optional: re-run WPT Tier-1 under seed-30 harness; update `last-run.json` only if measured.
 3. Do not banner empty-span as fixed-to-green; name residual (outline + empty-inline).
-4. #110 promote still Pete go (separate unit).
+4. #110 promote still the owner's go (separate unit).
 5. Optional follow-up PRs: outline paint · empty borderless inline boxes · Win/Linux ruby UA port.
 
 **Athena / Talos**
@@ -149,7 +149,7 @@ Not a merge gate for #118.
 
 - Optional greps: `"ruby" \| "rb"` arms present; only `rustkit-engine` in diff; no last-run rewrite; CI SUCCESS.
 
-**Pete**
+**The owner**
 
 - Master go already exercised on #117; #118 is product fix on shared engine — Atlas land when process allows.
 - CI re-arm still open word.

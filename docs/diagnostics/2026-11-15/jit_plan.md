@@ -1,6 +1,6 @@
 # JIT plan: measurements first, then a staged decision
 
-Plan only, no engine code. Author: Talos. Date: 2026-11-15. Base: develop 55547c08 (V1.5.0). For Pete's decision (Atlas's brief, 2026-11-14: "scope a baseline JIT ... design-and-measurement plan ... Pete decides on that plan").
+Plan only, no engine code. Author: Talos. Date: 2026-11-15. Base: develop 55547c08 (V1.5.0). For the owner's decision (Atlas's brief, 2026-11-14: "scope a baseline JIT ... design-and-measurement plan ... The owner decides on that plan").
 
 ## The answer first
 
@@ -109,10 +109,10 @@ Two workloads fail here and are interpreter correctness rows, not speed (below):
 
 Today the engine maps no executable memory. A JIT makes writable-then-executable memory and generated code part of the attack surface (a bug in code generation becomes memory corruption with code execution; JIT spraying). Required before any default-on:
 
-- **W^X everywhere, never RWX.** macOS arm64: `mmap(MAP_JIT)` and `pthread_jit_write_protect_np` toggled per thread around writes, `sys_icache_invalidate` after; under the hardened runtime the app needs the **`com.apple.security.cs.allow-jit`** entitlement (not `allow-unsigned-executable-memory`), which is a signing and notarisation change Pete owns. Linux: map RW, write, `mprotect` to RX (and clear the instruction cache on arm64). Windows: `VirtualAlloc` RW then `VirtualProtect` RX, `FlushInstructionCache`; with Control Flow Guard on, generated entry points must be registered as valid call targets. (API names from memory; each is re-checked against the vendor documentation at S1 start.)
+- **W^X everywhere, never RWX.** macOS arm64: `mmap(MAP_JIT)` and `pthread_jit_write_protect_np` toggled per thread around writes, `sys_icache_invalidate` after; under the hardened runtime the app needs the **`com.apple.security.cs.allow-jit`** entitlement (not `allow-unsigned-executable-memory`), which is a signing and notarisation change the owner owns. Linux: map RW, write, `mprotect` to RX (and clear the instruction cache on arm64). Windows: `VirtualAlloc` RW then `VirtualProtect` RX, `FlushInstructionCache`; with Control Flow Guard on, generated entry points must be registered as valid call targets. (API names from memory; each is re-checked against the vendor documentation at S1 start.)
 - **One executable-memory module.** All code allocation, permission flips and freeing go through one small module with its own tests; nothing else maps executable memory.
-- **Kill switch, interpreter-only by default.** `EngineConfig::js_jit` off by default, an environment override for testing, and a runtime switch that stops compiling and runs everything in the interpreter. Interpreter-only stays the default until S1's differential suite and fuzzing have run clean for an agreed period and Pete flips it.
-- **Policy decisions for Pete**: whether to offer a user-facing "disable JIT" setting (as browsers' lockdown modes do), and whether the JIT stays off for some content.
+- **Kill switch, interpreter-only by default.** `EngineConfig::js_jit` off by default, an environment override for testing, and a runtime switch that stops compiling and runs everything in the interpreter. Interpreter-only stays the default until S1's differential suite and fuzzing have run clean for an agreed period and the owner flips it.
+- **Policy decisions for the owner**: whether to offer a user-facing "disable JIT" setting (as browsers' lockdown modes do), and whether the JIT stays off for some content.
 
 ## Test strategy
 
@@ -125,13 +125,13 @@ Today the engine maps no executable memory. A JIT makes writable-then-executable
 
 | # | milestone | measure | go if |
 |---|---|---|---|
-| M0 | this plan + harness (this PR) | the tables above, reproducible | Pete picks a stage order |
+| M0 | this plan + harness (this PR) | the tables above, reproducible | the owner picks a stage order |
 | M1 | S0 items 1-3 (caches, call path, hit path) | `jsbench` geometric mean vs Ignition; per-op micro table | RustKit / Ignition drops from 9.5x to ≤ 6x |
 | M2 | S0 items 4-5 + whatever the counters show next | the same | ≤ 4x, and the trivial-opcode floor ≥ 40% of an average opcode |
 | M3 | S1 prototype on arm64: handler-call JIT for all opcodes, inline templates for moves/jumps/int32 | differential suite green; `jsbench` | ≥ 1.2x over the M2 interpreter on the geometric mean, no workload slower |
-| M4 | S1 hardening: W^X module, entitlement, kill switch, fuzzing, test262 | security review (Prometheus + an independent read) | clean fuzz period agreed with Pete |
+| M4 | S1 hardening: W^X module, entitlement, kill switch, fuzzing, test262 | security review (Prometheus + an independent read) | clean fuzz period agreed with the owner |
 | M5 | x86-64 port of S1 | the same suite on Linux/Windows | same bar as M3 |
-| M6 | S2 decision | Maglev-class gains need type feedback and deopt; separate plan | Pete |
+| M6 | S2 decision | Maglev-class gains need type feedback and deopt; separate plan | the owner |
 
 ## Rows found while measuring (not JIT work; correctness first)
 

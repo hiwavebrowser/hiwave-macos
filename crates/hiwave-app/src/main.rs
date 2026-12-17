@@ -4011,7 +4011,7 @@ fn main() {
             // synchronously during setup, BEFORE the event loop's first
             // iteration — and RustKit's load path blocks its thread through
             // network + parse + layout. Result, measured live with a process
-            // sample while Pete stared at nothing: main thread parked in
+            // sample while the owner stared at nothing: main thread parked in
             // load_url_blocking -> tokio block_on, zero paints, zero events,
             // a window that never appeared for as long as the restored tab
             // took to load (minutes, on a heavy page in a debug build).

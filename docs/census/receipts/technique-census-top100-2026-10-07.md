@@ -32,7 +32,7 @@ OK       duckduckgo 3323ms http=200 js=27/0.43MB/>1MB=0
 BOTWALL  adobe 4506ms http=403 bw=akamai js=0/0MB/>1MB=0 
 OK       discord 12205ms http=200 bw=cloudflare js=27/9.61MB/>1MB=2 
 OK       wayfair 10424ms http=429 bw=perimeterx+cloudflare js=10/0.73MB/>1MB=0 
-wrote /Users/petecopeland/Repos/.worktrees/census/docs/census/technique_census_plus20_2026-10-07.json
+wrote ~/Repos/.worktrees/census/docs/census/technique_census_plus20_2026-10-07.json
 ```
 
 ## Outputs

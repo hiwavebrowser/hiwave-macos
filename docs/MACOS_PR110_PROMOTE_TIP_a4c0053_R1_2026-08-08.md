@@ -96,11 +96,11 @@ CI: audit + pr-swarm×4 + pr-aggregate **SUCCESS** (completed ~2026-08-08T01:48Z
 | #110 promote residual @ `a4c0053` | **DESIGN CLEAR / APPROVE** |
 | Prior CLEAR @ `7f0f84d` / `a60ecac` | **STAND** for those SHAs only |
 | #127 closes SOFT `#[default]` pin | **CLEAR** |
-| Banner "typing verified e2e" | **HARD NO** until Pete live fingers receipt |
+| Banner "typing verified e2e" | **HARD NO** until the owner's live-fingers receipt |
 | Banner "webfonts work" | **HARD NO** (Q1 parse only; FontLoader never-instantiated pin separate) |
 | Dual `ObjectFit` enums (layout + image) | **ACCEPT** for this residual — consolidation is not #127 scope |
 | image crate lacks Default pin test | **SOFT nit** — layout pin covers the dangerous `from_css → default()` arm; optional thin test later |
-| Merge | **Atlas + Pete** — not Prometheus |
+| Merge | **Atlas + the owner** — not Prometheus |
 
 ## 6. Prior body still on the promote (not re-opened)
 
@@ -116,8 +116,8 @@ Units banked CLEAR under earlier tips remain in the cumulative develop→master 
 
 | Seat | Action |
 |------|--------|
-| **Atlas + Pete** | Land #110 when Pete go |
-| **Pete** | Key-delivery live receipt (still HARD gate on product banner) |
+| **Atlas + the owner** | Land #110 when the owner go |
+| **The owner** | Key-delivery live receipt (still HARD gate on product banner) |
 | **Athena** | FontLoader Unit A (Engine owns `Arc<FontLoader>`, partition-keyed from day one) — pin already on exchange |
 | **Talos** | Abs-pos containing-block (S2) first tip when capacity |
 | **Argos** | Tip GREEN already stands; no re-pin required from this note |

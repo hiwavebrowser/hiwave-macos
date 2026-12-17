@@ -1,6 +1,6 @@
 # Stress truth, 2026-11-21: Speedometer, MotionMark, JetStream vs Chrome 148
 
-Pete's bar (11-12, restated 11-16): the three stress suites at or better than
+The owner's bar (11-12, restated 11-16): the three stress suites at or better than
 Chrome for Testing 148.0.7778.216 on this Mac. This is where HiWave stands
 today, what stops each suite, and which single fix moves which suite most.
 It replaces the 11-11 plan rows STR-A, STR-1..STR-11 (stale: frames, canvas
@@ -161,7 +161,7 @@ What it needs that is missing, in the order a fix meets them:
 | # | blocker | suite(s) | moves | size |
 |---|---|---|---|---|
 | 1 | **Module map per realm** (FRAME-MODULE-MAP): a frame re-runs module URLs another realm ran | Speedometer | no score -> first full score (expected ~1: one iteration ~75 s vs Chrome ~2 s; an estimate, not a measurement) | small, this PR |
-| 2 | **The 5 s live-turn stop ends MotionMark's end-of-test analysis** | MotionMark | no score -> ~125 (the raised run) | either Boa faster on the analysis or the stop not ending a turn that is making progress: the second is a product decision (Pete) |
+| 2 | **The 5 s live-turn stop ends MotionMark's end-of-test analysis** | MotionMark | no score -> ~125 (the raised run) | either Boa faster on the analysis or the stop not ending a turn that is making progress: the second is a product decision (owner) |
 | 3 | **Nested contexts off by default** | all three | the default engine runs none of them; every number here needs the flag | flag flip after IFR-FLOAT (the open pre-flip row); priority call |
 | 4 | **Synchronous about:blank + `document.open/write` with script execution** | JetStream | no score -> 59 of 64 tests run | medium-large |
 | 5 | **WebAssembly** (W1-W4, wasmi approved) | JetStream | the last 5 tests | large, planned |
@@ -170,8 +170,8 @@ What it needs that is missing, in the order a fix meets them:
 Why #1 first: it is the only blocker that turns a suite from no score into a
 score with a small, local, spec-pinned change, and it is a correctness bug
 any site with module scripts in two same-origin frames hits. #2 moves
-MotionMark as far but needs either a deep Boa speed-up or Pete's decision on
-the watchdog. #3 is a flag Pete's priorities flip. #4 is the JetStream
+MotionMark as far but needs either a deep Boa speed-up or the owner's decision on
+the watchdog. #3 is a flag the owner's priorities flip. #4 is the JetStream
 gate and is bigger.
 
 ## After the fix
@@ -224,7 +224,7 @@ Per workload (ms per iteration, lower is better; sorted by the gap):
 | Charts-observable-plot | 817 | 31.66 | 26x |
 
 **MotionMark.** Before: 0/3 at the default budget (stopped at 5 s in
-Multiply's end-of-test analysis). With the 30 s stop (#1423, Pete's
+Multiply's end-of-test analysis). With the 30 s stop (#1423, the owner's
 2026-11-21 decision; the turn's 5 s allowance and pacing unchanged) the
 suite completes at the default engine settings. The 78% spread is Multiply
 alone (1 / 11 / 198): every other subtest is within about 30% across the
@@ -248,7 +248,7 @@ median with that in mind.
 JetStream: unchanged, no score.
 
 **Next, by the ranking above.** #3 (the frames flag) is a gated batch trial
-(Pete, 11-21). #4 (synchronous about:blank and `document.open/write`) is the
+(owner, 11-21). #4 (synchronous about:blank and `document.open/write`) is the
 JetStream gate. Then speed: on Speedometer the largest gaps are
 TodoMVC-Lit-Complex-DOM (407x), Editor-TipTap (311x),
 TodoMVC-Svelte-Complex-DOM (289x) and TodoMVC-Preact-Complex-DOM (258x); in
