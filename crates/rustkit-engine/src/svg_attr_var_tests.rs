@@ -102,6 +102,23 @@ fn fill_var_from_an_ancestor_rule() {
     assert_eq!(computed(&html).0, "rgb(242, 245, 243)");
 }
 
+/// Chrome for Testing 148.0.7778.216 agrees on the fill in CSSOM and the actual pixels. The
+/// stylesheet paint pass used to read only the document's raw root map.
+#[test]
+fn an_author_paint_rule_uses_the_same_variables_as_an_attribute() {
+    for (css, rect, expected) in [
+        ("rect{fill:var(--c,red)}", "", (242, 245, 243, 100)),
+        ("rect{--alias:var(--c);fill:var(--alias,red)}", "", (242, 245, 243, 100)),
+        ("rect{--c:lime;fill:var(--c,red)}", "style='--c:orange'", (255, 165, 0, 100)),
+        (":root{--ink:var(--ink,red)}rect{fill:var(--ink,green)}", "", (0, 128, 0, 100)),
+    ] {
+        let html = page(css, &format!("{RECT} {rect}/>"));
+        assert_eq!(painted(&html).0, vec![expected], "{css}");
+        let (r, g, b, _) = expected;
+        assert_eq!(computed(&html).0, format!("rgb({r}, {g}, {b})"), "{css}");
+    }
+}
+
 #[test]
 fn stroke_var_from_an_ancestor_rule() {
     // Chrome 148: rgb(10, 20, 30).
@@ -210,4 +227,25 @@ fn opacity_var() {
         &format!("{RECT} fill=\"rgb(0,0,255)\" opacity=\"var(--o)\"/>"),
     );
     assert_eq!(painted(&html).0, vec![(0, 0, 255, 50)]);
+}
+
+/// Custom properties declared in cascade layers resolve in layer order in SVG paint, as in the main cascade: the
+/// later layer wins, `!important` reverses the layers, and `revert-layer` falls back to the layer below. Expected
+/// values are Chrome for Testing 148.0.7778.216's `getComputedStyle(rect).fill`. The rules are written in source
+/// order opposite to the layer order, so a sort by source order alone gets them wrong.
+#[test]
+fn svg_custom_properties_follow_layer_order() {
+    for (css, expected) in [
+        ("@layer base,top;@layer top{rect{--c:red}}@layer base{rect{--c:lime}}rect{fill:var(--c)}", (255, 0, 0, 100)),
+        (
+            "@layer base,top;@layer top{rect{--c:red!important}}@layer base{rect{--c:lime!important}}rect{fill:var(--c)}",
+            (0, 255, 0, 100),
+        ),
+        ("@layer base,top;@layer top{rect{--c:revert-layer}}@layer base{rect{--c:lime}}rect{fill:var(--c)}", (0, 255, 0, 100)),
+    ] {
+        let html = page(css, &format!("{RECT} />"));
+        assert_eq!(painted(&html).0, vec![expected], "{css}");
+        let (r, g, b, _) = expected;
+        assert_eq!(computed(&html).0, format!("rgb({r}, {g}, {b})"), "{css}");
+    }
 }

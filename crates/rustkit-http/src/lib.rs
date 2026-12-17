@@ -39,16 +39,59 @@ pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFutur
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
 /// it (measured with a form POST, 2026-12-09).
 ///
-/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD) and carries nothing else:
-///   the long-standing behaviour for page loads, unchanged here.
+/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD). It carries its Fetch Metadata and
+///   Accept when the caller set them, its `Origin` when it had one (a cors request; see
+///   [`origin_after_redirect`]), and with a [`RefererRule`] the Referer the rule gives the hop's URL.
+///   Nothing else.
 /// - A POST after a 301 or 302, and any method but GET or HEAD after a 303, becomes a GET with
 ///   no body, and drops the body's headers (Content-Type, Content-Length, Content-Encoding,
 ///   Content-Language, Content-Location) and Origin.
 /// - Anything else (a 307 or 308, or a method the 301/302/303 rule leaves alone) keeps its method,
 ///   body and headers.
 /// - The Cookie header is never carried (the jar sends each hop its own). Across origins
-///   Authorization goes too, the Referer shrinks to the origin alone (and goes on an https to
-///   http downgrade), and an Origin that is kept reads `null`.
+///   Authorization goes too, and an Origin that is kept reads `null`.
+/// - The Referer of a request that keeps it: with a [`RefererRule`] (the request's referrer
+///   policy), the rule applied again to the hop's URL, as Fetch's main fetch does on every hop
+///   (POST-FORM-REFERRER). Without one, it shrinks to the origin alone across origins and goes on
+///   an https to http downgrade.
+/// What a request's Referer is for a URL: the request's referrer (the document URL) under its referrer
+/// policy, or `None` for none. rustkit-net builds it from the request's policy, so each redirect hop
+/// follows the policy as the first request did (Fetch main fetch, "determine request's referrer").
+pub type RefererRule = Arc<dyn Fn(&Url) -> Option<String> + Send + Sync>;
+
+/// The `Origin` a cors request sends on the hop `from` -> `to` (Fetch "HTTP-redirect fetch", the tainted
+/// origin flag): `null` once a hop leaves the current URL's origin while the request's origin is not that
+/// current origin, and `null` stays `null`; otherwise the request's origin. Chrome 148,
+/// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json.
+/// A check on each redirect response before it is followed: the hop's URL, the headers the request
+/// sent it, and the redirect's own headers. `Err` stops the chain there with
+/// [`HttpError::RedirectRefused`]: rustkit-net's CORS check on a CORS request (CORS-HOP-STOP; Fetch §4.4
+/// HTTP-redirect fetch checks each response of a cors request).
+pub type HopCheck = Arc<dyn Fn(&Url, &HeaderMap, &HeaderMap) -> Result<(), String> + Send + Sync>;
+
+/// Whether a hop sends and keeps cookies, asked once per hop in order (#1967 R1: Fetch judges a request's
+/// credentials mode on every hop). Only consulted with a jar.
+pub type CookieRule = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
+
+/// What a request's redirect hops follow besides the transport's own rules: each hop's Referer
+/// ([`RefererRule`]), the check each redirect must pass before it is followed ([`HopCheck`]), and
+/// whether each hop sends and keeps cookies ([`CookieRule`]). `None` keeps the default for each.
+#[derive(Clone, Default)]
+pub struct RedirectHooks {
+    pub referer: Option<RefererRule>,
+    pub check: Option<HopCheck>,
+    pub cookies: Option<CookieRule>,
+}
+
+pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
+    let current = from.origin().ascii_serialization();
+    if origin == "null" || (from.origin() != to.origin() && origin != current) {
+        "null".to_string()
+    } else {
+        origin.to_string()
+    }
+}
+
 fn redirect_request(
     method: &Method,
     status: StatusCode,
@@ -56,6 +99,7 @@ fn redirect_request(
     body: &Option<Bytes>,
     from: &Url,
     to: &Url,
+    rule: Option<&RefererRule>,
 ) -> (Method, HeaderMap, Option<Bytes>) {
     use http::header::{
         AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
@@ -86,6 +130,16 @@ fn redirect_request(
                 );
             }
         }
+        // A cors request keeps its Origin across the hop (the HOLD on #1967): without it, a server that
+        // answers CORS only to an Origin refuses the redirected script.
+        if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
+            if let Ok(value) = HeaderValue::from_str(&origin_after_redirect(origin, from, to)) {
+                kept.insert(ORIGIN, value);
+            }
+        }
+        if let Some(value) = rule.and_then(|rule| rule(to)).and_then(|v| HeaderValue::from_str(&v).ok()) {
+            kept.insert(REFERER, value);
+        }
         return (next, kept, None);
     }
     let code = status.as_u16();
@@ -106,13 +160,20 @@ fn redirect_request(
         let site = fetch_site::after_redirect(site, from, to);
         next.insert(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static(site));
     }
+    if let Some(rule) = rule {
+        match rule(to).and_then(|v| HeaderValue::from_str(&v).ok()) {
+            Some(value) => next.insert(REFERER, value),
+            None => next.remove(REFERER),
+        };
+    }
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
         if next.contains_key(ORIGIN) {
             next.insert(ORIGIN, HeaderValue::from_static("null"));
         }
-        if let Some(referer) = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok()) {
+        let referer = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
+        if let Some(referer) = referer.filter(|_| rule.is_none()) {
             let downgrade = referer.scheme() == "https" && to.scheme() == "http";
             let origin = referer.origin();
             match HeaderValue::from_str(&format!("{}/", origin.ascii_serialization())) {
@@ -167,6 +228,11 @@ pub enum HttpError {
     #[error("Too many redirects")]
     TooManyRedirects,
 
+    /// A redirect the request's [`HopCheck`] refused (a CORS request whose hop fails the CORS check):
+    /// its target is never asked (CORS-HOP-STOP).
+    #[error("Redirect refused: {0}")]
+    RedirectRefused(String),
+
     #[error("Unsupported scheme: {0}")]
     UnsupportedScheme(String),
 
@@ -196,6 +262,9 @@ pub struct Response {
     /// The redirects followed to get here, in order: each URL that answered
     /// with a redirect, and its status.
     pub redirect_chain: Vec<(Url, StatusCode)>,
+    /// Each redirect response's headers, in the order of `redirect_chain`: a CORS request checks
+    /// every hop (Fetch §4.4).
+    pub redirect_headers: Vec<HeaderMap>,
 }
 
 impl Response {
@@ -691,8 +760,34 @@ impl Client {
         headers: HeaderMap,
         body: Option<Bytes>,
     ) -> Result<Response, HttpError> {
+        self.request_with_referer_rule(method, url, headers, body, None).await
+    }
+
+    /// [`Self::request`], with the rule that gives each redirect hop its Referer (see
+    /// [`RefererRule`]); `None` keeps the default (the origin alone across origins).
+    pub async fn request_with_referer_rule(
+        &self,
+        method: Method,
+        url: &str,
+        headers: HeaderMap,
+        body: Option<Bytes>,
+        rule: Option<RefererRule>,
+    ) -> Result<Response, HttpError> {
+        self.request_with_hooks(method, url, headers, body, RedirectHooks { referer: rule, ..RedirectHooks::default() })
+            .await
+    }
+
+    /// [`Self::request`], with the [`RedirectHooks`] its hops follow.
+    pub async fn request_with_hooks(
+        &self,
+        method: Method,
+        url: &str,
+        headers: HeaderMap,
+        body: Option<Bytes>,
+        hooks: RedirectHooks,
+    ) -> Result<Response, HttpError> {
         let parsed_url = Url::parse(url).map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
-        self.request_url(method, parsed_url, headers, body, 0).await
+        self.request_url(method, parsed_url, headers, body, 0, hooks).await
     }
 
     /// Internal request implementation with redirect counting.
@@ -703,6 +798,7 @@ impl Client {
         headers: HeaderMap,
         body: Option<Bytes>,
         redirect_count: usize,
+        hooks: RedirectHooks,
     ) -> Result<Response, HttpError> {
         if redirect_count > self.config.max_redirects {
             return Err(HttpError::TooManyRedirects);
@@ -720,9 +816,10 @@ impl Client {
 
         debug!(method = %method, url = %url, "HTTP request");
 
-        // The jar's cookies for this hop; a caller's own Cookie header stands.
+        // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
+        let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
         let mut headers = headers;
-        if let Some(jar) = &self.cookies {
+        if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
                 if let Some(value) = jar.header_for(&url, false).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
@@ -741,8 +838,8 @@ impl Client {
         .await
         .map_err(|_| HttpError::Timeout)??;
 
-        // Every hop's Set-Cookie is kept, a redirect's included.
-        if let Some(jar) = &self.cookies {
+        // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
+        if let Some(jar) = jar {
             for value in response.headers.get_all(http::header::SET_COOKIE) {
                 if let Ok(value) = value.to_str() {
                     jar.set(&url, value, CookieSource::Http);
@@ -756,20 +853,26 @@ impl Client {
                 let redirect_url = url
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
+                // CORS-HOP-STOP: a hop the check refuses ends the chain; its target is never asked.
+                if let Some(check) = &hooks.check {
+                    check(&url, &headers, &response.headers).map_err(HttpError::RedirectRefused)?;
+                }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url);
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref());
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
                     next_headers,
                     next_body,
                     redirect_count + 1,
+                    hooks,
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
+                followed.redirect_headers.insert(0, response.headers.clone());
                 return Ok(followed);
             }
         }
@@ -782,6 +885,7 @@ impl Client {
             url,
             encoded_body_size: response.encoded_len,
             redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         })
     }
 
@@ -884,8 +988,8 @@ impl Client {
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
             collected.extend_from_slice(&chunk);
-            if self.max_body.is_some_and(|max| collected.len() > max) {
-                return Err(HttpError::BodyTooLarge(self.max_body.unwrap_or(0)));
+            if collected.len() > body_cap(self.max_body) {
+                return Err(HttpError::BodyTooLarge(body_cap(self.max_body)));
             }
             // Flow control: hand the window back or the peer stalls at 64KB.
             let _ = recv.flow_control().release_capacity(chunk.len());
@@ -1360,15 +1464,38 @@ fn decode_content_encoding(body: Bytes, headers: &mut HeaderMap) -> Result<Bytes
     decode_content_encoding_capped(body, headers, None)
 }
 
-/// As [`decode_content_encoding`], refusing to inflate past `max` bytes (a
-/// small compressed body must not become an unbounded allocation).
+/// The most a response body may decode to when the caller sets no cap of its
+/// own (DECODE-CAP-ALWAYS): a few hundred compressed bytes can inflate to
+/// gigabytes (a decompression bomb). Chrome 148 has no fixed decoded-size limit,
+/// so this is a ceiling no real page body reaches, not a parity value. No
+/// compression-ratio guard: zero-filled and repetitive real resources (wasm,
+/// sparse data, sprite sheets) legitimately exceed any ratio a guard could use.
+pub const DECODED_BODY_MAX: usize = 512 * 1024 * 1024;
+
+/// The ceiling applied with no caller cap. Under `cfg(test)` 48 MiB: above the
+/// largest real body these tests fetch (40 MB over h2), and small enough that
+/// the bomb tests stay cheap; the production value is pinned by its own test.
+#[cfg(not(test))]
+const DEFAULT_DECODED_CAP: usize = DECODED_BODY_MAX;
+#[cfg(test)]
+const DEFAULT_DECODED_CAP: usize = 48 << 20;
+
+/// The most a response body may be, raw or decoded: the caller's cap, else the default ceiling (DECODE-CAP-ALWAYS).
+fn body_cap(max: Option<usize>) -> usize {
+    max.unwrap_or(DEFAULT_DECODED_CAP)
+}
+
+/// As [`decode_content_encoding`], refusing to inflate past `max` bytes, or past
+/// [`DECODED_BODY_MAX`] when the caller sets no cap (a small compressed body
+/// must never become an unbounded allocation).
 fn decode_content_encoding_capped(
     body: Bytes,
     headers: &mut HeaderMap,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
     use std::io::Read;
-    let limit = max.map_or(u64::MAX, |m| m as u64 + 1);
+    let max = body_cap(max);
+    let limit = (max as u64).saturating_add(1);
 
     let Some(encoding) = headers
         .get("content-encoding")
@@ -1383,7 +1510,8 @@ fn decode_content_encoding_capped(
 
     let mut out = Vec::new();
     let result = match encoding.as_str() {
-        "gzip" | "x-gzip" => flate2::read::MultiGzDecoder::new(&body[..]).take(limit).read_to_end(&mut out),
+        // GZIP-FIRST-MEMBER: the first member only, as Chrome 148 (what follows it is ignored, not decoded or an error).
+        "gzip" | "x-gzip" => flate2::read::GzDecoder::new(&body[..]).take(limit).read_to_end(&mut out),
         // "deflate" is zlib-wrapped per RFC 9110, but some servers send raw
         // deflate; browsers accept both.
         "deflate" => match flate2::read::ZlibDecoder::new(&body[..]).take(limit).read_to_end(&mut out) {
@@ -1400,10 +1528,8 @@ fn decode_content_encoding_capped(
             return Ok(body);
         }
     };
-    if let Some(max) = max {
-        if out.len() > max {
-            return Err(HttpError::BodyTooLarge(max));
-        }
+    if out.len() > max {
+        return Err(HttpError::BodyTooLarge(max));
     }
     if let Err(e) = result {
         let corrupt = e.get_ref().is_some_and(|inner| inner.is::<ZstdChecksumMismatch>() || inner.is::<ZstdCorrupt>());
@@ -1565,41 +1691,38 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     headers: &HeaderMap,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
+    // The cap holds with no caller cap too, and no buffer is sized from a header (#1957 R2): a server's
+    // announced length is untrusted, so the body grows as bytes arrive, up to the cap.
+    let cap = body_cap(max);
     // Check for Content-Length
     if let Some(len) = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<usize>().ok())
     {
-        if let Some(max) = max {
-            if len > max {
-                return Err(HttpError::BodyTooLarge(max));
-            }
+        if len > cap {
+            return Err(HttpError::BodyTooLarge(cap));
         }
-        let mut buf = vec![0u8; len];
-        reader.read_exact(&mut buf).await?;
+        let mut buf = Vec::new();
+        (&mut *reader).take(len as u64).read_to_end(&mut buf).await?;
+        if buf.len() < len {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
         return Ok(Bytes::from(buf));
     }
 
     // Check for chunked transfer encoding
     if let Some(te) = headers.get("transfer-encoding").and_then(|v| v.to_str().ok()) {
         if te.to_lowercase().contains("chunked") {
-            return read_chunked_body(reader, max).await;
+            return read_chunked_body(reader, Some(cap)).await;
         }
     }
 
     // Read until EOF
     let mut buf = Vec::new();
-    match max {
-        Some(max) => {
-            (&mut *reader).take(max as u64 + 1).read_to_end(&mut buf).await?;
-            if buf.len() > max {
-                return Err(HttpError::BodyTooLarge(max));
-            }
-        }
-        None => {
-            reader.read_to_end(&mut buf).await?;
-        }
+    (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await?;
+    if buf.len() > cap {
+        return Err(HttpError::BodyTooLarge(cap));
     }
     Ok(Bytes::from(buf))
 }
@@ -1609,6 +1732,7 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     max: Option<usize>,
 ) -> Result<Bytes, HttpError> {
+    let max = body_cap(max);
     let mut body = Vec::new();
 
     loop {
@@ -1634,10 +1758,11 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
             break;
         }
 
-        if max.is_some_and(|max| body.len().saturating_add(size) > max) {
-            return Err(HttpError::BodyTooLarge(max.unwrap_or(0)));
+        if body.len().saturating_add(size) > max {
+            return Err(HttpError::BodyTooLarge(max));
         }
-        let mut chunk = Vec::with_capacity(size);
+        // Not sized from the chunk-size line: it is the server's word, read as the bytes arrive.
+        let mut chunk = Vec::new();
         (&mut *reader).take(size as u64).read_to_end(&mut chunk).await?;
         let complete = chunk.len() == size;
         body.extend_from_slice(&chunk);
@@ -1713,19 +1838,30 @@ impl Client {
         // incremental h2 streaming is the follow-up.
         let (tls_stream, negotiated) = self.connect_tls(host, &addr, stream).await?;
         if negotiated == NegotiatedProtocol::H2 {
-            let raw = self
-                .send_request_h2(tls_stream, &Method::GET, url, &HeaderMap::new(), &None)
-                .await?;
-            let len = raw.body.len() as u64;
-            return Ok(StreamingResponse {
-                status: raw.status,
-                headers: raw.headers,
-                content_length: Some(len),
-                reader: Box::new(std::io::Cursor::new(raw.body)),
-            });
+            return self.h2_download(tls_stream, url).await;
         }
 
         self.send_streaming_request(tls_stream, host, url).await
+    }
+
+    /// The h2 branch of a streaming download: buffered, and with no ceiling, as the HTTP/1.1 streaming path has
+    /// none (a download may be any size). Page fetches keep [`DECODED_BODY_MAX`] (#1957 R1).
+    async fn h2_download<S>(&self, stream: S, url: &Url) -> Result<StreamingResponse, HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let raw = self
+            .clone()
+            .with_max_body(usize::MAX)
+            .send_request_h2(stream, &Method::GET, url, &HeaderMap::new(), &None)
+            .await?;
+        let len = raw.body.len() as u64;
+        Ok(StreamingResponse {
+            status: raw.status,
+            headers: raw.headers,
+            content_length: Some(len),
+            reader: Box::new(std::io::Cursor::new(raw.body)),
+        })
     }
 
     async fn streaming_http(
@@ -2168,6 +2304,7 @@ mod tests {
             url: Url::parse("https://example.com").unwrap(),
             encoded_body_size: 5,
             redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         };
 
         assert!(response.is_success());
@@ -2207,6 +2344,28 @@ mod tests {
             decode_chunked(b"zz\r\nhello\r\n0\r\n\r\n"),
             Err(HttpError::InvalidResponse(_))
         ));
+    }
+
+    /// GZIP-FIRST-MEMBER: Chrome 148.0.7778.216 decodes only the first gzip member and ignores whatever follows
+    /// it (docs/diagnostics/2026-12-16/accept-encoding/later_frame_probe.mjs, later_frame.json: two valid members,
+    /// a second with a wrong CRC, bytes that are not a member, or a second cut off all give the first member's
+    /// 3607 bytes, never an error). A body must not become more, or fail, because of what comes after.
+    #[test]
+    fn gzip_decodes_the_first_member_only_as_chrome_does() {
+        let first = b"<p>first frame </p>".repeat(200);
+        let second = gzip(&b"<p>second frame </p>".repeat(200));
+        let mut bad_crc = second.clone();
+        let at = bad_crc.len() - 5;
+        bad_crc[at] ^= 0xff;
+        let cut = second[..second.len() / 2].to_vec();
+        for (what, tail) in [("a valid second member", second.clone()), ("a second member with a wrong CRC", bad_crc),
+                             ("bytes that are not a member", b"not a member, just bytes".to_vec()), ("a second member cut off", cut)] {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-encoding", HeaderValue::from_static("gzip"));
+            let body = [gzip(&first), tail].concat();
+            let got = decode_content_encoding(Bytes::from(body), &mut headers);
+            assert_eq!(got.as_deref().ok(), Some(&first[..]), "{what}");
+        }
     }
 
     pub(super) fn gzip(data: &[u8]) -> Vec<u8> {
@@ -2534,6 +2693,75 @@ mod tests {
         0x39, 0xc8, 0x3c, 0x86, 0xd5, 0x81, 0x13, 0xe2, 0x88, 0x8f, 0x1a,
     ];
 
+    /// 49 MiB of `a`, as Node's `zlib.brotliCompressSync` (quality 11) encodes
+    /// it: 92 bytes. A decompression bomb past the test cap.
+    const BROTLI_49MIB: [u8; 92] = [
+        0xcb, 0xff, 0xff, 0x3f, 0xf8, 0x25, 0xc2, 0xe2, 0xb1, 0x40, 0x20, 0xf7, 0xfe, 0x8f, 0xff,
+        0xff, 0x7f, 0xf0, 0x4b, 0x00, 0xc4, 0x61, 0x11, 0x80, 0xee, 0xfd, 0x1f, 0xff, 0xff, 0xff,
+        0xe0, 0x97, 0x00, 0x88, 0xc3, 0x02, 0x00, 0xdd, 0xfb, 0x3f, 0xfe, 0xff, 0xff, 0xc1, 0x2f,
+        0x01, 0x10, 0x87, 0x05, 0x00, 0xba, 0xf7, 0x7f, 0xfc, 0xff, 0xff, 0x83, 0x5f, 0x02, 0x20,
+        0x0e, 0x0b, 0x00, 0x74, 0xef, 0xff, 0xf8, 0xff, 0xff, 0x07, 0xbf, 0x04, 0x40, 0x1c, 0x16,
+        0x00, 0xe8, 0xde, 0xff, 0xd5, 0xff, 0xff, 0xe3, 0x97, 0x00, 0x88, 0xc3, 0x02, 0x00, 0xdd,
+        0xfb, 0x07,
+    ];
+
+    /// DECODE-CAP-ALWAYS: decoding with no caller cap (a plain fetch) still
+    /// stops at the default ceiling (under `cfg(test)` 48 MiB) with a clean
+    /// error, for every coding.
+    fn decode_uncapped(encoding: &'static str, body: Vec<u8>) -> Result<Bytes, HttpError> {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static(encoding));
+        decode_content_encoding(Bytes::from(body), &mut headers)
+    }
+
+    fn over_cap() -> Vec<u8> {
+        vec![b'a'; 49 << 20]
+    }
+
+    #[test]
+    fn the_default_decoded_cap_is_512_mib_and_applies_with_no_caller_cap() {
+        assert_eq!(DECODED_BODY_MAX, 512 * 1024 * 1024);
+        let r = decode_uncapped("gzip", gzip(&over_cap()));
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(n)) if n == DEFAULT_DECODED_CAP));
+        // A body under the cap decodes whole.
+        assert_eq!(decode_uncapped("gzip", gzip(&[b'a'; 1 << 20])).unwrap().len(), 1 << 20);
+    }
+
+    /// #1957 R2 nit: a caller cap of `usize::MAX` must not overflow the `cap + 1` read limit
+    /// (a debug-build panic before).
+    #[test]
+    fn a_caller_cap_of_usize_max_does_not_overflow_the_read_limit() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("gzip"));
+        let r = decode_content_encoding_capped(Bytes::from(gzip(b"hello")), &mut headers, Some(usize::MAX));
+        assert_eq!(&r.unwrap()[..], b"hello");
+    }
+
+    #[test]
+    fn a_gzip_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        let r = decode_uncapped("gzip", gzip(&over_cap()));
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
+    }
+
+    #[test]
+    fn a_deflate_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&over_cap()).unwrap();
+        let r = decode_uncapped("deflate", z.finish().unwrap());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "zlib: {:?}", r.map(|b| b.len()));
+        let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        raw.write_all(&over_cap()).unwrap();
+        let r = decode_uncapped("deflate", raw.finish().unwrap());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "raw: {:?}", r.map(|b| b.len()));
+    }
+
+    #[test]
+    fn a_brotli_bomb_stops_at_the_default_cap_with_no_caller_cap() {
+        let r = decode_uncapped("br", BROTLI_49MIB.to_vec());
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "{:?}", r.map(|b| b.len()));
+    }
+
     /// Some servers send `Content-Encoding: br` to a client that did not ask
     /// for it (seen on web fonts in a hand test); the body must still reach
     /// the caller as the resource's bytes.
@@ -2826,11 +3054,41 @@ mod governed_tests {
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await;
         assert!(matches!(r, Err(HttpError::BodyTooLarge(10))), "gzip bomb: {r:?}");
 
+        // #1957 R2 nit: a cap of usize::MAX reads to EOF without overflowing the `cap + 1` limit.
+        let eof = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello";
+        let (p, _) = serve(eof.as_bytes().to_vec()).await;
+        let r = client().with_max_body(usize::MAX).get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
+        assert_eq!(r.text().unwrap(), "hello");
+
         // Under the cap is untouched.
         let ok = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
         let (p, _) = serve(ok.as_bytes().to_vec()).await;
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
         assert_eq!(r.text().unwrap(), "hello");
+    }
+
+    /// DECODE-CAP-ALWAYS R2 (#1957): with no caller cap, the raw body is capped too, and no buffer is sized from a
+    /// header before any bytes arrive. A server announcing a huge Content-Length or chunk size gets an error; the
+    /// process lives (before, `vec![0u8; len]` / `Vec::with_capacity(size)` aborted it on the allocation).
+    #[tokio::test]
+    async fn a_huge_announced_length_is_an_error_not_an_allocation_with_no_caller_cap() {
+        let plain = client();
+        let cl = "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999\r\n\r\nhi";
+        let (p, _) = serve(cl.as_bytes().to_vec()).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "content-length: {:?}", r.map(|x| x.body.len()));
+
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\nhi";
+        let (p, _) = serve(chunked.as_bytes().to_vec()).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "chunked: {:?}", r.map(|x| x.body.len()));
+
+        // Read to EOF: past the default cap (48 MiB under cfg(test)) is an error, not an unbounded buffer.
+        let mut eof = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        eof.extend_from_slice(&vec![b'x'; 49 << 20]);
+        let (p, _) = serve(eof).await;
+        let r = plain.get(&format!("http://127.0.0.1:{p}/")).await;
+        assert!(matches!(r, Err(HttpError::BodyTooLarge(_))), "eof: {:?}", r.map(|x| x.body.len()));
     }
 }
 
@@ -2915,6 +3173,31 @@ mod h2_window_tests {
             }
         });
         (port, granted_rx)
+    }
+
+    /// #1957 R1 (Prometheus): a download over h2 has no ceiling (it may be any size), while a page fetch over
+    /// h2 keeps the default one. `get_streaming`'s h2 branch is `h2_download`; it needs TLS ALPN to be
+    /// reached from `get_streaming`, so the branch is driven here over plain TCP.
+    #[tokio::test]
+    async fn an_h2_download_over_the_default_cap_completes_and_a_page_fetch_does_not() {
+        let len = DEFAULT_DECODED_CAP + (1 << 20);
+        let (port, _) = serve_h2_once(len).await;
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut download = tokio::time::timeout(Duration::from_secs(120), client.h2_download(tcp, &url))
+            .await
+            .expect("h2 download hung")
+            .expect("a download over the page cap completes");
+        let mut body = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut download.reader, &mut body).await.unwrap();
+        assert_eq!(body.len(), len);
+
+        let (port, _) = serve_h2_once(len).await;
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let page = client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None).await;
+        assert!(matches!(page, Err(HttpError::BodyTooLarge(_))), "a page fetch keeps the cap: {:?}", page.map(|r| r.body.len()));
     }
 
     async fn fetch(port: u16) -> RawResponse {

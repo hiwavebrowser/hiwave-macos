@@ -24,7 +24,7 @@ use base64::Engine as _;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use rustkit_bindings::{DomBindings, NetDelivery, NetRequest};
-use rustkit_net::policy::{FetchPolicy, RequestMode, ResponseKind, ScriptRequest, ScriptResponse};
+use rustkit_net::policy::{FetchPolicy, RequestMode, ResponseKind, ScriptReferrer, ScriptRequest, ScriptResponse};
 use rustkit_net::{CredentialsMode, RedirectMode, Request, RequestDestination, RequestId, ResourceLoader};
 use tracing::debug;
 use url::Url;
@@ -953,6 +953,21 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         "worker" | "script" => RequestDestination::Script,
         _ => return Err("bad destination".into()),
     };
+    // FETCH-REFERRER-POLICY: fetch()'s `referrer` and `referrerPolicy`. The policy re-checks that
+    // a referrer URL is the page's own origin.
+    let referrer = match request.referrer.as_deref() {
+        None | Some("about:client") => ScriptReferrer::Client,
+        Some("") => ScriptReferrer::NoReferrer,
+        Some(url) => ScriptReferrer::Url(Url::parse(url).map_err(|_| "bad referrer".to_string())?),
+    };
+    // The request's own policy, else the document's <meta name=referrer> as it stood when the
+    // request was made, else the page's (the policy's).
+    let referrer_policy = match (request.referrer_policy.as_str(), request.document_referrer_policy.as_str()) {
+        ("", "") => None,
+        ("", policy) | (policy, _) => {
+            Some(policy.parse::<rustkit_net::ReferrerPolicy>().map_err(|_| "bad referrer policy".to_string())?)
+        }
+    };
 
     Ok(ScriptRequest {
         id: RequestId::new(),
@@ -964,6 +979,8 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         credentials,
         redirect,
         destination,
+        referrer,
+        referrer_policy,
     })
 }
 
@@ -1364,6 +1381,8 @@ struct InsertedSource {
     /// The URLs that redirected on the way and the URL the body was read
     /// from; `None` for a blob the page made (the page's own).
     served: Option<(Vec<Url>, Url)>,
+    /// A `crossorigin` script the CORS check allowed: its errors are reported in full.
+    cors_allowed: bool,
     status: u16,
     mime: Option<String>,
     encoded_size: Option<u64>,
@@ -1387,6 +1406,8 @@ struct FetchJob {
     /// Stamped when it gets one of the process's in-flight permits, when
     /// the Inspector is recording it.
     wait: Option<rustkit_net::policy::SlotWait>,
+    /// `crossorigin`: the response must pass the CORS check (SCRIPT-CROSSORIGIN-MODE).
+    cors: Option<rustkit_net::CredentialsMode>,
 }
 
 impl InsertedScripts {
@@ -1668,7 +1689,7 @@ fn enqueue_inserted(
     {
         let mut board = lock_board(&scripts.board);
         let mut blob_texts = blob_texts.into_iter();
-        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at } in queued {
+        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin } in queued {
             let blob = blob_texts.next().flatten();
             let queued = taken_at.saturating_duration_since(inserted_at);
             if let Some(at) = inserted_by {
@@ -1686,7 +1707,12 @@ fn enqueue_inserted(
                 debug_assert!(false, "inserted script URL does not parse");
                 continue;
             };
+            let cors = crate::script_cors::credentials(crossorigin.as_deref());
             let request = referrer.get_for(parsed.clone(), RequestDestination::Script);
+            let request = match cors {
+                Some(credentials) => crate::script_cors::cors_request(request, credentials),
+                None => request,
+            };
             let guard = inspector
                 .begin_request(&parsed, "GET", ResourceType::Script, Some("inserted_script"))
                 .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()));
@@ -1722,6 +1748,7 @@ fn enqueue_inserted(
                 nav_id,
                 cancel,
                 wait,
+                cors,
             });
         }
     }
@@ -1730,6 +1757,7 @@ fn enqueue_inserted(
             Some(text) => FetchedInserted::Source(InsertedSource {
                 text,
                 served: None,
+                cors_allowed: false,
                 status: 200,
                 mime: None,
                 encoded_size: None,
@@ -1821,7 +1849,7 @@ async fn run_fetch_job(job: FetchJob) {
         log_request(job.request.method.as_str(), job.request.url.as_str(), "-", "cancelled");
         return;
     }
-    let fetched = fetch_inserted(&job.loader, job.request, &job.cancel).await;
+    let fetched = fetch_inserted(&job.loader, job.request, &job.cancel, job.cors).await;
     if store_inserted_result(&job.board, job.job_id, job.nav_id, fetched) {
         poke_live_turn();
     }
@@ -1857,10 +1885,16 @@ fn store_inserted_result(board: &Mutex<InsertedBoard>, job_id: u64, nav_id: u64,
 /// request's own timeout, not the turn's budget: the turn stopping its
 /// wait does not drop the fetch. A navigation cancels it: the future is
 /// dropped and the socket closes.
-async fn fetch_inserted(loader: &ResourceLoader, request: Request, cancel: &FetchCancel) -> FetchedInserted {
+async fn fetch_inserted(
+    loader: &ResourceLoader,
+    request: Request,
+    cancel: &FetchCancel,
+    cors: Option<rustkit_net::CredentialsMode>,
+) -> FetchedInserted {
     if cancel.is_cancelled() {
         return cancelled_fetch();
     }
+    let document = request.referrer.clone();
     let deadline = tokio::time::Instant::now() + crate::LIVE_REQUEST_TIMEOUT;
     let response = tokio::select! {
         biased;
@@ -1891,6 +1925,17 @@ async fn fetch_inserted(loader: &ResourceLoader, request: Request, cancel: &Fetc
             from_cache: response.from_cache,
         });
     }
+    // `crossorigin`: a response the CORS check refuses is a network error (SCRIPT-CROSSORIGIN-MODE).
+    if let Some(credentials) = cors {
+        if let Err(why) = crate::script_cors::check(document.as_ref(), &response, credentials) {
+            return FetchedInserted::Transport {
+                stage: FailureStage::Cors,
+                inspector_reason: "CORS refused",
+                detail: format!("CORS: {why}"),
+                blocked_by: None,
+            };
+        }
+    }
     let http = InsertedHttp {
         status: response.status.as_u16(),
         mime: response_mime(&response),
@@ -1907,6 +1952,7 @@ async fn fetch_inserted(loader: &ResourceLoader, request: Request, cancel: &Fetc
         Ok(Ok(text)) => FetchedInserted::Source(InsertedSource {
             text,
             served: Some(served),
+            cors_allowed: cors.is_some(),
             status: http.status,
             mime: http.mime,
             encoded_size: http.encoded_size,
@@ -1983,6 +2029,7 @@ fn run_inserted(
             // only if it was the document's origin all the way.
             without_detail = match &source.served {
                 None => false,
+                Some(_) if source.cors_allowed => false,
                 Some((redirects, landed)) => {
                     crate::script_error_detail::without_detail(bindings.document_url().as_ref(), redirects.iter(), landed)
                 }

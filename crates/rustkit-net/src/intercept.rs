@@ -274,6 +274,7 @@ mod tests {
             destination: crate::RequestDestination::Other,
             mode: None,
             is_replay_proxied: false,
+            user_activation: false,
         }
     }
 

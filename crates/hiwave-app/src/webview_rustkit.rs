@@ -312,6 +312,34 @@ fn content_view_builder() -> EngineBuilder {
     content_engine_builder().cookie_jar(content_cookie_jar())
 }
 
+/// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port and
+/// no credentials (develop's `tools/replay/server.py` on this machine). Anything else is no proxy.
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+fn replay_proxy_url(raw: Option<&str>) -> Option<url::Url> {
+    let url = url::Url::parse(raw?).ok()?;
+    let loopback = match url.host()? {
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+    };
+    (url.scheme() == "http" && loopback && url.port().is_some() && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+/// The real-window leg's replay proxy (EVERYDAY-TASKS D2): `HIWAVE_REPLAY_PROXY`, read only in a
+/// `test-hooks` build. A shipped build does not contain this reader or the variable's name at all.
+#[cfg(feature = "test-hooks")]
+fn replay_proxy_from_env() -> Option<url::Url> {
+    let raw = std::env::var("HIWAVE_REPLAY_PROXY").ok()?;
+    let url = replay_proxy_url(Some(&raw));
+    if url.is_some() {
+        warn!("Replay proxy on (test-hooks): every content load is served from a recording");
+    } else {
+        warn!("Replay proxy refused: not a loopback http URL with a port");
+    }
+    url
+}
+
 /// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
@@ -332,6 +360,8 @@ fn content_engine_builder() -> EngineBuilder {
     // drains its queue).
     #[cfg(all(target_os = "macos", feature = "media-avf"))]
     let builder = builder.avfoundation_media(true);
+    #[cfg(feature = "test-hooks")]
+    let builder = builder.replay_proxy(replay_proxy_from_env());
     builder
         .user_agent(rustkit_engine::identity::user_agent())
         .javascript_enabled(true)
@@ -2282,6 +2312,28 @@ impl IWebContent for RustKitView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // EVERYDAY-TASKS real-window leg (D2): the replay proxy a test-hooks build reads from the environment
+    // is loopback http only: a recording is served from this machine, never through a remote host.
+    // The reader itself is compiled only with `test-hooks`; the parser is plain and tested here.
+    #[test]
+    fn the_replay_proxy_is_a_loopback_http_url_only() {
+        for ok in ["http://127.0.0.1:8080", "http://127.0.0.1:61234/", "http://localhost:9000", "http://[::1]:9000"] {
+            assert!(super::replay_proxy_url(Some(ok)).is_some(), "{ok}");
+        }
+        for bad in [
+            None,
+            Some(""),
+            Some("not a url"),
+            Some("https://127.0.0.1:8080"),
+            Some("http://10.0.0.5:8080"),
+            Some("http://proxy.example:8080"),
+            Some("http://127.0.0.1"),
+            Some("http://user:pw@127.0.0.1:8080"),
+        ] {
+            assert!(super::replay_proxy_url(bad).is_none(), "{bad:?}");
+        }
+    }
 
     /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
     /// data" asks `confirm()`) gets its dialog answered or taken down, never

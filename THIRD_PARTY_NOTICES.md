@@ -18,7 +18,7 @@ checked is in section 7 and in `docs/GATES.md`.
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
 3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd; regress)
-4. Rust crates in the dependency closure of the `hiwave` binary (403 crates), by licence, with each licence text once
+4. Rust crates in the dependency closure of the `hiwave` binary (404 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
 7. How this file was made, and what was not verified
@@ -222,7 +222,7 @@ in section 4.
 
 Every crate `cargo tree -p hiwave-app -e normal` reports for
 `aarch64-apple-darwin` and `x86_64-apple-darwin`, HiWave's own crates left out.
-377 of them are compiled and linked into the binary. The other 26 are
+378 of them are compiled and linked into the binary. The other 26 are
 procedural macros (marked in their entries): they run at build time and are
 not linked, but the code they generate is, so they are listed too.
 
@@ -233,7 +233,7 @@ copied from the licence files inside each published crate; where a crate ships
 none, the entry says so and gives the `authors` field of its `Cargo.toml`
 instead.
 
-### MIT License (`MIT`): 351 crates
+### MIT License (`MIT`): 352 crates
 
 - **addr 0.15.6** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/addr>
 - **addr2line 0.25.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016-2018 The gimli Developers. <https://github.com/gimli-rs/addr2line>
@@ -520,6 +520,7 @@ instead.
 - **syn 3.0.6** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/syn>
 - **synstructure 0.13.2** (declared `MIT`). Copyright 2016 Nika Layzell. <https://github.com/mystor/synstructure>
 - **synstructure 0.14.0** (declared `MIT`). Copyright 2016 Nika Layzell. <https://github.com/mystor/synstructure>
+- **sys-locale 0.3.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 1Password. <https://github.com/1Password/sys-locale>
 - **tag_ptr 0.1.0** (declared `Unlicense OR MIT`). No copyright line in the published crate; Cargo.toml authors: boa-dev. <https://github.com/boa-dev/boa>
 - **tap 1.0.1** (declared `MIT`). Copyright (c) 2017 Elliot Linder <darfink@gmail.com>. <https://github.com/myrrlyn/tap>
 - **temporal_rs 0.2.6** (declared `MIT OR Apache-2.0`). Copyright 2024 Boa; Copyright (c) 2024 Boa. <https://github.com/boa-dev/temporal>
@@ -3416,7 +3417,7 @@ does not repeat that search.
 
 Not verified:
 
-- Copyright lines are what each crate's own licence files say (306 crates).
+- Copyright lines are what each crate's own licence files say (307 crates).
   90 crates ship no copyright line; their entries give the `authors` field
   instead, which names authors, not necessarily copyright holders. Their
   upstream repositories were not read, except Boa's.
