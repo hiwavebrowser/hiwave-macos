@@ -24,7 +24,7 @@ use base64::Engine as _;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use rustkit_bindings::{DomBindings, NetDelivery, NetRequest};
-use rustkit_net::policy::{FetchPolicy, RequestMode, ResponseKind, ScriptRequest, ScriptResponse};
+use rustkit_net::policy::{FetchPolicy, RequestMode, ResponseKind, ScriptReferrer, ScriptRequest, ScriptResponse};
 use rustkit_net::{CredentialsMode, RedirectMode, Request, RequestDestination, RequestId, ResourceLoader};
 use tracing::debug;
 use url::Url;
@@ -964,6 +964,8 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         credentials,
         redirect,
         destination,
+        referrer: ScriptReferrer::Client,
+        referrer_policy: None,
     })
 }
 
