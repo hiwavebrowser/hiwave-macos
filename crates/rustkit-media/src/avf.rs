@@ -93,18 +93,22 @@ impl MediaSource {
     /// (the engine refuses such a response before this; this is the store's own guard).
     pub fn add(&self, start: u64, bytes: Bytes) {
         let mut s = self.state.lock().unwrap();
+        // What landed is no longer in flight, kept or not (R2 6416793997 on #2058: an empty 206,
+        // or a response at a start already held, left its span counting against the budget):
+        // the span asked for at `start`, and any other the response covers (a server that
+        // ignores `Range` answers with the whole body from 0).
+        s.in_flight.remove(&start);
+        if let Some(end) = start.checked_add(bytes.len() as u64) {
+            let landed: Vec<u64> = s.in_flight.range(start..end).map(|(a, _)| *a).collect();
+            for a in landed {
+                s.in_flight.remove(&a);
+            }
+        }
         if bytes.is_empty()
             || s.chunks.contains_key(&start)
             || start.checked_add(bytes.len() as u64).is_none()
         {
             return;
-        }
-        // What landed is no longer in flight: the span asked for at `start`, and any other the
-        // response covers (a server that ignores `Range` answers with the whole body from 0).
-        let end = start + bytes.len() as u64;
-        let landed: Vec<u64> = s.in_flight.range(start..end).map(|(a, _)| *a).collect();
-        for a in landed {
-            s.in_flight.remove(&a);
         }
         s.chunks.insert(start, bytes);
         s.touch(start);
