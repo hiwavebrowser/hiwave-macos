@@ -1,5 +1,5 @@
 //! A sibling combinator left of a descendant or child step (Z row S7, the
-//! eBay checkbox from Pete's hand test). eBay's skin draws a checkbox as the
+//! eBay checkbox from the owner's hand test). eBay's skin draws a checkbox as the
 //! `<input>` followed by an icon span holding two svgs, and hides one with
 //! `.ctrl:checked + .icon .off` / `.ctrl:not(:checked) + .icon .on`. The
 //! `+` there relates the icon span (an ANCESTOR of the subject) to its
@@ -166,7 +166,7 @@ fn sibling_steps_above_the_subject_stay_linear_in_the_sibling_count() {
 #[test]
 #[cfg(all(target_os = "macos", feature = "headless"))]
 fn a_click_on_the_box_swaps_its_icon() {
-    // What Pete does on the page: click an unchecked box. Its unchecked
+    // What the owner does on the page: click an unchecked box. Its unchecked
     // icon goes and its checked icon shows. The control is a block here:
     // an inline checkbox inside an inline span (PAGE's shape) is not found
     // by the hit test at its centre (`elementFromPoint` reads BODY), a

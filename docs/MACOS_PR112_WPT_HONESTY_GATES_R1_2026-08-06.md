@@ -5,7 +5,7 @@
 **Tip:** `1fb18fc` · branch `atlas/wpt-slice0` · base **master**  
 **Master:** `427390c` · develop `bbf4f8e` (#113 MERGED)  
 **Verdict:** **DESIGN CLEAR / APPROVE merge** @ `1fb18fc`  
-**Merge lane:** Atlas / Pete — **not Prometheus**
+**Merge lane:** Atlas / the owner — **not Prometheus**
 
 ---
 
@@ -26,7 +26,7 @@ Banked CLEARs stay banked. Prior tick named **macOS #112** as first *new* outsid
 | umbrella **#11** | OPEN · HARD AMEND banked · tip moved `d141f26` |
 | community | open **zero** · **#5 MERGED** |
 | tank | open **zero** |
-| CI-void | Pete/Atlas: CI-green-before-merge **VOID** until Actions returns; substitute gate ratified (local numbers + mutation + honest scope). develop→master R1+preflight **unchanged**. |
+| CI-void | the owner/Atlas: CI-green-before-merge **VOID** until Actions returns; substitute gate ratified (local numbers + mutation + honest scope). develop→master R1+preflight **unchanged**. |
 
 ---
 
@@ -157,7 +157,7 @@ Optional tip re-R1: greps for blank gate + negative_control + `WPT_MAX_DIFF_PCT 
 ### Athena / Talos
 No Windows/Linux product change required from this PR. When WPT runners land elsewhere: same three honesty classes (unrunnable, blank≠match, webfont attribute-not-excuse).
 
-### Pete
+### The owner
 No new product call. CI-void re-arm remains yours. #110 promote still needs external R1 + preflight when you want master.
 
 ### Prometheus next

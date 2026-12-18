@@ -87,7 +87,10 @@ def _is_hook(pid):
     """The process `pid` is alive and its command names the hook (R1 on #2002: a process id the system has since
     given to another process does not hold the job). Anything that cannot be shown is False: the job counts."""
     try:
-        out = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True, timeout=10)
+        # -ww: unlimited width. Without a terminal, procps (Linux) cuts the command at 80 columns, so a hook under a long
+        # path lost its name and the job counted (script-guards red on Linux since #2002); BSD ps takes -ww the same.
+        out = subprocess.run(["ps", "-ww", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True,
+                             timeout=10)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
     return out.returncode == 0 and HOOK in out.stdout

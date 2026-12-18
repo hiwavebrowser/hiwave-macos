@@ -5,7 +5,7 @@
 //!
 //! 1. The program is source text run by an indirect `eval` (`(0, eval)(source)`) in a fresh global: `var` and function
 //!    declarations are global, top-level `let`/`const` stay local to the program, and a syntax error is a catchable `SyntaxError`.
-//!    The names `__sg_out` and `__sg_end` are reserved for the shell.
+//!    The names starting `__sg_` are reserved for the shell; they are read-only and the program cannot reach its state.
 //! 2. The program prints with a global `print(...args)`: each argument goes through `String(...)` (an argument whose conversion
 //!    throws becomes `<unprintable>`), the pieces are joined with one space, and the result is one output entry. An entry is kept
 //!    exactly as printed, so `print('')` is one empty line and `print('a\nb')` is one entry holding a newline. Lone surrogates are
@@ -70,15 +70,32 @@ pub struct BoaEngine {
     runtime: rustkit_js::JsRuntime,
 }
 
-/// `print` as the contract defines it, collected into an array the engine reads back after the program ends.
-const PRELUDE: &str = "globalThis.__sg_out = []; globalThis.__sg_end = null; \
+/// The shell's state, kept in a closure so the program (and its promise jobs) cannot reach it, and four read-only,
+/// non-configurable entry points. `print` is the program's own and stays an ordinary global. The entry points use only values
+/// captured here, never what the program may have changed since.
+const PRELUDE: &str = "(function () { \
+    var out = [], count = 0, end = null, started = false; \
+    var toString = String; \
+    function def(name, fn) { Object.defineProperty(globalThis, name, { value: fn, writable: false, configurable: false, enumerable: false }); } \
     globalThis.print = function print() { \
         var parts = []; \
         for (var i = 0; i < arguments.length; i++) { \
-            try { parts.push(String(arguments[i])); } catch (e) { parts.push('<unprintable>'); } \
+            try { parts[parts.length] = toString(arguments[i]); } catch (e) { parts[parts.length] = '<unprintable>'; } \
         } \
-        globalThis.__sg_out.push(parts.join(' ').toWellFormed()); \
-    };";
+        out[count++] = parts.join(' ').toWellFormed(); \
+    }; \
+    def('__sg_run', function (source) { \
+        if (started) return; started = true; \
+        try { (0, eval)(source); } catch (e) { \
+            var name = 'Uncaught'; \
+            try { if (e !== null && typeof e === 'object') { var n = e.name; if (typeof n === 'string') name = n.toWellFormed(); } } catch (_) {} \
+            end = name; \
+        } \
+    }); \
+    def('__sg_count', function () { return count; }); \
+    def('__sg_entry', function (i) { return out[i]; }); \
+    def('__sg_end', function () { return end; }); \
+})();";
 
 impl BoaEngine {
     pub fn new() -> Result<Self, String> {
@@ -113,27 +130,24 @@ impl Engine for BoaEngine {
 
     fn run(mut self, source: &str) -> Outcome {
         // The exception is caught in JavaScript, so its `name` is read as the language defines it, not parsed out of a message.
-        // The end goes into `__sg_end` (null = normal) rather than being returned, because promise jobs run before this call
-        // returns and a failing job must not hide it.
-        let program = format!(
-            "(function () {{ try {{ (0, eval)({}); }} catch (e) {{ \
-               var name = 'Uncaught'; \
-               try {{ if (e !== null && typeof e === 'object') {{ var n = e.name; if (typeof n === 'string') name = n.toWellFormed(); }} }} catch (_) {{}} \
-               globalThis.__sg_end = name; }} }})()",
-            js_string_literal(source)
-        );
-        let _ = self.runtime.evaluate_script(&program);
-        // Read back the array itself, as JSON, so an empty entry or an entry with a newline survives exactly.
-        let read = self.runtime.evaluate_script("JSON.stringify([globalThis.__sg_end, globalThis.__sg_out])");
-        let parsed = match read {
-            Ok(rustkit_js::JsValue::String(json)) => serde_json::from_str::<(Option<String>, Vec<String>)>(&json).ok(),
-            _ => None,
+        // Promise jobs run before this call returns; a failing job cannot hide or change the end, which lives in the closure.
+        let _ = self.runtime.evaluate_script(&format!("__sg_run({})", js_string_literal(source)));
+        let count = match self.runtime.evaluate_script("__sg_count()") {
+            Ok(rustkit_js::JsValue::Number(n)) if n >= 0.0 => n as usize,
+            _ => 0,
         };
-        match parsed {
-            Some((end, lines)) => Outcome { lines, end: end.map_or(End::Normal, End::Threw) },
-            // Only a program that overwrote the reserved names gets here.
-            None => Outcome { lines: Vec::new(), end: End::Threw("Uncaught".to_owned()) },
-        }
+        // Read each entry itself, so an empty entry or an entry with a newline survives exactly.
+        let lines = (0..count)
+            .map(|i| match self.runtime.evaluate_script(&format!("__sg_entry({i})")) {
+                Ok(rustkit_js::JsValue::String(s)) => s,
+                _ => String::new(),
+            })
+            .collect();
+        let end = match self.runtime.evaluate_script("__sg_end()") {
+            Ok(rustkit_js::JsValue::String(name)) => End::Threw(name),
+            _ => End::Normal,
+        };
+        Outcome { lines, end }
     }
 }
 

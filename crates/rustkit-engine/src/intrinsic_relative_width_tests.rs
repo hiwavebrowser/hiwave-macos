@@ -2,7 +2,7 @@
 //! child whose `width` is `rem`, `em`, `vw` or `calc()`. Only a `px` width
 //! counted: the others fell through to the child's text, so netflix's
 //! Trending Now cards (`width: 11.25rem` inside a `<button>` in a flex row)
-//! were as wide as the word "Collect" and overlapped (Pete's hand test
+//! were as wide as the word "Collect" and overlapped (the owner's hand test
 //! 12-06). Both the max-content and the min-content estimates had the hole.
 //!
 //! Expected rows from the pinned Chrome for Testing 148.0.7778.216.

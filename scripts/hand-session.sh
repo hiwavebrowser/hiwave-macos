@@ -1,11 +1,11 @@
 #!/bin/bash
-# pete-session.sh — human-in-the-loop test session with artifacts, not anecdotes.
+# hand-session.sh — human-in-the-loop test session with artifacts, not anecdotes.
 #
-# Usage: ./scripts/pete-session.sh [--release]
+# Usage: ./scripts/hand-session.sh [--release]
 #
 # Launches HiWave headed with structured logging, snapshots workspace state
 # before and after, and on exit auto-triages the log into error classes.
-# Pete drives; the session directory is what Atlas reads.
+# The owner drives; the session directory is what Atlas reads.
 #
 # Everything lands in: hiwave-sessions/<timestamp>/
 #   run.log            full RUST_LOG output

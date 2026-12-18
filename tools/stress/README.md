@@ -1,6 +1,6 @@
 # Stress category: Speedometer, MotionMark, JetStream
 
-A separate measurement category (Pete, 2026-11-11). Three public benchmark
+A separate measurement category (owner, 2026-11-11). Three public benchmark
 suites, pinned, served from this machine only, scored per binary. Its
 numbers live in their own report (`report.py`); they are not part of the
 chrome board, RS1, WPT or the parity campaign.
@@ -350,7 +350,7 @@ as receipts of their date; compare new runs only with runs taken since.
 
 ## Raising the live-turn watchdog (blocker hunts only)
 
-Since 2026-11-21 (Pete) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
+Since 2026-11-21 (owner) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
 `EngineConfig::live_script_stop_ms`; the app and parity-capture with `--interrupt-scripts`), apart from
 the turn's 5000 ms allowance of script time (`EngineConfig::live_turn_budget_ms`), which only decides
 whether another callback starts in the turn (frame pacing). Until then the allowance was also the stop:

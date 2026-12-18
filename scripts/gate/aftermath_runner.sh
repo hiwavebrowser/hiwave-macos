@@ -9,7 +9,7 @@
 #   output: $GATE_QUEUE_DIR/done/<name>.log   the script's stdout and stderr, then "EXIT <code> <time>"
 #   after:  the .cmd moves to $GATE_QUEUE_DIR/done/<name>.cmd; the runner's own log is $GATE_QUEUE_DIR/runner.log
 #
-# GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
+# GATE-STATE-RELOCATE (owner 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
 # writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
 # $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself.
 # Jobs inherit the three variables and should put their own run dirs, build targets and scratch files under

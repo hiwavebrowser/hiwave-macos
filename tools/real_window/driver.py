@@ -545,7 +545,7 @@ class Driver:
     # keyboard, not to a pid: before each one, the app must be frontmost and
     # nobody else must be using the machine (11-05 HID-safety rule).
     HID_COMMANDS = {"move", "click", "press", "release", "dblclick", "rightclick", "rightpress", "drag",
-                    "scroll", "key", "type"}
+                    "scroll", "wheel", "key", "type"}
     MIN_IDLE_S = 30
 
     @staticmethod
@@ -1368,7 +1368,7 @@ class Driver:
         self.expect_no_hold(c, "5 s of the script running", log_from)
         # The page's script runs on the content thread, so the window thread
         # is never held and its stall log has no hold to end: the hold that
-        # ends is the page thread's, at the live stop (30 s since Pete's
+        # ends is the page thread's, at the live stop (30 s since the owner's
         # 2026-11-21 decision; the turn's 5 s allowance only paces), and the
         # engine says so.
         stopped = self.app.wait_log(self.STOP_LINE, 30, spin_from)

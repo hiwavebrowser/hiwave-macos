@@ -6080,7 +6080,6 @@ name = "sg-engine"
 version = "0.1.0"
 dependencies = [
  "rustkit-js",
- "serde_json",
 ]
 
 [[package]]

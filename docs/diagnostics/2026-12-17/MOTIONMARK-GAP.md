@@ -1,6 +1,6 @@
 # MotionMark gap: where HiWave's frame goes, subtest by subtest, against Chrome (2026-12-17)
 
-Pete's goal (2026-12-16): MotionMark 1.3.2 at or above Chrome (and Ladybird). This is the
+The owner's goal (2026-12-16): MotionMark 1.3.2 at or above Chrome (and Ladybird). This is the
 measurement a plan rests on: scores per subtest, per-frame time by stage at fixed complexity
 (the 2026-11-17 method, `docs/diagnostics/2026-11-17/motionmark_stage_split.md`), what moved since
 11-17, and a ranked list of work items priced from the stage times. No fixes here.
@@ -227,7 +227,7 @@ mechanism behind a flag, L = a subsystem.
 | 6 | **Design's unclaimed time** (15 ms per presented frame at 1000, 51% at 100): give it a stage, then remove | Design | other -> 0: Design x1.62 on its steady model, x1.06 overall *if* item 1 lets the score follow the steady frame | other stage 0 | S (instrument) + ? | item 1 |
 | 7 | **Display list for SVG/DOM items reused across frames** | Suits, Design | display list (non-raster) -> 0: Suits x1.40, x1.06 overall | display-list stage 0 (raster kept) | M | item 4 |
 | 8 | **Images 1000 hang** (1.4 s script turns; the run never presents) | Images | no score change at today's 48 (the ramp never reaches 1000); a stability item | - | S | - |
-| - | **JS speed** (the JIT; paused by Pete's 12-15 direction) | Images, then Paths, Lines, Leaves | JS 2x: x1.27 overall (Images x2.1); JS 5x: x1.57 (Images x5.0) | JS stage x0.5 / x0.2 in the model | L | Pete's unpause |
+| - | **JS speed** (the JIT; paused by the owner's 12-15 direction) | Images, then Paths, Lines, Leaves | JS 2x: x1.27 overall (Images x2.1); JS 5x: x1.57 (Images x5.0) | JS stage x0.5 / x0.2 in the model | L | the owner's unpause |
 
 **Where items 1-4 together would land** (applied in sequence to the model, Design at ~20): about
 290 x 1.45 x 1.53 x 1.22 x 1.07 = ~840, 7% of Chrome. The rest of the gap is JS (next) and per-element

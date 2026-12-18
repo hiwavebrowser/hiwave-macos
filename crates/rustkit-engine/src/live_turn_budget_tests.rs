@@ -358,9 +358,9 @@ setTimeout(function () {{
     );
 }
 
-// ── The stop apart from the allowance (Pete, 2026-11-21) ────────────────────
+// ── The stop apart from the allowance (owner, 2026-11-21) ────────────────────
 //
-// Pete's decision is about when a script is stopped (30 s), not how much
+// The owner's decision is about when a script is stopped (30 s), not how much
 // script one turn runs before it yields to rendering: the turn's allowance
 // (`live_turn_budget_ms`) keeps pacing frames as before, and the stop
 // (`live_script_stop_ms`) is its own number. Scaled down here: allowance
