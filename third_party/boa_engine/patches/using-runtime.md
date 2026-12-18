@@ -11,7 +11,10 @@
 `bytecompiler/statement/mod.rs`, `third_party/boa_ast/src/statement/iteration/mod.rs`,
 `third_party/boa_ast/src/scope_analyzer.rs`, `third_party/boa_ast/src/operations/mod.rs`,
 `third_party/boa_parser/src/parser/statement/iteration/for_statement.rs`,
-`third_party/boa_parser/src/parser/statement/declaration/tests.rs`.
+`third_party/boa_parser/src/parser/statement/declaration/tests.rs`,
+`third_party/boa_parser/src/parser/statement/declaration/lexical.rs`,
+`third_party/boa_parser/src/parser/statement/declaration/mod.rs`,
+`third_party/boa_parser/src/parser/expression/primary/mod.rs`.
 
 **What.** A `using` declaration now calls `AddDisposableResource` with the sync hint before the
 binding is initialized, and `DisposeResources` runs last to first when the block, function body,
@@ -37,10 +40,15 @@ leaves that throw pending. A `return` from the frame that owns the throw discard
 `finally { return ... }` still wins over the earlier throw.
 
 `for (using x of ...)` parses. A `using` declaration in a `for-in` head is a SyntaxError.
-`for (using x = ...)` parses. A for head that starts with `await using` is a SyntaxError until
-async disposal exists, including `for (await using x of ...)`, `for (await using x = ...)`, and
-`for (await using of of ...)`. The three upstream `boa_parser` tests that parsed a top-level
-script `using` declaration now parse a module, because a script rejects that declaration.
+`for (using x = ...)` parses. `using` in a for head is a declaration only when the next token
+is a BindingIdentifier on the same line. `for (using of iterable)` keeps `using` as an
+identifier. A classic `for (using of = value; ; )` is a declaration whose binding name is `of`.
+Primary expressions accept `using` as an identifier. A for head that starts with `await using`
+is a SyntaxError until async disposal exists, including `for (await using x of ...)`,
+`for (await using x = ...)`, and `for (await using of of ...)`. `for (await using; false; )`
+in an async function keeps `using` as an identifier. The three upstream `boa_parser` tests that
+parsed a top-level script `using` declaration now parse a module, because a script rejects that
+declaration.
 
 A non-callable `Symbol.dispose` throws `TypeError` whose message names that symbol, matching
 Chrome. The same check names `Symbol.asyncDispose` on the async path.
@@ -53,7 +61,9 @@ and is a separate row.
 non-callable `Symbol.dispose` names that symbol, that a `for (using x of ...)` disposer throw is
 caught, that a body throw plus a disposer throw is a `SuppressedError` that keeps the body error,
 that generator `return(9)` keeps the value after disposal, that a generator `return(3)` through
-`finally` keeps the value, and that an async generator `return(9)` keeps the value. Chrome 159.0.8154.108 agrees on
+`finally` keeps the value, that an async generator `return(9)` keeps the value, and that
+`for (using = 0; ; )`, `for (using in ...)`, `for (using of ...)`, and `for (using(); ; )`
+keep `using` as an identifier. Chrome 159.0.8154.108 agrees on
 the runtime cases, on last-to-first order, on dispose after `break`, `continue`, `return`, and a
 throw, and on `for (using x of ...)` disposing each iteration. Chrome still parses the
 `await using` for heads. `crates/rustkit-js/tests/using_bindings.rs` now holds the
