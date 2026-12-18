@@ -228,11 +228,14 @@ pub(crate) fn detail(
     state: &std::cell::Cell<(Option<std::time::Instant>, u32)>,
     cause: &'static str,
     now: std::time::Instant,
+    slow: bool,
 ) -> Option<u32> {
     static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if matches!(cause, "initial_load" | "resize")
         || *ALL.get_or_init(|| std::env::var("HIWAVE_RELAYOUT_LOG").is_ok_and(|v| v == "1"))
         || super::frame_log::enabled()
+        // A slow relayout is the one a hand run needs the reason of: sampling only drops cheap lines.
+        || slow
     {
         return Some(0);
     }
@@ -251,6 +254,27 @@ fn sample_detail(
         state.set((Some(now), 0));
         Some(omitted)
     }
+}
+
+/// A relayout slower than this (took or build, ms) is always logged.
+pub(crate) const SLOW_RELAYOUT_MS: f64 = 50.0;
+
+/// Whether a relayout is slow enough that its line is never sampled away.
+pub(crate) fn is_slow(took_ms: f64, build_ms: f64) -> bool {
+    took_ms > SLOW_RELAYOUT_MS || build_ms > SLOW_RELAYOUT_MS
+}
+
+#[test]
+fn a_slow_relayout_is_never_omitted_and_leaves_the_count_alone() {
+    let state = std::cell::Cell::default();
+    let now = std::time::Instant::now();
+    assert_eq!(detail(&state, "scroll", now, false), Some(0));
+    assert_eq!(detail(&state, "scroll", now, false), None);
+    assert_eq!(detail(&state, "hover_or_focus", now, false), None);
+    assert_eq!(detail(&state, "hover_or_focus", now, true), Some(0), "slow lines always log");
+    let later = now + std::time::Duration::from_secs(1);
+    assert_eq!(detail(&state, "scroll", later, false), Some(2), "the cheap ones are still counted");
+    assert!(is_slow(50.1, 0.0) && is_slow(1.0, 188.0) && !is_slow(50.0, 49.9));
 }
 
 #[test]
