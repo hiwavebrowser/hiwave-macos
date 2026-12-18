@@ -4514,8 +4514,14 @@ FAIL	test/language/statements/await-using/syntax/await-using-allows-multiple-bin
 FAIL	test/language/statements/await-using/syntax/await-using-declaring-let-split-across-two-lines.js	sloppy
 FAIL	test/language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-does-not-break-element-access.js	sloppy
 FAIL	test/language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-does-not-break-element-access.js	strict
+FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-next-expression-for.js	sloppy
+FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-next-expression-for.js	strict
+FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-statement-body-for-of.js	sloppy
+FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-statement-body-for-of.js	strict
 FAIL	test/language/statements/await-using/syntax/await-using-outer-inner-using-bindings.js	sloppy
 FAIL	test/language/statements/await-using/syntax/await-using-outer-inner-using-bindings.js	strict
+FAIL	test/language/statements/await-using/syntax/await-using-valid-for-await-using-of-of.js	sloppy
+FAIL	test/language/statements/await-using/syntax/await-using-valid-for-await-using-of-of.js	strict
 FAIL	test/language/statements/await-using/syntax/await-using.js	module
 FAIL	test/language/statements/await-using/throws-error-as-is-if-only-one-error-during-disposal.js	sloppy
 FAIL	test/language/statements/await-using/throws-error-as-is-if-only-one-error-during-disposal.js	strict
@@ -4587,6 +4593,9 @@ FAIL	test/language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	slopp
 FAIL	test/language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	strict
 FAIL	test/language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	sloppy
 FAIL	test/language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	strict
+FAIL	test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js	sloppy
+FAIL	test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js	strict
+FAIL	test/language/statements/for-of/head-await-using-fresh-binding-per-iteration.js	module
 FAIL	test/language/statements/for/tco-const-body.js	strict
 FAIL	test/language/statements/for/tco-let-body.js	strict
 FAIL	test/language/statements/for/tco-lhs-body.js	strict

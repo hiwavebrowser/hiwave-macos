@@ -34,18 +34,38 @@ A `finally` block runs while the throw it will rethrow stays pending. A nested c
 leaves that throw pending. A `return` from the frame that owns the throw discards it, so
 `finally { return ... }` still wins over the earlier throw.
 
-`for (using x of ...)` and `for (await using x of ...)` parse. A `using` declaration in a
-`for-in` head is a SyntaxError. `for (using x = ...)` and, in an async function,
-`for (await using x = ...)` parse. The three upstream `boa_parser` tests that parsed a top-level
+`for (using x of ...)` parses. A `using` declaration in a `for-in` head is a SyntaxError.
+`for (using x = ...)` parses. A for head that starts with `await using` is a SyntaxError until
+async disposal exists, including `for (await using x of ...)`, `for (await using x = ...)`, and
+`for (await using of of ...)`. The three upstream `boa_parser` tests that parsed a top-level
 script `using` declaration now parse a module, because a script rejects that declaration.
 
-**Not changed.** `await using` still skips async dispose. That needs `await` and is a separate row.
+A non-callable `Symbol.dispose` throws `TypeError` whose message names that symbol, matching
+Chrome. The same check names `Symbol.asyncDispose` on the async path.
+
+**Not changed.** Block and function `await using` still skip async dispose. That needs `await`
+and is a separate row.
 
 **Pin.** `crates/sg-engine/src/tests.rs`: disposal at block exit, and `using x = 1` is a
-`TypeError`. The same file also pins that both `await using` for heads parse in an async
-function, that a `for (using x of ...)` disposer throw is caught, that a body throw plus a
-disposer throw is a `SuppressedError` that keeps the body error, and that generator `return(9)`
-keeps the value after disposal. Chrome 159.0.8154.108 agrees on those cases, on last-to-first
-order, on dispose after `break`, `continue`, `return`, and a throw, and on
-`for (using x of ...)` disposing each iteration. `crates/rustkit-js/tests/using_bindings.rs` now
-holds the `for (using x of ...)` case.
+`TypeError`. The same file also pins that both `await using` for heads are a SyntaxError, that a
+non-callable `Symbol.dispose` names that symbol, that a `for (using x of ...)` disposer throw is
+caught, that a body throw plus a disposer throw is a `SuppressedError` that keeps the body error,
+and that generator `return(9)` keeps the value after disposal. Chrome 159.0.8154.108 agrees on
+the runtime cases, on last-to-first order, on dispose after `break`, `continue`, `return`, and a
+throw, and on `for (using x of ...)` disposing each iteration. Chrome still parses the
+`await using` for heads. `crates/rustkit-js/tests/using_bindings.rs` now holds the
+`for (using x of ...)` case.
+
+**test262.** These runs passed while an `await using` for head parsed, and they fail now that
+the head is a SyntaxError:
+`test/language/statements/await-using/syntax/await-using-invalid-assignment-next-expression-for.js`
+(sloppy and strict),
+`test/language/statements/await-using/syntax/await-using-invalid-assignment-statement-body-for-of.js`
+(sloppy and strict),
+`test/language/statements/await-using/syntax/await-using-valid-for-await-using-of-of.js`
+(sloppy and strict),
+`test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js`
+(sloppy and strict),
+`test/language/statements/for-of/head-await-using-fresh-binding-per-iteration.js` (module).
+The `await-using` initializer tests that dispose inside those for heads were already failing.
+Negative parse tests such as `head-await-using-bound-names-in-stmt.js` still see a SyntaxError.

@@ -117,15 +117,16 @@ fn data_mut<T: StackData>(o: &JsObject) -> JsResult<impl std::ops::DerefMut<Targ
 /// `GetDisposeMethod ( V, hint )`.
 fn get_dispose_method(v: &JsValue, hint: Hint, context: &mut Context) -> JsResult<Option<JsObject>> {
     match hint {
-        Hint::Sync => v.get_method(JsSymbol::dispose(), context),
+        // HIWAVE PATCH (using-runtime): name the dispose symbol when it is not callable.
+        Hint::Sync => get_dispose_callable(v, JsSymbol::dispose(), context),
         Hint::Async => {
             // a. Let method be ? GetMethod(V, @@asyncDispose).
-            if let Some(method) = v.get_method(JsSymbol::async_dispose(), context)? {
+            if let Some(method) = get_dispose_callable(v, JsSymbol::async_dispose(), context)? {
                 return Ok(Some(method));
             }
             // b. If method is undefined, then
             //    i. Set method to ? GetMethod(V, @@dispose).
-            let Some(sync) = v.get_method(JsSymbol::dispose(), context)? else {
+            let Some(sync) = get_dispose_callable(v, JsSymbol::dispose(), context)? else {
                 return Ok(None);
             };
             //    ii. Let closure be a new Abstract Closure that calls method, and returns a promise
@@ -168,6 +169,21 @@ fn get_dispose_method(v: &JsValue, hint: Hint, context: &mut Context) -> JsResul
             ))
         }
     }
+}
+
+/// HIWAVE PATCH (using-runtime): `GetMethod` that names the dispose symbol when it is not callable.
+fn get_dispose_callable(
+    v: &JsValue,
+    key: JsSymbol,
+    context: &mut Context,
+) -> JsResult<Option<JsObject>> {
+    let func = v.get_v(key.clone(), context)?;
+    if func.is_null_or_undefined() {
+        return Ok(None);
+    }
+    func.as_callable()
+        .map(Some)
+        .ok_or_else(|| js_error!(TypeError: "{} is not a function", key))
 }
 
 /// `AddDisposableResource ( disposeCapability, V, hint )` for `use`: `V` has no method yet.

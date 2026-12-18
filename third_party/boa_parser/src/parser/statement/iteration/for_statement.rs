@@ -131,7 +131,8 @@ where
                     .parse(cursor, interner)?
                     .into(),
             ),
-            // HIWAVE PATCH (using-runtime): `for (using x = ...)` and `for (await using x = ...)`.
+            // HIWAVE PATCH (using-runtime): `for (using x = ...)`. `await using` in a for head
+            // stays a SyntaxError until async disposal exists.
             TokenKind::Keyword((Keyword::Using, false)) => Some(
                 LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
                     .parse(cursor, interner)?
@@ -144,11 +145,10 @@ where
                         TokenKind::Keyword((Keyword::Using, false))
                     ) =>
             {
-                Some(
-                    LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
-                        .parse(cursor, interner)?
-                        .into(),
-                )
+                return Err(Error::lex(LexError::Syntax(
+                    "await using declarations are not allowed in a for-loop head".into(),
+                    cursor.peek(0, interner).or_abrupt()?.span().start(),
+                )));
             }
             TokenKind::Keyword((Keyword::Async, false)) if !r#await => {
                 if matches!(
@@ -293,6 +293,19 @@ where
             }
         }
 
+        // HIWAVE PATCH (using-runtime): reject `await using` in a classic for head.
+        if let Some(ForLoopInitializer::Lexical(initializer)) = &init
+            && matches!(
+                initializer.declaration(),
+                ast::declaration::LexicalDeclaration::AwaitUsing(_)
+            )
+        {
+            return Err(Error::lex(LexError::Syntax(
+                "await using declarations are not allowed in a for-loop head".into(),
+                position,
+            )));
+        }
+
         cursor.expect(Punctuator::Semicolon, "for statement", interner)?;
 
         let cond = if cursor.next_if(Punctuator::Semicolon, interner)?.is_some() {
@@ -409,11 +422,20 @@ fn initializer_to_iterable_loop_initializer(
                     )));
                     }
                     // HIWAVE PATCH (using-runtime): `using` is a for-of head, not a for-in head.
+                    // `await using` stays rejected in every for head until async disposal exists.
+                    if matches!(
+                        initializer.declaration(),
+                        ast::declaration::LexicalDeclaration::AwaitUsing(_)
+                    ) {
+                        return Err(Error::lex(LexError::Syntax(
+                            "await using declarations are not allowed in a for-loop head".into(),
+                            position,
+                        )));
+                    }
                     if in_loop
                         && matches!(
                             initializer.declaration(),
                             ast::declaration::LexicalDeclaration::Using(_)
-                                | ast::declaration::LexicalDeclaration::AwaitUsing(_)
                         )
                     {
                         return Err(Error::lex(LexError::Syntax(
