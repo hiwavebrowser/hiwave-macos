@@ -116,3 +116,12 @@ fn a_job_that_replaces_the_reader_functions_changes_nothing() {
         "kept\n# throw RangeError\n"
     );
 }
+
+#[test]
+fn error_prototype_stack_getter_throws_on_non_object_this() {
+    // Spec: get Error.prototype.stack throws TypeError when this is not an Object.
+    assert_eq!(
+        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; function caught(v) { try { get.call(v); return 'no-throw'; } catch (e) { return e.name; } } print(caught(undefined), caught(null), caught(1), caught(''), caught(true));"),
+        "TypeError TypeError TypeError TypeError TypeError\n# ok\n"
+    );
+}
