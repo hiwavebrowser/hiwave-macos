@@ -753,6 +753,9 @@ pub(crate) struct DirtySet {
     pub(crate) undeclared: HashSet<usize>,
     /// Why only a full restyle covers the writes, if so.
     pub(crate) full: Option<&'static str>,
+    /// For `full == root_or_body`: the first write that did it, as `tag:kind:attribute` (shapes
+    /// only: no value, no page text), so a hand-test log names the write.
+    pub(crate) root_write: Option<String>,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
@@ -761,7 +764,7 @@ const MAX_DIRTY_NODES: usize = 1 << 16;
 impl DirtySet {
     /// A set that covers everything, for `reason`.
     pub(crate) fn full(reason: &'static str) -> Self {
-        DirtySet { nodes: HashMap::new(), undeclared: HashSet::new(), full: Some(reason) }
+        DirtySet { nodes: HashMap::new(), undeclared: HashSet::new(), full: Some(reason), root_write: None }
     }
 
     /// `full` or `subtree`: the path an incremental restyle would take.
