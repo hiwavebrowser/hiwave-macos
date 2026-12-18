@@ -7214,3 +7214,43 @@ TOP20 33/60   loads 18  readable 9  looks-right 6   (scorable 33/60)
 SCORABLE 39/72 on 24 sites
 trench/realsite/runs/20261218T0931Z-quiet-dev2a6894a68
 ```
+
+## 2026-12-18 13:16 — daily QUIET board (quiet), develop 0dc744595
+
+**36/60 (loads 18, readable 10, looks-right 8; scorable 36/60) · full list 40/78 (loads 20, readable 11, looks-right 9; scorable 40/72)** (load at start: { 3.65 3.50 3.40 })
+
+```
+google     PASS PASS 100.0% PASS   0.4% (cc   0.0%)  3/3  
+youtube    PASS PASS 100.0% PASS   0.3% (cc   0.2%)  3/3  
+facebook   PASS PASS  88.1% fail  31.6% (cc   1.0%)  2/3  
+instagram  PASS PASS  84.8% PASS   3.9% (cc   0.0%)  3/3  
+wikipedia  PASS PASS  95.5% PASS  13.0% (cc   0.0%)  3/3  
+lyft       PASS fail  75.6% PASS  10.3% (cc   0.0%)  2/3  
+reddit     fail fail   0.0% fail    -   (cc   0.9%)  0/3  blank frame (1.30% non-background)
+x          PASS PASS 100.0% fail  16.5% (cc   0.0%)  2/3  
+linkedin   PASS PASS 100.0% unst  18.3% (cc  24.9%)  2/3  
+yahoo      PASS fail  35.7% unst  30.6% (cc  24.9%)  1/3  
+bing       PASS fail   9.6% fail  31.7% (cc   1.8%)  1/3  
+walmart    PASS fail  78.9% fail  65.9% (cc  10.7%)  1/3  
+microsoft  fail fail   0.0% fail    -   (cc   4.7%)  0/3  blank frame (0.87% non-background)
+apple      PASS PASS 100.0% PASS   8.4% (cc   0.0%)  3/3  
+netflix    PASS PASS 100.0% PASS   7.2% (cc   0.0%)  3/3  
+github     PASS fail  44.8% PASS   4.5% (cc   0.0%)  2/3  
+shopify    PASS PASS  94.3% unst  80.0% (cc  76.2%)  2/3  
+squarespace PASS fail  61.3% fail  78.6% (cc   4.6%)  1/3  
+cnn        PASS fail  71.3% fail  16.3% (cc   0.2%)  1/3  
+weather    PASS fail  51.1% unst  27.6% (cc  16.7%)  1/3  
+chrono24   fail fail   0.0% fail    -   (cc   0.1%)  0/3  blocked:cloudflare (HTTP 403) — painted the challenge page
+cargurus   PASS fail  60.5% unst  14.2% (cc  42.7%)  1/3  
+autotrader fail fail   0.0% fail    -   (cc    -  )  0/3  Failed to load URL: NetworkError(HttpError(LookupFailed("fai
+cars       fail fail    -   fail    -   (cc    -  )  0/3  Failed to load URL: NetworkError(HttpError(LookupFailed("fai
+bringatrailer fail fail   0.0% fail    -   (cc  10.7%)  0/3  capture exceeded 30000 ms
+simonwillison PASS PASS 100.0% PASS  11.1% (cc   0.0%)  3/3  
+------------------------------------------------------------------------------
+POINTS 40/78   loads 20  readable 11  looks-right 9   unstable: linkedin, yahoo, shopify, weather, cargurus   oracle failed: cars
+BLOCKED chrono24 (cloudflare/403)
+ORACLE BLOCKED cars (chrome error page (page.goto: Timeout 30000ms exceeded.))
+TOP20 36/60   loads 18  readable 10  looks-right 8   (scorable 36/60)
+SCORABLE 40/72 on 24 sites
+trench/realsite/runs/20261218T1801Z-quiet-dev0dc744595
+```
