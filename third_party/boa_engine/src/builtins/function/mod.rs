@@ -313,12 +313,6 @@ impl IntrinsicObject for BuiltInFunctionObject {
 
         let throw_type_error = realm.intrinsics().objects().throw_type_error();
 
-        // HIWAVE PATCH (function-caller): sloppy ordinary functions expose the
-        // calling function. Strict, bound, and built-in functions still throw.
-        let get_caller = BuiltInBuilder::callable(realm, Self::get_caller)
-            .name(js_string!("get caller"))
-            .build();
-
         BuiltInBuilder::from_standard_constructor::<Self>(realm)
             .method(Self::apply, js_string!("apply"), 2)
             .method(Self::bind, js_string!("bind"), 1)
@@ -327,7 +321,7 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .property(JsSymbol::has_instance(), has_instance, Attribute::default())
             .accessor(
                 js_string!("caller"),
-                Some(get_caller),
+                Some(throw_type_error.clone()),
                 Some(throw_type_error.clone()),
                 Attribute::CONFIGURABLE,
             )
@@ -491,6 +485,41 @@ impl BuiltInFunctionObject {
         } else {
             Ok(JsValue::null())
         }
+    }
+
+    /// Give a sloppy ordinary constructor its own `caller` accessor.
+    ///
+    /// HIWAVE PATCH (function-caller): `%Function.prototype%` keeps
+    /// `%ThrowTypeError%` as both getter and setter. A sloppy ordinary
+    /// constructor gets a non-enumerable own `caller` accessor that runs
+    /// the same lookup. Strict functions keep the prototype thrower.
+    pub(crate) fn install_sloppy_caller(function: &JsObject, context: &mut Context) {
+        let allowed = function
+            .downcast_ref::<OrdinaryFunction>()
+            .is_some_and(|ordinary| {
+                !ordinary.code.strict()
+                    && ordinary.code.is_ordinary()
+                    && function.is_constructor()
+            });
+        if !allowed {
+            return;
+        }
+        let getter = BuiltInBuilder::callable(context.realm(), Self::get_caller)
+            .name(js_string!("get caller"))
+            .build();
+        let setter = context.intrinsics().objects().throw_type_error();
+        function
+            .define_property_or_throw(
+                js_string!("caller"),
+                PropertyDescriptor::builder()
+                    .get(getter)
+                    .set(setter)
+                    .enumerable(false)
+                    .configurable(true)
+                    .build(),
+                context,
+            )
+            .expect("defining caller on a new sloppy function should not fail");
     }
 
     /// `CreateDynamicFunction ( constructor, newTarget, kind, args )`
