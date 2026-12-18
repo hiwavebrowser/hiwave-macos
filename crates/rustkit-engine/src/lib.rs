@@ -946,6 +946,8 @@ mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(all(test, feature = "headless"))]
+mod mm_count_change_tests;
+#[cfg(all(test, feature = "headless"))]
 mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod offscreen_animation_frame_tests;
@@ -14467,9 +14469,27 @@ impl Engine {
                 }
                 _ => None,
             };
+            // MM-COUNT-CHANGE-FRAMES: with the retained styles off, writes that change style and
+            // paint only (the ones the short path takes) may still build just the written elements
+            // and splice them into the kept box tree, so a box that comes or goes (a tile shown
+            // with `display`) does not restyle every element of the page.
+            // A sheet that names `:indeterminate` or `:default` makes one control's write restyle
+            // its radio group and form, which the written elements alone do not say.
+            let form_state = view.lay.rule_reads.borrow().as_ref().is_some_and(|index| {
+                let pseudos = &index.reads.invalidation.pseudos;
+                pseudos.contains_key("indeterminate") || pseudos.contains_key("default")
+            });
+            if !boxes && !form_state && script_restyle_enabled() && script_splice_mode() != ScriptSplice::Off {
+                if let Ok((roots, false)) = script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
+                    *view.lay.splice_roots.borrow_mut() = Some(roots);
+                    view.lay.want_script_unlaid.set(true);
+                    SCRIPT_SPLICE_ACTIVE.with(|a| a.set(true));
+                }
+            }
             *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
         }
         let layout_skipped = self.relayout_uncounted(id);
+        SCRIPT_SPLICE_ACTIVE.with(|a| a.set(false));
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
             view.lay.splice_identity.borrow_mut().clear();
@@ -16919,7 +16939,8 @@ impl layout_ctx::LayoutCtx {
         // later boxes the same way, and anywhere in the document. RustKit computes and draws none
         // of them yet (`rustkit_css::content::content_string`); when it does, a box that comes or
         // goes, or a written box whose counter properties changed, must refuse the splice the same
-        // way when the kept tree uses counters.
+        // way when the kept tree uses counters. `counters_do_not_compute_yet_so_the_splice_need_not_refuse_them`
+        // (mm_count_change_tests) fails when `counter()` starts to compute, to send you here.
         let plain_parent = |b: &LayoutBox| {
             matches!(b.box_type, BoxType::Block)
                 && block_level(b)
@@ -17078,6 +17099,7 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         // A removal may consume the saved tree without retaining a new one.
         let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
+        let splicing = splice.is_some() && SCRIPT_SPLICE_ACTIVE.with(std::cell::Cell::get);
         let mut spliced_single = false;
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -17098,13 +17120,15 @@ impl layout_ctx::LayoutCtx {
                 let full_build = || {
                     work_counters::count(|c| c.full_builds += 1);
                     let mut tree = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
-                    if retained_styles_mode().keeps_boxes() {
+                    if retained_styles_mode().keeps_boxes() || splicing {
                         number_in_document_order(&mut tree);
                     }
                     tree
                 };
+                let verify = retained_styles_mode() == RetainedStyles::BoxesVerify
+                    || (splicing && script_splice_mode() == ScriptSplice::Verify);
                 match spliced {
-                    Some(spliced) if retained_styles_mode() == RetainedStyles::BoxesVerify => {
+                    Some(spliced) if verify => {
                         // What the animation state's sweep would drop if the build ended with the
                         // splice, as `with_building` decides it (#1257 delta R1): the comparison
                         // build below visits every element, so the real sweep never shows it.
@@ -17116,7 +17140,10 @@ impl layout_ctx::LayoutCtx {
                             let total = SPLICE_DIFFERENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                             tracing::error!(%difference, total, "Kept box tree: the splice differs from a full build");
                             #[cfg(test)]
-                            SPLICE_MISMATCHES.with(|c| c.set(c.get() + 1));
+                            {
+                                SPLICE_MISMATCHES.with(|c| c.set(c.get() + 1));
+                                eprintln!("SPLICE-DIFF {difference}");
+                            }
                         };
                         if let Some(difference) = first_box_difference(&spliced, &full, &mut Vec::new()) {
                             note_difference(difference);
@@ -57068,6 +57095,47 @@ thread_local! {
     /// (`Engine::flush_script_dom_writes`), so something can happen between a
     /// task's forced layout and its relayout (FORCED-LAYOUT-REUSE).
     pub(crate) static HOLD_SCRIPT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// MM-COUNT-CHANGE-FRAMES: `RUSTKIT_SCRIPT_SPLICE`: `on` (default), `verify` (a full build beside
+/// every splice, the two compared, the full build's tree laid out) or `0`/`off`. Reaches only the
+/// writes the script short path takes (`script_restyle_roots`) while `RUSTKIT_RETAINED_STYLES` is off.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ScriptSplice {
+    Off,
+    On,
+    Verify,
+}
+
+fn script_splice_mode() -> ScriptSplice {
+    #[cfg(test)]
+    if let Some(mode) = SCRIPT_SPLICE_TEST.with(std::cell::Cell::get) {
+        return mode;
+    }
+    static MODE: std::sync::OnceLock<ScriptSplice> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
+        Some("0") | Some("off") => ScriptSplice::Off,
+        Some("verify") => ScriptSplice::Verify,
+        _ => ScriptSplice::On,
+    })
+}
+
+thread_local! {
+    /// This relayout's splice roots are the script splice's (`script_splice_mode`), not a forced
+    /// read's or a retained-styles mode's: its builds number elements in document order and
+    /// `verify` checks them.
+    static SCRIPT_SPLICE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCRIPT_SPLICE_TEST: std::cell::Cell<Option<ScriptSplice>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run this thread's relayouts with the script splice `mode`; `None` goes back to the environment's.
+#[cfg(test)]
+pub(crate) fn set_script_splice_for_test(mode: Option<ScriptSplice>) {
+    SCRIPT_SPLICE_TEST.with(|m| m.set(mode));
 }
 
 /// Whether `RUSTKIT_RETAINED_STYLES` is `off` (FORCED-LAYOUT-REUSE keeps no forced tree otherwise).
