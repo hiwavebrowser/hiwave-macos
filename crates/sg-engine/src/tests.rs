@@ -29,6 +29,18 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn sloppy_arguments_callee_caller_is_the_calling_function() {
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { arguments.callee.caller(true); } test1();"),
+        "called\n# ok\n"
+    );
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { var explicit = arguments.callee.caller; explicit(true); } test1();"),
+        "called\n# ok\n"
+    );
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");
