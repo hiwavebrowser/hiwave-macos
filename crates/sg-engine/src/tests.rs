@@ -46,6 +46,10 @@ fn using_is_an_identifier_when_it_is_not_a_declaration() {
         run("for (using x in [1, 2, 3]) {}"),
         "# throw SyntaxError\n"
     );
+    assert_eq!(
+        run("for (using of = null; ; ) { break; } print(1);"),
+        "1\n# ok\n"
+    );
 }
 
 #[test]
