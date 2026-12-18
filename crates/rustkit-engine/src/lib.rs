@@ -14527,6 +14527,9 @@ impl Engine {
         }
         if let Some(write) = &dirty.root_write {
             would.push_str(&format!(" root_write={write}"));
+            if let Some(path) = dirty.full_path {
+                would.push_str(&format!(" full_path={path}"));
+            }
         }
         // INC5: what the incremental layout path did with this relayout.
         if incremental_layout::mode() != incremental_layout::Mode::Off {

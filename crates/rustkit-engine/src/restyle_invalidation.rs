@@ -756,10 +756,15 @@ pub(crate) struct DirtySet {
     /// For `full == root_or_body`: the first write that did it, as `tag:kind:attribute` (shapes
     /// only: no value, no page text), so a hand-test log names the write.
     pub(crate) root_write: Option<String>,
+    /// For a child-list `root_write`: which way it was, `a` a `:has()` subject on html or body, `b` an
+    /// `:empty` rule, `c` a write that replaced the children (shapes only, for the hand-test log).
+    pub(crate) full_path: Option<&'static str>,
     /// The index in the log of the record being placed, for `root_write`.
     at: usize,
-    /// The record `mark` found a root or body change in.
-    root_at: Option<(usize, &'static str)>,
+    /// The record `mark` found a root or body change in, and the child-list path being placed then.
+    root_at: Option<(usize, &'static str, Option<&'static str>)>,
+    /// The child-list path `child_list` is placing marks for.
+    path: Option<&'static str>,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
@@ -773,8 +778,10 @@ impl DirtySet {
             undeclared: HashSet::new(),
             full: Some(reason),
             root_write: None,
+            full_path: None,
             at: 0,
             root_at: None,
+            path: None,
         }
     }
 
@@ -820,7 +827,7 @@ impl DirtySet {
         if let (true, Some(tag @ ("html" | "body"))) = (bits & (STYLE | SUBTREE_STYLE) != 0, node.tag_name()) {
             // Root and body changes take the full path (note §3.3).
             self.set_full("root_or_body");
-            self.root_at.get_or_insert((self.at, if tag == "html" { "html" } else { "body" }));
+            self.root_at.get_or_insert((self.at, if tag == "html" { "html" } else { "body" }, self.path));
             return;
         }
         if self.nodes.len() >= MAX_DIRTY_NODES {
@@ -1086,7 +1093,8 @@ impl DirtySet {
         if set.full.is_some() {
             set.nodes.clear();
         }
-        if let (Some("root_or_body"), Some((at, tag))) = (set.full, set.root_at) {
+        if let (Some("root_or_body"), Some((at, tag, path))) = (set.full, set.root_at) {
+            set.full_path = path;
             let record = &log.records[at];
             let kind = format!("{:?}", record.kind).to_ascii_lowercase();
             let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
@@ -1172,7 +1180,9 @@ impl DirtySet {
         // The `:has()` subjects above the parent: an argument can match in
         // what was added or taken away.
         if index.has {
+            self.path = Some("a");
             self.has_subjects_from(index, parent, None, true);
+            self.path = None;
         }
         let child = child.and_then(|c| document.get_node(NodeId::new(c)));
         let replaced = child.is_none();
@@ -1185,6 +1195,7 @@ impl DirtySet {
             return;
         }
         self.mark(parent, BOX | LAYOUT);
+        self.path = replaced.then_some("c");
         if replaced && matches!(parent.tag_name(), Some("body")) {
             // Every child is new, so each is restyled on its own: a SUBTREE_STYLE mark on body is
             // the full path (BODY-CHILDLIST), and body's own style does not read its children.
@@ -1199,6 +1210,7 @@ impl DirtySet {
         {
             self.mark(&child, STYLE | SUBTREE_STYLE);
         }
+        self.path = None;
         // A text or comment node counts for no structural pseudo-class or sibling combinator.
         if index.positional && !replaced && child.as_ref().map_or(true, |c| c.is_element()) {
             let entry = placed.entry(parent.id.raw()).or_insert_with(|| Placed::new(parent));
@@ -1221,9 +1233,11 @@ impl DirtySet {
         }
         // `:empty` flips only when the parent had no child or has none: one this flush did not touch
         // was there before and still is (BODY-CHILDLIST b).
+        self.path = Some("b");
         if !kept.keeps_a_child(parent) {
             self.apply_empty(index, parent);
         }
+        self.path = None;
     }
 
     /// The parent's other element children, after a batch's inserts and removes under it: the ones
