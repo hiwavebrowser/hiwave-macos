@@ -1198,3 +1198,18 @@ fn replacing_the_children_of_body_restyles_the_new_children_not_the_page() {
     let (set, _) = check(PAGE, "document.body.replaceChildren(document.createElement('section'));");
     assert_eq!(set.full, None, "{set:?}");
 }
+
+/// BODY-CHILDLIST (b): a rule that reads `:empty` on any element (`:empty{display:none}`) does not
+/// make an append to body the full path when body keeps a child this flush did not touch: it was
+/// not empty before and is not now. A body that was empty and gets its first child still restyles.
+#[test]
+fn an_append_to_a_body_that_keeps_a_child_is_not_the_full_path_under_an_empty_rule() {
+    let page = "<!DOCTYPE html><html><head><style>:empty{display:none} p{color:red}</style></head>\
+                <body><p id=\"p1\">a</p></body></html>";
+    let (set, _) = check(page, "var x = document.createElement('div'); x.id = 'x'; document.body.appendChild(x);");
+    assert_eq!(set.full, None, "{set:?}");
+    // An empty body gaining its first child: `:empty` stops matching it, so it is restyled.
+    let empty = "<!DOCTYPE html><html><head><style>body:empty{display:none}</style></head><body></body></html>";
+    let (set, _) = check(empty, "document.body.appendChild(document.createElement('div'));");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+}
