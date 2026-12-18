@@ -154,7 +154,15 @@ _gb_ci_records() {   # at watch stop: CI jobs the runners recorded in [watch sta
   fi
   out=$(python3 "$GATE_CI_WINDOWS" --from "$GATE_BUSY_T0" --to "$(date +%s)" 2>&1); rc=$?
   case $rc in
-    0) ;;
+    0) # NIGHTLY-CONTAM-MIN: the records were all read and no CI job ran beside the run for the checker's
+       # MIN_OVERLAP_S (30 s) or more, so what the 5 s sampler saw of CI work (its "CI:" lines, or the empty flag of
+       # gate_busy_watch_start) was a shorter job: it does not set the run aside. Builds or apps it saw still do.
+       [ -n "$out" ] && _gb_say "$(echo "$out" | head -3 | tr '\n' ' ')"
+       if [ -f "$GATE_BUSY_FLAG" ]; then
+         grep -v '^\[[0-9:]*\] CI: ' "$GATE_BUSY_FLAG" > "$GATE_BUSY_FLAG.keep" || true
+         if [ -s "$GATE_BUSY_FLAG.keep" ]; then mv "$GATE_BUSY_FLAG.keep" "$GATE_BUSY_FLAG"
+         else rm -f "$GATE_BUSY_FLAG.keep" "$GATE_BUSY_FLAG"; fi
+       fi ;;
     1) echo "$out" | sed "s/^/[$(date +%T)] /" >> "$GATE_BUSY_FLAG" ;;
     *) _gb_say "CI NOT CHECKED (exit $rc: $out): run set aside"
        echo "$out" | sed "s/^/[$(date +%T)] CI NOT CHECKED (exit $rc): /" >> "$GATE_BUSY_FLAG"
