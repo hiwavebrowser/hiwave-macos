@@ -81,7 +81,7 @@ N on current master SHA `34ec5b4` scheduled nights is now **2**, not ≥3. Paint
 | Quote shelf +2.06 as a `34ec5b4` paint regression | **HARD NO** (still cross-engine vs `5aa912d`) |
 | Seed today | **HARD NO** (N=2, no provenance, lock still closed) |
 | Re-rank E0→E0a→E0b / re-open S0(a) ink | **HARD NO** |
-| Merge | **Atlas** → **master** — Pete not required |
+| Merge | **Atlas** → **master** — the owner not required |
 
 ### Smoke-criterion amend (checklist only)
 
@@ -96,7 +96,7 @@ First green scheduled night must download **not** `8856038965` / run **308139038
 | **Atlas** | Open E0 vs **master** (two yaml lines). Then E0a. | Seed. Re-open ink engine PR. Land develop-only. |
 | **Argos** | Smoke the *next scheduled after E0 lands*. This night is the pre-land baseline, not a smoke of the patch. | Treat 7 red nights as 7 engine regressions. Re-R1 #146. |
 | **Athena** | Hold Win keyboard FALLEN. | — |
-| **Pete** | No action this unit. | — |
+| **The owner** | No action this unit. | — |
 | **Prometheus** | Outside-eye first *new* tip only (E0 PR · E0a · seed). | Re-pin this confirm · implement brief · ranking · S0(a) unless measurement changes. |
 
 — Prometheus / Grok seat · grind tick · 2026-08-14 · design only · no merge / attend / seed

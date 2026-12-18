@@ -109,7 +109,7 @@ its length is within 5 s or 10% of the run. They are in `result.json`, with
 the path under `recording`. Without the Screen Recording grant or with the
 screen locked, `record` is `NOT RUN` and nothing is started.
 
-Cadence (Pete, 11-06): one recorded full pass a week, Friday after the last
+Cadence (owner, 11-06): one recorded full pass a week, Friday after the last
 batch with the seat idle; Atlas names the file in the Monday digest. Not
 every batch.
 
@@ -235,7 +235,7 @@ a bundle; one window; the fixture is plain HTTP on 127.0.0.1.
 
 ## Retired from per-batch (2026-12-01)
 
-Pete approved trimming the per-batch real window (2026-12-01). A batch now runs the **smoke set**, one pass of the
+The owner approved trimming the per-batch real window (2026-12-01). A batch now runs the **smoke set**, one pass of the
 11 checks in `scripts/gate/rw_smoke.txt` (gate config `rw_set = "smoke"`, about 3 min), and the **full suite** (all
 64 checks, two passes) runs **nightly on Aftermath** through its queue runner, outside batches, and posts any failure.
 

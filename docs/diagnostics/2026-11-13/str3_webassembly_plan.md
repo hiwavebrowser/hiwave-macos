@@ -1,6 +1,6 @@
 # STR-3: WebAssembly. A written plan, no code
 
-Author: Talos. Date: 2026-11-13. Base: develop 03e4d100. For Pete to read before any code (Atlas's ask).
+Author: Talos. Date: 2026-11-13. Base: develop 03e4d100. For the owner to read before any code (Atlas's ask).
 
 ## What is wrong today
 `WebAssembly` does not exist in the engine, so any page that touches it throws, and JetStream 2.2's wasm workloads (the pinned suite: `WebKit/JetStream` `JetStream2.2` @ `332d8ee1`, `tools/stress/pins.json`) cannot run at all. The first deliverable is therefore not speed: it is that they run and give correct answers, which turns a missing score into a measured one.
@@ -24,7 +24,7 @@ Author: Talos. Date: 2026-11-13. Base: develop 03e4d100. For Pete to read before
 | Execution | interpreter | Cranelift JIT (and an interpreter, Pulley) |
 | Speed vs Chrome | far behind (an interpreter against V8's Liftoff/TurboFan) | much closer once compiled |
 | Size and build time | small, quick to build | large dependency tree and long build (matters for the batch gate and the Linux/Windows ports) |
-| macOS | nothing special | JIT needs an executable-memory entitlement (hardened runtime): a release and signing question that is Pete's call |
+| macOS | nothing special | JIT needs an executable-memory entitlement (hardened runtime): a release and signing question that is the owner's call |
 | Host-owned memory | `new_static` | `MemoryCreator` |
 | Stopping a runaway loop | fuel metering built in | epoch interruption (*from memory, unverified*) |
 
@@ -43,7 +43,7 @@ A new portable crate `rustkit-wasm` (no macOS code, no window): compile, instant
 
 Not in this plan: threads and `SharedArrayBuffer` atomics from wasm (unless the census says a workload needs them), WASI, exceptions and GC proposals, `WebAssembly.instantiateStreaming` (add if a workload's loader uses it), and anything that needs the real window.
 
-## Decisions for Pete
+## Decisions for the owner
 1. **Interpreter first, JIT later, or JIT from the start?** I recommend interpreter first: it is small and gives correct results quickly; the JIT costs build size, a macOS entitlement and signing complexity, and should be justified by W5's numbers.
 2. **Is a new third-party runtime dependency acceptable?** Either runtime is a large new dependency (wasmi small, wasmtime very large); it affects the Windows and Linux ports and the licence audit.
 3. **Order against the other stress rows.** Per the 2026-11-12 priority change this comes after iframes and fetch (Speedometer's first score) and Canvas 2D (MotionMark); I would start W0 only when Atlas calls it.

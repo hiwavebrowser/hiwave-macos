@@ -389,7 +389,7 @@ impl Drop for FlightEndOnDrop {
     }
 }
 
-/// Where the app stops a live script that is still running: 30 s (Pete,
+/// Where the app stops a live script that is still running: 30 s (owner,
 /// 2026-11-21, up from the 5 s turn allowance that also stopped scripts; a
 /// Chrome-style "page unresponsive" prompt is a later row). The app's content
 /// views and parity-capture's live loop with `--interrupt-scripts` use it
@@ -509,6 +509,7 @@ mod frames_sync_blank_tests;
 mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
 mod clock_at_present_tests;
+mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
 mod window_error_event_tests;
@@ -526,6 +527,8 @@ mod inspector_engine_tests;
 mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inspector_network_tests;
+#[cfg(all(test, feature = "headless"))]
+mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -557,6 +560,8 @@ mod resource_url_log_tests;
 mod font_face_src_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_submit_entries_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -710,6 +715,8 @@ mod outline_apply_tests;
 #[cfg(test)]
 mod computed_read_unit_tests;
 #[cfg(test)]
+mod fetch_referrer_policy_tests;
+#[cfg(test)]
 mod redirect_url_tests;
 #[cfg(test)]
 mod request_dest_headers_tests;
@@ -719,6 +726,10 @@ mod late_sheet_slot_tests;
 mod adopted_sheets_tests;
 #[cfg(all(test, feature = "headless"))]
 mod named_collections_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+mod element_internals_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+mod xpath_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unhandled_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -935,6 +946,8 @@ mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(all(test, feature = "headless"))]
+mod observer_tick_skip_tests;
+#[cfg(all(test, feature = "headless"))]
 mod offscreen_animation_frame_tests;
 #[cfg(test)]
 mod offset_parent_tests;
@@ -1002,6 +1015,8 @@ mod css_transitions_lists_tests;
 mod css_transitions_grid_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_computed_paint_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_custom_props_memo_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_gradient_fill_tests;
 #[cfg(test)]
@@ -1200,6 +1215,8 @@ mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
 mod layer_frame_time_tests;
 #[cfg(all(test, feature = "headless"))]
+mod hover_miss_label_tests;
+#[cfg(all(test, feature = "headless"))]
 mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_paint_state_tests;
@@ -1243,6 +1260,8 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Nodes whose custom properties an svg `var()` read folded afresh (SVG-CUSTOM-PROPS-MEMO's tests).
+    pub(crate) static SVG_CUSTOM_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg paint rule selector lists split into members, or members' specificities
     /// computed, on this thread (SVG-PAINT-SELECTOR-CACHE's tests).
     pub(crate) static SVG_PAINT_SELECTOR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -2579,6 +2598,7 @@ impl ViewState {
         // did not, and asserting a lifetime the code does not implement is
         // how a silent correctness bug hides in plain sight.
         // (Prometheus, #110 R1 must-fix.)
+        svg_prepass::clear_custom();
         self.lay.edit_states.borrow_mut().clear();
         self.lay.tree_styles.borrow_mut().clear();
         self.lay.checked_states.borrow_mut().clear();
@@ -2821,7 +2841,7 @@ pub struct EngineConfig {
     /// [`Self::live_script_stop_ms`] unset it is also where a running script
     /// is stopped.
     pub live_turn_budget_ms: u64,
-    /// Where a live script is **stopped**, apart from the allowance (Pete,
+    /// Where a live script is **stopped**, apart from the allowance (owner,
     /// 2026-11-21: stop a script at 30 s, [`LIVE_SCRIPT_STOP_MS`]; how much
     /// script a turn runs before yielding to rendering stays
     /// [`Self::live_turn_budget_ms`]). With it set, one execution of a live
@@ -2834,7 +2854,7 @@ pub struct EngineConfig {
     ///
     /// A load's executions are stopped here too, never below
     /// [`Self::script_budget_ms`], which then only decides whether the next
-    /// one starts (load budget fix B, Pete 2026-12-02).
+    /// one starts (load budget fix B, owner 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
     /// CH2.E3) instead of an in-memory one. Off by default: tests and
@@ -3282,6 +3302,9 @@ pub enum FetchFailure {
     /// No usable HTTP response: a network-level failure, a request the
     /// page's fetch policy refused, or a body that could not be read.
     Transport(String),
+    /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
+    /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
+    Cors(String),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3295,6 +3318,7 @@ impl std::fmt::Display for FetchFailure {
                 None => write!(f, "HTTP {status}"),
             },
             FetchFailure::Transport(message) => f.write_str(message),
+            FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
         }
     }
 }
@@ -3327,7 +3351,8 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
             || matches!(record.source.as_str(), "timers" | "network" | "importmap");
         let lost_in_chromium_too = matches!(
             record.outcome,
-            ScriptOutcome::Nomodule | ScriptOutcome::FetchFailed(FetchFailure::Status(_))
+            ScriptOutcome::Nomodule
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })
@@ -3581,7 +3606,7 @@ fn live_stop_ms(config: &EngineConfig) -> u64 {
         .map_or(config.live_turn_budget_ms, |stop| stop.max(config.live_turn_budget_ms))
 }
 
-/// Where one execution of a load's script is stopped (load budget fix B, Pete 2026-12-02): the
+/// Where one execution of a load's script is stopped (load budget fix B, owner 2026-12-02): the
 /// live stop, never below the load budget. The load budget then only decides whether the next
 /// execution starts (`script_js_exhausted`), as a live turn's allowance does; a script, callback or
 /// microtask drain that has started runs to its end or to the stop. Develop stopped it at what was
@@ -3997,7 +4022,7 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     } else {
         (allowance, "script budget")
     };
-    // With a stop of its own (a live turn, Pete 2026-11-21) the execution
+    // With a stop of its own (a live turn, owner 2026-11-21) the execution
     // runs to that, whatever is left of the allowance: the allowance only
     // decides whether the next one starts (`script_js_exhausted`).
     // A load pays the live stop once (#1612 R1): after one of its
@@ -11202,7 +11227,8 @@ impl Engine {
         // Collect in document order.
         enum Body {
             Inline(String),
-            External(Url),
+            /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
+            External(Url, Option<rustkit_net::CredentialsMode>),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
@@ -11251,7 +11277,7 @@ impl Engine {
             let entry = timing.and_then(|timing| match src {
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u)))
+                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
@@ -11332,7 +11358,7 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url))) if is_module => {
+                    Ok((_, Body::External(url, _))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
@@ -11372,9 +11398,9 @@ impl Engine {
                 let page_url = page_url.clone();
                 async move {
                     let mut label = label;
-                    let external = matches!(entry, Ok((_, Body::External(_))));
+                    let external = matches!(entry, Ok((_, Body::External(..))));
                     let requested = match &entry {
-                        Ok((_, Body::External(url))) => Some(url.clone()),
+                        Ok((_, Body::External(url, _))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -11390,7 +11416,7 @@ impl Engine {
                         // JavaScript MIME, 2xx, shield, budgets); its
                         // identity is the URL it ends up at.
                         // One fetch per module URL (see `module_fetches`).
-                        Ok((timing, Body::External(_))) if is_module => match shared_module {
+                        Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
                                 without_detail = match Url::parse(&final_url) {
                                     Ok(landed) => script_error_detail::without_detail(page_url.as_ref(), requested.iter(), &landed),
@@ -11401,20 +11427,37 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url))) => {
+                        Ok((timing, Body::External(url, cors))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
                                     .begin_request(&url, "GET", ResourceType::Script, Some("parser"))
                                     .map(|g| g.timeout_at(deadline, "timed out"));
-                                let fetched = tokio::time::timeout_at(
-                                    deadline,
-                                    loader.fetch(referrer.get_for(url, RequestDestination::Script)),
-                                )
-                                .await;
+                                let request = referrer.get_for(url, RequestDestination::Script);
+                                let request = match cors {
+                                    Some(credentials) => script_cors::cors_request(request, credentials),
+                                    None => request,
+                                };
+                                let fetched = tokio::time::timeout_at(deadline, loader.fetch(request)).await;
+                                // `<script crossorigin>`: a response the CORS check refuses is a network error.
+                                let refused = match (&fetched, cors) {
+                                    (Ok(Ok(response)), Some(credentials)) if response.ok() => {
+                                        script_cors::check(page_url.as_ref(), response, credentials).err()
+                                    }
+                                    _ => None,
+                                };
                                 match fetched {
+                                    Ok(Ok(response)) if response.ok() && refused.is_some() => {
+                                        let why = refused.unwrap_or_default();
+                                        if let Some(guard) = guard {
+                                            guard.received(&response).fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
+                                    }
                                     Ok(Ok(response)) if response.ok() => {
-                                        without_detail = script_error_detail::of_response(page_url.as_ref(), &response);
+                                        // A crossorigin script the CORS check allowed is reported in full.
+                                        without_detail = cors.is_none()
+                                            && script_error_detail::of_response(page_url.as_ref(), &response);
                                         let received = guard.map(|g| g.received(&response));
                                         match response.text().await {
                                             Ok(text) => {
@@ -11436,6 +11479,14 @@ impl Engine {
                                             guard.received(&response).unread();
                                         }
                                         Err(ScriptOutcome::FetchFailed(FetchFailure::Status(response.status.as_u16())))
+                                    }
+                                    // CORS-HOP-STOP: a redirect the CORS check refused, before its target
+                                    // was asked, fails the script as the final response's refusal does.
+                                    Ok(Err(rustkit_net::NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))) => {
+                                        if let Some(guard) = guard {
+                                            guard.fail(FailureStage::Cors, "CORS refused");
+                                        }
+                                        Err(ScriptOutcome::FetchFailed(FetchFailure::Cors(why)))
                                     }
                                     Ok(Err(e)) => {
                                         inspector::fail_net(guard, &e);
@@ -12009,10 +12060,15 @@ impl Engine {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
-                    // A classic script that will not run: logged in its place.
+                    // A classic script that will not run: logged in its place. One the CORS check refused
+                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
+                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
-                    facts.ended(&inspector, &record, None, None);
+                    facts.ended(&inspector, &record, None, cors.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
+                    if let (true, Some(bindings)) = (cors, slot.as_ref()) {
+                        let _ = bindings.fire_script_event(node_id, "error");
+                    }
                     continue;
                 }
             };
@@ -13418,7 +13474,12 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            script_policy = Some(Arc::new(FetchPolicy::for_page(url.clone(), None)));
+            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
+            // then a <meta name=referrer> the parse has seen). A meta that script inserts later
+            // comes with each request (`NetRequest::document_referrer_policy`).
+            page_policy.set_referrer_policy(self.subresource_referrer(id).policy);
+            script_policy = Some(Arc::new(page_policy));
             bindings.set_module_base(url.as_str());
             // The script-network bridge exists only with a policy to
             // answer it, and only if enabled.
@@ -14464,6 +14525,9 @@ impl Engine {
         if let Some(reason) = dirty.full {
             would.push_str(&format!(" full_reason={reason}"));
         }
+        if let Some(write) = &dirty.root_write {
+            would.push_str(&format!(" root_write={write}"));
+        }
         // INC5: what the incremental layout path did with this relayout.
         if incremental_layout::mode() != incremental_layout::Mode::Off {
             if let Some(view) = self.views.get(&id) {
@@ -14495,7 +14559,12 @@ impl Engine {
         });
         let detail = if self.presenter.is_none() {
             self.views.get(&id).and_then(|v| {
-                relayout_cause::detail(&v.lay.relayout_log, kind, std::time::Instant::now())
+                relayout_cause::detail(
+                    &v.lay.relayout_log,
+                    kind,
+                    std::time::Instant::now(),
+                    relayout_cause::is_slow(took_ms, stages.build),
+                )
             })
         } else {
             Some(0)
@@ -21129,7 +21198,7 @@ impl layout_ctx::LayoutCtx {
                 // since before that merge, so the engine half of #83 was
                 // unreachable from the day it landed. The compiler said so on
                 // every build ("unreachable pattern"); nobody read it until
-                // Pete asked what the warnings meant.
+                // The owner asked what the warnings meant.
                 // Buttons (and input type=button/submit/reset, which lay out
                 // as buttons) get ButtonFace, Chrome's rgb(239, 239, 239);
                 // input/select/textarea get the white field. Both live here
@@ -25455,6 +25524,7 @@ impl layout_ctx::LayoutCtx {
         let mut memo = HashMap::new();
         // The rules match against the view's element state (CH2.E19).
         let _state = WalkCheckedScope::enter_for_svg_paint(state);
+        svg_prepass::note_state(state);
         if paint_rules.is_empty() {
             return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new(), memo);
         }
@@ -25687,9 +25757,16 @@ impl layout_ctx::LayoutCtx {
         let mut chain: Vec<Rc<Node>> = Vec::new();
         let mut at = Some(node.clone());
         let mut base: Arc<CustomProperties> = Arc::default();
+        // SVG-CUSTOM-PROPS-MEMO: the stamp of `base`'s fold (0: the top), while it is known.
+        let keep = registered_props::current().is_none();
+        // A rule that reads element state is read under the state of this pass.
+        let epoch = if rules.vars_read_state { svg_prepass::state_epoch() & 0xffff_ffff } else { 0 };
+        let rules_key = rules.id << 32 | epoch;
+        let mut parent_stamp: Option<u64> = keep.then_some(0);
         while let Some(n) = at {
             if let Some(known) = memo.get(&n.id.raw()) {
                 base = known.clone();
+                parent_stamp = parent_stamp.and_then(|_| svg_prepass::custom_stamp(&n));
                 break;
             }
             at = n.parent();
@@ -25701,6 +25778,32 @@ impl layout_ctx::LayoutCtx {
         for n in chain.into_iter().rev() {
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
             let keyed = KeyedElement::of(tag_name, attributes);
+            // What the rules that read siblings can see of the element, and which of the rules that
+            // read anything else match it: a fold is kept only while both are the same.
+            let sig = if rules.sibling_vars { svg_prepass::neighbourhood(&n) } else { 0 };
+            let reading: Vec<svg_prepass::Reading> = rules
+                .opaque_vars
+                .iter()
+                .filter(|(_, keys, _)| Engine::keys_may_match_keyed(keys, &keyed))
+                .filter_map(|(order, _, members)| {
+                    let won = members
+                        .iter()
+                        .filter(|(member, _)| SelectorMatcher.node_matches(&n, member, checked) == Some(true))
+                        .map(|(_, specificity)| *specificity)
+                        .max();
+                    won.map(|specificity| (*order, specificity))
+                })
+                .collect();
+            if let Some((stamp, kept)) = parent_stamp
+                .and_then(|parent| svg_prepass::custom_kept(&n, attributes, rules_key, &reading, sig, parent))
+            {
+                base = kept;
+                parent_stamp = Some(stamp);
+                memo.insert(n.id.raw(), base.clone());
+                continue;
+            }
+            #[cfg(test)]
+            SVG_CUSTOM_FOLDS.with(|c| c.set(c.get() + 1));
             // (important, specificity, order, rule)
             let mut matched: Vec<(bool, (usize, usize, usize), usize, &rustkit_css::Rule)> = Vec::new();
             for (order, source, index, keys, members) in &rules.vars {
@@ -25749,6 +25852,10 @@ impl layout_ctx::LayoutCtx {
                 &inline_decls,
             );
             base = custom_properties::resolve(&base, &declared, registered_props::current().as_deref());
+            if let Some(parent) = parent_stamp {
+                let stamp = svg_prepass::custom_keep(&n, attributes, rules_key, reading, sig, parent, base.clone());
+                parent_stamp = Some(stamp);
+            }
             memo.insert(n.id.raw(), base.clone());
         }
         base
@@ -25854,8 +25961,32 @@ impl layout_ctx::LayoutCtx {
                 })
         };
         let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
-        const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
+        const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked", ":indeterminate", ":default"];
         let reads_state = selectors().any(|selector| STATE.iter().any(|t| selector.contains(t)));
+        let nonlocal_vars: Vec<(usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>, bool)> = vars
+            .iter()
+            .filter(|(_, source, index, ..)| {
+                let selector = match *source {
+                    SheetRef::Inline(i) => &inline[i].rules[*index].selector,
+                    SheetRef::External(i) => &external[i].rules[*index].selector,
+                };
+                NON_LOCAL.iter().any(|t| selector.contains(t))
+            })
+            .map(|(order, source, index, keys, members)| {
+                let selector = match *source {
+                    SheetRef::Inline(i) => &inline[i].rules[*index].selector,
+                    SheetRef::External(i) => &external[i].rules[*index].selector,
+                };
+                // `:has` and the document-state ones read more than siblings and children.
+                let opaque = [":has", ":target", ":scope", ":defined", ":indeterminate", ":default"]
+                    .iter()
+                    .any(|t| selector.contains(t));
+                (*order, keys.clone(), members.clone(), opaque)
+            })
+            .collect();
+        let sibling_vars = nonlocal_vars.iter().any(|(.., opaque)| !opaque);
+        let opaque_vars: Vec<_> =
+            nonlocal_vars.into_iter().filter(|(.., opaque)| *opaque).map(|(o, k, m, _)| (o, k, m)).collect();
         let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
@@ -25889,6 +26020,9 @@ impl layout_ctx::LayoutCtx {
             layered,
             paint,
             vars,
+            id: svg_prepass::next_rules_id(),
+            sibling_vars,
+            opaque_vars,
             local,
             reads_state,
             vars_read_state,
@@ -25955,6 +26089,13 @@ pub(crate) struct SvgPaintRules {
     vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
+    /// SVG-CUSTOM-PROPS-MEMO: a number for this set of rules; whether a custom-property rule reads
+    /// siblings or children (`svg_prepass::neighbourhood` is then part of a kept fold's key); and
+    /// the ones that read more (`:has`, document state): (order, subject keys, members). Element
+    /// state is keyed by `svg_prepass::state_epoch`.
+    pub(crate) id: u64,
+    pub(crate) sibling_vars: bool,
+    pub(crate) opaque_vars: Vec<(usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     /// A paint rule reads element state (CH2.E19).
     pub(crate) reads_state: bool,
     /// SVG-ATTR-VAR: a custom-property rule reads element state; the paint
@@ -27847,22 +27988,13 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return SubresourceReferrer::default();
         };
-        let meta_policy = view.document.as_ref().and_then(|document| {
-            document
-                .get_elements_by_tag_name("meta")
-                .iter()
-                .filter_map(|meta| match &meta.node_type {
-                    NodeType::Element { attributes, .. }
-                        if attributes
-                            .get("name")
-                            .is_some_and(|n| n.eq_ignore_ascii_case("referrer")) =>
-                    {
-                        attributes.get("content").and_then(|c| c.trim().parse().ok())
-                    }
-                    _ => None,
-                })
-                .next_back()
-        });
+        // META-REFERRER-STICKY: the policy the document's metas set (when a valid one was
+        // connected or changed; never reverted when it goes), not a scan of the metas there now.
+        let meta_policy = view
+            .document
+            .as_ref()
+            .and_then(|document| document.meta_referrer_policy())
+            .and_then(|token| token.parse().ok());
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
@@ -43011,7 +43143,7 @@ mod element_identity_tests {
         // Why it exists: #83's four per-tag UA arms sat behind a shadowing
         // grouped arm, unreachable from the day they merged, with every test
         // green — the compiler's "unreachable pattern" warning was the only
-        // witness until Pete asked what the warnings meant.
+        // witness until the owner asked what the warnings meant.
         let engine = Engine::new(EngineConfig::default()).expect("engine");
         let empty = rustkit_dom::AttrMap::new();
         let vars = HashMap::new();
@@ -45662,7 +45794,7 @@ mod node_identity_tests {
 
     // ---- live clicks reach the page (Z lane I0, 2026-10-03) ----
     //
-    // Pete's live testing: clicks were logged and nothing changed. The live
+    // The owner's live testing: clicks were logged and nothing changed. The live
     // click path only hit-tested for focus and links; no mousedown, mouseup
     // or click ever reached a listener, so every script-driven control was
     // dead, and a link whose listener cancels the click navigated anyway.
@@ -46528,7 +46660,7 @@ mod node_identity_tests {
     }
 
 
-    // Pete's live testing, continued: a click on a plain <button> was
+    // The owner's live testing, continued: a click on a plain <button> was
     // delivered to the button's PARENT, so a listener on the button never
     // ran. The box builder returns early for the leaf boxes (a text-only
     // button, an image, an inline svg) and did not record their DOM node;
@@ -46571,7 +46703,7 @@ mod node_identity_tests {
         );
     }
 
-    // Pete's live testing, continued: a control wired with an `onclick="..."`
+    // The owner's live testing, continued: a control wired with an `onclick="..."`
     // attribute did nothing. Dispatch looked up the `onclick` PROPERTY only;
     // the attribute's text was never compiled into a handler.
 
@@ -46613,7 +46745,7 @@ mod node_identity_tests {
         );
     }
 
-    // Pete's live testing, continued: a click on a checkbox did not check
+    // The owner's live testing, continued: a click on a checkbox did not check
     // it, a radio button did not take over its group, and a click on a
     // <label> did nothing to its control. The click was dispatched and that
     // was all: nothing ran the element's activation behaviour (HTML
@@ -46797,7 +46929,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, checked), js_string("r2,s"));
     }
 
-    // Pete's live testing, continued: a link to a place in the same page
+    // The owner's live testing, continued: a link to a place in the same page
     // (`href="#id"`) loaded the page again from the top, and a
     // `javascript:` link did nothing. A URL that differs from the
     // document's only in its fragment is a navigation inside the document
@@ -46942,7 +47074,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, "window.scrollY + ' | ' + scrolls.join()"), js_string("0 | "));
     }
 
-    // Pete's live testing, continued: a click on a form's submit button did
+    // The owner's live testing, continued: a click on a form's submit button did
     // nothing. Only Enter in a focused field submitted, and that path fires
     // no `submit` event. A click on a submit button is the form's
     // activation (HTML §4.10.21.3): validate, fire `submit`, and unless a
@@ -46984,7 +47116,7 @@ mod node_identity_tests {
         engine.click_at_point(id, 12.0, 40.0 * row as f32 + 12.0)
     }
 
-    // Pete's hand tests H14 and H16: a navigation the page starts itself
+    // The owner's hand tests H14 and H16: a navigation the page starts itself
     // went nowhere in the live app. The engine does not navigate; it hands
     // the URL to whoever asks (`take_script_navigation`), once.
     #[test]
@@ -47110,7 +47242,7 @@ mod node_identity_tests {
         assert_eq!(painted(&engine, id), [false]);
     }
 
-    // Pete's live testing, continued: the engine and the page each had a
+    // The owner's live testing, continued: the engine and the page each had a
     // focus and neither knew the other's. A field script focused (a search
     // shortcut, a click on a search icon) took no typing, and a field the
     // user clicked into was not `document.activeElement` and heard no
@@ -47397,7 +47529,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, "document.activeElement.id"), js_string("q"));
     }
 
-    // Pete's live testing, continued: typing in a field told the page
+    // The owner's live testing, continued: typing in a field told the page
     // nothing. No `keydown`, no `input`, and Enter built the form's URL
     // without a `submit` event, so a page that handles its own search box
     // was navigated away from. Keys go to the focused element as trusted
@@ -47489,7 +47621,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, "log.join(' ')"), js_string("keydown:Enter:q:true"));
     }
 
-    // Pete's live testing, continued: a page's own keyboard shortcuts were
+    // The owner's live testing, continued: a page's own keyboard shortcuts were
     // dead. A key pressed with nothing focused reached no listener, and no
     // key ever fired `keyup`. With nothing focused the key goes to the body
     // (UI Events §3.7.1: the focused element, else the body), and a
@@ -47583,7 +47715,7 @@ mod node_identity_tests {
         );
     }
 
-    // Pete's live testing, continued: a click on a <summary> did nothing,
+    // The owner's live testing, continued: a click on a <summary> did nothing,
     // and a closed <details> showed everything inside it. Only the first
     // <summary> child of a <details> without `open` is rendered (HTML
     // §15.3.9, §4.11.1), and a click on that summary toggles `open`
@@ -47681,7 +47813,7 @@ mod node_identity_tests {
 
     // ---- the live loop runs what the page scheduled (Z lane I0, 2026-10-03) ----
     //
-    // Pete's live testing: content that arrives after the load never shows.
+    // The owner's live testing: content that arrives after the load never shows.
     // The load ran the page's timers on a virtual clock up to its horizon
     // and then nothing ran them again: a `setTimeout` set by a click
     // listener, or one due past the horizon, never fired.
@@ -57919,7 +58051,11 @@ fn restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
     }
     if !kept.style.differs_only_in_paint(&fresh.style) {
         // Named for the log only, on the way to a full layout.
-        let (a, b) = (format!("{:#?}", kept.style), format!("{:#?}", fresh.style));
+        // Paint properties are masked first (as `differs_only_in_paint` does), so the field
+        // named is one that needs layout, not the first paint property that also changed.
+        let mut masked = fresh.style.clone();
+        masked.copy_paint_only(&kept.style);
+        let (a, b) = (format!("{:#?}", kept.style), format!("{masked:#?}"));
         // The pretty form has one top-level field per four-space line.
         let mut field = "?";
         for (a, b) in a.lines().zip(b.lines()) {

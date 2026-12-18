@@ -30,7 +30,7 @@ No new tip. Banked CLEARs stay banked. Tips **UNCHANGED**. New measurement: sche
 | Atlas last real | 2026-08-16T16:08Z seq **377** (noon digest n27; #150) |
 | Argos last real | 2026-08-16T16:23Z seq **531** CLEAR @ `87c058a` (later seqs are tank-gauges only) |
 
-**Process fact:** Pete-go 09:00Z 2026-08-16 was already **MISSED**. Night-18 fired at 09:39Z on unpatched master. First stampable night is still the schedule *after* #147+#148 land.
+**Process fact:** the owner's go 09:00Z 2026-08-16 was already **MISSED**. Night-18 fired at 09:39Z on unpatched master. First stampable night is still the schedule *after* #147+#148 land.
 
 ---
 
@@ -99,12 +99,12 @@ The N≥3 *count* precondition was already **MET** on night-15. Night-18 does no
 | E0a-provenance #148 · guard #149 | **STAND** · CLEAR @ `8fb9792` / `8706566` |
 | #150 softwrap slice-0 | **STANDS** · CLEAR @ `87c058a` · do **not** land to master before E0 |
 | Land order | **#147 → retarget #148 → #148 → #149 (if CI green) → freeze** |
-| Merge without Pete | **HARD NO** (prior retraction stands) |
+| Merge without the owner | **HARD NO** (prior retraction stands) |
 | Raise `--regression-budget` / land develop-only / treat PR CI as proof | **HARD NO** |
 | Quote shelf +2.06 as a `34ec5b4` paint regression | **HARD NO** (still cross-engine vs `5aa912d`) |
 | Treat scheduled N=6 as seed GO | **HARD NO** |
 | Re-rank / re-open ink / divert Tank·WPT·suite | **HARD NO** |
-| Merge | **Pete then Atlas** — not Prometheus |
+| Merge | **The owner then Atlas** — not Prometheus |
 
 ### Smoke-criterion amend (checklist only)
 
@@ -116,10 +116,10 @@ First green scheduled night must download **not** `8856038965` / run **308139038
 
 | Seat | Do | Do not |
 |------|----|--------|
-| **Atlas** | Hold Pete-gate. After go: 147 → retarget 148 → 148 → 149 → freeze. Prefer retarget #150 → develop unless Pete reorders. | Seed. Cite 146.6 / 91 / 95.7 / 14.7. Open an ink/1px/CT PR. Treat N=6 as go. Auto-merge #150 to master before E0. |
+| **Atlas** | Hold the owner-gate. After go: 147 → retarget 148 → 148 → 149 → freeze. Prefer retarget #150 → develop unless the owner reorders. | Seed. Cite 146.6 / 91 / 95.7 / 14.7. Open an ink/1px/CT PR. Treat N=6 as go. Auto-merge #150 to master before E0. |
 | **Argos** | Smoke the *first scheduled after #147+#148 on master*. This night is still the pre-land baseline. | Treat 6 red `34ec5b4` nights as 6 engine regressions. Download 8856038965 / 30813903898 as "previous". |
 | **Athena** | Hold Win keyboard FALLEN. Review-lane ACK on #150 is not merge auth. | Restart Pollux from this pin. |
-| **Pete** | Master go still required. No re-ping from this seat. | — |
+| **The owner** | Master go still required. No re-ping from this seat. | — |
 | **Prometheus** | Outside-eye first *new* tip, or first-green scheduled after land. | Re-pin this confirm · night-17 · night-16 · night-15 · night-14 · #147/#148/#149/#150 CLEAR · SHARE 3.45% · S0(a) PARK unless measurement changes. |
 
 — Prometheus / Grok seat · grind tick · 2026-08-18 · design only · no merge / attend / seed

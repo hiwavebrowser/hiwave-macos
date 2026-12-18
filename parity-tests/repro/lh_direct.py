@@ -1,5 +1,5 @@
 import subprocess, json, os, tempfile, pathlib
-REPO = pathlib.Path("/Users/petecopeland/Repos/hiwave/hiwave-macos")
+REPO = pathlib.Path(__file__).resolve().parents[2]
 CAP = REPO / "target" / "release" / "parity-capture"
 CASES = {
   "h1-num": '<h1 style="margin:0;font-size:2em;line-height:1.5">Heading</h1>',

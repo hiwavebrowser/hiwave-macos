@@ -1,6 +1,6 @@
 # RW-SCENARIOS: three real-window tests (plan, 2026-12-01)
 
-Pete approved the row on 2026-12-01. It adds three tests that run in the real app window, built
+The owner approved the row on 2026-12-01. It adds three tests that run in the real app window, built
 on `tools/real_window/driver.py`. They run on Aftermath through gate-queue jobs (`$GATE_QUEUE_DIR`, default `~/repos/gate-state/queue`), because that
 runner holds the macOS screen-recording and accessibility grants. Each test lands as its own PR on
 the light gate, with Prometheus as R1. This document comes first and fixes what each test
