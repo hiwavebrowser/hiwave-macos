@@ -102,6 +102,27 @@ class LanesYieldToGate(unittest.TestCase):
         self.serial("done a-gate256 rc=0")
         self.assertTrue(self.started(15), "the lane job did not start after the gate ended")
 
+    def test_the_whole_log_is_read_once_however_many_polls_a_hold_lasts(self):
+        # Delta R2 6414930895 on #2056: each poll reads the last 200 lines; the runner's start line, when older,
+        # is read from the whole log once and kept. A `sed` on PATH counts the reads that name runner.log.
+        log = self.queue / "runner.log"
+        count = self.tmp / "whole-reads"
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        (bindir / "sed").write_text('#!/bin/bash\nfor a in "$@"; do [ "$a" = "%s" ] && echo x >> "%s"; done\n'
+                                    'exec /usr/bin/sed "$@"\n' % (log, count))
+        os.chmod(bindir / "sed", 0o755)
+        self.env["PATH"] = "%s:%s" % (bindir, self.env.get("PATH", "/usr/bin:/bin"))
+        self.serial("runner start pid %d (tty none)" % self.live_runner())
+        self.serial(*["run probe-%d" % i for i in range(250)])  # the start line is older than the tail
+        self.serial("run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertFalse(self.started(17), "a lane job started while gate a-gate256 was running")
+        self.assertIn("holding: gate job a-gate256 is running", self.lanes_log())
+        reads = len(count.read_text().splitlines()) if count.exists() else 0
+        self.assertEqual(reads, 1, "the whole runner.log was read %d times over 3+ polls" % reads)
+
     def test_a_serial_job_that_is_not_a_gate_does_not_hold_the_lanes(self):
         self.serial("run mrf-probe")
         (self.queue / "done" / "mrf-probe.log").write_text("START mrf-probe\n")
