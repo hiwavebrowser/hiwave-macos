@@ -1183,3 +1183,18 @@ fn a_root_or_body_full_names_the_write_that_caused_it() {
     let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x';");
     assert_eq!(set.root_write, None);
 }
+
+/// BODY-CHILDLIST (c): a write that replaces the children of body (`innerHTML`, `textContent`,
+/// `replaceChildren`) restyles the new children, not the whole page. Every child is new, so each
+/// is marked on its own; body itself is not (a root or body mark is the full path). Run by the
+/// headless engine suite, which `check` also holds to cover every style that changed.
+#[test]
+fn replacing_the_children_of_body_restyles_the_new_children_not_the_page() {
+    let (set, ids) = check(PAGE, "document.body.innerHTML = '<p id=\"n\">new</p><div id=\"m\">more</div>';");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.root_write, None);
+    let n = ids["n"];
+    assert!(set.bits(n) & STYLE != 0 && set.bits(n) & SUBTREE_STYLE != 0, "the new child is restyled: {set:?}");
+    let (set, _) = check(PAGE, "document.body.replaceChildren(document.createElement('section'));");
+    assert_eq!(set.full, None, "{set:?}");
+}
