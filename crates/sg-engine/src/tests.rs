@@ -212,3 +212,56 @@ fn async_generator_return_keeps_the_value_after_using_dispose() {
         "{\"value\":9,\"done\":true}\n# ok\n"
     );
 }
+
+#[test]
+fn using_in_a_for_head_stays_an_identifier_when_it_is_not_a_declaration() {
+    // Contextual `using` in a for head is an identifier unless the next token starts a binding.
+    assert_eq!(
+        run("var n = 0; for (using = 0; using < 2; using++) n++; print(n, using);"),
+        "2 2\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0; for (using in { a: 1 }) n++; print(n, using);"),
+        "1 a\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0, s = ''; for (using of [1, 2]) { n++; s += using; } print(n, s);"),
+        "2 12\n# ok\n"
+    );
+    assert_eq!(
+        run("function using() { return false; } var n = 0; for (using(); false; ) n++; print(n);"),
+        "0\n# ok\n"
+    );
+    assert_eq!(
+        run("try { eval('for (await using; false; ) {}'); print('parsed'); } catch (e) { print(e.name); }"),
+        "SyntaxError\n# ok\n"
+    );
+    assert_eq!(
+        run("async function f() { var using = 1; var n = 0; for (await using; false; ) n++; return n; } f().then(function (v) { print(v); });"),
+        "0\n# ok\n"
+    );
+}
+
+#[test]
+fn using_for_head_declarations_still_parse() {
+    assert_eq!(
+        run("var n = 0; for (using x = null; n < 1; n++) {} print(n);"),
+        "1\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0; for (using x of [null]) n++; print(n);"),
+        "1\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0; for (using of = null; n < 1; n++) {} print(n);"),
+        "1\n# ok\n"
+    );
+    assert_eq!(
+        run("async function f() { for (await using x = null; false; ) {} }"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using x in { a: 1 }) {}"),
+        "# throw SyntaxError\n"
+    );
+}
