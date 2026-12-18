@@ -103,6 +103,30 @@ class Generate(unittest.TestCase):
             self.assertNotIn("Date.now(", src)
             self.assertNotIn("toLocale", src)
 
+    def test_programs_include_number_edge_cases(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("toFixed(101)", src)
+            self.assertIn("toPrecision(0)", src)
+            self.assertIn("1e21", src)
+            self.assertIn("(-0).toString()", src)
+            self.assertIn("Object.is(-0, 0)", src)
+            self.assertIn("5e-324", src)
+            self.assertIn("(NaN).toFixed(2)", src)
+            self.assertIn("9007199254740992", src)
+            self.assertIn("(1.005).toFixed(2)", src)
+
+    def test_programs_stringify_lone_surrogates(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("JSON.stringify(lone)", src)
+
+    def test_programs_include_inconsistent_sort(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("mixed.sort(function () { return 1; })", src)
+
+    def test_programs_include_out_of_range_date(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("8.64e15", src)
+
     def test_programs_are_larger_than_one_block(self):
         programs = sg_fuzz.generate(1, 6)
         for src in programs:
