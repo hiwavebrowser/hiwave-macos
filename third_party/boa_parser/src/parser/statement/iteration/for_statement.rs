@@ -284,15 +284,25 @@ where
             (init, _) => init,
         };
 
-        if let Some(ForLoopInitializer::Lexical(initializer)) = &init
-            && let ast::declaration::LexicalDeclaration::Const(list) = initializer.declaration()
-        {
-            for decl in list.as_ref() {
-                if decl.init().is_none() {
-                    return Err(Error::general(
-                        "Expected initializer for const declaration",
-                        position,
-                    ));
+        if let Some(ForLoopInitializer::Lexical(initializer)) = &init {
+            // HIWAVE PATCH (using-as-identifier): a using declaration in a
+            // classic for head needs an initializer, same as const.
+            let missing = match initializer.declaration() {
+                ast::declaration::LexicalDeclaration::Const(list) => Some(("const", list.as_ref())),
+                ast::declaration::LexicalDeclaration::Using(list) => Some(("using", list.as_ref())),
+                ast::declaration::LexicalDeclaration::AwaitUsing(list) => {
+                    Some(("await using", list.as_ref()))
+                }
+                ast::declaration::LexicalDeclaration::Let(_) => None,
+            };
+            if let Some((decl_name, list)) = missing {
+                for decl in list {
+                    if decl.init().is_none() {
+                        return Err(Error::general(
+                            format!("Expected initializer for {decl_name} declaration"),
+                            position,
+                        ));
+                    }
                 }
             }
         }
@@ -478,26 +488,19 @@ where
     if !using_starts_declaration(cursor, interner)? {
         return Ok(false);
     }
-    let skip_using = if cursor
-        .peek_is_line_terminator(0, interner)?
-        .unwrap_or(false)
-    {
-        2
-    } else {
-        1
-    };
+    // `cursor.peek` skips line terminators, and `using_starts_declaration`
+    // has already ruled out a line terminator after `using`. The token after
+    // `using` is therefore peek(1), and the token after that is peek(2).
     if !matches!(
-        cursor.peek(skip_using, interner)?.map(|token| token.kind()),
+        cursor.peek(1, interner)?.map(|token| token.kind()),
         Some(TokenKind::Keyword((Keyword::Of, false)))
     ) {
         return Ok(true);
     }
     Ok(matches!(
-        cursor
-            .peek(skip_using + 1, interner)?
-            .map(|token| token.kind()),
+        cursor.peek(2, interner)?.map(|token| token.kind()),
         Some(TokenKind::Punctuator(
-            Punctuator::Assign | Punctuator::Semicolon | Punctuator::Comma
+            Punctuator::Assign | Punctuator::Comma
         ))
     ))
 }
