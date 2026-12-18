@@ -85,12 +85,12 @@ def test_unreadable_or_unset_runner_records_are_an_error_not_a_clean_run(tmp_pat
 
 def test_the_command_line_exits_1_on_an_overlap_0_on_none_and_2_when_it_cannot_tell(tmp_path):
     diag = tmp_path / "actions-runner-3" / "_diag"
-    job(diag, T0 + 3, T0 + 10)
+    job(diag, T0 + 3, T0 + 3 + ci_windows.MIN_OVERLAP_S)
     cli = [sys.executable, str(HERE / "ci_windows.py")]
     env = dict(os.environ, **{ci_windows.ENV: str(diag)})
-    hit = subprocess.run(cli + ["--from", str(T0), "--to", str(T0 + 20)], env=env, capture_output=True, text=True)
+    hit = subprocess.run(cli + ["--from", str(T0), "--to", str(T0 + 60)], env=env, capture_output=True, text=True)
     assert hit.returncode == 1 and "actions-runner-3" in hit.stdout, (hit.returncode, hit.stdout, hit.stderr)
-    clean = subprocess.run(cli + ["--from", str(T0 + 30), "--to", str(T0 + 50)], env=env, capture_output=True, text=True)
+    clean = subprocess.run(cli + ["--from", str(T0 + 90), "--to", str(T0 + 150)], env=env, capture_output=True, text=True)
     assert clean.returncode == 0 and clean.stdout == "", (clean.returncode, clean.stdout, clean.stderr)
     env.pop(ci_windows.ENV)
     blind = subprocess.run(cli + ["--from", str(T0), "--to", str(T0 + 20)], env=env, capture_output=True, text=True)
@@ -374,3 +374,41 @@ def test_report_labels_a_run_whose_ci_check_was_not_made(tmp_path):
     args = argparse.Namespace(dirs=[str(tmp_path)], partial=False, raised_budget=False)
     left = report.session_runs(args, "base", "cand")[("speedometer", "chrome")][2]
     assert len(left) == 1 and "not scored (ci not checked)" in left[0], left
+
+
+# NIGHTLY-CONTAM-MIN (2026-12-18): the 02:00 periodic run set aside five runs (two ~38 min JetStream runs among
+# them) for 2 s CI jobs. A job counts only when it overlapped the run for MIN_OVERLAP_S or more; a shorter one is
+# a note in the run's record (`ci_short`), and the run is kept.
+def test_a_two_second_job_inside_a_long_run_is_a_note_and_a_thirty_second_one_counts(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    job(diag, T0 + 100, T0 + 102)
+    job(diag, T0 + 600, T0 + 600 + ci_windows.MIN_OVERLAP_S)
+    counted, short = ci_windows.split(ci_windows.overlapping([str(diag)], T0, T0 + 2400))
+    assert [(h["start"], h["overlap_s"]) for h in short] == [(T0 + 100, 2)], short
+    assert [(h["start"], h["overlap_s"]) for h in counted] == [(T0 + 600, ci_windows.MIN_OVERLAP_S)], counted
+
+
+def test_only_the_part_of_a_job_inside_the_run_counts_toward_the_minimum(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    job(diag, T0 - 600, T0 + 5)  # a ten-minute job that ended 5 s into the run
+    counted, short = ci_windows.split(ci_windows.overlapping([str(diag)], T0, T0 + 2400))
+    assert counted == [] and [h["overlap_s"] for h in short] == [5], (counted, short)
+
+
+def test_the_command_line_keeps_a_run_beside_a_short_job_and_names_it_as_a_note(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    job(diag, T0 + 100, T0 + 102)
+    env = dict(os.environ, **{ci_windows.ENV: str(diag)})
+    p = subprocess.run([sys.executable, str(HERE / "ci_windows.py"), "--from", str(T0), "--to", str(T0 + 2400)],
+                       env=env, capture_output=True, text=True)
+    assert p.returncode == 0 and p.stdout == "" and "note: CI job on actions-runner" in p.stderr, \
+        (p.returncode, p.stdout, p.stderr)
+
+
+def test_a_run_record_keeps_short_ci_jobs_as_a_note_not_an_overlap(tmp_path):
+    diag = tmp_path / "actions-runner" / "_diag"
+    job(diag, T0 + 100, T0 + 102)
+    hits = ci_windows.overlapping([str(diag)], T0, T0 + 2400)
+    rec = run.ci_fields(hits)
+    assert rec["ci_overlap"] == [] and [h["log"] for h in rec["ci_short"]] == [hits[0]["log"]], rec
+    assert run.ci_fields(None) == {"ci_overlap": None, "ci_short": []}

@@ -612,6 +612,7 @@ class SocketWatch:
         self.pids, self.interval, self.peers, self.stop = [], interval, set(), threading.Event()
         self.tree = tree
         self.samples, self.failed = 0, 0  # samples that answered, samples that did not
+        self.seen = set()  # every pid sampled (the run's process tree, for the sandbox's deny log)
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
@@ -626,6 +627,7 @@ class SocketWatch:
             if self.tree and pids:
                 ps = process_table()
                 pids = descendants(pids, ps) if ps is not None else pids
+            self.seen.update(pids)
             for pid in pids:
                 out = netstat_sockets(pid) if WINDOWS else lsof_sockets(pid)
                 if out is None:
@@ -735,9 +737,69 @@ def log_off_machine(path):
     return sorted(h for h in hosts if not is_loopback(h))
 
 
-def off_machine(engine, sink, watch_peers, log_hosts, events):
+# The loopback-only sandbox's own record of what it refused (kernel "Sandbox: <name>(<pid>) deny(1) network-outbound
+# <target>", also inside "N duplicate reports for ..."): an engine whose request never shows in its own log or on a
+# socket (Ladybird's network helper, R2 on #1999) is still seen trying to leave. Read with `log show` over the run.
+DENY_LINE = re.compile(r"Sandbox: ([^\s()]+)\((\d+)\) deny\(\d+\) (network-outbound)\s*(\S*)")
+
+
+def sandbox_denials_from(text, pids):
+    """"<name>(<pid>) network-outbound <target>" for each refused connect of one of `pids` in `log show` output,
+    first seen first, each once."""
+    out = []
+    for m in DENY_LINE.finditer(text):
+        if int(m.group(2)) in pids:
+            item = ("%s(%s) %s %s" % m.groups()).strip()
+            if item not in out:
+                out.append(item)
+    return out
+
+
+def sandbox_denials(t0, t1, pids):
+    """The run's refused connects (sandbox_denials_from) between epoch seconds t0 and t1; None when the log could
+    not be read (then this check is not counted among the run's offline checks)."""
+    fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))  # noqa: E731
+    try:
+        r = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", fmt(t0 - 1), "--end", fmt(t1 + 2),
+                            "--predicate", 'sender == "Sandbox" AND eventMessage CONTAINS "network-outbound"'],
+                           capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return sandbox_denials_from(r.stdout, set(pids)) if r.returncode == 0 else None
+
+
+DENY_CANARY_WAIT_S = 20.0  # the kernel's reports reach the log asynchronously
+CANARY = ("import socket\ns = socket.socket()\ns.settimeout(3)\ntry:\n    s.connect(('203.0.113.1', 80))\n"
+          "except OSError:\n    pass\n")  # TEST-NET-3 (RFC 5737): refused by the sandbox, routed nowhere besides
+
+
+def deny_log_check(t0, t1, pids, work):
+    """(the run's refused connects, True) once this run's canary, started under the same sandbox but outside the
+    run's tree, is itself seen refused in the log; (None, False) when it is not (the log cannot be read, or this
+    machine does not report sandbox denials): then nothing is said of the run either way."""
+    try:
+        probe = pathlib.Path(work) / "deny-canary.py"
+        probe.write_text(CANARY)
+        canary = subprocess.Popen([str(sandboxed(sys.executable, pathlib.Path(work))), str(probe)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        canary.wait(timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    end = time.time() + DENY_CANARY_WAIT_S
+    while True:
+        if sandbox_denials(t0, time.time(), {canary.pid}):
+            denials = sandbox_denials(t0, max(t1, time.time()), set(pids) - {canary.pid})
+            return (denials, True) if denials is not None else (None, False)
+        if time.time() >= end:
+            return None, False
+        time.sleep(1.0)
+
+
+def off_machine(engine, sink, watch_peers, log_hosts, events, denials=None):
     """Everything this run saw leave the machine, by how it was seen."""
     seen = {}
+    if denials:
+        seen["sandbox_denials"] = list(denials)
     if sink is not None:
         page = [h for h in sorted(set(sink.hosts)) if h.split(" ")[-1] not in CHROME_OWN_HOSTS]
         if page:
@@ -844,6 +906,33 @@ class NotOffline(Exception):
     """The run cannot be made without leaving this machine."""
 
 
+def handle_pids(handle):
+    """The pids a run's handle knows: its process and, for a multi-process engine, the helpers it recorded."""
+    out = set()
+    proc = getattr(handle, "proc", None)
+    if proc is not None and getattr(proc, "pid", None):
+        out.add(proc.pid)
+    out.update(getattr(handle, "helpers", {}) or {})
+    return out
+
+
+def process_identity(pid):
+    """Who `pid` is: its start time (`ps -o lstart=`), or None when there is no such process. A pid can be given to
+    another process once its own ends, which then has its own start time; an exec keeps both pid and start time, so a
+    helper that execs into another command is still itself (gate 246 on #2010)."""
+    try:
+        r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart="], capture_output=True, text=True, timeout=10)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and out else None
+
+
+def same_process(pid, identity):
+    """`pid` is still the process recorded as `identity` (process_identity)."""
+    return identity is not None and process_identity(pid) == identity
+
+
 class Proc:
     """A process this run started; stop() ends that pid and nothing else."""
 
@@ -851,17 +940,39 @@ class Proc:
         self.log_path = log_path
         self.log = open(log_path, "wb")
         self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdout=self.log, stderr=subprocess.STDOUT)
-        # tree: the engine starts helper processes (Ladybird); stop() also ends those still running, by pid.
+        # tree: the engine starts helper processes (Ladybird); stop() also ends those still running. Each helper is
+        # recorded with its identity while the run goes (`helpers`: pid -> process_identity), so one whose parent
+        # died first (and that was reparented) is still known at stop, and a pid is killed only while it is still
+        # that process (R2 on #1999).
         self.tree = tree
+        self.helpers = {}
+        self._watching = threading.Event()
+        if tree:
+            threading.Thread(target=self._track, daemon=True).start()
+
+    def _note_helpers(self):
+        ps = process_table()
+        if not ps:
+            return
+        for pid in descendants([self.proc.pid], ps):
+            if pid != self.proc.pid and pid not in self.helpers:
+                ident = process_identity(pid)
+                if ident:
+                    self.helpers[pid] = ident
+
+    def _track(self):
+        while not self._watching.is_set() and self.proc.poll() is None:
+            self._note_helpers()
+            self._watching.wait(0.5)
 
     def alive(self):
         return self.proc.poll() is None
 
     def stop(self):
-        helpers = []
+        self._watching.set()
         if self.tree and self.proc.poll() is None:
-            ps = process_table()
-            helpers = [p for p in descendants([self.proc.pid], ps) if p != self.proc.pid] if ps else []
+            self._note_helpers()
+        helpers = dict(self.helpers)
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -871,8 +982,8 @@ class Proc:
                 self.proc.wait(timeout=5)
         if helpers:
             time.sleep(2.0)  # the helpers' own shutdown when their parent goes
-            for pid in helpers:
-                if pid_alive(pid):
+            for pid, ident in sorted(helpers.items()):
+                if pid_alive(pid) and same_process(pid, ident):  # checked again just before the kill
                     try:
                         os.kill(pid, signal.SIGKILL)
                     except OSError:
@@ -1603,6 +1714,16 @@ def ci_overlap(t0, t1):
         return None
 
 
+def ci_fields(hits):
+    """The record's CI fields from ci_overlap's hits: `ci_overlap` the jobs that ran beside the run for
+    ci_windows.MIN_OVERLAP_S or more ([] none, None not checked), `ci_short` the shorter ones, a note that does not
+    unscore the run (NIGHTLY-CONTAM-MIN)."""
+    if hits is None:
+        return {"ci_overlap": None, "ci_short": []}
+    counted, short = ci_windows.split(hits)
+    return {"ci_overlap": counted, "ci_short": short}
+
+
 def browser_build(engine, binary, bin_sha):
     if engine == "ladybird":
         build = ladybird_build(binary)
@@ -1842,6 +1963,7 @@ def main():
     sink = Sink() if args.engine == "chrome" else None
     handle = None
     watch, watch_peers = None, []
+    tree_pids = set()  # every process of the run's tree seen (the socket watch's samples, the handle's pids)
     status, exit_code = "not-started", None
 
     def bail(signum, frame):
@@ -1930,6 +2052,9 @@ def main():
                         print("census2x: %s; going on from the next run" % status, file=sys.stderr)
                     if not census.after(status, record.progress):
                         break
+                    if watch is not None:
+                        tree_pids |= watch.seen
+                    tree_pids |= handle_pids(handle)
                     watch_peers = (watch_peers or []) + (watch.close() if watch is not None else [])
                     watch = None
                     exit_code = handle.stop()
@@ -1942,8 +2067,10 @@ def main():
                 status = "interrupted"
             finally:
                 if watch is not None:
+                    tree_pids |= watch.seen
                     watch_peers = (watch_peers or []) + watch.close()
                 if handle is not None:
+                    tree_pids |= handle_pids(handle)
                     exit_code = handle.stop()
     finally:
         httpd.shutdown()
@@ -1952,7 +2079,8 @@ def main():
     wall = round(ended - started, 1)
     # Read now, from the runners' records: a CI job of a few seconds between two samples of a watcher is still
     # there (CI-OVERLAP-DETECT). report.py keeps such a run's record but not its score.
-    ci_jobs = ci_overlap(started, ended)
+    ci = ci_fields(ci_overlap(started, ended))
+    ci_jobs = ci["ci_overlap"]
     score, sub, detail = scores(args.suite, record)
     partial = bool(args.only or args.skip or args.iterations or args.test_interval or args.complexity is not None) \
         or args.suite == "control"
@@ -1975,7 +2103,10 @@ def main():
     events = headless_events(work / "events.jsonl") if args.engine == "hiwave-headless" else None
     log_hosts = sorted(set(log_off_machine(work / "app.log") + log_off_machine(work / "seed.log"))) \
         if args.engine != "chrome" else []
-    left = off_machine(args.engine, sink, watch_peers, log_hosts, events)
+    # The sandbox's own deny log (#1999 follow-up): every sandboxed engine, over the whole run, the run's tree only.
+    denials, deny_log_read = (deny_log_check(started, time.time(), tree_pids, work)
+                              if SANDBOXED and args.engine != "chrome" and tree_pids else (None, False))
+    left = off_machine(args.engine, sink, watch_peers, log_hosts, events, denials)
     if args.engine.startswith("hiwave") and handle is not None:
         # (Ladybird keeps no request log: the sandbox and the socket watch are its checks.)
         try:
@@ -2015,8 +2146,10 @@ def main():
         "load_avg_before": finite_load(load_before),
         "load_valid": load_before[0] < SCORE_LOAD,
         "load_avg_after": finite_load(load_avg()),
-        # The CI jobs that ran in this run's window ([] none; null: the runners' records were not read).
+        # The CI jobs that ran in this run's window for ci_windows.MIN_OVERLAP_S or more ([] none; null: the
+        # runners' records were not read), and the shorter ones, a note only.
         "ci_overlap": ci_jobs,
+        "ci_short": ci["ci_short"],
         "started": datetime.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"),
         "exit_code": exit_code,
         "errors": record.errors,
@@ -2047,6 +2180,7 @@ def main():
         "live_turn_budget_ms": turn_budget,
         "offline_checks": (["sink_proxy"] if sink is not None else
                            (["loopback-only sandbox"] if SANDBOXED else [])
+                           + (["sandbox deny log (canary seen)"] if deny_log_read else [])
                            + [
                             "sockets (%d samples, %d failed)" % ((watch.samples, watch.failed) if watch else (0, 0)),
                             "engine_log_urls"]
@@ -2094,6 +2228,9 @@ def main():
     if ci_jobs:
         print("CI OVERLAP: %s; report.py does not score this run"
               % "; ".join(ci_windows.describe(j) for j in ci_jobs), file=sys.stderr)
+    if ci["ci_short"]:
+        print("CI note (under %d s, run kept): %s" % (ci_windows.MIN_OVERLAP_S,
+              "; ".join(ci_windows.describe(j) for j in ci["ci_short"])), file=sys.stderr)
     keep_work(work, out, name, args.keep or status != "ok" or args.frame_stages)
     shutil.rmtree(work, ignore_errors=True)
     cut = run.get("engine_cut")
