@@ -41,6 +41,42 @@ class Generate(unittest.TestCase):
         self.assertTrue(bounds)
         self.assertTrue(all(0 <= n <= 3 for n in bounds))
 
+    def test_programs_include_switch(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("switch (", src)
+
+    def test_programs_include_labelled_break_and_continue(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("outer:", src)
+            self.assertIn("continue outer", src)
+            self.assertIn("break outer", src)
+
+    def test_programs_include_destructuring(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("let [", src)
+            self.assertIn("let {", src)
+
+    def test_programs_include_spread(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("...", src)
+
+    def test_programs_include_template_literals(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("`", src)
+
+    def test_programs_include_getters_and_setters(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("get ", src)
+            self.assertIn("set ", src)
+
+    def test_programs_include_classes(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("class ", src)
+
+    def test_programs_include_generators(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("function*", src)
+
     def test_programs_are_larger_than_one_block(self):
         programs = sg_fuzz.generate(1, 6)
         for src in programs:
