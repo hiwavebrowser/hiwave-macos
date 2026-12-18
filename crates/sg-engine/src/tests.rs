@@ -33,6 +33,18 @@ fn object_rest_before_a_comma_is_a_syntax_error() {
     assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} of [{}]) ;"), "# throw SyntaxError\n");
+    assert_eq!(
+        run("var src = { a: 1 }; print(JSON.stringify({...src,}));"),
+        "{\"a\":1}\n# ok\n"
+    );
+    assert_eq!(
+        run("var rest; print(JSON.stringify(({...rest} = {}))); print(JSON.stringify(rest));"),
+        "{}\n{}\n# ok\n"
+    );
+    assert_eq!(
+        run("var rest; print(JSON.stringify(({a: {...rest},} = {a: {}}))); print(JSON.stringify(rest));"),
+        "{\"a\":{}}\n{}\n# ok\n"
+    );
 }
 
 #[test]

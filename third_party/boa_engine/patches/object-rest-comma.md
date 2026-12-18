@@ -9,11 +9,16 @@ Boa parsed both as an object literal and dropped the trailing comma from the pro
 **What.** `ObjectLiteral` records whether the source ended with a comma
 (`third_party/boa_ast/src/expression/literal/object.rs`, `with_trailing_comma`). The object
 initializer parser sets that flag (`third_party/boa_parser/.../object_initializer/mod.rs`).
-`to_pattern` returns `None` when rest is followed by that comma. Equality of `ObjectLiteral`
-still ignores the flag, so existing parser tests that build the expected tree with
-`ObjectLiteral::new` keep matching a source that has a trailing comma. Marked
-`HIWAVE PATCH (object-rest-comma)`.
+`to_pattern` returns `None` when rest is followed by that comma. Every cover-grammar
+conversion goes through `to_pattern`, including arrow parameters such as
+`({...rest,}) => 0`. Equality of `ObjectLiteral` still ignores the flag, so existing
+parser tests that build the expected tree with `ObjectLiteral::new` keep matching a
+source that has a trailing comma. Non-test code must not use that `PartialEq` to
+decide whether a literal is a valid pattern: two literals that convert differently
+still compare equal. Marked `HIWAVE PATCH (object-rest-comma)`.
 
 **Tests.** `crates/sg-engine/src/tests.rs` `object_rest_before_a_comma_is_a_syntax_error`:
 assignment, `for-in`, and `for-of` with `{...rest,}` each end `# throw SyntaxError`.
-An object literal `{...src,}` and a rest assignment without the comma still run.
+An object literal `{...src,}`, a rest assignment without the comma `({...rest} = {})`,
+and a nested rest with a trailing comma and no rest after it `({a: {...rest},} = {a: {}})`
+still run.
