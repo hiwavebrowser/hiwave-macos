@@ -14556,7 +14556,12 @@ impl Engine {
         });
         let detail = if self.presenter.is_none() {
             self.views.get(&id).and_then(|v| {
-                relayout_cause::detail(&v.lay.relayout_log, kind, std::time::Instant::now())
+                relayout_cause::detail(
+                    &v.lay.relayout_log,
+                    kind,
+                    std::time::Instant::now(),
+                    relayout_cause::is_slow(took_ms, stages.build),
+                )
             })
         } else {
             Some(0)

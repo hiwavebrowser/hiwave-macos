@@ -3,8 +3,8 @@
 //! `restyle_needs_layout` named the FIRST property that differed between the kept and the fresh
 //! style, paint properties included. A hover that adds an outline and also rounds the corners
 //! was logged as `restyle_miss="style: outline"`, and `outline` is the property the short path
-//! copies; the one that forced the layout (`border_top_left_radius`) was never named. Pete's
-//! release session of 2026-12-17 shows three of those lines on github.
+//! copies; the one that forced the layout (`border_top_left_radius`) was never named. A
+//! release session of 2026-12-17 has three of those lines on github.
 //!
 //! Run by the engine suite (`cargo test -p rustkit-engine --lib --features headless
 //! hover_miss_label_tests`), the headless-engine stage of the batch gate.
