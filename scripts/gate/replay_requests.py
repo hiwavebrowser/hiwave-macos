@@ -11,9 +11,10 @@ every arm made the same requests and was served the same answers:
   * the status is resolved with the replay server's own HarArchive.take on the raw URL, with the same RSC pick the
     server makes (fresh per arm, in log order), so it is the entry the server answered with, or MISS for a request
     the recording does not hold; a /generate_204 probe is 204, as the server answers it;
-  * a MISS keeps scheme, host, path and the query's parameter names with the values that do not look volatile;
-    clock-like or random values (long digit runs, hex or base64 ids, long strings) are dropped, because unrecorded
-    beacons carry them.
+  * a MISS is keyed by its URL after the server's own normalisation, with one change: a query parameter's value is
+    dropped when the base runs (or repeats within one base run) sent different values for that method, host, path
+    and parameter, as clocks and random ids in beacons do. Every other value is kept exactly, so two unrecorded
+    requests for different ids, files or redirect targets never merge. The parameters dropped are printed.
 
 Not compared: request bodies. The log holds a body_sha256 for POST/PUT/PATCH, but beacon bodies carry clocks and ids,
 so a body change is invisible here; judge body-affecting changes with their own test.
@@ -47,25 +48,30 @@ import server as replay_server  # noqa: E402  (tools/replay/server.py: HarArchiv
 
 Row = tuple  # (method, url key, status, compared headers as a sorted tuple, other header names)
 
-def volatile(value: str) -> bool:
-    """A query value that changes per page load: a clock, a counter, or a random or hashed id."""
-    v = value.strip()
-    return bool(
-        len(v) > 40
-        or re.fullmatch(r"\d{6,}", v)                                    # epoch ms / counters
-        or re.fullmatch(r"[0-9a-f-]{12,}", v, re.I)                       # hex ids, UUIDs
-        or re.match(r"\d{1,2}:\d{2}", v)                                 # clock times
-        or (len(v) >= 8 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v))   # random tokens (letters + digits)
-        or (len(v) >= 16 and re.search(r"[a-z]", v) and re.search(r"[A-Z]", v)))  # base64-ish ids
+def _split(raw: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """(method-free location: scheme://host/path after the server's normalisation, its query pairs)."""
+    parts = urlsplit(replay_server.normalize_url(raw))
+    return "%s://%s%s" % (parts.scheme, parts.netloc, parts.path), parts.query, parse_qsl(parts.query, keep_blank_values=True)
 
 
-def miss_key(url: str) -> str:
-    """Scheme + host + path + the query's names, with values kept unless they look like a clock or a random id."""
-    parts = urlsplit(url)
-    q = []
-    for name, value in parse_qsl(parts.query, keep_blank_values=True):
-        q.append(name if volatile(value) else "%s=%s" % (name, value))
-    return "MISS-KEY %s://%s%s%s" % (parts.scheme, parts.netloc.lower(), parts.path, ("?" + "&".join(sorted(q))) if q else "")
+def volatile_params(base_logs: list[list[dict]]) -> set[tuple[str, str, str]]:
+    """(method, location, parameter) for which the base runs sent more than one value: a clock or a random id."""
+    seen: dict[tuple[str, str, str], set[str]] = collections.defaultdict(set)
+    for log in base_logs:
+        for r in log:
+            loc, _, pairs = _split(r.get("raw_url") or r["url"])
+            for name, value in pairs:
+                seen[(r["method"].upper(), loc, name)].add(value)
+    return {k for k, v in seen.items() if len(v) > 1}
+
+
+def miss_key(method: str, raw: str, volatile: set[tuple[str, str, str]]) -> str:
+    """The normalised URL with the values of the base-volatile parameters dropped; every other value kept exactly."""
+    loc, query, pairs = _split(raw)
+    if not query:
+        return "MISS-KEY " + loc
+    q = [name if (method.upper(), loc, name) in volatile else "%s=%s" % (name, value) for name, value in pairs]
+    return "MISS-KEY %s?%s" % (loc, "&".join(q))
 
 
 def compared_headers(headers: dict) -> tuple:
@@ -77,7 +83,7 @@ def compared_headers(headers: dict) -> tuple:
     return tuple(sorted(keep))
 
 
-def rows_for_arm(requests: list[dict], har: dict | None) -> list[Row]:
+def rows_for_arm(requests: list[dict], har: dict | None, volatile: set[tuple[str, str, str]] = frozenset()) -> list[Row]:
     """One row per logged request, in log order, with the status the replay server served it."""
     archive = replay_server.HarArchive(har) if har is not None else None
     rows = []
@@ -93,7 +99,7 @@ def rows_for_arm(requests: list[dict], har: dict | None) -> list[Row]:
                 rsc = "next-router-prefetch" in h
             entry, _ = archive.take(r["method"], raw, rsc)
             status = (entry.get("response") or {}).get("status", "MISS") if entry else "MISS"
-        url = miss_key(raw) if status == "MISS" else replay_server.normalize_url(raw)
+        url = miss_key(r["method"], raw, volatile) if status == "MISS" else replay_server.normalize_url(raw)
         rows.append((r["method"].upper(), url, status, compared_headers(h), tuple(sorted(r.get("other_headers") or ()))))
     return rows
 
@@ -172,15 +178,20 @@ def main(argv: list[str]) -> int:
             return 2
         har_path = a.store / "har" / site / a.run_dir.name / "rustkit.har.gz"
         har = json.load(gzip.open(har_path, "rt", encoding="utf-8", errors="replace")) if har_path.exists() else None
-        arms = {}
+        logs = {}
         for arm in sorted(p for p in d.iterdir() if p.is_dir()):
             log = arm / "requests.jsonl"
             if not log.exists():
                 print("%s: %s has no requests.jsonl" % (site, arm.name))
                 return 2
-            arms[arm.name] = rows_for_arm([json.loads(line) for line in log.open()], har)
+            logs[arm.name] = [json.loads(line) for line in log.open()]
+        volatile = volatile_params([v for k, v in logs.items() if k.startswith("base")])
+        arms = {k: rows_for_arm(v, har, volatile) for k, v in logs.items()}
         print("%s: %s%s" % (site, ", ".join("%s %d req (%d miss)" % (k, len(v), sum(1 for r in v if r[2] == "MISS"))
                                             for k, v in arms.items()), "" if har else " (no HAR: statuses unknown)"))
+        if volatile:
+            print("  values dropped (they differ between or within base runs): %s" % "; ".join(
+                sorted("%s %s %s" % k for k in volatile)[:12]) + (" ... %d in all" % len(volatile) if len(volatile) > 12 else ""))
         ok, lines = judge(arms)
         print("\n".join(lines))
         all_ok = all_ok and ok

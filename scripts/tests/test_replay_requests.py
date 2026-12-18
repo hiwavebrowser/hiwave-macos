@@ -40,16 +40,34 @@ class Rows(unittest.TestCase):
         rows = rr.rows_for_arm(PAGE + [req("https://t.example.test/c.gif"), beacon(1)], HAR)
         self.assertEqual([r[2] for r in rows], [200, 200, 302, "MISS"])
 
-    def test_a_miss_is_keyed_without_its_query(self):
-        a = rr.rows_for_arm([beacon(1)], HAR)
-        b = rr.rows_for_arm([beacon(2)], HAR)
+    def test_a_beacon_value_the_base_runs_varied_on_is_dropped(self):
+        vol = rr.volatile_params([[beacon(1)], [beacon(2)]])
+        a = rr.rows_for_arm([beacon(1)], HAR, vol)
+        b = rr.rows_for_arm([beacon(3)], HAR, vol)
         self.assertEqual(a, b)
         self.assertEqual(a[0][1], "MISS-KEY https://log.example.test/beacon?id&ts")
 
-    def test_clock_and_random_query_values_are_dropped_and_stable_ones_kept(self):
-        key = rr.miss_key("https://udc.example.test/v2/yql?yhlRnd=2Pd5v9eJM9BCKcsD&yhlVer=2&tim=18:27:35.123"
-                          "&t=GOUXN3vcf3DRDL0K&ver=3.93.0&ts=1797636507270&lti=only-widget")
-        self.assertEqual(key, "MISS-KEY https://udc.example.test/v2/yql?lti=only-widget&t&tim&ts&ver=3.93.0&yhlRnd&yhlVer=2")
+    def test_stable_values_are_kept_exactly_so_different_targets_never_merge(self):
+        # one value per parameter in the base runs: nothing is volatile, so a different value is a different request
+        for base_q, head_q in (("op=delete&id=1234567", "op=delete&id=7654321"),
+                               ("uuid=3f2b9c1e-7d4a-4e1b-9c2d-1a2b3c4d5e6f", "uuid=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"),
+                               ("file=chapter10.html", "file=chapter11.html"),
+                               ("sku=AB12CD34", "sku=ZZ99YY88"),
+                               ("url=https://good.example.test/next", "url=https://evil.example.test/next"),
+                               ("color=deadbeefcafe", "color=feedfacebead"),
+                               ("at=12:30", "at=18:45")):
+            base = [req("https://api.example.test/v1?" + base_q)]
+            vol = rr.volatile_params([base, base])
+            a = rr.rows_for_arm(base, HAR, vol)
+            b = rr.rows_for_arm([req("https://api.example.test/v1?" + head_q)], HAR, vol)
+            self.assertNotEqual(a[0][1], b[0][1], (base_q, head_q))
+            ok, lines = rr.judge({"base1": a, "base2": a, "head1": b})
+            self.assertFalse(ok, (base_q, lines))
+
+    def test_unrecorded_keys_take_the_servers_url_normalisation(self):
+        a = rr.rows_for_arm([req("https://API.example.test:443/v1?op=list")], HAR)
+        b = rr.rows_for_arm([req("https://api.example.test/v1?op=list")], HAR)
+        self.assertEqual(a[0][1], b[0][1])
 
     def test_unrecorded_endpoints_that_differ_by_query_stay_apart(self):
         a = rr.rows_for_arm([req("https://api.example.test/v1?op=list")], HAR)
@@ -69,7 +87,8 @@ class Rows(unittest.TestCase):
 
 class Judge(unittest.TestCase):
     def arms(self, **logs):
-        return {k: rr.rows_for_arm(v, HAR) for k, v in logs.items()}
+        vol = rr.volatile_params([v for k, v in logs.items() if k.startswith("base")])
+        return {k: rr.rows_for_arm(v, HAR, vol) for k, v in logs.items()}
 
     def test_same_requests_in_another_order_pass(self):
         ok, lines = rr.judge(self.arms(base1=PAGE, base2=PAGE[::-1], head1=PAGE))
