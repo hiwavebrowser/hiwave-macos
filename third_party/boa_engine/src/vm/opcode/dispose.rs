@@ -76,13 +76,18 @@ pub(crate) struct DisposeScope;
 impl DisposeScope {
     #[inline(always)]
     pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+        // A disposer call pushes a frame and clears `return_value`. A `return`
+        // that reaches this opcode through a jump record still needs that value.
+        let saved_return = context.vm.get_return_value();
         let mut scope = context
             .vm
             .frame_mut()
             .dispose_scopes
             .pop()
             .expect("DisposeScope without a disposal stack");
-        dispose_sync(std::mem::take(&mut scope.resources), context)?;
+        let result = dispose_sync(std::mem::take(&mut scope.resources), context);
+        context.vm.set_return_value(saved_return);
+        result?;
         Ok(())
     }
 }

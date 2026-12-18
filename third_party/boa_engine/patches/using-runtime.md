@@ -28,7 +28,9 @@ immutable, so an assignment to it is a `TypeError`.
 A `for (using x of ...)` body handler is pushed before that iteration's dispose stack, so a body
 throw disposes the iteration with the pending completion. The normal-path `DisposeScope` sits after
 that handler, so a disposer throw does not re-enter it. That throw still closes the iterator, then
-rethrows. A `return` saves the return value across disposal, because a disposer call clears it.
+rethrows. A disposer call clears the return value, so `DisposeScope` and the unwind dispose keep
+that value. That covers a `return` that disposes through a jump record, including a generator
+`return` through `finally` and an async generator `return`.
 
 A `finally` block runs while the throw it will rethrow stays pending. A nested call that returns
 leaves that throw pending. A `return` from the frame that owns the throw discards it, so
@@ -50,7 +52,8 @@ and is a separate row.
 `TypeError`. The same file also pins that both `await using` for heads are a SyntaxError, that a
 non-callable `Symbol.dispose` names that symbol, that a `for (using x of ...)` disposer throw is
 caught, that a body throw plus a disposer throw is a `SuppressedError` that keeps the body error,
-and that generator `return(9)` keeps the value after disposal. Chrome 159.0.8154.108 agrees on
+that generator `return(9)` keeps the value after disposal, that a generator `return(3)` through
+`finally` keeps the value, and that an async generator `return(9)` keeps the value. Chrome 159.0.8154.108 agrees on
 the runtime cases, on last-to-first order, on dispose after `break`, `continue`, `return`, and a
 throw, and on `for (using x of ...)` disposing each iteration. Chrome still parses the
 `await using` for heads. `crates/rustkit-js/tests/using_bindings.rs` now holds the

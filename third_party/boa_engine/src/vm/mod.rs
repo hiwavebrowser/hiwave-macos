@@ -1021,6 +1021,8 @@ impl Context {
 
     /// HIWAVE PATCH (using-runtime): dispose stacks of this frame down to `count`, chaining throws.
     fn dispose_scopes_to(&mut self, count: u32) {
+        // A disposer call pushes a frame and clears `return_value`.
+        let saved_return = self.vm.get_return_value();
         while (self.vm.frame().dispose_scopes.len() as u32) > count {
             let mut scope = self
                 .vm
@@ -1030,6 +1032,7 @@ impl Context {
                 .expect("dispose stack length checked");
             self.dispose_resources_with_pending(std::mem::take(&mut scope.resources));
         }
+        self.vm.set_return_value(saved_return);
     }
 
     /// HIWAVE PATCH (using-runtime): `DisposeResources` while a throw may already be pending.
