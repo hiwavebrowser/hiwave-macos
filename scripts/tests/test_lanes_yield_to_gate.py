@@ -123,6 +123,25 @@ class LanesYieldToGate(unittest.TestCase):
         reads = len(count.read_text().splitlines()) if count.exists() else 0
         self.assertEqual(reads, 1, "the whole runner.log was read %d times over 3+ polls" % reads)
 
+    def test_a_runner_restarted_more_than_a_tail_ago_still_holds_for_its_gate(self):
+        # R2 6415070282 on #2056: runner A's pid is cached; A dies, runner B starts and 250 lines pass before the next
+        # poll, so B's start is not in the tail. The dead cached pid must send the poll back to the whole log once.
+        self.serial("runner start pid %d (tty none)" % self.live_runner())
+        self.start()  # j1 runs (no gate), and the poll caches runner A's pid
+        self.assertTrue(self.started(15), "the first lane job did not start: %s" % self.lanes_log())
+        os.killpg(self.fake.pid, signal.SIGKILL)
+        self.fake.wait()
+        self.serial("runner start pid %d (tty none)" % self.live_runner())  # runner B
+        self.serial(*["run probe-%d" % i for i in range(250)])
+        self.serial("run a-gate257")
+        (self.queue / "done" / "a-gate257.log").write_text("START a-gate257\n")
+        (self.queue / "lanes" / "j2.cmd.tmp").write_text('echo "second lane job ran"\n')
+        os.rename(self.queue / "lanes" / "j2.cmd.tmp", self.queue / "lanes" / "j2.cmd")
+        time.sleep(12)
+        self.assertFalse((self.queue / "done" / "j2.log").exists(), "a lane job started during gate a-gate257 "
+                         "under a restarted runner: %s" % self.lanes_log())
+        self.assertIn("holding: gate job a-gate257 is running", self.lanes_log())
+
     def test_a_serial_job_that_is_not_a_gate_does_not_hold_the_lanes(self):
         self.serial("run mrf-probe")
         (self.queue / "done" / "mrf-probe.log").write_text("START mrf-probe\n")
