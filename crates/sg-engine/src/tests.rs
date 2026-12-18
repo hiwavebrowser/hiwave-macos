@@ -29,6 +29,22 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn using_is_an_identifier_when_it_is_not_a_declaration() {
+    assert_eq!(
+        run("var using = [], x = 0; { using[x] = null; } print(using[0]);"),
+        "null\n# ok\n"
+    );
+    assert_eq!(
+        run("{\n  using\n  letv = \"x\";\n  print(typeof letv);\n  var using, letv;\n}"),
+        "string\n# ok\n"
+    );
+    assert_eq!(
+        run("var using, of = [[9], [8], [7]], result = []; for (using of of [0, 1, 2]) { result.push(using); } print(result.length, result[0]);"),
+        "1 7\n# ok\n"
+    );
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");
