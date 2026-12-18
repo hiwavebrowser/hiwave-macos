@@ -29,6 +29,11 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn regexp_identity_escape_of_slash_keeps_source() {
+    assert_eq!(run("print(/\\//.source); print(eval('/\\\\//').source);"), "\\/\n\\/\n# ok\n");
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");
