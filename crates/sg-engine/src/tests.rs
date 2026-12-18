@@ -122,12 +122,12 @@ fn escaped_get_and_set_are_class_field_names_across_asi() {
     // Spec: FieldDefinition uses PropertyName, so an escaped get/set is a field name, not the
     // getter/setter keyword. A line terminator then separates it from the next element.
     assert_eq!(
-        run("class C { \\u0067et\n a = 1; static \\u0073et\n b = 2; } var c = new C(); print(Object.keys(c).join(','), c.a, Object.keys(C).join(','), C.b);"),
-        "get,a 1 get,b 2\n# ok\n"
+        run("class C { \\u0067et\n a = 1; static \\u0073et\n b = 2; } var c = new C(); print(Object.keys(c).join(','), c.a, c.b, Object.keys(C).join(','));"),
+        "get,a,b 1 2 set\n# ok\n"
     );
     assert_eq!(
-        run("class C { g\\u0065t\n a() { return 1; } static s\\u0065t\n b() { return 2; } } var c = new C(); print(Object.keys(c).join(','), c.a(), Object.keys(C).join(','), C.b());"),
-        "get 1 get 2\n# ok\n"
+        run("class C { g\\u0065t\n a() { return 1; } static s\\u0065t\n b() { return 2; } } var c = new C(); print(Object.keys(c).join(','), c.a(), c.b(), Object.keys(C).join(','));"),
+        "get 1 2 set\n# ok\n"
     );
 }
 
