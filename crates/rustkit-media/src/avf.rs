@@ -545,6 +545,30 @@ mod tests {
         (ProbeState::Pending, fetched, source)
     }
 
+    /// MEDIA-FETCH-CAP-FLAKE (2026-12-18): AVFoundation reads on before a chunk it asked for
+    /// has landed. A span that continues one still being fetched is sequential too, and what
+    /// is in flight counts against the budget with what is held: the read-ahead is bounded by
+    /// bytes, not by how fast the fetches come back (a slow machine read a third 1 MB chunk
+    /// past the engine test's 3 MB cap, and gate 256 went RED).
+    #[test]
+    fn a_span_continuing_one_in_flight_counts_against_the_budget() {
+        let source = MediaSource::new();
+        source.want(0, 10 * CHUNK);
+        assert_eq!(source.take_wants(CHUNK), vec![(0, 10 * CHUNK)]);
+        // Before chunk 0 lands, AVFoundation asks for what follows it.
+        source.want(CHUNK, 10 * CHUNK);
+        assert_eq!(source.take_wants(CHUNK), vec![], "chunk 0 in flight is the whole budget");
+        source.add(0, Bytes::from(vec![0u8; CHUNK as usize]));
+        assert_eq!(source.take_wants(CHUNK), vec![], "chunk 0 held is the whole budget");
+        // A seek is still fetched past the budget.
+        source.want(9 * CHUNK, 10 * CHUNK);
+        assert_eq!(source.take_wants(CHUNK), vec![(9 * CHUNK, 10 * CHUNK)]);
+        // With room in the budget, the waiting span goes, and counts once it is taken.
+        assert_eq!(source.take_wants(3 * CHUNK), vec![(CHUNK, 10 * CHUNK)]);
+        source.want(2 * CHUNK, 10 * CHUNK);
+        assert_eq!(source.take_wants(3 * CHUNK), vec![], "chunk 0 held and chunks 1 and 9 in flight");
+    }
+
     /// Chrome 148 (media_load_cft148.json): duration 2, 64x48, and an audio track.
     #[test]
     fn a_probe_reads_the_fixtures_metadata() {
