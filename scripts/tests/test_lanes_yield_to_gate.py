@@ -6,8 +6,10 @@ byte-cap test in that step failed: the gate went RED. gate.busy does not cover i
 timed stages, not for its crate suites.
 
 The signal is the serial runner's own log ($GATE_QUEUE_DIR/runner.log): its last "run <name>" with no "done", no
-runner stop or start after it, and no EXIT line in done/<name>.log yet. Jobs already running finish; new ones wait,
-and the hold is logged once ("holding: gate job <name> is running").
+runner stop or start after it, and no EXIT line in done/<name>.log yet; and the runner that logged it still alive
+(R2 FAIL 6414741510 on #2056: a runner killed, hung up or lost to a reboot writes no "runner stop", so the pid of
+the last "runner start pid N" must still be a live aftermath_runner.sh, not a dead pid or one reused since).
+Jobs already running finish; new ones wait, and the hold is logged once ("holding: gate job <name> is running").
 
 Each case starts the lanes runner with a throwaway queue, writes the serial runner's log as a gate would, drops one
 lane job, and watches whether it starts. macOS only (the runner reads vm.loadavg), as test_gate_state_dirs.py.
@@ -49,10 +51,22 @@ class LanesYieldToGate(unittest.TestCase):
         self.p = None
 
     def tearDown(self):
+        if getattr(self, "fake", None) is not None:
+            os.killpg(self.fake.pid, signal.SIGKILL)  # the fake runner's own group: bash and its sleep
+            self.fake.wait()
         if self.p is not None:
             self.p.send_signal(signal.SIGTERM)
             self.p.wait(timeout=10)
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def live_runner(self):
+        """A live process whose command is `bash .../aftermath_runner.sh`, as the serial runner's is; its pid."""
+        script = self.tmp / "aftermath_runner.sh"
+        script.write_text("sleep 120\nexit 0\n")  # not a lone last command: bash must not exec it away
+        # Its own session and no shared output, so tearDown ends its sleep too and no pipe stays open.
+        self.fake = subprocess.Popen(["bash", str(script)], start_new_session=True,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return self.fake.pid
 
     def serial(self, *lines):
         with open(self.queue / "runner.log", "a") as f:
@@ -78,7 +92,7 @@ class LanesYieldToGate(unittest.TestCase):
         return p.read_text() if p.exists() else ""
 
     def test_no_lane_job_starts_while_a_gate_runs_and_one_starts_when_it_ends(self):
-        self.serial("runner start pid 1 (tty none)", "run a-gate256")
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate256")
         (self.queue / "done" / "a-gate256.log").write_text("[2026-12-18 11:19:47] START a-gate256\n")
         self.start()
         self.assertFalse(self.started(12), "a lane job started while gate a-gate256 was running")
@@ -93,6 +107,22 @@ class LanesYieldToGate(unittest.TestCase):
         (self.queue / "done" / "mrf-probe.log").write_text("START mrf-probe\n")
         self.start()
         self.assertTrue(self.started(15), "a non-gate serial job held the lanes: %s" % self.lanes_log())
+
+    def test_a_gate_whose_runner_died_without_a_stop_line_does_not_hold_the_lanes(self):
+        # R2 FAIL 6414741510 on #2056: SIGKILL, a hangup or a reboot leaves no "runner stop"; the pid is gone.
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.serial("runner start pid %d (tty none)" % gone.pid, "run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertTrue(self.started(15), "a dead runner's gate held the lanes: %s" % self.lanes_log())
+
+    def test_a_runner_pid_reused_by_another_process_does_not_hold_the_lanes(self):
+        # After a reboot the logged pid may belong to anything: only a live aftermath_runner.sh holds.
+        self.serial("runner start pid %d (tty none)" % os.getpid(), "run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertTrue(self.started(15), "a reused runner pid held the lanes: %s" % self.lanes_log())
 
     def test_a_gate_whose_runner_stopped_mid_job_does_not_hold_the_lanes(self):
         # The runner's TERM trap logs its stop; the job got the signal and will write no EXIT line.
