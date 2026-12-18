@@ -40,7 +40,8 @@ leaves that throw pending. A `return` from the frame that owns the throw discard
 `finally { return ... }` still wins over the earlier throw.
 
 `for (using x of ...)` parses. A `using` declaration in a `for-in` head is a SyntaxError.
-`for (using x = ...)` parses. `using` in a for head is a declaration only when the next token
+`for (using x = ...)` parses. A classic `for (using x; ; )` is a SyntaxError, because
+`using` is a constant declaration and each binding needs an initializer. `using` in a for head is a declaration only when the next token
 is a BindingIdentifier on the same line. `for (using of iterable)` keeps `using` as an
 identifier. A classic `for (using of = value; ; )` is a declaration whose binding name is `of`.
 Primary expressions accept `using` as an identifier. A for head that starts with `await using`
@@ -63,7 +64,7 @@ caught, that a body throw plus a disposer throw is a `SuppressedError` that keep
 that generator `return(9)` keeps the value after disposal, that a generator `return(3)` through
 `finally` keeps the value, that an async generator `return(9)` keeps the value, and that
 `for (using = 0; ; )`, `for (using in ...)`, `for (using of ...)`, and `for (using(); ; )`
-keep `using` as an identifier. Chrome 159.0.8154.108 agrees on
+keep `using` as an identifier, and `for (using x; ; )` is a SyntaxError. Chrome 159.0.8154.108 agrees on
 the runtime cases, on last-to-first order, on dispose after `break`, `continue`, `return`, and a
 throw, and on `for (using x of ...)` disposing each iteration. Chrome still parses the
 `await using` for heads. `crates/rustkit-js/tests/using_bindings.rs` now holds the

@@ -283,15 +283,27 @@ where
             (init, _) => init,
         };
 
-        if let Some(ForLoopInitializer::Lexical(initializer)) = &init
-            && let ast::declaration::LexicalDeclaration::Const(list) = initializer.declaration()
-        {
-            for decl in list.as_ref() {
-                if decl.init().is_none() {
-                    return Err(Error::general(
-                        "Expected initializer for const declaration",
-                        position,
-                    ));
+        // HIWAVE PATCH (using-runtime): IsConstantDeclaration is true for const, using,
+        // and await using, so a classic for head requires an initializer on each binding.
+        if let Some(ForLoopInitializer::Lexical(initializer)) = &init {
+            let declaration = initializer.declaration();
+            let needs_initializer = matches!(
+                declaration,
+                ast::declaration::LexicalDeclaration::Const(_)
+                    | ast::declaration::LexicalDeclaration::Using(_)
+                    | ast::declaration::LexicalDeclaration::AwaitUsing(_)
+            );
+            if needs_initializer {
+                for decl in declaration.variable_list().as_ref() {
+                    if decl.init().is_none() {
+                        let message = match declaration {
+                            ast::declaration::LexicalDeclaration::Const(_) => {
+                                "Expected initializer for const declaration"
+                            }
+                            _ => "Expected initializer for using declaration",
+                        };
+                        return Err(Error::general(message, position));
+                    }
                 }
             }
         }
