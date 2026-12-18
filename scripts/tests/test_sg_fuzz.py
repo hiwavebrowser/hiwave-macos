@@ -103,6 +103,25 @@ class Filter(unittest.TestCase):
         kept = sg_fuzz.select(["ok", "slow", "edge", "flip"], run, 1.0)
         self.assertEqual(kept, ["ok"])
 
+    def test_stats_count_drops_by_reason_and_size(self):
+        flips = {"n": 0}
+
+        def run(src, timeout):
+            self.assertEqual(timeout, 1.0)
+            if src == "slow":
+                return None, 1.2
+            if src == "bad":
+                return None, 0.01
+            if src == "flip":
+                flips["n"] += 1
+                return ("one" if flips["n"] == 1 else "two"), 0.01
+            return "same", 0.01
+
+        report = sg_fuzz.stats(["aa", "slow", "bad", "flip", "bbbb"], run, 1.0)
+        self.assertEqual(report["kept"], 2)
+        self.assertEqual(report["dropped"], {"slow": 1, "error": 1, "unstable": 1})
+        self.assertEqual(report["size"], {"min": 2, "median": 3, "max": 4})
+
     def test_one_second_shell_filter_drops_a_program_that_does_not_finish(self):
         if shutil.which("node") is None or not sg_fuzz.NODE_SHELL.is_file():
             self.skipTest("node shell is not available")
