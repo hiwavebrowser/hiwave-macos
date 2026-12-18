@@ -1,6 +1,6 @@
 # Trench baseline — macOS Chrome-parity finish line
 
-**Started:** 2026-08-04 · **Authorized by:** Pete (plan ratified 2026-08-04)
+**Started:** 2026-08-04 · **Authorized by:** the owner (plan ratified 2026-08-04)
 **Plan:** `docs/PARITY_FINISH_LINE_PLAN_2026-08-04.md` §4 (queue) · §5 (config)
 **Branch:** `atlas/trench-parity-finish-line`
 
@@ -45,7 +45,7 @@ so the third does not:
   and none has merged since 08-31. One of them, #176, removes 55% of the
   corpus's Gate A `sum|Δ|` on its own (measured 09-04).
 
-Rewriting the ORDER itself is Pete's call and is decision 3 of the 09-04 entry.
+Rewriting the ORDER itself is the owner's call and is decision 3 of the 09-04 entry.
 This block states where things are; it changes nothing.
 
 ## The one metric
@@ -192,10 +192,10 @@ instrument; anything on a TEXT box needs the macOS lane to arbitrate.
 
 ---
 
-## Decision RATIFIED by Pete (2026-09-27) — geometry first
+## Decision RATIFIED by the owner (2026-09-27) — geometry first
 
 **Decision 4 (open since 09-24) is settled: the queue works the geometry
-failures down. It does not turn to paint.** Pete, 2026-09-27, on being asked
+failures down. It does not turn to paint.** The owner, 2026-09-27, on being asked
 whether to run the close paint cases as macOS-CI experiments or stay on
 geometry: *"if its up to me i'd close those failures."*
 
@@ -218,7 +218,7 @@ What that means for a night:
   a night that picks its unit off the paint column is off-queue.
 - **Engine changes still go on a branch cut from `develop`**, per *Branch law*.
 
-## Decisions RATIFIED by Pete (2026-08-07 evening) — stop asking, start executing
+## Decisions RATIFIED by the owner (2026-08-07 evening) — stop asking, start executing
 
 The three questions carried in digests since nights 1–4 are settled. Full text
 in `docs/RENDERING_GAP_PLAN_2026-08-07.md` §5 (on develop/master).
@@ -296,7 +296,7 @@ Appended to `trench/digest-parity-finish-line.md`:
 3. Commits landed (SHA + one line each)
 4. Mutation-check results for any new guard — a guard that stays green without
    its fix is decoration and does not count
-5. At most three decisions needed from Pete, one sentence each
+5. At most three decisions needed from the owner, one sentence each
 6. Anything that surprised you, especially a measurement that disagreed with an
    assumption
 
@@ -364,8 +364,8 @@ itself** — `a_long_first_run_keeps_its_last_line_open_for_the_next_sibling`,
 text-metric tests. The repository's own suite had the finding before any
 bespoke tooling did, and three nights of entries called it noise.
 
-**~~Unresolved and awaiting Pete (night 71 decisions 1–3)~~ — ANSWERED the same
-night; see *Decisions RATIFIED by Pete (2026-10-01, night 71)* below.** The three
+**~~Unresolved and awaiting the owner (night 71 decisions 1–3)~~ — ANSWERED the same
+night; see *Decisions RATIFIED by the owner (2026-10-01, night 71)* below.** The three
 questions were: whether this seat may propose units from Gate A magnitudes at
 all; whether a real font shaper may be wired into the Linux body as seat
 infrastructure despite the macOS-only scope and the cross-platform-port ban; and
@@ -388,9 +388,9 @@ same font file on both sides on every seat and remove the font half of the
 confound everywhere — but it would also invalidate all 26 committed baselines,
 and corpus changes are banned from this loop. Recorded, not touched.
 
-## Decisions RATIFIED by Pete (2026-10-01, night 71) — the seat's numbers are not units
+## Decisions RATIFIED by the owner (2026-10-01, night 71) — the seat's numbers are not units
 
-Tonight's three decisions, put to Pete and answered live. **Yes to 1, yes to 3,
+Tonight's three decisions, put to the owner and answered live. **Yes to 1, yes to 3,
 hold 2.**
 
 1. **RATIFIED — this seat may no longer propose a UNIT from its own Gate A
@@ -406,7 +406,7 @@ hold 2.**
 2. **HELD — do not wire a real font shaper into the Linux `shape()` body.**
    It would make this seat measure again, and it is still out of scope: the
    campaign is macOS-only and cross-platform ports are banned from this loop.
-   Pete's reasoning, adopted: with decision 1 in force the seat reads macOS
+   The owner's reasoning, adopted: with decision 1 in force the seat reads macOS
    numbers anyway, so fixing the stub buys nothing and would leave **two**
    divergent text stacks to reason about instead of removing one. The stub stays,
    declared and refused (`dd075ec`), which is the correct end state rather than a
@@ -415,7 +415,7 @@ hold 2.**
 3. **RATIFIED — allow `*.blob.core.windows.net`** so a night here can read the
    macOS `gate-a.json` and Gate C's board directly. Asked six nights running;
    under decision 1 it stops being a convenience and becomes **the only way this
-   seat picks a unit at all**. **APPLIED by Pete and VERIFIED 2026-10-01**: the
+   seat picks a unit at all**. **APPLIED by the owner and VERIFIED 2026-10-01**: the
    `parity-oracle` artifact of run 36847605935 downloaded, its sha256 matched
    GitHub's recorded digest (`5922d140…`), and it unpacked to `gate-a.json`,
    `gate-b.json`, `finish-line.json`, `finish-line.md` and `forensic/<case>/`
@@ -447,14 +447,14 @@ the per-case detail a unit needs.
 Night 71 measured that `settings` reads **201 of 243** geometry failures
 text-exposed on **real Core Text**, i.e. the largest geometry row on the board
 is mostly P4 — which the ratified §4 queue places fourth. That tension was
-reported as context for decision 1 and **Pete did not rule on it.** The 08-12
+reported as context for decision 1 and **the owner did not rule on it.** The 08-12
 geometry-first amendment stands as written. A next night may not read "units
 come from macOS" as "P4 is now first"; if the queue is to move, that is its own
 decision with its own ratification.
 
-## Branch law v2 (RATIFIED by Pete 2026-10-01) — SUPERSEDES the 08-12 branch law
+## Branch law v2 (RATIFIED by owner 2026-10-01) — SUPERSEDES the 08-12 branch law
 
-**The trench branch and `develop` merge continuously, both ways.** Pete's
+**The trench branch and `develop` merge continuously, both ways.** the owner's
 direction, verbatim in substance: the two must keep merging to and from each
 other or we repeat or undo work; a night **starts** from the latest merged
 `develop`, with an eye on PRs that may land before the night ends, and **ends**
@@ -500,7 +500,7 @@ receipt since P0b was actually taken.
 
 ### Guards — what exists, and what does not yet
 
-Pete's standard: *enough guards that neither chain poisons the other; if not,
+The owner's standard: *enough guards that neither chain poisons the other; if not,
 identify new ones.* Honest status:
 
 | | guard | state |

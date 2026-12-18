@@ -9,7 +9,7 @@
 //! is `position: absolute; height: 100%; width: 100%` with no offsets.
 //! Chrome puts the layer at the top of the hero (y 0); RustKit pins it to
 //! the content box (y 100 here, under the hero on the live page), so the
-//! hero image is missing from the first screen (Pete's hand test 10-27).
+//! hero image is missing from the first screen (the owner's hand test 10-27).
 //!
 //! The expected rows are what the pinned Chrome 148 reports for this page:
 //! `id:x:y:width:height` of each border box. `col` is a control that

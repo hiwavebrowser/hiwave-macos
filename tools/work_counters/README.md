@@ -1,6 +1,6 @@
 # Work counters: the counter gate's input set (P4)
 
-The perf-measurement track (Pete, 2026-12-02) gates each batch on **deterministic work counters
+The perf-measurement track (owner, 2026-12-02) gates each batch on **deterministic work counters
 over fixed inputs**. The same code on the same input counts the same numbers on every run, so a
 gate can compare work instead of wall-clock time. With `RUSTKIT_WORK_COUNTERS=1`, parity-capture's
 result and `jsbench --work-counters` carry the counters, numbers only:

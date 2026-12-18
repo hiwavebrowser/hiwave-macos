@@ -14,7 +14,7 @@ while `navigator.userAgent` said `RustKit/1.0` and no client hints were sent.
 Neither matched how we connect (rustls with the `h2` crate) or each other.
 Anti-bot systems score exactly that kind of mismatch.
 
-Pete's decision (2026-12-09): HiWave identifies honestly, with a HiWave user
+The owner's decision (2026-12-09): HiWave identifies honestly, with a HiWave user
 agent carrying a Chrome-compatible token, so what we claim matches how we
 actually connect. Sites branch on the Chrome token for compatibility; the
 `HiWave` product token and brand say what we are. This follows the

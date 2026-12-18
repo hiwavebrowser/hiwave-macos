@@ -1,5 +1,5 @@
 import subprocess, json, os, tempfile, pathlib
-REPO = pathlib.Path("/Users/petecopeland/Repos/hiwave/hiwave-macos")
+REPO = pathlib.Path(__file__).resolve().parents[2]
 CAP = REPO / "target" / "release" / "parity-capture"
 CASES = {
   # div -> div inheritance (both default font 16px). inner text line box should be 24 if inherited.

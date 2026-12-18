@@ -97,7 +97,7 @@ module docs, where someone reading the code will hit it.
 2. **The seed stays 30; coverage grows by area.** An area takes reftests the runner can score, evenly spread
    down to a cap, so it is a sample of the area and not its pass rate. `maps_to` is by area: a FAIL has not been
    reduced, and may turn out to belong to another row.
-3. **No CI gate.** Per the pin §5 and Pete's standing rule, WPT must not gate PR merges until a floor is
+3. **No CI gate.** Per the pin §5 and the owner's standing rule, WPT must not gate PR merges until a floor is
    deliberately locked.
 
 **An all-green run means the harness is lying**, same as the "13/13" smoke runner did (lie #6).

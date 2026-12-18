@@ -1,0 +1,14 @@
+[package]
+name = "sg-engine"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: the engine interface (run a program, get normalized output) and the shell that differential tests run through"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+rustkit-js = { path = "../rustkit-js" }
+
+[[bin]]
+name = "sg-shell"
+path = "src/bin/sg-shell.rs"
