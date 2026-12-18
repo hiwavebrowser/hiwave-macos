@@ -85,6 +85,7 @@ on a stale index or a `## Patch` section here.
 - [typed-array-conversion](patches/typed-array-conversion.md): typed array element conversion wraps (ToInt8 ... ToUint32) and rounds half to even (ToUint8Clamp)
 - [uint8array-base64](patches/uint8array-base64.md): `Uint8Array` base64 and hex (`uint8array-base64`)
 - [update-conversion](patches/update-conversion.md): `++`/`--` convert their operand, and a throwing conversion keeps it (`update-conversion`)
+- [using-as-identifier](patches/using-as-identifier.md): `using` is an identifier when it is not a declaration (`using-as-identifier`)
 - [using-bindings](patches/using-bindings.md): `using` declarations outside a block are bound (`using-bindings`)
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
 - [vm-stats](patches/vm-stats.md): interpreter statistics (`vm-stats`, JS-PERF2 item 4)

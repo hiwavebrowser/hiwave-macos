@@ -15,7 +15,7 @@ use crate::{
         expression::{AssignmentExpression, Expression},
         statement::{
             Statement,
-            declaration::{LexicalDeclaration, allowed_token_after_let},
+            declaration::{LexicalDeclaration, allowed_token_after_let, using_starts_declaration},
             variable::VariableDeclarationList,
         },
     },
@@ -131,6 +131,21 @@ where
                     .parse(cursor, interner)?
                     .into(),
             ),
+            // HIWAVE PATCH (using-as-identifier): `for (using of` is an identifier.
+            // A using declaration in a for head needs a BindingIdentifier that is not `of`.
+            TokenKind::Keyword((Keyword::Using, false))
+                if using_starts_declaration(cursor, interner)?
+                    && !matches!(
+                        cursor.peek(1, interner)?.map(|token| token.kind()),
+                        Some(TokenKind::Keyword((Keyword::Of, false)))
+                    ) =>
+            {
+                Some(
+                    LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
+                        .parse(cursor, interner)?
+                        .into(),
+                )
+            }
             TokenKind::Keyword((Keyword::Async, false)) if !r#await => {
                 if matches!(
                     cursor.peek(1, interner).or_abrupt()?.kind(),
@@ -190,6 +205,21 @@ where
                 }
 
                 let in_loop = kw == &Keyword::In;
+                // HIWAVE PATCH (using-as-identifier): a using declaration is allowed
+                // in a for-of head and rejected in a for-in head.
+                if in_loop
+                    && let ForLoopInitializer::Lexical(decl) = &init
+                    && matches!(
+                        decl.declaration(),
+                        ast::declaration::LexicalDeclaration::Using(_)
+                            | ast::declaration::LexicalDeclaration::AwaitUsing(_)
+                    )
+                {
+                    return Err(Error::lex(LexError::Syntax(
+                        "a using declaration is not allowed in the head of a for-in loop".into(),
+                        position,
+                    )));
+                }
                 let init = initializer_to_iterable_loop_initializer(
                     init,
                     position,

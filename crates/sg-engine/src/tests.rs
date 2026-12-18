@@ -42,6 +42,10 @@ fn using_is_an_identifier_when_it_is_not_a_declaration() {
         run("var using, of = [[9], [8], [7]], result = []; for (using of of [0, 1, 2]) { result.push(using); } print(result.length, result[0]);"),
         "1 7\n# ok\n"
     );
+    assert_eq!(
+        run("for (using x in [1, 2, 3]) {}"),
+        "# throw SyntaxError\n"
+    );
 }
 
 #[test]
