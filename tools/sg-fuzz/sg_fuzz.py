@@ -22,6 +22,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 NODE_SHELL = REPO / "tools" / "sg" / "node_shell.js"
+REPRO_MAX = 10 * 1024
 
 
 def shell_program(src: str) -> str:
@@ -220,6 +221,71 @@ def run_shell(src: str, timeout: float, node: list[str]) -> tuple[str | None, fl
             os.unlink(path)
         except OSError:
             pass
+
+
+def _join(parts: list[str], trailing: bool) -> str:
+    text = "\n".join(parts)
+    if trailing and parts:
+        text += "\n"
+    return text
+
+
+def minimize(src: str, differs) -> str:
+    """1-minimal subsequence of lines on which `differs` is still true.
+
+    `differs(text)` means the two engines disagree on `text`. A program that
+    does not differ is returned unchanged. Dropping any remaining line makes
+    `differs` false.
+    """
+    if not differs(src):
+        return src
+    trailing = src.endswith("\n")
+    lines = src.splitlines()
+    if len(lines) <= 1:
+        return _join(lines, trailing)
+
+    def interesting(parts: list[str]) -> bool:
+        return bool(differs(_join(parts, trailing and bool(parts))))
+
+    data = lines[:]
+    n = 2
+    while len(data) >= 2:
+        subset_len = max(1, len(data) // n)
+        reduced = False
+        start = 0
+        while start < len(data):
+            chunk = data[start : start + subset_len]
+            if interesting(chunk):
+                data = chunk
+                n = 2
+                reduced = True
+                break
+            start += subset_len
+        if reduced:
+            continue
+        start = 0
+        while start < len(data):
+            complement = data[:start] + data[start + subset_len :]
+            if interesting(complement):
+                data = complement
+                n = max(n - 1, 2)
+                reduced = True
+                break
+            start += subset_len
+        if reduced:
+            continue
+        if n >= len(data):
+            break
+        n = min(n * 2, len(data))
+    return _join(data, trailing and bool(data))
+
+
+def repro_text(src: str, differs) -> str | None:
+    """Minimized text, or None when that text is still over 10 KB."""
+    shrunk = minimize(src, differs)
+    if len(shrunk.encode("utf-8")) > REPRO_MAX:
+        return None
+    return shrunk
 
 
 def main(argv: list[str] | None = None) -> int:
