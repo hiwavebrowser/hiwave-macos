@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""LANE-YIELDS-TO-GATE (2026-12-18): the Aftermath lanes runner (scripts/gate/aftermath_lanes.sh) starts no lane job
+while the serial runner (scripts/gate/aftermath_runner.sh) is running a batch gate (a job named a-gate*). A lane job
+(cargo checks and three crate suites, 11:22-11:45) overlapped gate 256's headless step, the load went to 8, and a
+byte-cap test in that step failed: the gate went RED. gate.busy does not cover it: a gate holds gate.busy only for its
+timed stages, not for its crate suites.
+
+The signal is the serial runner's own log ($GATE_QUEUE_DIR/runner.log): its last "run <name>" with no "done", no
+runner stop or start after it, and no EXIT line in done/<name>.log yet; and the runner that logged it still alive
+(R2 FAIL 6414741510 on #2056: a runner killed, hung up or lost to a reboot writes no "runner stop", so the pid of
+the last "runner start pid N" must still be a live aftermath_runner.sh, not a dead pid or one reused since).
+Jobs already running finish; new ones wait, and the hold is logged once ("holding: gate job <name> is running").
+
+Each case starts the lanes runner with a throwaway queue, writes the serial runner's log as a gate would, drops one
+lane job, and watches whether it starts. macOS only (the runner reads vm.loadavg), as test_gate_state_dirs.py.
+
+Pure Python standard library only (script-guards CI lane).
+Run: python3 scripts/tests/test_lanes_yield_to_gate.py
+"""
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+LANES = Path(__file__).resolve().parents[1] / "gate" / "aftermath_lanes.sh"
+
+
+def has_loadavg():
+    try:
+        return subprocess.run(["sysctl", "-n", "vm.loadavg"], capture_output=True).returncode == 0
+    except FileNotFoundError:
+        return False
+
+
+@unittest.skipUnless(has_loadavg(), "aftermath_lanes.sh reads vm.loadavg (macOS)")
+class LanesYieldToGate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="lanes_gate_"))
+        self.queue = self.tmp / "state" / "queue"
+        (self.queue / "lanes").mkdir(parents=True)
+        (self.queue / "done").mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GATE_")}
+        env.update(HOME=str(self.tmp), GATE_STATE_DIR=str(self.tmp / "state"), GATE_LEGACY_QUEUE_LINK="",
+                   GATE_LEGACY_LINK_UNTIL="2000-01-01", AFTERMATH_LANES_LOAD="100000",
+                   GATE_BUSY_DIR=str(self.tmp / "share"))
+        self.env = env
+        self.p = None
+
+    def tearDown(self):
+        if getattr(self, "fake", None) is not None:
+            os.killpg(self.fake.pid, signal.SIGKILL)  # the fake runner's own group: bash and its sleep
+            self.fake.wait()
+        if self.p is not None:
+            self.p.send_signal(signal.SIGTERM)
+            self.p.wait(timeout=10)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def live_runner(self):
+        """A live process whose command is `bash .../aftermath_runner.sh`, as the serial runner's is; its pid."""
+        script = self.tmp / "aftermath_runner.sh"
+        script.write_text("sleep 120\nexit 0\n")  # not a lone last command: bash must not exec it away
+        # Its own session and no shared output, so tearDown ends its sleep too and no pipe stays open.
+        self.fake = subprocess.Popen(["bash", str(script)], start_new_session=True,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return self.fake.pid
+
+    def serial(self, *lines):
+        with open(self.queue / "runner.log", "a") as f:
+            for line in lines:
+                f.write("[2026-12-18 11:19:47] %s\n" % line)
+
+    def start(self):
+        self.p = subprocess.Popen(["bash", str(LANES)], env=self.env, cwd=str(self.tmp),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        (self.queue / "lanes" / "j1.cmd.tmp").write_text('echo "lane job ran"\n')
+        os.rename(self.queue / "lanes" / "j1.cmd.tmp", self.queue / "lanes" / "j1.cmd")
+
+    def started(self, within):
+        deadline = time.time() + within
+        while time.time() < deadline:
+            if (self.queue / "done" / "j1.log").exists():
+                return True
+            time.sleep(0.2)
+        return False
+
+    def lanes_log(self):
+        p = self.queue / "lanes" / "lanes.log"
+        return p.read_text() if p.exists() else ""
+
+    def test_no_lane_job_starts_while_a_gate_runs_and_one_starts_when_it_ends(self):
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("[2026-12-18 11:19:47] START a-gate256\n")
+        self.start()
+        self.assertFalse(self.started(12), "a lane job started while gate a-gate256 was running")
+        self.assertEqual(self.lanes_log().count("holding: gate job a-gate256 is running"), 1, self.lanes_log())
+        with open(self.queue / "done" / "a-gate256.log", "a") as f:
+            f.write("EXIT 0 2026-12-18 11:53:35\n")
+        self.serial("done a-gate256 rc=0")
+        self.assertTrue(self.started(15), "the lane job did not start after the gate ended")
+
+    def test_the_whole_log_is_read_once_however_many_polls_a_hold_lasts(self):
+        # Delta R2 6414930895 on #2056: each poll reads the last 200 lines; the runner's start line, when older,
+        # is read from the whole log once and kept. A `sed` on PATH counts the reads that name runner.log.
+        log = self.queue / "runner.log"
+        count = self.tmp / "whole-reads"
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        (bindir / "sed").write_text('#!/bin/bash\nfor a in "$@"; do [ "$a" = "%s" ] && echo x >> "%s"; done\n'
+                                    'exec /usr/bin/sed "$@"\n' % (log, count))
+        os.chmod(bindir / "sed", 0o755)
+        self.env["PATH"] = "%s:%s" % (bindir, self.env.get("PATH", "/usr/bin:/bin"))
+        self.serial("runner start pid %d (tty none)" % self.live_runner())
+        self.serial(*["run probe-%d" % i for i in range(250)])  # the start line is older than the tail
+        self.serial("run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertFalse(self.started(17), "a lane job started while gate a-gate256 was running")
+        self.assertIn("holding: gate job a-gate256 is running", self.lanes_log())
+        reads = len(count.read_text().splitlines()) if count.exists() else 0
+        self.assertEqual(reads, 1, "the whole runner.log was read %d times over 3+ polls" % reads)
+
+    def test_a_serial_job_that_is_not_a_gate_does_not_hold_the_lanes(self):
+        self.serial("run mrf-probe")
+        (self.queue / "done" / "mrf-probe.log").write_text("START mrf-probe\n")
+        self.start()
+        self.assertTrue(self.started(15), "a non-gate serial job held the lanes: %s" % self.lanes_log())
+
+    def test_a_gate_whose_runner_died_without_a_stop_line_does_not_hold_the_lanes(self):
+        # R2 FAIL 6414741510 on #2056: SIGKILL, a hangup or a reboot leaves no "runner stop"; the pid is gone.
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.serial("runner start pid %d (tty none)" % gone.pid, "run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertTrue(self.started(15), "a dead runner's gate held the lanes: %s" % self.lanes_log())
+
+    def test_a_runner_pid_reused_by_another_process_does_not_hold_the_lanes(self):
+        # After a reboot the logged pid may belong to anything: only a live aftermath_runner.sh holds.
+        self.serial("runner start pid %d (tty none)" % os.getpid(), "run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertTrue(self.started(15), "a reused runner pid held the lanes: %s" % self.lanes_log())
+
+    def test_a_gate_whose_runner_stopped_mid_job_does_not_hold_the_lanes(self):
+        # The runner's TERM trap logs its stop; the job got the signal and will write no EXIT line.
+        self.serial("run a-gate256", "runner stop pid 1")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertTrue(self.started(15), "a gate left behind by a stopped runner held the lanes: %s" % self.lanes_log())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,6 +29,28 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn object_rest_before_a_comma_is_a_syntax_error() {
+    assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
+    assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
+    assert_eq!(run("var rest; for ({...rest,} of [{}]) ;"), "# throw SyntaxError\n");
+}
+
+#[test]
+fn regexp_identity_escape_of_slash_keeps_source() {
+    assert_eq!(run("print(/\\//.source); print(eval('/\\\\//').source);"), "\\/\n\\/\n# ok\n");
+}
+
+#[test]
+fn regexp_source_escapes_slash_only_when_needed() {
+    assert_eq!(run("print(new RegExp('/').source);"), "\\/\n# ok\n");
+    assert_eq!(run("print(new RegExp('\\\\\\\\/').source);"), "\\\\\\/\n# ok\n");
+    assert_eq!(run("print(/[/]/.source);"), "[/]\n# ok\n");
+    assert_eq!(run("print(/[\\/]/.source);"), "[\\/]\n# ok\n");
+    assert_eq!(run("print(new RegExp('').source);"), "(?:)\n# ok\n");
+    assert_eq!(run("print(new RegExp('\\\\\\n').source);"), "\\n\n# ok\n");
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");

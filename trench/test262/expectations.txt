@@ -4213,8 +4213,6 @@ FAIL	test/intl402/supportedLocalesOf-unicode-extensions-ignored.js	strict
 FAIL	test/language/arguments-object/10.6-13-a-2.js	sloppy
 FAIL	test/language/arguments-object/10.6-13-a-3.js	sloppy
 FAIL	test/language/destructuring/binding/keyed-destructuring-property-reference-target-evaluation-order-with-bindings.js	sloppy
-FAIL	test/language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js	sloppy
-FAIL	test/language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js	strict
 FAIL	test/language/expressions/call/tco-call-args.js	strict
 FAIL	test/language/expressions/call/tco-member-args.js	strict
 FAIL	test/language/expressions/call/tco-non-eval-function-dynamic.js	sloppy
@@ -4382,10 +4380,6 @@ FAIL	test/language/import/import-defer/evaluation-triggers/trigger-ownPropertyKe
 FAIL	test/language/import/import-defer/evaluation-triggers/trigger-ownPropertyKeys.js	module
 FAIL	test/language/import/import-defer/syntax/import-attributes.js	module
 FAIL	test/language/import/import-defer/syntax/valid-defer-namespace.js	module
-FAIL	test/language/literals/regexp/S7.8.5_A1.4_T2.js	sloppy
-FAIL	test/language/literals/regexp/S7.8.5_A1.4_T2.js	strict
-FAIL	test/language/literals/regexp/S7.8.5_A2.4_T2.js	sloppy
-FAIL	test/language/literals/regexp/S7.8.5_A2.4_T2.js	strict
 FAIL	test/language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-source-and-export.js	module
 FAIL	test/language/module-code/eval-export-dflt-expr-cls-name-meth.js	module
 FAIL	test/language/module-code/eval-self-once.js	module
@@ -4589,10 +4583,6 @@ FAIL	test/language/statements/class/elements/escaped-set-field-asi-before-privat
 FAIL	test/language/statements/class/elements/syntax/valid/grammar-field-accessor.js	sloppy
 FAIL	test/language/statements/class/elements/syntax/valid/grammar-field-accessor.js	strict
 FAIL	test/language/statements/do-while/tco-body.js	strict
-FAIL	test/language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	sloppy
-FAIL	test/language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	strict
-FAIL	test/language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	sloppy
-FAIL	test/language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	strict
 FAIL	test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js	sloppy
 FAIL	test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js	strict
 FAIL	test/language/statements/for-of/head-await-using-fresh-binding-per-iteration.js	module
@@ -4765,8 +4755,6 @@ FAIL	test/staging/sm/Number/toPrecision-values.js	sloppy
 FAIL	test/staging/sm/Number/toPrecision-values.js	strict
 FAIL	test/staging/sm/Promise/promise-species.js	sloppy
 FAIL	test/staging/sm/Promise/promise-species.js	strict
-FAIL	test/staging/sm/RegExp/escape.js	sloppy
-FAIL	test/staging/sm/RegExp/escape.js	strict
 FAIL	test/staging/sm/RegExp/ignoreCase-non-latin1-to-latin1.js	sloppy
 FAIL	test/staging/sm/RegExp/ignoreCase-non-latin1-to-latin1.js	strict
 FAIL	test/staging/sm/RegExp/match-local-tolength-recompilation.js	sloppy
@@ -4775,10 +4763,6 @@ FAIL	test/staging/sm/RegExp/prototype.js	sloppy
 FAIL	test/staging/sm/RegExp/prototype.js	strict
 FAIL	test/staging/sm/RegExp/replace-local-tolength-recompilation.js	sloppy
 FAIL	test/staging/sm/RegExp/replace-local-tolength-recompilation.js	strict
-FAIL	test/staging/sm/RegExp/source.js	sloppy
-FAIL	test/staging/sm/RegExp/source.js	strict
-FAIL	test/staging/sm/RegExp/toString.js	sloppy
-FAIL	test/staging/sm/RegExp/toString.js	strict
 FAIL	test/staging/sm/RegExp/unicode-back-reference.js	sloppy
 FAIL	test/staging/sm/RegExp/unicode-back-reference.js	strict
 FAIL	test/staging/sm/RegExp/unicode-braced.js	sloppy
