@@ -5,15 +5,24 @@
 head2, pc-after<PR>1, ...), each with the requests.jsonl the replay server wrote. This tool reads them and checks that
 every arm made the same requests and was served the same answers:
 
-  * each request becomes (method, URL, status served, Referer, Origin, Sec-Fetch-Site);
-  * the status is resolved with the replay server's own HarArchive.take (fresh per arm, in log order), so it is the
-    entry the server answered with, or MISS for a request the recording does not hold;
-  * a MISS is keyed by scheme + host + path only, because unrecorded beacons carry timestamps and random ids in the
-    query.
+  * each request becomes (method, URL, status served, every header the server logs for comparison, the names of the
+    other headers): the server's allow-list is tools/replay/server.py COMPARED_HEADERS + COMPARED_PREFIXES, built so
+    a volatile or secret value never enters the log;
+  * the status is resolved with the replay server's own HarArchive.take on the raw URL, with the same RSC pick the
+    server makes (fresh per arm, in log order), so it is the entry the server answered with, or MISS for a request
+    the recording does not hold; a /generate_204 probe is 204, as the server answers it;
+  * a MISS keeps scheme, host, path and the query's parameter names with the values that do not look volatile;
+    clock-like or random values (long digit runs, hex or base64 ids, long strings) are dropped, because unrecorded
+    beacons carry them.
 
-Verdict (coordinator rule 12-18): a request diff is judged against base-vs-base variance, not against zero. A request
-key that no base run made, or one every base run made that an arm did not, is BEYOND the base variance; extra or
-fewer repeats of a key the base runs also vary on are WITHIN it.
+Not compared: request bodies. The log holds a body_sha256 for POST/PUT/PATCH, but beacon bodies carry clocks and ids,
+so a body change is invisible here; judge body-affecting changes with their own test.
+
+Verdict (coordinator rule 12-18): a request diff is judged against base-vs-base variance, not against zero. BEYOND the
+base variance: a request identity no base run made; one every base run made that the arm did not; a different status
+on a repeat both made; or more repeats than the base runs allow (more than max(2 x the largest base count, that
+count + 2): a redirect loop or a request storm). Fewer or a few more repeats of a request the base runs also made are
+WITHIN it.
 
 Usage:
   python scripts/gate/replay_requests.py --store <gate-store> --run-dir <runs/batchN> <site> [<site> ...]
@@ -27,14 +36,45 @@ import argparse
 import collections
 import gzip
 import json
+import re
 import sys
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "replay"))
 import server as replay_server  # noqa: E402  (tools/replay/server.py: HarArchive, normalize_url)
 
-Row = tuple  # (method, url key, status, referer, origin, sec-fetch-site)
+Row = tuple  # (method, url key, status, compared headers as a sorted tuple, other header names)
+
+def volatile(value: str) -> bool:
+    """A query value that changes per page load: a clock, a counter, or a random or hashed id."""
+    v = value.strip()
+    return bool(
+        len(v) > 40
+        or re.fullmatch(r"\d{6,}", v)                                    # epoch ms / counters
+        or re.fullmatch(r"[0-9a-f-]{12,}", v, re.I)                       # hex ids, UUIDs
+        or re.match(r"\d{1,2}:\d{2}", v)                                 # clock times
+        or (len(v) >= 8 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v))   # random tokens (letters + digits)
+        or (len(v) >= 16 and re.search(r"[a-z]", v) and re.search(r"[A-Z]", v)))  # base64-ish ids
+
+
+def miss_key(url: str) -> str:
+    """Scheme + host + path + the query's names, with values kept unless they look like a clock or a random id."""
+    parts = urlsplit(url)
+    q = []
+    for name, value in parse_qsl(parts.query, keep_blank_values=True):
+        q.append(name if volatile(value) else "%s=%s" % (name, value))
+    return "MISS-KEY %s://%s%s%s" % (parts.scheme, parts.netloc.lower(), parts.path, ("?" + "&".join(sorted(q))) if q else "")
+
+
+def compared_headers(headers: dict) -> tuple:
+    keep = []
+    for name, value in (headers or {}).items():
+        name = name.lower()
+        if name in replay_server.COMPARED_HEADERS or name.startswith(replay_server.COMPARED_PREFIXES):
+            keep.append((name, value))
+    return tuple(sorted(keep))
 
 
 def rows_for_arm(requests: list[dict], har: dict | None) -> list[Row]:
@@ -42,15 +82,19 @@ def rows_for_arm(requests: list[dict], har: dict | None) -> list[Row]:
     archive = replay_server.HarArchive(har) if har is not None else None
     rows = []
     for r in requests:
-        status = "?"
-        if archive is not None:
-            entry, _ = archive.take(r["method"], r["url"])
-            status = (entry.get("response") or {}).get("status", "MISS") if entry else "MISS"
-        url = replay_server.normalize_url(r["url"])
-        if status == "MISS":
-            url = "MISS-KEY " + url.split("?")[0]
+        raw = r.get("raw_url") or r["url"]
         h = {k.lower(): v for k, v in (r.get("headers") or {}).items()}
-        rows.append((r["method"].upper(), url, status, h.get("referer"), h.get("origin"), h.get("sec-fetch-site")))
+        status = "?"
+        if urlsplit(raw).path.endswith("/generate_204"):
+            status = 204
+        elif archive is not None:
+            rsc = None
+            if "rsc" in h and "next-router-segment-prefetch" not in h:
+                rsc = "next-router-prefetch" in h
+            entry, _ = archive.take(r["method"], raw, rsc)
+            status = (entry.get("response") or {}).get("status", "MISS") if entry else "MISS"
+        url = miss_key(raw) if status == "MISS" else replay_server.normalize_url(raw)
+        rows.append((r["method"].upper(), url, status, compared_headers(h), tuple(sorted(r.get("other_headers") or ()))))
     return rows
 
 
@@ -86,6 +130,11 @@ def judge(arms: dict[str, list[Row]]) -> tuple[bool, list[str]]:
         moved = sorted(k for k, v in st.items() if k in seen_by_any_base and not any(
             v[:min(len(v), len(b.get(k, [])))] == b.get(k, [])[:min(len(v), len(b.get(k, [])))] and b.get(k) for b in base_statuses))
         new += ["%s (status %s; base %s)" % (k, st[k], [b.get(k) for b in base_statuses]) for k in moved]
+        # repeats beyond what the base runs allow: a redirect loop or a request storm
+        for k, v in sorted(st.items()):
+            most = max(len(b.get(k, [])) for b in base_statuses)
+            if most and len(v) > max(2 * most, most + 2):
+                new.append("%s (repeated %d times; base at most %d)" % (k, len(v), most))
         verdict = "BEYOND base variance" if (new or gone) and not name.startswith("base") else "within base variance"
         if verdict.startswith("BEYOND"):
             ok = False

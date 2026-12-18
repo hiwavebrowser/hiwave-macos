@@ -22,15 +22,17 @@ HAR = {"log": {"entries": [
 ]}}
 
 
-def req(url, method="GET", referer="https://example.test/"):
-    return {"method": method, "url": url, "headers": {"Referer": referer, "Sec-Fetch-Site": "same-origin"}}
+def req(url, method="GET", referer="https://example.test/", **extra):
+    h = {"Referer": referer, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "script"}
+    h.update({k.replace("_", "-"): v for k, v in extra.items()})
+    return {"method": method, "url": url, "headers": {k: v for k, v in h.items() if v is not None}}
 
 
 PAGE = [req("https://example.test/", referer=None), req("https://example.test/a.js")]
 
 
 def beacon(ts):
-    return req("https://log.example.test/beacon?ts=%d" % ts, method="POST")
+    return req("https://log.example.test/beacon?ts=%d&id=%s" % (1797636507270 + ts, "a1b2c3d4e5f60718293a" + str(ts)), method="POST")
 
 
 class Rows(unittest.TestCase):
@@ -42,7 +44,22 @@ class Rows(unittest.TestCase):
         a = rr.rows_for_arm([beacon(1)], HAR)
         b = rr.rows_for_arm([beacon(2)], HAR)
         self.assertEqual(a, b)
-        self.assertEqual(a[0][1], "MISS-KEY https://log.example.test/beacon")
+        self.assertEqual(a[0][1], "MISS-KEY https://log.example.test/beacon?id&ts")
+
+    def test_clock_and_random_query_values_are_dropped_and_stable_ones_kept(self):
+        key = rr.miss_key("https://udc.example.test/v2/yql?yhlRnd=2Pd5v9eJM9BCKcsD&yhlVer=2&tim=18:27:35.123"
+                          "&t=GOUXN3vcf3DRDL0K&ver=3.93.0&ts=1797636507270&lti=only-widget")
+        self.assertEqual(key, "MISS-KEY https://udc.example.test/v2/yql?lti=only-widget&t&tim&ts&ver=3.93.0&yhlRnd&yhlVer=2")
+
+    def test_unrecorded_endpoints_that_differ_by_query_stay_apart(self):
+        a = rr.rows_for_arm([req("https://api.example.test/v1?op=list")], HAR)
+        b = rr.rows_for_arm([req("https://api.example.test/v1?op=delete&id=1")], HAR)
+        self.assertNotEqual(a[0][1], b[0][1])
+
+    def test_the_status_lookup_takes_the_raw_url(self):
+        r = req("https://example.test/a.js")
+        r["url"], r["raw_url"] = "https://example.test/normalised-away", "https://example.test/a.js"
+        self.assertEqual(rr.rows_for_arm([r], HAR)[0][2], 200)
 
     def test_a_referer_change_makes_a_different_row(self):
         a = rr.rows_for_arm([req("https://example.test/a.js")], HAR)
@@ -77,6 +94,23 @@ class Judge(unittest.TestCase):
         arms["head1"] = [r[:2] + (404,) + r[3:] if r[1] == "https://example.test/a.js" else r for r in arms["head1"]]
         ok, lines = rr.judge(arms)
         self.assertFalse(ok, lines)
+
+    def test_a_redirect_loop_is_beyond(self):
+        hop = req("https://t.example.test/c.gif")
+        ok, lines = rr.judge(self.arms(base1=PAGE + [hop], base2=PAGE + [hop], head1=PAGE + [hop] * 20))
+        self.assertFalse(ok, lines)
+        self.assertIn("repeated 20 times", "\n".join(lines))
+
+    def test_fifty_fetches_of_a_script_the_base_fetched_once_is_beyond(self):
+        ok, lines = rr.judge(self.arms(base1=PAGE, base2=PAGE, head1=PAGE + [req("https://example.test/a.js")] * 49))
+        self.assertFalse(ok, lines)
+
+    def test_a_changed_compared_header_is_beyond(self):
+        for change in ({"Sec_Fetch_Mode": "cors"}, {"Sec_Fetch_Dest": "empty"}, {"Content_Type": "text/plain"},
+                       {"Range": "bytes=0-1023"}):
+            head = [PAGE[0], req("https://example.test/a.js", **change)]
+            ok, lines = rr.judge(self.arms(base1=PAGE, base2=PAGE, head1=head))
+            self.assertFalse(ok, (change, lines))
 
     def test_a_request_every_base_run_made_that_the_head_did_not_is_beyond(self):
         ok, lines = rr.judge(self.arms(base1=PAGE, base2=PAGE, head1=PAGE[:1]))
