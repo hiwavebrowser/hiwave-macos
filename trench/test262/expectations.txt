@@ -483,8 +483,6 @@ FAIL	test/built-ins/DataView/prototype/setUint32/immutable-buffer.js	sloppy
 FAIL	test/built-ins/DataView/prototype/setUint32/immutable-buffer.js	strict
 FAIL	test/built-ins/DataView/prototype/setUint8/immutable-buffer.js	sloppy
 FAIL	test/built-ins/DataView/prototype/setUint8/immutable-buffer.js	strict
-FAIL	test/built-ins/Error/prototype/stack/getter-this-not-object.js	sloppy
-FAIL	test/built-ins/Error/prototype/stack/getter-this-not-object.js	strict
 FAIL	test/built-ins/Error/prototype/stack/prop-desc.js	sloppy
 FAIL	test/built-ins/Error/prototype/stack/prop-desc.js	strict
 FAIL	test/built-ins/Error/prototype/stack/setter-creates-own-property.js	sloppy
