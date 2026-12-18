@@ -57,6 +57,9 @@ struct SourceState {
     chunks: BTreeMap<u64, Bytes>,
     /// Spans AVFoundation asked for and that are not held: [start, end).
     wants: Vec<(u64, u64)>,
+    /// Spans taken for fetching that have not landed, by start: their end, at most a
+    /// [`CHUNK`] past the start (what the engine asks for).
+    in_flight: BTreeMap<u64, u64>,
     failed: bool,
     /// When each chunk (by start) was last added or read, as a count of those: what
     /// [`MediaSource::evict_to`] keeps.
@@ -96,6 +99,13 @@ impl MediaSource {
         {
             return;
         }
+        // What landed is no longer in flight: the span asked for at `start`, and any other the
+        // response covers (a server that ignores `Range` answers with the whole body from 0).
+        let end = start + bytes.len() as u64;
+        let landed: Vec<u64> = s.in_flight.range(start..end).map(|(a, _)| *a).collect();
+        for a in landed {
+            s.in_flight.remove(&a);
+        }
         s.chunks.insert(start, bytes);
         s.touch(start);
     }
@@ -123,7 +133,9 @@ impl MediaSource {
 
     /// The fetch failed (refused, blocked, not found): every waiting request fails.
     pub fn fail(&self) {
-        self.state.lock().unwrap().failed = true;
+        let mut s = self.state.lock().unwrap();
+        s.failed = true;
+        s.in_flight.clear();
     }
 
     pub fn failed(&self) -> bool {
@@ -136,20 +148,37 @@ impl MediaSource {
     /// metadata, AVFoundation reads ahead far past what it needs, and only a seek (a span
     /// that starts where nothing is held, the `moov` atom at the end say) is still
     /// fetched past the budget. Playback (step 3) raises the budget.
+    ///
+    /// What is in flight counts as held (MEDIA-FETCH-CAP-FLAKE): a span that continues one
+    /// still being fetched is sequential, and the bytes asked for and not landed count against
+    /// the budget. So the read-ahead is bounded by bytes, never by how fast fetches return:
+    /// on a slow machine AVFoundation asks for more before the last chunk lands.
     pub fn take_wants(&self, sequential_budget: u64) -> Vec<(u64, u64)> {
         let mut s = self.state.lock().unwrap();
-        let held: u64 = s.chunks.values().map(|b| b.len() as u64).sum();
+        let mut ahead: u64 = s.chunks.values().map(|b| b.len() as u64).sum::<u64>()
+            + s.in_flight.iter().map(|(a, b)| b - a).sum::<u64>();
         let continues = |start: u64, s: &SourceState| {
             start > 0
-                && s.chunks
+                && (s
+                    .chunks
                     .range(..start)
                     .next_back()
                     .is_some_and(|(a, b)| a.saturating_add(b.len() as u64) == start)
+                    || s.in_flight.range(..start).next_back().is_some_and(|(_, end)| *end == start))
         };
-        let (now, later): (Vec<(u64, u64)>, Vec<(u64, u64)>) = std::mem::take(&mut s.wants)
-            .into_iter()
-            .partition(|(start, _)| held < sequential_budget || !continues(*start, &s));
-        s.wants = later;
+        let mut now = Vec::new();
+        for (start, end) in std::mem::take(&mut s.wants) {
+            if ahead < sequential_budget || !continues(start, &s) {
+                let to = end.min(start.saturating_add(CHUNK)).min(s.total.unwrap_or(u64::MAX));
+                if start < to {
+                    s.in_flight.insert(start, to);
+                    ahead += to - start;
+                }
+                now.push((start, end));
+            } else {
+                s.wants.push((start, end));
+            }
+        }
         now
     }
 

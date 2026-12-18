@@ -448,6 +448,13 @@ pub(crate) const WHOLE_CAP: u64 = 64 << 20;
 thread_local! {
     /// Tests lower [`WHOLE_CAP`] to reach it with a small resource.
     pub(crate) static CAP_FOR_TESTS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// Tests lower [`METADATA_BUDGET`] to bound the read-ahead of a small resource by bytes
+    /// (MEDIA-FETCH-CAP-FLAKE: at 8 MB the bound is AVFoundation's timing, not the budget).
+    pub(crate) static METADATA_BUDGET_FOR_TESTS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn metadata_budget() -> u64 {
+    METADATA_BUDGET_FOR_TESTS.with(|c| c.get()).unwrap_or(METADATA_BUDGET)
 }
 
 pub(crate) fn whole_cap() -> u64 {
@@ -1452,7 +1459,7 @@ impl MediaElements {
                 source.evict_to(PLAY_HOLD - PLAY_HOLD / 4);
                 PLAY_HOLD
             } else {
-                METADATA_BUDGET
+                metadata_budget()
             };
             for (start, end) in source.take_wants(budget) {
                 let end = end
