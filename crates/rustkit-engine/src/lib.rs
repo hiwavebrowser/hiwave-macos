@@ -1215,6 +1215,8 @@ mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
 mod layer_frame_time_tests;
 #[cfg(all(test, feature = "headless"))]
+mod hover_miss_label_tests;
+#[cfg(all(test, feature = "headless"))]
 mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_paint_state_tests;
@@ -14557,7 +14559,12 @@ impl Engine {
         });
         let detail = if self.presenter.is_none() {
             self.views.get(&id).and_then(|v| {
-                relayout_cause::detail(&v.lay.relayout_log, kind, std::time::Instant::now())
+                relayout_cause::detail(
+                    &v.lay.relayout_log,
+                    kind,
+                    std::time::Instant::now(),
+                    relayout_cause::is_slow(took_ms, stages.build),
+                )
             })
         } else {
             Some(0)
@@ -58044,7 +58051,11 @@ fn restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
     }
     if !kept.style.differs_only_in_paint(&fresh.style) {
         // Named for the log only, on the way to a full layout.
-        let (a, b) = (format!("{:#?}", kept.style), format!("{:#?}", fresh.style));
+        // Paint properties are masked first (as `differs_only_in_paint` does), so the field
+        // named is one that needs layout, not the first paint property that also changed.
+        let mut masked = fresh.style.clone();
+        masked.copy_paint_only(&kept.style);
+        let (a, b) = (format!("{:#?}", kept.style), format!("{masked:#?}"));
         // The pretty form has one top-level field per four-space line.
         let mut field = "?";
         for (a, b) in a.lines().zip(b.lines()) {
