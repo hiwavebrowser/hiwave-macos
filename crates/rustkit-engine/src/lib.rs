@@ -303,7 +303,6 @@ use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_image::ImageManager;
 use rustkit_js::JsRuntime;
 use rustkit_layout::{
-    FontLoader,
     BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, LayoutStyle, Position, Rect,
 };
 use std::borrow::Cow;
@@ -14579,13 +14578,15 @@ impl Engine {
                 .unwrap_or_default();
             info!(
                 ?id,
-                "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={} omitted={}",
+                "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} svg_markups={} svg_keys={} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={} omitted={}",
                 cause,
                 causes.counts,
                 causes.mutations,
                 tree_reused,
                 took_ms,
                 stages,
+                stages.svg_markups,
+                stages.svg_keys,
                 extract_ms,
                 layout_skipped,
                 would,
@@ -14599,6 +14600,8 @@ impl Engine {
             view.relayout_stats.record(&causes, tree_reused, took_ms);
             view.relayout_stats.last_build_ms = stages.build;
             view.relayout_stats.last_svg_ms = stages.svg;
+            view.relayout_stats.last_svg_markups = stages.svg_markups;
+            view.relayout_stats.last_svg_keys = stages.svg_keys;
             view.relayout_stats.last_layout_ms = stages.layout;
             view.relayout_stats.block_resizes = view.lay.block_resizes.get();
             view.relayout_stats.background_patches = view.lay.background_patches.get();
@@ -26148,6 +26151,7 @@ impl Engine {
     /// `inline_svg_markup`, with author paint declarations written into the
     /// elements `paint` names (`serialize_svg_subtree_with`).
     fn inline_svg_markup_with(svg: &Rc<Node>, paint: &HashMap<usize, SvgPaintStyle>) -> String {
+        relayout_cause::count_svg_work(0, 1);
         #[cfg(test)]
         INLINE_SVG_MARKUP_BUILDS.with(|n| n.set(n.get() + 1));
         // Resolved by a walk of the svg's tree, built on the first id asked
@@ -26178,6 +26182,7 @@ impl Engine {
 
     /// `markup_of_parts` for the pre-pass memo: counted as a markup built.
     fn inline_svg_markup_from_parts(parts: &svg_prepass::SvgParts, paint: &HashMap<usize, SvgPaintStyle>) -> String {
+        relayout_cause::count_svg_work(0, 1);
         #[cfg(test)]
         INLINE_SVG_MARKUP_BUILDS.with(|n| n.set(n.get() + 1));
         Self::markup_of_parts(parts, paint)
@@ -26223,7 +26228,9 @@ impl layout_ctx::LayoutCtx {
         let transient = lay.is_some_and(|lay| !lay.svg_transient_keys.borrow().is_empty());
         let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut parsed: Vec<String> = Vec::new();
+        let mut looked_at = 0u32;
         for svg_el in document.get_elements_by_tag_name_shadow_including("svg") {
+            looked_at += 1;
             let key = self.inline_svg_key_for(&svg_el);
             if transient {
                 used.insert(key.clone());
@@ -26258,6 +26265,7 @@ impl layout_ctx::LayoutCtx {
             });
             keys.extend(parsed);
         }
+        relayout_cause::count_svg_work(looked_at, 0);
         self.svg_prepass.borrow_mut().note_pass(document.root(), &paint);
     }
 
