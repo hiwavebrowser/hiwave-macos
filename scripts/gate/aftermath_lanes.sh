@@ -25,7 +25,10 @@
 #     LANE-YIELDS-TO-GATE 2026-12-18: lane job orc-1 overlapped gate 256's headless step, the load went to 8 and a
 #     byte-cap test failed). gate.busy does not cover it: a gate holds it only for its timed stages, not its crate
 #     suites. The signal is the serial runner's log: its last "run <name>", with no "done" and no runner start or
-#     stop after it, and no EXIT line in done/<name>.log yet;
+#     stop after it, and no EXIT line in done/<name>.log yet; and the runner that logged it still alive: the pid of
+#     the last "runner start pid N" is a live aftermath_runner.sh (R2 6414741510 on #2056: a runner killed, hung up
+#     or lost to a reboot writes no "runner stop", and after a reboot its pid may be another process's). Each poll
+#     reads the log's last 200 lines, not the whole file;
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
@@ -62,13 +65,23 @@ timed_holds() {   # 0 if a live timed run holds or waits for the machine
   done
   return 1
 }
+SERIAL_PID=""   # the pid of the serial runner's last "runner start", kept between polls
 gate_job_running() {   # prints the serial runner's job and returns 0 if it is a batch gate still running
-  local last n
-  last=$(grep -E '^\[[^]]*\] (run |done |runner start|runner stop)' "$SERIAL_LOG" 2>/dev/null | tail -1)
+  local recent last n p
+  recent=$(tail -n 200 "$SERIAL_LOG" 2>/dev/null)
+  p=$(printf '%s\n' "$recent" | sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' | tail -1)
+  if [ -n "$p" ]; then SERIAL_PID=$p
+  elif [ -z "$SERIAL_PID" ]; then   # once, when the start is older than the tail: read the whole log for it
+    SERIAL_PID=$(sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' "$SERIAL_LOG" 2>/dev/null | tail -1)
+  fi
+  last=$(printf '%s\n' "$recent" | grep -E '^\[[^]]*\] (run |done |runner start|runner stop)' | tail -1)
   case $last in *"] run "*) n=${last#*] run } ;; *) return 1 ;; esac
   # shellcheck disable=SC2254  # GATE_JOBS is a pattern on purpose
   case $n in $GATE_JOBS) ;; *) return 1 ;; esac
   grep -q '^EXIT ' "$GATE_QUEUE_DIR/done/$n.log" 2>/dev/null && return 1
+  # The runner that started it must still be running: a dead pid, or one reused by another process, holds nothing.
+  [ -n "$SERIAL_PID" ] && kill -0 "$SERIAL_PID" 2>/dev/null || return 1
+  ps -ww -o command= -p "$SERIAL_PID" 2>/dev/null | grep -q 'aftermath_runner\.sh' || return 1
   echo "$n"
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
