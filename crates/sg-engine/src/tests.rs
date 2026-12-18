@@ -164,3 +164,27 @@ fn finally_keeps_a_suspended_throw_across_a_call() {
         "finally\n# ok\n"
     );
 }
+
+#[test]
+fn for_of_using_disposer_throw_at_iteration_end_is_caught() {
+    assert_eq!(
+        run("function T() { return { [Symbol.dispose]() { throw new Error('a'); } }; } try { for (using x of [T()]) { print('body'); } } catch (e) { print(e.name, e.message); }"),
+        "body\nError a\n# ok\n"
+    );
+}
+
+#[test]
+fn for_of_using_body_throw_keeps_the_body_error() {
+    assert_eq!(
+        run("function T() { return { [Symbol.dispose]() { throw new Error('a'); } }; } try { for (using x of [T()]) { throw new Error('body'); } } catch (e) { print(e.name, e.error.message, e.suppressed.message); }"),
+        "SuppressedError a body\n# ok\n"
+    );
+}
+
+#[test]
+fn generator_return_keeps_the_value_after_using_dispose() {
+    assert_eq!(
+        run("function* g() { using a = { [Symbol.dispose]() {} }; yield 1; } var it = g(); it.next(); print(JSON.stringify(it.return(9)));"),
+        "{\"value\":9,\"done\":true}\n# ok\n"
+    );
+}
