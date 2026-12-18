@@ -53,6 +53,14 @@ fn function_prototype_caller_keeps_the_throw_type_error_accessor() {
 }
 
 #[test]
+fn sloppy_functions_share_one_caller_getter() {
+    assert_eq!(
+        run("function a() {} function b() {} print(Object.getOwnPropertyDescriptor(a, 'caller').get === Object.getOwnPropertyDescriptor(b, 'caller').get);"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");
