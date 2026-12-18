@@ -125,3 +125,11 @@ fn error_prototype_stack_getter_throws_on_non_object_this() {
         "TypeError TypeError TypeError TypeError TypeError\n# ok\n"
     );
 }
+
+#[test]
+fn error_prototype_stack_getter_returns_undefined_without_error_data() {
+    assert_eq!(
+        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; print(String(get.call({})), String(get.call(Error.prototype)), typeof get.call(new Error('x')));"),
+        "undefined undefined string\n# ok\n"
+    );
+}
