@@ -81,6 +81,60 @@ def _extra(rng: random.Random, k: int) -> list[str]:
     ]
 
 
+def _kinds(rng: random.Random) -> list[str]:
+    """Statements every program carries. Loop limits stay a literal 0..3."""
+    n = rng.randrange(0, 4)
+    m = rng.randrange(0, 4)
+    add = rng.randint(0, 3)
+    word = rng.choice(["ab", "cd", "xy"])
+    return [
+        "  switch (acc) {",
+        "    case 0:",
+        f"      acc = acc + {add};",
+        "      break;",
+        "    default:",
+        "      acc = acc + 0;",
+        "  }",
+        f"  outer: for (let i = 0; i < {n}; i++) {{",
+        f"    for (let j = 0; j < {m}; j++) {{",
+        "      if (j === 0) {",
+        "        continue outer;",
+        "      }",
+        "      if (i === 0) {",
+        "        break outer;",
+        "      }",
+        "      acc = acc + 1;",
+        "    }",
+        "  }",
+        "  let [d0, d1] = [acc, 1];",
+        "  acc = d0 + d1;",
+        "  let {k: dk} = {k: acc};",
+        "  acc = dk;",
+        "  let spread = [...arr, acc];",
+        "  acc = acc + spread.length;",
+        f"  let templ = `{word}${{acc}}`;",
+        "  acc = acc + templ.length;",
+        "  let gs = {",
+        "    _v: acc,",
+        "    get v() { return this._v; },",
+        "    set v(x) { this._v = x; },",
+        "  };",
+        "  gs.v = gs.v + 1;",
+        "  acc = gs.v;",
+        "  class Box {",
+        "    constructor(n) { this.n = n; }",
+        "    add(x) { return x + this.n; }",
+        "  }",
+        f"  acc = new Box({add}).add(acc);",
+        "  function* gen(n) {",
+        "    yield n;",
+        "    yield n + 1;",
+        "  }",
+        "  let it = gen(acc);",
+        "  acc = it.next().value + it.next().value;",
+    ]
+
+
 def _one(rng: random.Random) -> str:
     """One expression. Loops are a literal 0..3. No clocks and no randomness in the program."""
     loop_n = rng.randrange(0, 4)
@@ -122,6 +176,7 @@ def _one(rng: random.Random) -> str:
     lines.extend(_for_block("moreArr", rng.randint(-2, 4), rng.randint(0, 4), rng.randrange(0, 4)))
     for k in range(rng.randrange(10, 18)):
         lines.extend(_extra(rng, k))
+    lines.extend(_kinds(rng))
     lines.append("  return acc;")
     lines.append("})()")
     return "\n".join(lines)
