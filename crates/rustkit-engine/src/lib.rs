@@ -303,7 +303,6 @@ use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_image::ImageManager;
 use rustkit_js::JsRuntime;
 use rustkit_layout::{
-    FontLoader,
     BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, LayoutStyle, Position, Rect,
 };
 use std::borrow::Cow;
