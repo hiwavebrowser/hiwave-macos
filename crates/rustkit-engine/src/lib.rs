@@ -1170,6 +1170,8 @@ mod button_width_tests;
 #[cfg(all(test, feature = "headless"))]
 mod microtask_cap_tests;
 #[cfg(all(test, feature = "headless"))]
+mod mm_style_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
@@ -15351,9 +15353,13 @@ impl Engine {
         // them, which the laid-out boxes keep.
         let mut found = found;
         let baseline = unlaid.as_ref().unwrap_or_else(|| view.layout.as_deref().unwrap());
+        // MM-STYLE-WRITE-NO-MOVE: one walk of each tree finds every root's box, not one walk per
+        // root and use (200 writes on 11k boxes was 5 x 200 walks of the tree).
+        let wanted: HashSet<usize> = roots.iter().copied().collect();
+        let baseline_paths = box_paths(baseline, &wanted);
         for root in &roots {
-            if let (Some(fresh), Some(kept)) = (found.get_mut(root), box_of_node(baseline, *root)) {
-                adopt_build_ids(fresh, kept);
+            if let (Some(fresh), Some(path)) = (found.get_mut(root), baseline_paths.get(root)) {
+                adopt_build_ids(fresh, box_at(baseline, path));
             }
         }
         // Each root as built now against its box as built last time, and its laid-out box.
@@ -15367,12 +15373,18 @@ impl Engine {
         let mut colors = Vec::new();
         let mut boxed = Vec::with_capacity(roots.len());
         let mut why = None;
+        let laid_paths = box_paths(&laid, &wanted);
+        let unlaid_paths = unlaid.as_ref().map(|tree| box_paths(tree, &wanted));
         for root in &roots {
             let Some(fresh) = found.get(root) else {
                 why = Some("a written element was not reached".to_string());
                 break;
             };
-            match (box_of_node(unlaid.as_ref().unwrap_or(&laid), *root), fresh.node_id.is_some()) {
+            let kept_box = match (&unlaid, &unlaid_paths) {
+                (Some(tree), Some(paths)) => paths.get(root).map(|path| box_at(tree, path)),
+                _ => laid_paths.get(root).map(|path| box_at(&laid, path)),
+            };
+            match (kept_box, fresh.node_id.is_some()) {
                 // No box before or now (`display: none`): nothing is painted.
                 (None, false) => continue,
                 (None, true) | (Some(_), false) => {
@@ -15384,7 +15396,8 @@ impl Engine {
                         why = Some(needs);
                         break;
                     }
-                    let Some(old) = box_of_node(&laid, *root).filter(|old| same_shape(old, fresh)) else {
+                    let old = laid_paths.get(root).map(|path| box_at(&laid, path));
+                    let Some(old) = old.filter(|old| same_shape(old, fresh)) else {
                         why = Some("layout moved boxes".to_string());
                         break;
                     };
@@ -15432,12 +15445,14 @@ impl Engine {
                 let Some(fresh) = found.remove(root) else {
                     continue;
                 };
-                if let Some(laid) = box_of_node_mut(laid, *root) {
+                if let Some(path) = laid_paths.get(root) {
+                    let laid = box_at_mut(laid, path);
                     copy_all_paint(laid, &fresh);
                     copy_transform_and_opacity(laid, &fresh);
                 }
-                if let Some(kept) = unlaid.as_mut().and_then(|tree| box_of_node_mut(tree, *root)) {
-                    *kept = fresh;
+                // The roots are the topmost written elements: replacing one box moves no other.
+                if let (Some(tree), Some(path)) = (unlaid.as_mut(), unlaid_paths.as_ref().and_then(|p| p.get(root))) {
+                    *box_at_mut(tree, path) = fresh;
                 }
             }
         }
@@ -57824,14 +57839,60 @@ fn kept_boxes_outside_the_root(
     ids.iter().filter_map(|id| counts.get(id)).sum::<usize>() != inside
 }
 
+/// MM-STYLE-WRITE-NO-MOVE, tests only: the boxes `box_of_node` and `box_of_node_mut` have looked at.
+#[cfg(test)]
+thread_local! {
+    static BOX_LOOKUP_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn box_lookup_visits_for_test() -> u64 {
+    BOX_LOOKUP_VISITS.with(|c| c.get())
+}
+
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
+    #[cfg(test)]
+    BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
     if tree.node_id == Some(raw) {
         return Some(tree);
     }
     tree.children.iter().find_map(|child| box_of_node(child, raw))
 }
 
+/// MM-STYLE-WRITE-NO-MOVE: where in `tree` (child indices from its root) the first box of each of
+/// `wanted` is, in the order [`box_of_node`] finds it, from one walk that stops when all are found.
+fn box_paths(tree: &LayoutBox, wanted: &HashSet<usize>) -> HashMap<usize, Vec<usize>> {
+    fn walk(b: &LayoutBox, wanted: &HashSet<usize>, path: &mut Vec<usize>, out: &mut HashMap<usize, Vec<usize>>) {
+        #[cfg(test)]
+        BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
+        if let Some(id) = b.node_id.filter(|id| wanted.contains(id)) {
+            out.entry(id).or_insert_with(|| path.clone());
+        }
+        for (i, child) in b.children.iter().enumerate() {
+            if out.len() == wanted.len() {
+                return;
+            }
+            path.push(i);
+            walk(child, wanted, path, out);
+            path.pop();
+        }
+    }
+    let mut out = HashMap::new();
+    walk(tree, wanted, &mut Vec::new(), &mut out);
+    out
+}
+
+fn box_at<'a>(tree: &'a LayoutBox, path: &[usize]) -> &'a LayoutBox {
+    path.iter().fold(tree, |b, i| &b.children[*i])
+}
+
+fn box_at_mut<'a>(tree: &'a mut LayoutBox, path: &[usize]) -> &'a mut LayoutBox {
+    path.iter().fold(tree, |b, i| &mut b.children[*i])
+}
+
 fn box_of_node_mut(tree: &mut LayoutBox, raw: usize) -> Option<&mut LayoutBox> {
+    #[cfg(test)]
+    BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
     if tree.node_id == Some(raw) {
         return Some(tree);
     }
