@@ -257,6 +257,76 @@ class Report(unittest.TestCase):
             sg_diff.SAVE_FILES = old_files
             sg_diff.SAVE_BYTES = old_bytes
 
+    def test_both_empty_output_is_not_agreement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "E").mkdir()
+            (root / "one_cases.json").write_text(
+                json.dumps({"cases": [{"name": "n", "js": "1"}]}), encoding="utf-8"
+            )
+            cmd = engine_that_prints("", root / "E")
+            proc = subprocess.run(
+                [sys.executable, str(TOOL / "sg_diff.py"), "--left", *cmd, "--right", *cmd,
+                 "--corpus", str(root), "--timeout", "5"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        body = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(body["compared"], 1)
+        self.assertEqual(body["differences"], 0)
+        self.assertGreater(body["both_errors"], 0)
+
+    def test_both_crash_is_not_agreement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "one_cases.json").write_text(
+                json.dumps({"cases": [{"name": "n", "js": "1"}]}), encoding="utf-8"
+            )
+            cmd = engine_file(root, "import sys\nsys.exit(1)\n")
+            proc = subprocess.run(
+                [sys.executable, str(TOOL / "sg_diff.py"), "--left", *cmd, "--right", *cmd,
+                 "--corpus", str(root), "--timeout", "5"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        body = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(body["compared"], 1)
+        self.assertEqual(body["differences"], 0)
+        self.assertGreater(body["both_errors"], 0)
+
+    def test_both_timeout_is_not_agreement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "one_cases.json").write_text(
+                json.dumps({"cases": [{"name": "n", "js": "1"}]}), encoding="utf-8"
+            )
+            cmd = engine_file(root, "import time\ntime.sleep(5)\n")
+            proc = subprocess.run(
+                [sys.executable, str(TOOL / "sg_diff.py"), "--left", *cmd, "--right", *cmd,
+                 "--corpus", str(root), "--timeout", "1"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        body = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(body["compared"], 1)
+        self.assertEqual(body["differences"], 0)
+        self.assertGreater(body["both_errors"], 0)
+
+    def test_zero_programs_compared_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "E").mkdir()
+            cmd = engine_that_prints("same\n# ok\n", root / "E")
+            proc = subprocess.run(
+                [sys.executable, str(TOOL / "sg_diff.py"), "--left", *cmd, "--right", *cmd,
+                 "--corpus", str(root), "--timeout", "5"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        if proc.stdout.strip():
+            body = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(body["compared"], 0)
+
     def test_generate_temp_is_removed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "corpus"
