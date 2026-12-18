@@ -979,6 +979,12 @@ impl ResourceLoader {
                 let mut current = request.clone();
                 let mut chain: Vec<(Url, StatusCode)> = Vec::new();
                 let mut chain_headers: Vec<HeaderMap> = Vec::new();
+                // A cors request's Origin across the chain, as the HTTP client keeps it live (ORIGIN-REDIRECT-CHAIN).
+                let mut origin_chain = if fetch_metadata::mode(&request) == "cors" {
+                    rustkit_http::OriginChain::start(&request.headers, &request.url)
+                } else {
+                    None
+                };
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
@@ -1055,7 +1061,7 @@ impl ResourceLoader {
                                 &current.url,
                                 &next_url,
                                 None,
-                                fetch_metadata::mode(&current) == "cors",
+                                origin_chain.as_mut(),
                             );
                             headers.remove(http::header::REFERER);
                             current = Request::get(next_url);

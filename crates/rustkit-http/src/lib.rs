@@ -81,10 +81,58 @@ pub struct RedirectHooks {
     pub referer: Option<RefererRule>,
     pub check: Option<HopCheck>,
     pub cookies: Option<CookieRule>,
-    /// The request is in cors mode (a script's fetch or XHR): a POST that a 301/302/303 turns into a GET keeps
-    /// an Origin other than the URL it was posted to. A navigation (a form POST) or a no-cors request sends
-    /// none on the GET (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
+    /// The request is in cors mode (a script's fetch or XHR): its Origin follows the chain ([`OriginChain`]): a
+    /// redirected GET carries it once any URL has been cross-origin to the request's origin, `null` once a hop
+    /// taints it. A navigation (a form POST) or a no-cors request sends none on a GET a 301/302/303 makes of its
+    /// POST (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
     pub cors: bool,
+}
+
+/// A cors request's origin across its redirect chain (ORIGIN-REDIRECT-CHAIN, R2 6413898097 on #1998): the
+/// request's own origin (the first hop's Origin), whether any URL in the chain has been cross-origin to it (Fetch:
+/// the response tainting is then "cors", and a redirected GET carries Origin), and whether a hop tainted it
+/// (Fetch "tainted origin": a redirect between two origins, from a URL not of the request's origin; then Origin is
+/// `null`). Measured against Chrome for Testing 148: A > 302 B sends GET Origin A, A > 302 A > 302 B sends none to
+/// A and A to B, A > 307 B sends POST A, B > 302 A sends GET `null`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OriginChain {
+    origin: String,
+    cross: bool,
+    tainted: bool,
+}
+
+impl OriginChain {
+    /// The chain of a request sent to `url` with these headers; `None` when it carries no Origin.
+    pub fn start(headers: &HeaderMap, url: &Url) -> Option<Self> {
+        let origin = headers.get(http::header::ORIGIN)?.to_str().ok()?.to_string();
+        let tainted = origin == "null";
+        let cross = url.origin().ascii_serialization() != origin;
+        Some(Self { origin, cross, tainted })
+    }
+
+    /// Follow one redirect, `from` to `to`.
+    pub fn hop(&mut self, from: &Url, to: &Url) {
+        if from.origin() != to.origin() && from.origin().ascii_serialization() != self.origin {
+            self.tainted = true;
+        }
+        if to.origin().ascii_serialization() != self.origin {
+            self.cross = true;
+        }
+    }
+
+    /// Whether any URL so far has been cross-origin to the request's origin.
+    pub fn cross(&self) -> bool {
+        self.cross
+    }
+
+    /// The Origin to send now: the request's origin, or `null` once tainted.
+    pub fn value(&self) -> &str {
+        if self.tainted {
+            "null"
+        } else {
+            &self.origin
+        }
+    }
 }
 
 pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
@@ -104,11 +152,20 @@ pub fn redirect_request(
     from: &Url,
     to: &Url,
     rule: Option<&RefererRule>,
-    cors: bool,
+    mut chain: Option<&mut OriginChain>,
 ) -> (Method, HeaderMap, Option<Bytes>) {
     use http::header::{
         AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
         ORIGIN, PROXY_AUTHORIZATION, REFERER,
+    };
+    if let Some(chain) = chain.as_deref_mut() {
+        chain.hop(from, to);
+    }
+    // A cors request's Origin for the next hop (see `OriginChain`): `Some(value)` to send, `None` to send none.
+    let chain_origin = |method: &Method| {
+        chain.as_deref().map(|c| {
+            (method == Method::POST || c.cross()).then(|| HeaderValue::from_str(c.value()).ok()).flatten()
+        })
     };
     if (method == Method::GET || method == Method::HEAD) && body.is_none() {
         let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
@@ -136,10 +193,19 @@ pub fn redirect_request(
             }
         }
         // A cors request keeps its Origin across the hop (the HOLD on #1967): without it, a server that
-        // answers CORS only to an Origin refuses the redirected script.
-        if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
-            if let Ok(value) = HeaderValue::from_str(&origin_after_redirect(origin, from, to)) {
+        // answers CORS only to an Origin refuses the redirected script. With its chain, the Origin is the
+        // chain's, sent once any URL has been cross-origin (ORIGIN-REDIRECT-CHAIN).
+        match chain_origin(&next) {
+            Some(Some(value)) => {
                 kept.insert(ORIGIN, value);
+            }
+            Some(None) => {}
+            None => {
+                if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
+                    if let Ok(value) = HeaderValue::from_str(&origin_after_redirect(origin, from, to)) {
+                        kept.insert(ORIGIN, value);
+                    }
+                }
             }
         }
         if let Some(value) = rule.and_then(|rule| rule(to)).and_then(|v| HeaderValue::from_str(&v).ok()) {
@@ -155,24 +221,10 @@ pub fn redirect_request(
         for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION] {
             next.remove(name);
         }
-        // A cors request's GET keeps an Origin other than the URL it was posted to (a fetch POST to another
-        // origin, Chrome 148 `cross-301/302/303`: the page's Origin), recomputed for the hop; one posted to
-        // its own origin sends none (`same-*`). A navigation, a form's POST included, or a no-cors request
-        // sends none on the GET (#1998 R2: Chrome 148 form rows, docs/diagnostics/2026-12-17/form-redirect-origin).
-        let origin = next.get(ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
-        match origin.filter(|o| cors && *o != from.origin().ascii_serialization()) {
-            Some(o) => match HeaderValue::from_str(&origin_after_redirect(&o, from, to)) {
-                Ok(value) => {
-                    next.insert(ORIGIN, value);
-                }
-                Err(_) => {
-                    next.remove(ORIGIN);
-                }
-            },
-            None => {
-                next.remove(ORIGIN);
-            }
-        }
+        // A navigation, a form's POST included, or a no-cors request sends no Origin on the GET (#1998 R2:
+        // Chrome 148 form rows, docs/diagnostics/2026-12-17/form-redirect-origin); a cors request's is its
+        // chain's, set below.
+        next.remove(ORIGIN);
         (Method::GET, None)
     } else {
         (method.clone(), body.clone())
@@ -192,7 +244,9 @@ pub fn redirect_request(
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
-        if next.contains_key(ORIGIN) {
+        // A navigation's Origin is `null` after a hop between origins (Chrome 148, a form's 307 to another
+        // origin); a cors request's follows its chain instead (Fetch's tainted-origin rule).
+        if chain.is_none() && next.contains_key(ORIGIN) {
             next.insert(ORIGIN, HeaderValue::from_static("null"));
         }
         let referer = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
@@ -204,6 +258,15 @@ pub fn redirect_request(
                 _ => next.remove(REFERER),
             };
         }
+    }
+    match chain_origin(&next_method) {
+        Some(Some(value)) => {
+            next.insert(ORIGIN, value);
+        }
+        Some(None) => {
+            next.remove(ORIGIN);
+        }
+        None => {}
     }
     (next_method, next, next_body)
 }
@@ -810,7 +873,8 @@ impl Client {
         hooks: RedirectHooks,
     ) -> Result<Response, HttpError> {
         let parsed_url = Url::parse(url).map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
-        self.request_url(method, parsed_url, headers, body, 0, hooks).await
+        let chain = if hooks.cors { OriginChain::start(&headers, &parsed_url) } else { None };
+        self.request_url(method, parsed_url, headers, body, 0, hooks, chain).await
     }
 
     /// Internal request implementation with redirect counting.
@@ -822,6 +886,7 @@ impl Client {
         body: Option<Bytes>,
         redirect_count: usize,
         hooks: RedirectHooks,
+        mut chain: Option<OriginChain>,
     ) -> Result<Response, HttpError> {
         if redirect_count > self.config.max_redirects {
             return Err(HttpError::TooManyRedirects);
@@ -884,7 +949,7 @@ impl Client {
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref(), hooks.cors);
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref(), chain.as_mut());
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
@@ -892,6 +957,7 @@ impl Client {
                     next_body,
                     redirect_count + 1,
                     hooks,
+                    chain,
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
