@@ -209,10 +209,16 @@ def held_record(diag, pid, arrival, hook_start, end):
 
 
 def test_a_hook_whose_process_is_alive_is_still_holding_the_job(tmp_path):
-    # A live process whose command is the hook (job-started.sh) holds the job.
-    hook = tmp_path / "job-started.sh"
-    hook.write_text("sleep 30\n")
-    p = subprocess.Popen(["/bin/sh", str(hook)])
+    # A live process whose command is the hook (job-started.sh) holds the job. Under a path long enough that
+    # `/bin/bash <path>` passes 80 columns (procps cuts a command there without a terminal), run by bash as the
+    # deployed hook is, and not ending on a lone command (a shell may exec its last command, and the hook's name
+    # would leave the process table).
+    deep = tmp_path / ("d" * 60)
+    deep.mkdir()
+    hook = deep / "job-started.sh"
+    hook.write_text("sleep 30\nexit 0\n")
+    assert len("/bin/bash %s" % hook) > 80
+    p = subprocess.Popen(["/bin/bash", str(hook)])
     try:
         diag = tmp_path / "actions-runner" / "_diag"
         held_record(diag, p.pid, T0 - 10, T0 - 6, T0 + 15)

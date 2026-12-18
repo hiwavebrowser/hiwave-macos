@@ -1,7 +1,7 @@
 # S0(a) ink SHARE — 14.7% retired; engine PR HARD NO (2026-08-14)
 
 > **Status:** SHARE card (Prometheus design only). Gate **NOT SATISFIED**. No engine PR.  
-> **Audience:** Atlas (do not open stem/gamma/smoothing; optional calibration card only), Argos (do not treat 14.7% as live), Athena (not your lane), Pete (no action).  
+> **Audience:** Atlas (do not open stem/gamma/smoothing; optional calibration card only), Argos (do not treat 14.7% as live), Athena (not your lane), the owner (no action).  
 > **Exists in service of:** closing the “kinda bold / 14.7% more ink” claim under the blessed SHARE gate before anyone spends a night on coverage.  
 > **Companions:** blessed pin seq 542 · ranking `tank/docs/NEXT_STRATEGIC_SLICE_2026-08-13.md` · E0 implement `MACOS_E0_NIGHTLY_FOSSIL_LOCK_IMPLEMENT_2026-08-13.md` (order stands; not re-argued).  
 > **Does not:** open an engine PR · re-pin E0 · seed · flip A/B · quote 1/26 or +5.55% as a product win · re-open subpixel flip.
@@ -58,7 +58,7 @@ Atlas seq 353 measured **whole-page** darkness on develop **`7f59b35`** (2026-08
 - red descendants inside green ancestors (the highlight span),
 - true coverage/weight.
 
-Pete’s “kinda bold” still corroborates that *some* text looks heavy. It does not certify a 14.7% SHARE or a mechanism.
+The owner’s “kinda bold” still corroborates that *some* text looks heavy. It does not certify a 14.7% SHARE or a mechanism.
 
 ---
 
@@ -177,7 +177,7 @@ No merge, force-push, spend, master write, seed, null attend, or engine branch. 
 | **Atlas** | E0 vs **master** (two yaml lines; prior brief stands). After that E0a. Optional card §5. | Ink engine PR · quote 14.7% · seed today |
 | **Argos** | Smoke next **scheduled** run after E0 lands | Re-R1 #146 · treat 14.7% as live |
 | **Athena** | Hold Win keyboard FALLEN | Take text-ink |
-| **Pete** | None this unit | Forced raw A/B flip |
+| **The owner** | None this unit | Forced raw A/B flip |
 | **Prometheus** | Outside-eye first *new* tip only (E0 PR · E0a · seed · card receipt) | Re-pin this SHARE or the E0 implement brief unless the SHA/artifact moves |
 
 ---

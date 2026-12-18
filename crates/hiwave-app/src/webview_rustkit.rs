@@ -221,9 +221,9 @@ const CANCEL_UNWIND: Duration = Duration::from_secs(2);
 /// Script budget for pages in the live app. The engine default (5 s) is
 /// what parity-capture and the board keep; a person waits longer than a
 /// capture does, and YouTube's 10.8 MB base module alone ran past 5 s and
-/// left the page white (Pete, 2026-10-06).
+/// left the page white (owner, 2026-10-06).
 ///
-/// 15 s, down from 60 s (Pete, 2026-10-08): scripts run on the window's
+/// 15 s, down from 60 s (owner, 2026-10-08): scripts run on the window's
 /// thread, so a script that never yields freezes the window until this
 /// budget is spent (#616 stops it at its next host call only then). ebay's
 /// new module graph held the window for the full minute. Nothing loaded in
@@ -240,13 +240,13 @@ const LIVE_SCRIPT_BUDGET_MS: u64 = 15_000;
 /// of the turn's.
 ///
 /// 5 s is the figure the thread-ownership design recommends (its open
-/// question 2); it is Pete's to set. It bounds the freeze and does not
+/// question 2); it is the owner's to set. It bounds the freeze and does not
 /// remove it: the script still runs on the window's thread.
 ///
 /// Since 2026-11-21 it is the turn's **allowance** only (how much script a
 /// turn runs before it yields to rendering: frame pacing, unchanged). A
 /// script still running is stopped at [`rustkit_engine::LIVE_SCRIPT_STOP_MS`]
-/// (30 s, Pete's decision of that day; a Chrome-style "page unresponsive"
+/// (30 s, the owner's decision of that day; a Chrome-style "page unresponsive"
 /// prompt is a later row), not here.
 const LIVE_TURN_BUDGET_MS: u64 = 5_000;
 
@@ -373,7 +373,7 @@ fn content_engine_builder() -> EngineBuilder {
         .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
         // A script still running at the budget is stopped: scripts run on
         // the window's thread, and ebay.com's module graph held it for
-        // minutes (Pete had to kill the app, 2026-10-08).
+        // minutes (owner had to kill the app, 2026-10-08).
         .interrupt_scripts_at_budget(true)
         .live_turn_budget_ms(turn_budget)
         // A running script is stopped at 30 s, apart from the allowance
@@ -2425,7 +2425,7 @@ mod tests {
         let config = content_engine_builder().config().clone();
         assert!(config.interrupt_scripts_at_budget);
         // The turn's allowance (frame pacing) is unchanged; a running script
-        // is stopped at 30 s (Pete, 2026-11-21).
+        // is stopped at 30 s (owner, 2026-11-21).
         assert_eq!(config.live_turn_budget_ms, 5_000);
         assert_eq!(config.live_script_stop_ms, Some(30_000));
     }
@@ -2491,7 +2491,7 @@ mod tests {
         }
     }
 
-    /// #739 / Pete's item 4: the window took no click while a page loaded,
+    /// #739 / the owner's item 4: the window took no click while a page loaded,
     /// because the load ran to its end inside the event handler.
     #[test]
     fn a_slow_load_gives_the_event_loop_back_at_once() {
@@ -3525,7 +3525,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     // Real window, batch 44 (develop 28c79bff): `h19_spin` and `i0a_script`
     // read as "a script that never ends is never stopped, and the page never
     // comes back". These run the production content view (the content
-    // thread and `content_engine_builder`, the path Pete runs) and keep the
+    // thread and `content_engine_builder`, the path the owner runs) and keep the
     // two claims apart: first the watchdog (the budget is armed, a spin is
     // stopped, and the log says why), then recovery after the stop.
 
@@ -3709,7 +3709,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     /// Stage 1 (watchdog): h19_spin.html's script, during the load, on the
     /// content thread with the app's builder. A started load script is
     /// stopped at the live stop, not at the load budget (load budget fix B,
-    /// Pete 2026-12-02, #1612), and the log names it and how long it ran.
+    /// owner 2026-12-02, #1612), and the log names it and how long it ran.
     /// The pins' 2 s stop past a 500 ms budget ([`short_stop_view`]).
     #[test]
     fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_live_stop_and_logged() {
@@ -3808,7 +3808,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         let (view, _took, _log) = load_spin(SPIN_PAGE);
         let mark = log_mark();
         let _ = read(&view, "setTimeout(function () { while (true) {} }, 30); 'armed'");
-        // The live stop is 30 s (Pete, 2026-11-21).
+        // The live stop is 30 s (owner, 2026-11-21).
         let said = wake_while(&view, Duration::from_secs(45), |v| {
             let log = view_log(v, mark);
             log.contains("Script stopped at the loop-iteration limit") || !budget_stops(&log).is_empty()
@@ -3847,7 +3847,7 @@ window.go = function () {\
         assert!(ticking.is_some(), "the loaded page never ticked");
         assert!(green_frame(&view), "the page's frame is not green before the spin");
         let _ = read(&view, "window.go(); 'armed'");
-        // The live stop is 30 s (Pete, 2026-11-21).
+        // The live stop is 30 s (owner, 2026-11-21).
         let stopped = wake_while(&view, Duration::from_secs(45), |v| {
             budget_stops(&view_log(v, mark)).iter().any(|(source, _)| source == "timers")
         });

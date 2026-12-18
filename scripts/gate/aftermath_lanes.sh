@@ -1,5 +1,5 @@
 #!/bin/bash
-# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (Pete 2026-12-04:
+# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (owner 2026-12-04:
 # "start the Aftermath lanes now"; the machine sat at ~7% CPU with one job at a time).
 #
 # The serial runner (aftermath_runner.sh, $GATE_QUEUE_DIR/*.cmd) stays as it is: batch gates, timed runs and the real
@@ -12,7 +12,7 @@
 #   output:  $GATE_QUEUE_DIR/done/<name>.log   stdout+stderr, then "EXIT <code> <time>"; the .cmd moves to done/ after
 #   log:     $GATE_QUEUE_DIR/lanes/lanes.log
 #
-# GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
+# GATE-STATE-RELOCATE (owner 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
 # writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
 # $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself
 # except the transition link ~/gate-queue -> $GATE_QUEUE_DIR (see gate_queue_legacy.sh).
@@ -43,6 +43,10 @@ log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # at 256 and passed 552/552 at 10240 (2026-12-15). AFTERMATH_LANES_NOFILE overrides it.
 NOFILE=${AFTERMATH_LANES_NOFILE:-10240}
 ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $NOFILE (it is $(ulimit -n))"
+# KEEP-RULES (2026-12-17, approved): lane builds keep no incremental state. Each lane target held 3-13 GB of it, and
+# lane jobs rebuild from a cloned warm target rather than edit in place. A job may set its own; AFTERMATH_LANES_INCREMENTAL
+# overrides the default.
+export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine
   local m p

@@ -15,7 +15,7 @@ replay: each browser replays its own recording (HiWave: parity-capture --actions
   task's pass check decides. Writes <out>/results.json (every number, the Chrome build) and
   <out>/table.md (the nightly table).
 
-Tasks marked `in_site` (they open a page beyond the recorded home page) need Pete's answer on live
+Tasks marked `in_site` (they open a page beyond the recorded home page) need the owner's answer on live
 recording of in-site pages (D1); until it is relayed they are `not run (D1)` unless --in-site is given.
 The steps are parity-capture --actions steps; the check is one JS expression both browsers evaluate.
 Results carry shapes only: pass/fail, counts, step statuses, never page text or URLs with queries.

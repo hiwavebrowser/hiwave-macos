@@ -24,7 +24,7 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 ///
 /// - `fixed-inset0-overlay-in-a-zero-size-fixed-wrapper`: CH2.B15. The
 ///   `inset: 0` overlay is sized against its zero-size fixed wrapper, not the
-///   viewport, and Pete's option 2 (11-06) keeps its overflowing line at the
+///   viewport, and the owner's option 2 (11-06) keeps its overflowing line at the
 ///   start rather than off screen
 ///   (`consent_click_tests::a_fixed_overlay_in_a_zero_size_fixed_container`).
 ///   Take it off, and the guard in `distribute_main_axis` out, when B15 lands.

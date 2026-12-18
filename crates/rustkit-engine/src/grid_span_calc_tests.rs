@@ -1,7 +1,7 @@
 //! A grid line given as `calc()`: `grid-column-end: span calc(var(--e) -
 //! var(--s) + 1)`. workspace.google.com places every section of the page with
 //! that shape; RustKit read the line as `auto`, so each item took one 100px
-//! column and the whole page collapsed (Pete's hand test 12-06).
+//! column and the whole page collapsed (the owner's hand test 12-06).
 //!
 //! css-grid-1 §8.3: the span count and the line number are `<integer>`s, and
 //! a `calc()` that resolves to a number is one (rounded to the nearest

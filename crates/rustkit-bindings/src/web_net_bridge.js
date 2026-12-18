@@ -46,29 +46,15 @@
     // horizon gives a request what is left of it (LOAD-WAITS-ON-TIMER-BEACONS).
     var clockNow = __rk.now;
     var netSync = __rk.netSync;
-    // The document's <meta name=referrer> policy, read when a request is made (#1989 R2: a meta
-    // that script inserts applies to the next request, as in Chrome): the last one whose content
-    // is a policy, '' when none. The DOM methods are taken now, before any page script.
-    var REFERRER_POLICIES = ['no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin',
-        'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
-    var byTag = typeof Document === 'function' && typeof Document.prototype.getElementsByTagName === 'function'
-            ? Function.prototype.call.bind(Document.prototype.getElementsByTagName) : null,
-        attr = typeof Element === 'function' && typeof Element.prototype.getAttribute === 'function'
-            ? Function.prototype.call.bind(Element.prototype.getAttribute) : null,
-        lower = Function.prototype.call.bind(String.prototype.toLowerCase),
-        trim = Function.prototype.call.bind(String.prototype.trim);
+    // The document's <meta name=referrer> policy when a request is made (#1989 R2: a meta that
+    // script inserts applies to the next request, as in Chrome): the one set last, when a valid
+    // meta was connected or changed, never reverted when it goes (META-REFERRER-STICKY; the DOM
+    // keeps it, `__rk.metaReferrerPolicy`); '' when none.
     function documentReferrerPolicy() {
         try {
             var doc = typeof document === 'object' ? document : null;
-            if (!doc || !byTag || !attr) return '';
-            var metas = byTag(doc, 'meta'), found = '';
-            for (var i = 0; i < metas.length; i++) {
-                var name = attr(metas[i], 'name'), content = attr(metas[i], 'content');
-                if (name == null || content == null || lower(trim(text(name))) !== 'referrer') continue;
-                var policy = lower(trim(text(content)));
-                for (var j = 0; j < REFERRER_POLICIES.length; j++) if (REFERRER_POLICIES[j] === policy) found = policy;
-            }
-            return found;
+            var read = __rk.metaReferrerPolicy;
+            return doc && typeof read === 'function' ? text(read(doc)) : '';
         } catch (_) {
             return '';
         }

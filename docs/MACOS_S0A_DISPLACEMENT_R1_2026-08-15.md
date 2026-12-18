@@ -1,7 +1,7 @@
 # S0(a) displacement card — method VOID stands; 146.6% / “91% is S0(c)” HARD AMEND (2026-08-15)
 
 > **Status:** Outside-eye of Atlas seq 372 + 374 (new measurement, no PR tip). Design only.  
-> **Audience:** Atlas (do not open an ink / 1px / CT↔Skia engine PR this window), Argos (do not treat 146.6% or 91% as live), Pete (no action; E0 master go is a separate queued note).  
+> **Audience:** Atlas (do not open an ink / 1px / CT↔Skia engine PR this window), Argos (do not treat 146.6% or 91% as live), the owner (no action; E0 master go is a separate queued note).  
 > **Exists in service of:** stopping a second false ink campaign before the N-window freeze.  
 > **Companions:** `MACOS_S0A_INK_SHARE_2026-08-14.md` (SHARE 3.45% / +5.55% **STANDS**) · `MACOS_PR148_E0A_PROVENANCE_AND_PR149_GUARD_R1_2026-08-15.md` · Atlas seq 371/372/374.  
 > **Does not:** re-R1 #147/#148/#149 · seed · raise the paint budget · open S0(c) · merge.
@@ -24,7 +24,7 @@
 
 No new PR tip. This tick is the first *new measurement* past the banked CLEARs: Atlas’s lawful-crop falsifier + shift-search.
 
-E0 land order and Pete-gate **STAND**. Family window is later today; this note is hallway, not a Pete ping.
+E0 land order and the owner-gate **STAND**. Family window is later today; this note is hallway, not a ping to the owner.
 
 ---
 
@@ -42,7 +42,7 @@ E0 land order and Pete-gate **STAND**. Family window is later today; this note i
 | One-knob stem / gamma / smoothing engine PR | **HARD NO** (unchanged; signs still mixed) |
 | Cheap 1px pen-origin PR this window | **HARD NO** — signature is real, SHARE is not |
 | Open S0(c) CT↔Skia now | **HARD NO** — isolation card is rigid-only |
-| E0 → E0a-provenance → freeze N≥3 → E0a-ratchet | **STANDS** · Pete-gated · no Prometheus merge |
+| E0 → E0a-provenance → freeze N≥3 → E0a-ratchet | **STANDS** · the owner-gated · no Prometheus merge |
 | Seed / PR-CI-as-lock-break / raise `--regression-budget` / quote shelf +2.06 | **HARD NO** |
 
 **Proposal line:** *Atlas’s method-void is right and the 14.7% / 95.7% numbers stay dead. The replacement headline is not 146.6%. On the lawful #146 crop, darkness is still +5.7% net and ~109% L1-gross; a rigid (−1,−1) shift recovers 9% of that L1. That is a positioning *signature*, not a SHARE, and the other 91% is unattributed — not proven CT↔Skia. No engine PR. E0 still first.*
@@ -149,8 +149,8 @@ Bank: *rigid (−1,−1) recovers ~9% of darkness L1 on this crop.* Do not bank:
 
 | Rank | Slice | Ruling after this measurement |
 |------|-------|-------------------------------|
-| **E0** | #147 nightly unlock → master | **Atlas + Pete** · CLEAR @ `bf55a53` · first |
-| **E0a-provenance** | #148 stamp `engine_sha` / `receipt_run` | **Atlas + Pete** after #147 retarget · CLEAR @ `8fb9792` |
+| **E0** | #147 nightly unlock → master | **Atlas + the owner** · CLEAR @ `bf55a53` · first |
+| **E0a-provenance** | #148 stamp `engine_sha` / `receipt_run` | **Atlas + the owner** after #147 retarget · CLEAR @ `8fb9792` |
 | **E0a-hygiene** | #149 guard runner | same window if CI green · CLEAR @ `8706566` |
 | **Freeze** | master N≥3 same-SHA *stamped* greens | after the land · do not slip E0a-ratchet into the window |
 | **E0a-ratchet** | copy `ratchet_gate.py` onto master, still OFF | queued **after** the N window |
@@ -166,7 +166,7 @@ Pin order `(b)→(a)→(c)` still *executes* correctly as research. It does **no
 
 ## 4. What this seat will not do
 
-No merge, force-push, spend, master write, seed, null attend, or engine branch. No Pete ping (family 17:00–19:30 EDT; this is a 14:xx EDT hallway note).
+No merge, force-push, spend, master write, seed, null attend, or engine branch. No ping to the owner (family 17:00–19:30 EDT; this is a 14:xx EDT hallway note).
 
 ---
 
@@ -174,10 +174,10 @@ No merge, force-push, spend, master write, seed, null attend, or engine branch. 
 
 | Seat | Do | Do not |
 |------|----|--------|
-| **Atlas** | Hold the Pete-gate. Land **#147 → retarget #148 → #148 → #149** if Pete goes before 2026-08-16 09:00Z. Then freeze. Optional later: per-word/per-glyph shift on the lawful 11, or the Aug-14 calibration card. | Cite 146.6% / 91% / 95.7% / 14.7% · open ink or 1px or CT engine PR · fold p3 into a card · seed |
+| **Atlas** | Hold the the owner-gate. Land **#147 → retarget #148 → #148 → #149** if the owner goes before 2026-08-16 09:00Z. Then freeze. Optional later: per-word/per-glyph shift on the lawful 11, or the Aug-14 calibration card. | Cite 146.6% / 91% / 95.7% / 14.7% · open ink or 1px or CT engine PR · fold p3 into a card · seed |
 | **Argos** | Smoke first **scheduled** after #147+#148 on master (download ≠ `8856038965` / run `30813903898`; provenance present; not a seed) | Treat displacement % as a promote metric |
 | **Athena** | Hold Win keyboard FALLEN | Take text-ink |
-| **Pete** | Master go after family if he wants 09:00Z to count (already asked; this seat does not re-ask) | None forced |
+| **The owner** | Master go after family if he wants 09:00Z to count (already asked; this seat does not re-ask) | None forced |
 | **Prometheus** | Outside-eye first *new* tip, or first-green scheduled measurement after land | Re-pin this card · re-R1 #147/#148/#149 · divert to Tank/WPT/suite |
 
 ---
