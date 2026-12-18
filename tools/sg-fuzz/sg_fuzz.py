@@ -188,18 +188,58 @@ def generate(seed: int, count: int) -> list[str]:
     return [_one(rng) for _ in range(count)]
 
 
-def select(programs: list[str], run, timeout: float = 1.0) -> list[str]:
-    """Keep programs whose two runs both finish inside `timeout` and match."""
+def _drop_reason(first, elapsed, second, again, timeout: float) -> str | None:
+    """Why a program is not kept. None means both runs finished and matched."""
+    if first is None or elapsed >= timeout:
+        return "slow" if elapsed >= timeout else "error"
+    if second is None or again >= timeout:
+        return "slow" if again >= timeout else "error"
+    if first != second:
+        return "unstable"
+    return None
+
+
+def evaluate(programs: list[str], run, timeout: float = 1.0) -> tuple[list[str], dict[str, int]]:
+    """Kept programs, and how many were dropped for each reason."""
     kept = []
+    dropped = {"slow": 0, "error": 0, "unstable": 0}
     for src in programs:
         first, elapsed = run(src, timeout)
-        if first is None or elapsed >= timeout:
-            continue
-        second, again = run(src, timeout)
-        if second is None or again >= timeout or first != second:
-            continue
-        kept.append(src)
+        second, again = (None, 0.0)
+        if first is not None and elapsed < timeout:
+            second, again = run(src, timeout)
+        reason = _drop_reason(first, elapsed, second, again, timeout)
+        if reason is None:
+            kept.append(src)
+        else:
+            dropped[reason] += 1
+    return kept, dropped
+
+
+def select(programs: list[str], run, timeout: float = 1.0) -> list[str]:
+    """Keep programs whose two runs both finish inside `timeout` and match."""
+    kept, _dropped = evaluate(programs, run, timeout)
     return kept
+
+
+def _median(values: list[int]) -> int | float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def stats(programs: list[str], run, timeout: float = 1.0) -> dict:
+    """Kept count, drops by reason, and the size distribution of kept programs."""
+    kept, dropped = evaluate(programs, run, timeout)
+    sizes = [len(src) for src in kept]
+    size = {"min": None, "median": None, "max": None}
+    if sizes:
+        size = {"min": min(sizes), "median": _median(sizes), "max": max(sizes)}
+    return {"kept": len(kept), "dropped": dropped, "size": size}
 
 
 def write_corpus(path: Path, programs: list[str]) -> None:
@@ -350,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--timeout", type=float, default=1.0)
     parser.add_argument("--node", nargs="+", default=["node", str(NODE_SHELL)])
+    parser.add_argument("--stats", action="store_true")
     args = parser.parse_args(argv)
     if args.count < 0:
         print("count must be >= 0", file=sys.stderr)
@@ -359,9 +400,17 @@ def main(argv: list[str] | None = None) -> int:
     def run(src: str, timeout: float) -> tuple[str | None, float]:
         return run_shell(src, timeout, args.node)
 
-    kept = select(programs, run, args.timeout)
+    kept, dropped = evaluate(programs, run, args.timeout)
     write_corpus(args.out, kept)
-    print(json.dumps({"seed": args.seed, "count": args.count, "kept": len(kept)}))
+    summary = {"seed": args.seed, "count": args.count, "kept": len(kept)}
+    if args.stats:
+        sizes = [len(src) for src in kept]
+        size = {"min": None, "median": None, "max": None}
+        if sizes:
+            size = {"min": min(sizes), "median": _median(sizes), "max": max(sizes)}
+        summary["dropped"] = dropped
+        summary["size"] = size
+    print(json.dumps(summary))
     return 0
 
 

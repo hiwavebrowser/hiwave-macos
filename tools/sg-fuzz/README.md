@@ -18,7 +18,9 @@ python tools/sg-fuzz/sg_fuzz.py --seed 1 --count 20 --out tools/sg-fuzz/sample_c
 
 `--seed` and `--count` are the whole input. The same pair writes the same
 programs. `--count` is how many to try. The file contains only the ones that
-were kept. The summary line is `{"seed", "count", "kept"}`.
+were kept. The summary line is `{"seed", "count", "kept"}`. `--stats` adds
+`dropped` (`slow`, `error`, `unstable`) and the `size` distribution of the
+kept programs (`min`, `median`, `max` source length).
 
 `minimize(src, differs)` drops lines until the text is 1-minimal and `differs`
 is still true. A program that does not differ is returned unchanged.
