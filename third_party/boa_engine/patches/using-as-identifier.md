@@ -9,12 +9,15 @@ expression parser did not accept `using` as an identifier. Node accepts those th
 same line and can start a BindingIdentifier (`using_starts_declaration`). `peek(0)` skips a
 line terminator before `using`, so that lookahead counts the token after `using` at skip 1 or
 skip 2. A `[` or `{` after `using` is not a declaration: UsingDeclaration BindingList is
-`[~Pattern]`. The for-head parser does the same, and `for (using of` stays an identifier.
-A using declaration in a for-in head is a SyntaxError. Primary expressions accept
-`Keyword::Using` as an identifier, as they already do for `let` and `of`. Marked
-`HIWAVE PATCH (using-as-identifier)`.
+`[~Pattern]`. The for-head parser does the same. `for (using of iterable)` stays
+an identifier. A classic `for (using of = value; ; )` is a using declaration
+whose binding name is `of`. A using declaration in a for-in head is a SyntaxError.
+Primary expressions accept `Keyword::Using` as an identifier, as they already do
+for `let` and `of`. Marked `HIWAVE PATCH (using-as-identifier)`.
 
 **Tests.** `crates/sg-engine/src/tests.rs` `using_is_an_identifier_when_it_is_not_a_declaration`:
 element access, a line split, and `for (using of ...)` each end `# ok`.
-`for (using x in ...)` ends `# throw SyntaxError`. A real `using x = ...` declaration is
-unchanged.
+`for (using x in ...)` ends `# throw SyntaxError`.
+`for (using of = null; ; )` ends `# ok`. A real `using x = ...` declaration is
+unchanged. The upstream parser test `using_no_destructuring_array` now expects
+`using [a, b] = resource` to parse as element assignment.

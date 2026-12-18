@@ -131,14 +131,10 @@ where
                     .parse(cursor, interner)?
                     .into(),
             ),
-            // HIWAVE PATCH (using-as-identifier): `for (using of` is an identifier.
-            // A using declaration in a for head needs a BindingIdentifier that is not `of`.
+            // HIWAVE PATCH (using-as-identifier): `for (using of` is an identifier
+            // in a for-of head. A classic `for (using of = ...; ; )` is a declaration.
             TokenKind::Keyword((Keyword::Using, false))
-                if using_starts_declaration(cursor, interner)?
-                    && !matches!(
-                        cursor.peek(1, interner)?.map(|token| token.kind()),
-                        Some(TokenKind::Keyword((Keyword::Of, false)))
-                    ) =>
+                if using_for_head_is_declaration(cursor, interner)? =>
             {
                 Some(
                     LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
@@ -465,4 +461,43 @@ fn initializer_to_iterable_loop_initializer(
             ))),
         },
     }
+}
+
+/// Whether `using` in a for head starts a declaration.
+///
+/// HIWAVE PATCH (using-as-identifier): `for (using of iterable)` keeps `using`
+/// as an identifier. `for (using of = value; ; )` is a classic for loop whose
+/// binding name is `of`.
+fn using_for_head_is_declaration<R>(
+    cursor: &mut Cursor<R>,
+    interner: &mut Interner,
+) -> ParseResult<bool>
+where
+    R: ReadChar,
+{
+    if !using_starts_declaration(cursor, interner)? {
+        return Ok(false);
+    }
+    let skip_using = if cursor
+        .peek_is_line_terminator(0, interner)?
+        .unwrap_or(false)
+    {
+        2
+    } else {
+        1
+    };
+    if !matches!(
+        cursor.peek(skip_using, interner)?.map(|token| token.kind()),
+        Some(TokenKind::Keyword((Keyword::Of, false)))
+    ) {
+        return Ok(true);
+    }
+    Ok(matches!(
+        cursor
+            .peek(skip_using + 1, interner)?
+            .map(|token| token.kind()),
+        Some(TokenKind::Punctuator(
+            Punctuator::Assign | Punctuator::Semicolon | Punctuator::Comma
+        ))
+    ))
 }
