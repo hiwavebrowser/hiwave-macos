@@ -77,6 +77,32 @@ class Generate(unittest.TestCase):
         for src in sg_fuzz.generate(1, 4):
             self.assertIn("function*", src)
 
+    def test_programs_include_number_formatting(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn(".toFixed(", src)
+            self.assertIn(".toPrecision(", src)
+            self.assertIn(".toString(", src)
+
+    def test_programs_include_json_stringify(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("JSON.stringify(", src)
+
+    def test_programs_include_surrogate_strings(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("\\uD83D", src)
+            self.assertIn("\\uDE00", src)
+
+    def test_programs_include_array_sort(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn(".sort(", src)
+
+    def test_programs_include_fixed_date_timestamps(self):
+        for src in sg_fuzz.generate(1, 4):
+            self.assertIn("new Date(", src)
+            self.assertIn(".toISOString()", src)
+            self.assertNotIn("Date.now(", src)
+            self.assertNotIn("toLocale", src)
+
     def test_programs_are_larger_than_one_block(self):
         programs = sg_fuzz.generate(1, 6)
         for src in programs:
