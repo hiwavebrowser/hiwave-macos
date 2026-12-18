@@ -324,13 +324,10 @@ impl ByteCompiler<'_> {
 
         let outer_scope = self.push_declarative_scope(for_of_loop.scope());
         // HIWAVE PATCH (using-runtime): each `for (using x of ...)` iteration disposes `x`.
-        let using_of = matches!(
-            for_of_loop.initializer(),
-            IterableLoopInitializer::Using(_)
-        );
-        if using_of {
-            self.push_dispose_scope();
-        }
+        // The body handler is pushed before that stack, so a throw in the body disposes
+        // the iteration with the pending completion. The normal-path dispose sits after
+        // the handler, so a disposer throw does not re-enter it and pop the stack twice.
+        let using_of = matches!(for_of_loop.initializer(), IterableLoopInitializer::Using(_));
 
         // For let/const with a local identifier binding, emit iterator_value
         // directly into the binding's persistent register to avoid a Move.
@@ -405,12 +402,9 @@ impl ByteCompiler<'_> {
                 },
                 IterableLoopInitializer::Using(declaration)
                 | IterableLoopInitializer::AwaitUsing(declaration) => {
-                    if matches!(
-                        for_of_loop.initializer(),
-                        IterableLoopInitializer::Using(_)
-                    ) {
-                        self.bytecode
-                            .emit_add_disposable_resource(value.variable());
+                    if matches!(for_of_loop.initializer(), IterableLoopInitializer::Using(_)) {
+                        self.push_dispose_scope();
+                        self.bytecode.emit_add_disposable_resource(value.variable());
                     }
                     match declaration {
                         Binding::Identifier(ident) => {
@@ -436,9 +430,6 @@ impl ByteCompiler<'_> {
         };
 
         self.compile_stmt(for_of_loop.body(), use_expr, true);
-        if using_of {
-            self.pop_dispose_scope();
-        }
 
         {
             let exit = self.jump();
@@ -446,9 +437,6 @@ impl ByteCompiler<'_> {
 
             let error = self.register_allocator.alloc();
             self.bytecode.emit_exception(error.variable());
-            if using_of {
-                self.bytecode.emit_dispose_scope();
-            }
 
             // NOTE: Capture throw of the iterator close and ignore it.
             let handler_index = self.push_handler();
@@ -458,6 +446,22 @@ impl ByteCompiler<'_> {
             self.bytecode.emit_throw(error.variable());
             self.register_allocator.dealloc(error);
             self.patch_jump(exit);
+        }
+
+        if using_of {
+            let dispose_handler = self.push_handler();
+            self.pop_dispose_scope();
+            let disposed = self.jump();
+            self.patch_handler(dispose_handler);
+
+            let error = self.register_allocator.alloc();
+            self.bytecode.emit_exception(error.variable());
+            let close_handler = self.push_handler();
+            self.iterator_close(for_of_loop.r#await());
+            self.patch_handler(close_handler);
+            self.bytecode.emit_throw(error.variable());
+            self.register_allocator.dealloc(error);
+            self.patch_jump(disposed);
         }
 
         self.pop_declarative_scope(outer_scope);

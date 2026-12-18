@@ -1176,10 +1176,14 @@ impl Context {
         // calls must leave it pending, and a return from the frame that owns it wins over it.
         let suspended = self.vm.pending_exception.take();
         let suspended_frame = self.vm.pending_exception_frame.take();
+        // A disposer call pushes a frame and clears `return_value`. Keep the
+        // value this `return` already produced, including generator `return(v)`.
+        let saved_return = self.vm.get_return_value();
         self.dispose_scopes_to(0);
         if let Some(error) = self.vm.take_pending_exception() {
             return self.handle_error(error);
         }
+        self.vm.set_return_value(saved_return);
         self.vm.pending_exception = suspended;
         self.vm.pending_exception_frame = suspended_frame;
         let returning_frame = self.vm.frames.len();

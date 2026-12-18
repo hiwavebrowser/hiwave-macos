@@ -25,6 +25,11 @@ A throw from a callee still disposes the caller's `using` stacks. `break`, `cont
 caught throw dispose the stacks opened inside the jump or the handler. A `using` binding is
 immutable, so an assignment to it is a `TypeError`.
 
+A `for (using x of ...)` body handler is pushed before that iteration's dispose stack, so a body
+throw disposes the iteration with the pending completion. The normal-path `DisposeScope` sits after
+that handler, so a disposer throw does not re-enter it. That throw still closes the iterator, then
+rethrows. A `return` saves the return value across disposal, because a disposer call clears it.
+
 A `finally` block runs while the throw it will rethrow stays pending. A nested call that returns
 leaves that throw pending. A `return` from the frame that owns the throw discards it, so
 `finally { return ... }` still wins over the earlier throw.
@@ -38,6 +43,9 @@ script `using` declaration now parse a module, because a script rejects that dec
 
 **Pin.** `crates/sg-engine/src/tests.rs`: disposal at block exit, and `using x = 1` is a
 `TypeError`. The same file also pins that both `await using` for heads parse in an async
-function. Chrome 159.0.8154.108 agrees on those cases, on last-to-first order, on dispose after
-`break`, `continue`, `return`, and a throw, and on `for (using x of ...)` disposing each
-iteration. `crates/rustkit-js/tests/using_bindings.rs` now holds the `for (using x of ...)` case.
+function, that a `for (using x of ...)` disposer throw is caught, that a body throw plus a
+disposer throw is a `SuppressedError` that keeps the body error, and that generator `return(9)`
+keeps the value after disposal. Chrome 159.0.8154.108 agrees on those cases, on last-to-first
+order, on dispose after `break`, `continue`, `return`, and a throw, and on
+`for (using x of ...)` disposing each iteration. `crates/rustkit-js/tests/using_bindings.rs` now
+holds the `for (using x of ...)` case.
