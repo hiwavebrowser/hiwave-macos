@@ -95,5 +95,31 @@ class Filter(unittest.TestCase):
         self.assertEqual([case["js"] for case in data["cases"]], programs)
 
 
+class Minimize(unittest.TestCase):
+    def test_shrinks_to_the_lines_that_still_differ(self):
+        src = "\n".join(["keep-left", "noise", "keep-right", "more", "tail"])
+
+        def differs(text):
+            lines = text.splitlines()
+            return "keep-left" in lines and "keep-right" in lines
+
+        out = sg_fuzz.minimize(src, differs)
+        self.assertEqual(out.splitlines(), ["keep-left", "keep-right"])
+        self.assertTrue(differs(out))
+        for i, _line in enumerate(out.splitlines()):
+            smaller = "\n".join(out.splitlines()[:i] + out.splitlines()[i + 1 :])
+            self.assertFalse(differs(smaller))
+
+    def test_agreement_is_not_shrunk(self):
+        src = "a\nb\nc"
+        self.assertEqual(sg_fuzz.minimize(src, lambda text: False), src)
+
+    def test_repro_over_10kb_is_not_kept(self):
+        src = "k" * (10 * 1024 + 1)
+        self.assertIsNone(sg_fuzz.repro_text(src, lambda text: text == src))
+        small = sg_fuzz.repro_text("keep-left\nnoise", lambda text: "keep-left" in text.splitlines())
+        self.assertEqual(small, "keep-left")
+
+
 if __name__ == "__main__":
     unittest.main()
