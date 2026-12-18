@@ -2015,6 +2015,12 @@ mod blocked_request_log_tests {
     }
 
     /// Everything logged, at any level, while `f` runs on this thread.
+    ///
+    /// tracing caches each callsite's interest (and the global max level) across all live
+    /// dispatchers. Another test thread can register one of the loader's callsites, or drop
+    /// its own scoped dispatcher, while ours is being installed, and leave the callsite cached
+    /// as disabled: the capture then comes back empty (batch 248, once). Rebuilding the cache
+    /// once our dispatcher is the thread's default makes the capture see every callsite.
     fn logged(f: impl FnOnce()) -> String {
         let buf = Buf::default();
         let subscriber = tracing_subscriber::fmt()
@@ -2022,7 +2028,10 @@ mod blocked_request_log_tests {
             .with_max_level(tracing::Level::TRACE)
             .with_ansi(false)
             .finish();
-        tracing::subscriber::with_default(subscriber, f);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
+            f()
+        });
         let bytes = buf.0.lock().unwrap().clone();
         String::from_utf8(bytes).unwrap()
     }
