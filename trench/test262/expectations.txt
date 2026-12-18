@@ -4511,9 +4511,6 @@ FAIL	test/language/statements/await-using/syntax/await-using-allows-bindingident
 FAIL	test/language/statements/await-using/syntax/await-using-allows-bindingidentifier.js	strict
 FAIL	test/language/statements/await-using/syntax/await-using-allows-multiple-bindings.js	sloppy
 FAIL	test/language/statements/await-using/syntax/await-using-allows-multiple-bindings.js	strict
-FAIL	test/language/statements/await-using/syntax/await-using-declaring-let-split-across-two-lines.js	sloppy
-FAIL	test/language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-does-not-break-element-access.js	sloppy
-FAIL	test/language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-does-not-break-element-access.js	strict
 FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-next-expression-for.js	sloppy
 FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-next-expression-for.js	strict
 FAIL	test/language/statements/await-using/syntax/await-using-invalid-assignment-statement-body-for-of.js	sloppy
@@ -4613,8 +4610,6 @@ FAIL	test/language/statements/try/tco-catch-finally.js	strict
 FAIL	test/language/statements/try/tco-catch.js	strict
 FAIL	test/language/statements/try/tco-finally.js	strict
 FAIL	test/language/statements/using/syntax/using-declaring-let-split-across-two-lines.js	sloppy
-FAIL	test/language/statements/using/syntax/using-for-using-of-of.js	sloppy
-FAIL	test/language/statements/using/syntax/using-for-using-of-of.js	strict
 FAIL	test/language/statements/using/syntax/using-invalid-arraybindingpattern-does-not-break-element-access.js	sloppy
 FAIL	test/language/statements/using/syntax/using-invalid-arraybindingpattern-does-not-break-element-access.js	strict
 FAIL	test/language/statements/while/tco-body.js	strict
