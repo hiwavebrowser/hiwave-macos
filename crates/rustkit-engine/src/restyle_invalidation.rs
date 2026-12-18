@@ -1183,7 +1183,13 @@ impl DirtySet {
             return;
         }
         self.mark(parent, BOX | LAYOUT);
-        if replaced {
+        if replaced && matches!(parent.tag_name(), Some("body")) {
+            // Every child is new, so each is restyled on its own: a SUBTREE_STYLE mark on body is
+            // the full path (BODY-CHILDLIST), and body's own style does not read its children.
+            for new in parent.children().iter().filter(|c| c.is_element()) {
+                self.mark(new, STYLE | SUBTREE_STYLE);
+            }
+        } else if replaced {
             // Every child is new.
             self.mark(parent, SUBTREE_STYLE);
         } else if let Some(child) =
