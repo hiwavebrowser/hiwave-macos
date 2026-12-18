@@ -66,8 +66,12 @@ timed_holds() {   # 0 if a live timed run holds or waits for the machine
   return 1
 }
 SERIAL_PID=""   # the pid of the serial runner's last "runner start", kept between polls
-gate_job_running() {   # prints the serial runner's job and returns 0 if it is a batch gate still running
+GATE_JOB=""     # set by gate_job_running: the batch gate the serial runner is running
+# Called in this shell, never in $(...): a subshell would lose SERIAL_PID and read the whole log every poll
+# (delta R2 6414930895 on #2056). The gate's name comes back in GATE_JOB.
+gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running a batch gate
   local recent last n p
+  GATE_JOB=""
   recent=$(tail -n 200 "$SERIAL_LOG" 2>/dev/null)
   p=$(printf '%s\n' "$recent" | sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' | tail -1)
   if [ -n "$p" ]; then SERIAL_PID=$p
@@ -82,7 +86,7 @@ gate_job_running() {   # prints the serial runner's job and returns 0 if it is a
   # The runner that started it must still be running: a dead pid, or one reused by another process, holds nothing.
   [ -n "$SERIAL_PID" ] && kill -0 "$SERIAL_PID" 2>/dev/null || return 1
   ps -ww -o command= -p "$SERIAL_PID" 2>/dev/null | grep -q 'aftermath_runner\.sh' || return 1
-  echo "$n"
+  GATE_JOB=$n
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
   sysctl -n vm.loadavg | awk -v max="$LOAD_MAX" '{ exit !($2 + 0 >= max + 0) }'
@@ -144,7 +148,7 @@ while :; do
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run holds or waits for the machine"
-    [ -z "$why" ] && g=$(gate_job_running) && why="gate job $g is running"
+    [ -z "$why" ] && gate_job_running && why="gate job $GATE_JOB is running"
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
