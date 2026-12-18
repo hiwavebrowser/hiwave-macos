@@ -349,10 +349,11 @@ fn a_child_list_change_marks_the_parent_only_if_it_matches_an_empty_compound() {
     assert_eq!(set.bits(ids["e1"]) & STYLE, STYLE, "{set:?}");
 }
 
-/// An `:empty` the index cannot place (a complex `:is()` member) marks every parent, as before.
+/// An `:empty` the index cannot place (a complex `:is()` member) marks every parent that can flip
+/// (one that was empty; BODY-CHILDLIST b leaves a parent that keeps a child alone).
 #[test]
 fn an_unplaceable_empty_rule_still_marks_every_parent() {
-    let page = "<!DOCTYPE html><html><head><style>.x:is(.a :empty){color:red}</style></head><body>        <div id=w class=x><i id=i1>i</i></div></body></html>";
+    let page = "<!DOCTYPE html><html><head><style>.x:is(.a :empty){color:red}</style></head><body>        <div id=w class=x></div></body></html>";
     let (set, ids) = check(page, "document.getElementById('w').appendChild(document.createElement('s'));");
     assert_eq!(set.bits(ids["w"]) & STYLE, STYLE, "{set:?}");
 }

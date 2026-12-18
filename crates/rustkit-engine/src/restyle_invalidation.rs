@@ -987,6 +987,7 @@ impl DirtySet {
         };
         let mut set = DirtySet::default();
         let mut placed: HashMap<usize, Placed> = HashMap::new();
+        let mut kept = KeptChildren::new(log, index);
         // #2950: hosts whose flat subtree a `Tree` record restyles and builds whole. A write inside
         // their shadow trees is covered (and a tree attached since the last build has no index).
         let rebuilt: HashSet<usize> =
@@ -1049,7 +1050,7 @@ impl DirtySet {
                     set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    set.child_list(index, &node, (record.child, record.gap), &mut placed, document);
+                    set.child_list(index, &node, (record.child, record.gap), &mut placed, document, &mut kept);
                 }
                 // #2950: a shadow tree attached, or its sheets set: the host's flat subtree.
                 MutationKind::Tree => set.mark(&node, STYLE | SUBTREE_STYLE | BOX | LAYOUT),
@@ -1166,6 +1167,7 @@ impl DirtySet {
         (child, gap): (Option<usize>, Option<Gap>),
         placed: &mut HashMap<usize, Placed>,
         document: &Document,
+        kept: &mut KeptChildren,
     ) {
         // The `:has()` subjects above the parent: an argument can match in
         // what was added or taken away.
@@ -1217,7 +1219,11 @@ impl DirtySet {
                 _ => {}
             }
         }
-        self.apply_empty(index, parent);
+        // `:empty` flips only when the parent had no child or has none: one this flush did not touch
+        // was there before and still is (BODY-CHILDLIST b).
+        if !kept.keeps_a_child(parent) {
+            self.apply_empty(index, parent);
+        }
     }
 
     /// The parent's other element children, after a batch's inserts and removes under it: the ones
@@ -1257,6 +1263,45 @@ impl DirtySet {
                 self.mark(sibling, STYLE | SUBTREE_STYLE);
             }
         }
+    }
+}
+
+/// BODY-CHILDLIST (b): which parents kept a child element this flush's child-list writes did not
+/// touch, asked once per parent. Built only when a rule reads `:empty` (else it is never asked).
+struct KeptChildren {
+    /// Per parent: the children a record put there or took away; `usize::MAX` if a record replaced them all.
+    touched: HashMap<usize, HashSet<usize>>,
+    /// The parents already answered, with the answer.
+    answered: HashMap<usize, bool>,
+    enabled: bool,
+}
+
+impl KeptChildren {
+    fn new(log: &MutationLog, index: &InvalidationIndex) -> Self {
+        let enabled = index.pseudos.get("empty").copied().unwrap_or(0) != 0;
+        let mut touched: HashMap<usize, HashSet<usize>> = HashMap::new();
+        if enabled {
+            for record in log.records.iter().filter(|r| r.kind == MutationKind::ChildList) {
+                touched.entry(record.node).or_default().insert(record.child.unwrap_or(usize::MAX));
+            }
+        }
+        Self { touched, answered: HashMap::new(), enabled }
+    }
+
+    /// Whether `parent` has an element child no record of the flush put there or took away.
+    fn keeps_a_child(&mut self, parent: &Rc<Node>) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let id = parent.id.raw();
+        if let Some(&known) = self.answered.get(&id) {
+            return known;
+        }
+        let touched = self.touched.get(&id);
+        let keeps = !touched.is_some_and(|t| t.contains(&usize::MAX))
+            && parent.children().iter().any(|c| c.is_element() && !touched.is_some_and(|t| t.contains(&c.id.raw())));
+        self.answered.insert(id, keeps);
+        keeps
     }
 }
 
