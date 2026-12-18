@@ -125,6 +125,8 @@ impl ByteCompiler<'_> {
     pub(crate) fn return_jump_record_actions(&self) -> Vec<JumpRecordAction> {
         let mut actions = Vec::default();
         for (i, info) in self.jump_info.iter().enumerate().rev() {
+            let dispose = self.jump_info_open_dispose_count(i);
+            actions.push(JumpRecordAction::DisposeScopes { count: dispose });
             let count = self.jump_info_open_environment_count(i);
             actions.push(JumpRecordAction::PopEnvironments { count });
 
@@ -147,6 +149,21 @@ impl ByteCompiler<'_> {
         }
 
         actions.reverse();
+        // HIWAVE PATCH (using-runtime): scopes outside every jump-info entry, such as a
+        // function body `using`, are disposed after the inner records and before the return.
+        if self.jump_info.is_empty() {
+            actions.insert(
+                0,
+                JumpRecordAction::DisposeScopes {
+                    count: self.current_open_dispose_scopes,
+                },
+            );
+        } else {
+            let outer = self.jump_info[0].current_open_dispose_scopes;
+            if outer > 0 {
+                actions.insert(0, JumpRecordAction::DisposeScopes { count: outer });
+            }
+        }
         actions
     }
 }
