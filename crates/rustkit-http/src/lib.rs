@@ -81,6 +81,10 @@ pub struct RedirectHooks {
     pub referer: Option<RefererRule>,
     pub check: Option<HopCheck>,
     pub cookies: Option<CookieRule>,
+    /// The request is in cors mode (a script's fetch or XHR): a POST that a 301/302/303 turns into a GET keeps
+    /// an Origin other than the URL it was posted to. A navigation (a form POST) or a no-cors request sends
+    /// none on the GET (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
+    pub cors: bool,
 }
 
 pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
@@ -92,7 +96,7 @@ pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
     }
 }
 
-fn redirect_request(
+pub fn redirect_request(
     method: &Method,
     status: StatusCode,
     headers: &HeaderMap,
@@ -100,6 +104,7 @@ fn redirect_request(
     from: &Url,
     to: &Url,
     rule: Option<&RefererRule>,
+    cors: bool,
 ) -> (Method, HeaderMap, Option<Bytes>) {
     use http::header::{
         AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
@@ -147,8 +152,26 @@ fn redirect_request(
     let mut next = headers.clone();
     next.remove(COOKIE);
     let (next_method, next_body) = if becomes_get {
-        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION, ORIGIN] {
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION] {
             next.remove(name);
+        }
+        // A cors request's GET keeps an Origin other than the URL it was posted to (a fetch POST to another
+        // origin, Chrome 148 `cross-301/302/303`: the page's Origin), recomputed for the hop; one posted to
+        // its own origin sends none (`same-*`). A navigation, a form's POST included, or a no-cors request
+        // sends none on the GET (#1998 R2: Chrome 148 form rows, docs/diagnostics/2026-12-17/form-redirect-origin).
+        let origin = next.get(ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
+        match origin.filter(|o| cors && *o != from.origin().ascii_serialization()) {
+            Some(o) => match HeaderValue::from_str(&origin_after_redirect(&o, from, to)) {
+                Ok(value) => {
+                    next.insert(ORIGIN, value);
+                }
+                Err(_) => {
+                    next.remove(ORIGIN);
+                }
+            },
+            None => {
+                next.remove(ORIGIN);
+            }
         }
         (Method::GET, None)
     } else {
@@ -861,7 +884,7 @@ impl Client {
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref());
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref(), hooks.cors);
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
