@@ -598,6 +598,25 @@ mod tests {
         assert_eq!(source.take_wants(3 * CHUNK), vec![], "chunk 0 held and chunks 1 and 9 in flight");
     }
 
+    /// R2 6416793997 on #2058: a response that is not kept still lands. An empty 206, or one
+    /// at a start already held, must not leave its span in flight, or it counts against the
+    /// budget for good.
+    #[test]
+    fn a_response_that_is_not_kept_is_no_longer_in_flight() {
+        let source = MediaSource::new();
+        source.want(0, 10 * CHUNK);
+        assert_eq!(source.take_wants(CHUNK), vec![(0, 10 * CHUNK)]);
+        source.add(0, Bytes::new());
+        assert!(source.state.lock().unwrap().in_flight.is_empty(), "an empty 206 left its span in flight");
+
+        let source = MediaSource::new();
+        source.add(0, Bytes::from(vec![0u8; 100]));
+        source.want(0, 10 * CHUNK);
+        assert_eq!(source.take_wants(CHUNK), vec![(0, 10 * CHUNK)]);
+        source.add(0, Bytes::from(vec![0u8; CHUNK as usize]));
+        assert!(source.state.lock().unwrap().in_flight.is_empty(), "a response at a held start left its span in flight");
+    }
+
     /// Chrome 148 (media_load_cft148.json): duration 2, 64x48, and an audio track.
     #[test]
     fn a_probe_reads_the_fixtures_metadata() {
