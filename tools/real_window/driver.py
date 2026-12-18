@@ -545,7 +545,7 @@ class Driver:
     # keyboard, not to a pid: before each one, the app must be frontmost and
     # nobody else must be using the machine (11-05 HID-safety rule).
     HID_COMMANDS = {"move", "click", "press", "release", "dblclick", "rightclick", "rightpress", "drag",
-                    "scroll", "key", "type"}
+                    "scroll", "wheel", "key", "type"}
     MIN_IDLE_S = 30
 
     @staticmethod
