@@ -196,3 +196,19 @@ fn generator_return_keeps_the_value_after_using_dispose() {
         "{\"value\":9,\"done\":true}\n# ok\n"
     );
 }
+
+#[test]
+fn generator_return_through_finally_keeps_the_value_after_using_dispose() {
+    assert_eq!(
+        run("function* g() { try { using a = { [Symbol.dispose]() {} }; yield 1; } finally {} } var it = g(); it.next(); print(JSON.stringify(it.return(3)));"),
+        "{\"value\":3,\"done\":true}\n# ok\n"
+    );
+}
+
+#[test]
+fn async_generator_return_keeps_the_value_after_using_dispose() {
+    assert_eq!(
+        run("async function* g() { using a = { [Symbol.dispose]() {} }; yield 1; } var it = g(); it.next().then(function () { return it.return(9); }).then(function (r) { print(JSON.stringify(r)); });"),
+        "{\"value\":9,\"done\":true}\n# ok\n"
+    );
+}
