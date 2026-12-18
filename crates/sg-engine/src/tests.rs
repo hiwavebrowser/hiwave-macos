@@ -265,3 +265,21 @@ fn using_for_head_declarations_still_parse() {
         "# throw SyntaxError\n"
     );
 }
+
+#[test]
+fn using_in_a_classic_for_head_requires_an_initializer() {
+    // IsConstantDeclaration is true for using, so a classic for head needs an initializer.
+    assert_eq!(run("for (using x;;) break;"), "# throw SyntaxError\n");
+    assert_eq!(
+        run("for (using x, y = null;;) break;"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using x = null, y;;) break;"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using of, x = null;;) break;"),
+        "# throw SyntaxError\n"
+    );
+}
