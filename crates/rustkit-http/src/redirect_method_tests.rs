@@ -349,3 +349,142 @@ fn a_cors_post_redirected_to_a_get_keeps_an_origin_other_than_its_own() {
         assert!(next.get(ORIGIN).is_none(), "{status}, not cors");
     }
 }
+
+/// ORIGIN-REDIRECT-CHAIN (R2 6413898097 on #1998): a script's POST (cors mode) from a page on origin A
+/// through redirect chains across two origins, A and B. The Origin each redirected request carries is
+/// Chrome for Testing 148.0.7778.216's, measured on aftermath (the table in that review). A redirected GET
+/// carries the page's Origin once any URL in the chain has been cross-origin to the page; it is `null`
+/// only under Fetch's tainted-origin rule (a hop from a URL of another origin to a third one), never
+/// for every hop that changes origin.
+///
+/// A server whose `/h/<code>/<host:port>/<rest>` answers `<code>` with `Location: http://<host:port>/<rest>`
+/// and whose other paths answer 200, logging `(port, method, Origin)` into a log shared by every server.
+async fn serve_chain(log: Arc<Mutex<Vec<(u16, String, Option<String>)>>>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let end = loop {
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                let mut lines = head.lines();
+                let line = lines.next().unwrap_or("").to_string();
+                let headers: BTreeMap<String, String> = lines
+                    .filter_map(|l| l.split_once(':'))
+                    .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+                    .collect();
+                let want: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                while buf.len() < end + want {
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let mut parts = line.split(' ');
+                let method = parts.next().unwrap_or("").to_string();
+                let target = parts.next().unwrap_or("").to_string();
+                log.lock().unwrap().push((port, method, headers.get("origin").cloned()));
+                let hop = target.strip_prefix("/h/").and_then(|rest| rest.split_once('/'));
+                let reply = match hop.and_then(|(code, next)| code.parse::<u16>().ok().map(|c| (c, next))) {
+                    Some((code, next)) => format!(
+                        "HTTP/1.1 {code} Moved\r\nLocation: http://{next}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ),
+                    None => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
+                };
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// One chain: `start` (`'A'` or `'B'`) then each hop's status and target origin. POSTs from a page on A in
+/// cors mode and returns what each redirected request carried: `(origin letter, method, Origin)`, with the
+/// page's origin written `A`, the other `B`.
+async fn cors_chain(start: char, hops: &[(u16, char)]) -> Vec<(char, String, String)> {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let a = serve_chain(log.clone()).await;
+    let b = serve_chain(log.clone()).await;
+    let host = |c: char| format!("127.0.0.1:{}", if c == 'A' { a } else { b });
+    let mut path = "end".to_string();
+    for (code, to) in hops.iter().rev() {
+        path = format!("h/{code}/{}/{path}", host(*to));
+    }
+    let page = format!("http://{}", host('A'));
+    let mut headers = HeaderMap::new();
+    headers.insert("content-type", HeaderValue::from_static("text/plain"));
+    headers.insert("origin", HeaderValue::from_str(&page).unwrap());
+    let hooks = RedirectHooks { cors: true, ..RedirectHooks::default() };
+    let url = format!("http://{}/{path}", host(start));
+    let response = timeout(
+        Duration::from_secs(5),
+        Client::new().unwrap().request_with_hooks(Method::POST, &url, headers, Some(Bytes::from_static(b"a=1")), hooks),
+    )
+    .await
+    .expect("request hung")
+    .expect("request failed");
+    assert_eq!(response.status.as_u16(), 200, "{url}: the chain did not end on /end");
+    let seen = log.lock().unwrap().clone();
+    let name = |o: &str| {
+        if o == page {
+            "A".to_string()
+        } else if o == format!("http://{}", host('B')) {
+            "B".to_string()
+        } else {
+            o.to_string()
+        }
+    };
+    seen.into_iter()
+        .skip(1)
+        .map(|(port, m, o)| (if port == a { 'A' } else { 'B' }, m, o.as_deref().map_or("-".to_string(), name)))
+        .collect()
+}
+
+fn rows(want: &[(char, &str, &str)]) -> Vec<(char, String, String)> {
+    want.iter().map(|(c, m, o)| (*c, m.to_string(), o.to_string())).collect()
+}
+
+#[tokio::test]
+async fn a_cors_post_to_its_own_origin_redirected_to_another_keeps_the_page_origin() {
+    // Chrome 148: A > 302 B and A > 303 B send GET with Origin A; A > 307 B sends POST with Origin A.
+    assert_eq!(cors_chain('A', &[(302, 'B')]).await, rows(&[('B', "GET", "A")]), "A > 302 B");
+    assert_eq!(cors_chain('A', &[(303, 'B')]).await, rows(&[('B', "GET", "A")]), "A > 303 B");
+    assert_eq!(cors_chain('A', &[(307, 'B')]).await, rows(&[('B', "POST", "A")]), "A > 307 B");
+}
+
+#[tokio::test]
+async fn a_cors_chain_sends_the_page_origin_once_any_hop_has_left_the_page_origin() {
+    // Chrome 148: A > 302 A > 302 B sends none to A, then Origin A to B.
+    assert_eq!(
+        cors_chain('A', &[(302, 'A'), (302, 'B')]).await,
+        rows(&[('A', "GET", "-"), ('B', "GET", "A")]),
+        "A > 302 A > 302 B"
+    );
+}
+
+#[tokio::test]
+async fn the_cors_chains_that_already_match_chrome_still_do() {
+    // Chrome 148, the five rows of R2 6413898097 that #1998 already matched.
+    assert_eq!(cors_chain('B', &[(302, 'A')]).await, rows(&[('A', "GET", "null")]), "B > 302 A");
+    assert_eq!(cors_chain('B', &[(307, 'A')]).await, rows(&[('A', "POST", "null")]), "B > 307 A");
+    assert_eq!(cors_chain('B', &[(302, 'B')]).await, rows(&[('B', "GET", "A")]), "B > 302 B");
+    assert_eq!(cors_chain('A', &[(302, 'A')]).await, rows(&[('A', "GET", "-")]), "A > 302 A");
+    assert_eq!(
+        cors_chain('B', &[(302, 'B'), (302, 'A')]).await,
+        rows(&[('B', "GET", "A"), ('A', "GET", "null")]),
+        "B > 302 B > 302 A"
+    );
+}
