@@ -148,3 +148,19 @@ fn await_using_in_a_for_of_head_parses_in_an_async_function() {
         "parsed\n# ok\n"
     );
 }
+
+#[test]
+fn finally_return_overrides_a_catch_throw() {
+    assert_eq!(
+        run("function f() { try { throw 'try'; } catch (e) { throw 'catch'; } finally { return 'finally'; } } print(f());"),
+        "finally\n# ok\n"
+    );
+}
+
+#[test]
+fn finally_keeps_a_suspended_throw_across_a_call() {
+    assert_eq!(
+        run("function g() { return 1; } function f() { try { throw 'try'; } catch (e) { throw 'catch'; } finally { g(); throw new Error('finally'); } } try { f(); print('no'); } catch (e) { print(e.message); }"),
+        "finally\n# ok\n"
+    );
+}

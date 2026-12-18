@@ -131,6 +131,25 @@ where
                     .parse(cursor, interner)?
                     .into(),
             ),
+            // HIWAVE PATCH (using-runtime): `for (using x = ...)` and `for (await using x = ...)`.
+            TokenKind::Keyword((Keyword::Using, false)) => Some(
+                LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
+                    .parse(cursor, interner)?
+                    .into(),
+            ),
+            TokenKind::Keyword((Keyword::Await, false))
+                if self.allow_await.0
+                    && matches!(
+                        cursor.peek(1, interner).or_abrupt()?.kind(),
+                        TokenKind::Keyword((Keyword::Using, false))
+                    ) =>
+            {
+                Some(
+                    LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
+                        .parse(cursor, interner)?
+                        .into(),
+                )
+            }
             TokenKind::Keyword((Keyword::Async, false)) if !r#await => {
                 if matches!(
                     cursor.peek(1, interner).or_abrupt()?.kind(),
@@ -221,7 +240,10 @@ where
                 // Checks are only applicable to lexical bindings.
                 if matches!(
                     &init,
-                    IterableLoopInitializer::Const(_) | IterableLoopInitializer::Let(_)
+                    IterableLoopInitializer::Const(_)
+                        | IterableLoopInitializer::Let(_)
+                        | IterableLoopInitializer::Using(_)
+                        | IterableLoopInitializer::AwaitUsing(_)
                 ) {
                     // It is a Syntax Error if the BoundNames of ForDeclaration contains "let".
                     // It is a Syntax Error if any element of the BoundNames of ForDeclaration also occurs in the VarDeclaredNames of Statement.
@@ -386,14 +408,31 @@ fn initializer_to_iterable_loop_initializer(
                         position,
                     )));
                     }
+                    // HIWAVE PATCH (using-runtime): `using` is a for-of head, not a for-in head.
+                    if in_loop
+                        && matches!(
+                            initializer.declaration(),
+                            ast::declaration::LexicalDeclaration::Using(_)
+                                | ast::declaration::LexicalDeclaration::AwaitUsing(_)
+                        )
+                    {
+                        return Err(Error::lex(LexError::Syntax(
+                            "using declarations are not allowed in a for-in loop".into(),
+                            position,
+                        )));
+                    }
                     Ok(match initializer.declaration() {
                         ast::declaration::LexicalDeclaration::Const(_) => {
                             IterableLoopInitializer::Const(decl.binding().clone())
                         }
-                        ast::declaration::LexicalDeclaration::Let(_)
-                        | ast::declaration::LexicalDeclaration::Using(_)
-                        | ast::declaration::LexicalDeclaration::AwaitUsing(_) => {
+                        ast::declaration::LexicalDeclaration::Let(_) => {
                             IterableLoopInitializer::Let(decl.binding().clone())
+                        }
+                        ast::declaration::LexicalDeclaration::Using(_) => {
+                            IterableLoopInitializer::Using(decl.binding().clone())
+                        }
+                        ast::declaration::LexicalDeclaration::AwaitUsing(_) => {
+                            IterableLoopInitializer::AwaitUsing(decl.binding().clone())
                         }
                     })
                 }

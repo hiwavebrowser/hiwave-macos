@@ -1,5 +1,5 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 98473 (95.28%)  not passing 4879
+runs 103352  pass 98540 (95.34%)  not passing 4812
   test/annexB/built-ins                                      414/482     85.89%
   test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
@@ -112,7 +112,7 @@ runs 103352  pass 98473 (95.28%)  not passing 4879
   test/language/rest-parameters                               22/22     100.00%
   test/language/source-text                                    2/2      100.00%
   test/language/statementList                                160/160    100.00%
-  test/language/statements                                 17858/18119   98.56%
+  test/language/statements                                 17921/18119   98.91%
   test/language/types                                        211/211    100.00%
   test/language/white-space                                  134/134    100.00%
   test/staging                                                 8/8      100.00%
@@ -120,7 +120,7 @@ runs 103352  pass 98473 (95.28%)  not passing 4879
   test/staging/Uint8Array                                      2/2      100.00%
   test/staging/built-ins                                      12/16      75.00%
   test/staging/decorators                                     10/14      71.43%
-  test/staging/explicit-resource-management                   54/105     51.43%
+  test/staging/explicit-resource-management                   58/105     55.24%
   test/staging/set-methods                                     6/6      100.00%
   test/staging/sm                                           2491/2631    94.68%
   test/staging/source-phase-imports                            2/4       50.00%
