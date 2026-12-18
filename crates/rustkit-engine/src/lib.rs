@@ -14525,6 +14525,9 @@ impl Engine {
         if let Some(reason) = dirty.full {
             would.push_str(&format!(" full_reason={reason}"));
         }
+        if let Some(write) = &dirty.root_write {
+            would.push_str(&format!(" root_write={write}"));
+        }
         // INC5: what the incremental layout path did with this relayout.
         if incremental_layout::mode() != incremental_layout::Mode::Off {
             if let Some(view) = self.views.get(&id) {
