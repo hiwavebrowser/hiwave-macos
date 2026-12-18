@@ -89,3 +89,42 @@ fn a_meta_referrer_that_script_inserts_applies_to_the_requests_after_it() {
     let origin = format!("http://127.0.0.1:{}/", server.port);
     assert_eq!(sent("/r/timer-fetch").as_deref(), Some(origin.as_str()));
 }
+
+/// META-REFERRER-STICKY: the policy a meta sets is kept when the meta goes, and the last one set in
+/// time wins over the last in the tree (Chrome 148, docs/diagnostics/2026-12-17/meta-referrer-sticky:
+/// `inserted-no-referrer-then-removed`, `inserted-before-parsed`).
+const STICKY: &str = r#"<!doctype html><html><head>
+<meta id="m0" name="referrer" content="unsafe-url">
+</head><body>
+<script>
+function make(policy) { var m = document.createElement('meta'); m.name = 'referrer'; m.content = policy; return m; }
+document.head.appendChild(make('no-referrer')).remove();
+fetch('/r/after-removed');
+// A fetch takes the policy when it leaves, after this turn's microtasks: the next step waits for a timer.
+setTimeout(function () {
+  document.head.insertBefore(make('origin'), document.head.firstChild);
+  document.head.appendChild(make('no-referrer')).remove();
+  document.head.insertBefore(make('unsafe-url'), document.head.firstChild);
+  fetch('/r/inserted-first');
+}, 10);
+</script></body></html>"#;
+
+#[test]
+fn a_meta_referrer_policy_is_kept_when_its_meta_goes_and_the_last_set_wins() {
+    let server = serve_byte_routes(vec![("/page?q=1", "text/html", STICKY.as_bytes().to_vec())]);
+    let (mut engine, id) = engine();
+    let page = format!("http://127.0.0.1:{}/page?q=1", server.port);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(id, Url::parse(&page).unwrap())).expect("load_url");
+    let sent = |path: &str| {
+        let served = server.served(path);
+        assert_eq!(served.len(), 1, "{path} went out once");
+        referer(&served[0].head)
+    };
+    // The inserted no-referrer was removed again: its policy holds (Chrome: none).
+    assert_eq!(sent("/r/after-removed"), None);
+    // unsafe-url, set last though first in the tree, wins over the no-referrer after it.
+    assert_eq!(sent("/r/inserted-first").as_deref(), Some(page.as_str()));
+    // And the engine's own subresource requests see the same policy.
+    assert_eq!(engine.subresource_referrer(id).policy, "unsafe-url".parse().unwrap());
+}

@@ -753,6 +753,13 @@ pub(crate) struct DirtySet {
     pub(crate) undeclared: HashSet<usize>,
     /// Why only a full restyle covers the writes, if so.
     pub(crate) full: Option<&'static str>,
+    /// For `full == root_or_body`: the first write that did it, as `tag:kind:attribute` (shapes
+    /// only: no value, no page text), so a hand-test log names the write.
+    pub(crate) root_write: Option<String>,
+    /// The index in the log of the record being placed, for `root_write`.
+    at: usize,
+    /// The record `mark` found a root or body change in.
+    root_at: Option<(usize, &'static str)>,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
@@ -761,7 +768,14 @@ const MAX_DIRTY_NODES: usize = 1 << 16;
 impl DirtySet {
     /// A set that covers everything, for `reason`.
     pub(crate) fn full(reason: &'static str) -> Self {
-        DirtySet { nodes: HashMap::new(), undeclared: HashSet::new(), full: Some(reason) }
+        DirtySet {
+            nodes: HashMap::new(),
+            undeclared: HashSet::new(),
+            full: Some(reason),
+            root_write: None,
+            at: 0,
+            root_at: None,
+        }
     }
 
     /// `full` or `subtree`: the path an incremental restyle would take.
@@ -803,9 +817,10 @@ impl DirtySet {
         if self.full.is_some() {
             return;
         }
-        if bits & (STYLE | SUBTREE_STYLE) != 0 && matches!(node.tag_name(), Some("html" | "body")) {
+        if let (true, Some(tag @ ("html" | "body"))) = (bits & (STYLE | SUBTREE_STYLE) != 0, node.tag_name()) {
             // Root and body changes take the full path (note §3.3).
             self.set_full("root_or_body");
+            self.root_at.get_or_insert((self.at, if tag == "html" { "html" } else { "body" }));
             return;
         }
         if self.nodes.len() >= MAX_DIRTY_NODES {
@@ -976,10 +991,11 @@ impl DirtySet {
         // their shadow trees is covered (and a tree attached since the last build has no index).
         let rebuilt: HashSet<usize> =
             log.records.iter().filter(|r| r.kind == MutationKind::Tree).map(|r| r.node).collect();
-        for record in &log.records {
+        for (at, record) in log.records.iter().enumerate() {
             if set.full.is_some() {
                 break;
             }
+            set.at = at;
             let Some(node) = document.get_node(NodeId::new(record.node)) else {
                 continue;
             };
@@ -1068,6 +1084,12 @@ impl DirtySet {
         }
         if set.full.is_some() {
             set.nodes.clear();
+        }
+        if let (Some("root_or_body"), Some((at, tag))) = (set.full, set.root_at) {
+            let record = &log.records[at];
+            let kind = format!("{:?}", record.kind).to_ascii_lowercase();
+            let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
+            set.root_write = Some(format!("{tag}:{kind}:{attr}"));
         }
         set
     }

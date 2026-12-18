@@ -2486,7 +2486,7 @@ pub(crate) async fn settle_keyed<T>(
 /// otherwise. Chrome 148's answers for the pinned strings are in
 /// `docs/diagnostics/2026-11-18/media_codecs_cft148.json`; RustKit differs where
 /// AVFoundation does (WebM / VP9), and for HLS (`application/vnd.apple.mpegurl`),
-/// which Pete kept out of Milestone 1.
+/// which the owner kept out of Milestone 1.
 pub(crate) fn can_play_type(mime: &str) -> &'static str {
     let mime = mime.trim();
     let essence = mime

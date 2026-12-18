@@ -1452,7 +1452,7 @@ fn handle_get_sidebar_width(state: &Arc<Mutex<AppState>>) -> IpcResponse {
         // The frontend hardcoded `sidebarOpen = false` and never consulted
         // this setting — it restored the WIDTH VALUE while keeping the panel
         // collapsed, then dutifully reported width 0 back. "Sidebar does not
-        // load at all" (Pete, live run 2026-08-05) was a sidebar that never
+        // load at all" (owner, live run 2026-08-05) was a sidebar that never
         // opened by default; settings.json said default_open=true the whole
         // time, and no message carried it across.
         "default_open": sidebar_open_at_startup(
@@ -1465,7 +1465,7 @@ fn handle_get_sidebar_width(state: &Arc<Mutex<AppState>>) -> IpcResponse {
 /// The test harnesses' sidebar switch: `closed` starts the sidebar closed,
 /// `open` starts it open, whatever settings.json says. Unset (or any other
 /// value), the saved `sidebar_default_open` decides, as it does for users.
-/// Measurements (tools/stress/run.py, tools/latency, scripts/pete-session.sh)
+/// Measurements (tools/stress/run.py, tools/latency, scripts/hand-session.sh)
 /// set `closed` so the sidebar's width and its UI work stay out of them.
 pub(crate) const TEST_SIDEBAR_ENV: &str = "HIWAVE_TEST_SIDEBAR";
 

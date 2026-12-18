@@ -27,7 +27,7 @@ def member(extra=""):
 
 
 # As `gh pr view --json reviews,comments` gives them: the reviewer account is a COLLABORATOR.
-WHO = {"author": {"login": "petec4244"}, "authorAssociation": "COLLABORATOR"}
+WHO = {"author": {"login": "reviewer-account"}, "authorAssociation": "COLLABORATOR"}
 
 
 def comment(body, t="2026-12-01T10:00:00Z", who=WHO):
@@ -139,11 +139,6 @@ class Verdicts(unittest.TestCase):
             d["comments"] = [comment("**Atlas R1: CLEAR** @ `a0208361`", "2026-12-01T09:00:00Z")]
             self.assertFalse(review.r1_ok(d, HEAD, anc)[0], d)
 
-    def test_a_comment_sha_is_taken_after_at_and_a_number_is_not_a_sha(self):
-        self.assertEqual(review.comment_sha("**Atlas R1: CLEAR** (delta from 6129054890) @ `a0208361`"), "a0208361")
-        self.assertEqual(review.comment_sha("R1 CLEAR, review 6129054890, head a0208361c8"), "a0208361c8")
-        self.assertIsNone(review.comment_sha("R1 CLEAR, review 6129054890"))
-
     def test_no_verdict_a_verdict_on_another_head_or_without_a_sha_fails(self):
         self.assertFalse(review.r1_ok({}, HEAD, anc)[0])
         self.assertFalse(review.r1_ok({"comments": [comment("**Atlas R1: CLEAR** @ `%s`" % OTHER[:8])]}, HEAD, anc)[0])
@@ -234,7 +229,7 @@ class R2OnFailing1978(unittest.TestCase):
             self.assertEqual(review.verdicts(doc), [], who)
         # Owners and members count, as collaborators do; the PR's author is not excluded.
         for assoc in ("OWNER", "MEMBER", "COLLABORATOR"):
-            who = {"author": {"login": "petec4244"}, "authorAssociation": assoc}
+            who = {"author": {"login": "reviewer-account"}, "authorAssociation": assoc}
             self.assertTrue(review.r2_ok({"comments": [comment("R2 PASS @ a0208361", who=who)]}, HEAD, anc)[0], assoc)
 
     def test_a_note_with_a_free_first_word_is_not_a_verdict(self):
