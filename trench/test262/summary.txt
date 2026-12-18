@@ -122,6 +122,6 @@ runs 103352  pass 98483 (95.29%)  not passing 4869
   test/staging/decorators                                     10/14      71.43%
   test/staging/explicit-resource-management                   54/105     51.43%
   test/staging/set-methods                                     6/6      100.00%
-  test/staging/sm                                           2497/2631    94.90%
+  test/staging/sm                                           2497/2631    94.91%
   test/staging/source-phase-imports                            2/4       50.00%
   test/staging/top-level-await                                 1/1      100.00%
