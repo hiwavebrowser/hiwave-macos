@@ -21,6 +21,11 @@
 #   - at most AFTERMATH_LANES jobs at once (default 3);
 #   - none starts while a timed run holds or waits for the machine (gate.busy / gate.handed in the sharing dir,
 #     see gate_busy.sh): the lanes drain so the timed run gets its quiet window;
+#   - none starts while the serial runner runs a batch gate (a job named AFTERMATH_LANES_GATE_JOBS, default a-gate*;
+#     LANE-YIELDS-TO-GATE 2026-12-18: lane job orc-1 overlapped gate 256's headless step, the load went to 8 and a
+#     byte-cap test failed). gate.busy does not cover it: a gate holds it only for its timed stages, not its crate
+#     suites. The signal is the serial runner's log: its last "run <name>", with no "done" and no runner start or
+#     stop after it, and no EXIT line in done/<name>.log yet;
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
@@ -36,6 +41,7 @@ export GATE_ARTIFACT_DIR="${GATE_ARTIFACT_DIR:-$GATE_STATE_DIR/artifacts}"
 Q="$GATE_QUEUE_DIR/lanes"; R="$Q/running"; D="$GATE_QUEUE_DIR/done"; L="$Q/lanes.log"
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
+SERIAL_LOG="$GATE_QUEUE_DIR/runner.log"; GATE_JOBS=${AFTERMATH_LANES_GATE_JOBS:-a-gate*}
 mkdir -p "$R" "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # LANE-FD-LIMIT: jobs inherit this runner's open-file limit. A macOS login shell has 256, and the engine's loopback
@@ -55,6 +61,15 @@ timed_holds() {   # 0 if a live timed run holds or waits for the machine
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
   done
   return 1
+}
+gate_job_running() {   # prints the serial runner's job and returns 0 if it is a batch gate still running
+  local last n
+  last=$(grep -E '^\[[^]]*\] (run |done |runner start|runner stop)' "$SERIAL_LOG" 2>/dev/null | tail -1)
+  case $last in *"] run "*) n=${last#*] run } ;; *) return 1 ;; esac
+  # shellcheck disable=SC2254  # GATE_JOBS is a pattern on purpose
+  case $n in $GATE_JOBS) ;; *) return 1 ;; esac
+  grep -q '^EXIT ' "$GATE_QUEUE_DIR/done/$n.log" 2>/dev/null && return 1
+  echo "$n"
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
   sysctl -n vm.loadavg | awk -v max="$LOAD_MAX" '{ exit !($2 + 0 >= max + 0) }'
@@ -116,6 +131,7 @@ while :; do
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run holds or waits for the machine"
+    [ -z "$why" ] && g=$(gate_job_running) && why="gate job $g is running"
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
