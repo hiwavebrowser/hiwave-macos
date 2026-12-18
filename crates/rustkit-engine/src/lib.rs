@@ -1215,6 +1215,8 @@ mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
 mod layer_frame_time_tests;
 #[cfg(all(test, feature = "headless"))]
+mod hover_miss_label_tests;
+#[cfg(all(test, feature = "headless"))]
 mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_paint_state_tests;
