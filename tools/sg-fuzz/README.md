@@ -7,7 +7,10 @@ A program is one expression, larger than a single block. It has `let` and
 `const`, functions, a closure, arrays, objects, bounded `for` loops (each
 limit is a literal 0..3), `try`/`catch`, string operations, `switch`,
 labelled `break` and `continue`, destructuring, spread, a template literal,
-a getter and a setter, a class, and a generator. The shell file is that
+a getter and a setter, a class, a generator, number formatting
+(`toFixed`, `toPrecision`, `toString` with a radix), `JSON.stringify`,
+strings with surrogate pairs, a stable `Array` sort, and `Date` from a
+fixed timestamp via `toISOString`. The shell file is that
 expression wrapped in `print`, which is the wrap `sg-diff` writes, so the
 saved `*_cases.json` replays there.
 Requires Python 3.11 or newer and Node 20 or newer.
