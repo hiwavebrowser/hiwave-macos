@@ -134,18 +134,26 @@ fn using_of_a_number_throws_type_error() {
 }
 
 #[test]
-fn await_using_in_a_classic_for_head_parses_in_an_async_function() {
+fn await_using_in_a_classic_for_head_is_a_syntax_error() {
     assert_eq!(
-        run("async function f() { for (await using x = null; false; ) {} return 'parsed'; } f().then(print);"),
-        "parsed\n# ok\n"
+        run("async function f() { for (await using x = null; false; ) {} }"),
+        "# throw SyntaxError\n"
     );
 }
 
 #[test]
-fn await_using_in_a_for_of_head_parses_in_an_async_function() {
+fn await_using_in_a_for_of_head_is_a_syntax_error() {
     assert_eq!(
-        run("async function f() { for (await using x of []) {} return 'parsed'; } f().then(print);"),
-        "parsed\n# ok\n"
+        run("async function f() { for (await using x of []) {} }"),
+        "# throw SyntaxError\n"
+    );
+}
+
+#[test]
+fn using_non_callable_dispose_names_the_symbol() {
+    assert_eq!(
+        run("try { using x = { [Symbol.dispose]: 1 }; print('ok'); } catch (e) { print(e.name, e.message); }"),
+        "TypeError Symbol(Symbol.dispose) is not a function\n# ok\n"
     );
 }
 
