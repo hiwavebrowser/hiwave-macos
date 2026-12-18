@@ -1996,43 +1996,52 @@ mod blocked_request_log_tests {
     use super::*;
     use std::sync::Mutex;
 
-    #[derive(Clone, Default)]
-    struct Buf(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Buf {
+    thread_local! {
+        /// The capture buffer of the test running on this thread, if it is capturing.
+        static CAPTURE: std::cell::RefCell<Option<Arc<Mutex<Vec<u8>>>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Writes to this thread's capture buffer, or nowhere.
+    struct ThreadCapture;
+    impl std::io::Write for ThreadCapture {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
+            CAPTURE.with(|c| {
+                if let Some(buf) = c.borrow().as_ref() {
+                    buf.lock().unwrap().extend_from_slice(bytes);
+                }
+            });
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Buf {
-        type Writer = Buf;
-        fn make_writer(&'a self) -> Buf {
-            self.clone()
-        }
-    }
 
     /// Everything logged, at any level, while `f` runs on this thread.
     ///
-    /// tracing caches each callsite's interest (and the global max level) across all live
-    /// dispatchers. Another test thread can register one of the loader's callsites, or drop
-    /// its own scoped dispatcher, while ours is being installed, and leave the callsite cached
-    /// as disabled: the capture then comes back empty (batch 248, once). Rebuilding the cache
-    /// once our dispatcher is the thread's default makes the capture see every callsite.
+    /// One global subscriber for the whole test binary, enabled at every level, whose writer
+    /// appends to the capturing thread's buffer. A scoped `with_default` subscriber is not
+    /// enough: tracing caches each callsite's interest and the max level across threads, and
+    /// with other tests emitting the loader's callsites with no subscriber, the capture came
+    /// back empty or without the blocked line (once in batch 248; 171 of 2,000 runs under
+    /// contention on aftermath, and rebuilding the interest cache inside the scope did not
+    /// help). With a single global subscriber every callsite is always enabled; only the
+    /// capturing thread's events reach a buffer, since fmt writes on the emitting thread.
     fn logged(f: impl FnOnce()) -> String {
-        let buf = Buf::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(buf.clone())
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::callsite::rebuild_interest_cache();
-            f()
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(|| ThreadCapture)
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .finish();
+            tracing::subscriber::set_global_default(subscriber).expect("no other global subscriber in rustkit-net's tests");
         });
-        let bytes = buf.0.lock().unwrap().clone();
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        CAPTURE.with(|c| *c.borrow_mut() = Some(buf.clone()));
+        f();
+        CAPTURE.with(|c| *c.borrow_mut() = None);
+        let bytes = buf.lock().unwrap().clone();
         String::from_utf8(bytes).unwrap()
     }
 
