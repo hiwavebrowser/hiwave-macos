@@ -4213,8 +4213,6 @@ FAIL	test/intl402/supportedLocalesOf-unicode-extensions-ignored.js	strict
 FAIL	test/language/arguments-object/10.6-13-a-2.js	sloppy
 FAIL	test/language/arguments-object/10.6-13-a-3.js	sloppy
 FAIL	test/language/destructuring/binding/keyed-destructuring-property-reference-target-evaluation-order-with-bindings.js	sloppy
-FAIL	test/language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js	sloppy
-FAIL	test/language/expressions/assignment/dstr/obj-rest-before-comma-invalid.js	strict
 FAIL	test/language/expressions/call/tco-call-args.js	strict
 FAIL	test/language/expressions/call/tco-member-args.js	strict
 FAIL	test/language/expressions/call/tco-non-eval-function-dynamic.js	sloppy
@@ -4589,10 +4587,6 @@ FAIL	test/language/statements/class/elements/escaped-set-field-asi-before-privat
 FAIL	test/language/statements/class/elements/syntax/valid/grammar-field-accessor.js	sloppy
 FAIL	test/language/statements/class/elements/syntax/valid/grammar-field-accessor.js	strict
 FAIL	test/language/statements/do-while/tco-body.js	strict
-FAIL	test/language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	sloppy
-FAIL	test/language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	strict
-FAIL	test/language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	sloppy
-FAIL	test/language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	strict
 FAIL	test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js	sloppy
 FAIL	test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js	strict
 FAIL	test/language/statements/for-of/head-await-using-fresh-binding-per-iteration.js	module

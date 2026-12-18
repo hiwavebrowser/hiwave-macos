@@ -29,6 +29,13 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn object_rest_before_a_comma_is_a_syntax_error() {
+    assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
+    assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
+    assert_eq!(run("var rest; for ({...rest,} of [{}]) ;"), "# throw SyntaxError\n");
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");
