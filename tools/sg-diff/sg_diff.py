@@ -4,8 +4,10 @@ An engine command is an argv prefix. The runner appends a file path. The file
 is the expression wrapped in `print`, so the shell records the value. The
 shell writes print entries, then `# ok` or `# throw <Name>`. Exit 0 is a
 result, including a program that threw. A timeout, any other exit, or more
-than a megabyte of output is an engine error. The same error on both sides is
-counted, not reported as a difference.
+than a megabyte of output, or stdout with no final `# ok` or `# throw <Name>`
+line, is an engine error. The same error on both sides is counted, not
+reported as a difference. Exit 0 only when every program ran on both shells
+and agreed. Exit 2 when nothing was compared or either error count is above 0.
 
     cargo build -p sg-engine
     python tools/sg-diff/sg_diff.py --left sg-shell --right node tools/sg/node_shell.js --corpus tools/parity_oracle
@@ -33,6 +35,15 @@ SAVE_BYTES = 64 * 1024
 def program(src: str) -> str:
     """Print the expression's completion value. The shell records the end."""
     return "print((\n" + src + "\n))\n"
+
+
+def _has_end(text: str) -> bool:
+    """True when stdout ends with `# ok` or `# throw <Name>`."""
+    lines = [line for line in text.splitlines() if line]
+    if not lines:
+        return False
+    end = lines[-1]
+    return end == "# ok" or end.startswith("# throw ")
 
 
 def clip(text: str) -> str:
@@ -112,7 +123,10 @@ def run_engine(cmd: list[str], src: str, timeout: float) -> tuple[str, str | Non
             _close_out(proc)
             return "", f"exit {rc}"
         _close_out(proc)
-        return data.decode("utf-8", "replace"), None
+        text = data.decode("utf-8", "replace")
+        if not _has_end(text):
+            return text, "no end line"
+        return text, None
     finally:
         if proc is not None and proc.poll() is None:
             _stop(proc)
@@ -210,6 +224,9 @@ def main(argv: list[str] | None = None) -> int:
             programs.extend(generate_eval_order(args.generate, generated / "eval_order_cases.json"))
         if args.limit:
             programs = programs[: args.limit]
+        if not programs:
+            print("no programs compared", file=sys.stderr)
+            return 2
         rows, summary = compare_programs(programs, args.left, args.right, args.timeout, args.out)
     finally:
         if generated is not None:
@@ -222,7 +239,11 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         print(json.dumps(row, ensure_ascii=False), file=out)
     print(json.dumps(summary), file=out)
-    return 1 if summary["differences"] else 0
+    if summary["differences"]:
+        return 1
+    if summary["both_errors"] or summary["engine_errors"]:
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

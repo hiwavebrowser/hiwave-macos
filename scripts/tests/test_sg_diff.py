@@ -26,8 +26,8 @@ sys.path.insert(0, str(TOOL))
 
 import sg_diff  # noqa: E402
 
-LEFT_TEXT = "left-value"
-RIGHT_TEXT = "right-value"
+LEFT_TEXT = "left-value\n# ok\n"
+RIGHT_TEXT = "right-value\n# ok\n"
 PROGRAM = {"source": "known", "name": "case", "js": "1+1"}
 
 
@@ -36,7 +36,7 @@ def engine_that_prints(text: str, directory: Path) -> list[str]:
     path.write_text(
         "import pathlib, sys\n"
         "pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')\n"
-        f"sys.stdout.write({text!r})\n",
+        f"sys.stdout.buffer.write({text!r}.encode('utf-8'))\n",
         encoding="utf-8",
     )
     return [sys.executable, str(path)]
@@ -130,7 +130,7 @@ class Report(unittest.TestCase):
             (root / "one_cases.json").write_text(
                 json.dumps({"cases": [{"name": "n", "js": "1"}]}), encoding="utf-8"
             )
-            cmd = engine_that_prints("same", root / "E")
+            cmd = engine_that_prints("same\n# ok\n", root / "E")
             script = TOOL / "sg_diff.py"
             proc = subprocess.run(
                 [sys.executable, str(script), "--left", *cmd, "--right", *cmd,
@@ -149,7 +149,7 @@ class Report(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "E").mkdir()
-            good = engine_that_prints("ok", root / "E")
+            good = engine_that_prints("ok\n# ok\n", root / "E")
             bad = [sys.executable, "-c", "import sys; sys.exit(3)"]
             rows, summary = sg_diff.compare_programs(
                 [{"source": "known", "name": "boom", "js": "1"}],
@@ -161,7 +161,7 @@ class Report(unittest.TestCase):
         self.assertEqual(summary["both_errors"], 0)
         self.assertEqual(summary["differences"], 1)
         self.assertEqual(rows[0]["left_error"], "exit 3")
-        self.assertEqual(rows[0]["right"], "ok")
+        self.assertEqual(rows[0]["right"], "ok\n# ok\n")
 
     def test_same_engine_error_is_not_a_difference(self):
         bad = [sys.executable, "-c", "import sys; sys.exit(3)"]
@@ -186,7 +186,7 @@ class Report(unittest.TestCase):
                     "sys.stdout.buffer.flush()\n"
                     "time.sleep(30)\n",
                 )
-                other = engine_that_prints("ok", root / "R")
+                other = engine_that_prints("ok\n# ok\n", root / "R")
                 started = time.monotonic()
                 rows, summary = sg_diff.compare_programs([PROGRAM], huge, other, timeout=3)
                 elapsed = time.monotonic() - started
@@ -205,13 +205,13 @@ class Report(unittest.TestCase):
                 root = Path(tmp)
                 (root / "L").mkdir()
                 (root / "R").mkdir()
-                left = engine_that_prints("a" * 100, root / "L")
-                right = engine_that_prints("b" * 100, root / "R")
+                left = engine_that_prints("a" * 100 + "\n# ok\n", root / "L")
+                right = engine_that_prints("b" * 100 + "\n# ok\n", root / "R")
                 rows, _summary = sg_diff.compare_programs([PROGRAM], left, right, timeout=5)
         finally:
             sg_diff.REPORT_CAP = old
-        self.assertEqual(rows[0]["left"], "a" * 16 + "…(100 bytes)")
-        self.assertEqual(rows[0]["right"], "b" * 16 + "…(100 bytes)")
+        self.assertEqual(rows[0]["left"], "a" * 16 + "…(106 bytes)")
+        self.assertEqual(rows[0]["right"], "b" * 16 + "…(106 bytes)")
 
     def test_out_saves_programs_and_drops_the_rest(self):
         old_files = getattr(sg_diff, "SAVE_FILES", 200)
@@ -237,8 +237,8 @@ class Report(unittest.TestCase):
                     encoding="utf-8",
                 )
                 (root / "F").mkdir()
-                left = engine_that_prints("L", root / "E")
-                right = engine_that_prints("R", root / "F")
+                left = engine_that_prints("L\n# ok\n", root / "E")
+                right = engine_that_prints("R\n# ok\n", root / "F")
                 buf = io.StringIO()
                 with redirect_stdout(buf):
                     rc = sg_diff.main(
@@ -339,7 +339,7 @@ class Report(unittest.TestCase):
             gen.mkdir()
             real = sg_diff.tempfile.mkdtemp
             sg_diff.tempfile.mkdtemp = lambda *args, **kwargs: str(gen)
-            cmd = engine_that_prints("same", root / "E")
+            cmd = engine_that_prints("same\n# ok\n", root / "E")
             try:
                 with redirect_stdout(io.StringIO()):
                     rc = sg_diff.main(

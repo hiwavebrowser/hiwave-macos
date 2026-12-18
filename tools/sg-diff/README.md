@@ -27,12 +27,15 @@ directory when the run ends. `--limit N` stops after N programs. `--out DIR`
 writes each differing program as `<source>-<name>.js`, at most 200 files and
 64 KB each. The summary counts how many were saved and how many were dropped.
 
-A shell that exits non-zero, times out, or writes more than a megabyte is an
-engine error. The cap is applied while reading, and that process is killed.
-The same error on both sides is `both_errors`, not a difference. Reported
-stdout longer than 4 KB is cut, with a `…(N bytes)` marker.
+A shell that exits non-zero, times out, writes more than a megabyte, or
+finishes without a final `# ok` or `# throw <Name>` line is an engine error.
+The cap is applied while reading, and that process is killed. The same error
+on both sides is `both_errors`, not a difference. Reported stdout longer than
+4 KB is cut, with a `…(N bytes)` marker.
 
-Exit 0 when the shells agree. Exit 1 when any difference was reported.
+Exit 0 only when every program ran on both shells and agreed. Exit 1 when any
+difference was reported. Exit 2 when no program was compared, or when
+`both_errors` or `engine_errors` is above 0.
 
 The tool lives under `tools/sg-diff/`, which the `tools/sg-*/` gitignore
 exception already keeps. CI runs `scripts/tests/test_sg_diff.py` without
