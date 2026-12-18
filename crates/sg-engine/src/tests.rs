@@ -41,6 +41,18 @@ fn sloppy_arguments_callee_caller_is_the_calling_function() {
 }
 
 #[test]
+fn function_prototype_caller_keeps_the_throw_type_error_accessor() {
+    assert_eq!(
+        run("var caller = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'); var args = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); print(caller.get === args.get, caller.set === args.set, caller.get === caller.set);"),
+        "true true true\n# ok\n"
+    );
+    assert_eq!(
+        run("function f() { print(f.caller === g); } function g() { f(); } g();"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
 fn a_thrown_non_error_is_uncaught() {
     assert_eq!(run("throw 1;"), "# throw Uncaught\n");
     assert_eq!(run("throw 'text: with a colon';"), "# throw Uncaught\n");
