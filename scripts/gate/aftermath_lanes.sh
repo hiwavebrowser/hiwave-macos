@@ -66,6 +66,9 @@ timed_holds() {   # 0 if a live timed run holds or waits for the machine
   return 1
 }
 SERIAL_PID=""   # the pid of the serial runner's last "runner start", kept between polls
+SERIAL_STALE="" # a cached pid found dead and re-read from the whole log for: not re-read again until a new start
+serial_runner_alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -ww -o command= -p "$1" 2>/dev/null | grep -q 'aftermath_runner\.sh'; }
+serial_start_pid() { sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' "$SERIAL_LOG" 2>/dev/null | tail -1; }
 GATE_JOB=""     # set by gate_job_running: the batch gate the serial runner is running
 # Called in this shell, never in $(...): a subshell would lose SERIAL_PID and read the whole log every poll
 # (delta R2 6414930895 on #2056). The gate's name comes back in GATE_JOB.
@@ -76,7 +79,7 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
   p=$(printf '%s\n' "$recent" | sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' | tail -1)
   if [ -n "$p" ]; then SERIAL_PID=$p
   elif [ -z "$SERIAL_PID" ]; then   # once, when the start is older than the tail: read the whole log for it
-    SERIAL_PID=$(sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' "$SERIAL_LOG" 2>/dev/null | tail -1)
+    SERIAL_PID=$(serial_start_pid)
   fi
   last=$(printf '%s\n' "$recent" | grep -E '^\[[^]]*\] (run |done |runner start|runner stop)' | tail -1)
   case $last in *"] run "*) n=${last#*] run } ;; *) return 1 ;; esac
@@ -84,8 +87,13 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
   case $n in $GATE_JOBS) ;; *) return 1 ;; esac
   grep -q '^EXIT ' "$GATE_QUEUE_DIR/done/$n.log" 2>/dev/null && return 1
   # The runner that started it must still be running: a dead pid, or one reused by another process, holds nothing.
-  [ -n "$SERIAL_PID" ] && kill -0 "$SERIAL_PID" 2>/dev/null || return 1
-  ps -ww -o command= -p "$SERIAL_PID" 2>/dev/null | grep -q 'aftermath_runner\.sh' || return 1
+  # A cached pid that is dead may be stale: the runner restarted and its new start scrolled out of the tail before
+  # this poll (R2 6415070282 on #2056). Then the whole log is read once more for the newest start.
+  if ! serial_runner_alive "$SERIAL_PID" && [ "$SERIAL_STALE" != "$SERIAL_PID" ]; then
+    SERIAL_STALE=$SERIAL_PID
+    SERIAL_PID=$(serial_start_pid)
+  fi
+  serial_runner_alive "$SERIAL_PID" || return 1
   GATE_JOB=$n
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
