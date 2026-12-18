@@ -116,3 +116,35 @@ fn a_job_that_replaces_the_reader_functions_changes_nothing() {
         "kept\n# throw RangeError\n"
     );
 }
+
+#[test]
+fn using_calls_symbol_dispose_at_block_exit() {
+    assert_eq!(
+        run("var resource = { disposed: false }; resource[Symbol.dispose] = function () { this.disposed = true; }; { using x = resource; } print(resource.disposed);"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
+fn using_of_a_number_throws_type_error() {
+    assert_eq!(
+        run("try { using x = 1; print('ok'); } catch (e) { print(e.name); }"),
+        "TypeError\n# ok\n"
+    );
+}
+
+#[test]
+fn await_using_in_a_classic_for_head_parses_in_an_async_function() {
+    assert_eq!(
+        run("async function f() { for (await using x = null; false; ) {} return 'parsed'; } f().then(print);"),
+        "parsed\n# ok\n"
+    );
+}
+
+#[test]
+fn await_using_in_a_for_of_head_parses_in_an_async_function() {
+    assert_eq!(
+        run("async function f() { for (await using x of []) {} return 'parsed'; } f().then(print);"),
+        "parsed\n# ok\n"
+    );
+}
