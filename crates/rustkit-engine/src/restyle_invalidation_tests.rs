@@ -1214,3 +1214,23 @@ fn an_append_to_a_body_that_keeps_a_child_is_not_the_full_path_under_an_empty_ru
     let (set, _) = check(empty, "document.body.appendChild(document.createElement('div'));");
     assert_eq!(set.full, Some("root_or_body"), "{set:?}");
 }
+
+/// BODY-CHILDLIST: a child-list write that still makes the root_or_body full path names which of the
+/// three ways did it (`full_path=` of the relayout log line): `a` a `:has()` subject on html or body,
+/// `b` an `:empty` rule on a parent that was empty, `c` a write that replaced html's children.
+/// Run by the headless engine suite.
+#[test]
+fn a_child_list_full_names_the_path_that_caused_it() {
+    let page = |css: &str| {
+        format!("<!DOCTYPE html><html><head><style>{css}</style></head><body><p id=\"p1\">a</p></body></html>")
+    };
+    let add = "var x = document.createElement('div'); document.body.appendChild(x);";
+    let (set, _) = check(&page("body:has(.modal){overflow:hidden}"), add);
+    assert_eq!((set.full, set.full_path), (Some("root_or_body"), Some("a")), "{set:?}");
+    let (set, _) = check("<!DOCTYPE html><html><head><style>body:empty{display:none}</style></head><body></body></html>",
+        "document.body.appendChild(document.createElement('div'));");
+    assert_eq!((set.full, set.full_path), (Some("root_or_body"), Some("b")), "{set:?}");
+    // No child-list cause, no path.
+    let (set, _) = check(PAGE, "document.body.classList.add('dark');");
+    assert_eq!(set.full_path, None, "{set:?}");
+}
