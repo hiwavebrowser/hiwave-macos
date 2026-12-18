@@ -341,6 +341,12 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .build();
 
         prototype.set_prototype(Some(realm.intrinsics().constructors().object().prototype()));
+
+        // HIWAVE PATCH (function-caller): one getter per realm. The getter
+        // reads `this`, so every sloppy ordinary constructor can share it.
+        BuiltInBuilder::callable_with_intrinsic::<CallerGetter>(realm, Self::get_caller)
+            .name(js_string!("get caller"))
+            .build();
     }
 
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -497,16 +503,12 @@ impl BuiltInFunctionObject {
         let allowed = function
             .downcast_ref::<OrdinaryFunction>()
             .is_some_and(|ordinary| {
-                !ordinary.code.strict()
-                    && ordinary.code.is_ordinary()
-                    && function.is_constructor()
+                !ordinary.code.strict() && ordinary.code.is_ordinary() && function.is_constructor()
             });
         if !allowed {
             return;
         }
-        let getter = BuiltInBuilder::callable(context.realm(), Self::get_caller)
-            .name(js_string!("get caller"))
-            .build();
+        let getter = context.intrinsics().objects().caller_getter();
         let setter = context.intrinsics().objects().throw_type_error();
         function
             .define_property_or_throw(
@@ -1111,6 +1113,21 @@ impl BuiltInFunctionObject {
     #[allow(clippy::unnecessary_wraps)]
     fn prototype(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::undefined())
+    }
+}
+
+/// Shared `get caller` intrinsic for one realm.
+///
+/// HIWAVE PATCH (function-caller): sloppy ordinary constructors install this
+/// same getter. The lookup uses the receiver, so one function is enough.
+#[derive(Debug, Clone, Copy)]
+struct CallerGetter;
+
+impl IntrinsicObject for CallerGetter {
+    fn init(_realm: &Realm) {}
+
+    fn get(intrinsics: &Intrinsics) -> JsObject {
+        intrinsics.objects().caller_getter().into()
     }
 }
 
