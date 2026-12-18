@@ -82,7 +82,12 @@ def _extra(rng: random.Random, k: int) -> list[str]:
 
 
 def _kinds(rng: random.Random) -> list[str]:
-    """Statements every program carries. Loop limits stay a literal 0..3."""
+    """Statements every program carries. Loop limits stay a literal 0..3.
+
+    Number, JSON, surrogate, sort, and Date edges stay in every program so a
+    corpus run covers the ranges where engines have historically disagreed.
+    Throws from those edges are caught, so the program still returns a value.
+    """
     n = rng.randrange(0, 4)
     m = rng.randrange(0, 4)
     add = rng.randint(0, 3)
@@ -150,13 +155,39 @@ def _kinds(rng: random.Random) -> list[str]:
         "  acc = acc + surr.length + surr.charCodeAt(0) + surr.codePointAt(0);",
         '  let lone = "\\uD83D";',
         "  acc = acc + lone.length + lone.charCodeAt(0);",
+        "  acc = acc + JSON.stringify(lone).length;",
         f"  let ranked = [{{k: acc % 2, i: 0}}, {{k: 0, i: 1}}, {{k: 1, i: 2}}, {{k: {rng.randrange(0, 3)}, i: 3}}];",
         "  ranked.sort(function (a, b) { return a.k - b.k; });",
         "  acc = acc + ranked[0].i + ranked[1].i + ranked[2].i + ranked[3].i;",
+        "  let mixed = [3, 1, 2, 0];",
+        "  mixed.sort(function () { return 1; });",
+        "  acc = acc + mixed[0] + mixed[1] + mixed[2] + mixed[3];",
         f"  let stamp = new Date({rng.choice([0, 86400000, 1577836800000])});",
         "  acc = acc + stamp.toISOString().length;",
         "  let epoch = new Date(0);",
         '  acc = acc + (epoch.toISOString() === "1970-01-01T00:00:00.000Z" ? 1 : 0);',
+        "  try {",
+        "    acc = acc + (1).toFixed(101).length;",
+        "  } catch (e) {",
+        '    acc = acc + (e.name === "RangeError" ? 3 : 4);',
+        "  }",
+        "  try {",
+        "    acc = acc + (1).toPrecision(0).length;",
+        "  } catch (e) {",
+        '    acc = acc + (e.name === "RangeError" ? 5 : 6);',
+        "  }",
+        "  acc = acc + (1e21).toFixed(2).length;",
+        '  acc = acc + ((-0).toString() === "0" ? 1 : 0);',
+        "  acc = acc + (Object.is(-0, 0) ? 0 : 1);",
+        "  acc = acc + (5e-324).toString().length;",
+        "  acc = acc + (NaN).toFixed(2).length;",
+        "  acc = acc + String(9007199254740991).length + String(9007199254740992).length + String(9007199254740993).length;",
+        "  acc = acc + (1.005).toFixed(2).length;",
+        "  try {",
+        "    acc = acc + new Date(8.64e15 + 1).toISOString().length;",
+        "  } catch (e) {",
+        '    acc = acc + (e.name === "RangeError" ? 7 : 8);',
+        "  }",
     ]
 
 
