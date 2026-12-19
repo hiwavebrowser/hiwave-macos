@@ -57,7 +57,9 @@ starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes 
   et=$(etime_s "$p") || return 1
   [ $(( et + 1 )) -ge "$age" ]   # 1 s for the two clocks' rounding
 }
-blocked() { if held; then why=busy; elif starved; then why=yield; else return 1; fi; }
+# starved first: a run in its settle (gate.busy up) that has also waited 20+ min must see ci.yield.*, not ci.waiting.*,
+# or it backs off for one more settle (R1 6412787729 nit).
+blocked() { if starved; then why=yield; elif held; then why=busy; else return 1; fi; }
 # Claim, then look again: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.* (or a
 # ci.yield.*), so claiming before the last check closes the gap between "gate.busy gone" and "CI marked busy". The
 # claim is made only when the way looks clear, so a waiting job does not flash ci.busy.* on every poll.
