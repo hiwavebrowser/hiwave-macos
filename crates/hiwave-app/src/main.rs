@@ -6092,8 +6092,9 @@ fn main() {
                         if cookies {
                             #[cfg(all(target_os = "macos", feature = "rustkit"))]
                             if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
-                                view.clear_cookies();
-                                cleared.push("cookies");
+                                if view.clear_cookies() {
+                                    cleared.push("cookies");
+                                }
                             }
                         }
 

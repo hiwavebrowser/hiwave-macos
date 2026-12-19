@@ -1,4 +1,4 @@
-//! CLEAR-DATA-COOKIES: clearing browsing data with "Cookies and site data"
+//! CLEAR-DATA-COOKIES: clearing browsing data with "Cookies"
 //! empties the content engine's cookie jar, so the next request sends none
 //! (R1 nit 5 on #1828: the clear-data path never touched cookies). Both
 //! threading modes: the content thread (the app's default) and the inline
@@ -91,7 +91,7 @@ fn clearing_cookies_empties_the_jar() {
         load_url(&view, &format!("{base}/echo1"), "/echo1");
         assert_eq!(echoed(&view), "sid=signed-in", "content_thread={content_thread}: the cookie was kept");
 
-        view.clear_cookies();
+        assert!(view.clear_cookies(), "content_thread={content_thread}: the clear was sent");
         load_url(&view, &format!("{base}/echo2"), "/echo2");
         assert_eq!(echoed(&view), "none", "content_thread={content_thread}: the jar was cleared");
     }
