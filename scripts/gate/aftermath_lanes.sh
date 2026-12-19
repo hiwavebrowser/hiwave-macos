@@ -109,7 +109,9 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
 gate_wanted() {   # prints the first queued lane job the running gate ($GATE_JOB) names as one it waits on; 1 if none
   local f="$GATE_WAITS/$GATE_JOB" w
   [ -n "$GATE_JOB" ] && [ -r "$f" ] || return 1
-  while read -r w; do
+  # A last line with no newline still counts, and a CRLF line loses its "\r" (R2 6420617411 on #2065).
+  while IFS= read -r w || [ -n "$w" ]; do
+    w=${w%$'\r'}
     case $w in ''|*/*|.*) continue ;; esac   # a bare job name only
     [ -e "$Q/$w.cmd" ] && { echo "$Q/$w.cmd"; return 0; }
   done < "$f"
