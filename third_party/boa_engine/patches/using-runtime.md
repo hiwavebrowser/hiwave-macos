@@ -25,7 +25,9 @@ that block has no runtime environment. `null` and `undefined` are unused. A non-
 object with no callable `Symbol.dispose`, is a `TypeError`. A throw from the body still disposes,
 and a later disposer throw is chained as `SuppressedError`, including when the body already threw.
 A throw from a callee still disposes the caller's `using` stacks. `break`, `continue`, `return`, and a
-caught throw dispose the stacks opened inside the jump or the handler. A `using` binding is
+caught throw dispose the stacks opened inside the jump or the handler. A return records
+`DisposeScopes` only when the dispose count is greater than zero, so an ordinary
+`return` with no open `using` stack still uses the `ReturnRegister` fast path. A `using` binding is
 immutable, so an assignment to it is a `TypeError`.
 
 A `for (using x of ...)` body handler is pushed before that iteration's dispose stack, so a body
@@ -64,7 +66,7 @@ caught, that a body throw plus a disposer throw is a `SuppressedError` that keep
 that generator `return(9)` keeps the value after disposal, that a generator `return(3)` through
 `finally` keeps the value, that an async generator `return(9)` keeps the value, and that
 `for (using = 0; ; )`, `for (using in ...)`, `for (using of ...)`, and `for (using(); ; )`
-keep `using` as an identifier, and `for (using x; ; )` is a SyntaxError. Chrome 159.0.8154.108 agrees on
+keep `using` as an identifier, and `for (using x; ; )` is a SyntaxError, and that a `return` still disposes a function-body `using`, including a `return` from inside a loop. Chrome 159.0.8154.108 agrees on
 the runtime cases, on last-to-first order, on dispose after `break`, `continue`, `return`, and a
 throw, and on `for (using x of ...)` disposing each iteration. Chrome still parses the
 `await using` for heads. `crates/rustkit-js/tests/using_bindings.rs` now holds the

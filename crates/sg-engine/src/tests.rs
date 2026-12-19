@@ -283,3 +283,15 @@ fn using_in_a_classic_for_head_requires_an_initializer() {
         "# throw SyntaxError\n"
     );
 }
+
+#[test]
+fn using_still_disposes_on_return() {
+    assert_eq!(
+        run("var resource = { disposed: false }; resource[Symbol.dispose] = function () { this.disposed = true; }; function f() { using x = resource; return 1; } print(f()); print(resource.disposed);"),
+        "1\ntrue\n# ok\n"
+    );
+    assert_eq!(
+        run("var resource = { disposed: false }; resource[Symbol.dispose] = function () { this.disposed = true; }; function f() { using x = resource; for (var i = 0; i < 1; i++) { return 2; } } print(f()); print(resource.disposed);"),
+        "2\ntrue\n# ok\n"
+    );
+}
