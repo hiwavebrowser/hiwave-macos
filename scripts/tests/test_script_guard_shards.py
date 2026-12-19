@@ -68,7 +68,7 @@ def test_the_job_is_a_matrix_of_the_shards_both_runners_use():
     loop = next(r for r in runs if 'python3 "$t"' in r)
     pytest = next(r for r in runs if "-m pytest" in r and "scripts/tests" in r)
     for body in (loop, pytest):
-        assert "scripts/maint/guard_shards.py" in body and "matrix.shard" in body, body
+        assert f"scripts/maint/guard_shards.py ${{{{ matrix.shard }}}} {gs.SHARDS} " in body, body
         assert "scripts/tests/test_*.py" in body, "globbed, so a new guard joins CI by existing"
 
 
