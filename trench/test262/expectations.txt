@@ -4557,9 +4557,6 @@ FAIL	test/language/statements/switch/tco-dftl-body.js	strict
 FAIL	test/language/statements/try/tco-catch-finally.js	strict
 FAIL	test/language/statements/try/tco-catch.js	strict
 FAIL	test/language/statements/try/tco-finally.js	strict
-FAIL	test/language/statements/using/syntax/using-declaring-let-split-across-two-lines.js	sloppy
-FAIL	test/language/statements/using/syntax/using-invalid-arraybindingpattern-does-not-break-element-access.js	sloppy
-FAIL	test/language/statements/using/syntax/using-invalid-arraybindingpattern-does-not-break-element-access.js	strict
 FAIL	test/language/statements/while/tco-body.js	strict
 FAIL	test/language/statements/with/get-binding-value-call-with-proxy-env.js	sloppy
 FAIL	test/language/statements/with/get-binding-value-idref-with-proxy-env.js	sloppy
