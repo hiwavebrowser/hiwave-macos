@@ -5407,6 +5407,7 @@ name = "rustkit-common"
 version = "0.1.0"
 dependencies = [
  "backtrace",
+ "sys-locale",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -5546,6 +5547,7 @@ dependencies = [
  "rustkit-common",
  "rustls",
  "rustls-native-certs",
+ "ruzstd",
  "thiserror 1.0.69",
  "tokio",
  "tokio-native-tls",
@@ -5661,6 +5663,7 @@ dependencies = [
  "http",
  "mime",
  "mime_guess",
+ "rustkit-common",
  "rustkit-http",
  "serde",
  "serde_json",
@@ -5870,6 +5873,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6050,6 +6062,41 @@ dependencies = [
  "nodrop",
  "stable_deref_trait",
 ]
+
+[[package]]
+name = "sg-bench"
+version = "0.1.0"
+
+[[package]]
+name = "sg-builtins"
+version = "0.1.0"
+
+[[package]]
+name = "sg-bytecode"
+version = "0.1.0"
+
+[[package]]
+name = "sg-engine"
+version = "0.1.0"
+dependencies = [
+ "rustkit-js",
+]
+
+[[package]]
+name = "sg-heap"
+version = "0.1.0"
+
+[[package]]
+name = "sg-object"
+version = "0.1.0"
+
+[[package]]
+name = "sg-value"
+version = "0.1.0"
+
+[[package]]
+name = "sg-vm"
+version = "0.1.0"
 
 [[package]]
 name = "sha2"
@@ -6378,6 +6425,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -6935,6 +6991,12 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "typenum"

@@ -243,7 +243,7 @@ fn can_play_type_answers() {
     ))
     .unwrap();
     // Differences: WebM and VP9 (AVFoundation does not play WebM), AV1 (not on every
-    // Mac this runs on), HLS (kept out of Milestone 1 by Pete).
+    // Mac this runs on), HLS (kept out of Milestone 1 by the owner).
     let ours: &[(&str, &str)] = &[
         ("video/webm", ""),
         ("video/webm; codecs=\"vp9\"", ""),

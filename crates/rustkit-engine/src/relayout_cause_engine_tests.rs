@@ -188,7 +188,7 @@ fn a_scroll_with_no_write_lays_nothing_out() {
 fn an_observer_callback_write_is_counted_under_its_trigger() {
     let (mut engine, view, _server, _rt) = load(tall(
         "new IntersectionObserver(function (es) { es.forEach(function (e) { \
-           if (e.isIntersecting) document.getElementById('t').setAttribute('data-seen', '1'); \
+           if (e.isIntersecting) document.getElementById('t').style.width = '73px'; \
          }); }).observe(document.getElementById('below'));",
     ));
     let before = stats(&engine, view).by_cause.get("observer_callback");
@@ -201,6 +201,64 @@ fn an_observer_callback_write_is_counted_under_its_trigger() {
         Some(RelayoutCause::Scroll),
         "the scroll ran the observer"
     );
+}
+
+#[test]
+fn observer_metadata_on_scroll_does_not_redraw_or_leak_a_pending_cause() {
+    let (mut engine, view, _server, _rt) = load(tall(
+        "new IntersectionObserver(function (es) { if (es[0].isIntersecting) { \
+            var t = document.getElementById('t'); t.dataset.seen = '1'; t.setAttribute('aria-label','seen'); \
+         }}).observe(document.getElementById('below'));",
+    ));
+    let before = stats(&engine, view).relayouts;
+    let generation = engine.views[&view].frame_generation;
+    assert!(engine.scroll_view(view, 0.0, -900.0).unwrap());
+    assert_eq!(stats(&engine, view).relayouts, before);
+    assert_eq!(engine.views[&view].frame_generation, generation);
+    assert!(engine.views[&view].relayout_pending.is_empty());
+    let got = engine.execute_script(view, "document.getElementById('t').getAttribute('aria-label')").unwrap();
+    assert_eq!(got, "String(\"seen\")");
+}
+
+#[test]
+fn a_scroll_listener_reuses_a_forced_layout_and_keeps_further_scroll_guarded() {
+    // The reuse itself is under test, whatever RUSTKIT_FORCED_REUSE says (`verify` builds in full).
+    // Reset on drop, so a failed assertion below does not leave `On` set for the next test on
+    // this thread.
+    struct ForcedReuseOn;
+    impl Drop for ForcedReuseOn {
+        fn drop(&mut self) {
+            crate::forced_reuse::set_mode_for_test(None);
+        }
+    }
+    crate::forced_reuse::set_mode_for_test(Some(crate::forced_reuse::Mode::On));
+    let _reset = ForcedReuseOn;
+    let (mut engine, view, _server, _rt) = load(tall(
+        "window.addEventListener('scroll', function () { var t = document.getElementById('t'); \
+            t.style.width = scrollY + 'px'; window.readWidth = t.offsetWidth; \
+            if (scrollY === 100) window.scrollTo(0, 115); });",
+    ));
+    let before = engine.views[&view].lay.forced_reuses.get();
+    assert!(engine.scroll_view(view, 0.0, -50.0).unwrap());
+    assert_eq!(engine.views[&view].lay.forced_reuses.get(), before + 1);
+    assert_eq!(engine.execute_script(view, "String(readWidth)").unwrap(), "String(\"50\")");
+    assert!(engine.scroll_view(view, 0.0, -50.0).unwrap());
+    assert_eq!(engine.views[&view].lay.forced_reuses.get(), before + 1);
+    assert_eq!(engine.get_scroll_offset(view).unwrap().1, 115.0);
+}
+
+#[test]
+fn a_scroll_listener_can_repaint_after_the_first_write() {
+    let (mut engine, view, _server, _rt) = load(tall(
+        "window.addEventListener('scroll', function () { document.getElementById('t').style.backgroundColor = \
+            scrollY < 80 ? 'red' : 'blue'; });",
+    ));
+    assert!(engine.scroll_view(view, 0.0, -50.0).unwrap());
+    let before = stats(&engine, view).layouts_skipped;
+    assert!(engine.scroll_view(view, 0.0, -50.0).unwrap());
+    assert_eq!(stats(&engine, view).layouts_skipped, before + 1);
+    assert_eq!(engine.execute_script(view, "getComputedStyle(document.getElementById('t')).backgroundColor").unwrap(),
+        "String(\"rgb(0, 0, 255)\")");
 }
 
 #[test]

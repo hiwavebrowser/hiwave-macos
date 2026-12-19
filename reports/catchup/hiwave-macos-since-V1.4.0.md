@@ -72,7 +72,7 @@ Merged PRs are listed in full, with links, in the appendix. Highlights by area:
 | **Total** | **227** |
 
 **Contributors.**
-- PR authors: `petec4244` (217 PRs) and `cursor[bot]` (10 PRs).
+- PR authors: `reviewer-account` (217 PRs) and `cursor[bot]` (10 PRs).
 - Commit identities in the range: the owner's identities (1,174 commits), Atlas (39), Claude (46), Cursor Agent (22).
 - `Co-Authored-By` trailers name Claude models on 908 commits. 572 commits carry a `Claude-Session` trailer.
 - Seats: commit authorship identifies only Atlas. PR text names Prometheus as the usual first reviewer (R1) and Athena, Talos, Pollux and Castor as reviewers or port leads. Seat attribution for most commits cannot be determined from the repository.

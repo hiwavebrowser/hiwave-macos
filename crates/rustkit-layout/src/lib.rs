@@ -30,6 +30,9 @@ pub mod path_data;
 pub mod scroll;
 pub mod table;
 mod pass_memo;
+mod retained_text;
+mod panel;
+pub use panel::PaintCommands;
 pub mod text;
 mod text_memo;
 
@@ -1009,7 +1012,7 @@ pub enum Position {
 pub use rustkit_css::{Clear, Float};
 
 /// Offset values for positioned elements.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PositionOffsets {
     pub top: Option<f32>,
     pub right: Option<f32>,
@@ -1652,7 +1655,7 @@ impl Dimensions {
 }
 
 /// Type of layout box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BoxType {
     /// Block-level box.
     Block,
@@ -1794,7 +1797,7 @@ fn list_box_row_height(font_size: f32) -> f32 {
 }
 
 /// Stacking context for z-index ordering.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StackingContext {
     /// Z-index value (0 for auto).
     pub z_index: i32,
@@ -2018,6 +2021,43 @@ fn is_zero_length(l: &Length) -> bool {
     }
 }
 
+/// Layout snapshots share the large computed style until a pass actually
+/// changes it. The saved pre-layout tree must never observe those writes.
+#[derive(Clone, PartialEq)]
+pub struct LayoutStyle(std::sync::Arc<ComputedStyle>);
+
+impl From<ComputedStyle> for LayoutStyle {
+    fn from(style: ComputedStyle) -> Self {
+        Self(std::sync::Arc::new(style))
+    }
+}
+
+impl From<Box<ComputedStyle>> for LayoutStyle {
+    fn from(style: Box<ComputedStyle>) -> Self {
+        Self(style.into())
+    }
+}
+
+impl std::ops::Deref for LayoutStyle {
+    type Target = ComputedStyle;
+
+    fn deref(&self) -> &ComputedStyle {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LayoutStyle {
+    fn deref_mut(&mut self) -> &mut ComputedStyle {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl std::fmt::Debug for LayoutStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
 /// A layout box in the layout tree.
 #[derive(Debug, Clone)]
 pub struct LayoutBox {
@@ -2025,10 +2065,8 @@ pub struct LayoutBox {
     pub box_type: BoxType,
     /// Computed dimensions.
     pub dimensions: Dimensions,
-    /// Computed style. Boxed: a style is ~1.5 KB, and a layout box is moved
-    /// by value many times while the tree is built (returns, `Vec` pushes
-    /// and regrowth), so an inline style made every move a ~2 KB copy.
-    pub style: Box<ComputedStyle>,
+    /// Shared across snapshots, copied on the first write.
+    pub style: LayoutStyle,
     /// Child boxes.
     pub children: Vec<LayoutBox>,
     /// CSS position property.
@@ -2056,7 +2094,8 @@ pub struct LayoutBox {
     /// Identity of the originating DOM element, or `None` for anonymous and
     /// text boxes (which have no element and are excluded from oracle joins).
     /// Kept in lockstep with `element_id`; see `ElementIdentity`.
-    pub identity: Option<Box<ElementIdentity>>,
+    /// Tree snapshots share the selector path and tag until a rename or renumber.
+    pub identity: Option<std::sync::Arc<ElementIdentity>>,
     /// Resolved `href` when this box came from an `<a href>`. Hit testing
     /// reports the nearest such ancestor so a click on a link's text (or on
     /// an image inside it) navigates, without the hit path needing DOM
@@ -2351,7 +2390,7 @@ enum LineBaseline {
 
 impl LayoutBox {
     /// Create a new layout box.
-    pub fn new(box_type: BoxType, style: impl Into<Box<ComputedStyle>>) -> Self {
+    pub fn new(box_type: BoxType, style: impl Into<LayoutStyle>) -> Self {
         Self {
             box_type,
             dimensions: Dimensions::default(),
@@ -2713,7 +2752,18 @@ impl LayoutBox {
     /// has neither. Callers must NOT call this for anonymous or text boxes.
     pub fn set_identity(&mut self, identity: ElementIdentity) {
         self.element_id = Some(identity.element_id);
-        self.identity = Some(Box::new(identity));
+        self.identity = Some(std::sync::Arc::new(identity));
+    }
+
+    /// Renumber one element without changing an earlier snapshot. Anonymous
+    /// boxes retain their lack of an identity.
+    pub fn renumber(&mut self, number: usize) {
+        if let Some(identity) = &mut self.identity {
+            if identity.element_id != number {
+                std::sync::Arc::make_mut(identity).element_id = number;
+            }
+            self.element_id = Some(number);
+        }
     }
 
     /// Get the originating element's identity, if this box came from an element.
@@ -5460,7 +5510,7 @@ impl LayoutBox {
     ) {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
-        self.layout_with_collapse_in(containing_block, margin_context, float_context, None);
+        self.layout_flow_box(containing_block, margin_context, float_context, None, false);
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
@@ -5484,6 +5534,19 @@ impl LayoutBox {
         float_context: &mut FloatContext,
         percent_height_base: Option<f32>,
     ) {
+        // Callers outside the single-pass block path (e.g. table cells,
+        // inline wrapping and float clearance) may measure this box again.
+        self.layout_flow_box(containing_block, margin_context, float_context, percent_height_base, true);
+    }
+
+    fn layout_flow_box(
+        &mut self,
+        containing_block: &Dimensions,
+        margin_context: &mut MarginCollapseContext,
+        float_context: &mut FloatContext,
+        percent_height_base: Option<f32>,
+        may_remeasure: bool,
+    ) {
         incremental::count_visit();
         count_layout_visit();
         self.children_laid_at = None;
@@ -5502,6 +5565,7 @@ impl LayoutBox {
                     margin_context,
                     float_context,
                     percent_height_base,
+                    may_remeasure,
                 );
             }
             BoxType::Inline => {
@@ -5640,6 +5704,7 @@ impl LayoutBox {
         margin_context: &mut MarginCollapseContext,
         float_context: &mut FloatContext,
         percent_height_base: Option<f32>,
+        may_remeasure: bool,
     ) {
         // Calculate width first (depends on containing block; a percentage
         // height's base matters only to an aspect-ratio width)
@@ -5794,12 +5859,24 @@ impl LayoutBox {
             self.dimensions.content.width = full_width;
             multicol::balance_columns(self, &cols);
         } else {
-            // Normal block layout
-            self.layout_block_children_with_collapse(
-                &mut child_margin_context,
-                float_context,
-                definite_for_children,
-            );
+            // A root block and its ordinary in-flow descendants run once.
+            // Snapshotting every subtree here repeatedly copies the same
+            // descendants at each depth, with no second visit to reuse them.
+            // Flex/grid prepasses above and their item passes still memoise.
+            if may_remeasure {
+                self.layout_block_children_with_collapse(
+                    &mut child_margin_context,
+                    float_context,
+                    definite_for_children,
+                );
+            } else {
+                self.layout_block_children_with_collapse_run(
+                    &mut child_margin_context,
+                    float_context,
+                    definite_for_children,
+                    false,
+                );
+            }
             self.children_laid_at =
                 definite_for_children.map(|h| (self.dimensions.content.width, h));
         }
@@ -8695,6 +8772,7 @@ impl LayoutBox {
         margin_context: &mut MarginCollapseContext,
         float_context: &mut FloatContext,
         definite_height: Option<f32>,
+        may_remeasure: bool,
     ) {
         if self.style.display.is_table() {
             return table::layout_table_contents(self);
@@ -9327,11 +9405,12 @@ impl LayoutBox {
                         let t = t.clone();
                         child.layout_text_with_zero_wrap(t, &cb, true);
                     }
-                    _ => child.layout_with_collapse_in(
+                    _ => child.layout_flow_box(
                         &cb,
                         margin_context,
                         float_context,
                         definite_height,
+                        may_remeasure || (shared.is_some() && child.clear != Clear::None && !floats.is_empty()),
                     ),
                 }
                 // A cleared block that shares the floats is laid out again
@@ -11855,6 +11934,12 @@ pub enum DisplayCommand {
         points: Vec<(f32, f32)>,
         color: Color,
     },
+    /// Consecutive same-colour convex quadrilaterals of a vector fill.
+    /// Each uses the same two triangles as a four-point FillPolygon.
+    FillQuads {
+        quads: std::sync::Arc<[[(f32, f32); 4]]>,
+        color: Color,
+    },
     /// Fill a convex polygon whose colour varies linearly across it: one
     /// colour per point (`colors[i]` at `points[i]`), blended between them
     /// as the renderer's triangles interpolate, non-premultiplied. An SVG
@@ -12188,6 +12273,7 @@ pub fn tint_mask_commands(commands: &mut [DisplayCommand], color: Color) {
             | DisplayCommand::Line { color: c, .. }
             | DisplayCommand::Polyline { color: c, .. }
             | DisplayCommand::FillPolygon { color: c, .. }
+            | DisplayCommand::FillQuads { color: c, .. }
             | DisplayCommand::StrokePolygon { color: c, .. }
             | DisplayCommand::MaskedColor { color: c, .. } => tint(c),
             DisplayCommand::LinearGradient { stops, .. }
@@ -12268,6 +12354,11 @@ pub fn clip_vector_command(
 
     match command {
         C::FillPolygon { points, color } => fill(points, color, out),
+        C::FillQuads { quads, color } => {
+            for quad in quads.iter() {
+                fill(quad.to_vec(), color, out);
+            }
+        }
         C::GradientPolygon { points, colors } => {
             let b = bounds(&points, 0.0);
             if points.len() < 3 || points.len() != colors.len() || misses(b) {
@@ -12894,12 +12985,15 @@ impl std::fmt::Debug for ListGen {
 /// A display list of paint commands.
 #[derive(Debug, Clone)]
 pub struct DisplayList {
+    retained_text: retained_text::RetainedText,
+    backgrounds: retained_text::BackgroundSlots,
     /// In document coordinates, for a page that is not scrolled. Whatever
     /// draws a scrolled page draws this same list with the renderer's
     /// scroll offset set (`Renderer::set_scroll_offset`), which moves the
     /// list and holds the `PushViewportFixed` runs still; a point is
     /// tested with `LayoutBox::hit_test_scrolled`.
-    pub commands: Vec<DisplayCommand>,
+    pub commands: PaintCommands,
+    panels: Vec<panel::Slot>,
     /// Root element font size for rem unit calculations
     root_font_size: f32,
     /// Tree depth of the box being rendered (root = 0). The root's overflow
@@ -13050,7 +13144,10 @@ impl DisplayList {
     /// Create an empty display list.
     pub fn new() -> Self {
         Self {
-            commands: Vec::new(),
+            retained_text: Default::default(),
+            backgrounds: Default::default(),
+            commands: PaintCommands::default(),
+            panels: Vec::new(),
             root_font_size: 16.0,
             depth: 0,
             root_overflow_visible: true,
@@ -13074,7 +13171,10 @@ impl DisplayList {
         // anonymous viewport box, not <html>; the engine publishes <html>'s size.
         let root_font_size = rustkit_css::root_font_px();
         DisplayList {
-            commands: Vec::new(),
+            retained_text: Default::default(),
+            backgrounds: Default::default(),
+            commands: PaintCommands::default(),
+            panels: Vec::new(),
             root_font_size,
             depth: 0,
             root_overflow_visible: root.style.overflow_x == rustkit_css::Overflow::Visible
@@ -13115,6 +13215,29 @@ impl DisplayList {
         list.text_selection = selection;
         list.text_caret = caret;
         list.render_stacking_context(root, 0, &mut 0);
+        list
+    }
+
+    /// Build for a view replacing its last published list. The previous
+    /// list may still be on screen and stays immutable throughout.
+    pub fn build_replacing(
+        root: &LayoutBox,
+        selection: HashMap<usize, (usize, usize)>,
+        caret: Option<(usize, usize)>,
+        previous: Option<std::sync::Arc<Self>>,
+    ) -> Self {
+        let mut list = Self::for_root(root);
+        if selection.is_empty() && caret.is_none() && !paint0_probe() {
+            if text::pass_memo_mode() == text::PassMemoMode::On {
+                list.retained_text.begin(previous);
+            }
+            list.backgrounds.begin();
+        }
+        list.text_selection = selection;
+        list.text_caret = caret;
+        list.render_stacking_context(root, 0, &mut 0);
+        list.retained_text.finish();
+        list.backgrounds.original_len = list.commands.len();
         list
     }
 
@@ -13407,12 +13530,16 @@ impl DisplayList {
         // page's own scroll is one translate around the list.
         let overflow_clip = self.overflow_clip(layout_box);
         let element_scroll = layout_box.element_scroll.get();
+        let mut panel_start = None;
         if let Some((rect, radius)) = overflow_clip {
             if radius.is_zero() {
                 self.commands.push(DisplayCommand::PushClip(rect));
             } else {
                 self.commands
                     .push(DisplayCommand::PushClipRounded { rect, radius });
+            }
+            if layout_box.is_element_scroller() && self.panels.len() < panel::MAX_PANELS {
+                panel_start = Some(self.commands.len());
             }
             self.open_scroll_of(element_scroll);
             if !positioned {
@@ -13425,11 +13552,6 @@ impl DisplayList {
         // children taken in when this box is a stacking context (`LayoutBox::stack_entries`, which the
         // hit test reads too, so the picture and the hit agree).
         *layer += layout_box.children.len() as u32;
-        let order = layout_box.paint_stack_order(self.stack_gen.0, lifts, reached);
-        let boxes = order.boxes(layout_box);
-        let (negative_z, normal_flow, positive_z) = order.entries(&boxes);
-        let passes_lift = lifts || reached;
-
         let items_paint_as_units = matches!(
             layout_box.style.display,
             rustkit_css::Display::Flex
@@ -13437,6 +13559,28 @@ impl DisplayList {
                 | rustkit_css::Display::Grid
                 | rustkit_css::Display::InlineGrid
         );
+        // No sorting or child order allocation for a single ordinary
+        // text leaf. The parent's clip, ellipsis and scroll are open.
+        // Hit testing can still compute an order on demand.
+        let (negative_z, normal_flow, positive_z) = match layout_box.children.as_slice() {
+            [] => Default::default(),
+            [child] if Self::plain_text_leaf(child) => {
+                self.render_box_content(child);
+                Default::default()
+            }
+            // The enclosing context already lifted positioned children
+            // and nested contexts. Without floats, the rest are precisely
+            // the normal-flow entries of stack_entries, in child order.
+            children if reached && !lifts && children.iter().all(|c| c.float == Float::None) => {
+                self.render_reached_children(layout_box, z_index, layer, items_paint_as_units);
+                Default::default()
+            }
+            _ => {
+                let order = layout_box.paint_stack_order(self.stack_gen.0, lifts, reached);
+                order.entries(&order.boxes(layout_box))
+            }
+        };
+        let passes_lift = lifts || reached;
 
         // A positioned box with a clip does not list it in `escapable_clips`.
         let unlisted_clip = overflow_clip.filter(|_| positioned);
@@ -13486,7 +13630,21 @@ impl DisplayList {
         }
         // CH2.E7: a scroller's styled scrollbars, over its content, in the
         // border box but outside the padding-box clip.
+        let before_bars = self.commands.len();
         self.commands.extend(scroll::scrollbar_commands(layout_box));
+        // Checked again here: a slot is pushed when its scroller closes, and the inner of two nested
+        // scrollers closes first. With 127 slots taken, both open under the cap; the inner closes into
+        // the 128th and the outer, closing last, finds the list full and gets no slot (a change to the
+        // outer is a full build). Checked only at open, the outer recorded a 129th.
+        if let Some(start) = panel_start.filter(|_| self.panels.len() < panel::MAX_PANELS) {
+            self.panels.push(panel::Slot {
+                node: layout_box.node_id.unwrap(),
+                start,
+                close: before_bars - 1,
+                end: self.commands.len(),
+                offset: element_scroll,
+            });
+        }
         if let Some(outer) = outer_ellipsis {
             self.ellipsis = outer;
         }
@@ -13549,6 +13707,49 @@ impl DisplayList {
                 }
             }
             self.escapable_clips = outer;
+        }
+    }
+
+    /// Paint children in flow once an enclosing stacking context has
+    /// collected the positioned descendants and nested contexts. Ordinary
+    /// inline wrappers keep the same clip, ellipsis and outline scopes, so
+    /// they can paint their own content and continue this walk directly.
+    fn render_reached_children(&mut self, parent: &LayoutBox, z_index: i32, layer: &mut u32, items: bool) {
+        for child in &parent.children {
+            if Self::plain_text_leaf(child) {
+                self.render_box_content(child);
+                continue;
+            }
+            if parent.child_paint_z(child).is_some() || parent.child_forms_stacking_context(child) {
+                continue;
+            }
+            let reached = !child.clips_for_stacking();
+            // child_forms_stacking_context already excludes transforms,
+            // filters and opacity. A named animation can still settle faded.
+            if reached && !items
+                && matches!(child.box_type, BoxType::Inline)
+                && child.style.display == rustkit_css::Display::Inline
+                && child.style.position == rustkit_css::Position::Static
+                && child.style.overflow_x == rustkit_css::Overflow::Visible
+                && child.style.overflow_y == rustkit_css::Overflow::Visible
+                && child.stacking_context.is_none()
+                && child.sticky_rule.get().is_none()
+                && child.style.backdrop_filter.is_empty()
+                && child.style.outline.style == rustkit_css::OutlineStyle::None
+                && Self::group_opacity(child) == 1.0
+                && child.children.iter().all(|c| c.float == Float::None)
+            {
+                self.render_box_content(child);
+                self.depth += 1;
+                *layer += child.children.len() as u32;
+                self.render_reached_children(child, z_index, layer, false);
+                self.depth -= 1;
+            } else {
+                self.next_stacking = (false, reached);
+                self.next_keeps_clips = false;
+                self.painting_item = items;
+                self.render_stacking_context(child, z_index, layer);
+            }
         }
     }
 
@@ -13834,6 +14035,24 @@ impl DisplayList {
             None
         };
         Some(std::mem::replace(&mut self.ellipsis, scope))
+    }
+
+    /// Text has no outline, backdrop, shape clip or group opacity of its
+    /// own. Pseudo-element text can still carry transforms and filters.
+    fn plain_text_leaf(b: &LayoutBox) -> bool {
+        matches!(b.box_type, BoxType::Text(_))
+            && b.children.is_empty()
+            && b.position == Position::Static
+            && b.float == Float::None
+            && b.sticky_rule.get().is_none()
+            && b.stacking_context.is_none()
+            && b.style.filter.is_empty()
+            && b.style.transform.ops.is_empty()
+            && b.style.translate.is_none()
+            && b.style.rotate.is_none()
+            && b.style.scale.is_none()
+            && b.style.overflow_x == rustkit_css::Overflow::Visible
+            && b.style.overflow_y == rustkit_css::Overflow::Visible
     }
 
     /// Render a layout box's own content (shadows, background, borders, text, images).
@@ -14460,12 +14679,21 @@ impl DisplayList {
     }
 
     fn render_background(&mut self, layout_box: &LayoutBox) {
+        let s = &layout_box.style;
+        // A transparent border-box background with no layers emits no
+        // commands. Other clip modes can still emit a clip pair.
+        if s.background_color.a <= 0.0
+            && s.background_layers.is_empty()
+            && s.background_gradient.is_none()
+            && s.background_clip == rustkit_css::BackgroundClip::BorderBox
+        {
+            return;
+        }
         if self.render_masked_background(layout_box) {
             return;
         }
         let d = &layout_box.dimensions;
         let border_rect = d.border_box();
-        let s = &layout_box.style;
 
         // Get font size for relative length calculations
         let font_size = match s.font_size {
@@ -14535,6 +14763,9 @@ impl DisplayList {
         // This must be painted even if there's a gradient, as the gradient may be semi-transparent
         let color = s.background_color;
         if color.a > 0.0 {
+            if let Some(node) = layout_box.node_id {
+                self.backgrounds.record(node, self.commands.len());
+            }
             if radius.is_zero() || needs_clip {
                 // When clipping, use solid rect within the clipped area
                 self.commands
@@ -14626,6 +14857,7 @@ impl DisplayList {
             let size = self.convert_background_size(&layer.size, origin);
             let (position, offset) = self.convert_background_position(&layer.position);
             let repeat = self.convert_background_repeat(layer.repeat);
+            self.backgrounds.has_resources = true;
             self.commands.push(DisplayCommand::MaskedColor {
                 color,
                 url: url.clone(),
@@ -14823,6 +15055,7 @@ impl DisplayList {
                 let (position, offset) = self.convert_background_position(&layer.position);
                 let repeat = self.convert_background_repeat(layer.repeat);
 
+                self.backgrounds.has_resources = true;
                 self.commands.push(DisplayCommand::BackgroundImage {
                     url: url.clone(),
                     rect: container,
@@ -14979,6 +15212,9 @@ impl DisplayList {
     /// Render borders.
     fn render_borders(&mut self, layout_box: &LayoutBox) {
         let d = &layout_box.dimensions;
+        if d.border == EdgeSizes::default() {
+            return;
+        }
         let radius = self.border_radius_px(layout_box);
         let widths = [d.border.top, d.border.right, d.border.bottom, d.border.left];
         self.paint_border_ring(&layout_box.style, d.border_box(), widths, radius);
@@ -15088,9 +15324,6 @@ impl DisplayList {
         if let BoxType::Text(ref raw_text) = layout_box.box_type {
             let style = &layout_box.style;
 
-            // Apply text-transform (uppercase, lowercase, capitalize)
-            let text = apply_text_transform(raw_text, style.text_transform);
-
             let font_size = match &style.font_size {
                 Length::Px(px) => *px,
                 _ => 16.0,
@@ -15103,6 +15336,18 @@ impl DisplayList {
             let x = layout_box.dimensions.content.x;
             let content_y = layout_box.dimensions.content.y;
             let text_width = layout_box.dimensions.content.width;
+
+            let slot = if self.ellipsis.is_none() {
+                self.retained_text.slot(layout_box, raw_text, font_size)
+            } else {
+                None
+            };
+            if let Some(key) = slot {
+                if self.retained_text.replay(key, raw_text, style, font_size, &mut self.commands) {
+                    return;
+                }
+            }
+            let text = apply_text_transform(raw_text, style.text_transform);
 
             // Calculate half-leading for proper baseline alignment
             // CSS line-height creates extra space above and below the text content
@@ -15164,97 +15409,67 @@ impl DisplayList {
                     }
                 }
             }
-            let mut line_index = 0usize;
-            let render_lines: Vec<(String, f32, f32, f32, f32, f32)> = match &layout_box.text_lines {
-                Some(lines) => lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, l)| !l.text.is_empty())
-                    .map(|(i, l)| {
-                        // ONE definition of where a fragment sits, shared with
-                        // the layout export's inline union (TextLine::
-                        // fragment_rect). `x`/`content_y` are this box's
-                        // content origin, which is what that rule takes.
-                        let frag = l.fragment_rect(
-                            i,
-                            x,
-                            content_y,
-                            line_height,
-                            layout_box.text_line_pitch.unwrap_or(line_height),
-                        );
-                        (
-                            apply_text_transform(&l.text, style.text_transform),
-                            frag.x,
-                            frag.y + half_leading,
-                            frag.width,
-                            frag.y,
-                            l.justify_space,
-                        )
-                    })
-                    .collect(),
-                None => vec![(
-                    text.clone(),
-                    x,
-                    content_y + half_leading,
-                    text_width,
-                    content_y,
-                    0.0,
-                )],
-            };
+            // Stream fragments directly into the command buffer. An
+            // unwrapped run can give its transformed string to the command.
+            let single = layout_box.text_lines.is_none().then_some((
+                text, x, content_y + half_leading, text_width, content_y, 0.0,
+            ));
+            let fragments = layout_box
+                .text_lines
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, l)| !l.text.is_empty())
+                .map(|(i, l)| {
+                    // ONE definition of where a fragment sits, shared with
+                    // the layout export's inline union (TextLine::
+                    // fragment_rect). `x`/`content_y` are this box's
+                    // content origin, which is what that rule takes.
+                    let frag = l.fragment_rect(
+                        i,
+                        x,
+                        content_y,
+                        line_height,
+                        layout_box.text_line_pitch.unwrap_or(line_height),
+                    );
+                    (
+                        apply_text_transform(&l.text, style.text_transform),
+                        frag.x,
+                        frag.y + half_leading,
+                        frag.width,
+                        frag.y,
+                        l.justify_space,
+                    )
+                });
 
             // PAINT-0 seating probe (RUSTKIT_PAINT_PROBE=1): log the layout
             // half of the glyph seating chain so flat-1.2 vs metrics-normal
             // builds can be diffed line-by-line (forensics 2026-07-16 §4.2).
-            if paint0_probe() {
-                for (t, _lx, ly, _lw, _top, _js) in &render_lines {
+            for (line_index, (text, x, y, text_width, line_top, justify_space)) in
+                fragments.chain(single).enumerate()
+            {
+                if paint0_probe() {
                     eprintln!(
                         "PAINT0 layout text={:?} fs={} lh={} asc={} desc={} half={} content_y={} y_cmd={}",
-                        t.chars().take(16).collect::<String>(),
+                        text.chars().take(16).collect::<String>(),
                         font_size,
                         line_height,
                         seat_ascent,
                         seat_descent,
                         half_leading,
                         content_y,
-                        ly
+                        y
                     );
                 }
-            }
-
-            for (text, x, y, text_width, line_top, justify_space) in render_lines {
                 let line_start = line_starts.get(line_index).copied().unwrap_or(0);
-                line_index += 1;
                 // ADVANCE CONTRACT: ONE shape call feeds BOTH command types —
                 // layout's per-char advances and ascent ride the command so
                 // paint places glyphs exactly where layout measured them.
                 // (GradientText was skipped by the old continue-before-shape
                 // and re-owned pitch + baseline in paint — the last dual
                 // text path.)
-                let shaped = shape_line(&text, style, font_size);
-                let mut advances = shaped.as_ref().and_then(char_advances_of);
-                // FACE CONTRACT: the face each character was measured in
-                // rides with its advance; paint draws from it (see
-                // `DisplayCommand::Text::faces`).
-                let faces = shaped.as_ref().and_then(char_faces_of);
-                // SHAPED-RUN CONTRACT (S0): the same shape call, frozen with
-                // the justification slack in it. `advances` above is its
-                // projection onto characters and stays for the old path.
-                let line_run = shaped
-                    .as_ref()
-                    .and_then(|shaped| GlyphRun::freeze(shaped, justify_space));
-                // A justified line widens each word separator by the slack
-                // layout distributed (TextLine::justify_space). Only the
-                // per-char advance path can carry it: when shaping fell back
-                // (ligature clusters) the line paints at natural spacing.
-                if justify_space > 0.0 {
-                    if let Some(adv) = advances.as_mut() {
-                        for (a, c) in adv.iter_mut().zip(text.chars()) {
-                            if TextLine::is_word_separator(c) {
-                                *a += justify_space;
-                            }
-                        }
-                    }
-                }
+                let PaintedLine { advances, faces, run: line_run, .. } =
+                    paint_line(&text, style, font_size, justify_space).unwrap_or_default();
 
                 // The document selection, behind this line's glyphs: from
                 // the advance of the characters before it to the advance
@@ -15336,7 +15551,7 @@ impl DisplayList {
                                 // the kept glyphs, then the ellipsis shaped
                                 // alone in the same face (as its advance was).
                                 let kept = advances.len().saturating_sub(1);
-                                let ellipsis = shape_line("\u{2026}", style, font_size);
+                                let ellipsis = paint_line("\u{2026}", style, font_size, 0.0);
                                 // The faces are cut the same way; the
                                 // ellipsis carries the face it was shaped in.
                                 let faces = faces.map(|f| {
@@ -15344,7 +15559,7 @@ impl DisplayList {
                                     cut.push(
                                         ellipsis
                                             .as_ref()
-                                            .and_then(|e| e.glyphs.first().map(|g| g.face))
+                                            .and_then(|e| e.first_face)
                                             .unwrap_or(rustkit_text::GlyphFace::Primary),
                                     );
                                     cut
@@ -15352,8 +15567,9 @@ impl DisplayList {
                                 let line_run = line_run.and_then(|run| {
                                     ellipsis
                                         .as_ref()
-                                        .and_then(|tail| GlyphRun::freeze(tail, 0.0))
-                                        .and_then(|tail| run.cut_with_tail(kept, &tail))
+                                        .and_then(|tail| tail.run.as_deref())
+                                        .and_then(|tail| run.cut_with_tail(kept, tail))
+                                        .map(std::sync::Arc::new)
                                 });
                                 (text, Some(advances), faces, width, line_run)
                             }
@@ -15371,7 +15587,7 @@ impl DisplayList {
                     // Emit gradient text command
                     if let Some(gradient) = &style.background_gradient {
                         self.commands.push(DisplayCommand::GradientText {
-                            text: text.clone(),
+                            text,
                             x,
                             y,
                             font_size,
@@ -15392,8 +15608,21 @@ impl DisplayList {
                     }
                 }
 
+                let decoration_line = style.text_decoration_line;
+                let decorated = decoration_line.underline
+                    || decoration_line.overline
+                    || decoration_line.line_through;
+                let decoration_metrics = decorated.then(|| {
+                    measure_text_advanced(
+                        &text,
+                        &style.font_family,
+                        font_size,
+                        style.font_weight,
+                        style.font_style,
+                    )
+                });
                 self.commands.push(DisplayCommand::Text {
-                    text: text.clone(),
+                    text,
                     x,
                     y,
                     color: style.color,
@@ -15407,17 +15636,16 @@ impl DisplayList {
                     },
                     advances,
                     ascent: Some(seat_ascent),
-                    run: line_run.map(std::sync::Arc::new),
+                    run: line_run,
                     faces,
                     undilated: !style.text_dilated(),
                 });
+                if let Some(key) = slot {
+                    self.retained_text.record(key, half_leading, &self.commands);
+                }
 
                 // Draw text decorations
-                let decoration_line = style.text_decoration_line;
-                if decoration_line.underline
-                    || decoration_line.overline
-                    || decoration_line.line_through
-                {
+                if let Some(metrics) = decoration_metrics {
                     let decoration_color = style.text_decoration_color.unwrap_or(style.color);
                     let decoration_style = match style.text_decoration_style {
                         rustkit_css::TextDecorationStyle::Solid => TextDecorationStyleValue::Solid,
@@ -15432,15 +15660,6 @@ impl DisplayList {
                         }
                         rustkit_css::TextDecorationStyle::Wavy => TextDecorationStyleValue::Wavy,
                     };
-
-                    // Get actual font metrics for accurate decoration positioning
-                    let metrics = measure_text_advanced(
-                        &text,
-                        &style.font_family,
-                        font_size,
-                        style.font_weight,
-                        style.font_style,
-                    );
 
                     // Calculate thickness from style or font metrics
                     let thickness = match style.text_decoration_thickness {
@@ -15555,6 +15774,7 @@ impl DisplayList {
                 };
 
                 // Generate image display command
+                self.backgrounds.has_resources = true;
                 let cmd = crate::images::render_image(
                     url,
                     container,
@@ -16195,7 +16415,52 @@ fn style_spacing_px(style: &rustkit_css::ComputedStyle, font_size: f32) -> (f32,
     (px(&style.letter_spacing), px(&style.word_spacing))
 }
 
-/// `shape_line`'s whole input and the web-font generation.
+/// The position-independent part of a text command. Retain this instead
+/// of the shaper's temporary glyphs. Placement, selection, ellipsis,
+/// decoration and colour still come from the current display list.
+#[derive(Clone, Debug, Default)]
+struct PaintedLine {
+    advances: Option<Vec<f32>>,
+    faces: Option<Vec<rustkit_text::GlyphFace>>,
+    run: Option<std::sync::Arc<GlyphRun>>,
+    // Ellipsis uses the first glyph even when there is no 1:1 projection.
+    first_face: Option<rustkit_text::GlyphFace>,
+}
+
+impl PaintedLine {
+    fn new(text: &str, shaped: &ShapedRun, justify_space: f32) -> Self {
+        let mut advances = char_advances_of(shaped);
+        if justify_space > 0.0 {
+            if let Some(adv) = advances.as_mut() {
+                for (a, c) in adv.iter_mut().zip(text.chars()) {
+                    if TextLine::is_word_separator(c) {
+                        *a += justify_space;
+                    }
+                }
+            }
+        }
+        Self {
+            advances,
+            faces: char_faces_of(shaped),
+            run: GlyphRun::freeze(shaped, justify_space).map(std::sync::Arc::new),
+            first_face: shaped.glyphs.first().map(|g| g.face),
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.advances.as_ref().map_or(0, |v| v.capacity() * size_of::<f32>())
+            + self.faces.as_ref().map_or(0, |v| v.capacity() * size_of::<rustkit_text::GlyphFace>())
+            + self.run.as_ref().map_or(0, |r| {
+                size_of::<GlyphRun>() + 2 * size_of::<usize>() + r.face.postscript_name.capacity()
+                    + r.glyphs.capacity() * size_of::<RunGlyph>()
+                    + r.variations.capacity() * size_of::<(u32, f32)>()
+                    + r.language.as_ref().map_or(0, String::capacity)
+            })
+    }
+}
+
+/// `paint_line`'s whole input and the web-font generation.
 struct LineRunKey {
     text: String,
     family: String,
@@ -16205,11 +16470,12 @@ struct LineRunKey {
     size: u32,
     letter_spacing: u32,
     word_spacing: u32,
+    justify_space: u32,
     generation: u64,
 }
 
 thread_local! {
-    pub(crate) static LINE_RUN_MEMO: std::cell::RefCell<pass_memo::PassMemo<LineRunKey, ShapedRun>> =
+    pub(crate) static LINE_RUN_MEMO: std::cell::RefCell<pass_memo::PassMemo<LineRunKey, PaintedLine>> =
         std::cell::RefCell::new(pass_memo::PassMemo::new(&text::TEXT_PASS_MEMO_BUDGET));
 }
 
@@ -16242,13 +16508,18 @@ pub fn line_run_memo_counts() -> (u64, u64) {
 /// single shape call behind `shape_line_advances` and `shape_line_run`.
 /// Kept between display lists (PASS-MEMO, TEXT-RELAYOUT): a line a relayout
 /// did not change is not shaped again; the key is compared in full.
-fn shape_line(
+fn paint_line(
     text: &str,
     style: &rustkit_css::ComputedStyle,
     font_size: f32,
-) -> Option<ShapedRun> {
+    justify_space: f32,
+) -> Option<PaintedLine> {
+    let fresh = || {
+        shape_line_uncached(text, style, font_size)
+            .map(|s| PaintedLine::new(text, &s, justify_space))
+    };
     if !text::pass_memo_on() {
-        return shape_line_uncached(text, style, font_size);
+        return fresh();
     }
     use std::hash::{Hash, Hasher};
     let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
@@ -16262,6 +16533,7 @@ fn shape_line(
     font_size.to_bits().hash(&mut h);
     letter_spacing.to_bits().hash(&mut h);
     word_spacing.to_bits().hash(&mut h);
+    justify_space.to_bits().hash(&mut h);
     generation.hash(&mut h);
     let hash = h.finish();
     let matches = |k: &LineRunKey| {
@@ -16273,11 +16545,12 @@ fn shape_line(
             && k.size == font_size.to_bits()
             && k.letter_spacing == letter_spacing.to_bits()
             && k.word_spacing == word_spacing.to_bits()
+            && k.justify_space == justify_space.to_bits()
             && k.generation == generation
     };
     if let Some(run) = LINE_RUN_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
         if text::pass_memo_mode() == text::PassMemoMode::Verify {
-            match shape_line_uncached(text, style, font_size) {
+            match fresh() {
                 Some(fresh) => text::verify_pass_memo_hit("line-run", text, &run, &fresh),
                 None => panic!(
                     "PASS-MEMO verify: the line-run memo answered {text:?} but the uncached shape \
@@ -16287,12 +16560,11 @@ fn shape_line(
         }
         return Some(run);
     }
-    let run = shape_line_uncached(text, style, font_size)?;
+    let run = fresh()?;
     if rustkit_text::webfonts::generation() == generation {
         use std::mem::size_of;
-        let bytes = size_of::<LineRunKey>() + 2 * text.len() + style.font_family.len() + 64
-            + size_of::<ShapedRun>() + run.font_family.capacity()
-            + run.glyphs.capacity() * size_of::<PositionedGlyph>();
+        let bytes = size_of::<LineRunKey>() + text.len() + style.font_family.len() + 64
+            + size_of::<PaintedLine>() + run.heap_bytes();
         let key = LineRunKey {
             text: text.to_owned(),
             family: style.font_family.clone(),
@@ -16302,6 +16574,7 @@ fn shape_line(
             size: font_size.to_bits(),
             letter_spacing: letter_spacing.to_bits(),
             word_spacing: word_spacing.to_bits(),
+            justify_space: justify_space.to_bits(),
             generation,
         };
         if text::pass_memo_room(bytes) {
@@ -16360,9 +16633,7 @@ pub fn shape_line_advances(
     style: &rustkit_css::ComputedStyle,
     font_size: f32,
 ) -> Option<Vec<f32>> {
-    shape_line(text, style, font_size)
-        .as_ref()
-        .and_then(char_advances_of)
+    paint_line(text, style, font_size, 0.0)?.advances
 }
 
 /// The frozen run for one line of `text` in `style` (SHAPED-RUN CONTRACT,
@@ -16376,9 +16647,9 @@ pub fn shape_line_run(
     font_size: f32,
     justify_space: f32,
 ) -> Option<GlyphRun> {
-    shape_line(text, style, font_size)
-        .as_ref()
-        .and_then(|run| GlyphRun::freeze(run, justify_space))
+    paint_line(text, style, font_size, justify_space)?
+        .run
+        .map(std::sync::Arc::unwrap_or_clone)
 }
 
 /// Simple text measurement (fallback when shaping is unavailable).
@@ -17992,7 +18263,7 @@ mod tests {
         // propagates to the viewport instead — `body { overflow: hidden }`
         // must not cut the page at body's padding box.
         let mut body = rounded_overflow_parent(0.0, true);
-        body.identity = Some(Box::new(ElementIdentity {
+        body.identity = Some(std::sync::Arc::new(ElementIdentity {
             element_id: 1,
             tag: "body".to_string(),
             selector: "body".to_string(),
@@ -18005,7 +18276,7 @@ mod tests {
 
         // But with the root's overflow non-visible, body keeps its own.
         let mut body = rounded_overflow_parent(0.0, true);
-        body.identity = Some(Box::new(ElementIdentity {
+        body.identity = Some(std::sync::Arc::new(ElementIdentity {
             element_id: 1,
             tag: "body".to_string(),
             selector: "body".to_string(),
@@ -18453,6 +18724,7 @@ mod tests {
                 weight: 400,
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                unicode_range: Vec::new(),
             }],
         );
         measure();
@@ -18588,6 +18860,30 @@ mod tests {
         let mb = d.margin_box();
         assert_eq!(mb.width, 132.0);
         assert_eq!(mb.height, 82.0);
+    }
+
+    #[test]
+    fn snapshot_identity_is_shared_until_renumbered() {
+        let mut original = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        original.set_identity(ElementIdentity { element_id: 8, tag: "div".into(), selector: "body > div".into() });
+        let mut snapshot = original.clone();
+        snapshot.renumber(8);
+        assert!(std::ptr::eq(snapshot.identity().unwrap(), original.identity().unwrap()));
+        snapshot.renumber(12);
+        assert_eq!(original.identity().unwrap().element_id, 8);
+        assert_eq!(snapshot.identity().unwrap().element_id, 12);
+        assert_eq!(snapshot.element_id(), Some(12));
+    }
+
+    #[test]
+    fn cloning_a_tree_shares_styles_until_a_box_is_edited() {
+        let mut original = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        original.children.push(LayoutBox::new(BoxType::Block, ComputedStyle::new()));
+        let mut copy = original.clone();
+        assert!(std::ptr::eq(&*original.children[0].style, &*copy.children[0].style));
+        copy.children[0].style.width = Length::Px(80.0);
+        assert_ne!(original.children[0].style.width, copy.children[0].style.width);
+        assert!(std::ptr::eq(&*original.style, &*copy.style));
     }
 
     #[test]
@@ -23785,6 +24081,49 @@ mod tests {
         let display_list = DisplayList::build(&layout_box);
 
         assert!(!display_list.commands.is_empty());
+    }
+
+    #[test]
+    fn inline_wrappers_keep_text_clips_and_lifted_children_in_paint_order() {
+        let make = |kind| {
+            let mut b = LayoutBox::new(kind, ComputedStyle::new());
+            b.dimensions.content = Rect::new(0.0, 0.0, 90.0, 20.0);
+            b
+        };
+        let inline = || {
+            let mut b = make(BoxType::Inline);
+            b.style.display = rustkit_css::Display::Inline;
+            b
+        };
+        let mut nested = inline();
+        nested.style.background_color = Color::from_rgb(20, 30, 40);
+        nested.dimensions.border.bottom = 1.0;
+        nested.children.push(make(BoxType::Text("nested".into())));
+        let mut lifted = make(BoxType::Block);
+        lifted.position = Position::Absolute;
+        lifted.set_z_index(2);
+        lifted.style.background_color = Color::from_rgb(0, 0, 255);
+        nested.children.push(lifted);
+        let mut clipped = inline();
+        clipped.style.overflow_x = rustkit_css::Overflow::Hidden;
+        clipped.children.push(make(BoxType::Text("clipped".into())));
+        let mut wrapper = inline();
+        wrapper.children.extend([nested, clipped]);
+        let mut block = make(BoxType::Block);
+        block.children.push(wrapper);
+        let mut root = make(BoxType::Block);
+        root.children.push(block);
+
+        let commands = DisplayList::build(&root).commands;
+        assert_eq!(commands.iter().filter(|c| matches!(c, DisplayCommand::Text { .. })).count(), 2);
+        assert!(commands.iter().any(|c| matches!(c, DisplayCommand::PushClip(_))));
+        assert_eq!(commands.iter().filter(|c| matches!(c, DisplayCommand::PushStackingContext { .. })).count(), 1);
+        // An inactive stacking record forces the ordinary wrapper path
+        // without changing its paint or creating a stacking context.
+        let wrapper = &mut root.children[0].children[0];
+        wrapper.stacking_context = Some(StackingContext::default());
+        wrapper.children[0].stacking_context = Some(StackingContext::default());
+        assert_eq!(commands, DisplayList::build(&root).commands);
     }
 
     #[test]

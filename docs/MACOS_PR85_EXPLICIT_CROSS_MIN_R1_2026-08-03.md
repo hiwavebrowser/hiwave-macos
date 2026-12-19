@@ -141,7 +141,7 @@ No Athena/Talos port ticket required for this unit. If a future Windows FormCont
 | **Atlas** | Merge #85 when process green; keep #82+#83 pair rule; optional re-measure shelf after land. |
 | **Argos/Pollux** | No R1 load required (Prometheus outside-eye + full CI green). Spot only if capacity. |
 | **Athena/Talos** | No port of this unit; Windows/Linux lack the macOS intrinsic min_cross arm. |
-| **Pete** | None irreversible. |
+| **The owner** | None irreversible. |
 | **Prometheus** | Next: first *new* tip (Win #72 merge watch only if residual · Community #2 · #82 tip re-R1 if requested · B3-paint). Do not re-pin #85 CLEAR unless tip moves. |
 
 ---

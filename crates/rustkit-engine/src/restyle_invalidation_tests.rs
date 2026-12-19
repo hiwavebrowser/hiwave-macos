@@ -754,6 +754,16 @@ fn checkedness_restyles_has_subjects() {
     assert_eq!(set.bits(ids["p"]) & STYLE, STYLE);
 }
 
+/// INDETERMINATE-DEFAULT-PSEUDO: the dirty set of a bare `indeterminate` write covers the `:has()` subject
+/// above the checkbox. Run by the headless engine suite.
+#[test]
+fn indeterminate_write_restyles_has_subjects() {
+    let page = "<!DOCTYPE html><html><head><style>#p:has(input:indeterminate){color:red}</style></head><body>\
+        <div id=p><input id=c type=checkbox></div></body></html>";
+    let (set, ids) = check(page, "document.getElementById('c').indeterminate = true;");
+    assert_eq!(set.bits(ids["p"]) & STYLE, STYLE);
+}
+
 /// The synthetic page under `websuite/perf/` is about 5k elements, and one
 /// tick of its timer variant is 4-8 inline style writes, each a single
 /// dirty node.
@@ -773,7 +783,7 @@ fn synthetic_timer_page_ticks_dirty_a_handful_of_nodes() {
 }
 
 // ---------------------------------------------------------------------------
-// LAT6 (Pete's flag-on log, 11-05): walmart inserts or removes one element
+// LAT6 (the owner's flag-on log, 11-05): walmart inserts or removes one element
 // every ~280 ms, and each of those writes was `would_path=full
 // full_reason=has` because some `:has()` rule was in the sheets. A
 // child-list write, or a write to a token a `:has()` argument names, can
@@ -1157,4 +1167,19 @@ fn a_class_write_above_a_nested_host_reaches_its_host_context_rules() {
         rustkit_css::Color::from_rgb(255, 255, 255),
         ":host-context(.dark) applies in the layout after the write"
     );
+}
+
+#[test]
+fn a_root_or_body_full_names_the_write_that_caused_it() {
+    // `.dark .item` sets more than paint: the body's class write is the full path, and says so.
+    let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x'; document.body.classList.add('dark');");
+    assert_eq!(set.full, Some("root_or_body"));
+    assert_eq!(set.root_write.as_deref(), Some("body:attribute:class"), "{set:?}");
+    // A style write on <html> names the element and the kind, never the value.
+    let (set, _) = check(PAGE, "document.documentElement.style.color = 'red';");
+    assert_eq!(set.full, Some("root_or_body"));
+    assert_eq!(set.root_write.as_deref(), Some("html:style:style"), "{set:?}");
+    // No root write, no name.
+    let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x';");
+    assert_eq!(set.root_write, None);
 }

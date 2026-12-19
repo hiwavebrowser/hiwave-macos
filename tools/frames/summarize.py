@@ -121,6 +121,7 @@ def describe(f: dict) -> str:
     ph = f.get("phases_ms", {})
     c = f.get("counters", {})
     th = f.get("threads", {})
+    r = f.get("raster", {})
     inp = f.get("input")
     what = "none"
     if inp:
@@ -136,6 +137,9 @@ def describe(f: dict) -> str:
         f"    counters: restyled={c.get('elements_restyled', 0)} laid_out={c.get('boxes_laid_out', 0)} "
         f"display_items={c.get('display_items', 0)} layout_passes={c.get('layout_passes', 0)} "
         f"style_builds={c.get('style_builds', 0)} full_rebuild={c.get('full_rebuild', False)}\n"
+        f"    raster: commands={r.get('commands', 0)} indexed_skipped={r.get('indexed_skipped', '-')} "
+        f"index_rebuilt={r.get('index_rebuilt', '-')} glyph_retries={r.get('rebuilds', '-')} "
+        f"per_pass={r.get('per_pass', '-')}\n"
         f"    url: {f.get('url')}"
     )
 
@@ -170,6 +174,18 @@ def summarize(frames: list[dict], include_all: bool = False, worst: int = 20) ->
             f"long scroll frames: {sum(1 for f in scroll if f.get('over_16ms'))} over 16.7 ms, "
             f"{sum(1 for f in scroll if f.get('over_50ms'))} over 50 ms"
         )
+        raster = [f["raster"] for f in scroll if "indexed_skipped" in f.get("raster", {})]
+        if raster:
+            commands = sum(r["commands"] for r in raster)
+            skipped = sum(r["indexed_skipped"] for r in raster)
+            out.append(
+                f"scroll index skipped {skipped}/{commands} commands across {len(raster)} frames, "
+                f"rebuilt {sum(r['index_rebuilt'] for r in raster)} times"
+            )
+            out.append(
+                f"glyph atlas retries={sum(r['rebuilds'] for r in raster)} "
+                f"per-pass frames={sum(r['per_pass'] for r in raster)}"
+            )
         # A gesture's first frame (`began`), or one after a frame that was not in a scroll, measures
         # the gap before the gesture: left out.
         steady = [

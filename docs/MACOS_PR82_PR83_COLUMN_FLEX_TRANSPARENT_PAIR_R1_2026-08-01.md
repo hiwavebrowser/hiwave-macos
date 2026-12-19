@@ -48,7 +48,7 @@ fn get_content_cross_size(layout_box: &LayoutBox) -> f32 {
 // has_definite_cross_size Horizontal: !matches!(width, Auto)  // auto ⇒ indefinite
 ```
 
-Confirmed: **no axis parameter**. Column containers (cross = horizontal) therefore fed **heights as widths** → square / height-tracking boxes. Matches Pete “looks awful” and Atlas MCP layout-vs-paint diagnosis.
+Confirmed: **no axis parameter**. Column containers (cross = horizontal) therefore fed **heights as widths** → square / height-tracking boxes. Matches the owner's “looks awful” and Atlas MCP layout-vs-paint diagnosis.
 
 **Tip #82:**
 
@@ -145,7 +145,7 @@ Alpha-0 cannot distinguish **unset** from **authored transparent**. Product CSS 
 | Checkbox/Radio face white kept | **ACCEPT** |
 | Button gray alpha fallback | **SOFT residual** (follow-up if transparent buttons appear) |
 | Shelf residual ~6.10% (magnifier SVG + close button) | **ACCEPT stated** — not a gate failure after pair |
-| Solo land | **safe** but incomplete vs Pete “looks awful” |
+| Solo land | **safe** but incomplete vs the owner's “looks awful” |
 | Pair land with #82 | **required for honest mainline** |
 
 ---

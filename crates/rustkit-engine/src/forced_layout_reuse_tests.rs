@@ -240,6 +240,7 @@ fn web_fonts_installed_after_the_read_are_built() {
             weight: 400,
             italic: false,
             data: std::sync::Arc::new(AHEM.to_vec()),
+            unicode_range: Vec::new(),
         };
         rustkit_layout::webfonts::install("forced-reuse-test", &[face]);
     });
@@ -490,4 +491,302 @@ fn a_forced_layout_stopped_with_styled_scrollbars_still_appearing_is_built_again
     let grow = "document.getElementById('grow').style.height = '20px'; window.__h = document.body.offsetHeight;";
     assert_eq!(run(&mut engine, view, grow), (0, "miss:scrollbars_unsettled"));
     assert_eq!(number(&mut engine, view, last_top), 10.0, "#l3's bar wraps #l4's blocks");
+}
+
+/// Census2x appends an SVG, reads geometry, then needs style from a path with no
+/// box. The style read must see the forced layout's new ancestor styles too.
+#[test]
+fn svg_style_after_append_does_not_build_the_page_twice() {
+    let page = format!(
+        "<!doctype html><style>.new {{color:green}} .later {{color:blue}}</style>{}<div id=t></div>",
+        "<p>x</p>".repeat(50)
+    );
+    for (intervening, expected) in [("", "rgb(0, 128, 0)"), ("t.className = 'later';", "rgb(0, 0, 255)")] {
+        let (mut engine, view) = engine_with(&page);
+        let before = built_elements_for_test();
+        let script = format!(
+            "var t = document.getElementById('t'); t.className = 'new';
+             var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+             var path = document.createElementNS(svg.namespaceURI, 'path');
+             svg.appendChild(path); t.appendChild(svg);
+             document.body.offsetHeight;
+             {intervening}
+             getComputedStyle(path).color + ' / ' + getComputedStyle(t).color"
+        );
+        let got = engine.execute_script(view, &script).expect("read");
+        assert_eq!(got, format!("String(\"{expected} / {expected}\")"));
+        let built = built_elements_for_test() - before;
+        if intervening.is_empty() {
+            assert_eq!(reuses(&engine, view), 1);
+            assert!((50..75).contains(&built), "one layout and a local SVG restyle, built {built}");
+        } else {
+            assert_eq!(reuses(&engine, view), 0);
+        }
+    }
+}
+
+fn theme_page(extra: &str) -> (Engine, EngineViewId) {
+    let page = format!(
+        "<!doctype html><style>body{{color:black}} .night .hot{{color:red}} \
+         .local .deep{{color:blue}} .fixed{{color:green}} {extra}</style>\
+         <main><div class='local'><div><div class='other deep' id=local>local</div></div></div>\
+         <div class='hot'><span id=inherit><b>red</b></span><div class=fixed id=fixed>{}</div></div>\
+         <div><span class=hot>red</span><span>black</span></div></main>",
+        "<span>green </span>".repeat(1100)
+    );
+    engine_with(&page)
+}
+
+const THEME: &str = "document.documentElement.className='night'; document.body.offsetHeight";
+
+#[test]
+fn root_theme_reuses_styles_after_inheritance_stops_and_preserves_the_next_build() {
+    let (mut engine, view) = theme_page("");
+    let before = cascades_for_test();
+    let passes = lay(&engine, view).layout_passes.get();
+    let skipped = engine.views[&view].relayout_stats.layouts_skipped;
+    engine.execute_script(view, THEME).unwrap();
+    assert_eq!(lay(&engine, view).layout_passes.get(), passes);
+    assert_eq!(engine.views[&view].relayout_stats.layouts_skipped, skipped + 1);
+    let cascades = cascades_for_test() - before;
+    assert!(cascades < 30, "the 1100 green spans need no cascade, got {cascades}");
+    let colours = engine.execute_script(view,
+        "['local','inherit','fixed'].map(id=>getComputedStyle(document.getElementById(id)).color).join()").unwrap();
+    assert_eq!(colours, "String(\"rgb(0, 0, 255),rgb(255, 0, 0),rgb(0, 128, 0)\")");
+    let v = &engine.views[&view];
+    let saved = v.lay.script_unlaid.borrow().clone().expect("saved build");
+    let full = engine.build_layout_for_view(view, v.document.as_ref().unwrap(), &v.external_stylesheets);
+    assert_eq!(first_box_difference(&saved, &full, &mut Vec::new()), None);
+    assert!(v.lay.forced_splice_stamp.borrow().is_some());
+}
+
+#[test]
+fn root_theme_geometry_changes_still_run_layout() {
+    // Deliberately misclassify the rule to exercise the box comparison.
+    crate::restyle_invalidation::trust_paint_classes_for_test(true);
+    let (mut engine, view) = theme_page(".night .fixed {width:123px}");
+    let before = lay(&engine, view).layout_passes.get();
+    engine.execute_script(view, "document.documentElement.className='night'").unwrap();
+    crate::restyle_invalidation::trust_paint_classes_for_test(false);
+    assert!(lay(&engine, view).layout_passes.get() > before);
+    assert_eq!(width(&mut engine, view, "fixed"), 123.0);
+}
+
+#[test]
+fn root_theme_rejects_a_second_write_outside_the_script_log() {
+    let (mut engine, view) = theme_page("");
+    let doc = engine.views[&view].document.as_ref().unwrap();
+    doc.root().set_adopted_styles(vec!["#fixed {width:87px}".into()]);
+    let before = cascades_for_test();
+    engine.execute_script(view, THEME).unwrap();
+    assert!(cascades_for_test() - before > 1100);
+    assert_eq!(width(&mut engine, view, "fixed"), 87.0);
+}
+
+#[test]
+fn root_theme_preserves_sibling_and_direct_child_matches() {
+    let (mut engine, view) = theme_page(".hot + span {width:71px} .fixed > span {color:purple}");
+    assert!(lay(&engine, view).root_styles.borrow().is_none());
+    engine.execute_script(view, THEME).unwrap();
+    let colour = engine.execute_script(view,
+        "getComputedStyle(document.getElementById('fixed').firstChild).color").unwrap();
+    assert_eq!(colour, "String(\"rgb(128, 0, 128)\")");
+}
+
+fn large_forced_page() -> (Engine, EngineViewId) {
+    let page = format!(
+        "<!doctype html><style>#rows > p:first-child {{ width: 73px }}</style>\
+         <div style='display:contents'><p>before</p></div>\
+         <div id=rows><p id=first>gone</p><p id=next>next</p></div>\
+         <div id=edit>{}</div><div id=tail></div>",
+        "<span>old </span>".repeat(1100)
+    );
+    let (mut engine, view) = engine_with(&page);
+    assert_eq!(run(&mut engine, view,
+        "document.getElementById('tail').appendChild(document.createElement('div')); document.body.offsetHeight"
+    ), HIT);
+    assert!(lay(&engine, view).forced_splice_stamp.borrow().is_some());
+    (engine, view)
+}
+
+#[test]
+fn repeated_inline_width_reads_rebuild_only_the_measured_block() {
+    let page = format!("<!doctype html><div id=t style='height:20px'>text</div><main>{}</main>",
+        "<span>unchanged </span>".repeat(1100));
+    let (mut engine, view) = engine_with(&page);
+    // Continue past the eight-frame idle limit of the script paint cache.
+    for px in 100..117 {
+        let before = built_elements_for_test();
+        let visits = rustkit_layout::incremental::layout_visits();
+        let got = number(&mut engine, view, &format!(
+            "(document.getElementById('t').style.width='{px}px', document.getElementById('t').offsetWidth)"));
+        assert_eq!(got, px as f64);
+        let built = built_elements_for_test() - before;
+        if px == 100 {
+            assert!(lay(&engine, view).forced_splice_stamp.borrow().is_none());
+        } else if px > 101 {
+            assert!(built < 10, "restyled {built} elements for width {px}, splice {:?}", splices_for_test());
+            let visited = rustkit_layout::incremental::layout_visits() - visits;
+            assert!(visited < 10, "laid out {visited} boxes for width {px}");
+            assert_eq!(engine.relayout_stats(view).unwrap().block_resizes, px - 101);
+        }
+    }
+    // A non-size style change on that same node still takes the full path.
+    let before = built_elements_for_test();
+    engine.execute_script(view, "var t=document.getElementById('t'); t.style.paddingLeft='12px'; t.offsetWidth").unwrap();
+    assert!(built_elements_for_test() - before > 1100);
+    assert_eq!(number(&mut engine, view, "t.offsetWidth"), 128.0);
+}
+
+#[test]
+fn blank_block_resizes_keep_the_list_but_update_hits_and_visible_boxes_repaint() {
+    for (css, blank) in [("", true), ("background:red", false), ("border:2px solid blue", false)] {
+        let page = format!("<!doctype html><style>body{{margin:0}}</style>\
+            <div id=t style='height:25px;{css}'></div><main>{}</main>", "<span>x </span>".repeat(1100));
+        let (mut engine, view) = engine_with(&page);
+        for px in [100, 110] {
+            run(&mut engine, view, &format!("var t=document.getElementById('t');t.style.width='{px}px';t.offsetWidth"));
+        }
+        let previous = engine.views[&view].display_list.clone().unwrap();
+        assert_eq!(run(&mut engine, view, "t.style.width='200px';t.offsetWidth"), HIT);
+        assert_eq!(lay(&engine, view).block_resizes.get(), 1);
+        let doc = &engine.views[&view];
+        let list = doc.display_list.as_ref().unwrap();
+        assert_eq!(Arc::ptr_eq(list, &previous), blank, "{css}");
+        assert_eq!(list.commands, DisplayList::build(doc.layout.as_deref().unwrap()).commands);
+        assert_eq!(number(&mut engine, view, "Number(document.elementFromPoint(150, 10) === t)"), 1.0);
+    }
+}
+
+#[test]
+fn localized_reads_verify_against_full_layout_and_recheck_later_writes() {
+    let page = format!("<!doctype html><style>body{{margin:0}}#t{{height:25px;background:green}}</style>\
+         <div id=t></div><div id=sibling style='height:10px'></div><main>{}</main>",
+        "<span>rest </span>".repeat(1100));
+    let (mut engine, view) = engine_with(&page);
+    for px in [90, 100] {
+        run(&mut engine, view, &format!("var t=document.getElementById('t');t.style.width='{px}px';t.offsetWidth"));
+    }
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Verify));
+    let result = run(&mut engine, view,
+        "t.style.width='150px'; var first=t.offsetWidth; var hit=document.elementFromPoint(125,10)===t;\
+         t.style.width='120px'; var second=t.getBoundingClientRect().width");
+    forced_reuse::set_mode_for_test(None);
+    assert_eq!(result, (0, "verify:same"));
+    assert_eq!(lay(&engine, view).block_resizes.get(), 2);
+    assert_eq!(number(&mut engine, view, "first"), 150.0);
+    assert_eq!(number(&mut engine, view, "Number(hit)"), 1.0);
+    assert_eq!(number(&mut engine, view, "second"), 120.0);
+    assert_eq!(width(&mut engine, view, "t"), 120.0);
+    // A height edit moves the next sibling, so the full layout must run.
+    let visits = rustkit_layout::incremental::layout_visits();
+    assert_eq!(number(&mut engine, view, "(t.style.height='55px',document.getElementById('sibling').getBoundingClientRect().top)"), 55.0);
+    assert!(rustkit_layout::incremental::layout_visits() - visits > 1000);
+    assert_eq!(lay(&engine, view).block_resizes.get(), 2);
+}
+
+const TEXT_BATCH: &str = "var spans = document.getElementById('edit').children;
+    for (var i = 0; i < 10; i++) spans[i].firstChild.data = 'longer text ';
+    document.body.offsetHeight";
+
+#[test]
+fn a_large_forced_tree_serves_later_text_edits_and_a_removal() {
+    let (mut engine, view) = large_forced_page();
+    let before = built_elements_for_test();
+    assert_eq!(run(&mut engine, view, TEXT_BATCH), HIT);
+    let built = built_elements_for_test() - before;
+    assert!((10..30).contains(&built), "text parents and their ancestors: {built}");
+    let before = built_elements_for_test();
+    assert_eq!(run(&mut engine, view, "document.getElementById('first').remove(); document.body.offsetHeight"), HIT);
+    let built = built_elements_for_test() - before;
+    assert!(built < 20, "removal in the rows subtree: {built}");
+    assert_eq!(width(&mut engine, view, "next"), 73.0);
+    assert!(lay(&engine, view).forced_splice_stamp.borrow().is_none());
+}
+
+#[test]
+fn forced_subtrees_match_a_full_layout_including_wrapping_and_structural_selectors() {
+    for edit in [TEXT_BATCH, "document.getElementById('first').remove(); document.body.offsetHeight"] {
+        let (mut engine, view) = large_forced_page();
+        let before = splices_for_test().0;
+        forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Verify));
+        let outcome = run(&mut engine, view, edit);
+        forced_reuse::set_mode_for_test(None);
+        assert_eq!(splices_for_test().0, before + 1);
+        assert_eq!(outcome, (0, "verify:same"));
+    }
+}
+
+#[test]
+fn an_extra_dom_write_denies_a_forced_subtree_build() {
+    let (mut engine, view) = large_forced_page();
+    // Outside the bindings' mutation log. A log-only check would miss it.
+    let doc = engine.views[&view].document.clone().unwrap();
+    doc.root().set_adopted_styles(vec!["#next { width: 92px }".into()]);
+    let before = built_elements_for_test();
+    run(&mut engine, view, TEXT_BATCH);
+    assert!(built_elements_for_test() - before > 1000);
+    assert_eq!(width(&mut engine, view, "next"), 92.0);
+}
+
+/// As on the elements workload, the first paint-only root class change
+/// leaves a pre-layout tree. The last block contains a large existing subtree.
+fn append_page(css: &str, after: &str) -> (Engine, EngineViewId) {
+    let page = format!(
+        "<!doctype html><style>.alt .row {{color:green}} {css}</style>\
+         <main id=target><section id=prefix class=row><div style='display:contents'>{}</div></section></main>{after}",
+        "<span>x</span>".repeat(1100)
+    );
+    let (mut engine, view) = engine_with(&page);
+    engine.execute_script(view, "document.documentElement.className = 'alt'; document.body.offsetHeight").unwrap();
+    assert!(lay(&engine, view).forced_splice_stamp.borrow().is_some());
+    (engine, view)
+}
+
+const APPEND_FRAGMENT: &str = "
+    var target = document.getElementById('target');
+    var part = document.createDocumentFragment(), item = document.createElement('span');
+    item.className = 'row';
+    item.appendChild(document.createTextNode('new'));
+    part.appendChild(item); target.appendChild(part);
+    document.body.offsetHeight";
+
+#[test]
+fn appending_a_fragment_after_a_large_block_builds_only_the_new_branch() {
+    let (mut engine, view) = append_page("", "");
+    let before = built_elements_for_test();
+    assert_eq!(run(&mut engine, view, APPEND_FRAGMENT), HIT);
+    let built = built_elements_for_test() - before;
+    assert!((1..10).contains(&built), "append visited {built} elements");
+    let colour = engine.execute_script(view, "getComputedStyle(item).color").unwrap();
+    assert_eq!(colour, "String(\"rgb(0, 128, 0)\")");
+}
+
+#[test]
+fn append_numbering_includes_boxes_dropped_before_the_new_branch() {
+    let (mut engine, view) = append_page("", "");
+    let before = splices_for_test().0;
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Verify));
+    let outcome = run(&mut engine, view, APPEND_FRAGMENT);
+    forced_reuse::set_mode_for_test(None);
+    assert_eq!(splices_for_test().0, before + 1);
+    assert_eq!(outcome, (0, "verify:same"));
+}
+
+#[test]
+fn append_rebuilds_when_the_prefix_or_later_boxes_can_change() {
+    for (css, after, script) in [
+        ("#prefix:last-child { width: 40px }", "", APPEND_FRAGMENT),
+        ("main:has(.row) { width: 100px }", "", APPEND_FRAGMENT),
+        ("", "<p>later</p>", APPEND_FRAGMENT),
+        ("", "", "document.getElementById('prefix').style.width='72px';\
+                   document.getElementById('target').appendChild(document.createElement('p')); document.body.offsetHeight"),
+        ("", "", "var section = document.createElement('section'); section.textContent = 'two';\
+                   document.getElementById('target').appendChild(section); document.body.offsetHeight"),
+    ] {
+        let (mut engine, view) = append_page(css, after);
+        let before = built_elements_for_test();
+        run(&mut engine, view, script);
+        assert!(built_elements_for_test() - before > 1000, "{css} {after} {script}");
+    }
 }

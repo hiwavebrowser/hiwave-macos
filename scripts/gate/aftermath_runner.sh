@@ -9,7 +9,7 @@
 #   output: $GATE_QUEUE_DIR/done/<name>.log   the script's stdout and stderr, then "EXIT <code> <time>"
 #   after:  the .cmd moves to $GATE_QUEUE_DIR/done/<name>.cmd; the runner's own log is $GATE_QUEUE_DIR/runner.log
 #
-# GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
+# GATE-STATE-RELOCATE (owner 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
 # writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
 # $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself.
 # Jobs inherit the three variables and should put their own run dirs, build targets and scratch files under
@@ -29,7 +29,7 @@ log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 log "runner start pid $$ (tty $([ -t 0 ] && tty || echo none))"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
-trap 'log "runner stop pid $$"; exit 0' INT TERM
+trap 'log "runner stop pid $$"; exit 0' INT TERM HUP   # HUP: a closed terminal (R2 6414741510 on #2056)
 while :; do
   legacy_queue_check
   next=$(ls -tr "$Q"/*.cmd 2>/dev/null | head -1)

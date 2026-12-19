@@ -152,6 +152,13 @@ pub struct PresentWork {
     pub present_ms: f64,
     pub commands: u64,
     pub culled: u64,
+    /// Commands skipped in runs before the renderer walks individual commands.
+    pub indexed_skipped: u64,
+    pub index_rebuilt: bool,
+    /// Extra walks after a glyph atlas reset and whether the renderer fell
+    /// back to submitting one pass at a time.
+    pub rebuilds: u64,
+    pub per_pass: bool,
     pub quads: u64,
     /// Draw calls issued (SCROLL-LAG-2 A2b).
     pub draws: u64,
@@ -383,6 +390,24 @@ pub(crate) fn take_page_work(
     }))
 }
 
+/// Window-only draws must not appear as extra page-thread work in scroll traces.
+pub(crate) fn window_scroll(frame: &mut crate::FrameCommit, (dx, dy): (f32, f32), began: bool, at: Instant) {
+    if !enabled() {
+        return;
+    }
+    let _scope = note_wheel(dx, dy, true, began);
+    if let Some(mut work) = take_page_work(frame.visit.view, false, None) {
+        let w = std::sync::Arc::make_mut(&mut work);
+        w.role = "window-scroll";
+        w.url = frame.visit.host.to_string();
+        w.input_wait_ms = Some(at.elapsed().as_secs_f64() * 1000.0);
+        if let Some(older) = frame.page_work.take() {
+            w.absorb(&older);
+        }
+        frame.page_work = Some(work);
+    }
+}
+
 /// The presenter's clock and stage totals before a draw; [`present_done`] takes the difference.
 pub(crate) struct PresentStart {
     stages: FrameStageTotals,
@@ -406,6 +431,10 @@ pub(crate) fn present_done(
         present_ms: d.present_ms.max(0.0),
         commands: stats.commands,
         culled: stats.culled,
+        indexed_skipped: stats.indexed_skipped,
+        index_rebuilt: stats.index_rebuilt,
+        rebuilds: stats.rebuilds,
+        per_pass: stats.per_pass,
         quads: stats.quads,
         draws: stats.draws,
         gradient_bakes: stats.gradient_bakes,
@@ -478,6 +507,10 @@ pub(crate) fn frame_line(
         "raster": {
             "commands": present.commands,
             "culled": present.culled,
+            "indexed_skipped": present.indexed_skipped,
+            "index_rebuilt": present.index_rebuilt,
+            "rebuilds": present.rebuilds,
+            "per_pass": present.per_pass,
             "quads": present.quads,
             "draws": present.draws,
             "gradient_bakes": present.gradient_bakes,
@@ -804,7 +837,7 @@ mod test_sink {
     }
 }
 
-/// The writer thread on a real file (SCROLL-LAG, R2 on #1857): Pete's run is "scroll, then quit",
+/// The writer thread on a real file (SCROLL-LAG, R2 on #1857): the owner's run is "scroll, then quit",
 /// so the tail of a session must reach the file.
 #[cfg(test)]
 mod writer_tests {

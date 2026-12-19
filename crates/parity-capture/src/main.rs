@@ -399,6 +399,11 @@ struct CaptureResult {
     /// `--follow-script-navigation`: each script navigation followed, in order; absent without the flag.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     script_navigations: Option<Vec<NavHop>>,
+    /// Scroll-panel edits the view took (`RelayoutStats::panel_edits`): a scrolled overflow box
+    /// whose list was edited in place instead of rebuilt. Always present on a capture that got a
+    /// view, so a gate can tell 0 from not measured.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    panel_edits: Option<u32>,
     /// P4 work counters for the whole capture (load, settle, live loop, actions), with
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -496,6 +501,11 @@ struct ActionItem {
     /// Playwright spells them (`Control`, `Shift`, `Alt`, `Meta`).
     #[serde(default)]
     modifiers: Option<Vec<String>>,
+    /// `scroll` only: the wheel's deltas in CSS px (positive scrolls down / right).
+    #[serde(default)]
+    delta_x: Option<f32>,
+    #[serde(default)]
+    delta_y: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -553,6 +563,7 @@ impl CaptureResult {
             live_stats: None,
             script_navigations: None,
             work_counters: None,
+            panel_edits: None,
             work_at_end: None,
             final_live_bytes: None,
             settle_held_open: None,
@@ -603,7 +614,7 @@ struct ScriptStats {
     forced_layout_elements: u64,
 }
 
-// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
+// P4 work counters (perf-measurement track, owner 2026-12-02): counts of the work a capture did,
 // the same on every run of the same input on any machine, for a gate that compares work instead
 // of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`
 // (`rustkit_engine::WorkCounters`: bytecode ops, GC allocations, bytes, collections and
@@ -1782,6 +1793,8 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         result.final_live_bytes = rustkit_engine::work_counters_final_collection();
     }
 
+    result.panel_edits = engine.relayout_stats(view_id).map(|s| s.panel_edits);
+
     // Clean up
     let _ = engine.destroy_view(view_id);
 
@@ -2044,6 +2057,8 @@ fn execute_actions_live(
 ) {
     let mut captures = Vec::new();
     let mut action_results = Vec::new();
+    // The link the last click hit, for a `follow` step.
+    let mut last_navigate: Option<String> = None;
 
     for (i, a) in actions.iter().enumerate() {
         let step = a.step.unwrap_or(i);
@@ -2326,6 +2341,134 @@ fn execute_actions_live(
                     a_res.error = Some("resize requires width and height".to_string());
                 }
             }
+            // EVERYDAY-TASKS: a wheel at (x, y), the viewport's centre by default, through the engine's
+            // wheel path (what a mouse notch takes: `wheel_at`, not a gesture step). `delta_y` / `delta_x`
+            // is one wheel; `text: "end"` wheels WHEEL_STEP at a time until nothing moves (at most
+            // WHEEL_STEPS_MAX), turning the live loop `ms` (default 50) between wheels when the capture
+            // has its runtime, so a page that grows as it is scrolled can grow. `value` is the offset after.
+            "scroll" => {
+                const WHEEL_STEP: f32 = 400.0;
+                const WHEEL_STEPS_MAX: usize = 400;
+                let (cx, cy) = match (a.x, a.y) {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => engine
+                        .execute_script(
+                            view_id,
+                            "'point:' + (window.innerWidth / 2) + ':' + (window.innerHeight / 2)",
+                        )
+                        .ok()
+                        .and_then(|r| parse_point(&r))
+                        .unwrap_or((result.width as f32 / 2.0, result.height as f32 / 2.0)),
+                };
+                let to_end = a.text.as_deref() == Some("end");
+                if !to_end && a.delta_x.is_none() && a.delta_y.is_none() {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("scroll requires delta_y, delta_x or text \"end\"".to_string());
+                } else {
+                    let mut steps = 0usize;
+                    loop {
+                        let (dx, dy) = if to_end {
+                            (0.0, WHEEL_STEP)
+                        } else {
+                            (a.delta_x.unwrap_or(0.0), a.delta_y.unwrap_or(0.0))
+                        };
+                        // The engine's wheel delta is the platform's: positive for up / left (WHL2).
+                        let moved = engine.wheel_at(view_id, cx, cy, -dx, -dy, false).unwrap_or(false);
+                        steps += 1;
+                        if let Some((rt, pacing)) = live {
+                            run_live(rt, engine, view_id, a.ms.unwrap_or(50), pacing);
+                        }
+                        if !to_end || steps >= WHEEL_STEPS_MAX {
+                            break;
+                        }
+                        // The stop rule for `text: "end"`, the same as chrome_tasks.mjs's: the scroll is at
+                        // its end when two wheels in a row move nothing. The second one comes after a live
+                        // turn (`ms`), so a page that adds content when the bottom is reached (lazy lists,
+                        // infinite feeds) gets the chance to grow first. An infinite feed never ends: the
+                        // WHEEL_STEPS_MAX cap (400 wheels, 160,000 px) stops it, and the task's check then
+                        // decides whether "the end" was reached.
+                        if !moved {
+                            let again = engine.wheel_at(view_id, cx, cy, 0.0, -WHEEL_STEP, false).unwrap_or(false);
+                            steps += 1;
+                            if !again {
+                                break;
+                            }
+                        }
+                    }
+                    let _ = engine.relayout(view_id);
+                    a_res.method = Some(format!("engine_wheel({:.1}, {:.1}) x{}", cx, cy, steps));
+                    a_res.value = engine
+                        .get_scroll_offset(view_id)
+                        .ok()
+                        .map(|(x, y)| format!("{x:.0},{y:.0}"));
+                }
+            }
+            // EVERYDAY-TASKS: load what the last step started, as the app does: the link the last click
+            // hit, else a navigation the page's script or a form submit asked for; then the live loop for
+            // `ms` (default 2000). Nothing started is an error: the task did not get where it goes.
+            "follow" => match live {
+                Some((rt, pacing)) => {
+                    let target = last_navigate
+                        .take()
+                        .map(|u| (u, "link"))
+                        .or_else(|| engine.take_script_navigation_with_replace(view_id).map(|(u, _)| (u, "script")));
+                    match target.map(|(u, how)| (url::Url::parse(&u), how)) {
+                        Some((Ok(url), how)) => match rt.block_on(engine.load_url(view_id, url)) {
+                            Ok(()) => {
+                                run_live(rt, engine, view_id, a.ms.unwrap_or(2000), pacing);
+                                let _ = engine.relayout(view_id);
+                                a_res.method = Some(how.to_string());
+                            }
+                            Err(e) => {
+                                a_res.status = "error".to_string();
+                                a_res.error = Some(format!("{e:?}"));
+                            }
+                        },
+                        Some((Err(e), _)) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("unparsable navigation target: {e}"));
+                        }
+                        None => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some("nothing to follow: no link was clicked and no navigation was asked for".to_string());
+                        }
+                    }
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("follow needs the capture's runtime".to_string());
+                }
+            },
+            // EVERYDAY-TASKS: Back / Forward through the engine's own session history (as the toolbar
+            // buttons do, not `history.back()`), then the live loop for `ms` (default 1000).
+            "back" | "forward" => match live {
+                Some((rt, pacing)) => {
+                    let went = if a.action_type == "back" {
+                        rt.block_on(engine.go_back(view_id))
+                    } else {
+                        rt.block_on(engine.go_forward(view_id))
+                    };
+                    match went {
+                        Ok(true) => {
+                            run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                            let _ = engine.relayout(view_id);
+                            a_res.method = Some("session_history".to_string());
+                        }
+                        Ok(false) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("no history entry to go {}", a.action_type));
+                        }
+                        Err(e) => {
+                            a_res.status = "error".to_string();
+                            a_res.error = Some(format!("{e:?}"));
+                        }
+                    }
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some(format!("{} needs the capture's runtime", a.action_type));
+                }
+            },
             // IN-SITE-NAV-SWEEP: run `text` as page script and keep what it returned.
             "eval" => match a.text.as_deref() {
                 Some(js) => match engine.execute_script(view_id, js) {
@@ -2387,6 +2530,9 @@ fn execute_actions_live(
             }
         }
 
+        if a.action_type == "click" {
+            last_navigate = a_res.navigate.clone();
+        }
         a_res.elapsed_ms = start.elapsed().as_millis() as u64;
         action_results.push(a_res);
     }
@@ -2877,7 +3023,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     }
     let interrupt = interrupts_scripts(args);
     config.interrupt_scripts_at_budget = interrupt;
-    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (Pete,
+    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (owner,
     // 2026-11-21). The tool draws no page the app would not: no shorter stop for a capture
     // (coordinator 12-11; a runaway's memory is --max-rss-mb's).
     if interrupt {
@@ -3090,6 +3236,23 @@ mod tests {
         let live = result.live_stats.as_ref().expect("a file capture with --live-ms reports live_stats");
         assert!(live.timer_callbacks >= 2, "timer + frame callbacks: {}", live.timer_callbacks);
         assert!(result.capture_ms.is_some_and(|ms| ms > 0.0), "{:?}", result.capture_ms);
+    }
+
+    /// PANEL-COVERAGE: `websuite/micro/panel-scroll` scrolls an overflow panel from timers, each a
+    /// task that does nothing else, so the engine edits the list in place (`panel_edits`). That needs
+    /// the live loop (`--live-ms`) and the page's script (`--run-inline-scripts`), which is what the
+    /// case's `capture_args` ask for; a static capture runs no script and takes none. At least one
+    /// edit rather than all three: a starved test thread can end the live window early.
+    const PANEL_SCROLL_PAGE: &str = include_str!("../../../websuite/micro/panel-scroll/index.html");
+
+    #[test]
+    fn the_panel_scroll_page_takes_its_scrolls_as_panel_edits_in_the_live_loop() {
+        let (live, _) = capture_html("panel-scroll", PANEL_SCROLL_PAGE, &["--run-inline-scripts", "--live-ms", "400"]);
+        assert_eq!(live.status, "ok", "{:?}", live.error);
+        assert!(live.panel_edits.is_some_and(|n| n >= 1), "panel_edits {:?}", live.panel_edits);
+        let (fixture, _) = capture_html("panel-scroll-static", PANEL_SCROLL_PAGE, &[]);
+        assert_eq!(fixture.status, "ok", "{:?}", fixture.error);
+        assert_eq!(fixture.panel_edits, Some(0), "a static capture runs no script, so no scroll");
     }
 
     /// TOPLEVEL-CLOCK-REAL (`docs/diagnostics/2026-12-03/toplevel_clock_real`): from `load`, a page
@@ -5144,6 +5307,140 @@ Connection: close
             .execute_script(view, "String(document.body.getAttribute('data-k'))")
             .unwrap_or_default();
         assert!(seen.contains("csF"), "Meta+Shift+F reached the page as a modifier chord: {seen}");
+    }
+
+    // EVERYDAY-TASKS: a user scrolls with the wheel, not `scrollTo`. `scroll` sends wheel events at the
+    // viewport's centre through the engine's wheel path, by `delta_y` or until the page stops moving
+    // (`text: "end"`). Run by `cargo test -p parity-capture`.
+    #[test]
+    fn a_scroll_action_wheels_by_a_delta_or_to_the_end() {
+        let tall = "<html><body style=\"margin:0\"><div style=\"height:3000px\"></div></body></html>";
+        let (mut engine, view) = board_view(tall);
+        let actions = parse_actions(r#"[{"type":"scroll","delta_y":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions(&mut engine, view, &actions, None, &mut result);
+        let res = &result.action_results.as_ref().expect("action results")[0];
+        assert_eq!(res.status, "ok", "scroll is an action: {res:?}");
+        let y = engine.execute_script(view, "String(window.scrollY)").unwrap_or_default();
+        assert!(y.contains("300"), "a 300 px wheel scrolled 300 px: {y}");
+
+        let actions = parse_actions(r#"[{"type":"scroll","text":"end"}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions(&mut engine, view, &actions, None, &mut result);
+        let at_end = engine
+            .execute_script(view, "String(window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)")
+            .unwrap_or_default();
+        assert!(at_end.contains("true"), "wheeled to the end: {at_end} {:?}", result.action_results);
+    }
+
+    // EVERYDAY-TASKS: Back and Forward through the engine's own session history (not `history.back()`).
+    #[test]
+    fn back_and_forward_actions_walk_the_session_history() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(8) {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = format!("<html><body><p id=\"p\">{path}</p></body></html>");
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let (mut engine, view) = board_view("<html><body></body></html>");
+        for page in ["/a", "/b"] {
+            let url = url::Url::parse(&format!("http://127.0.0.1:{port}{page}")).expect("url");
+            rt.block_on(engine.load_url(view, url)).expect("load");
+        }
+        let path = |engine: &mut rustkit_engine::Engine| {
+            engine.execute_script(view, "String(location.pathname)").unwrap_or_default()
+        };
+        assert!(path(&mut engine).contains("/b"));
+        let actions = parse_actions(r#"[{"type":"back","ms":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        let res = &result.action_results.as_ref().expect("action results")[0];
+        assert_eq!(res.status, "ok", "back is an action: {res:?}");
+        assert!(path(&mut engine).contains("/a"), "back to /a");
+        let actions = parse_actions(r#"[{"type":"forward","ms":300}]"#).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        assert!(path(&mut engine).contains("/b"), "forward to /b");
+    }
+
+    // EVERYDAY-TASKS: `follow` loads what the user's last step started, as the app does: the link a
+    // click hit, or a navigation the page's script or a form submit asked for. Without it a task that
+    // opens a result could never reach the page it checks.
+    #[test]
+    fn a_follow_action_loads_the_link_a_click_hit_and_a_script_navigation() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(8) {
+                let mut s = stream;
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = match path.as_str() {
+                    "/" => "<html><body style=\"margin:0\"><a id=\"l\" href=\"/b\" style=\"display:block;width:100px;height:40px\">b</a>\
+                            <button id=\"s\" onclick=\"location.href='/c'\" style=\"width:100px;height:40px\">c</button></body></html>".to_string(),
+                    p => format!("<html><body><p>{p}</p></body></html>"),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let (mut engine, view) = board_view("<html><body></body></html>");
+        let home = url::Url::parse(&format!("http://127.0.0.1:{port}/")).expect("url");
+        let path = |engine: &mut rustkit_engine::Engine| {
+            engine.execute_script(view, "String(location.pathname)").unwrap_or_default()
+        };
+        for (selector, want) in [("#l", "/b"), ("#s", "/c")] {
+            rt.block_on(engine.load_url(view, home.clone())).expect("load");
+            let actions = parse_actions(&format!(
+                r#"[{{"type":"click","selector":"{selector}"}},{{"type":"follow","ms":300}}]"#
+            ))
+            .expect("actions parse");
+            let mut result = CaptureResult::new(&parsed(&[]));
+            execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+            let res = &result.action_results.as_ref().expect("action results")[1];
+            assert_eq!(res.status, "ok", "{selector}: follow is an action: {res:?}");
+            assert!(path(&mut engine).contains(want), "{selector}: followed to {want}");
+        }
+    }
+
+    // #1950 R2: a link whose click the page cancelled (`preventDefault`) is not followed: the user's click
+    // went nowhere, so `follow` has nothing to load and the task stays on its page.
+    #[test]
+    fn a_follow_action_does_not_load_a_link_whose_click_was_cancelled() {
+        let (mut engine, view) = board_view(
+            "<html><body style=\"margin:0\"><a id=\"l\" href=\"http://127.0.0.1:9/elsewhere\" \
+             style=\"display:block;width:100px;height:40px\" onclick=\"event.preventDefault()\">x</a></body></html>",
+        );
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+        let actions = parse_actions(r##"[{"type":"click","selector":"#l"},{"type":"follow","ms":100}]"##).expect("actions parse");
+        let mut result = CaptureResult::new(&parsed(&[]));
+        execute_actions_live(&mut engine, view, &actions, None, &mut result, Some((&rt, LivePacing::ContentThread)));
+        let res = &result.action_results.as_ref().expect("action results")[1];
+        assert_eq!(res.status, "error", "nothing to follow: {res:?}");
+        let href = engine.execute_script(view, "String(location.href)").unwrap_or_default();
+        assert!(!href.contains("elsewhere"), "stayed on the page: {href}");
     }
 
     // A selector list splits on top-level commas only: `:is(a, b)` is one

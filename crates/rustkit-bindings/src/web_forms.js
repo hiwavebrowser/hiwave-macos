@@ -100,6 +100,17 @@
     }
     accessor(Input, 'checked', function () { return isChecked(this); }, function (v) { check(this, v); });
 
+    // `indeterminate` (HTML §4.10.5.1.15): a checkbox's own flag, script's alone. The engine styles
+    // `:indeterminate` from what it is told here.
+    var indeterminates = new WeakMap();
+    var noteIndeterminate = internals.noteIndeterminate || function () {};
+    function setIndeterminate(el, v) {
+        indeterminates.set(el, v);
+        noteIndeterminate(el, v);
+    }
+    accessor(Input, 'indeterminate', function () { return indeterminates.get(this) === true; },
+        function (v) { setIndeterminate(this, !!v); });
+
     // ---- activation behaviour of a click (HTML §4.10.5.1.15 checkbox,
     // §4.10.5.1.16 radio button, §4.10.4 label, §4.11.2 summary). dom.rs's
     // dispatch asks before the listeners run and calls the answer after them.
@@ -171,10 +182,14 @@
         // when the click's listeners run, and a cancelled click undoes it.
         var was = isChecked(el), radio = el.type === 'radio';
         var before = radio ? radioGroup(el).filter(isChecked)[0] : null;
+        // A checkbox click clears `indeterminate`, and a cancelled one puts it back.
+        var wasIndeterminate = !radio && indeterminates.get(el) === true;
+        if (wasIndeterminate) setIndeterminate(el, false);
         check(el, radio ? true : !was);
         return function (ok) {
             if (!ok) {
                 check(el, was);
+                if (wasIndeterminate) setIndeterminate(el, true);
                 if (before) check(before, true);
                 return;
             }
@@ -228,7 +243,9 @@
         if (!sel.multiple) {
             var last = v.lastIndexOf(true);
             v = v.map(function (s, i) { return i === last; });
-            if (last < 0 && (settle || !opts.some(function (o) { return picked.has(o); }))) {
+            // Only a drop-down (display size 1) picks one by default; a list box with none selected shows none.
+            var listBox = parseInt(sel.getAttribute('size'), 10) > 1;
+            if (last < 0 && !listBox && (settle || !opts.some(function (o) { return picked.has(o); }))) {
                 var first = opts.findIndex(function (o) { return !o.disabled; });
                 if (first >= 0) v[first] = true;
             }
@@ -401,9 +418,11 @@
     // Statically validate constraints: every invalid control gets its
     // `invalid` event, so no short-circuit.
     function validate(form) {
-        return listedOf(form).reduce(function (ok, el) {
+        var ok = listedOf(form).reduce(function (ok, el) {
             return (typeof el.checkValidity === 'function' ? el.checkValidity() : true) && ok;
         }, true);
+        // Form-associated custom elements are listed too (web_components.js).
+        return (__rk.customForm ? __rk.customForm.checkValidity(form) : true) && ok;
     }
     Form.checkValidity = function () { return validate(this); };
     Form.reportValidity = Form.checkValidity;

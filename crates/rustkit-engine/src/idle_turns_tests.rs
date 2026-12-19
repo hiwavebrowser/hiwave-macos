@@ -1,7 +1,7 @@
 //! IDLE-TURNS measurement (ignored; run alone, it installs a global log subscriber):
 //! `cargo test -p rustkit-engine --lib --features headless idle_turns -- --ignored --nocapture`.
 //!
-//! Pete's Aftermath session (12-05) logged a content-thread hold summary about once a second on
+//! The owner's Aftermath session (12-05) logged a content-thread hold summary about once a second on
 //! idle pages: about 100 live turns a second. Each page here loads, then sits for `SIT` with no
 //! input, and the summary lines its content thread logged (`by_entry=live_turn:N`, and since
 //! IDLE-TURNS `by_reason=`) are read back: (a) an idle page with no timer, (b) a page with one

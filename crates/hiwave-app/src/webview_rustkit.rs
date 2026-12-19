@@ -97,6 +97,8 @@ pub struct RustKitView {
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    window_scroll: RefCell<rustkit_engine::WindowScroll>,
+    wheel_mark: Cell<Option<rustkit_engine::InputMark>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
     /// the RustKit chrome over the page): `None` for every other view.
     region: RefCell<Option<rustkit_viewhost::FrameRegion>>,
@@ -219,9 +221,9 @@ const CANCEL_UNWIND: Duration = Duration::from_secs(2);
 /// Script budget for pages in the live app. The engine default (5 s) is
 /// what parity-capture and the board keep; a person waits longer than a
 /// capture does, and YouTube's 10.8 MB base module alone ran past 5 s and
-/// left the page white (Pete, 2026-10-06).
+/// left the page white (owner, 2026-10-06).
 ///
-/// 15 s, down from 60 s (Pete, 2026-10-08): scripts run on the window's
+/// 15 s, down from 60 s (owner, 2026-10-08): scripts run on the window's
 /// thread, so a script that never yields freezes the window until this
 /// budget is spent (#616 stops it at its next host call only then). ebay's
 /// new module graph held the window for the full minute. Nothing loaded in
@@ -238,13 +240,13 @@ const LIVE_SCRIPT_BUDGET_MS: u64 = 15_000;
 /// of the turn's.
 ///
 /// 5 s is the figure the thread-ownership design recommends (its open
-/// question 2); it is Pete's to set. It bounds the freeze and does not
+/// question 2); it is the owner's to set. It bounds the freeze and does not
 /// remove it: the script still runs on the window's thread.
 ///
 /// Since 2026-11-21 it is the turn's **allowance** only (how much script a
 /// turn runs before it yields to rendering: frame pacing, unchanged). A
 /// script still running is stopped at [`rustkit_engine::LIVE_SCRIPT_STOP_MS`]
-/// (30 s, Pete's decision of that day; a Chrome-style "page unresponsive"
+/// (30 s, the owner's decision of that day; a Chrome-style "page unresponsive"
 /// prompt is a later row), not here.
 const LIVE_TURN_BUDGET_MS: u64 = 5_000;
 
@@ -310,6 +312,34 @@ fn content_view_builder() -> EngineBuilder {
     content_engine_builder().cookie_jar(content_cookie_jar())
 }
 
+/// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port and
+/// no credentials (develop's `tools/replay/server.py` on this machine). Anything else is no proxy.
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+fn replay_proxy_url(raw: Option<&str>) -> Option<url::Url> {
+    let url = url::Url::parse(raw?).ok()?;
+    let loopback = match url.host()? {
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+    };
+    (url.scheme() == "http" && loopback && url.port().is_some() && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+/// The real-window leg's replay proxy (EVERYDAY-TASKS D2): `HIWAVE_REPLAY_PROXY`, read only in a
+/// `test-hooks` build. A shipped build does not contain this reader or the variable's name at all.
+#[cfg(feature = "test-hooks")]
+fn replay_proxy_from_env() -> Option<url::Url> {
+    let raw = std::env::var("HIWAVE_REPLAY_PROXY").ok()?;
+    let url = replay_proxy_url(Some(&raw));
+    if url.is_some() {
+        warn!("Replay proxy on (test-hooks): every content load is served from a recording");
+    } else {
+        warn!("Replay proxy refused: not a loopback http URL with a port");
+    }
+    url
+}
+
 /// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
@@ -330,6 +360,8 @@ fn content_engine_builder() -> EngineBuilder {
     // drains its queue).
     #[cfg(all(target_os = "macos", feature = "media-avf"))]
     let builder = builder.avfoundation_media(true);
+    #[cfg(feature = "test-hooks")]
+    let builder = builder.replay_proxy(replay_proxy_from_env());
     builder
         .user_agent(rustkit_engine::identity::user_agent())
         .javascript_enabled(true)
@@ -341,7 +373,7 @@ fn content_engine_builder() -> EngineBuilder {
         .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
         // A script still running at the budget is stopped: scripts run on
         // the window's thread, and ebay.com's module graph held it for
-        // minutes (Pete had to kill the app, 2026-10-08).
+        // minutes (owner had to kill the app, 2026-10-08).
         .interrupt_scripts_at_budget(true)
         .live_turn_budget_ms(turn_budget)
         // A running script is stopped at 30 s, apart from the allowance
@@ -531,6 +563,8 @@ impl RustKitView {
             open_requests: RefCell::new(Vec::new()),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            window_scroll: RefCell::default(),
+            wheel_mark: Cell::new(None),
             region: RefCell::new(None),
             transparent: Cell::new(false),
             view_id,
@@ -757,11 +791,13 @@ impl RustKitView {
     /// latency, from the native event's time). Called before the event
     /// is delivered.
     pub fn note_input(&self, event: &rustkit_viewhost::InputEvent) {
-        self.submit(PageCmd::NoteInput {
-            at: event.at,
-            seq: event.seq,
-            kind: rustkit_engine::InputClass::of(&event.kind),
-        });
+        let kind = rustkit_engine::InputClass::of(&event.kind);
+        if self.content.is_some() && !self.app_owned.get() && kind == rustkit_engine::InputClass::Wheel {
+            // scroll_at gives the mark to exactly one presenter.
+            self.wheel_mark.set(Some(rustkit_engine::InputMark { at: event.at, seq: event.seq, kind }));
+        } else {
+            self.submit(PageCmd::NoteInput { at: event.at, seq: event.seq, kind });
+        }
     }
 
     /// #1839 R2: the next page loaded here is the app's tab `tab`'s
@@ -1199,7 +1235,32 @@ impl RustKitView {
     /// platform says a gesture begins here (a new scroll sequence).
     pub fn scroll_at(&self, x: f32, y: f32, delta_x: f32, delta_y: f32, gesture: bool, began: bool) -> bool {
         if self.content.is_some() {
-            self.submit(PageCmd::Input(PageInput::ScrollAt { x, y, dx: delta_x, dy: delta_y, gesture, began }));
+            self.harvest();
+            let mark = self.wheel_mark.take();
+            let window = if gesture && !self.app_owned.get() && self.surface.is_some() && rustkit_engine::WindowScroll::enabled() {
+                self.latest_commit.borrow_mut().as_mut()
+                    .filter(|frame| !stale_nav(self.accepted_nav.get(), frame.nav_generation))
+                    .map(|frame| self.window_scroll.borrow_mut().step(
+                        frame, (x, y), (delta_x, delta_y), began, mark,
+                    ))
+            } else {
+                self.window_scroll.borrow_mut().end();
+                None
+            };
+            let moved = window.is_some_and(|s| s.moved());
+            if !moved {
+                if let Some(mark) = mark {
+                    self.submit(PageCmd::NoteInput { at: mark.at, seq: mark.seq, kind: mark.kind });
+                }
+            }
+            // Queue adoption ahead of the next click. Drawing uses the
+            // list already held here, even when the page is stuck in JS.
+            self.submit(PageCmd::Input(PageInput::ScrollAt {
+                x, y, dx: delta_x, dy: delta_y, gesture, began, window,
+            }));
+            if moved {
+                self.present_latest();
+            }
             return true;
         }
         self.scroll_by(delta_x, delta_y)
@@ -1747,6 +1808,7 @@ impl RustKitView {
                     if let Some(older) = latest.as_mut() {
                         commit.absorb_undrawn(older);
                     }
+                    self.window_scroll.borrow_mut().reconcile(&mut commit);
                     *latest = Some(commit);
                 }
                 PageEvent::Title { text, .. } => {
@@ -1976,8 +2038,9 @@ impl RustKitView {
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
             latest.presented();
         }
-        if let Err(error) = presented {
-            warn!(%error, "content frame was not presented");
+        // The presenter reports the first failure and the recovery. Logging
+        // every retry here would block the window on console output.
+        if presented.is_err() {
             return;
         }
         // The region follows the frame just presented, on this same turn.
@@ -2250,6 +2313,28 @@ impl IWebContent for RustKitView {
 mod tests {
     use super::*;
 
+    // EVERYDAY-TASKS real-window leg (D2): the replay proxy a test-hooks build reads from the environment
+    // is loopback http only: a recording is served from this machine, never through a remote host.
+    // The reader itself is compiled only with `test-hooks`; the parser is plain and tested here.
+    #[test]
+    fn the_replay_proxy_is_a_loopback_http_url_only() {
+        for ok in ["http://127.0.0.1:8080", "http://127.0.0.1:61234/", "http://localhost:9000", "http://[::1]:9000"] {
+            assert!(super::replay_proxy_url(Some(ok)).is_some(), "{ok}");
+        }
+        for bad in [
+            None,
+            Some(""),
+            Some("not a url"),
+            Some("https://127.0.0.1:8080"),
+            Some("http://10.0.0.5:8080"),
+            Some("http://proxy.example:8080"),
+            Some("http://127.0.0.1"),
+            Some("http://user:pw@127.0.0.1:8080"),
+        ] {
+            assert!(super::replay_proxy_url(bad).is_none(), "{bad:?}");
+        }
+    }
+
     /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
     /// data" asks `confirm()`) gets its dialog answered or taken down, never
     /// left waiting. With no window to show it on (this headless view), the
@@ -2340,7 +2425,7 @@ mod tests {
         let config = content_engine_builder().config().clone();
         assert!(config.interrupt_scripts_at_budget);
         // The turn's allowance (frame pacing) is unchanged; a running script
-        // is stopped at 30 s (Pete, 2026-11-21).
+        // is stopped at 30 s (owner, 2026-11-21).
         assert_eq!(config.live_turn_budget_ms, 5_000);
         assert_eq!(config.live_script_stop_ms, Some(30_000));
     }
@@ -2406,7 +2491,7 @@ mod tests {
         }
     }
 
-    /// #739 / Pete's item 4: the window took no click while a page loaded,
+    /// #739 / the owner's item 4: the window took no click while a page loaded,
     /// because the load ran to its end inside the event handler.
     #[test]
     fn a_slow_load_gives_the_event_loop_back_at_once() {
@@ -3440,7 +3525,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     // Real window, batch 44 (develop 28c79bff): `h19_spin` and `i0a_script`
     // read as "a script that never ends is never stopped, and the page never
     // comes back". These run the production content view (the content
-    // thread and `content_engine_builder`, the path Pete runs) and keep the
+    // thread and `content_engine_builder`, the path the owner runs) and keep the
     // two claims apart: first the watchdog (the budget is armed, a spin is
     // stopped, and the log says why), then recovery after the stop.
 
@@ -3624,7 +3709,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     /// Stage 1 (watchdog): h19_spin.html's script, during the load, on the
     /// content thread with the app's builder. A started load script is
     /// stopped at the live stop, not at the load budget (load budget fix B,
-    /// Pete 2026-12-02, #1612), and the log names it and how long it ran.
+    /// owner 2026-12-02, #1612), and the log names it and how long it ran.
     /// The pins' 2 s stop past a 500 ms budget ([`short_stop_view`]).
     #[test]
     fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_live_stop_and_logged() {
@@ -3723,7 +3808,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         let (view, _took, _log) = load_spin(SPIN_PAGE);
         let mark = log_mark();
         let _ = read(&view, "setTimeout(function () { while (true) {} }, 30); 'armed'");
-        // The live stop is 30 s (Pete, 2026-11-21).
+        // The live stop is 30 s (owner, 2026-11-21).
         let said = wake_while(&view, Duration::from_secs(45), |v| {
             let log = view_log(v, mark);
             log.contains("Script stopped at the loop-iteration limit") || !budget_stops(&log).is_empty()
@@ -3762,7 +3847,7 @@ window.go = function () {\
         assert!(ticking.is_some(), "the loaded page never ticked");
         assert!(green_frame(&view), "the page's frame is not green before the spin");
         let _ = read(&view, "window.go(); 'armed'");
-        // The live stop is 30 s (Pete, 2026-11-21).
+        // The live stop is 30 s (owner, 2026-11-21).
         let stopped = wake_while(&view, Duration::from_secs(45), |v| {
             budget_stops(&view_log(v, mark)).iter().any(|(source, _)| source == "timers")
         });

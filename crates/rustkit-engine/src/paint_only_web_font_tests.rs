@@ -9,7 +9,7 @@
 //! did not point the slot at their view first. With a second view painting
 //! between two of them (the app's chrome runs its own animations on the
 //! same thread), the page's lines were shaped in the fallback font: on
-//! netflix every line of text changed face from frame to frame (Pete's
+//! netflix every line of text changed face from frame to frame (the owner's
 //! hand test of 2026-11-09, "all the text has an odd wiggle"). A relayout
 //! installs the view's faces first, so the page was right until LAT14 put
 //! it on the paint-only path.
@@ -173,7 +173,7 @@ fn an_element_scroll_keeps_the_web_font_when_another_view_painted() {
 // process-wide slot: a tab on thread B installing its site's faces between
 // thread A's install and A's shaping made A shape with B's set, so A's
 // lines fell back to the next family on that frame and came back on the
-// next (ebay search with nine tabs open, Pete's recording of 2026-11-10:
+// next (ebay search with nine tabs open, the owner's recording of 2026-11-10:
 // "Trending auctions" changed width by ~6 px frame to frame and the card
 // titles reflowed). It only starts once the page's own faces have arrived:
 // before that every set A could see lacks them alike.
@@ -242,6 +242,7 @@ fn web_faces_hold_while_another_thread_installs_its_own() {
                 weight: 400,
                 italic: false,
                 data: std::sync::Arc::new(AHEM.to_vec()),
+                unicode_range: Vec::new(),
             }];
             while !stop.load(Ordering::Relaxed) {
                 rustkit_layout::webfonts::install("other-site#1", &faces);

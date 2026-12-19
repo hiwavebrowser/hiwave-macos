@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Latency baseline from HiWave logs (trench row LAT0).
 
-Reads one or more HiWave logs -- Pete's hand-test logs
+Reads one or more HiWave logs -- the owner's hand-test logs
 (``~/Library/Logs/hiwave/live-*.log``) or headless capture stderr
 (``x-*/<site>-<n>.stderr.txt``) -- and prints, per site (hostname only),
 the latency-relevant counts the engine already logs:

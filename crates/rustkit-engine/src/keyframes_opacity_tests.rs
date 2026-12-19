@@ -135,6 +135,17 @@ fn a_later_shorthand_resets_the_earlier_fill() {
 }
 
 #[test]
+fn inactive_keyframes_do_not_hide_a_visible_box() {
+    let got = box_fade(
+        ".r{animation:x 1s forwards}
+         @keyframes x{to{opacity:.25}}
+         @media screen{@keyframes x{to{opacity:.75}}}
+         @media print{@keyframes x{to{opacity:0}}}",
+    );
+    assert_fade(got, 0.75, "the last matching definition wins");
+}
+
+#[test]
 fn prefixed_nested_and_later_keyframes_count() {
     let got = box_fade(".r{opacity:.75;animation:x 1s forwards}@-webkit-keyframes x{to{opacity:.25}}");
     assert_fade(got, 0.25, "@-webkit-keyframes");

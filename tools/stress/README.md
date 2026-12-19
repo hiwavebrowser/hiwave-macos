@@ -1,6 +1,6 @@
 # Stress category: Speedometer, MotionMark, JetStream
 
-A separate measurement category (Pete, 2026-11-11). Three public benchmark
+A separate measurement category (owner, 2026-11-11). Three public benchmark
 suites, pinned, served from this machine only, scored per binary. Its
 numbers live in their own report (`report.py`); they are not part of the
 chrome board, RS1, WPT or the parity campaign.
@@ -48,6 +48,11 @@ python3 tools/stress/run.py --suite speedometer --engine hiwave-headless --binar
 # Chrome reference (headless; --headed takes the real-window lock)
 CFT="<repo>/.browsers/chrome/mac_arm-148.0.7778.216/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 python3 tools/stress/run.py --suite speedometer --engine chrome --binary "$CFT" --label cft148
+
+# Ladybird reference (a release build from source; headless, loopback-only sandbox over its whole
+# process tree). The binary is --binary or STRESS_LADYBIRD; the record's `ladybird_build` (commit,
+# preset, CMake options, compiler) comes from build-receipt.json above the binary, or STRESS_LADYBIRD_RECEIPT
+STRESS_LADYBIRD="<Ladybird.app>/Contents/MacOS/ladybird" python3 tools/stress/run.py --suite motionmark --engine ladybird
 
 # Report
 python3 tools/stress/report.py                          # median, min-max, N
@@ -135,6 +140,47 @@ at a time, and none beside a cargo job. Do not `nice` a suite run: a niced
 run measures the scheduler, not the browser (builds are niced; benchmarks
 are not).
 
+None beside a CI job either, and that is read from the CI runners' own job
+records, not sampled (CI-OVERLAP-DETECT: a 7 s compile between two 5 s
+samples went unseen twice on 2026-12-17). Each runner writes one
+`_diag/Worker_<YYYYMMDD-HHMMSS>-utc.log` per job, named for its start and
+last written at its end; `ci_windows.py` lists the jobs whose span meets a
+window (`--from`/`--to`, epoch seconds; exit 1 when there is one, 2 when the
+records cannot all be read). `HIWAVE_CI_DIAG` names the runners' `_diag`
+folders (':'-separated, globs allowed). It fails closed: a named folder that
+is missing or has no listener log (`Runner_*-utc.log`: a live runner always
+keeps one there, so an empty folder or a runner's root fails too), a glob that
+finds none, a folder that cannot be listed and searched, a record that cannot
+be inspected or has no real date in its name, or any other error is exit 2,
+never "no CI". A runner's newest record without its closing `Job completed.`
+line, written in the last two minutes, is a job still running and counts
+until now (a running job's log is written only about every 10 s). A job on a
+runner with the pre-job hook works in two spans: from its arrival to the
+hook's start (the runner downloads and unpacks the job's actions before the
+hook runs), which always counts, and from the hook's release to its end. While
+the hook holds the job (a live process whose command is the hook) nothing else
+counts; a hook that cannot be shown to hold it (its process gone or not the
+hook, no finish line) leaves the job counted from arrival to end. Every record
+carries `ci_overlap` (the jobs, each with its `spans`; `[]` none; `null` when
+the check was not made), and `report.py` leaves a run with any out, or with
+`null`, and counts both in `disc` (the `null` ones also in `ci?`, labelled "ci
+not checked"); `run.py` never stops on a failed check, it keeps the record.
+
+On Aftermath, `scripts/gate/gate_busy.sh` (deployed as `~/gate_busy.sh`) runs
+the same check over each timed run's window when its watch stops, so the
+gate's timed stages, the c2x passes and the periodic runs set such a run aside
+too, and set it aside when the check cannot be made. Its host values (the
+runner folders, the runners' account) come from a host-local file, not the
+repo (see the script's header).
+
+**Fail closed can starve the measurements.** A runner removed or re-registered
+while `HIWAVE_CI_DIAG` still names it, a glob that stops matching, one stray
+bad `Worker_` record, or records the measuring account cannot search make
+every run "not checked": the gate sets each aside and `report.py` scores none
+until the setting is fixed. Each such run is logged, and the gate job prints
+`CI NOT CHECKED: N timed runs since HH:MM ...` in its summary
+(`gate_ci_unchecked_summary`), so a day of them is seen that day.
+
 ## The run record
 
 One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
@@ -143,7 +189,7 @@ One JSON file per run in `--out` (default `~/zg-measure/stress-runs`):
 the page threw or logged with `console.error`), `last_progress`,
 `log_findings` (lines of the app's log that say a script was stopped or the
 process died), `engine_errors`, `engine_errors_refused`, `frames`,
-`off_machine`, `offline_checks`,
+`off_machine`, `offline_checks`, `ci_overlap`,
 `engine_flags` and, when the run did not finish, `log_tail`.
 
 `errors` is what the page heard: the window's `error` and
@@ -227,6 +273,24 @@ how. How each engine is observed:
   log has no `net start` line for the runner page, or whose app did not
   start with `Chrome: RustKit`, is `invalid` (`unobserved`). The request
   log costs a log line per request, on both arms alike.
+- **every sandboxed engine** (hiwave, hiwave-headless, ladybird): after the
+  run, the kernel's sandbox deny log (`log show`, sender `Sandbox`,
+  `network-outbound`) is read for the run's window. Any refused outbound
+  connect from a process of the run's tree (the main process and every
+  helper seen while it lived) makes the run `invalid`, listed under
+  `off_machine.sandbox_denials`. The log is trusted only when this run's
+  canary (a connect to TEST-NET-3 under the same profile, outside the run's
+  tree) is itself seen refused there; then `offline_checks` lists
+  `sandbox deny log (canary seen)`. When the canary is not seen (the log
+  cannot be read, or the machine does not report sandbox denials, as on
+  some laptops) the check says nothing either way and is not listed.
+  Measured 2026-12-17 on aftermath: the kernel logs no deny for this
+  profile's refused connects (the canary's connect fails with EPERM and no
+  `network-outbound` line appears; SBPL refuses `(with report)` on a deny),
+  so there the check is never listed and costs its canary wait
+  (`DENY_CANARY_WAIT_S`). The Ladybird control is caught by its own log
+  instead: `--suite control --engine ladybird` ends `invalid` with
+  `engine_log_urls: 203.0.113.1`.
 - **positive control**: `--suite control` serves a page that tries one
   off-machine fetch (TEST-NET-3) and then reports a score. It must end
   `invalid` on every engine; run it when the harness or the app's logging
@@ -304,7 +368,7 @@ as receipts of their date; compare new runs only with runs taken since.
 
 ## Raising the live-turn watchdog (blocker hunts only)
 
-Since 2026-11-21 (Pete) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
+Since 2026-11-21 (owner) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
 `EngineConfig::live_script_stop_ms`; the app and parity-capture with `--interrupt-scripts`), apart from
 the turn's 5000 ms allowance of script time (`EngineConfig::live_turn_budget_ms`), which only decides
 whether another callback starts in the turn (frame pacing). Until then the allowance was also the stop:
@@ -370,10 +434,17 @@ python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary t
     --quick --chrome-ref <chrome census2x result>.json
 python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary <parity-capture> --counters
 python3 tools/stress/run.py --suite census2x --engine hiwave-headless --ab <base> <head> --chrome-ref <chrome>.json
+python3 tools/stress/run.py --suite census2x --engine ladybird --quick --chrome-ref <chrome>.json
 ```
 
+- Ladybird (`--engine ladybird`) takes `--chrome-ref` like the HiWave engines, but not `--counters`
+  or `--ab`. On Aftermath the c2x job records whether the Ladybird build is there (`ladybird.txt`,
+  with its commit); it does not run it on every pass. A weekly job does (Sundays from 03:00, queued by
+  the c2x trigger behind any gate, same idle and CI rules as a pass): one census2x quick run against the
+  newest Chrome reference and one MotionMark run.
+
 - `--quick` (the default): 1x and 2x, 3 iterations. `--full`: every scale, 10 iterations.
-  `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1`; a counter pass,
+  `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1` and `RUSTKIT_WORK_COUNTERS=1` (the engine's `window.__hiwaveBench.snapshot()` reads the work counters); a counter pass,
   never scored. `--only svg-inline` (or a page file stem) runs part of the set.
 - The result opens with a flat `summary` block whose keys are a contract (`census2x.py` lists them;
   the Aftermath c2x job reads them): `score`, `totals`, `cold`, `status`, `broken`, `flags`, the

@@ -31,11 +31,12 @@ struct BoxInfo {
 }
 
 /// What a snapshot was built from: the document, its last display list,
-/// the viewport's scroll and the page's focus. The same key, the same tree.
+/// ARIA changes since paint, the viewport's scroll and the page's focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccessibilityKey {
     nav: u64,
     frame: u64,
+    aria: u64,
     scroll: (u32, u32),
     focus: Option<usize>,
 }
@@ -595,6 +596,7 @@ impl Engine {
         Some(AccessibilityKey {
             nav: view.nav_id,
             frame: view.frame_generation,
+            aria: view.lay.aria_generation.get(),
             scroll: (
                 view.scroll_offset.0.to_bits(),
                 view.scroll_offset.1.to_bits(),
