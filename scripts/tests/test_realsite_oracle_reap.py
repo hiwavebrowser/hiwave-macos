@@ -184,6 +184,20 @@ class OracleReapTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertFalse(alive(gpid), "left behind (stopped) after an error mid-reap")
 
+    def test_an_interrupt_before_the_first_pause_kills_the_recorded_tree(self):
+        """R2 6421257331 should-fix 1: an error at the first re-read after the grace (nothing paused yet) must not
+        leave the recorded descendants (Chrome) running."""
+        real, calls = realsite_board._ps_table, []
+        def boom():
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("interrupted")
+            return real()
+        out, gpid = self.hung_with(_ps_table=boom)
+        self.assertIsInstance(out, RuntimeError)
+        time.sleep(0.3)
+        self.assertFalse(alive(gpid), "the recorded descendant kept running after an error before the pause")
+
     def test_a_normal_run_still_returns_its_json(self):
         res, err, code = realsite_board.run_json([sys.executable, "-c", "print('x'); print('{\"a\": 1}')"], timeout=20)
         self.assertEqual((res, err, code), ({"a": 1}, None, 0))

@@ -112,6 +112,19 @@ class Rows(unittest.TestCase):
         a = rr.rows_for_arm([b(9, "load")], HAR, vol)
         self.assertEqual(a[0][1], "MISS-KEY https://log.example.test/b?ev=load&ts")
 
+    def test_base_runs_calling_different_ops_keep_op_and_the_delete_id(self):
+        """R2 6421231009 should-fix 1 (probe P2): run 1 calls op=list&id=1 and op=delete&id=5, run 2 only op=list&id=2.
+        op's value sets overlap ({list, delete} vs {list}), so op is not volatile; a head deleting id=9 is BEYOND."""
+        u = "https://api.example.test/v1?op=%s&id=%d"
+        bases = [[req(u % ("list", 1), method="POST"), req(u % ("delete", 5), method="POST")],
+                 [req(u % ("list", 2), method="POST")]]
+        vol = rr.volatile_params(bases)
+        self.assertNotIn(("POST", "https://api.example.test/v1", "op"), vol)
+        arms = {"base1": rr.rows_for_arm(bases[0], HAR, vol), "base2": rr.rows_for_arm(bases[1], HAR, vol),
+                "head1": rr.rows_for_arm([req(u % ("list", 3), method="POST"), req(u % ("delete", 9), method="POST")], HAR, vol)}
+        ok, lines = rr.judge(arms)
+        self.assertFalse(ok, lines)
+
     def test_with_one_base_run_nothing_is_volatile(self):
         self.assertEqual(len(rr.volatile_params([[beacon(1), beacon(2)]])), 0)
 
