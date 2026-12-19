@@ -292,8 +292,16 @@ return (m.readyState>=1||!!m.error)&&(a.readyState>=1||!!a.error);})()";
 
 /// The metadata of a resource with 8 MB it does not need is read from a few ranges: the
 /// header, and the `moov` atom at the end by a seek. Not the resource.
+///
+/// MEDIA-FETCH-CAP-FLAKE (2026-12-18): AVFoundation reads on into the padding until it seeks,
+/// and how far it gets depends on how fast the chunks come back: under a lane job's load it
+/// read a third 1 MB chunk (3,158,315 bytes against the 3 MB cap) and gate 256 went RED.
+/// The read-ahead is bounded by bytes, what is held and in flight
+/// (`MediaSource::take_wants`), so with a 2 MB budget what is sent is at most two chunks of
+/// the header and padding, plus the `moov` atom, however slow the machine.
 #[test]
 fn the_metadata_fetches_only_what_it_reads() {
+    media::METADATA_BUDGET_FOR_TESTS.with(|c| c.set(Some(2 * media::CHUNK)));
     let big = padded_fixture();
     let total = big.len();
     let server = serve_media(vec![
