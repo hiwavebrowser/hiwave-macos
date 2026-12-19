@@ -29,6 +29,38 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn sloppy_arguments_callee_caller_is_the_calling_function() {
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { arguments.callee.caller(true); } test1();"),
+        "called\n# ok\n"
+    );
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { var explicit = arguments.callee.caller; explicit(true); } test1();"),
+        "called\n# ok\n"
+    );
+}
+
+#[test]
+fn function_prototype_caller_keeps_the_throw_type_error_accessor() {
+    assert_eq!(
+        run("var caller = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'); var args = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); print(caller.get === args.get, caller.set === args.set, caller.get === caller.set);"),
+        "true true true\n# ok\n"
+    );
+    assert_eq!(
+        run("function f() { print(f.caller === g); } function g() { f(); } g();"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
+fn sloppy_functions_share_one_caller_getter() {
+    assert_eq!(
+        run("function a() {} function b() {} print(Object.getOwnPropertyDescriptor(a, 'caller').get === Object.getOwnPropertyDescriptor(b, 'caller').get);"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
 fn object_rest_before_a_comma_is_a_syntax_error() {
     assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
