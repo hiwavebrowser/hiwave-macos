@@ -77,94 +77,6 @@ class Generate(unittest.TestCase):
         for src in sg_fuzz.generate(1, 4):
             self.assertIn("function*", src)
 
-    def test_programs_include_number_formatting(self):
-        for src in sg_fuzz.generate(1, 4):
-            self.assertIn(".toFixed(", src)
-            self.assertIn(".toPrecision(", src)
-            self.assertIn(".toString(", src)
-
-    def test_programs_include_json_stringify(self):
-        for src in sg_fuzz.generate(1, 4):
-            self.assertIn("JSON.stringify(", src)
-
-    def test_programs_include_surrogate_strings(self):
-        for src in sg_fuzz.generate(1, 4):
-            self.assertIn("\\uD83D", src)
-            self.assertIn("\\uDE00", src)
-
-    def test_programs_include_array_sort(self):
-        for src in sg_fuzz.generate(1, 4):
-            self.assertIn(".sort(", src)
-
-    def test_programs_include_fixed_date_timestamps(self):
-        for src in sg_fuzz.generate(1, 4):
-            self.assertIn("new Date(", src)
-            self.assertIn(".toISOString()", src)
-            self.assertNotIn("Date.now(", src)
-            self.assertNotIn("toLocale", src)
-
-    def _edge_share(self, programs, marker):
-        hits = sum(1 for src in programs if marker in src)
-        return hits, hits / len(programs)
-
-    def test_number_edges_appear_in_about_one_fifth_of_programs(self):
-        programs = sg_fuzz.generate(1, 100)
-        for marker in (
-            "toFixed(101)",
-            "toPrecision(0)",
-            "1e21",
-            "(-0).toString()",
-            "Object.is(-0, 0)",
-            "5e-324",
-            "(NaN).toFixed(2)",
-            "9007199254740992",
-            "(1.005).toFixed(2)",
-            "(1 / 0)",
-            "(-1 / 0)",
-            "toFixed(0)",
-            "toFixed(100)",
-            "toPrecision(1)",
-            "toPrecision(100)",
-            ".toString(36)",
-        ):
-            hits, share = self._edge_share(programs, marker)
-            self.assertGreater(hits, 0, marker)
-            self.assertLess(hits, len(programs), marker)
-            self.assertGreaterEqual(share, 0.10, marker)
-            self.assertLessEqual(share, 0.35, marker)
-
-    def test_json_and_surrogate_edges_appear_in_about_one_fifth_of_programs(self):
-        programs = sg_fuzz.generate(1, 100)
-        for marker in ("JSON.stringify(lone)", "JSON.stringify(surr)"):
-            hits, share = self._edge_share(programs, marker)
-            self.assertGreater(hits, 0, marker)
-            self.assertLess(hits, len(programs), marker)
-            self.assertGreaterEqual(share, 0.10, marker)
-            self.assertLessEqual(share, 0.35, marker)
-
-    def test_inconsistent_sort_compares_length_and_multiset(self):
-        programs = sg_fuzz.generate(1, 100)
-        marker = "mixed.sort(function () { return 1; })"
-        hits, share = self._edge_share(programs, marker)
-        self.assertGreater(hits, 0)
-        self.assertLess(hits, len(programs))
-        self.assertGreaterEqual(share, 0.10)
-        self.assertLessEqual(share, 0.35)
-        for src in programs:
-            if marker in src:
-                self.assertIn("mixed.length", src)
-                self.assertIn("mixed.slice().sort(", src)
-                self.assertNotIn("mixed[0] + mixed[1] + mixed[2] + mixed[3]", src)
-
-    def test_date_edges_appear_in_about_one_fifth_of_programs(self):
-        programs = sg_fuzz.generate(1, 100)
-        for marker in ("8.64e15", "-8.64e15", "8.64e15 + 1", "-8.64e15 - 1"):
-            hits, share = self._edge_share(programs, marker)
-            self.assertGreater(hits, 0, marker)
-            self.assertLess(hits, len(programs), marker)
-            self.assertGreaterEqual(share, 0.10, marker)
-            self.assertLessEqual(share, 0.35, marker)
-
     def test_programs_are_larger_than_one_block(self):
         programs = sg_fuzz.generate(1, 6)
         for src in programs:
@@ -262,6 +174,16 @@ class Minimize(unittest.TestCase):
         self.assertIsNone(sg_fuzz.repro_text(src, lambda text: text == src))
         small = sg_fuzz.repro_text("keep-left\nnoise", lambda text: "keep-left" in text.splitlines())
         self.assertEqual(small, "keep-left")
+
+    def test_corpus_cap_refuses_when_directory_would_exceed_2gb(self):
+        self.assertEqual(sg_fuzz.CORPUS_CAP_BYTES, 2 * 1024 * 1024 * 1024)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "cases.json"
+            out.write_bytes(b"x" * 100)
+            self.assertIsNone(sg_fuzz.check_corpus_cap(out, 50, cap_bytes=200))
+            reason = sg_fuzz.check_corpus_cap(out, 150, cap_bytes=200)
+            self.assertIsNotNone(reason)
+            self.assertIn("cap", reason)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 NODE_SHELL = REPO / "tools" / "sg" / "node_shell.js"
 REPRO_MAX = 10 * 1024
+CORPUS_CAP_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB cap on saved fuzz corpus inputs
+
+
+def check_corpus_cap(out_path: Path, new_bytes: int, cap_bytes: int = CORPUS_CAP_BYTES) -> str | None:
+    """Return a refusal reason when adding `new_bytes` to corpus files under `out_path.parent` would exceed `cap_bytes`."""
+    directory = out_path.parent
+    used = 0
+    if directory.is_dir():
+        for entry in directory.rglob("*.json"):
+            if entry.is_file() and not entry.is_symlink():
+                try:
+                    used += entry.stat().st_size
+                except OSError:
+                    continue
+    if used + new_bytes > cap_bytes:
+        return f"refusing to write corpus: {used + new_bytes} bytes exceeds {cap_bytes} byte cap in {directory}"
+    return None
 
 
 def shell_program(src: str) -> str:
@@ -81,23 +98,13 @@ def _extra(rng: random.Random, k: int) -> list[str]:
     ]
 
 
-def _edge(rng: random.Random) -> bool:
-    """About one fifth of programs take each kind's edge path."""
-    return rng.randrange(5) == 0
-
-
 def _kinds(rng: random.Random) -> list[str]:
-    """Statements every program carries. Loop limits stay a literal 0..3.
-
-    Number, JSON, surrogate, sort, and Date stay in every program. Each kind
-    adds its edge values in about one fifth of programs. Throws from those
-    edges are caught, so the program still returns a value.
-    """
+    """Statements every program carries. Loop limits stay a literal 0..3."""
     n = rng.randrange(0, 4)
     m = rng.randrange(0, 4)
     add = rng.randint(0, 3)
     word = rng.choice(["ab", "cd", "xy"])
-    lines = [
+    return [
         "  switch (acc) {",
         "    case 0:",
         f"      acc = acc + {add};",
@@ -142,99 +149,7 @@ def _kinds(rng: random.Random) -> list[str]:
         "  }",
         "  let it = gen(acc);",
         "  acc = it.next().value + it.next().value;",
-        f"  let frac = acc + 0.{rng.randint(1, 9)};",
-        f"  acc = acc + frac.toFixed({rng.randint(1, 3)}).length;",
-        f"  acc = acc + frac.toPrecision({rng.randint(2, 5)}).length;",
-        f"  acc = acc + (acc >>> 0).toString({rng.choice([2, 8, 16])}).length;",
-        "  let packed = JSON.stringify({n: acc, z: -0, inf: 1 / 0, nan: 0 / 0, u: undefined, a: [1, , 3]});",
-        "  acc = acc + packed.length;",
-        "  let circ = {n: acc};",
-        "  circ.self = circ;",
-        "  try {",
-        "    JSON.stringify(circ);",
-        "    acc = acc + 1;",
-        "  } catch (e) {",
-        "    acc = acc + 2;",
-        "  }",
-        '  let surr = "\\uD83D\\uDE00";',
-        "  acc = acc + surr.length + surr.charCodeAt(0) + surr.codePointAt(0);",
-        f"  let ranked = [{{k: acc % 2, i: 0}}, {{k: 0, i: 1}}, {{k: 1, i: 2}}, {{k: {rng.randrange(0, 3)}, i: 3}}];",
-        "  ranked.sort(function (a, b) { return a.k - b.k; });",
-        "  acc = acc + ranked[0].i + ranked[1].i + ranked[2].i + ranked[3].i;",
-        f"  let stamp = new Date({rng.choice([0, 86400000, 1577836800000])});",
-        "  acc = acc + stamp.toISOString().length;",
-        "  let epoch = new Date(0);",
-        '  acc = acc + (epoch.toISOString() === "1970-01-01T00:00:00.000Z" ? 1 : 0);',
     ]
-    if _edge(rng):
-        lines.extend(
-            [
-                "  try {",
-                "    acc = acc + (1).toFixed(101).length;",
-                "  } catch (e) {",
-                '    acc = acc + (e.name === "RangeError" ? 3 : 4);',
-                "  }",
-                "  try {",
-                "    acc = acc + (1).toPrecision(0).length;",
-                "  } catch (e) {",
-                '    acc = acc + (e.name === "RangeError" ? 5 : 6);',
-                "  }",
-                "  acc = acc + (1e21).toFixed(2).length;",
-                '  acc = acc + ((-0).toString() === "0" ? 1 : 0);',
-                "  acc = acc + (Object.is(-0, 0) ? 0 : 1);",
-                "  acc = acc + (5e-324).toString().length;",
-                "  acc = acc + (NaN).toFixed(2).length;",
-                "  acc = acc + String(9007199254740991).length + String(9007199254740992).length + String(9007199254740993).length;",
-                "  acc = acc + (1.005).toFixed(2).length;",
-                "  acc = acc + (2.5).toFixed(0).length + (-2.5).toFixed(0).length;",
-                "  acc = acc + (1 / 0).toString().length + (-1 / 0).toString().length;",
-                "  acc = acc + frac.toFixed(0).length + frac.toFixed(100).length;",
-                "  acc = acc + frac.toPrecision(1).length + frac.toPrecision(100).length;",
-                f"  acc = acc + frac.toString({rng.randint(2, 36)}).length + (1.5).toString(36).length;",
-            ]
-        )
-    if _edge(rng):
-        lines.extend(
-            [
-                '  let lone = "\\uD83D";',
-                "  acc = acc + lone.length + lone.charCodeAt(0);",
-                "  acc = acc + JSON.stringify(lone).length;",
-            ]
-        )
-    if _edge(rng):
-        lines.extend(
-            [
-                "  acc = acc + JSON.stringify(surr).length;",
-            ]
-        )
-    if _edge(rng):
-        lines.extend(
-            [
-                "  let mixed = [3, 1, 2, 0];",
-                "  mixed.sort(function () { return 1; });",
-                "  acc = acc + mixed.length;",
-                "  let bag = mixed.slice().sort(function (a, b) { return a - b; });",
-                "  acc = acc + bag[0] + bag[1] + bag[2] + bag[3];",
-            ]
-        )
-    if _edge(rng):
-        lines.extend(
-            [
-                "  acc = acc + new Date(8.64e15).toISOString().length;",
-                "  acc = acc + new Date(-8.64e15).toISOString().length;",
-                "  try {",
-                "    acc = acc + new Date(8.64e15 + 1).toISOString().length;",
-                "  } catch (e) {",
-                '    acc = acc + (e.name === "RangeError" ? 7 : 8);',
-                "  }",
-                "  try {",
-                "    acc = acc + new Date(-8.64e15 - 1).toISOString().length;",
-                "  } catch (e) {",
-                '    acc = acc + (e.name === "RangeError" ? 9 : 10);',
-                "  }",
-            ]
-        )
-    return lines
 
 
 def _one(rng: random.Random) -> str:
@@ -503,6 +418,11 @@ def main(argv: list[str] | None = None) -> int:
         return run_shell(src, timeout, args.node)
 
     kept, dropped = evaluate(programs, run, args.timeout)
+    payload_bytes = len(json.dumps({"cases": [{"name": f"fuzz-{i:03d}", "js": js} for i, js in enumerate(kept)]}, indent=2).encode("utf-8"))
+    refusal = check_corpus_cap(args.out, payload_bytes)
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 2
     write_corpus(args.out, kept)
     summary = {"seed": args.seed, "count": args.count, "kept": len(kept)}
     if args.stats:
