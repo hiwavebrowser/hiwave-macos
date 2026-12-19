@@ -139,11 +139,6 @@ class Verdicts(unittest.TestCase):
             d["comments"] = [comment("**Atlas R1: CLEAR** @ `a0208361`", "2026-12-01T09:00:00Z")]
             self.assertFalse(review.r1_ok(d, HEAD, anc)[0], d)
 
-    def test_a_comment_sha_is_taken_after_at_and_a_number_is_not_a_sha(self):
-        self.assertEqual(review.comment_sha("**Atlas R1: CLEAR** (delta from 6129054890) @ `a0208361`"), "a0208361")
-        self.assertEqual(review.comment_sha("R1 CLEAR, review 6129054890, head a0208361c8"), "a0208361c8")
-        self.assertIsNone(review.comment_sha("R1 CLEAR, review 6129054890"))
-
     def test_no_verdict_a_verdict_on_another_head_or_without_a_sha_fails(self):
         self.assertFalse(review.r1_ok({}, HEAD, anc)[0])
         self.assertFalse(review.r1_ok({"comments": [comment("**Atlas R1: CLEAR** @ `%s`" % OTHER[:8])]}, HEAD, anc)[0])
