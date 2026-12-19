@@ -91,6 +91,7 @@ on a stale index or a `## Patch` section here.
 - [update-conversion](patches/update-conversion.md): `++`/`--` convert their operand, and a throwing conversion keeps it (`update-conversion`)
 - [using-as-identifier](patches/using-as-identifier.md): `using` is an identifier when it is not a declaration (`using-as-identifier`)
 - [using-bindings](patches/using-bindings.md): `using` declarations outside a block are bound (`using-bindings`)
+- [using-runtime](patches/using-runtime.md): `using` declarations dispose their resources (`using-runtime`)
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
 - [vm-stats](patches/vm-stats.md): interpreter statistics (`vm-stats`, JS-PERF2 item 4)
 - [weak-symbol-keys](patches/weak-symbol-keys.md): symbols as weak keys (`weak-symbol-keys`)

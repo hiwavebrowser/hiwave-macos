@@ -284,7 +284,15 @@ impl FunctionCompiler {
 
         {
             let mut compiler = compiler.position_guard(body);
+            // HIWAVE PATCH (using-runtime)
+            let dispose = ByteCompiler::statement_list_has_sync_using(body.statement_list());
+            if dispose {
+                compiler.push_dispose_scope();
+            }
             compiler.compile_statement_list(body.statement_list(), false, false);
+            if dispose {
+                compiler.pop_dispose_scope();
+            }
         }
 
         compiler.params = parameters.clone();

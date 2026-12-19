@@ -178,26 +178,6 @@ where
     }
 }
 
-/// Check if the given token is valid after the `let` keyword of a lexical declaration.
-pub(crate) fn allowed_token_after_let(token: Option<&Token>) -> bool {
-    matches!(
-        token.map(Token::kind),
-        Some(
-            TokenKind::IdentifierName(_)
-                | TokenKind::Keyword((
-                    Keyword::Await | Keyword::Yield | Keyword::Let | Keyword::Async | Keyword::Of,
-                    _
-                ))
-                | TokenKind::Punctuator(Punctuator::OpenBlock | Punctuator::OpenBracket),
-        )
-    )
-}
-
-/// Check if the given token can start a `using` declaration.
-///
-/// HIWAVE PATCH (using-as-identifier): `using` is a declaration only with
-/// `[no LineTerminator here]` and a BindingIdentifier. A pattern after `using`
-/// is element access or a block, not a declaration.
 fn allowed_token_after_using(token: Option<&Token>) -> bool {
     match token.map(Token::kind) {
         Some(TokenKind::LineTerminator) | None => false,
@@ -209,7 +189,7 @@ fn allowed_token_after_using(token: Option<&Token>) -> bool {
 
 /// Whether `using` at the current token starts a declaration.
 ///
-/// HIWAVE PATCH (using-as-identifier): `peek(0)` skips a line terminator that
+/// HIWAVE PATCH (using-runtime): `peek(0)` skips a line terminator that
 /// sits before `using`, so the token after `using` is at skip 1 or skip 2.
 /// A line terminator after `using` means the identifier, not a declaration.
 pub(crate) fn using_starts_declaration<R>(
@@ -236,6 +216,21 @@ where
     Ok(allowed_token_after_using(
         cursor.peek_no_skip_line_term(skip_n, interner)?,
     ))
+}
+
+/// Check if the given token is valid after the `let` keyword of a lexical declaration.
+pub(crate) fn allowed_token_after_let(token: Option<&Token>) -> bool {
+    matches!(
+        token.map(Token::kind),
+        Some(
+            TokenKind::IdentifierName(_)
+                | TokenKind::Keyword((
+                    Keyword::Await | Keyword::Yield | Keyword::Let | Keyword::Async | Keyword::Of,
+                    _
+                ))
+                | TokenKind::Punctuator(Punctuator::OpenBlock | Punctuator::OpenBracket),
+        )
+    )
 }
 
 /// Parses a binding list.

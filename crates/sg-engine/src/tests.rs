@@ -189,6 +189,185 @@ fn a_job_that_replaces_the_reader_functions_changes_nothing() {
 }
 
 #[test]
+fn using_calls_symbol_dispose_at_block_exit() {
+    assert_eq!(
+        run("var resource = { disposed: false }; resource[Symbol.dispose] = function () { this.disposed = true; }; { using x = resource; } print(resource.disposed);"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
+fn using_of_a_number_throws_type_error() {
+    assert_eq!(
+        run("try { using x = 1; print('ok'); } catch (e) { print(e.name); }"),
+        "TypeError\n# ok\n"
+    );
+}
+
+#[test]
+fn await_using_in_a_classic_for_head_is_a_syntax_error() {
+    assert_eq!(
+        run("async function f() { for (await using x = null; false; ) {} }"),
+        "# throw SyntaxError\n"
+    );
+}
+
+#[test]
+fn await_using_in_a_for_of_head_is_a_syntax_error() {
+    assert_eq!(
+        run("async function f() { for (await using x of []) {} }"),
+        "# throw SyntaxError\n"
+    );
+}
+
+#[test]
+fn using_non_callable_dispose_names_the_symbol() {
+    assert_eq!(
+        run("try { using x = { [Symbol.dispose]: 1 }; print('ok'); } catch (e) { print(e.name, e.message); }"),
+        "TypeError Symbol(Symbol.dispose) is not a function\n# ok\n"
+    );
+}
+
+#[test]
+fn finally_return_overrides_a_catch_throw() {
+    assert_eq!(
+        run("function f() { try { throw 'try'; } catch (e) { throw 'catch'; } finally { return 'finally'; } } print(f());"),
+        "finally\n# ok\n"
+    );
+}
+
+#[test]
+fn finally_keeps_a_suspended_throw_across_a_call() {
+    assert_eq!(
+        run("function g() { return 1; } function f() { try { throw 'try'; } catch (e) { throw 'catch'; } finally { g(); throw new Error('finally'); } } try { f(); print('no'); } catch (e) { print(e.message); }"),
+        "finally\n# ok\n"
+    );
+}
+
+#[test]
+fn for_of_using_disposer_throw_at_iteration_end_is_caught() {
+    assert_eq!(
+        run("function T() { return { [Symbol.dispose]() { throw new Error('a'); } }; } try { for (using x of [T()]) { print('body'); } } catch (e) { print(e.name, e.message); }"),
+        "body\nError a\n# ok\n"
+    );
+}
+
+#[test]
+fn for_of_using_body_throw_keeps_the_body_error() {
+    assert_eq!(
+        run("function T() { return { [Symbol.dispose]() { throw new Error('a'); } }; } try { for (using x of [T()]) { throw new Error('body'); } } catch (e) { print(e.name, e.error.message, e.suppressed.message); }"),
+        "SuppressedError a body\n# ok\n"
+    );
+}
+
+#[test]
+fn generator_return_keeps_the_value_after_using_dispose() {
+    assert_eq!(
+        run("function* g() { using a = { [Symbol.dispose]() {} }; yield 1; } var it = g(); it.next(); print(JSON.stringify(it.return(9)));"),
+        "{\"value\":9,\"done\":true}\n# ok\n"
+    );
+}
+
+#[test]
+fn generator_return_through_finally_keeps_the_value_after_using_dispose() {
+    assert_eq!(
+        run("function* g() { try { using a = { [Symbol.dispose]() {} }; yield 1; } finally {} } var it = g(); it.next(); print(JSON.stringify(it.return(3)));"),
+        "{\"value\":3,\"done\":true}\n# ok\n"
+    );
+}
+
+#[test]
+fn async_generator_return_keeps_the_value_after_using_dispose() {
+    assert_eq!(
+        run("async function* g() { using a = { [Symbol.dispose]() {} }; yield 1; } var it = g(); it.next().then(function () { return it.return(9); }).then(function (r) { print(JSON.stringify(r)); });"),
+        "{\"value\":9,\"done\":true}\n# ok\n"
+    );
+}
+
+#[test]
+fn using_in_a_for_head_stays_an_identifier_when_it_is_not_a_declaration() {
+    // Contextual `using` in a for head is an identifier unless the next token starts a binding.
+    assert_eq!(
+        run("var n = 0; for (using = 0; using < 2; using++) n++; print(n, using);"),
+        "2 2\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0; for (using in { a: 1 }) n++; print(n, using);"),
+        "1 a\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0, s = ''; for (using of [1, 2]) { n++; s += using; } print(n, s);"),
+        "2 12\n# ok\n"
+    );
+    assert_eq!(
+        run("function using() { return false; } var n = 0; for (using(); false; ) n++; print(n);"),
+        "0\n# ok\n"
+    );
+    assert_eq!(
+        run("try { eval('for (await using; false; ) {}'); print('parsed'); } catch (e) { print(e.name); }"),
+        "SyntaxError\n# ok\n"
+    );
+    assert_eq!(
+        run("async function f() { var using = 1; var n = 0; for (await using; false; ) n++; return n; } f().then(function (v) { print(v); });"),
+        "0\n# ok\n"
+    );
+}
+
+#[test]
+fn using_for_head_declarations_still_parse() {
+    assert_eq!(
+        run("var n = 0; for (using x = null; n < 1; n++) {} print(n);"),
+        "1\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0; for (using x of [null]) n++; print(n);"),
+        "1\n# ok\n"
+    );
+    assert_eq!(
+        run("var n = 0; for (using of = null; n < 1; n++) {} print(n);"),
+        "1\n# ok\n"
+    );
+    assert_eq!(
+        run("async function f() { for (await using x = null; false; ) {} }"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using x in { a: 1 }) {}"),
+        "# throw SyntaxError\n"
+    );
+}
+
+#[test]
+fn using_in_a_classic_for_head_requires_an_initializer() {
+    // IsConstantDeclaration is true for using, so a classic for head needs an initializer.
+    assert_eq!(run("for (using x;;) break;"), "# throw SyntaxError\n");
+    assert_eq!(
+        run("for (using x, y = null;;) break;"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using x = null, y;;) break;"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using of, x = null;;) break;"),
+        "# throw SyntaxError\n"
+    );
+}
+
+#[test]
+fn using_still_disposes_on_return() {
+    assert_eq!(
+        run("var resource = { disposed: false }; resource[Symbol.dispose] = function () { this.disposed = true; }; function f() { using x = resource; return 1; } print(f()); print(resource.disposed);"),
+        "1\ntrue\n# ok\n"
+    );
+    assert_eq!(
+        run("var resource = { disposed: false }; resource[Symbol.dispose] = function () { this.disposed = true; }; function f() { using x = resource; for (var i = 0; i < 1; i++) { return 2; } } print(f()); print(resource.disposed);"),
+        "2\ntrue\n# ok\n"
+    );
+}
+
+#[test]
 fn escaped_get_and_set_are_class_field_names_across_asi() {
     // Spec: FieldDefinition uses PropertyName, so an escaped get/set is a field name, not the
     // getter/setter keyword. A line terminator then separates it from the next element.
