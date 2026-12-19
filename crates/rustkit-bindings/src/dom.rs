@@ -3345,7 +3345,8 @@ pub(crate) fn install(
             // A scope the bound document's walk does not reach (a flat frame's document, whose
             // nodes sit apart from the root's tree) is searched through its own subtree: the
             // walk below would find the root's elements and drop them all as not under it.
-            // IFRAME-BLANK-DOC-HEAD.
+            // IFRAME-BLANK-DOC-HEAD. A detached element or a fragment's child takes the same
+            // path (jQuery 1.8's support test; DETACHED-SUBTREE-QUERIES).
             if matches!(string_arg(args, 2), Some("tag" | "class")) && !is_connected(&scope, document) {
                 let tag = string_arg(args, 2) == Some("tag");
                 let mut under = Vec::new();
