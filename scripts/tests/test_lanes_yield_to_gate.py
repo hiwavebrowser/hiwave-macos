@@ -248,5 +248,27 @@ class LanesYieldToGate(unittest.TestCase):
         self.assertIn("gate job a-gate999 waits on lane job sg999", self.lanes_log())
 
 
+    def test_a_waits_file_with_no_last_newline_or_crlf_endings_still_exempts_the_job(self):
+        # R2 6420617411 on #2065: `read` drops a last line with no newline, and a CRLF line ends in "\r".
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate999")
+        (self.queue / "done" / "a-gate999.log").write_text("START a-gate999\n")
+        waits = self.queue / "lanes" / "gate-waits"
+        waits.mkdir()
+        (waits / "a-gate999").write_bytes(b"sg997\r\nsg998")  # CRLF, then a last line with no newline
+        self.start()
+        self.queue_job("sg998")
+        deadline = time.time() + 15
+        while time.time() < deadline and not (self.queue / "done" / "sg998.log").exists():
+            time.sleep(0.2)
+        self.assertTrue((self.queue / "done" / "sg998.log").exists(),
+                        "sg998, the waits file's last line (no newline), did not start: %s" % self.lanes_log())
+        self.queue_job("sg997")
+        deadline = time.time() + 15
+        while time.time() < deadline and not (self.queue / "done" / "sg997.log").exists():
+            time.sleep(0.2)
+        self.assertTrue((self.queue / "done" / "sg997.log").exists(),
+                        "sg997, a CRLF line of the waits file, did not start: %s" % self.lanes_log())
+        self.assertFalse((self.queue / "done" / "j1.log").exists(), "j1 started while gate a-gate999 ran")
+
 if __name__ == "__main__":
     unittest.main()

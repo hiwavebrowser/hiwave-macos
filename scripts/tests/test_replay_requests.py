@@ -88,8 +88,32 @@ class Rows(unittest.TestCase):
         ok, lines = self.beyond([req("https://api.example.test/item?id=1&id=2")], [req("https://api.example.test/item?id=1&id=3")])
         self.assertFalse(ok, lines)
 
+    def test_a_parameter_volatile_for_one_sub_request_stays_kept_for_another(self):
+        """R2 6420158257 should-fix: one endpoint multiplexed on op=. id varies between base runs for op=list only,
+        so a delete of another id must stay visible."""
+        def log(list_id, delete_id):
+            return [req("https://api.example.test/v1?op=list&id=%d" % list_id, method="POST"),
+                    req("https://api.example.test/v1?op=delete&id=%d" % delete_id, method="POST")]
+        bases = [log(5, 1), log(6, 1)]
+        vol = rr.volatile_params(bases)
+        arms = {"base1": rr.rows_for_arm(bases[0], HAR, vol), "base2": rr.rows_for_arm(bases[1], HAR, vol),
+                "head1": rr.rows_for_arm(log(7, 2), HAR, vol)}
+        ok, lines = rr.judge(arms)
+        self.assertFalse(ok, lines)
+        # the list call's id is still dropped: a head that only changes it is within
+        arms["head1"] = rr.rows_for_arm(log(7, 1), HAR, vol)
+        ok, lines = rr.judge(arms)
+        self.assertTrue(ok, lines)
+
+    def test_a_beacon_clock_stays_volatile_beside_its_stable_parameters(self):
+        def b(ts, ev):
+            return req("https://log.example.test/b?ev=%s&ts=%d" % (ev, ts), method="POST")
+        vol = rr.volatile_params([[b(1, "load"), b(2, "click")], [b(3, "load"), b(4, "click")]])
+        a = rr.rows_for_arm([b(9, "load")], HAR, vol)
+        self.assertEqual(a[0][1], "MISS-KEY https://log.example.test/b?ev=load&ts")
+
     def test_with_one_base_run_nothing_is_volatile(self):
-        self.assertEqual(rr.volatile_params([[beacon(1), beacon(2)]]), set())
+        self.assertEqual(len(rr.volatile_params([[beacon(1), beacon(2)]])), 0)
 
     def test_a_beacon_clock_that_differs_between_base_runs_with_several_fires_is_dropped(self):
         vol = rr.volatile_params([[beacon(1), beacon(2)], [beacon(3), beacon(4)]])
