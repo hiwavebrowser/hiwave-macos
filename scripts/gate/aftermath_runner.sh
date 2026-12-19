@@ -29,7 +29,7 @@ log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 log "runner start pid $$ (tty $([ -t 0 ] && tty || echo none))"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
-trap 'log "runner stop pid $$"; exit 0' INT TERM
+trap 'log "runner stop pid $$"; exit 0' INT TERM HUP   # HUP: a closed terminal (R2 6414741510 on #2056)
 while :; do
   legacy_queue_check
   next=$(ls -tr "$Q"/*.cmd 2>/dev/null | head -1)
