@@ -144,19 +144,6 @@ struct Prop {
     set: fn(&mut ComputedStyle, &AnimValue),
 }
 
-macro_rules! num_prop {
-    ($name:literal, $field:ident) => {
-        Prop {
-            name: $name,
-            get: |s| AnimValue::Number(s.$field),
-            set: |s, v| {
-                if let AnimValue::Number(n) = v {
-                    s.$field = *n;
-                }
-            },
-        }
-    };
-}
 macro_rules! len_prop {
     ($name:literal, $field:ident) => {
         Prop {
@@ -972,6 +959,10 @@ fn interpolate_tracks(
 /// list it expands to, different lengths) is not interpolable, so no
 /// transition starts (Chrome 148).
 fn interpolate_grid_template(a: &GridTemplate, b: &GridTemplate, t: f32) -> Option<GridTemplate> {
+    // `subgrid` has no tracks to interpolate.
+    if a.subgrid.is_some() || b.subgrid.is_some() {
+        return None;
+    }
     let tracks = interpolate_tracks(&a.tracks, &b.tracks, t)?;
     if a.repeats.len() != b.repeats.len() {
         return None;
@@ -1010,6 +1001,7 @@ fn interpolate_grid_template(a: &GridTemplate, b: &GridTemplate, t: f32) -> Opti
         tracks,
         repeats,
         final_line_names: flip(&a.final_line_names, &b.final_line_names, t),
+        subgrid: None,
     })
 }
 

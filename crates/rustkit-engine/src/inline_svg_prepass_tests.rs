@@ -377,3 +377,33 @@ fn an_edited_or_swapped_paint_rule_repaints_from_its_new_selectors() {
     let got = fills(&engine, view);
     assert!(got.contains(&BLUE) && !got.contains(&RED) && !got.contains(&GREEN), "sheet swapped: {got:?}");
 }
+
+/// The relayout log line says how many inline svgs the pre-pass looked at and how many it
+/// serialized and parsed afresh (`svg_keys=` and `svg_markups=`), so a slow `svg_ms` can be told
+/// from a cache that holds. Run by the engine suite (`cargo test -p rustkit-engine --lib
+/// --features headless inline_svg_prepass`), the batch's headless engine stage.
+#[test]
+fn the_relayout_line_counts_the_svgs_looked_at_and_the_ones_serialized() {
+    let html = reduced_page().replace("<body>", "<body><p id=\"t\">0</p>");
+    let (mut engine, view) = view_with(&html, 800, 600);
+    engine.relayout(view).expect("relayout");
+    // Nothing changed: the pass is skipped whole.
+    engine.relayout(view).expect("relayout");
+    let idle = engine.relayout_stats(view).expect("view");
+    assert_eq!((idle.last_svg_keys, idle.last_svg_markups), (0, 0), "an unchanged page looks at no svg");
+    // A change away from the icons: every svg is looked at, none serialized.
+    let before = markup_builds();
+    engine.execute_script(view, "document.getElementById('t').textContent = '1'").expect("script");
+    let away = engine.relayout_stats(view).expect("view");
+    assert!(away.last_svg_keys >= 150, "each icon is looked at: {}", away.last_svg_keys);
+    assert_eq!(away.last_svg_markups, 0, "no icon is serialized");
+    assert_eq!(markup_builds() - before, 0);
+    // A symbol edited: the icons that name it are serialized again, and the line counts them.
+    let before = markup_builds();
+    engine
+        .execute_script(view, "document.getElementById('i3').firstChild.setAttribute('d', 'M0 0h9v9H0z')")
+        .expect("script");
+    let edited = engine.relayout_stats(view).expect("view");
+    assert!(edited.last_svg_markups >= 1, "the icons naming the symbol are serialized again");
+    assert_eq!(edited.last_svg_markups as usize, markup_builds() - before, "the line counts what was built");
+}

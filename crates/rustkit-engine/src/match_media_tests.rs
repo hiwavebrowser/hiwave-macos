@@ -6,7 +6,7 @@
 //! is served with `data-issplitform="true"` (email field and button
 //! stacked) and its script flips it to `"false"` (one row) once
 //! `(min-width: …)` matches: Chrome 148 at 1280x800 shows the row, RustKit
-//! the stacked form (Pete's hand test 10-27). CSS `@media` in sheets is
+//! the stacked form (the owner's hand test 10-27). CSS `@media` in sheets is
 //! evaluated by the engine and is not affected.
 //!
 //! Expected values are what the pinned Chrome 148 answers in a 1280x800

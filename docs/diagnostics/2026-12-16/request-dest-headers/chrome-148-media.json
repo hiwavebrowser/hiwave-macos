@@ -1,0 +1,44 @@
+{
+ "requests": {
+  "/v.mp4": [
+   {
+    "sec-fetch-dest": "video",
+    "sec-fetch-mode": "no-cors",
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-user": "-",
+    "accept": "*/*",
+    "accept-encoding": "identity;q=1, *;q=0",
+    "range": "bytes=0-",
+    "origin": "-",
+    "referer": "/"
+   }
+  ],
+  "/a.mp3": [
+   {
+    "sec-fetch-dest": "audio",
+    "sec-fetch-mode": "no-cors",
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-user": "-",
+    "accept": "*/*",
+    "accept-encoding": "identity;q=1, *;q=0",
+    "range": "bytes=0-",
+    "origin": "-",
+    "referer": "/"
+   }
+  ],
+  "/favicon.ico": [
+   {
+    "sec-fetch-dest": "image",
+    "sec-fetch-mode": "no-cors",
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-user": "-",
+    "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+    "accept-encoding": "gzip, deflate, br, zstd",
+    "range": "-",
+    "origin": "-",
+    "referer": "/"
+   }
+  ]
+ },
+ "chrome": "148.0.7778.216"
+}

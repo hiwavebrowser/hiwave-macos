@@ -348,7 +348,7 @@ pub(crate) fn sync_diag_armed() {
 
 /// Origin and path only, capped at 180 characters. The query, fragment,
 /// `;params` and `user:pass@` are dropped, as everywhere else devtools
-/// writes a URL (Pete 10-23, shapes only; T7 C1): they carry tokens, and
+/// writes a URL (owner 10-23, shapes only; T7 C1): they carry tokens, and
 /// since T7 these lines are written on the network runtime too.
 ///
 /// An absolute string is parsed by `url` and scrubbed by the Inspector's
@@ -445,7 +445,7 @@ fn cap_url(mut brief: String) -> String {
 /// A script's place as a line shows it: an engine label (`inline#1`,
 /// `inserted#4`: a word, `#`, digits only) as it is, anything else (a URL,
 /// a relative specifier, `app#token`) through [`brief_url`].
-fn brief_place(place: &str) -> String {
+pub(crate) fn brief_place(place: &str) -> String {
     let label = place.split_once('#').is_some_and(|(kind, n)| {
         !kind.is_empty()
             && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

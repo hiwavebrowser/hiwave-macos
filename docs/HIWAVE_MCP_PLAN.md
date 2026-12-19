@@ -1,10 +1,10 @@
 # HiWave MCP — engine-native tooling for agents
 
 **Status:** PROPOSED · high-priority backlog, next improvement
-**Raised by:** Pete, 2026-07-28
+**Raised by:** the owner, 2026-07-28
 **Written by:** Atlas, 2026-07-28
 
-Pete's framing: *"We need a HiWave-MCP, so you can natively test and display
+The owner's framing: *"We need a HiWave-MCP, so you can natively test and display
 HiWave across the spectrum of architectures. Similar to how you use
 chrome-mcp."*
 
@@ -202,9 +202,9 @@ ruling.**
 
 ---
 
-## 7. Open for Pete
+## 7. Open for the owner
 
-1. ~~**Sequence.**~~ **ANSWERED by Pete, 2026-07-29: "do both."** Which is
+1. ~~**Sequence.**~~ **ANSWERED by the owner, 2026-07-29: "do both."** Which is
    also where §9's lane analysis lands — Tier 3 (screenshots/compare) serves
    the porting seats now, Tier 1 (introspection) serves the pathfinder lane
    and the bucket-(b) unknowns. Neither waits on the other.
@@ -214,7 +214,7 @@ ruling.**
    a diagnosis lane needs. Off by default because an always-on script-eval
    surface in a browser engine is a foothold, not a feature — and a tool the
    fleet runs headlessly should not carry one silently.
-3. ~~**Windows / Linux** — in scope or follow-on?~~ **ANSWERED by Pete,
+3. ~~**Windows / Linux** — in scope or follow-on?~~ **ANSWERED by the owner,
    2026-07-28:** the platform topology in §8 is deliberate — a worker and a
    reviewer per architecture, macOS as pathfinder, ports downstream. So the
    MCP follows the same route every other feature does: build on macOS, port
@@ -231,7 +231,7 @@ ruling.**
 
 ## 8. Platform topology — and what it does to this design
 
-Pete, 2026-07-28: *"this was my plan all along — have a worker on each arch
+The owner, 2026-07-28: *"this was my plan all along — have a worker on each arch
 with a reviewer. Their repos were behind macOS but that's ok, because
 progress on one may pave the way for the others."*
 
@@ -281,7 +281,7 @@ of the three architectures rather than a debugging aid for one.
 That also reorders the payoff: Phase 1's exports (display list, computed
 style) stop being a macOS-only convenience and become the shared receipt
 format the whole topology runs on. It is a stronger argument for
-introspection-first than the one in §1, and it came from Pete's structure
+introspection-first than the one in §1, and it came from the owner's structure
 rather than from the code.
 
 ---
@@ -356,7 +356,7 @@ is DIAGNOSIS and this section is wrong again.
 
 ---
 
-## 10. Pete's rulings — all four answered (2026-07-29)
+## 10. The owner's rulings — all four answered (2026-07-29)
 
 Recorded verbatim-in-substance, with what each one settles.
 

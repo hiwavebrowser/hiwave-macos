@@ -19,6 +19,9 @@
     gate.py replay     <config> <site> [--member PR]
                                                  settle an A/B mover offline (rule 12): capture the site's HAR once
                                                  into the store, replay base x2 and head x2 (and a member's bin)
+    gate.py logsearch  PATTERN FILE... [--fail-on-hit]
+                                                 count a pattern in engine logs; a file with no engine log line
+                                                 at all is BLIND (exit 3): it cannot show a hit (logsearch.py)
     gate.py bank       <config>                  after a green run: store this batch's candidate bin, WPT
                                                  last-run, test262 runner and board work as batch<N> baselines
 
@@ -39,6 +42,7 @@ import alarm  # noqa: E402
 import config  # noqa: E402
 import known  # noqa: E402
 import lanes  # noqa: E402
+import logsearch  # noqa: E402
 import runner  # noqa: E402
 import stages  # noqa: E402
 from store import Store, os_name  # noqa: E402
@@ -205,7 +209,7 @@ def cmd_replay(args, store):
     arms = [("base", base), ("head", head)]
     if args.member:
         arms.append(("pc-after%d" % args.member, ctx.dir / "bins" / ("pc-after%d" % args.member)))
-    frames = {}
+    frames, cuts = {}, {}
     for arm, binary in arms:
         for k in (1, 2):
             out = ctx.dir / "replay" / site / ("%s%d" % (arm, k))
@@ -213,8 +217,10 @@ def cmd_replay(args, store):
                             "--out", str(out), "--server", str(store.replay_server)], cwd=str(ctx.wt), capture_output=True, text=True)
             f = out / "rustkit.ppm"
             frames[(arm, k)] = stages.sha1(f)[:12] if f.exists() else "MISSING"
-            ctx.note("replay %s %s%d: frame %s" % (site, arm, k, frames[(arm, k)]))
-    same, line = stages.replay_verdict(site, frames)
+            cuts[(arm, k)] = stages.capture_settle.dir_cut_reason(out)
+            ctx.note("replay %s %s%d: frame %s%s" % (site, arm, k, frames[(arm, k)],
+                                                    " (NOT COMPARABLE: %s)" % cuts[(arm, k)] if cuts[(arm, k)] else ""))
+    same, line = stages.replay_verdict(site, frames, cuts)
     ctx.log(line)
     print("identical" if same else json.dumps({"%s%d" % k: v for k, v in frames.items()}))
     return 0 if same else 1
@@ -272,10 +278,16 @@ def main(argv=None):
             p.add_argument("--member", type=int)
     for name in ("alarm", "timing"):
         sub.add_parser(name).add_argument("run_dir")
+    ls = sub.add_parser("logsearch")
+    ls.add_argument("pattern")
+    ls.add_argument("files", nargs="+")
+    ls.add_argument("--fail-on-hit", action="store_true")
     k = sub.add_parser("known")
     k.add_argument("run_dir", nargs="?")
     k.add_argument("--diff", nargs=2, metavar=("A", "B"))
     args = ap.parse_args(argv)
+    if args.cmd == "logsearch":
+        return logsearch.run(args.pattern, args.files, args.fail_on_hit)
     store = Store(Path(args.store) if args.store else None)
     return {"stages": cmd_stages, "preflight": cmd_preflight, "run": cmd_run, "alarm": cmd_alarm, "timing": cmd_timing,
             "known": cmd_known, "replay": cmd_replay, "bank": cmd_bank}[args.cmd](args, store)

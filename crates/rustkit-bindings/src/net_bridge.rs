@@ -30,6 +30,21 @@ pub struct NetRequest {
     /// horizon a timer's request started (LOAD-WAITS-ON-TIMER-BEACONS). 0 outside the timers.
     #[serde(default)]
     pub at_ms: u64,
+    /// `navigator.sendBeacon`'s request: fire-and-forget (Beacon §3.2). The load never waits
+    /// for it, and it is not cancelled when the document goes away.
+    #[serde(default)]
+    pub beacon: bool,
+    /// fetch()'s `referrer`: `about:client` (the page), `""` (none) or a URL of the page's own
+    /// origin, as the Request constructor resolved it. `None` (XHR) is the page.
+    #[serde(default)]
+    pub referrer: Option<String>,
+    /// fetch()'s `referrerPolicy`; `""` (the default, and XHR) takes the page's.
+    #[serde(default)]
+    pub referrer_policy: String,
+    /// The document's `<meta name=referrer>` policy when the request was made (the last valid
+    /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
+    #[serde(default)]
+    pub document_referrer_policy: String,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -55,14 +70,14 @@ impl DomBindings {
     pub fn enable_net_bridge(&self) -> Result<(), BindingError> {
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_net_bridge.js"))?;
+            .install_with_host(include_str!("web_net_bridge.js"))?;
         // The surfaces built on the bridge exist only where the bridge does.
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_xhr.js"))?;
+            .install_with_host(include_str!("web_xhr.js"))?;
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_fetch.js"))?;
+            .install_with_host(include_str!("web_fetch.js"))?;
         Ok(())
     }
 

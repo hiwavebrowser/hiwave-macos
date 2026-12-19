@@ -152,7 +152,7 @@ fn a_page_overrides_the_videos_object_fit() {
     check("video sheet object-fit:fill");
 }
 
-/// ebay Live (Pete's hand test 12-06): `<video width=245px height=375px>` and
+/// ebay Live (the owner's hand test 12-06): `<video width=245px height=375px>` and
 /// `width=100% height=100%` were ignored, so the card's video was 300x150. The
 /// attributes are HTML dimension values: `245px` is 245 (the text after the
 /// number is dropped) and `100%` a percentage; `+20` is no number at all.

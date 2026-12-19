@@ -1,0 +1,22 @@
+[package]
+name = "hiwave-profile"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The browsing profile on disk: persistent cookies (PROFILE-PERSISTENCE)"
+
+[dependencies]
+rustkit-http = { workspace = true }
+rusqlite = { workspace = true }
+aes-gcm = { workspace = true }
+rand = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+tempfile = "3.13"
+url = { workspace = true }

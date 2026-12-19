@@ -1,0 +1,9 @@
+[package]
+name = "sg-builtins"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: the language's built-in objects (SG4)"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]

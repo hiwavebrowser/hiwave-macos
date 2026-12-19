@@ -15,7 +15,7 @@
 | #110 promote @ tip residual | **DESIGN CLEAR / APPROVE** @ `7f0f84d` |
 | Prior CLEAR @ `a60ecac` | **STANDS** for that SHA only; do not re-pin body |
 | Keys follow focus (#120) | **CLEAR** design path (AppKit first-responder + drain + edit model) |
-| Product banner "typing verified e2e" | **HARD NO** until Pete live-session receipt (Atlas: fingers, not more code) |
+| Product banner "typing verified e2e" | **HARD NO** until the owner's live-session receipt (Atlas: fingers, not more code) |
 | Nav Back/Forward/Reload (#122) | **CLEAR** — RustKit `nav_*`, not `evaluate_script` stub |
 | WebP decode (#123) | **CLEAR** — detect→decode; engine path proven |
 | object-fit initial fill (#125) | **CLEAR** product path (ComputedStyle + layout arm) |
@@ -25,7 +25,7 @@
 | data-URI `;` tokenizer fix | **CLEAR** (shared surface; load-bearing) |
 | srcset (#126) | **CLEAR** subset (widest `w` / densest `x`; no `sizes`) |
 | merge-tree develop→master | **CLEAN** (`git merge-tree --write-tree` OK) |
-| Merge | **Atlas + Pete** — not Prometheus |
+| Merge | **Atlas + the owner** — not Prometheus |
 
 ## Board (re-measured this tick)
 
@@ -67,7 +67,7 @@
 | Window path | dual: when `has_focused_element()`, tao KeyboardInput also edits |
 | `grab_keyboard` | first real `focus_view` caller (deadlock class #116 load-bearing) |
 | `type=hidden` | no layout box · HTML §4.10.5.1.1 · **CONFIRMED** |
-| Live e2e receipt | **UNMEASURED this seat** — Atlas holds for Pete fingers |
+| Live e2e receipt | **UNMEASURED this seat** — Atlas holds for the owner fingers |
 
 **Ruling:** design path is no longer the SOFT residual from `a60ecac` R1. Product claim "typing works in a live session" stays **HARD NO** until receipt.
 
@@ -124,7 +124,7 @@ Do **not** banner fonts-on-page. Do **not** expand this residual into loader wor
 
 | Rule | Status |
 |------|--------|
-| No e2e typing banner without Pete receipt | **HARD** |
+| No e2e typing banner without the owner's receipt | **HARD** |
 | No "webfonts work" until Q2+ fetch register | **HARD** |
 | No Phase 2 engine extract this promote | **HOLD** (campaign pin) |
 | No livesuite "near-complete" banner | **HARD** (plan soft pin P2) |
@@ -136,8 +136,8 @@ Do **not** banner fonts-on-page. Do **not** expand this residual into loader wor
 
 | Seat | Action |
 |------|--------|
-| **Atlas + Pete** | Land #110 when Pete go; optional master→develop hygiene if still diverged ancestry |
-| **Pete** | Key-delivery live receipt (fingers); master promote word |
+| **Atlas + the owner** | Land #110 when the owner gives the go; optional master→develop hygiene if still diverged ancestry |
+| **The owner** | Key-delivery live receipt (fingers); master promote word |
 | **Athena** | Q2: wire `font_face_rules()` → loader (do not claim load until fetch+register) |
 | **Talos** | Abs-pos containing-block first tip (S2); then inline SVG |
 | **Atlas** | Remaining image sizing if any; livesuite freezer track |

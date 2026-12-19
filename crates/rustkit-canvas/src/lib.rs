@@ -675,6 +675,7 @@ pub struct CanvasState {
     pub text_align: TextAlign,
     pub text_baseline: TextBaseline,
     pub global_alpha: f32,
+    pub image_smoothing_enabled: bool,
     pub global_composite_operation: CompositeOperation,
     pub shadow_blur: f32,
     pub shadow_color: Color,
@@ -706,6 +707,7 @@ impl Default for CanvasState {
             text_align: TextAlign::Start,
             text_baseline: TextBaseline::Alphabetic,
             global_alpha: 1.0,
+            image_smoothing_enabled: true,
             global_composite_operation: CompositeOperation::SourceOver,
             shadow_blur: 0.0,
             shadow_color: Color::TRANSPARENT,
@@ -1167,6 +1169,11 @@ impl CanvasRenderingContext2D {
         }
     }
 
+    /// Choose whether scaled image draws interpolate between source pixels.
+    pub fn set_image_smoothing_enabled(&mut self, enabled: bool) {
+        self.state.image_smoothing_enabled = enabled;
+    }
+
     /// Set global composite operation.
     pub fn set_global_composite_operation(&mut self, op: CompositeOperation) {
         self.state.global_composite_operation = op;
@@ -1211,6 +1218,17 @@ impl CanvasRenderingContext2D {
     /// Begin a new path.
     pub fn begin_path(&mut self) {
         self.path = Path2D::new();
+    }
+
+    /// Run `f` with `path` standing in for the current path, then put the current path back: the
+    /// `Path2D` overloads of fill, stroke, clip, isPointInPath and isPointInStroke (HTML
+    /// §4.12.5.1.14). Like the current path, `path` is in user space and goes through the
+    /// transform at use.
+    pub fn with_path<R>(&mut self, path: Path2D, f: impl FnOnce(&mut Self) -> R) -> R {
+        let kept = std::mem::replace(&mut self.path, path);
+        let out = f(self);
+        self.path = kept;
+        out
     }
 
     /// Move to.
@@ -1670,7 +1688,8 @@ impl CanvasRenderingContext2D {
             return;
         }
         let d = draw_ctx!(self);
-        self.raster.get_mut().push(raster::Op::Image { d, image, src, dst });
+        let smoothing = self.state.image_smoothing_enabled;
+        self.raster.get_mut().push(raster::Op::Image { d, image, src, dst, smoothing });
         self.generation = next_generation();
     }
 
