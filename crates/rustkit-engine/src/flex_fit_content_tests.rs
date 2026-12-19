@@ -3,7 +3,7 @@
 //! on a row item. netflix's FAQ heading box is `display: flex; width:
 //! fit-content` in a column: RustKit made it 0 wide (`Length::FitContent`
 //! read as 0px), so "Frequently Asked Questions" broke one word per line and
-//! the section was a narrow column (Pete's hand test 12-06). `max-content`
+//! the section was a narrow column (the owner's hand test 12-06). `max-content`
 //! stretched to the container instead. A row item's `height: fit-content`
 //! was 0 tall.
 //!

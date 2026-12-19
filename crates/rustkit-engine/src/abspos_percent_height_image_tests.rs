@@ -6,7 +6,7 @@
 //! inside an `absolute inset-0` layer 1700 px tall: Chrome 148 draws it
 //! 1248x1700, RustKit 1248x1248 (the image's aspect ratio wins, so the
 //! bottom of the hero has no picture). netflix's hero layer has the same
-//! shape. Pete's hand test 10-27. `b` is a control that already matches.
+//! shape. The owner's hand test 10-27. `b` is a control that already matches.
 //!
 //! Expected row from the pinned Chrome 148.
 
@@ -221,7 +221,7 @@ fn a_positioned_image_with_a_z_index_paints_over_a_later_sibling() {
 /// positioned card, not the `<a>`, but the re-anchor only reached the card's
 /// direct children, so the image kept the size it got against the inline
 /// (0 wide). `b` is the block control that already matched; `d` follows the
-/// 1:1 ratio from a `50%` width; `e` sits two inlines deep. Pete's hand test
+/// 1:1 ratio from a `50%` width; `e` sits two inlines deep. The owner's hand test
 /// 12-06. Chrome for Testing 148.0.7778.216:
 /// `a:0:0:245:375 c:0:750:245:375 d:0:1125:123:123 e:0:1500:245:375`.
 #[test]

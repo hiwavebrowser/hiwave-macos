@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for the replay server, the trace diff, and the Chrome trace helpers."""
+"""Tests for the replay server, the trace diff, and the Chrome trace helpers.
+
+Run: python3 tools/replay/test_replay.py; CI runs it from script guards (scripts/tests/test_replay_tools.py)."""
 
 import json
 import os
@@ -20,7 +22,7 @@ sys.path.insert(0, str(HERE))
 
 from diff_trace import first_divergence  # noqa: E402
 from normalize import normalize_url  # noqa: E402
-from server import HarArchive, serve  # noqa: E402
+from server import COMPARED_HEADERS, HarArchive, serve  # noqa: E402
 
 HAR = HERE / "fixtures" / "synthetic.har"
 SECRET = "secret-cookie-value"
@@ -51,8 +53,71 @@ class NormalizeTests(unittest.TestCase):
         )
         # The marker stays, valueless, so an RSC fetch never shares a key with the document.
         self.assertEqual(normalize_url("https://example.test/a?_rsc=abc"), "https://example.test/a?_rsc=")
+
+    def test_drops_the_youtube_client_playback_nonce(self):
+        # YouTube's player names each playback with a random `cpn`, new every load, in its
+        # googlevideo segment requests: a replay of a /watch recording asks with another.
+        a = "https://rr4---sn-x.googlevideo.com/videoplayback?cpn=En38dkme&rn=1&expire=9"
+        b = "https://rr4---sn-x.googlevideo.com/videoplayback?rn=1&cpn=ShZwB9YG&expire=9"
+        self.assertEqual(normalize_url(a), normalize_url(b))
+        self.assertNotEqual(normalize_url(a), normalize_url(a.replace("rn=1", "rn=2")))
+        # Elsewhere a `cpn` is kept.
+        self.assertNotEqual(
+            normalize_url("https://example.test/v?cpn=1"), normalize_url("https://example.test/v?cpn=2")
+        )
         self.assertNotEqual(normalize_url("https://example.test/a?_rsc=abc"), normalize_url("https://example.test/a"))
         self.assertEqual(normalize_url("https://example.test/a?rsc=1&x_rsc=2"), "https://example.test/a?rsc=1&x_rsc=2")
+
+
+class RunBusterTests(unittest.TestCase):
+    """REPLAY-CACHE-BUSTERS: first-party query keys whose value changes on every run of the same recording with
+    the same binary (two replays per board site, #1959's request log, 2026-12-16). Each is scoped to its host
+    and path: the same key name elsewhere keeps its value."""
+
+    def test_the_per_run_beacon_keys_lose_their_values_on_their_host_and_path_only(self):
+        for url, key in (("https://www.instagram.com/ajax/bz?__a=1&__s=abc%3Adef%3Aghi", "__s"),
+                         ("https://www.bing.com/fd/ls/l?IG=1F&Type=Event&DATA=%7B%22a%22%3A1%7D", "DATA"),
+                         ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "rt"),
+                         ("https://www.google.com/gen_204?s=web&t=aft&rt=wsrt.123,aft.456&ei=E1", "t"),
+                         ("https://www.google.com/gen_204?s=web&zx=1765900000000&ei=E1", "zx")):
+            other = url.replace("%s=" % key, "%s=x9" % key, 1)
+            self.assertEqual(normalize_url(url), normalize_url(other), url)
+            from urllib.parse import parse_qsl, urlparse
+            self.assertEqual(dict(parse_qsl(urlparse(normalize_url(url)).query, keep_blank_values=True))[key], "", url)
+            # The same key on another path or host keeps its value.
+            for elsewhere in (url.replace("/ajax/bz", "/ajax/qm").replace("/fd/ls/l", "/fd/ls/x").replace("/gen_204", "/complete/search"),
+                              url.replace("www.", "m.")):
+                self.assertNotEqual(normalize_url(elsewhere), normalize_url(elsewhere.replace("%s=" % key, "%s=x9" % key, 1)), elsewhere)
+        # The other keys on a beacon keep their values: `ei` and `s` still tell google's beacons apart.
+        a = "https://www.google.com/gen_204?s=web&t=aft&rt=1&ei=E1"
+        self.assertNotEqual(normalize_url(a), normalize_url(a.replace("ei=E1", "ei=E2")))
+
+    def test_the_server_answers_a_beacon_whose_buster_changed(self):
+        har = Path(tempfile.mkdtemp()) / "beacon.har"
+        entries = [_har_entry("https://www.bing.com/fd/ls/l?IG=1F&DATA=recorded", "first"),
+                   _har_entry("https://www.bing.com/fd/ls/l?IG=1F&DATA=recorded2", "second"),
+                   _har_entry("https://www.bing.com/fd/ls/x?DATA=recorded", "other")]
+        har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf-8")
+        miss = har.parent / "miss.log"
+        server = serve(har, time_scale=0, tls=False, miss_log=miss)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        try:
+            def get(original):
+                from urllib.parse import urlparse
+                parsed = urlparse(original)
+                sent = {"X-Original-Url": original, "Host": parsed.netloc}
+                return request(port, "http://127.0.0.1:%d%s?%s" % (port, parsed.path, parsed.query), sent)[2].decode()
+            # A new run's values: the nth beacon still gets the nth recorded answer.
+            self.assertEqual(get("https://www.bing.com/fd/ls/l?DATA=run2a&IG=1F"), "first")
+            self.assertEqual(get("https://www.bing.com/fd/ls/l?IG=1F&DATA=run2b"), "second")
+            # Another path keeps DATA's value: a changed one is a miss, as before.
+            with self.assertRaises(urllib.error.HTTPError):
+                get("https://www.bing.com/fd/ls/x?DATA=run2")
+            self.assertEqual(get("https://www.bing.com/fd/ls/x?DATA=recorded"), "other")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class ServerTests(unittest.TestCase):
@@ -78,6 +143,101 @@ class ServerTests(unittest.TestCase):
         if headers:
             sent.update(headers)
         return request(self.port, url, sent)
+
+    def test_the_request_log_keeps_method_url_and_compared_headers_only(self):
+        """#1959 R2 (6369870684): one JSON line per request, hit or miss: method, normalised URL, and only the
+        compared headers (COMPARED_HEADERS). Cookies, dates, the proxy's own headers are never written."""
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        self.hiwave("https://example.test/search?b=2&a=1", {"Accept": "text/html", "Cookie": "c=" + SECRET,
+                                                            "Sec-Fetch-Dest": "document", "If-None-Match": "x"})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.hiwave("https://example.test/missing.png", {"Accept": "image/webp"})
+        lines = [json.loads(l) for l in log.read_text().splitlines()]
+        self.assertEqual([(l["method"], l["url"]) for l in lines],
+                         [("GET", "https://example.test/search?a=1&b=2"), ("GET", "https://example.test/missing.png")])
+        # urllib adds its own Accept-Encoding and User-Agent; both are compared headers, so they are kept.
+        self.assertEqual({k: lines[0]["headers"].get(k) for k in ("accept", "sec-fetch-dest")},
+                         {"accept": "text/html", "sec-fetch-dest": "document"})
+        self.assertEqual(lines[1]["headers"]["accept"], "image/webp")
+        self.assertEqual(set(lines[0]["headers"]) - set(COMPARED_HEADERS), set())
+        self.assertNotIn("cookie", lines[0]["headers"])
+        self.assertNotIn("if-none-match", lines[0]["headers"])
+        self.assertNotIn(SECRET, log.read_text())
+        self.assertNotIn("x-original-url", log.read_text())
+
+    def post(self, original, body, headers):
+        from urllib.parse import urlparse
+        u = urlparse(original)
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, u.path or "/"), data=body, method="POST",
+                                     headers={"X-Original-Url": original, "Host": u.netloc, **headers})
+        try:
+            urllib.request.urlopen(req, timeout=5).read()
+        except urllib.error.HTTPError:
+            pass
+
+    def test_the_request_log_hashes_bodies_with_the_multipart_boundary_normalised(self):
+        """#1959 R2 (6370181499): a body-only change (same URL, same headers) shows as a different body_sha256;
+        a multipart boundary, random per request, does not, in the body or in Content-Type."""
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        form = lambda b, v: (("--%s\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n%s\r\n--%s--\r\n" % (b, v, b)).encode(),
+                             {"Content-Type": "multipart/form-data; boundary=" + b})
+        self.post("https://example.test/f", *form("AaB03x", "one"))
+        self.post("https://example.test/f", *form("ZZ99yy", "one"))
+        self.post("https://example.test/f", *form("AaB03x", "two"))
+        self.post("https://example.test/j", b'{"a":1}', {"Content-Type": "application/json"})
+        self.post("https://example.test/j", b'{"a":2}', {"Content-Type": "application/json"})
+        lines = [json.loads(l) for l in log.read_text().splitlines()]
+        sha = [l["body_sha256"] for l in lines]
+        self.assertEqual(sha[0], sha[1], "only the boundary differs")
+        self.assertNotEqual(sha[0], sha[2], "the field value differs")
+        self.assertNotEqual(sha[3], sha[4], "a body-only change")
+        self.assertEqual(lines[0]["headers"]["content-type"], lines[1]["headers"]["content-type"])
+        self.assertNotIn("one", log.read_text(), "bodies are hashed, never written")
+        get = self.hiwave("https://example.test/")
+        self.assertNotIn("body_sha256", json.loads(log.read_text().splitlines()[-1]))
+
+    def test_a_chunked_request_body_is_hashed_too(self):
+        """R2 nit: a body sent with Transfer-Encoding: chunked (no Content-Length) is read and hashed."""
+        import http.client
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        sums = []
+        for body in ([b'{"a":', b'1}'], [b'{"a":1}'], [b'{"a":2}']):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", "/j", body=iter(body), encode_chunked=True,
+                         headers={"X-Original-Url": "https://example.test/j", "Host": "example.test",
+                                  "Content-Type": "application/json", "Transfer-Encoding": "chunked"})
+            conn.getresponse().read()
+            conn.close()
+            sums.append(json.loads(log.read_text().splitlines()[-1])["body_sha256"])
+        import hashlib
+        self.assertEqual(sums[0], hashlib.sha256(b'{"a":1}').hexdigest(), "the chunks, joined")
+        self.assertEqual(sums[0], sums[1])
+        self.assertNotEqual(sums[1], sums[2])
+
+    def test_the_request_log_keeps_more_compared_headers_the_raw_url_and_other_header_names(self):
+        """#1959 R2 should-fixes: sec-ch-* as a prefix; sec-gpc, dnt, cache-control, pragma, priority, rsc,
+        next-router-*, next-url compared; other non-secret headers by name only; the raw URL beside the
+        normalised one; secrets and the proxy's own headers neither by value nor by name."""
+        log = Path(tempfile.mkdtemp()) / "requests.jsonl"
+        self.server.request_log = log
+        sent = {"Sec-CH-UA-Arch": "arm", "Sec-GPC": "1", "DNT": "1", "Cache-Control": "no-cache", "Pragma": "no-cache",
+                "Priority": "u=1", "RSC": "1", "Next-Router-State-Tree": "t", "Next-Url": "/n", "X-Custom": "v1",
+                "Cookie": "c=" + SECRET, "Authorization": "Bearer " + SECRET}
+        self.hiwave("https://example.test/search?b=2&a=1", sent)
+        line = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual(line["url"], "https://example.test/search?a=1&b=2")
+        self.assertEqual(line["raw_url"], "https://example.test/search?b=2&a=1")
+        for name in ("sec-ch-ua-arch", "sec-gpc", "dnt", "cache-control", "pragma", "priority", "rsc",
+                     "next-router-state-tree", "next-url"):
+            self.assertIn(name, line["headers"], name)
+        self.assertIn("x-custom", line["other_headers"])
+        self.assertNotIn("v1", log.read_text())
+        for name in ("cookie", "authorization", "x-original-url", "host"):
+            self.assertNotIn(name, line["other_headers"] + list(line["headers"]), name)
+        self.assertNotIn(SECRET, log.read_text())
 
     def test_headers_query_nth_and_miss_log(self):
         status, headers, body = self.hiwave("https://example.test/")

@@ -1,0 +1,72 @@
+{
+ "chrome": "148.0.7778.216",
+ "origins": "A = the page, B = another origin (loopback ports)",
+ "cases": {
+  "cross-301": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "A"
+  },
+  "cross-302": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "A"
+  },
+  "cross-303": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "A"
+  },
+  "cross-307": {
+   "method": "POST",
+   "body": "a=1",
+   "contentType": "text/plain",
+   "origin": "A"
+  },
+  "cross-308": {
+   "method": "POST",
+   "body": "a=1",
+   "contentType": "text/plain",
+   "origin": "A"
+  },
+  "null": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "-"
+  },
+  "same-301": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "-"
+  },
+  "same-302": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "-"
+  },
+  "same-303": {
+   "method": "GET",
+   "body": "-",
+   "contentType": "-",
+   "origin": "-"
+  },
+  "same-307": {
+   "method": "POST",
+   "body": "a=1",
+   "contentType": "text/plain",
+   "origin": "A"
+  },
+  "same-308": {
+   "method": "POST",
+   "body": "a=1",
+   "contentType": "text/plain",
+   "origin": "A"
+  }
+ }
+}

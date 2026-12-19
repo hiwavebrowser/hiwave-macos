@@ -67,9 +67,25 @@ else:
 PINNED_CHROME_VERSION = "148.0.7778.216"
 
 LOAD_TIMEOUT_MS = 30000
+# NAV-FOLLOW-HOME-SCRIPT-NAV: the RustKit capture follows the page's own script navigations (a JS
+# interstitial that submits a form on DOMContentLoaded, `location.replace`, a meta refresh) up to
+# this many times, as the app does, so the frame, the text and the archived HAR are the page the
+# user lands on, not the interstitial. Only a navigation asked for by the end of the load is
+# followed, with no extra wait (parity-capture's --follow-wait-ms stays 0): a page that asks for
+# none captures as before, and the load's work counters stay the first document's (each followed
+# hop carries its own). The Chrome side needs no flag: page.goto plus CHROME_SETTLE_MS follows any
+# number of script navigations natively, with no cap (its final_url records where it landed).
+FOLLOW_SCRIPT_NAV = realsite_har.FOLLOW_SCRIPT_NAV
+# The board's capture method, in every run's summary.json and site record, so trend and diff tools
+# can tell runs before NAV-FOLLOW-HOME-SCRIPT-NAV (no marker) from runs after it.
+CAPTURE_METHOD = {"follow_script_navigation": FOLLOW_SCRIPT_NAV, "follow_wait_ms": 0}
 BLANK_MIN_FRACTION = 0.02
+# A frame under the floor is blank only if it also has under this share of Chrome's own
+# non-background fraction for the site: a sparse white page (chatgpt: Chrome 3.29 %) sits near
+# the floor in Chrome too (coordinator, 2026-12-07).
+BLANK_CHROME_RATIO = 0.5
 READABLE_MIN = 0.80
-# Pete 2026-11-06: "raise the real site board to 20% looks right for now"
+# owner 2026-11-06: "raise the real site board to 20% looks right for now"
 # (was 15 % since T1). docs/GATES.md lists every gate.
 LOOKS_RIGHT_MAX = 20.0
 CHROME_SETTLE_MS = 5000
@@ -88,14 +104,153 @@ def words(text):
     return {w.casefold() for w in WORD_RE.findall(text or "")}
 
 
-def run_json(cmd, timeout, env=None):
-    """Run a command that prints one JSON object on its last stdout line."""
+# How long a timed-out command gets after SIGTERM before SIGKILL: Playwright's node closes its browsers on SIGTERM.
+ORACLE_TERM_GRACE_S = 10
+
+
+def _ps_table():
+    """{pid: (ppid, start time)} for every process, from one ps call, or None (with a stderr line) when ps fails.
+    The start time is ps's lstart text: a pid is the same process only while its start time is unchanged."""
     try:
-        p = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=REPO
-        )
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,lstart="], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("realsite_board: ps failed (%s); a timed-out command's reap reaches only the command itself" % e,
+              file=sys.stderr)
+        return None
+    table = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2].strip())
+    if not table:
+        print("realsite_board: ps listed no processes (rc %s); a timed-out command's reap reaches only the command"
+              " itself" % r.returncode, file=sys.stderr)
+        return None
+    return table
+
+
+def _descendants(roots, table):
+    """{pid: start time} of every process below the pids in `roots` (children, grandchildren, ...) in `table`.
+    Playwright starts Chrome in its own process group, so a process-group kill does not reach it; its pid does."""
+    kids = {}
+    for pid, (ppid, _) in table.items():
+        kids.setdefault(ppid, []).append(pid)
+    found, stack = {}, list(roots)
+    while stack:
+        for c in kids.get(stack.pop(), []):
+            if c not in found:
+                found[c] = table[c][1]
+                stack.append(c)
+    return found
+
+
+def _kill_if_same(procs, sig, table=None):
+    """Send `sig` to each {pid: start time} whose pid still has that start time (it is still that process), and
+    return the ones signalled. Start times come from ps's lstart, which has 1 s resolution: a pid reused within the
+    same second it was recorded would match, which needs the pid space to wrap inside a second."""
+    table = _ps_table() if table is None else table
+    sent = {}
+    if table is None:
+        return sent
+    for pid, started in procs.items():
+        if pid in table and table[pid][1] == started:
+            try:
+                os.kill(pid, sig)
+                sent[pid] = started
+            except OSError:
+                pass
+    return sent
+
+
+def _reap(p, grace_s=None):
+    """Stop a timed-out command and everything it started. subprocess.run's own timeout sends SIGKILL to the command
+    alone, which left Chrome running with parent pid 1 (batch 257 RS-PAIR).
+      1. Record the command's descendants (pid and start time), then SIGTERM the command: the oracle's node closes
+         its browser on SIGTERM. SIGKILL it after the grace period.
+      2. Stop (SIGSTOP) every recorded descendant that is still the same process, so none can start another, then
+         read the process table again and add the descendants of the recorded ones (a helper started during the
+         grace window); repeat until nothing new turns up (R2 6420485748).
+      3. SIGKILL every recorded process that still has its recorded start time in the last process table read; a pid
+         reused since is left alone. A stopped process cannot exit, so its pid cannot be reused: if ps fails after
+         the pause, the last good table still identifies what was paused (R2 6421225218).
+    Whatever happens between the pause and the kill (an exception included), every paused process is SIGKILLed on
+    the way out, or sent SIGCONT if the kill is refused, so nothing is left stopped.
+    Start times are ps's lstart, with 1 s resolution (see _kill_if_same)."""
+    paused, done, tree, last = {}, False, {}, None
+    try:
+        table = last = _ps_table()
+        tree = _descendants([p.pid], table) if table else {}
+        p.terminate()
+        try:
+            p.wait(timeout=ORACLE_TERM_GRACE_S if grace_s is None else grace_s)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        stop = getattr(signal, "SIGSTOP", None)
+        for _ in range(20):
+            if not tree:
+                break
+            fresh = _ps_table()
+            if fresh is None:
+                break
+            last = fresh
+            if stop is not None:
+                paused.update(_kill_if_same(tree, stop, last))
+                last = _ps_table() or last
+            more = {k: v for k, v in _descendants(list(tree), last).items() if k not in tree}
+            if not more:
+                break
+            tree.update(more)
+        # If ps failed from the first re-read on, `last` is still the table the start times were read from, so this
+        # identity check always passes: those processes were not paused, and one could have exited in the grace
+        # window and its pid been reused (the pid-wrap case again, and only when ps also fails; R2 6421257331).
+        if tree and last:
+            _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM), last)
+        done = True
+    finally:
+        if not done:
+            # an interrupt before SIGTERM (at the very first ps call): stop the command itself (R2 6421945448)
+            try:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=5)
+            except Exception:
+                pass
+            # an interrupt before the first pause: the recorded tree (Chrome) is still running (R2 6421257331)
+            if tree and last:
+                try:
+                    _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM), last)
+                except Exception:
+                    pass
+            for pid in paused:
+                try:
+                    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                except OSError:
+                    try:
+                        os.kill(pid, getattr(signal, "SIGCONT", signal.SIGTERM))
+                    except OSError:
+                        pass
+        # wait, not communicate: a descendant that inherited the pipes would hold them open until it exits
+        for f in (p.stdout, p.stderr):
+            if f is not None:
+                f.close()
+
+
+def run_json(cmd, timeout, env=None):
+    """Run a command that prints one JSON object on its last stdout line. On timeout the command and every process
+    it started are stopped (see _reap)."""
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=REPO
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        _reap(proc)
         return None, "killed after %ds" % timeout, None
+    except BaseException:
+        _reap(proc, grace_s=2)
+        raise
+    p = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     lines = [l for l in p.stdout.splitlines() if l.strip().startswith("{")]
     if not lines:
         tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
@@ -132,8 +287,14 @@ def non_background_fraction(ppm_path):
     """Fraction of pixels that differ (any channel > 8) from the dominant colour.
 
     The dominant colour is the most frequent; on a tie, the smallest packed RGB (numpy's unique
-    + argmax). Without numpy (the Linux gate box has none) the same value is computed in Python."""
-    w, h, rgb = load_ppm(ppm_path)
+    + argmax). Without numpy (the Linux gate box has none) the same value is computed in Python.
+    A .png (Chrome's screenshot) is read with parity_image."""
+    if Path(ppm_path).suffix.lower() == ".png":
+        import parity_image
+        img = parity_image.read_image(Path(ppm_path))
+        w, h, rgb = img.width, img.height, img.rgb
+    else:
+        w, h, rgb = load_ppm(ppm_path)
     try:
         import numpy as np
     except ModuleNotFoundError:
@@ -181,12 +342,14 @@ def rustkit_viewport_text(display_list_path, width, height):
     return " ".join(runs)
 
 
-if sys.platform.startswith("linux"):
-    # The honest Linux HiWave UA: rustkit_http::default_user_agent() on Linux, never Chrome's.
-    PRODUCT_UA = "Mozilla/5.0 (X11; Linux x86_64) HiWave/1.0 RustKit/1.0"
-else:
-    PRODUCT_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-                  "(KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0")
+# HiWave's network identity profile (docs/NETWORK_IDENTITY.md), as
+# rustkit_common::identity::user_agent() builds it; scripts/tests/test_network_identity.py
+# keeps the two in step.
+_UA_PLATFORM = ("X11; Linux x86_64" if sys.platform.startswith("linux")
+                else "Windows NT 10.0; Win64; x64" if sys.platform == "win32"
+                else "Macintosh; Intel Mac OS X 10_15_7")
+PRODUCT_UA = ("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/148.0.0.0 Safari/537.36 HiWave/1.6.0" % _UA_PLATFORM)
 
 
 def probe_access(url):
@@ -488,7 +651,7 @@ def capture_flags(archive, app_budget=False):
     """Every flag score_site passes parity-capture (--dump-har only while archiving,
     --script-budget-ms and --interrupt-scripts only with the app-budget arm)."""
     flags = ["--url", "--width", "--height", "--timeout-ms", "--dump-frame",
-             "--dump-display-list", "--dump-scripts"]
+             "--dump-display-list", "--dump-scripts", "--follow-script-navigation"]
     return flags + (["--dump-har"] if archive else []) + (["--script-budget-ms", "--interrupt-scripts"] if app_budget else [])
 
 
@@ -525,15 +688,46 @@ def capture_flags_missing(capture_bin, flags):
     return [f for f in flags if not re.search(r"(^|[\s,\[])" + re.escape(f) + r"([\s=,\]]|$)", text, re.M)]
 
 
-def rustkit_loads(rk, rk_err, rk_frame):
+def oracle_is_blank(chrome_frac):
+    """Chrome's own frame is under the same floor: no reference to relax the floor against
+    (#1774 R1: a blank frame judged against a blank Chrome frame passed)."""
+    return chrome_frac is not None and chrome_frac < BLANK_MIN_FRACTION
+
+
+def frame_is_blank(frac, chrome_frac=None):
+    """Blank: under BLANK_MIN_FRACTION and, when Chrome's own fraction for the site is known and
+    clears that floor, under BLANK_CHROME_RATIO of it. docs/GATES.md "Real-site board LOADS"."""
+    if frac >= BLANK_MIN_FRACTION:
+        return False
+    if chrome_frac is None or oracle_is_blank(chrome_frac):
+        return True
+    return frac < BLANK_CHROME_RATIO * chrome_frac
+
+
+def oracle_fraction(oracle_png):
+    """Chrome's own non-background fraction for the site (None: no usable oracle frame)."""
+    if oracle_png is None or not Path(oracle_png).exists():
+        return None
+    try:
+        return non_background_fraction(oracle_png)
+    except Exception:  # an unreadable screenshot is no oracle: the plain floor holds
+        return None
+
+
+def rustkit_loads(rk, rk_err, rk_frame, chrome_frac=None):
     """LOADS for one RustKit capture: (pass, why, non-background fraction or None)."""
     if rk is None or rk.get("status") != "ok":
         return False, (rk or {}).get("error") or rk_err, None
     if not rk_frame.exists():
         return False, "no frame written", None
     frac = non_background_fraction(rk_frame)
-    if frac < BLANK_MIN_FRACTION:
-        return False, "blank frame (%.2f%% non-background)" % (frac * 100), frac
+    if frame_is_blank(frac, chrome_frac):
+        why = "blank frame (%.2f%% non-background" % (frac * 100)
+        if oracle_is_blank(chrome_frac):
+            why = "oracle-blank: %s; Chrome %.2f%% is under the floor too" % (why, chrome_frac * 100)
+        elif chrome_frac is not None:
+            why += "; Chrome %.2f%%" % (chrome_frac * 100)
+        return False, why + ")", frac
     return True, None, frac
 
 
@@ -626,13 +820,16 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
         # Every flag here is in capture_flags(), which the preflight checks against the binary.
         [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
          "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(rk_frame),
-         "--dump-display-list", str(rk_dl), "--dump-scripts", str(rk_scripts)]
+         "--dump-display-list", str(rk_dl), "--dump-scripts", str(rk_scripts),
+         "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV)]
         + (["--dump-har", str(rustkit_raw)] if archive else []),
         timeout=LOAD_TIMEOUT_MS // 1000 + 15,
     )
     rec["rustkit"] = rk if rk is not None else {"status": "crash", "error": rk_err,
                                                 "exit_code": rk_code}
     rec["rustkit"]["wall_ms"] = int((time.time() - started) * 1000)
+    mark_cut(rec)
+    rec["capture_method"] = dict(CAPTURE_METHOD)
     if archive:
         cap = realsite_har.cap_bytes()
         rec["inputs"] = {
@@ -641,7 +838,10 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
         }
 
     # LOADS
-    loads, loads_why, frac = rustkit_loads(rk, rk_err, rk_frame)
+    chrome_frac = oracle_fraction(d / f"chrome-{oracle}.png") if chrome_ok else None
+    if chrome_frac is not None:
+        rec["chrome_non_background_fraction"] = round(chrome_frac, 4)
+    loads, loads_why, frac = rustkit_loads(rk, rk_err, rk_frame, chrome_frac)
     if frac is not None:
         rec["rustkit"]["non_background_fraction"] = round(frac, 4)
     access = probe_access(url)
@@ -674,6 +874,7 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
             [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
              "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(a_frame),
              "--dump-display-list", str(a_dl), "--dump-scripts", str(ad / "rustkit-scripts.json"),
+             "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV),
              # The app's budget AND its stop: the app stops a script still running at the budget.
              "--script-budget-ms", str(app_budget), "--interrupt-scripts"],
             timeout=LOAD_TIMEOUT_MS // 1000 + 15,
@@ -681,13 +882,15 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
         arm = {"budget_ms": app_budget}
         arm["rustkit"] = a_rk if a_rk is not None else {"status": "crash", "error": a_err, "exit_code": a_code}
         arm["rustkit"]["wall_ms"] = int((time.time() - a_started) * 1000)
-        a_loads, a_why, a_frac = rustkit_loads(a_rk, a_err, a_frame)
+        a_loads, a_why, a_frac = rustkit_loads(a_rk, a_err, a_frame, chrome_frac)
         if a_frac is not None:
             arm["rustkit"]["non_background_fraction"] = round(a_frac, 4)
         arm["loads"] = {"pass": a_loads, "why": a_why}
         arm["readable"] = rustkit_readable(a_loads, a_dl, cw, chrome, width, height)
         arm["looks_right"] = rustkit_looks(a_loads, a_frame, ad / "diff.png", oracle_png, ok_tags, noise_pct, env)
         arm["points"] = int(a_loads) + int(arm["readable"]["pass"]) + int(arm["looks_right"]["pass"])
+        # Its own cut: the arm runs at the app's budget, the likeliest capture to reach the memory cap.
+        mark_cut(arm)
         rec["app_budget"] = arm
 
     rec["points"] = int(loads) + int(readable["pass"]) + int(looks["pass"])
@@ -714,6 +917,27 @@ def fmt_row(r):
         r["id"], mark(r["loads"]), mark(rd), ratio, mark(lk), diff, noise, r["points"], arm, why[:60])
 
 
+def capture_cut(rk):
+    """Why parity-capture ended the capture early, or None: `"memory"` when it passed its memory cap
+    (`--max-rss-mb`, REPLAY-INTERRUPT-DEFAULT), with `"status": "cut"`."""
+    if isinstance(rk, dict) and rk.get("status") == "cut":
+        return rk.get("cut") or "unknown"
+    return None
+
+
+def mark_cut(rec):
+    """Set `rec["cut"]` (a site record or its app-budget arm) when its RustKit capture was cut."""
+    why = capture_cut(rec.get("rustkit"))
+    if why:
+        rec["cut"] = why
+
+
+def capture_cuts(rows):
+    """{site: why} for the sites whose RustKit capture was cut (`capture_cut`). Not comparable and not
+    scorable: named in the summary, left out of the scorable totals, never a loss in RS-PAIR."""
+    return {r["id"]: why for r in rows for why in [capture_cut(r.get("rustkit"))] if why}
+
+
 def settle_cut_short(rows):
     """Sites whose RustKit capture stopped its settle at the real-time budget (parity-capture's
     `settle_stats.cut_short`): how far the page's virtual time got depends on the machine's speed, so
@@ -729,6 +953,7 @@ def summarize(rows, ts, width, height, all_ids, oracle=None):
     summary = {
         "ts": ts,
         "chrome": PINNED_CHROME_VERSION,
+        "capture_method": dict(CAPTURE_METHOD),
         "oracle_headless": headless,
         "oracle_reason": oracle.reason if oracle else "headless (default)",
         "viewport": [width, height],
@@ -750,6 +975,7 @@ def summarize(rows, ts, width, height, all_ids, oracle=None):
                     for r in rows if r["access"]["blocked"]},
         "per_site": {r["id"]: r["points"] for r in rows},
         "settle_cut_short": settle_cut_short(rows),
+        "capture_cut": capture_cuts(rows),
         # The app-budget arm's points per site captured again (RS-PAIR-APP-BUDGET-ARM); not in the totals.
         "app_budget": {r["id"]: r["app_budget"]["points"] for r in rows if "app_budget" in r},
     }
@@ -757,7 +983,8 @@ def summarize(rows, ts, width, height, all_ids, oracle=None):
     # neither RustKit's access probe nor Chrome's oracle was blocked.
     # Reported alongside /60, never instead of it.
     scorable = [r for r in rows if not r["access"]["blocked"]
-                and r["id"] not in summary["oracle_blocked"]]
+                and r["id"] not in summary["oracle_blocked"]
+                and r["id"] not in summary["capture_cut"]]
     summary["scorable_sites"] = len(scorable)
     summary["scorable_points"] = sum(r["points"] for r in scorable)
     summary["scorable_max"] = 3 * len(scorable)
@@ -872,6 +1099,8 @@ def main():
             "%s %d/3" % kv for kv in summary["app_budget"].items())))
     print("SETTLE CUT SHORT %s" % (", ".join(summary["settle_cut_short"]) or "none")
           + ("   (timing-bound: not comparable run to run)" if summary["settle_cut_short"] else ""))
+    print("CAPTURE CUT %s" % (", ".join("%s (%s)" % kv for kv in summary["capture_cut"].items()) or "none")
+          + ("   (not comparable, not scorable; 0/3 in the headline total)" if summary["capture_cut"] else ""))
     print("ORACLE BLOCKED %s" % (
         ", ".join("%s (%s)" % kv for kv in summary["oracle_blocked"].items()) or "none"))
     print("SCORABLE %d/%d on %d sites (%s)   oracle: %s" % (

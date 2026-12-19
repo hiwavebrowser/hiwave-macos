@@ -362,6 +362,85 @@ fn a_hover_rule_with_a_sibling_combinator_takes_the_short_path() {
     assert_eq!(painted(&engine, view), at_rest, "off the cards");
 }
 
+/// HOVER-FULL-REBUILD: a hover that changes `scrollbar-color` from one
+/// pair of colours to another is paint (the bar keeps its thickness); on
+/// the hand-test's ebay tab 20 such hovers took a full relayout each
+/// (290 ms on average).
+#[test]
+fn a_hover_that_recolours_a_scrollbar_takes_the_short_path() {
+    let (mut engine, view) = cards(
+        ".card{overflow-y:scroll;scrollbar-color:#888 #eee}\
+         .card:hover{scrollbar-color:#333 #ddd}",
+    );
+    let at_rest = painted(&engine, view);
+    hover(&mut engine, view, card(2));
+    assert_eq!(skipped(&engine, view), 1, "a scrollbar's colours are paint: {}", last_miss());
+    let hovered = painted(&engine, view);
+    assert_ne!(hovered.0, at_rest.0);
+    assert_same(&hovered, &painted_by_a_full_relayout(&mut engine, view), "the recoloured bar");
+    hover(&mut engine, view, NOWHERE);
+    assert_eq!(painted(&engine, view), at_rest, "off the cards");
+}
+
+/// From `auto` to a pair of colours under `scrollbar-width: auto` the bar
+/// changes thickness (the `::-webkit-scrollbar` look gives way to the
+/// classic one): a layout.
+#[test]
+fn a_hover_that_gives_a_scrollbar_colours_lays_out() {
+    let (mut engine, view) = cards(
+        ".card{overflow-y:scroll}.card::-webkit-scrollbar{width:4px}\
+         .card:hover{scrollbar-color:#333 #ddd}",
+    );
+    hover(&mut engine, view, card(2));
+    assert_eq!(skipped(&engine, view), 0, "the bar's thickness changed");
+}
+
+/// HOVER-FULL-REBUILD: an opacity hover is paint. On the hand-test's ebay
+/// tab two opacity hovers took a full relayout each (about a second
+/// apiece). Below 1 to below 1 keeps the stacking context; 1 to below 1
+/// makes one, which only the painter's order reads (built from the
+/// patched boxes): the positioned, z-indexed badge inside the card checks
+/// that order against a full relayout's.
+#[test]
+fn an_opacity_hover_takes_the_short_path() {
+    for css in [
+        ".card:hover{opacity:.6}",
+        ".card{opacity:.9}.card:hover{opacity:.5}",
+        ".card:nth-child(3){opacity:.5}.card:nth-child(3):hover{opacity:1}",
+    ] {
+        let (mut engine, view) = cards(&format!(
+            "{css}.card b{{position:relative;z-index:2;background:olive}}\
+             .card span:first-child{{position:relative;z-index:-1}}"
+        ));
+        let at_rest = painted(&engine, view);
+        hover(&mut engine, view, card(2));
+        assert_eq!(skipped(&engine, view), 1, "{css}: opacity is paint: {}", last_miss());
+        let hovered = painted(&engine, view);
+        assert_ne!(hovered.0, at_rest.0, "{css}");
+        assert_same(&hovered, &painted_by_a_full_relayout(&mut engine, view), css);
+        hover(&mut engine, view, NOWHERE);
+        assert_eq!(painted(&engine, view).0, at_rest.0, "{css}: off the cards");
+    }
+}
+
+/// A transform that stays a transform is paint (LPF2's rule, for the
+/// pointer too); one that comes or goes changes the containing block of
+/// fixed and absolute descendants and stays a layout.
+#[test]
+fn a_transform_hover_that_keeps_a_transform_takes_the_short_path() {
+    let (mut engine, view) =
+        cards(".card{transform:translateX(0)}.card:hover{transform:translateX(4px) scale(1.02)}");
+    let at_rest = painted(&engine, view);
+    hover(&mut engine, view, card(2));
+    assert_eq!(skipped(&engine, view), 1, "a transform kept is paint: {}", last_miss());
+    let hovered = painted(&engine, view);
+    assert_ne!(hovered.0, at_rest.0);
+    assert_same(&hovered, &painted_by_a_full_relayout(&mut engine, view), "moved card");
+    let (mut engine, view) = cards(".card:hover{transform:translateX(4px)}");
+    hover(&mut engine, view, card(2));
+    assert_eq!(skipped(&engine, view), 0, "a transform that comes lays out");
+}
+
 /// A field in a 40px row and, under it, a box whose hover rule changes
 /// paint only; `extra_css` adds each test's `:active` or `:focus` rules.
 fn field_page(extra_css: &str) -> (Engine, EngineViewId) {
@@ -683,7 +762,7 @@ fn a_container_query_hover_skips_siblings_the_walk_cannot_read() {
 }
 
 // ---------------------------------------------------------------------------
-// S22 (reddit, Pete's hand test on 209f6a64): each pointer move with a
+// S22 (reddit, the owner's hand test on 209f6a64): each pointer move with a
 // `:hover` change cost a full build and layout (`build_ms=93`, 380 on the
 // logged-in feed), because one `:hover` rule with a sibling combinator, or
 // with the pseudo-class inside `:not()` / `:is()`, anywhere in the sheets
@@ -938,7 +1017,7 @@ fn zz_cascade_timing_of_a_feed_hover() {
 }
 
 // ---------------------------------------------------------------------------
-// LAT3 (Pete's flag-on log, 11-05): every one of a top-20 marketplace's 59 hover restyles
+// LAT3 (the owner's flag-on log, 11-05): every one of a top-20 marketplace's 59 hover restyles
 // missed the short path with "a rule reads the pseudo-class where no
 // compound shows it" and cost a full build and layout (210 ms). The sheet's
 // only such rules are two of the shape
@@ -1142,7 +1221,7 @@ fn a_marketplace_shaped_sheet_hovers_on_the_short_path_in_a_few_ms() {
 }
 
 // ---------------------------------------------------------------------------
-// LAT20 (Pete's hand test 11-10): a top-20 retailer's 128 hover restyles
+// LAT20 (the owner's hand test 11-10): a top-20 retailer's 128 hover restyles
 // all missed the short path with "a rule reads the pseudo-class where no
 // compound shows it" and each laid the whole page out (150-670 ms of
 // layout). The pointer index counts the `:hover`s a selector's text names

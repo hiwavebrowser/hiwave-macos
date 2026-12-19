@@ -174,6 +174,67 @@ fn without_memo<T>(f: impl FnOnce() -> T) -> T {
 }
 
 #[test]
+fn direct_text_leaf_matches_stacking_walk_with_clip_selection_and_caret() {
+    let mut block = ComputedStyle::new();
+    block.overflow_x = rustkit_css::Overflow::Hidden;
+    block.text_overflow = rustkit_css::TextOverflow::Ellipsis;
+    let mut parent = LayoutBox::new(BoxType::Block, block);
+    parent.dimensions.content = Rect::new(2.0, 4.0, 60.0, 20.0);
+    let mut child = LayoutBox::new(BoxType::Text("selected text here".into()), ComputedStyle::new());
+    child.dimensions.content = Rect::new(2.0, 4.0, 180.0, 20.0);
+    child.node_id = Some(7);
+    child.text_sources.push(TextSource { node: 7, at: 0, skip: 0, len: 18, collapsible: true });
+    assert!(DisplayList::plain_text_leaf(&child));
+    parent.children.push(child);
+    let mut root = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+    root.dimensions.content = Rect::new(0.0, 0.0, 400.0, 200.0);
+    root.children.push(parent);
+    let paint = |b: &LayoutBox| {
+        DisplayList::build_with_selection(b, HashMap::from([(7, (1, 3))]), Some((7, 2))).commands
+    };
+    let direct = paint(&root);
+    assert!(direct.iter().any(|c| matches!(c, DisplayCommand::Caret { .. })));
+    assert!(direct.iter().any(|c| matches!(c, DisplayCommand::PushClip(_))));
+    assert!(root.children[0].stack_order.0.borrow().is_none());
+    assert_eq!(root.hit_test(10.0, 10.0).unwrap().node_id, Some(7));
+    assert_ne!(root.hit_test(90.0, 10.0).unwrap().node_id, Some(7));
+    // An inert stacking record forces the general path without changing paint.
+    let child = &mut root.children[0].children[0];
+    child.stacking_context = Some(StackingContext::default());
+    assert!(!DisplayList::plain_text_leaf(child));
+    assert_eq!(direct, paint(&root));
+}
+
+#[test]
+fn retained_text_reuses_glyphs_but_distinguishes_justification() {
+    let (plain, spaced, repeated, hits, misses) = steady(|| {
+        crate::text::clear_pass_memos();
+        crate::begin_paint_pass(84);
+        let mut style = ComputedStyle::new();
+        let line = |s: &ComputedStyle, space| paint_line("a b", s, 16.0, space).unwrap();
+        let plain = line(&style, 0.0);
+        let (h, m) = line_run_memo_counts();
+        let spaced = line(&style, 3.0);
+        crate::begin_paint_pass(84);
+        style.color = rustkit_css::Color::from_rgb(35, 75, 128);
+        let repeated = line(&style, 3.0);
+        let (h1, m1) = line_run_memo_counts();
+        (plain, spaced, repeated, h1 - h, m1 - m)
+    });
+    assert_eq!((hits, misses), (1, 1));
+    let mut expected = plain.advances.unwrap();
+    expected[1] += 3.0;
+    assert_eq!(spaced.advances, Some(expected));
+    assert_eq!(repeated.advances, spaced.advances);
+    assert_eq!(repeated.faces, spaced.faces);
+    match (spaced.run, repeated.run) {
+        (Some(a), Some(b)) => assert!(std::sync::Arc::ptr_eq(&a, &b)),
+        (None, None) => {} // Shapers without a face identity use the character path.
+        _ => panic!("the same line changed rendering paths"),
+    }
+}
+
+#[test]
 fn a_relayout_from_the_memo_lays_out_and_paints_as_without_it() {
     let changed = 7;
     let (memo_lines, memo_paint, ref_lines, ref_paint) = steady(|| {

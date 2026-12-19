@@ -61,6 +61,18 @@ impl ContentWebViewOps for ContentWebView {
             v.report_console_error(message);
         }
     }
+
+    fn take_keyboard(&self) {
+        if let ContentWebView::RustKit(v) = self {
+            v.grab_keyboard();
+        }
+    }
+
+    fn set_storage_tab(&self, tab: u64) {
+        if let ContentWebView::RustKit(v) = self {
+            v.set_storage_tab(tab);
+        }
+    }
 }
 
 #[cfg(all(target_os = "macos", feature = "rustkit"))]

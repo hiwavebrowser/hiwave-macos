@@ -413,7 +413,8 @@ impl Document {
 /// `replace_node_data` built `new` to stand for `old`: the shadow link
 /// moves to it, and the other side of the pair points at it.
 pub(crate) fn move_link(old: &Rc<Node>, new: &Rc<Node>) {
-    crate::note_mutation();
+    // Part of replace_node_data, which already advanced the DOM generation.
+    // Moving the link is not another write (most nodes have no link at all).
     let link = old.shadow.borrow_mut().take();
     match &link {
         Some(ShadowLink::Root(root)) => {

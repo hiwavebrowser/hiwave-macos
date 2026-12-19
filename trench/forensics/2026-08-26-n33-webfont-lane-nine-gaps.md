@@ -65,8 +65,8 @@ real. The runner's "suspect pass" framing is retired in the comment and the cons
 - Remaining Tier-1 fails (9): **lba001/002 (0.0196/0.0131) are ONE COLUMN of ~1%-coverage
   glyph antialiasing** peeking past a 1ch (8.9px) cover whose right edge is correctly
   centre-sampled at 16.9 → pixel 17 uncovered, same as Chrome's snap. That is AA noise, not
-  an engine bug; the exact-match threshold is Pete-locked (wpt_tier1.py: "raised HERE, with
-  Pete's sign-off") — decision item, not a fix. owa002/003 (0.05/0.08; owa003's markup has an
+  an engine bug; the exact-match threshold is owner-locked (wpt_tier1.py: "raised HERE, with
+  The owner's sign-off") — decision item, not a fix. owa002/003 (0.05/0.08; owa003's markup has an
   unclosed `<div>`), lba005 0.39, owa001/005 2.08, bb2c001 2.25, empty-span-size-002 0.0102
   (outline paint, n21).
 - WOFF/WOFF2 — what real sites ship — need a decoder the workspace lacks; today they

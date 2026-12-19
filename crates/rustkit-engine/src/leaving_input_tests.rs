@@ -1,5 +1,5 @@
 //! Input to a document the window has asked to leave (Z row S2, reopened
-//! from Pete's hand test of 2026-11-04, log `live-20261104T2116`).
+//! from the owner's hand test of 2026-11-04, log `live-20261104T2116`).
 //!
 //! That log has 959 `Script stopped at the script budget ... elapsed_ms=0`
 //! lines, all for pointer events. None of them is a budget: every one sits

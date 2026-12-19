@@ -8,7 +8,7 @@
 //! (`ListMember::Complex`). Tailwind v4 writes its dark variant as
 //! `.dark\:hidden:is(.dark *)`: on railway.com the page puts `class="dark"`
 //! on `<html>`, and Chrome hides the day hero image and shows the dusk one;
-//! RustKit shows the day image and every `dark:` rule is lost (Pete's hand
+//! RustKit shows the day image and every `dark:` rule is lost (the owner's hand
 //! test 10-27).
 //!
 //! Every `nav` is `display: none` until its own rule shows it. The expected

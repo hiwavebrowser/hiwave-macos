@@ -322,6 +322,8 @@ const HOST_NATIVES: &[&str] = &[
     "blobRevoke", "blobUrl", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
     // SYNC-XHR: a synchronous request (`__rk.net.requestSync`).
     "netSync",
+    // DIALOGS: an alert, confirm or prompt (`web_dialogs.js`).
+    "modal",
 ];
 
 /// Natives the runtime installs only sometimes: `fr`, while the FLIGHT-RECORDER is compiled in and
