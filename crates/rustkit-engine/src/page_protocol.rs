@@ -2570,6 +2570,40 @@ mod tests {
         let _ = handle.drain_events();
     }
 
+    /// #990: Enter's keydown, which `submit_focused_form` fires, carries
+    /// the modifiers held with it, so a page sees Shift+Enter (the find bar
+    /// steps back on it). Chrome for Testing 148.0.7778.216 on this page,
+    /// Playwright `keyboard.press('Shift+Enter')` then `('Enter')`:
+    /// `shift,plain`. Suite: `cargo test -p rustkit-engine --lib`.
+    #[test]
+    fn enter_keydown_carries_the_shift_key() {
+        let (handle, mut endpoint) = pair();
+        let (tx, _rx) = oneshot::channel();
+        handle.send(PageCmd::LoadHtml {
+            html: "<input id=i><script>window.seen = []; i.addEventListener('keydown', function (e) { \
+                   if (e.key === 'Enter') seen.push(e.shiftKey ? 'shift' : 'plain'); }); i.focus();</script>"
+                .into(),
+            nav_id: 0,
+            internal_page: false,
+            reply: tx,
+        });
+        endpoint.drain(None);
+        for shift in [true, false] {
+            let (reply, _rx) = oneshot::channel();
+            handle.send(PageCmd::Input(PageInput::TextKey {
+                key_code: 0x0D,
+                key: String::new(),
+                ctrl: false,
+                shift,
+                alt: false,
+                reply,
+            }));
+            endpoint.drain(None);
+        }
+        assert_eq!(eval(&handle, &mut endpoint, "String(seen.join(','))"), r#"String("shift,plain")"#);
+        let _ = handle.drain_events();
+    }
+
     /// CLOCK3: the window thread's live turn (`PumpLive`, the loop with the
     /// content thread off) is on the real clock: its `elapsed_ms` is real time
     /// that has passed, so a 1000 ms chain held back for 5000 ms runs its
