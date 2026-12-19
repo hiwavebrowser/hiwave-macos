@@ -273,7 +273,7 @@ enum UserEvent {
     ImportStateDataResult(String),
     PickImportFile,
     // Clear data event
-    ClearBrowsingData { history: bool, downloads: bool, shelf: bool },
+    ClearBrowsingData { history: bool, downloads: bool, shelf: bool, cookies: bool },
     ClearBrowsingDataResult(String),
     // Cellar events
     GetCellar,
@@ -1991,8 +1991,8 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
             IpcMessage::PickImportFile => {
                 let _ = settings_proxy.send_event(UserEvent::PickImportFile);
             }
-            IpcMessage::ClearBrowsingData { history, downloads, shelf } => {
-                let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf });
+            IpcMessage::ClearBrowsingData { history, downloads, shelf, cookies } => {
+                let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf, cookies });
             }
             IpcMessage::GetCellar => {
                 let _ = settings_proxy.send_event(UserEvent::GetCellar);
@@ -2719,6 +2719,9 @@ mod page_visibility_tests {
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod idle_page_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod clear_cookies_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod close_tab_tests;
@@ -6063,7 +6066,7 @@ fn main() {
                             let _ = settings_wv.eval(&script);
                         }
                     }
-                    UserEvent::ClearBrowsingData { history, downloads, shelf } => {
+                    UserEvent::ClearBrowsingData { history, downloads, shelf, cookies } => {
                         let mut state = state_for_events.lock().unwrap();
                         let mut cleared = Vec::new();
 
@@ -6083,6 +6086,17 @@ fn main() {
 
                         let _ = state.save_workspace_state();
                         drop(state);
+
+                        // CLEAR-DATA-COOKIES: the content engine's jar (every
+                        // request and `document.cookie`).
+                        if cookies {
+                            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                            if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                                if view.clear_cookies() {
+                                    cleared.push("cookies");
+                                }
+                            }
+                        }
 
                         let result_json = serde_json::json!({
                             "type": "clear_data_result",
