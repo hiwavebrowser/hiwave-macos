@@ -209,10 +209,20 @@ impl CookieJar {
         notify(observer, changes);
     }
 
-    /// Forget every cookie (clearing browsing data).
+    /// Forget every cookie (clearing browsing data). The owner is told to
+    /// drop each persistent one, under the lock as [`Self::set`] does, so
+    /// none comes back on the next launch (R1 6302569261 on #1843).
     pub fn clear(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let observer = self.observer.lock().unwrap_or_else(|e| e.into_inner());
+        let observer = observer.0.as_ref();
+        let changes = if observer.is_some() {
+            guard.0.iter().filter(|c| c.persistent()).map(|c| CookieChange::Remove(c.key())).collect()
+        } else {
+            Vec::new()
+        };
         guard.0.clear();
+        notify(observer, changes);
     }
 
     /// The `Cookie` header for a request to `url`, or `None` with nothing
