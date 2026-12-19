@@ -111,7 +111,7 @@
         // reading or writing one runs the install first, so a constructor read before it is the one read after.
         (props || []).forEach(function (a) {
             var obj = a[0], name = a[1];
-            if (!obj || !gOPD(obj, name)) return;
+            if (!obj) return; // a name the engine's object lacks (Intl.RelativeTimeFormat) is trapped too: undo deletes it
             keep(obj, name);
             dP(obj, name, {
                 get: function () { install(); return obj[name]; },

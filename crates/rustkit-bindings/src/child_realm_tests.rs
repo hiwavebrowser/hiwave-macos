@@ -472,3 +472,16 @@ fn a_childs_first_read_of_a_lazy_global_installs_it() {
     assert_eq!(ev(&t.child, "typeof ImageData"), "function");
     assert_eq!(ev(&t.child, "new Intl.Locale('zh').maximize().toString()"), "zh-Hans-CN");
 }
+
+/// The first thing a fresh child iframe does with Intl may be to read a constructor the engine's own `Intl` lacks
+/// (`RelativeTimeFormat`): the lazy trap has to be on that name too, or the read answers `undefined` until something
+/// else happens to run the install. A new tree per read, so nothing else installs first.
+#[test]
+fn a_childs_first_read_of_an_intl_constructor_the_engine_lacks_installs_it() {
+    for probe in ["typeof Intl.RelativeTimeFormat", "new Intl.RelativeTimeFormat('en').format(-1, 'day')"] {
+        let t = tree();
+        let want = ev(&t.parent, probe);
+        assert_ne!(want, "undefined", "the parent has it: {probe}");
+        assert_eq!(ev(&t.child, probe), want, "a fresh child, first read: {probe}");
+    }
+}
