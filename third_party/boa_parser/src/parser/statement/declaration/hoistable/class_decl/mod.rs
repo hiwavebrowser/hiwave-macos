@@ -581,11 +581,6 @@ where
             )
         );
 
-        let next_is_mul = matches!(
-            cursor.peek(1, interner).or_abrupt()?.kind(),
-            TokenKind::Punctuator(Punctuator::Mul)
-        );
-
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_span = token.linear_span();
         let start_linear_pos = start_linear_span.start();
@@ -862,17 +857,9 @@ where
                     }
                 }
             }
-            // HIWAVE PATCH (escaped-class-modifiers): Chrome 148 accepts an escaped `get`/`set` as a field name
-            // before `*` on the next line (a generator method; on the same line the field's missing `;` is a
-            // SyntaxError) and rejects it before any other element name.
-            TokenKind::IdentifierName((Sym::GET | Sym::SET, ContainsEscapeSequence(true)))
-                if is_keyword && !next_is_mul =>
-            {
-                return Err(Error::general(
-                    "keyword must not contain escaped characters",
-                    token.span().start(),
-                ));
-            }
+            // HIWAVE PATCH (escaped-get-set-fields): an escaped `get`/`set` is a PropertyName, not the
+            // getter or setter keyword. It falls through to the field or method name below. Unescaped
+            // `get`/`set` still start a getter or setter when the next token can begin a ClassElementName.
             TokenKind::IdentifierName((Sym::GET, ContainsEscapeSequence(false))) if is_keyword => {
                 cursor.advance(interner);
                 let token = cursor.peek(0, interner).or_abrupt()?;
