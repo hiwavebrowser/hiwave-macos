@@ -105,6 +105,8 @@ pub enum PageCmd {
     SetVisible {
         visible: bool,
     },
+    /// Forget every cookie the engine holds (clearing browsing data).
+    ClearCookies,
     /// #1839 R2: the view shows the app's tab `tab` from its next document
     /// on ([`crate::Engine::set_storage_tab`]). Not mid-load: it is queued
     /// ahead of the navigation that shows the tab.
@@ -781,6 +783,9 @@ impl EndpointSide {
             }
             PageCmd::SetVisible { visible } => {
                 self.visible = visible;
+            }
+            PageCmd::ClearCookies => {
+                engine.clear_cookies();
             }
             PageCmd::SetStorageTab { tab } => {
                 engine.set_storage_tab(self.view, tab);
@@ -2157,6 +2162,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Eval { .. }
         | PageCmd::DevtoolsEval { .. }
         | PageCmd::SetVisible { .. }
+        | PageCmd::ClearCookies
         | PageCmd::Render { .. }
         | PageCmd::NoteInput { .. }
         | PageCmd::GrabKeyboard
