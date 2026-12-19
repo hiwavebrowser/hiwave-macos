@@ -178,6 +178,72 @@ class Nightly(unittest.TestCase):
             self.assertNotEqual(second.returncode, 0)
             self.assertIn("new", second.stdout + second.stderr)
 
+    def test_new_difference_keeps_failing_until_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "corpus"
+            out = root / "out"
+            left_dir = root / "L"
+            right_dir = root / "R"
+            left_dir.mkdir()
+            right_dir.mkdir()
+            write_corpus(corpus, [{"name": "old", "js": "1"}])
+            left = engine_that_prints("left\n# ok\n", left_dir)
+            right = engine_that_prints("right\n# ok\n", right_dir)
+            base = ["--out-root", str(out), "--corpus", str(corpus), "--skip-build", "--left", *left, "--right", *right]
+            self.assertEqual(run_nightly([*base, "--date", "2026-12-17"]).returncode, 0)
+            write_corpus(corpus, [{"name": "old", "js": "1"}, {"name": "new", "js": "2"}])
+            self.assertEqual(run_nightly([*base, "--date", "2026-12-18"]).returncode, 1)
+            # Without --accept, a rerun / next night MUST still fail.
+            self.assertEqual(run_nightly([*base, "--date", "2026-12-19"]).returncode, 1)
+            # Explicit --accept updates last.json so the following night passes.
+            self.assertEqual(run_nightly([*base, "--date", "2026-12-19", "--accept"]).returncode, 0)
+            self.assertEqual(run_nightly([*base, "--date", "2026-12-20"]).returncode, 0)
+
+    def test_default_left_honors_cargo_target_dir(self):
+        sys.path.insert(0, str(REPO / "tools" / "sg-diff"))
+        import nightly  # noqa: E402
+
+        old = os.environ.get("CARGO_TARGET_DIR")
+        os.environ["CARGO_TARGET_DIR"] = str(Path("/custom/target"))
+        try:
+            left = nightly.default_left()
+        finally:
+            if old is None:
+                os.environ.pop("CARGO_TARGET_DIR", None)
+            else:
+                os.environ["CARGO_TARGET_DIR"] = old
+        expected = "sg-shell.exe" if os.name == "nt" else "sg-shell"
+        self.assertEqual(Path(left[0]), Path("/custom/target") / "debug" / expected)
+
+    def test_retention_keeps_only_last_n_dated_folders(self):
+        sys.path.insert(0, str(REPO / "tools" / "sg-diff"))
+        import nightly  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for day in ("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"):
+                (out / day).mkdir()
+            (out / "notes").mkdir()
+            removed = nightly.prune_dated_dirs(out, keep=2)
+            self.assertEqual([p.name for p in removed], ["2026-12-01", "2026-12-02"])
+            self.assertTrue((out / "2026-12-03").is_dir())
+            self.assertTrue((out / "2026-12-04").is_dir())
+            self.assertTrue((out / "notes").is_dir())
+
+    def test_gate_busy_blocks_build(self):
+        sys.path.insert(0, str(REPO / "tools" / "sg-diff"))
+        import nightly  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = Path(tmp)
+            self.assertIsNone(nightly.check_gate_idle(gate))
+            (gate / "gate.busy").write_text("1", encoding="utf-8")
+            self.assertIsNotNone(nightly.check_gate_idle(gate))
+            (gate / "gate.busy").unlink()
+            (gate / "gate.handed").write_text("1", encoding="utf-8")
+            self.assertIsNotNone(nightly.check_gate_idle(gate))
+
 
 if __name__ == "__main__":
     unittest.main()
