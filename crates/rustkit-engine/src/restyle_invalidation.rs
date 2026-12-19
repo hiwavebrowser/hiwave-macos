@@ -1057,7 +1057,9 @@ impl DirtySet {
                     set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    set.child_list(index, &node, (record.child, record.gap), &mut placed, document, &mut kept);
+                    let gone_sheet = record.old.is_some();
+                    let at = (record.child, record.gap);
+                    set.child_list(index, &node, at, gone_sheet, &mut placed, document, &mut kept);
                 }
                 // #2950: a shadow tree attached, or its sheets set: the host's flat subtree.
                 MutationKind::Tree => set.mark(&node, STYLE | SUBTREE_STYLE | BOX | LAYOUT),
@@ -1173,6 +1175,7 @@ impl DirtySet {
         index: &InvalidationIndex,
         parent: &Rc<Node>,
         (child, gap): (Option<usize>, Option<Gap>),
+        removed_sheet: bool,
         placed: &mut HashMap<usize, Placed>,
         document: &Document,
         kept: &mut KeptChildren,
@@ -1190,7 +1193,7 @@ impl DirtySet {
             Some(c) => vec![c.clone()],
             None => parent.children(),
         };
-        if is_sheet_owner(parent) || subtree.iter().any(contains_sheet_owner) {
+        if removed_sheet || is_sheet_owner(parent) || subtree.iter().any(contains_sheet_owner) {
             self.set_full("sheet");
             return;
         }
