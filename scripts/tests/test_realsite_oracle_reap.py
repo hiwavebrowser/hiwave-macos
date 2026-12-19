@@ -40,6 +40,7 @@ import os, signal, subprocess, sys, time
 mode, pidfile = sys.argv[1], sys.argv[2]
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
 open(pidfile, "w").write(str(child.pid))
+open(pidfile + ".self", "w").write(str(os.getpid()))
 if mode == "cleans-up-on-term":
     def term(*_):
         child.kill(); child.wait(); sys.exit(143)
@@ -156,7 +157,9 @@ class OracleReapTests(unittest.TestCase):
                 except RuntimeError as e:
                     out = e
             gpid = int(Path(pidfile).read_text())
+            self.oracle_pid = int(Path(pidfile + ".self").read_text())
         self.addCleanup(lambda: alive(gpid) and (os.kill(gpid, 9)))
+        self.addCleanup(lambda: alive(self.oracle_pid) and (os.kill(self.oracle_pid, 9)))
         return out, gpid
 
     def test_a_ps_failure_after_the_pause_still_kills_the_paused(self):
@@ -183,6 +186,32 @@ class OracleReapTests(unittest.TestCase):
         self.assertIsInstance(out, RuntimeError)
         time.sleep(0.3)
         self.assertFalse(alive(gpid), "left behind (stopped) after an error mid-reap")
+
+    def test_an_interrupt_before_the_first_pause_kills_the_recorded_tree(self):
+        """R2 6421257331 should-fix 1: an error at the first re-read after the grace (nothing paused yet) must not
+        leave the recorded descendants (Chrome) running."""
+        real, calls = realsite_board._ps_table, []
+        def boom():
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("interrupted")
+            return real()
+        out, gpid = self.hung_with(_ps_table=boom)
+        self.assertIsInstance(out, RuntimeError)
+        time.sleep(0.3)
+        self.assertFalse(alive(gpid), "the recorded descendant kept running after an error before the pause")
+
+    def test_an_interrupt_at_the_first_ps_call_still_kills_the_command(self):
+        """R2 6421945448 should-fix 2: an error at the very first ps call (before SIGTERM) must not leave the command
+        itself running; nothing was recorded yet, so only the command can be stopped."""
+        calls = []
+        def boom():
+            calls.append(1)
+            raise RuntimeError("interrupted")
+        out, gpid = self.hung_with(_ps_table=boom)
+        self.assertIsInstance(out, RuntimeError)
+        time.sleep(0.3)
+        self.assertFalse(alive(self.oracle_pid), "the command kept running after an error at the first ps call")
 
     def test_a_normal_run_still_returns_its_json(self):
         res, err, code = realsite_board.run_json([sys.executable, "-c", "print('x'); print('{\"a\": 1}')"], timeout=20)

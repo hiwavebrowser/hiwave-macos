@@ -176,9 +176,9 @@ def _reap(p, grace_s=None):
     Whatever happens between the pause and the kill (an exception included), every paused process is SIGKILLed on
     the way out, or sent SIGCONT if the kill is refused, so nothing is left stopped.
     Start times are ps's lstart, with 1 s resolution (see _kill_if_same)."""
-    paused, done = {}, False
+    paused, done, tree, last = {}, False, {}, None
     try:
-        table = _ps_table()
+        table = last = _ps_table()
         tree = _descendants([p.pid], table) if table else {}
         p.terminate()
         try:
@@ -187,7 +187,6 @@ def _reap(p, grace_s=None):
             p.kill()
             p.wait()
         stop = getattr(signal, "SIGSTOP", None)
-        last = table
         for _ in range(20):
             if not tree:
                 break
@@ -202,11 +201,27 @@ def _reap(p, grace_s=None):
             if not more:
                 break
             tree.update(more)
+        # If ps failed from the first re-read on, `last` is still the table the start times were read from, so this
+        # identity check always passes: those processes were not paused, and one could have exited in the grace
+        # window and its pid been reused (the pid-wrap case again, and only when ps also fails; R2 6421257331).
         if tree and last:
             _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM), last)
         done = True
     finally:
         if not done:
+            # an interrupt before SIGTERM (at the very first ps call): stop the command itself (R2 6421945448)
+            try:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=5)
+            except Exception:
+                pass
+            # an interrupt before the first pause: the recorded tree (Chrome) is still running (R2 6421257331)
+            if tree and last:
+                try:
+                    _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM), last)
+                except Exception:
+                    pass
             for pid in paused:
                 try:
                     os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))

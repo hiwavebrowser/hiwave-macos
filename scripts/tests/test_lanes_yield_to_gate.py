@@ -270,5 +270,20 @@ class LanesYieldToGate(unittest.TestCase):
                         "sg997, a CRLF line of the waits file, did not start: %s" % self.lanes_log())
         self.assertFalse((self.queue / "done" / "j1.log").exists(), "j1 started while gate a-gate999 ran")
 
+    def test_a_waits_line_with_spaces_around_the_name_still_exempts_the_job(self):
+        # R2 6421268322 on #2072: IFS= keeps the spaces, so "  sg996  " no longer matched sg996 and it stayed held.
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate999")
+        (self.queue / "done" / "a-gate999.log").write_text("START a-gate999\n")
+        waits = self.queue / "lanes" / "gate-waits"
+        waits.mkdir()
+        (waits / "a-gate999").write_bytes(b"  sg996 \t\n")
+        self.start()
+        self.queue_job("sg996")
+        deadline = time.time() + 15
+        while time.time() < deadline and not (self.queue / "done" / "sg996.log").exists():
+            time.sleep(0.2)
+        self.assertTrue((self.queue / "done" / "sg996.log").exists(),
+                        "sg996, named with spaces around it, did not start: %s" % self.lanes_log())
+
 if __name__ == "__main__":
     unittest.main()
