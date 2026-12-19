@@ -29,6 +29,10 @@
 #     the last "runner start pid N" is a live aftermath_runner.sh (R2 6414741510 on #2056: a runner killed, hung up
 #     or lost to a reboot writes no "runner stop", and after a reboot its pid may be another process's). Each poll
 #     reads the log's last 200 lines, not the whole file;
+#     ... except what the running gate waits on (GATE-PREREQ-LANE 2026-12-18: a batch gate waits on its own lane
+#     check, sgNNN, so holding it stalled both). The gate's job writes the names of the lane jobs it waits on, one per
+#     line, into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
+#     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
@@ -45,6 +49,7 @@ Q="$GATE_QUEUE_DIR/lanes"; R="$Q/running"; D="$GATE_QUEUE_DIR/done"; L="$Q/lanes
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
 SERIAL_LOG="$GATE_QUEUE_DIR/runner.log"; GATE_JOBS=${AFTERMATH_LANES_GATE_JOBS:-a-gate*}
+GATE_WAITS="$Q/gate-waits"   # <gate job name>: the lane jobs that gate waits on, one name per line
 mkdir -p "$R" "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # LANE-FD-LIMIT: jobs inherit this runner's open-file limit. A macOS login shell has 256, and the engine's loopback
@@ -100,6 +105,15 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
   fi
   serial_runner_alive "$SERIAL_PID" || return 1
   GATE_JOB=$n
+}
+gate_wanted() {   # prints the first queued lane job the running gate ($GATE_JOB) names as one it waits on; 1 if none
+  local f="$GATE_WAITS/$GATE_JOB" w
+  [ -n "$GATE_JOB" ] && [ -r "$f" ] || return 1
+  while read -r w; do
+    case $w in ''|*/*|.*) continue ;; esac   # a bare job name only
+    [ -e "$Q/$w.cmd" ] && { echo "$Q/$w.cmd"; return 0; }
+  done < "$f"
+  return 1
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
   sysctl -n vm.loadavg | awk -v max="$LOAD_MAX" '{ exit !($2 + 0 >= max + 0) }'
@@ -161,7 +175,13 @@ while :; do
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run holds or waits for the machine"
-    [ -z "$why" ] && gate_job_running && why="gate job $GATE_JOB is running"
+    if [ -z "$why" ] && gate_job_running; then
+      if wanted=$(gate_wanted); then
+        next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
+      else
+        why="gate job $GATE_JOB is running"
+      fi
+    fi
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
