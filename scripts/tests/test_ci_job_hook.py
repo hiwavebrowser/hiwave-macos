@@ -209,16 +209,17 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.lock("ci.busy."), ["ci.busy.7.build"])
 
     def test_a_waiter_that_switches_to_yielding_drops_ci_waiting(self):
-        """R2 6396645373: a job waiting on gate.busy, then gate.busy comes down (the settle backed off) while
-        gate.handed is 20+ min old. The job yields, and must not leave its ci.waiting.K behind: the gate's quiet
-        check counts it, so the timed run would wait on the job that is waiting for it, until the CI cap."""
+        """R2 6396645373: a job waiting on gate.busy, then gate.handed reaches 20+ min (the timed run is starved).
+        The job switches to yielding on its next poll (starved is checked before gate.busy), and must not leave its
+        ci.waiting.K behind: the gate's quiet check counts it, so the timed run would wait on the job that is
+        waiting for it, until the CI cap. gate.busy then comes down (the settle backed off) and the job still yields."""
         busy = self.mark("gate.busy")
         p = self.start(CI_STARVE_MIN=0)
         self.assertTrue(self.waits(p))
         self.assertEqual(len(self.lock("ci.waiting.7.build.")), 1)
-        handed = self.starving()           # the timed run now counts as starved (a starved one in its settle yields at once)
+        handed = self.starving()           # gate.handed ages: the timed run now counts as starved, so the job yields
         busy.unlink()
-        self.assertTrue(self.waits(p, 1.5), "gate.handed is 20+ min old: the job now yields")
+        self.assertTrue(self.waits(p, 1.5), "gate.handed is 20+ min old: the job yields, also with gate.busy down")
         self.assertEqual(self.lock("ci.waiting."), [], "the switch to yielding takes ci.waiting.K down")
         self.assertEqual(len(self.lock("ci.yield.7.build.")), 1)
         g = gate_side(self.dir, "_gb_any && echo ci || echo quiet; gate_busy_ci_waiting && echo waiting || echo none")
