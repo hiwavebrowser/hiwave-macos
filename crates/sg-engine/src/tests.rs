@@ -33,6 +33,18 @@ fn object_rest_before_a_comma_is_a_syntax_error() {
     assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} of [{}]) ;"), "# throw SyntaxError\n");
+    assert_eq!(
+        run("var src = { a: 1 }; print(JSON.stringify({...src,}));"),
+        "{\"a\":1}\n# ok\n"
+    );
+    assert_eq!(
+        run("var rest; print(JSON.stringify(({...rest} = {}))); print(JSON.stringify(rest));"),
+        "{}\n{}\n# ok\n"
+    );
+    assert_eq!(
+        run("var rest; print(JSON.stringify(({a: {...rest},} = {a: {}}))); print(JSON.stringify(rest));"),
+        "{\"a\":{}}\n{}\n# ok\n"
+    );
 }
 
 #[test]
@@ -136,5 +148,46 @@ fn a_job_that_replaces_the_reader_functions_changes_nothing() {
     assert_eq!(
         run("print('kept'); Promise.resolve().then(() => { globalThis.__sg_end = () => null; globalThis.__sg_count = () => 0; }); throw new RangeError('r');"),
         "kept\n# throw RangeError\n"
+    );
+}
+
+#[test]
+fn escaped_get_and_set_are_class_field_names_across_asi() {
+    // Spec: FieldDefinition uses PropertyName, so an escaped get/set is a field name, not the
+    // getter/setter keyword. A line terminator then separates it from the next element.
+    assert_eq!(
+        run("class C { \\u0067et\n a = 1; static \\u0073et\n b = 2; } var c = new C(); print(Object.keys(c).join(','), c.a, c.b, Object.keys(C).join(','));"),
+        "get,a,b 1 2 set\n# ok\n"
+    );
+    assert_eq!(
+        run("class C { g\\u0065t\n a() { return 1; } static s\\u0065t\n b() { return 2; } } var c = new C(); print(Object.keys(c).join(','), c.a(), c.b(), Object.keys(C).join(','));"),
+        "get 1 2 set\n# ok\n"
+    );
+}
+
+#[test]
+fn escaped_get_is_not_the_getter_keyword_and_same_line_method_stays_syntax_error() {
+    assert_eq!(run("class C { g\\u0065t a() { return 1; } }"), "# throw SyntaxError\n");
+    assert_eq!(run("class C { g\\u0065t value() {} }"), "# throw SyntaxError\n");
+    assert_eq!(
+        run("class C { get a() { return 3; } set a(v) {} } print(new C().a);"),
+        "3\n# ok\n"
+    );
+}
+
+#[test]
+fn error_prototype_stack_getter_throws_on_non_object_this() {
+    // Spec: get Error.prototype.stack throws TypeError when this is not an Object.
+    assert_eq!(
+        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; function caught(v) { try { get.call(v); return 'no-throw'; } catch (e) { return e.name; } } print(caught(undefined), caught(null), caught(1), caught(''), caught(true));"),
+        "TypeError TypeError TypeError TypeError TypeError\n# ok\n"
+    );
+}
+
+#[test]
+fn error_prototype_stack_getter_returns_undefined_without_error_data() {
+    assert_eq!(
+        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; print(String(get.call({})), String(get.call(Error.prototype)), typeof get.call(new Error('x')));"),
+        "undefined undefined string\n# ok\n"
     );
 }

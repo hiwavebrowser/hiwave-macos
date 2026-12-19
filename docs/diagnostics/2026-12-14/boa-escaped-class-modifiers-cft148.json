@@ -1,6 +1,6 @@
 {
   "get_as_field_name": "get",
-  "get_field_asi_before_method": "SyntaxError",
+  "get_field_asi_before_method": "get|function",
   "get_field_initialiser": "1",
   "set_field_then_name_same_line": "SyntaxError",
   "set_as_static_field": "set",
