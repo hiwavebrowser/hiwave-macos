@@ -349,10 +349,11 @@ fn a_child_list_change_marks_the_parent_only_if_it_matches_an_empty_compound() {
     assert_eq!(set.bits(ids["e1"]) & STYLE, STYLE, "{set:?}");
 }
 
-/// An `:empty` the index cannot place (a complex `:is()` member) marks every parent, as before.
+/// An `:empty` the index cannot place (a complex `:is()` member) marks every parent that can flip
+/// (one that was empty; BODY-CHILDLIST b leaves a parent that keeps a child alone).
 #[test]
 fn an_unplaceable_empty_rule_still_marks_every_parent() {
-    let page = "<!DOCTYPE html><html><head><style>.x:is(.a :empty){color:red}</style></head><body>        <div id=w class=x><i id=i1>i</i></div></body></html>";
+    let page = "<!DOCTYPE html><html><head><style>.x:is(.a :empty){color:red}</style></head><body>        <div id=w class=x></div></body></html>";
     let (set, ids) = check(page, "document.getElementById('w').appendChild(document.createElement('s'));");
     assert_eq!(set.bits(ids["w"]) & STYLE, STYLE, "{set:?}");
 }
@@ -1182,4 +1183,70 @@ fn a_root_or_body_full_names_the_write_that_caused_it() {
     // No root write, no name.
     let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x';");
     assert_eq!(set.root_write, None);
+}
+
+/// BODY-CHILDLIST (c): a write that replaces the children of body (`innerHTML`, `textContent`,
+/// `replaceChildren`) restyles the new children, not the whole page. Every child is new, so each
+/// is marked on its own; body itself is not (a root or body mark is the full path). Run by the
+/// headless engine suite, which `check` also holds to cover every style that changed.
+#[test]
+fn replacing_the_children_of_body_restyles_the_new_children_not_the_page() {
+    let (set, ids) = check(PAGE, "document.body.innerHTML = '<p id=\"n\">new</p><div id=\"m\">more</div>';");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.root_write, None);
+    let n = ids["n"];
+    assert!(set.bits(n) & STYLE != 0 && set.bits(n) & SUBTREE_STYLE != 0, "the new child is restyled: {set:?}");
+    let (set, _) = check(PAGE, "document.body.replaceChildren(document.createElement('section'));");
+    assert_eq!(set.full, None, "{set:?}");
+}
+
+/// BODY-CHILDLIST (c), review hold: a write that replaces body's children and takes a `<style>` or `<link>`
+/// away (it sat inside body) changes rules for the whole page, `html` included, so it stays the full path.
+/// The old children are gone by flush time; the write's record says one held a sheet owner. Run by the
+/// headless engine suite, whose `check` also fails if html is restyled outside the set.
+#[test]
+fn replacing_body_children_that_held_a_stylesheet_is_still_the_full_path() {
+    let page = "<!DOCTYPE html><html><body><style>html{color:rgb(255,0,0)}</style><p id=\"p1\">old</p></body></html>";
+    for write in [
+        "document.body.innerHTML = '<p id=\"n\">new</p>';",
+        "document.body.textContent = 'x';",
+    ] {
+        let (set, _) = check(page, write);
+        assert_eq!(set.full, Some("sheet"), "{write}: {set:?}");
+    }
+}
+
+/// BODY-CHILDLIST (b): a rule that reads `:empty` on any element (`:empty{display:none}`) does not
+/// make an append to body the full path when body keeps a child this flush did not touch: it was
+/// not empty before and is not now. A body that was empty and gets its first child still restyles.
+#[test]
+fn an_append_to_a_body_that_keeps_a_child_is_not_the_full_path_under_an_empty_rule() {
+    let page = "<!DOCTYPE html><html><head><style>:empty{display:none} p{color:red}</style></head>\
+                <body><p id=\"p1\">a</p></body></html>";
+    let (set, _) = check(page, "var x = document.createElement('div'); x.id = 'x'; document.body.appendChild(x);");
+    assert_eq!(set.full, None, "{set:?}");
+    // An empty body gaining its first child: `:empty` stops matching it, so it is restyled.
+    let empty = "<!DOCTYPE html><html><head><style>body:empty{display:none}</style></head><body></body></html>";
+    let (set, _) = check(empty, "document.body.appendChild(document.createElement('div'));");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+}
+
+/// BODY-CHILDLIST: a child-list write that still makes the root_or_body full path names which of the
+/// three ways did it (`full_path=` of the relayout log line): `a` a `:has()` subject on html or body,
+/// `b` an `:empty` rule on a parent that was empty, `c` a write that replaced html's children.
+/// Run by the headless engine suite.
+#[test]
+fn a_child_list_full_names_the_path_that_caused_it() {
+    let page = |css: &str| {
+        format!("<!DOCTYPE html><html><head><style>{css}</style></head><body><p id=\"p1\">a</p></body></html>")
+    };
+    let add = "var x = document.createElement('div'); document.body.appendChild(x);";
+    let (set, _) = check(&page("body:has(.modal){overflow:hidden}"), add);
+    assert_eq!((set.full, set.full_path), (Some("root_or_body"), Some("a")), "{set:?}");
+    let (set, _) = check("<!DOCTYPE html><html><head><style>body:empty{display:none}</style></head><body></body></html>",
+        "document.body.appendChild(document.createElement('div'));");
+    assert_eq!((set.full, set.full_path), (Some("root_or_body"), Some("b")), "{set:?}");
+    // No child-list cause, no path.
+    let (set, _) = check(PAGE, "document.body.classList.add('dark');");
+    assert_eq!(set.full_path, None, "{set:?}");
 }
