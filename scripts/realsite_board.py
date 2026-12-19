@@ -104,14 +104,69 @@ def words(text):
     return {w.casefold() for w in WORD_RE.findall(text or "")}
 
 
-def run_json(cmd, timeout, env=None):
-    """Run a command that prints one JSON object on its last stdout line."""
+# How long a timed-out command gets after SIGTERM before SIGKILL: Playwright's node closes its browsers on SIGTERM.
+ORACLE_TERM_GRACE_S = 10
+
+
+def _descendants(pid):
+    """Every process below `pid` (children, grandchildren, ...), read from ps before anything is killed. Playwright
+    starts Chrome in its own process group, so a process-group kill does not reach it; its pid does."""
     try:
-        p = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=REPO
-        )
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    kids = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found, stack = [], [pid]
+    while stack:
+        for c in kids.get(stack.pop(), []):
+            if c not in found:
+                found.append(c)
+                stack.append(c)
+    return found
+
+
+def _reap(p, grace_s=None):
+    """Stop a timed-out command and everything it started: SIGTERM first (the oracle's node closes its browser),
+    SIGKILL after the grace period, then SIGKILL by pid any recorded descendant still alive. subprocess.run's own
+    timeout sends SIGKILL to the command alone, which left Chrome running with parent pid 1 (batch 257 RS-PAIR)."""
+    tree = _descendants(p.pid)
+    p.terminate()
+    try:
+        p.wait(timeout=ORACLE_TERM_GRACE_S if grace_s is None else grace_s)
     except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+    for pid in tree:
+        if _pid_alive(pid):
+            try:
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            except OSError:
+                pass
+    # wait, not communicate: a descendant that inherited the pipes would hold them open until it exits
+    for f in (p.stdout, p.stderr):
+        if f is not None:
+            f.close()
+
+
+def run_json(cmd, timeout, env=None):
+    """Run a command that prints one JSON object on its last stdout line. On timeout the command and every process
+    it started are stopped (see _reap)."""
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=REPO
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _reap(proc)
         return None, "killed after %ds" % timeout, None
+    except BaseException:
+        _reap(proc, grace_s=2)
+        raise
+    p = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     lines = [l for l in p.stdout.splitlines() if l.strip().startswith("{")]
     if not lines:
         tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
