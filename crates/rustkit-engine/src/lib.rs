@@ -303,7 +303,6 @@ use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_image::ImageManager;
 use rustkit_js::JsRuntime;
 use rustkit_layout::{
-    FontLoader,
     BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, LayoutStyle, Position, Rect,
 };
 use std::borrow::Cow;
@@ -389,7 +388,7 @@ impl Drop for FlightEndOnDrop {
     }
 }
 
-/// Where the app stops a live script that is still running: 30 s (Pete,
+/// Where the app stops a live script that is still running: 30 s (owner,
 /// 2026-11-21, up from the 5 s turn allowance that also stopped scripts; a
 /// Chrome-style "page unresponsive" prompt is a later row). The app's content
 /// views and parity-capture's live loop with `--interrupt-scripts` use it
@@ -1173,6 +1172,8 @@ mod button_width_tests;
 #[cfg(all(test, feature = "headless"))]
 mod microtask_cap_tests;
 #[cfg(all(test, feature = "headless"))]
+mod mm_style_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
@@ -1216,6 +1217,8 @@ mod fixed_under_scroll_tests;
 mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
 mod layer_frame_time_tests;
+#[cfg(all(test, feature = "headless"))]
+mod hover_miss_label_tests;
 #[cfg(all(test, feature = "headless"))]
 mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2841,7 +2844,7 @@ pub struct EngineConfig {
     /// [`Self::live_script_stop_ms`] unset it is also where a running script
     /// is stopped.
     pub live_turn_budget_ms: u64,
-    /// Where a live script is **stopped**, apart from the allowance (Pete,
+    /// Where a live script is **stopped**, apart from the allowance (owner,
     /// 2026-11-21: stop a script at 30 s, [`LIVE_SCRIPT_STOP_MS`]; how much
     /// script a turn runs before yielding to rendering stays
     /// [`Self::live_turn_budget_ms`]). With it set, one execution of a live
@@ -2854,7 +2857,7 @@ pub struct EngineConfig {
     ///
     /// A load's executions are stopped here too, never below
     /// [`Self::script_budget_ms`], which then only decides whether the next
-    /// one starts (load budget fix B, Pete 2026-12-02).
+    /// one starts (load budget fix B, owner 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
     /// CH2.E3) instead of an in-memory one. Off by default: tests and
@@ -3606,7 +3609,7 @@ fn live_stop_ms(config: &EngineConfig) -> u64 {
         .map_or(config.live_turn_budget_ms, |stop| stop.max(config.live_turn_budget_ms))
 }
 
-/// Where one execution of a load's script is stopped (load budget fix B, Pete 2026-12-02): the
+/// Where one execution of a load's script is stopped (load budget fix B, owner 2026-12-02): the
 /// live stop, never below the load budget. The load budget then only decides whether the next
 /// execution starts (`script_js_exhausted`), as a live turn's allowance does; a script, callback or
 /// microtask drain that has started runs to its end or to the stop. Develop stopped it at what was
@@ -4022,7 +4025,7 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     } else {
         (allowance, "script budget")
     };
-    // With a stop of its own (a live turn, Pete 2026-11-21) the execution
+    // With a stop of its own (a live turn, owner 2026-11-21) the execution
     // runs to that, whatever is left of the allowance: the allowance only
     // decides whether the next one starts (`script_js_exhausted`).
     // A load pays the live stop once (#1612 R1): after one of its
@@ -14543,6 +14546,9 @@ impl Engine {
         if let Some(reason) = dirty.full {
             would.push_str(&format!(" full_reason={reason}"));
         }
+        if let Some(write) = &dirty.root_write {
+            would.push_str(&format!(" root_write={write}"));
+        }
         // INC5: what the incremental layout path did with this relayout.
         if incremental_layout::mode() != incremental_layout::Mode::Off {
             if let Some(view) = self.views.get(&id) {
@@ -14574,7 +14580,12 @@ impl Engine {
         });
         let detail = if self.presenter.is_none() {
             self.views.get(&id).and_then(|v| {
-                relayout_cause::detail(&v.lay.relayout_log, kind, std::time::Instant::now())
+                relayout_cause::detail(
+                    &v.lay.relayout_log,
+                    kind,
+                    std::time::Instant::now(),
+                    relayout_cause::is_slow(took_ms, stages.build),
+                )
             })
         } else {
             Some(0)
@@ -14587,13 +14598,15 @@ impl Engine {
                 .unwrap_or_default();
             info!(
                 ?id,
-                "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={} omitted={}",
+                "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} svg_markups={} svg_keys={} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={} omitted={}",
                 cause,
                 causes.counts,
                 causes.mutations,
                 tree_reused,
                 took_ms,
                 stages,
+                stages.svg_markups,
+                stages.svg_keys,
                 extract_ms,
                 layout_skipped,
                 would,
@@ -14607,6 +14620,8 @@ impl Engine {
             view.relayout_stats.record(&causes, tree_reused, took_ms);
             view.relayout_stats.last_build_ms = stages.build;
             view.relayout_stats.last_svg_ms = stages.svg;
+            view.relayout_stats.last_svg_markups = stages.svg_markups;
+            view.relayout_stats.last_svg_keys = stages.svg_keys;
             view.relayout_stats.last_layout_ms = stages.layout;
             view.relayout_stats.block_resizes = view.lay.block_resizes.get();
             view.relayout_stats.background_patches = view.lay.background_patches.get();
@@ -15358,9 +15373,13 @@ impl Engine {
         // them, which the laid-out boxes keep.
         let mut found = found;
         let baseline = unlaid.as_ref().unwrap_or_else(|| view.layout.as_deref().unwrap());
+        // MM-STYLE-WRITE-NO-MOVE: one walk of each tree finds every root's box, not one walk per
+        // root and use (200 writes on 11k boxes was 5 x 200 walks of the tree).
+        let wanted: HashSet<usize> = roots.iter().copied().collect();
+        let baseline_paths = box_paths(baseline, &wanted);
         for root in &roots {
-            if let (Some(fresh), Some(kept)) = (found.get_mut(root), box_of_node(baseline, *root)) {
-                adopt_build_ids(fresh, kept);
+            if let (Some(fresh), Some(path)) = (found.get_mut(root), baseline_paths.get(root)) {
+                adopt_build_ids(fresh, box_at(baseline, path));
             }
         }
         // Each root as built now against its box as built last time, and its laid-out box.
@@ -15374,12 +15393,18 @@ impl Engine {
         let mut colors = Vec::new();
         let mut boxed = Vec::with_capacity(roots.len());
         let mut why = None;
+        let laid_paths = box_paths(&laid, &wanted);
+        let unlaid_paths = unlaid.as_ref().map(|tree| box_paths(tree, &wanted));
         for root in &roots {
             let Some(fresh) = found.get(root) else {
                 why = Some("a written element was not reached".to_string());
                 break;
             };
-            match (box_of_node(unlaid.as_ref().unwrap_or(&laid), *root), fresh.node_id.is_some()) {
+            let kept_box = match (&unlaid, &unlaid_paths) {
+                (Some(tree), Some(paths)) => paths.get(root).map(|path| box_at(tree, path)),
+                _ => laid_paths.get(root).map(|path| box_at(&laid, path)),
+            };
+            match (kept_box, fresh.node_id.is_some()) {
                 // No box before or now (`display: none`): nothing is painted.
                 (None, false) => continue,
                 (None, true) | (Some(_), false) => {
@@ -15391,7 +15416,8 @@ impl Engine {
                         why = Some(needs);
                         break;
                     }
-                    let Some(old) = box_of_node(&laid, *root).filter(|old| same_shape(old, fresh)) else {
+                    let old = laid_paths.get(root).map(|path| box_at(&laid, path));
+                    let Some(old) = old.filter(|old| same_shape(old, fresh)) else {
                         why = Some("layout moved boxes".to_string());
                         break;
                     };
@@ -15439,12 +15465,14 @@ impl Engine {
                 let Some(fresh) = found.remove(root) else {
                     continue;
                 };
-                if let Some(laid) = box_of_node_mut(laid, *root) {
+                if let Some(path) = laid_paths.get(root) {
+                    let laid = box_at_mut(laid, path);
                     copy_all_paint(laid, &fresh);
                     copy_transform_and_opacity(laid, &fresh);
                 }
-                if let Some(kept) = unlaid.as_mut().and_then(|tree| box_of_node_mut(tree, *root)) {
-                    *kept = fresh;
+                // The roots are the topmost written elements: replacing one box moves no other.
+                if let (Some(tree), Some(path)) = (unlaid.as_mut(), unlaid_paths.as_ref().and_then(|p| p.get(root))) {
+                    *box_at_mut(tree, path) = fresh;
                 }
             }
         }
@@ -21215,7 +21243,7 @@ impl layout_ctx::LayoutCtx {
                 // since before that merge, so the engine half of #83 was
                 // unreachable from the day it landed. The compiler said so on
                 // every build ("unreachable pattern"); nobody read it until
-                // Pete asked what the warnings meant.
+                // The owner asked what the warnings meant.
                 // Buttons (and input type=button/submit/reset, which lay out
                 // as buttons) get ButtonFace, Chrome's rgb(239, 239, 239);
                 // input/select/textarea get the white field. Both live here
@@ -26150,6 +26178,7 @@ impl Engine {
     /// `inline_svg_markup`, with author paint declarations written into the
     /// elements `paint` names (`serialize_svg_subtree_with`).
     fn inline_svg_markup_with(svg: &Rc<Node>, paint: &HashMap<usize, SvgPaintStyle>) -> String {
+        relayout_cause::count_svg_work(0, 1);
         #[cfg(test)]
         INLINE_SVG_MARKUP_BUILDS.with(|n| n.set(n.get() + 1));
         // Resolved by a walk of the svg's tree, built on the first id asked
@@ -26180,6 +26209,7 @@ impl Engine {
 
     /// `markup_of_parts` for the pre-pass memo: counted as a markup built.
     fn inline_svg_markup_from_parts(parts: &svg_prepass::SvgParts, paint: &HashMap<usize, SvgPaintStyle>) -> String {
+        relayout_cause::count_svg_work(0, 1);
         #[cfg(test)]
         INLINE_SVG_MARKUP_BUILDS.with(|n| n.set(n.get() + 1));
         Self::markup_of_parts(parts, paint)
@@ -26225,7 +26255,9 @@ impl layout_ctx::LayoutCtx {
         let transient = lay.is_some_and(|lay| !lay.svg_transient_keys.borrow().is_empty());
         let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut parsed: Vec<String> = Vec::new();
+        let mut looked_at = 0u32;
         for svg_el in document.get_elements_by_tag_name_shadow_including("svg") {
+            looked_at += 1;
             let key = self.inline_svg_key_for(&svg_el);
             if transient {
                 used.insert(key.clone());
@@ -26260,6 +26292,7 @@ impl layout_ctx::LayoutCtx {
             });
             keys.extend(parsed);
         }
+        relayout_cause::count_svg_work(looked_at, 0);
         self.svg_prepass.borrow_mut().note_pass(document.root(), &paint);
     }
 
@@ -28005,22 +28038,13 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return SubresourceReferrer::default();
         };
-        let meta_policy = view.document.as_ref().and_then(|document| {
-            document
-                .get_elements_by_tag_name("meta")
-                .iter()
-                .filter_map(|meta| match &meta.node_type {
-                    NodeType::Element { attributes, .. }
-                        if attributes
-                            .get("name")
-                            .is_some_and(|n| n.eq_ignore_ascii_case("referrer")) =>
-                    {
-                        attributes.get("content").and_then(|c| c.trim().parse().ok())
-                    }
-                    _ => None,
-                })
-                .next_back()
-        });
+        // META-REFERRER-STICKY: the policy the document's metas set (when a valid one was
+        // connected or changed; never reverted when it goes), not a scan of the metas there now.
+        let meta_policy = view
+            .document
+            .as_ref()
+            .and_then(|document| document.meta_referrer_policy())
+            .and_then(|token| token.parse().ok());
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
@@ -43169,7 +43193,7 @@ mod element_identity_tests {
         // Why it exists: #83's four per-tag UA arms sat behind a shadowing
         // grouped arm, unreachable from the day they merged, with every test
         // green — the compiler's "unreachable pattern" warning was the only
-        // witness until Pete asked what the warnings meant.
+        // witness until the owner asked what the warnings meant.
         let engine = Engine::new(EngineConfig::default()).expect("engine");
         let empty = rustkit_dom::AttrMap::new();
         let vars = HashMap::new();
@@ -45820,7 +45844,7 @@ mod node_identity_tests {
 
     // ---- live clicks reach the page (Z lane I0, 2026-10-03) ----
     //
-    // Pete's live testing: clicks were logged and nothing changed. The live
+    // The owner's live testing: clicks were logged and nothing changed. The live
     // click path only hit-tested for focus and links; no mousedown, mouseup
     // or click ever reached a listener, so every script-driven control was
     // dead, and a link whose listener cancels the click navigated anyway.
@@ -46686,7 +46710,7 @@ mod node_identity_tests {
     }
 
 
-    // Pete's live testing, continued: a click on a plain <button> was
+    // The owner's live testing, continued: a click on a plain <button> was
     // delivered to the button's PARENT, so a listener on the button never
     // ran. The box builder returns early for the leaf boxes (a text-only
     // button, an image, an inline svg) and did not record their DOM node;
@@ -46729,7 +46753,7 @@ mod node_identity_tests {
         );
     }
 
-    // Pete's live testing, continued: a control wired with an `onclick="..."`
+    // The owner's live testing, continued: a control wired with an `onclick="..."`
     // attribute did nothing. Dispatch looked up the `onclick` PROPERTY only;
     // the attribute's text was never compiled into a handler.
 
@@ -46771,7 +46795,7 @@ mod node_identity_tests {
         );
     }
 
-    // Pete's live testing, continued: a click on a checkbox did not check
+    // The owner's live testing, continued: a click on a checkbox did not check
     // it, a radio button did not take over its group, and a click on a
     // <label> did nothing to its control. The click was dispatched and that
     // was all: nothing ran the element's activation behaviour (HTML
@@ -46955,7 +46979,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, checked), js_string("r2,s"));
     }
 
-    // Pete's live testing, continued: a link to a place in the same page
+    // The owner's live testing, continued: a link to a place in the same page
     // (`href="#id"`) loaded the page again from the top, and a
     // `javascript:` link did nothing. A URL that differs from the
     // document's only in its fragment is a navigation inside the document
@@ -47100,7 +47124,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, "window.scrollY + ' | ' + scrolls.join()"), js_string("0 | "));
     }
 
-    // Pete's live testing, continued: a click on a form's submit button did
+    // The owner's live testing, continued: a click on a form's submit button did
     // nothing. Only Enter in a focused field submitted, and that path fires
     // no `submit` event. A click on a submit button is the form's
     // activation (HTML §4.10.21.3): validate, fire `submit`, and unless a
@@ -47142,7 +47166,7 @@ mod node_identity_tests {
         engine.click_at_point(id, 12.0, 40.0 * row as f32 + 12.0)
     }
 
-    // Pete's hand tests H14 and H16: a navigation the page starts itself
+    // The owner's hand tests H14 and H16: a navigation the page starts itself
     // went nowhere in the live app. The engine does not navigate; it hands
     // the URL to whoever asks (`take_script_navigation`), once.
     #[test]
@@ -47268,7 +47292,7 @@ mod node_identity_tests {
         assert_eq!(painted(&engine, id), [false]);
     }
 
-    // Pete's live testing, continued: the engine and the page each had a
+    // The owner's live testing, continued: the engine and the page each had a
     // focus and neither knew the other's. A field script focused (a search
     // shortcut, a click on a search icon) took no typing, and a field the
     // user clicked into was not `document.activeElement` and heard no
@@ -47555,7 +47579,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, "document.activeElement.id"), js_string("q"));
     }
 
-    // Pete's live testing, continued: typing in a field told the page
+    // The owner's live testing, continued: typing in a field told the page
     // nothing. No `keydown`, no `input`, and Enter built the form's URL
     // without a `submit` event, so a page that handles its own search box
     // was navigated away from. Keys go to the focused element as trusted
@@ -47647,7 +47671,7 @@ mod node_identity_tests {
         assert_eq!(js(&mut engine, id, "log.join(' ')"), js_string("keydown:Enter:q:true"));
     }
 
-    // Pete's live testing, continued: a page's own keyboard shortcuts were
+    // The owner's live testing, continued: a page's own keyboard shortcuts were
     // dead. A key pressed with nothing focused reached no listener, and no
     // key ever fired `keyup`. With nothing focused the key goes to the body
     // (UI Events §3.7.1: the focused element, else the body), and a
@@ -47741,7 +47765,7 @@ mod node_identity_tests {
         );
     }
 
-    // Pete's live testing, continued: a click on a <summary> did nothing,
+    // The owner's live testing, continued: a click on a <summary> did nothing,
     // and a closed <details> showed everything inside it. Only the first
     // <summary> child of a <details> without `open` is rendered (HTML
     // §15.3.9, §4.11.1), and a click on that summary toggles `open`
@@ -47839,7 +47863,7 @@ mod node_identity_tests {
 
     // ---- the live loop runs what the page scheduled (Z lane I0, 2026-10-03) ----
     //
-    // Pete's live testing: content that arrives after the load never shows.
+    // The owner's live testing: content that arrives after the load never shows.
     // The load ran the page's timers on a virtual clock up to its horizon
     // and then nothing ran them again: a `setTimeout` set by a click
     // listener, or one due past the horizon, never fired.
@@ -57883,14 +57907,60 @@ fn kept_boxes_outside_the_root(
     ids.iter().filter_map(|id| counts.get(id)).sum::<usize>() != inside
 }
 
+/// MM-STYLE-WRITE-NO-MOVE, tests only: the boxes `box_of_node` and `box_of_node_mut` have looked at.
+#[cfg(test)]
+thread_local! {
+    static BOX_LOOKUP_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn box_lookup_visits_for_test() -> u64 {
+    BOX_LOOKUP_VISITS.with(|c| c.get())
+}
+
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
+    #[cfg(test)]
+    BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
     if tree.node_id == Some(raw) {
         return Some(tree);
     }
     tree.children.iter().find_map(|child| box_of_node(child, raw))
 }
 
+/// MM-STYLE-WRITE-NO-MOVE: where in `tree` (child indices from its root) the first box of each of
+/// `wanted` is, in the order [`box_of_node`] finds it, from one walk that stops when all are found.
+fn box_paths(tree: &LayoutBox, wanted: &HashSet<usize>) -> HashMap<usize, Vec<usize>> {
+    fn walk(b: &LayoutBox, wanted: &HashSet<usize>, path: &mut Vec<usize>, out: &mut HashMap<usize, Vec<usize>>) {
+        #[cfg(test)]
+        BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
+        if let Some(id) = b.node_id.filter(|id| wanted.contains(id)) {
+            out.entry(id).or_insert_with(|| path.clone());
+        }
+        for (i, child) in b.children.iter().enumerate() {
+            if out.len() == wanted.len() {
+                return;
+            }
+            path.push(i);
+            walk(child, wanted, path, out);
+            path.pop();
+        }
+    }
+    let mut out = HashMap::new();
+    walk(tree, wanted, &mut Vec::new(), &mut out);
+    out
+}
+
+fn box_at<'a>(tree: &'a LayoutBox, path: &[usize]) -> &'a LayoutBox {
+    path.iter().fold(tree, |b, i| &b.children[*i])
+}
+
+fn box_at_mut<'a>(tree: &'a mut LayoutBox, path: &[usize]) -> &'a mut LayoutBox {
+    path.iter().fold(tree, |b, i| &mut b.children[*i])
+}
+
 fn box_of_node_mut(tree: &mut LayoutBox, raw: usize) -> Option<&mut LayoutBox> {
+    #[cfg(test)]
+    BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
     if tree.node_id == Some(raw) {
         return Some(tree);
     }
@@ -58118,7 +58188,11 @@ fn restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
     }
     if !kept.style.differs_only_in_paint(&fresh.style) {
         // Named for the log only, on the way to a full layout.
-        let (a, b) = (format!("{:#?}", kept.style), format!("{:#?}", fresh.style));
+        // Paint properties are masked first (as `differs_only_in_paint` does), so the field
+        // named is one that needs layout, not the first paint property that also changed.
+        let mut masked = fresh.style.clone();
+        masked.copy_paint_only(&kept.style);
+        let (a, b) = (format!("{:#?}", kept.style), format!("{masked:#?}"));
         // The pretty form has one top-level field per four-space line.
         let mut field = "?";
         for (a, b) in a.lines().zip(b.lines()) {

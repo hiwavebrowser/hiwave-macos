@@ -1,9 +1,9 @@
-//! Z row S1 (Pete's hand test 11-03, gmail): after a redirect, the document
+//! Z row S1 (the owner's hand test 11-03, gmail): after a redirect, the document
 //! is the redirect target's. Chromium: `www.gmail.com` 301 -> `mail.google.com`
 //! 302 -> `accounts.google.com/...`, and `location.href`, `document.baseURI`,
 //! the address bar and every relative URL in the page belong to the last hop.
 //! The engine fetched the same hops but committed the requested URL, so every
-//! relative stylesheet, script and image was asked of the first host (Pete's
+//! relative stylesheet, script and image was asked of the first host (the owner's
 //! twelve `www.gmail.com/assets/*.css` 404s).
 //!
 //! Two loopback servers on different ports are two origins: `/start` on the

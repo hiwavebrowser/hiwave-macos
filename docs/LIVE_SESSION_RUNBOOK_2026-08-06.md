@@ -1,12 +1,12 @@
-# Live testing session #2 — runbook (Pete drives, Atlas observes)
+# Live testing session #2 — runbook (owner drives, Atlas observes)
 
 > Session #1 (2026-08-05) produced nine defects, all fixed the same night.
-> This run verifies those fixes with Pete's hands and finds the next nine.
+> This run verifies those fixes with the owner's hands and finds the next nine.
 
-## Start (Pete, one command)
+## Start (owner, one command)
 
 ```bash
-cd ~/Repos/hiwave-macos && git checkout develop && git pull && ./scripts/pete-session.sh --release
+cd ~/Repos/hiwave-macos && git checkout develop && git pull && ./scripts/hand-session.sh --release
 ```
 
 **`develop`, not master, unless promote PR #110 has merged.** Everything worth
@@ -21,7 +21,7 @@ frozen" that was really 100% CPU laying out eBay.
 
 ## What changed since session #1
 
-| Symptom Pete hit | State now | PR |
+| Symptom the owner hit | State now | PR |
 |---|---|---|
 | **Screen frozen on one frame for 20 min** (the big one) | Fixed — surface reconfigures on Outdated/Lost, and any render failure now logs | #100 |
 | No scrolling at all | Fixed — wheel, arrows, PageUp/Down, Space, Home/End | #100, #102 |
@@ -44,7 +44,7 @@ frozen" that was really 100% CPU laying out eBay.
 | Click gate bounds, concurrent SVG | Compile + suite only; behavioral change is invisible when correct. |
 
 The form-typing path is the single biggest unknown in the build. Everything
-else tonight was fixing something Pete had already seen fail; this one is new
+else tonight was fixing something the owner had already seen fail; this one is new
 capability that has never met a human.
 
 ## The checklist (each step answers a named question)
@@ -76,7 +76,7 @@ capability that has never met a human.
 
 - Any `View render failing` warn — that's the new instrument; it means a
   frozen screen is happening AND is visible this time
-- `Link clicked` lines vs. what Pete says happened (click accuracy)
+- `Link clicked` lines vs. what the owner says happened (click accuracy)
 - Scroll event delivery vs. perceived smoothness
 - New HTTP failure classes per host (bot-wall list for cookie-jar work)
 
@@ -93,4 +93,4 @@ capability that has never met a human.
 ## After the session
 
 Atlas: triage → prioritized list → PRs. If this run is clean enough,
-the community-testing call is the next gate per Pete's plan.
+the community-testing call is the next gate per the owner's plan.

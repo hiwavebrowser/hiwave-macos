@@ -64,10 +64,24 @@ class GateBusyCiRecords(unittest.TestCase):
 
     def test_a_ci_job_in_the_window_sets_the_run_aside(self):
         now = int(time.time())
-        p = self.stop(runner_diag(self.dir, now - 4, now - 2), t0=now - 10)
+        p = self.stop(runner_diag(self.dir, now - 40, now - 2), t0=now - 50)
         self.assertIn("rc=1", p.stdout, p.stderr)
         self.assertIn("CI job on actions-runner-3", self.flag.read_text())
         self.assertFalse(self.log.exists())
+
+    def test_a_short_ci_job_the_sampler_saw_keeps_the_run(self):
+        # NIGHTLY-CONTAM-MIN: a job under the checker's MIN_OVERLAP_S (30 s) does not set the run aside, though the
+        # 5 s sampler caught its process; the runners' records are what says how long it ran. A build or app
+        # outside the caller, seen by the sampler, still does.
+        now = int(time.time())
+        self.flag.write_text("[00:00:01] CI: ci.busy.1.f1 \n")
+        p = self.stop(runner_diag(self.dir, now - 4, now - 2), t0=now - 50)
+        self.assertIn("rc=0", p.stdout, p.stderr)
+        self.assertFalse(self.flag.exists())
+        self.flag.write_text("[00:00:01] CI: ci.busy.1.f1 \n[00:00:06] 4242 cargo build --release\n")
+        p = self.stop(runner_diag(self.dir, now - 4, now - 2), t0=now - 50)
+        self.assertIn("rc=1", p.stdout, p.stderr)
+        self.assertEqual(self.flag.read_text(), "[00:00:06] 4242 cargo build --release\n")
 
     def test_a_clean_window_keeps_the_run(self):
         p = self.stop(runner_diag(self.dir))

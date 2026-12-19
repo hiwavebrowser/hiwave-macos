@@ -1,11 +1,12 @@
-//! Escaped class-element modifiers: Chrome 148 reads `st\u0061tic`, `a\u0073ync` (and `get`/`set` before `*`) as a
-//! field or method name, not the modifier, so ASI separates it from the next element; Boa threw "keyword must not
-//! contain escaped characters" (96 test262 runs, 56 of which Chrome passes). Chrome still rejects an escaped
-//! `get`/`set` before another element name, as does Boa; that part of test262 stays failing, as it does in Chrome.
+//! Escaped class-element modifiers: `st\u0061tic`, `a\u0073ync`, and escaped `get`/`set` are field or method
+//! names, not the modifier, so ASI separates them from the next element. Boa threw "keyword must not contain
+//! escaped characters". Chrome for Testing 148 rejected escaped `get`/`set` before another element name;
+//! Chrome 159 and the spec accept that ASI (`escaped-get-set-fields`).
 //!
-//! Expected values: Chrome for Testing 148.0.7778.216
-//! (`docs/diagnostics/2026-12-14/boa-escaped-class-modifiers-probe.mjs`). Run by `cargo test -p rustkit-js --test
-//! escaped_class_modifiers`, the rustkit-js integration suite (the gate's crate-suites stage).
+//! Expected values: Chrome for Testing 148.0.7778.216, except `get_field_asi_before_method`, which follows
+//! Chrome 159 and the spec (`docs/diagnostics/2026-12-14/boa-escaped-class-modifiers-probe.mjs`). Run by
+//! `cargo test -p rustkit-js --test escaped_class_modifiers`, the rustkit-js integration suite (the gate's
+//! crate-suites stage).
 
 use rustkit_js::{JsRuntime, JsValue};
 use std::collections::BTreeMap;

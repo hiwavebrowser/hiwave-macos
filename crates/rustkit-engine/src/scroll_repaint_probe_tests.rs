@@ -1,4 +1,4 @@
-//! SCROLL-LAG-2 (a): what a pure scroll-offset change costs, in counters. Pete's frame log
+//! SCROLL-LAG-2 (a): what a pure scroll-offset change costs, in counters. The owner's frame log
 //! (release build, 2026-12-10) shows scroll frames over budget on every site: wikipedia builds its
 //! display list again on almost every scroll frame, yahoo and autotrader turn their whole
 //! retained list into quads again (68k and 115k quads a frame).

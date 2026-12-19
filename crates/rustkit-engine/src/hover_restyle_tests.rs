@@ -762,7 +762,7 @@ fn a_container_query_hover_skips_siblings_the_walk_cannot_read() {
 }
 
 // ---------------------------------------------------------------------------
-// S22 (reddit, Pete's hand test on 209f6a64): each pointer move with a
+// S22 (reddit, the owner's hand test on 209f6a64): each pointer move with a
 // `:hover` change cost a full build and layout (`build_ms=93`, 380 on the
 // logged-in feed), because one `:hover` rule with a sibling combinator, or
 // with the pseudo-class inside `:not()` / `:is()`, anywhere in the sheets
@@ -1017,7 +1017,7 @@ fn zz_cascade_timing_of_a_feed_hover() {
 }
 
 // ---------------------------------------------------------------------------
-// LAT3 (Pete's flag-on log, 11-05): every one of a top-20 marketplace's 59 hover restyles
+// LAT3 (the owner's flag-on log, 11-05): every one of a top-20 marketplace's 59 hover restyles
 // missed the short path with "a rule reads the pseudo-class where no
 // compound shows it" and cost a full build and layout (210 ms). The sheet's
 // only such rules are two of the shape
@@ -1221,7 +1221,7 @@ fn a_marketplace_shaped_sheet_hovers_on_the_short_path_in_a_few_ms() {
 }
 
 // ---------------------------------------------------------------------------
-// LAT20 (Pete's hand test 11-10): a top-20 retailer's 128 hover restyles
+// LAT20 (the owner's hand test 11-10): a top-20 retailer's 128 hover restyles
 // all missed the short path with "a rule reads the pseudo-class where no
 // compound shows it" and each laid the whole page out (150-670 ms of
 // layout). The pointer index counts the `:hover`s a selector's text names

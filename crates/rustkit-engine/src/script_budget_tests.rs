@@ -439,7 +439,7 @@ fn app_config(budget_ms: u64, stop_ms: u64) -> EngineConfig {
     }
 }
 
-/// Load budget fix B (Pete, 2026-12-02; reddit's "async function was
+/// Load budget fix B (owner, 2026-12-02; reddit's "async function was
 /// interrupted", #2358): the load budget decides only whether a callback
 /// starts. An async function resumed by a timer with 1 ms of the budget
 /// left runs its body to the end. Develop stopped it 1 ms in, past its own

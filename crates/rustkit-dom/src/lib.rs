@@ -44,6 +44,10 @@ use tracing::debug;
 
 thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
+    /// META-REFERRER-STICKY: whether a `<meta name=referrer>` node was made on this thread (a page's
+    /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
+    /// one is, an insertion skips the walk for one.
+    static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can move a form control (`form_generation`).
@@ -307,6 +311,10 @@ pub struct Node {
     /// DOM-NODE-TABLE: script has a wrapper for this node (the bindings set it when they make
     /// one), so a sweep of a detached subtree looks for this node's wrapper.
     wrapped: Cell<bool>,
+    /// META-REFERRER-STICKY, on a Document node only: the `<meta name=referrer>` policy set last
+    /// (1 + its index in `REFERRER_POLICY_TOKENS`; 0 none). Set when a valid one is connected or a
+    /// connected one's name or content changes; never cleared by a removal.
+    meta_referrer: Cell<u8>,
 }
 
 thread_local! {
@@ -398,6 +406,13 @@ impl Node {
 
     /// Create a new node.
     pub fn new(id: NodeId, node_type: NodeType) -> Rc<Self> {
+        if !META_REFERRER_SEEN.with(Cell::get)
+            && matches!(&node_type, NodeType::Element { tag_name, attributes, .. }
+                if tag_name.eq_ignore_ascii_case("meta")
+                    && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")))
+        {
+            META_REFERRER_SEEN.with(|seen| seen.set(true));
+        }
         Rc::new(Self {
             id,
             node_type,
@@ -413,6 +428,7 @@ impl Node {
             adopted_generation: Cell::new(0),
             owner: Cell::new(0),
             wrapped: Cell::new(false),
+            meta_referrer: Cell::new(0),
         })
     }
 
@@ -610,7 +626,57 @@ impl Node {
         }
 
         // Add to children
-        self.children.borrow_mut().push(child);
+        self.children.borrow_mut().push(child.clone());
+        self.note_meta_referrer(&child);
+    }
+
+    /// META-REFERRER-STICKY: `inserted` (now under this node) sets its document's referrer policy
+    /// if it is, or holds, a valid `<meta name=referrer>` and the tree it joined is a document's
+    /// (HTML "update the referrer policy": on insertion; the last such meta in the subtree wins,
+    /// as they are inserted in tree order). Nothing is cleared on removal.
+    fn note_meta_referrer(self: &Rc<Self>, inserted: &Rc<Node>) {
+        // No <meta name=referrer> made on this thread yet: no subtree can hold one (the common
+        // insert pays one flag read, not a walk).
+        if !META_REFERRER_SEEN.with(Cell::get) {
+            return;
+        }
+        let mut last = None;
+        let mut pending = vec![inserted.clone()];
+        while let Some(node) = pending.pop() {
+            // Any node may hold one (a fragment inserted whole); only an element is one.
+            if let Some(token) = meta_referrer_token(&node) {
+                last = Some(token);
+            }
+            // Children in reverse so the stack visits them in tree order.
+            pending.extend(node.children.borrow().iter().rev().cloned());
+        }
+        if let Some(token) = last {
+            if let Some(document) = self.document_node() {
+                document.set_meta_referrer(token);
+            }
+        }
+    }
+
+    /// The Document node this node's tree hangs from, `None` when the tree is not a document's
+    /// (a detached subtree; a shadow tree is not walked out of).
+    fn document_node(self: &Rc<Self>) -> Option<Rc<Node>> {
+        let mut at = self.clone();
+        while let Some(up) = at.parent() {
+            at = up;
+        }
+        matches!(at.node_type, NodeType::Document).then_some(at)
+    }
+
+    /// On a Document node: its `<meta name=referrer>` policy (`Document::meta_referrer_policy`).
+    pub fn meta_referrer_policy(&self) -> Option<&'static str> {
+        let i = self.meta_referrer.get();
+        (i > 0).then(|| REFERRER_POLICY_TOKENS[usize::from(i) - 1])
+    }
+
+    fn set_meta_referrer(&self, token: &'static str) {
+        if let Some(i) = REFERRER_POLICY_TOKENS.iter().position(|t| *t == token) {
+            self.meta_referrer.set(i as u8 + 1);
+        }
     }
 
     /// This node plus every descendant.
@@ -685,7 +751,9 @@ impl Node {
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
 
             // Insert into children
-            children.insert(idx, new_child);
+            children.insert(idx, new_child.clone());
+            drop(children);
+            self.note_meta_referrer(&new_child);
         } else {
             // Reference not found, append at end
             drop(children);
@@ -721,6 +789,33 @@ impl ParserSheets {
 
     pub fn has_later_sheets(&self, script_index: usize) -> bool {
         script_index < self.last
+    }
+}
+
+/// The referrer policy tokens a `<meta name=referrer>` may set (Referrer Policy §3).
+pub const REFERRER_POLICY_TOKENS: [&str; 8] = [
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+];
+
+/// The policy token `node` sets as a `<meta name=referrer>` (name and value matched without case or surrounding
+/// space), or `None` when it is not one or its value is not a policy.
+pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
+    match &node.node_type {
+        NodeType::Element { tag_name, attributes, .. }
+            if tag_name.eq_ignore_ascii_case("meta")
+                && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")) =>
+        {
+            let value = attributes.get("content")?.trim().to_ascii_lowercase();
+            REFERRER_POLICY_TOKENS.iter().copied().find(|t| *t == value)
+        }
+        _ => None,
     }
 }
 
@@ -1513,6 +1608,13 @@ impl Document {
         self.nodes.borrow().values().filter(|w| w.strong_count() > 0).count()
     }
 
+    /// The document's `<meta name=referrer>` policy (META-REFERRER-STICKY): the one set last, when a
+    /// valid meta was connected or a connected one's name or content changed, as Chrome 148 does;
+    /// never reverted when the meta goes. A referrer policy token, or `None` when none was set.
+    pub fn meta_referrer_policy(&self) -> Option<&'static str> {
+        self.root.meta_referrer_policy()
+    }
+
     /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).
     pub fn get_node(&self, id: NodeId) -> Option<Rc<Node>> {
         self.nodes.borrow().get(&id).and_then(Weak::upgrade)
@@ -1633,6 +1735,17 @@ impl Document {
                 self.by_id_put(key, &new);
             } else {
                 self.by_id_first(key, &new);
+            }
+        }
+        // META-REFERRER-STICKY: a connected meta whose name or content changed sets the policy
+        // again if it is now a valid one (an unrelated attribute write does nothing; an invalid
+        // value keeps the policy that was set).
+        let changed = |n: &str| old.get_attribute(n) != new.get_attribute(n);
+        if changed("name") || changed("content") {
+            if let Some(token) = meta_referrer_token(&new) {
+                if new.document_node().is_some_and(|d| Rc::ptr_eq(&d, &self.root)) {
+                    self.root.set_meta_referrer(token);
+                }
             }
         }
         Some(new)
@@ -2245,6 +2358,8 @@ thread_local! {
 mod form_encoding_tests;
 #[cfg(test)]
 mod form_generation_tests;
+#[cfg(test)]
+mod meta_referrer_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]

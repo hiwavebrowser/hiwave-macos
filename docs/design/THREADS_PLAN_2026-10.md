@@ -9,7 +9,7 @@ have explicit rules; the schedule is a critical path with review rounds counted.
 The decision layer on top of `THREAD_OWNERSHIP_2026-10.md` (the design, by section and
 milestone id). That document says how; this one says what we are doing, in what order,
 who does it, and what the owner has decided. Inputs: five readers over the design doc,
-the code at develop `86e1867b`, the measured costs (Pete's hand-test log of 2026-10-13
+the code at develop `86e1867b`, the measured costs (the owner's hand-test log of 2026-10-13
 and the #687 reviews), Chromium's model with live counts from the Mac, and the platform
 constraints in the pinned Boa, wgpu, tao and tokio sources; then four independent
 architecture proposals (Chromium-faithful, lowest-risk incremental, page-cost-first,
@@ -34,7 +34,7 @@ the Presenter (M3) are built so the view host can take them over without a rewri
 
 ## 2. Chrome's threads and ours
 
-Live count on Pete's Mac, 2026-10-13: Chrome 14 processes, 298 threads. Browser process
+Live count on the owner's Mac, 2026-10-13: Chrome 14 processes, 298 threads. Browser process
 45, GPU process 24, each renderer 23 to 25, utility processes 14 to 23. In a renderer only
 three threads carry semantics; the rest are pool workers and telemetry.
 
@@ -131,13 +131,13 @@ Invariants, each checked against the pinned sources (`Cargo.lock` at develop):
 
 Sizes: S under 300 lines, M about a lane-week, L two. "Where": **lane** = the headless Z
 lane on the Mac; **cloud** = a Linux cloud session (no screen); **Atlas-Mac** = the real
-window, run by Atlas when Pete says the Mac is free. Ids in parentheses are the design
+window, run by Atlas when the owner says the Mac is free. Ids in parentheses are the design
 doc's; "(new)" marks a step the design doc does not have. The plan's T-ids are its own: the
 design doc's T1/T2 (host-call refusal, VM interrupt) are this plan's T0 and M1.
 
 | # | scope | user task it makes pass | size | where | after |
 |---|---|---|---|---|---|
-| T0 (M0) | **PR #666 (landed 2026-10-14)**: a 5 s budget per live turn and per input event, on script that makes host calls. A temporary mitigation with stated limits (below), not a responsiveness guarantee. Adds two tests first: one click whose three handlers each spin, and an interval that overruns every time | a post-load runaway that calls the host (h20, the eBay `forEach` spin) is cut off after 5 s per turn instead of never | S, written | Atlas-Mac rerun of the corrected `i0a` checks, then merge | Pete's decision 1 |
+| T0 (M0) | **PR #666 (landed 2026-10-14)**: a 5 s budget per live turn and per input event, on script that makes host calls. A temporary mitigation with stated limits (below), not a responsiveness guarantee. Adds two tests first: one click whose three handlers each spin, and an interval that overruns every time | a post-load runaway that calls the host (h20, the eBay `forEach` spin) is cut off after 5 s per turn instead of never | S, written | Atlas-Mac rerun of the corrected `i0a` checks, then merge | the owner's decision 1 |
 | T1 | **Relayout stage timer**: `build / layout / display_list / snapshot / render` ms on every `relayout cause=` line, from the spans that already exist (`lib.rs:5036, 5045, 5121, 5240, 5260`); coalesce pointer moves per drain | we learn which stage owns eBay's 509 ms; a fast sweep across listings costs one relayout per drain, not one per move | S | cloud | none |
 | T2 (new) | **Scroll paints before the page hears it**: `scroll_view` updates the offset and re-presents the last display list; the relayout follows | once the window thread processes a wheel event, the page moves on that frame instead of after the relayout it triggers. It cannot help a wheel event that arrives while the thread is already blocked; M4b fixes that | S | lane; Atlas-Mac check | none |
 | T3 | **Phase X step 1, narrowed**: delete only the `webview-fallback` feature (system WebKit drawing *content* on macOS; `hiwave-app/Cargo.toml:28`, 23 cfg branches). The non-macOS wry content path (`main.rs:1220`) is **not** touched: Windows and Linux keep it | nothing felt; M4 then has one macOS content path to convert | S | cloud | none |
@@ -161,7 +161,7 @@ design doc's T1/T2 (host-call refusal, VM interrupt) are this plan's T0 and M1.
 
 Lanes in parallel from day one: cloud takes T1, T3, P2, P3, D1, M1, M3b (none needs a
 screen); the lane takes T2, P1, M2, then M3 and M4. Atlas runs the real-window checks
-when the Mac is free. Pete hand-tests each landed step in the weekly build.
+when the Mac is free. The owner hand-tests each landed step in the weekly build.
 
 **T0's limits, as #666 states them.** The budget is per event and per turn, not per user
 action: one click is `mousedown`, `mouseup` and `click`, each with its own 5 s, so up to
@@ -235,10 +235,10 @@ half-second hovers on its own.
 
 ## 7. Decisions (approved)
 
-**Approved by Pete, 2026-10-13: "You have a go on this plan."** All six recommendations
+**Approved by the owner, 2026-10-13: "You have a go on this plan."** All six recommendations
 below stand as decided. Release rule that goes with it: no weekly release until this plan
 is completed; the next release is the weekend release after Project A's acceptance (10A)
-passes. Develop keeps moving and Pete keeps hand-testing it.
+passes. Develop keeps moving and the owner keeps hand-testing it.
 
 1. **Stop policy.** Now (T0): 5 s automatic per turn, with the limits stated. From M4c:
    the front tab is never killed automatically while the busy bar is showing; the user's

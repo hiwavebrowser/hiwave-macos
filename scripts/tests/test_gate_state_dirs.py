@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GATE-STATE-RELOCATE (Pete 2026-12-09: "the tool was cluttering the home folder"): the Aftermath serial runner
+"""GATE-STATE-RELOCATE (owner 2026-12-09: "the tool was cluttering the home folder"): the Aftermath serial runner
 (scripts/gate/aftermath_runner.sh) and the lanes runner (scripts/gate/aftermath_lanes.sh) read and write only under
 $GATE_QUEUE_DIR and $GATE_ARTIFACT_DIR, which default to ~/repos/gate-state/{queue,artifacts}. Nothing else may
 appear in $HOME.
@@ -141,6 +141,18 @@ class LanesCase(RunnerCase):
         self.start_fd, self.job = 256, JOB + 'echo "nofile $(ulimit -n)"\n'
         _, queue = self.run_one_job({})
         self.assertIn("nofile 10240", (queue / "done/j1.log").read_text())
+
+    def test_jobs_build_without_incremental_state(self):
+        """KEEP-RULES 2026-12-17 (approved): lane builds run with CARGO_INCREMENTAL=0 (incremental dirs were
+        ~3-13 GB per lane target); a job may still set its own, and AFTERMATH_LANES_INCREMENTAL overrides it."""
+        self.job = JOB + 'echo "incr=${CARGO_INCREMENTAL-unset}"\n'
+        env = {k: v for k, v in os.environ.items() if k != "CARGO_INCREMENTAL"}
+        os.environ.pop("CARGO_INCREMENTAL", None)
+        try:
+            _, queue = self.run_one_job({})
+        finally:
+            os.environ.clear(); os.environ.update(env)
+        self.assertIn("incr=0", (queue / "done/j1.log").read_text())
 
 
 if __name__ == "__main__":

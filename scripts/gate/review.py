@@ -63,7 +63,6 @@ FOR_HEAD = re.compile(r"^(?:[Dd]elta\s+)?R1 for head\s+`?([0-9a-f]{9,40})\b")
 # after it, its punctuation or one parenthetical, upper case.
 R2_VERDICT = re.compile(r"^" + SEAT + r"(?:[Dd]elta\s+)?R2(?![-\w])(?:\s*\([^()\n]{0,60}\))?\s*[:\u2014-]?\s*(PASS|FAIL)\b")
 AT_SHA = re.compile(r"(?:@|headRefOid:)\s*`?([0-9a-f]{7,40})\b")
-ANY_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])([0-9a-f]{7,40})\b")
 # A carry comment's R1 (Atlas's form): "R2 PASS (...) and R1 CLEAR (...) carried forward (Atlas) @ <new head>".
 CARRY_R1 = re.compile(r"\bR1 (CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT)\b[^\n]*\bcarried forward\b")
 COUNTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -85,11 +84,6 @@ def last_at(line: str):
 def first_line(body: str) -> str:
     line = (body or "").strip().splitlines()[0] if (body or "").strip() else ""
     return re.sub(r"^[#*\s>]+", "", line).replace("*", "").strip()
-
-
-def comment_sha(body: str) -> str | None:
-    m = AT_SHA.search(body or "") or ANY_SHA.search(body or "")
-    return m.group(1) if m else None
 
 
 def for_head(body: str) -> tuple[str, str] | None:

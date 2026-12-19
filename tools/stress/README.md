@@ -1,6 +1,6 @@
 # Stress category: Speedometer, MotionMark, JetStream
 
-A separate measurement category (Pete, 2026-11-11). Three public benchmark
+A separate measurement category (owner, 2026-11-11). Three public benchmark
 suites, pinned, served from this machine only, scored per binary. Its
 numbers live in their own report (`report.py`); they are not part of the
 chrome board, RS1, WPT or the parity campaign.
@@ -273,6 +273,24 @@ how. How each engine is observed:
   log has no `net start` line for the runner page, or whose app did not
   start with `Chrome: RustKit`, is `invalid` (`unobserved`). The request
   log costs a log line per request, on both arms alike.
+- **every sandboxed engine** (hiwave, hiwave-headless, ladybird): after the
+  run, the kernel's sandbox deny log (`log show`, sender `Sandbox`,
+  `network-outbound`) is read for the run's window. Any refused outbound
+  connect from a process of the run's tree (the main process and every
+  helper seen while it lived) makes the run `invalid`, listed under
+  `off_machine.sandbox_denials`. The log is trusted only when this run's
+  canary (a connect to TEST-NET-3 under the same profile, outside the run's
+  tree) is itself seen refused there; then `offline_checks` lists
+  `sandbox deny log (canary seen)`. When the canary is not seen (the log
+  cannot be read, or the machine does not report sandbox denials, as on
+  some laptops) the check says nothing either way and is not listed.
+  Measured 2026-12-17 on aftermath: the kernel logs no deny for this
+  profile's refused connects (the canary's connect fails with EPERM and no
+  `network-outbound` line appears; SBPL refuses `(with report)` on a deny),
+  so there the check is never listed and costs its canary wait
+  (`DENY_CANARY_WAIT_S`). The Ladybird control is caught by its own log
+  instead: `--suite control --engine ladybird` ends `invalid` with
+  `engine_log_urls: 203.0.113.1`.
 - **positive control**: `--suite control` serves a page that tries one
   off-machine fetch (TEST-NET-3) and then reports a score. It must end
   `invalid` on every engine; run it when the harness or the app's logging
@@ -350,7 +368,7 @@ as receipts of their date; compare new runs only with runs taken since.
 
 ## Raising the live-turn watchdog (blocker hunts only)
 
-Since 2026-11-21 (Pete) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
+Since 2026-11-21 (owner) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
 `EngineConfig::live_script_stop_ms`; the app and parity-capture with `--interrupt-scripts`), apart from
 the turn's 5000 ms allowance of script time (`EngineConfig::live_turn_budget_ms`), which only decides
 whether another callback starts in the turn (frame pacing). Until then the allowance was also the stop:

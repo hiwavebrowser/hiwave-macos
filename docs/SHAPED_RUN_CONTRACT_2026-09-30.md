@@ -1,7 +1,7 @@
 # Shaped-run contract — text and font transport
 
-> **Status:** Proposed design pin. Pete reviews architecture. Atlas reviews lane fit.
-> **Source:** Atlas #567, Pete-approved guidance `HiWave-Chrome-Parity-Guidance-2026-09-30` §5.
+> **Status:** Proposed design pin. The owner reviews architecture. Atlas reviews lane fit.
+> **Source:** Atlas #567, owner-approved guidance `HiWave-Chrome-Parity-Guidance-2026-09-30` §5.
 > **Anchors:** checked on `develop` `b946849` (2026-10-01). Atlas verified the same claims at `af4b95d`, an ancestor of this tip; line numbers below are the current ones.
 > **Scope:** one contract and one first slice. This pin does not change `docs/PARITY_FINISH_LINE_PLAN_2026-08-04.md`, does not move a threshold, and does not authorize an engine edit by itself.
 > **Companion:** `docs/LAYOUT_CONSTRAINTS_FRAGMENTS_2026-09-30.md` (guidance §6). The two slices ship independently.
