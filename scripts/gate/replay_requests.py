@@ -13,7 +13,7 @@ every arm made the same requests and was served the same answers:
     the recording does not hold; a /generate_204 probe is 204, as the server answers it;
   * a MISS is keyed by its URL after the server's own normalisation, with one change: a query parameter's value is
     dropped when the base runs sent different sets of values for that method, host, path and parameter, as clocks
-    and random ids in beacons do, and also for that sub-request's stable parameters such as op= (see Volatility;
+    and random ids in beacons do, and also for that sub-request's other parameters such as op= (see Volatility;
     with one base run nothing is dropped). Every other value is
     kept exactly, so two unrecorded requests for different ids, files or redirect targets never merge, even when every
     base run calls the endpoint with several ids. The parameters dropped are printed.
@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import itertools
 import gzip
 import json
 import re
@@ -56,12 +57,20 @@ def _split(raw: str) -> tuple[str, str, list[tuple[str, str]]]:
     return "%s://%s%s" % (parts.scheme, parts.netloc, parts.path), parts.query, parse_qsl(parts.query, keep_blank_values=True)
 
 
-def _differing(per_run: list[dict]) -> set:
-    """Keys whose value sets differ between two or more base runs that have them."""
+def _differing(per_run: list[dict], disjoint: bool = False) -> set:
+    """Keys that two or more base runs have and whose value sets differ between those runs; with `disjoint`, only
+    keys where every pair of those runs' sets is disjoint (no value shared by any two runs: with three runs, op sets
+    {list, delete}, {list} and {delete} share pairwise and are not disjoint, R2 6421945448 probe P7).
+
+    A clock or a random id gives disjoint sets from run to run. A multiplexer parameter gives overlapping ones: run 1
+    calls op=list and op=delete, run 2 only op=list ({list, delete} against {list}); that is a different set of calls,
+    not a volatile value (R2 6421231009, probe P2)."""
     out = set()
     for key in set().union(*per_run) if per_run else ():
         sets = [run[key] for run in per_run if key in run]
-        if len(sets) > 1 and any(s != sets[0] for s in sets[1:]):
+        if len(sets) < 2:
+            continue
+        if all(not (a & b) for a, b in itertools.combinations(sets, 2)) if disjoint else any(x != sets[0] for x in sets[1:]):
             out.add(key)
     return out
 
@@ -77,15 +86,21 @@ class Volatility:
     """Which parameter values the base runs disagree on, per sub-request.
 
     First pass, per (method, location, parameter): each base run gives the set of values it sent, one entry per
-    request (the tuple of that request's values for the name, so `?id=1&id=2` is the one entry ("1", "2")). A parameter
-    whose sets differ between two or more base runs is a candidate.
-    Second pass, for the candidates only: the key also carries the request's values for the parameters the first pass
-    found stable (its context, e.g. op=delete). The value is dropped only when the sets differ between base runs for
-    that context too. So on an endpoint multiplexed on op=, an id that varies for op=list does not hide the id of an
-    op=delete (R2 6420158257); a beacon clock stays dropped, because its stable parameters are alike in every run.
+    request (the tuple of that request's values for the name, so `?id=1&id=2` is the one entry ("1", "2")).
+      - candidates: parameters whose sets differ between two or more base runs;
+      - unstable: parameters whose sets share no value across those runs (a clock, a random id). A multiplexer such as
+        op= that one run calls with {list, delete} and another with {list} is a candidate but not unstable.
+    Second pass, for the candidates only: the key also carries the request's values for its other parameters that are
+    kept for that request, neither unstable nor dropped (its context, e.g. op=delete), built round by round until the
+    dropped keys stop changing. The value is dropped only when, for that context, the sets share no
+    value across base runs. So on an endpoint multiplexed on op=, an id that varies for op=list does not hide the id of
+    an op=delete (R2 6420158257), base runs that call different ops keep op and so the context (R2 6421231009), and a
+    beacon clock stays dropped, because its other parameters are alike in every run.
     With one base run there is no evidence of variance and nothing is dropped, which errs toward BEYOND, never toward
     hiding; a parameter or context only one base run sent is kept exactly for the same reason.
     """
+
+    ROUNDS = 8   # the context fixpoint settles in two or three rounds on real logs; this caps a pathological one
 
     def __init__(self, base_logs: list[list[dict]]):
         reqs = [[(r["method"].upper(),) + _split(r.get("raw_url") or r["url"])[::2] for r in log] for log in base_logs]
@@ -97,25 +112,52 @@ class Volatility:
                     values[(method, loc, name)].add(vals)
             first.append(values)
         self.first = _differing(first)
-        second = []
-        for log in reqs:
-            values = collections.defaultdict(set)
-            for method, loc, pairs in log:
-                ctx = self.context(method, loc, pairs)
-                for name, vals in _by_name(pairs).items():
-                    if (method, loc, name) in self.first:
-                        values[(method, loc, name, ctx)].add(vals)
-            second.append(values)
-        self.second = _differing(second)
+        self.unstable = _differing(first, disjoint=True)
+        # Second pass, repeated: a request's context is its parameters kept in the previous round (not unstable and not
+        # dropped for that request), until the dropped keys stop changing (R2 6421945448 should-fix 1, probe P4-within).
+        self.rounds: list[set] = []
+        dropped = [[set() for _ in log] for log in reqs]
+        for _ in range(self.ROUNDS):
+            second = []
+            for i, log in enumerate(reqs):
+                values = collections.defaultdict(set)
+                for j, (method, loc, pairs) in enumerate(log):
+                    for name, vals in _by_name(pairs).items():
+                        if (method, loc, name) in self.first:
+                            values[(method, loc, name, self._context(method, loc, pairs, name, dropped[i][j]))].add(vals)
+                second.append(values)
+            keys = _differing(second, disjoint=True)
+            self.rounds.append(keys)
+            if len(self.rounds) > 1 and keys == self.rounds[-2]:
+                break
+            dropped = [[self._dropped_in(len(self.rounds) - 1, m, loc, pairs, dropped[i][j])
+                        for j, (m, loc, pairs) in enumerate(log)] for i, log in enumerate(reqs)]
+        self.second = self.rounds[-1]
 
-    def context(self, method: str, loc: str, pairs: list[tuple[str, str]]) -> tuple:
-        """The request's values for its parameters the first pass found stable, sorted."""
-        return tuple(sorted((n, v) for n, v in _by_name(pairs).items() if (method, loc, n) not in self.first))
+    def _context(self, method: str, loc: str, pairs, name: str, dropped: set) -> tuple:
+        """The request's values for its parameters other than `name` that are neither unstable nor dropped, sorted."""
+        return tuple(sorted((n, v) for n, v in _by_name(pairs).items()
+                            if n != name and n not in dropped and (method, loc, n) not in self.unstable))
+
+    def _dropped_in(self, k: int, method: str, loc: str, pairs, prev: set) -> set:
+        keys = self.rounds[k]
+        return {n for n in _by_name(pairs) if (method, loc, n) in self.first
+                and (method, loc, n, self._context(method, loc, pairs, n, prev)) in keys}
+
+    def dropped(self, method: str, loc: str, pairs: list[tuple[str, str]]) -> set:
+        """The parameter names whose values are dropped for this request: its context is built the same way, round by
+        round, as for the base requests."""
+        d: set = set()
+        for k in range(len(self.rounds)):
+            d = self._dropped_in(k, method, loc, pairs, d)
+        return d
 
     def drops(self, method: str, loc: str, name: str, pairs: list[tuple[str, str]]) -> bool:
-        return (method, loc, name) in self.first and (method, loc, name, self.context(method, loc, pairs)) in self.second
+        return name in self.dropped(method, loc, pairs)
 
-    def __contains__(self, key) -> bool:   # (method, location, parameter): dropped in at least one context
+    def __contains__(self, key) -> bool:
+        """(method, location, parameter) in volatility means "dropped in at least one context", not "dropped for
+        this request"; ask drops() with the request's pairs for that."""
         return any(k[:3] == tuple(key) for k in self.second)
 
     def __len__(self) -> int:
@@ -137,8 +179,8 @@ def miss_key(method: str, raw: str, volatile: Volatility | None) -> str:
     if not query:
         return "MISS-KEY " + loc
     m = method.upper()
-    q = [name if volatile is not None and volatile.drops(m, loc, name, pairs) else "%s=%s" % (name, value)
-         for name, value in pairs]
+    gone = volatile.dropped(m, loc, pairs) if volatile is not None else set()
+    q = [name if name in gone else "%s=%s" % (name, value) for name, value in pairs]
     return "MISS-KEY %s?%s" % (loc, "&".join(q))
 
 
