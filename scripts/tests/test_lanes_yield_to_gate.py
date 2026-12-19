@@ -123,6 +123,72 @@ class LanesYieldToGate(unittest.TestCase):
         reads = len(count.read_text().splitlines()) if count.exists() else 0
         self.assertEqual(reads, 1, "the whole runner.log was read %d times over 3+ polls" % reads)
 
+    def test_a_dead_runner_costs_one_whole_log_read(self):
+        # R2 6419897941 on #2061 (should-fix): the first poll read the whole log for the start line, then again
+        # because that pid was dead. A dead runner, with the log not growing, costs one read in all.
+        log = self.queue / "runner.log"
+        count = self.tmp / "whole-reads"
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        (bindir / "sed").write_text('#!/bin/bash\nfor a in "$@"; do [ "$a" = "%s" ] && echo x >> "%s"; done\n'
+                                    'exec /usr/bin/sed "$@"\n' % (log, count))
+        os.chmod(bindir / "sed", 0o755)
+        self.env["PATH"] = "%s:%s" % (bindir, self.env.get("PATH", "/usr/bin:/bin"))
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.serial("runner start pid %d (tty none)" % gone.pid)
+        self.serial(*["run probe-%d" % i for i in range(250)])
+        self.serial("run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertTrue(self.started(15), "a dead runner's gate held the lanes: %s" % self.lanes_log())
+        (self.queue / "lanes" / "j2.cmd.tmp").write_text('sleep 1\n')
+        os.rename(self.queue / "lanes" / "j2.cmd.tmp", self.queue / "lanes" / "j2.cmd")
+        time.sleep(8)
+        reads = len(count.read_text().splitlines()) if count.exists() else 0
+        self.assertEqual(reads, 1, "a dead runner cost %d whole-log reads" % reads)
+
+    def test_a_runner_restarted_more_than_a_tail_ago_still_holds_for_its_gate(self):
+        # R2 6415070282 on #2056: runner A's pid is cached; A dies, runner B starts and 250 lines pass before the next
+        # poll, so B's start is not in the tail. The dead cached pid must send the poll back to the whole log once.
+        self.serial("runner start pid %d (tty none)" % self.live_runner())
+        self.start()  # j1 runs (no gate), and the poll caches runner A's pid
+        self.assertTrue(self.started(15), "the first lane job did not start: %s" % self.lanes_log())
+        os.killpg(self.fake.pid, signal.SIGKILL)
+        self.fake.wait()
+        self.serial("runner start pid %d (tty none)" % self.live_runner())  # runner B
+        self.serial(*["run probe-%d" % i for i in range(250)])
+        self.serial("run a-gate257")
+        (self.queue / "done" / "a-gate257.log").write_text("START a-gate257\n")
+        (self.queue / "lanes" / "j2.cmd.tmp").write_text('echo "second lane job ran"\n')
+        os.rename(self.queue / "lanes" / "j2.cmd.tmp", self.queue / "lanes" / "j2.cmd")
+        time.sleep(12)
+        self.assertFalse((self.queue / "done" / "j2.log").exists(), "a lane job started during gate a-gate257 "
+                         "under a restarted runner: %s" % self.lanes_log())
+        self.assertIn("holding: gate job a-gate257 is running", self.lanes_log())
+
+    def test_a_dead_runner_marked_stale_does_not_hide_a_later_runner_s_gate(self):
+        # R2 6419897941 on #2061: A holds for its gate and dies; a poll marks A's pid stale (the lane job then runs).
+        # B starts and 250 lines pass while no lane job waits, so no poll sees B's start in the tail. A job queued
+        # during B's gate must hold: the log grew since the stale mark, so it is read again.
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate256")
+        (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
+        self.start()
+        self.assertFalse(self.started(8), "j1 started while runner A ran gate a-gate256")
+        os.killpg(self.fake.pid, signal.SIGKILL)
+        self.fake.wait()
+        self.assertTrue(self.started(15), "j1 did not start after runner A died: %s" % self.lanes_log())
+        time.sleep(6)  # no lane job waits: no poll
+        self.serial("runner start pid %d (tty none)" % self.live_runner())  # runner B
+        self.serial(*["run probe-%d" % i for i in range(250)])
+        self.serial("run a-gate257")
+        (self.queue / "done" / "a-gate257.log").write_text("START a-gate257\n")
+        (self.queue / "lanes" / "j2.cmd.tmp").write_text('echo "second lane job ran"\n')
+        os.rename(self.queue / "lanes" / "j2.cmd.tmp", self.queue / "lanes" / "j2.cmd")
+        time.sleep(12)
+        self.assertFalse((self.queue / "done" / "j2.log").exists(), "a lane job started during runner B's gate "
+                         "a-gate257 after runner A was marked stale: %s" % self.lanes_log())
+
     def test_a_serial_job_that_is_not_a_gate_does_not_hold_the_lanes(self):
         self.serial("run mrf-probe")
         (self.queue / "done" / "mrf-probe.log").write_text("START mrf-probe\n")
@@ -151,6 +217,35 @@ class LanesYieldToGate(unittest.TestCase):
         (self.queue / "done" / "a-gate256.log").write_text("START a-gate256\n")
         self.start()
         self.assertTrue(self.started(15), "a gate left behind by a stopped runner held the lanes: %s" % self.lanes_log())
+
+    def queue_job(self, name):
+        (self.queue / "lanes" / ("%s.cmd.tmp" % name)).write_text('echo "%s ran"\n' % name)
+        os.rename(self.queue / "lanes" / ("%s.cmd.tmp" % name), self.queue / "lanes" / ("%s.cmd" % name))
+
+    def test_the_lane_job_a_running_gate_waits_on_starts_and_no_other(self):
+        # GATE-PREREQ-LANE (2026-12-18): a batch gate waits on its own lane check (sgNNN); with every lane job held
+        # while the gate runs, both stalled. The gate names what it waits on in lanes/gate-waits/<gate job>: that job
+        # starts, only while that gate runs; any other lane job still holds.
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate999")
+        (self.queue / "done" / "a-gate999.log").write_text("START a-gate999\n")
+        waits = self.queue / "lanes" / "gate-waits"
+        waits.mkdir()
+        (waits / "a-gate999").write_text("sg999\n")
+        (waits / "a-gate998").write_text("j3\n")  # another gate's wait names j3: not this gate's, so it holds
+        self.start()  # j1, queued first
+        time.sleep(1)
+        self.queue_job("sg999")
+        self.queue_job("j3")
+        deadline = time.time() + 15
+        while time.time() < deadline and not (self.queue / "done" / "sg999.log").exists():
+            time.sleep(0.2)
+        self.assertTrue((self.queue / "done" / "sg999.log").exists(),
+                        "sg999, which gate a-gate999 waits on, did not start: %s" % self.lanes_log())
+        time.sleep(6)
+        for other in ("j1", "j3"):
+            self.assertFalse((self.queue / "done" / ("%s.log" % other)).exists(),
+                             "%s started while gate a-gate999 ran: %s" % (other, self.lanes_log()))
+        self.assertIn("gate job a-gate999 waits on lane job sg999", self.lanes_log())
 
 
 if __name__ == "__main__":

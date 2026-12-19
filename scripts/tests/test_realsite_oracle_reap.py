@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""The real-site board reaps a timed-out oracle's whole process tree, not only the node process.
+
+run_json ran the Chrome oracle under subprocess.run(timeout=120). On timeout that sends SIGKILL to node alone, so
+node's finally (browser.close) never runs and Playwright's Chrome, launched in its own process group, lives on
+with parent pid 1. Batch 257's RS-PAIR candidate arm leaked one that way (yahoo, chrome-a "killed after 120s"),
+and it held the machine until it was killed by hand.
+
+The fake oracle here starts a grandchild in its own session (as Playwright starts Chrome) and hangs.
+
+No browser and no network. Runs in the batch gate's scripts stage (scripts/tests/test_*.py), POSIX only.
+"""
+
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+
+import realsite_board  # noqa: E402
+
+HANG = r'''
+import os, signal, subprocess, sys, time
+mode, pidfile = sys.argv[1], sys.argv[2]
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
+open(pidfile, "w").write(str(child.pid))
+if mode == "cleans-up-on-term":
+    def term(*_):
+        child.kill(); child.wait(); sys.exit(143)
+    signal.signal(signal.SIGTERM, term)
+elif mode == "ignores-term":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+time.sleep(600)
+'''
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # a zombie still answers kill(0); it has exited
+    st = os.popen("ps -o stat= -p %d" % pid).read().strip()
+    return bool(st) and not st.startswith("Z")
+
+
+@unittest.skipIf(os.name != "posix", "POSIX process groups")
+class OracleReapTests(unittest.TestCase):
+    def run_hung(self, mode):
+        with tempfile.TemporaryDirectory() as t:
+            pidfile = os.path.join(t, "grandchild.pid")
+            script = os.path.join(t, "oracle.py")
+            Path(script).write_text(HANG)
+            t0 = time.monotonic()
+            res, err, code = realsite_board.run_json([sys.executable, script, mode, pidfile], timeout=2)
+            took = time.monotonic() - t0
+            gpid = int(Path(pidfile).read_text())
+        self.addCleanup(lambda: alive(gpid) and os.kill(gpid, 9))
+        return res, err, took, gpid
+
+    def test_a_timed_out_oracle_leaves_no_detached_child(self):
+        res, err, took, gpid = self.run_hung("plain")
+        self.assertIsNone(res)
+        self.assertEqual(err, "killed after 2s")
+        time.sleep(0.3)
+        self.assertFalse(alive(gpid), "the oracle's detached child (Chrome) outlived the timeout")
+
+    def test_an_oracle_that_ignores_sigterm_is_killed_and_its_child_too(self):
+        res, err, took, gpid = self.run_hung("ignores-term")
+        self.assertEqual(err, "killed after 2s")
+        time.sleep(0.3)
+        self.assertFalse(alive(gpid))
+        self.assertLess(took, 2 + realsite_board.ORACLE_TERM_GRACE_S + 5)
+
+    def test_sigterm_comes_first_so_the_oracle_can_close_its_browser(self):
+        res, err, took, gpid = self.run_hung("cleans-up-on-term")
+        self.assertEqual(err, "killed after 2s")
+        self.assertFalse(alive(gpid))
+        self.assertLess(took, 2 + 3, "the oracle exited on SIGTERM; no need to wait out the grace period")
+
+    def test_a_normal_run_still_returns_its_json(self):
+        res, err, code = realsite_board.run_json([sys.executable, "-c", "print('x'); print('{\"a\": 1}')"], timeout=20)
+        self.assertEqual((res, err, code), ({"a": 1}, None, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

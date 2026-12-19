@@ -29,6 +29,10 @@
 #     the last "runner start pid N" is a live aftermath_runner.sh (R2 6414741510 on #2056: a runner killed, hung up
 #     or lost to a reboot writes no "runner stop", and after a reboot its pid may be another process's). Each poll
 #     reads the log's last 200 lines, not the whole file;
+#     ... except what the running gate waits on (GATE-PREREQ-LANE 2026-12-18: a batch gate waits on its own lane
+#     check, sgNNN, so holding it stalled both). The gate's job writes the names of the lane jobs it waits on, one per
+#     line, into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
+#     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
@@ -45,6 +49,7 @@ Q="$GATE_QUEUE_DIR/lanes"; R="$Q/running"; D="$GATE_QUEUE_DIR/done"; L="$Q/lanes
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
 SERIAL_LOG="$GATE_QUEUE_DIR/runner.log"; GATE_JOBS=${AFTERMATH_LANES_GATE_JOBS:-a-gate*}
+GATE_WAITS="$Q/gate-waits"   # <gate job name>: the lane jobs that gate waits on, one name per line
 mkdir -p "$R" "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # LANE-FD-LIMIT: jobs inherit this runner's open-file limit. A macOS login shell has 256, and the engine's loopback
@@ -66,6 +71,13 @@ timed_holds() {   # 0 if a live timed run holds or waits for the machine
   return 1
 }
 SERIAL_PID=""   # the pid of the serial runner's last "runner start", kept between polls
+SERIAL_READ_SIZE=""   # runner.log's size when the whole log was last read for its newest start
+serial_runner_alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -ww -o command= -p "$1" 2>/dev/null | grep -q 'aftermath_runner\.sh'; }
+serial_log_size() { wc -c < "$SERIAL_LOG" 2>/dev/null | tr -d ' '; }
+serial_start_pid() {   # the whole log read for its newest "runner start pid N" (into SERIAL_PID), and its size noted
+  SERIAL_READ_SIZE=$(serial_log_size)
+  SERIAL_PID=$(sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' "$SERIAL_LOG" 2>/dev/null | tail -1)
+}
 GATE_JOB=""     # set by gate_job_running: the batch gate the serial runner is running
 # Called in this shell, never in $(...): a subshell would lose SERIAL_PID and read the whole log every poll
 # (delta R2 6414930895 on #2056). The gate's name comes back in GATE_JOB.
@@ -76,7 +88,7 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
   p=$(printf '%s\n' "$recent" | sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' | tail -1)
   if [ -n "$p" ]; then SERIAL_PID=$p
   elif [ -z "$SERIAL_PID" ]; then   # once, when the start is older than the tail: read the whole log for it
-    SERIAL_PID=$(sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' "$SERIAL_LOG" 2>/dev/null | tail -1)
+    serial_start_pid
   fi
   last=$(printf '%s\n' "$recent" | grep -E '^\[[^]]*\] (run |done |runner start|runner stop)' | tail -1)
   case $last in *"] run "*) n=${last#*] run } ;; *) return 1 ;; esac
@@ -84,9 +96,24 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
   case $n in $GATE_JOBS) ;; *) return 1 ;; esac
   grep -q '^EXIT ' "$GATE_QUEUE_DIR/done/$n.log" 2>/dev/null && return 1
   # The runner that started it must still be running: a dead pid, or one reused by another process, holds nothing.
-  [ -n "$SERIAL_PID" ] && kill -0 "$SERIAL_PID" 2>/dev/null || return 1
-  ps -ww -o command= -p "$SERIAL_PID" 2>/dev/null | grep -q 'aftermath_runner\.sh' || return 1
+  # A cached pid that is dead may be stale: the runner restarted and its new start scrolled out of the tail before
+  # this poll (R2 6415070282 on #2056), however long ago the dead pid was first seen (R2 6419897941 on #2061). Only
+  # runners write the log, so when it has grown since the whole log was last read, it is read again; a dead runner
+  # with nothing after it costs one read in all (the first poll's read counts).
+  if ! serial_runner_alive "$SERIAL_PID" && [ "$(serial_log_size)" != "$SERIAL_READ_SIZE" ]; then
+    serial_start_pid
+  fi
+  serial_runner_alive "$SERIAL_PID" || return 1
   GATE_JOB=$n
+}
+gate_wanted() {   # prints the first queued lane job the running gate ($GATE_JOB) names as one it waits on; 1 if none
+  local f="$GATE_WAITS/$GATE_JOB" w
+  [ -n "$GATE_JOB" ] && [ -r "$f" ] || return 1
+  while read -r w; do
+    case $w in ''|*/*|.*) continue ;; esac   # a bare job name only
+    [ -e "$Q/$w.cmd" ] && { echo "$Q/$w.cmd"; return 0; }
+  done < "$f"
+  return 1
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
   sysctl -n vm.loadavg | awk -v max="$LOAD_MAX" '{ exit !($2 + 0 >= max + 0) }'
@@ -148,7 +175,13 @@ while :; do
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run holds or waits for the machine"
-    [ -z "$why" ] && gate_job_running && why="gate job $GATE_JOB is running"
+    if [ -z "$why" ] && gate_job_running; then
+      if wanted=$(gate_wanted); then
+        next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
+      else
+        why="gate job $GATE_JOB is running"
+      fi
+    fi
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
