@@ -416,6 +416,11 @@ async fn serve_chain(log: Arc<Mutex<Vec<(u16, String, Option<String>)>>>) -> u16
 /// cors mode and returns what each redirected request carried: `(origin letter, method, Origin)`, with the
 /// page's origin written `A`, the other `B`.
 async fn cors_chain(start: char, hops: &[(u16, char)]) -> Vec<(char, String, String)> {
+    cors_chain_with(Method::POST, start, hops).await
+}
+
+/// [`cors_chain`] with the request's method.
+async fn cors_chain_with(method: Method, start: char, hops: &[(u16, char)]) -> Vec<(char, String, String)> {
     let log = Arc::new(Mutex::new(Vec::new()));
     let a = serve_chain(log.clone()).await;
     let b = serve_chain(log.clone()).await;
@@ -432,7 +437,7 @@ async fn cors_chain(start: char, hops: &[(u16, char)]) -> Vec<(char, String, Str
     let url = format!("http://{}/{path}", host(start));
     let response = timeout(
         Duration::from_secs(5),
-        Client::new().unwrap().request_with_hooks(Method::POST, &url, headers, Some(Bytes::from_static(b"a=1")), hooks),
+        Client::new().unwrap().request_with_hooks(method, &url, headers, Some(Bytes::from_static(b"a=1")), hooks),
     )
     .await
     .expect("request hung")
@@ -488,4 +493,15 @@ async fn the_cors_chains_that_already_match_chrome_still_do() {
         rows(&[('B', "GET", "A"), ('A', "GET", "null")]),
         "B > 302 B > 302 A"
     );
+}
+
+#[tokio::test]
+async fn a_cors_put_delete_or_patch_redirected_307_or_308_in_its_own_origin_keeps_its_origin() {
+    // #2068 R1 6423985552: Fetch §4.6 (and `ScriptNetPolicy`, rustkit-net policy.rs) sends Origin on every
+    // request whose method is not GET or HEAD, a same-origin one included: a 307/308 keeps the method, so it
+    // keeps the Origin. Run by `cargo test -p rustkit-http --lib`.
+    assert_eq!(cors_chain_with(Method::PUT, 'A', &[(307, 'A')]).await, rows(&[('A', "PUT", "A")]), "PUT A > 307 A");
+    assert_eq!(cors_chain_with(Method::DELETE, 'A', &[(308, 'A')]).await, rows(&[('A', "DELETE", "A")]), "DELETE A > 308 A");
+    assert_eq!(cors_chain_with(Method::PATCH, 'A', &[(307, 'A')]).await, rows(&[('A', "PATCH", "A")]), "PATCH A > 307 A");
+    assert_eq!(cors_chain_with(Method::POST, 'A', &[(307, 'A')]).await, rows(&[('A', "POST", "A")]), "POST A > 307 A");
 }
