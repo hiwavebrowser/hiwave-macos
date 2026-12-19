@@ -99,8 +99,9 @@ pub fn str_url_for_log(text: &str) -> String {
 /// The Referer a request sends: its referrer as its policy allows for its URL (never the raw referrer URL).
 /// CORS-HOP-STOP: the check every redirect of a CORS request (cors mode, with an `Origin`) must pass before it is
 /// followed (Fetch §4.4: a cors request's every response is CORS-checked once it has left its origin). A hop in
-/// the request's own origin, still sent that origin, needs none; any other is checked against the `Origin` it was
-/// sent (`null` once a hop tainted it). `None` for every other request.
+/// the request's own origin, made for that origin, needs none; any other is checked against the Origin its chain
+/// gives it (`rustkit_http::hop_origin`: `null` once a hop tainted it; a same-origin GET that went without the
+/// header is still untainted, #2068 R1). `None` for every other request.
 /// #1967 R1: a `same-origin` request's cookies, judged on every hop as Fetch does: sent while every hop so far is
 /// in the request's origin (its document's), and on no hop once one has left it (the response is no longer
 /// `basic`). `None` (the client's jar decides alone) for a navigation, an `include` or an `omit` request:
@@ -129,8 +130,7 @@ fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     }
     let initiator = request.headers.get(http::header::ORIGIN)?.to_str().ok()?.to_string();
     let include = request.credentials == CredentialsMode::Include;
-    Some(std::sync::Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
-        let origin = sent.get(http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("null");
+    Some(std::sync::Arc::new(move |url: &Url, origin: &str, response: &HeaderMap| {
         if origin != "null" && url.origin().ascii_serialization() == initiator {
             return Ok(());
         }
@@ -980,17 +980,23 @@ impl ResourceLoader {
                 let mut chain: Vec<(Url, StatusCode)> = Vec::new();
                 let mut chain_headers: Vec<HeaderMap> = Vec::new();
                 // A cors request's Origin across the chain, as the HTTP client keeps it live (ORIGIN-REDIRECT-CHAIN).
-                let mut origin_chain = if fetch_metadata::mode(&request) == "cors" {
-                    rustkit_http::OriginChain::start(&request.headers, &request.url)
-                } else {
-                    None
-                };
+                // It starts from the first hop's headers once Fetch Metadata has set them (a font's Origin is the
+                // page's, set there), as live (#2068 R1).
+                let cors = fetch_metadata::mode(&request) == "cors";
+                let mut origin_chain: Option<rustkit_http::OriginChain> = None;
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
                     // Fetch Metadata against the original URL, as live: past this point `req.url` is the
                     // loopback proxy, and `apply` keeps what is set here.
                     fetch_metadata::apply(&current, &mut req.headers);
+                    if cors && chain.is_empty() {
+                        origin_chain = rustkit_http::OriginChain::start(&req.headers, &current.url);
+                    } else if origin_chain.is_some() && !current.headers.contains_key(http::header::ORIGIN) {
+                        // The chain sends no Origin on this hop (a GET still in the request's origin): Fetch
+                        // Metadata must not put the page's back.
+                        req.headers.remove(http::header::ORIGIN);
+                    }
                     let site = fetch_metadata::site_of(&req.headers).unwrap_or(rustkit_http::fetch_site::CROSS_SITE);
                     let orig_url_str = req.url.to_string();
                     if let Ok(val) = HeaderValue::try_from(orig_url_str.as_str()) {
@@ -1034,7 +1040,7 @@ impl ResourceLoader {
                             // CORS-HOP-STOP, as the HTTP client does live: a hop that fails a CORS request's
                             // check ends the chain before its target is asked.
                             if let Some(check) = cors_hop_check(&request) {
-                                check(&current.url, &sent, &response.headers)
+                                check(&current.url, &rustkit_http::hop_origin(origin_chain.as_ref(), &sent), &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
                             // Each hop keeps the origin restriction (the WPT harness): before hops were

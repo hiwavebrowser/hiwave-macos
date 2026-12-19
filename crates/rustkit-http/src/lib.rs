@@ -63,11 +63,21 @@ pub type RefererRule = Arc<dyn Fn(&Url) -> Option<String> + Send + Sync>;
 /// origin flag): `null` once a hop leaves the current URL's origin while the request's origin is not that
 /// current origin, and `null` stays `null`; otherwise the request's origin. Chrome 148,
 /// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json.
-/// A check on each redirect response before it is followed: the hop's URL, the headers the request
-/// sent it, and the redirect's own headers. `Err` stops the chain there with
+/// A check on each redirect response before it is followed: the hop's URL, the Origin the request was made
+/// for at that hop ([`hop_origin`]: its chain's, `null` once tainted), and the redirect's own headers. `Err` stops the chain there with
 /// [`HttpError::RedirectRefused`]: rustkit-net's CORS check on a CORS request (CORS-HOP-STOP; Fetch §4.4
 /// HTTP-redirect fetch checks each response of a cors request).
-pub type HopCheck = Arc<dyn Fn(&Url, &HeaderMap, &HeaderMap) -> Result<(), String> + Send + Sync>;
+pub type HopCheck = Arc<dyn Fn(&Url, &str, &HeaderMap) -> Result<(), String> + Send + Sync>;
+
+/// The Origin a hop's CORS check judges (#2068 R1 6423985552): the chain's when the request has one (a cors
+/// GET within its own origin goes without the header, and is still untainted), else the header the hop sent,
+/// else `null`.
+pub fn hop_origin(chain: Option<&OriginChain>, sent: &HeaderMap) -> String {
+    match chain {
+        Some(chain) => chain.value().to_string(),
+        None => sent.get(http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("null").to_string(),
+    }
+}
 
 /// Whether a hop sends and keeps cookies, asked once per hop in order (#1967 R1: Fetch judges a request's
 /// credentials mode on every hop). Only consulted with a jar.
@@ -164,7 +174,10 @@ pub fn redirect_request(
     // A cors request's Origin for the next hop (see `OriginChain`): `Some(value)` to send, `None` to send none.
     let chain_origin = |method: &Method| {
         chain.as_deref().map(|c| {
-            (method == Method::POST || c.cross()).then(|| HeaderValue::from_str(c.value()).ok()).flatten()
+            // Fetch: any method but GET and HEAD sends Origin, a same-origin one included (#2068 R1).
+            (!matches!(*method, Method::GET | Method::HEAD) || c.cross())
+                .then(|| HeaderValue::from_str(c.value()).ok())
+                .flatten()
         })
     };
     if (method == Method::GET || method == Method::HEAD) && body.is_none() {
@@ -943,7 +956,8 @@ impl Client {
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
                 // CORS-HOP-STOP: a hop the check refuses ends the chain; its target is never asked.
                 if let Some(check) = &hooks.check {
-                    check(&url, &headers, &response.headers).map_err(HttpError::RedirectRefused)?;
+                    check(&url, &hop_origin(chain.as_ref(), &headers), &response.headers)
+                        .map_err(HttpError::RedirectRefused)?;
                 }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
