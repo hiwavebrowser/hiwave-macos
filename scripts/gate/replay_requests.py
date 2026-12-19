@@ -13,7 +13,8 @@ every arm made the same requests and was served the same answers:
     the recording does not hold; a /generate_204 probe is 204, as the server answers it;
   * a MISS is keyed by its URL after the server's own normalisation, with one change: a query parameter's value is
     dropped when the base runs sent different sets of values for that method, host, path and parameter, as clocks
-    and random ids in beacons do (see volatile_params; with one base run nothing is dropped). Every other value is
+    and random ids in beacons do, and also for that sub-request's stable parameters such as op= (see Volatility;
+    with one base run nothing is dropped). Every other value is
     kept exactly, so two unrecorded requests for different ids, files or redirect targets never merge, even when every
     base run calls the endpoint with several ids. The parameters dropped are printed.
 
@@ -55,41 +56,89 @@ def _split(raw: str) -> tuple[str, str, list[tuple[str, str]]]:
     return "%s://%s%s" % (parts.scheme, parts.netloc, parts.path), parts.query, parse_qsl(parts.query, keep_blank_values=True)
 
 
-def volatile_params(base_logs: list[list[dict]]) -> set[tuple[str, str, str]]:
-    """(method, location, parameter) whose values differ between base runs: a clock or a random id.
-
-    Each base run gives, per (method, location, parameter), the set of values it sent: one entry per request, the
-    tuple of that request's values for the name (so `?id=1&id=2` is the one entry ("1", "2")). A parameter is volatile
-    only when two or more base runs sent it and their sets differ. Several values that every run sends alike (an
-    endpoint called with id=1 and id=2 each time) are stable, so a different value in another arm stays visible. With
-    one base run there is no evidence of variance and nothing is dropped, which errs toward BEYOND, never toward hiding;
-    a parameter only one base run sent is kept exactly for the same reason.
-    """
-    per_run = []
-    for log in base_logs:
-        values: dict[tuple[str, str, str], set[tuple[str, ...]]] = collections.defaultdict(set)
-        for r in log:
-            loc, _, pairs = _split(r.get("raw_url") or r["url"])
-            by_name: dict[str, list[str]] = collections.defaultdict(list)
-            for name, value in pairs:
-                by_name[name].append(value)
-            for name, vals in by_name.items():
-                values[(r["method"].upper(), loc, name)].add(tuple(vals))
-        per_run.append(values)
-    volatile = set()
+def _differing(per_run: list[dict]) -> set:
+    """Keys whose value sets differ between two or more base runs that have them."""
+    out = set()
     for key in set().union(*per_run) if per_run else ():
         sets = [run[key] for run in per_run if key in run]
         if len(sets) > 1 and any(s != sets[0] for s in sets[1:]):
-            volatile.add(key)
-    return volatile
+            out.add(key)
+    return out
 
 
-def miss_key(method: str, raw: str, volatile: set[tuple[str, str, str]]) -> str:
-    """The normalised URL with the values of the base-volatile parameters dropped; every other value kept exactly."""
+def _by_name(pairs: list[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
+    by_name: dict[str, list[str]] = collections.defaultdict(list)
+    for name, value in pairs:
+        by_name[name].append(value)
+    return {k: tuple(v) for k, v in by_name.items()}
+
+
+class Volatility:
+    """Which parameter values the base runs disagree on, per sub-request.
+
+    First pass, per (method, location, parameter): each base run gives the set of values it sent, one entry per
+    request (the tuple of that request's values for the name, so `?id=1&id=2` is the one entry ("1", "2")). A parameter
+    whose sets differ between two or more base runs is a candidate.
+    Second pass, for the candidates only: the key also carries the request's values for the parameters the first pass
+    found stable (its context, e.g. op=delete). The value is dropped only when the sets differ between base runs for
+    that context too. So on an endpoint multiplexed on op=, an id that varies for op=list does not hide the id of an
+    op=delete (R2 6420158257); a beacon clock stays dropped, because its stable parameters are alike in every run.
+    With one base run there is no evidence of variance and nothing is dropped, which errs toward BEYOND, never toward
+    hiding; a parameter or context only one base run sent is kept exactly for the same reason.
+    """
+
+    def __init__(self, base_logs: list[list[dict]]):
+        reqs = [[(r["method"].upper(),) + _split(r.get("raw_url") or r["url"])[::2] for r in log] for log in base_logs]
+        first = []
+        for log in reqs:
+            values = collections.defaultdict(set)
+            for method, loc, pairs in log:
+                for name, vals in _by_name(pairs).items():
+                    values[(method, loc, name)].add(vals)
+            first.append(values)
+        self.first = _differing(first)
+        second = []
+        for log in reqs:
+            values = collections.defaultdict(set)
+            for method, loc, pairs in log:
+                ctx = self.context(method, loc, pairs)
+                for name, vals in _by_name(pairs).items():
+                    if (method, loc, name) in self.first:
+                        values[(method, loc, name, ctx)].add(vals)
+            second.append(values)
+        self.second = _differing(second)
+
+    def context(self, method: str, loc: str, pairs: list[tuple[str, str]]) -> tuple:
+        """The request's values for its parameters the first pass found stable, sorted."""
+        return tuple(sorted((n, v) for n, v in _by_name(pairs).items() if (method, loc, n) not in self.first))
+
+    def drops(self, method: str, loc: str, name: str, pairs: list[tuple[str, str]]) -> bool:
+        return (method, loc, name) in self.first and (method, loc, name, self.context(method, loc, pairs)) in self.second
+
+    def __contains__(self, key) -> bool:   # (method, location, parameter): dropped in at least one context
+        return any(k[:3] == tuple(key) for k in self.second)
+
+    def __len__(self) -> int:
+        return len(self.second)
+
+    def labels(self) -> list[str]:
+        return sorted("%s %s %s%s" % (m, loc, name, "[%s]" % "&".join("%s=%s" % (n, "|".join(v)) for n, v in ctx) if ctx else "")
+                      for m, loc, name, ctx in self.second)
+
+
+def volatile_params(base_logs: list[list[dict]]) -> Volatility:
+    """The base runs' volatility (see Volatility)."""
+    return Volatility(base_logs)
+
+
+def miss_key(method: str, raw: str, volatile: Volatility | None) -> str:
+    """The normalised URL with the values the base runs disagree on dropped; every other value kept exactly."""
     loc, query, pairs = _split(raw)
     if not query:
         return "MISS-KEY " + loc
-    q = [name if (method.upper(), loc, name) in volatile else "%s=%s" % (name, value) for name, value in pairs]
+    m = method.upper()
+    q = [name if volatile is not None and volatile.drops(m, loc, name, pairs) else "%s=%s" % (name, value)
+         for name, value in pairs]
     return "MISS-KEY %s?%s" % (loc, "&".join(q))
 
 
@@ -102,7 +151,7 @@ def compared_headers(headers: dict) -> tuple:
     return tuple(sorted(keep))
 
 
-def rows_for_arm(requests: list[dict], har: dict | None, volatile: set[tuple[str, str, str]] = frozenset()) -> list[Row]:
+def rows_for_arm(requests: list[dict], har: dict | None, volatile: Volatility | None = None) -> list[Row]:
     """One row per logged request, in log order, with the status the replay server served it."""
     archive = replay_server.HarArchive(har) if har is not None else None
     rows = []
@@ -209,8 +258,9 @@ def main(argv: list[str]) -> int:
         print("%s: %s%s" % (site, ", ".join("%s %d req (%d miss)" % (k, len(v), sum(1 for r in v if r[2] == "MISS"))
                                             for k, v in arms.items()), "" if har else " (no HAR: statuses unknown)"))
         if volatile:
-            print("  values dropped (they differ between or within base runs): %s" % "; ".join(
-                sorted("%s %s %s" % k for k in volatile)[:12]) + (" ... %d in all" % len(volatile) if len(volatile) > 12 else ""))
+            labels = volatile.labels()
+            print("  values dropped (they differ between base runs): %s" % "; ".join(labels[:12])
+                  + (" ... %d in all" % len(labels) if len(labels) > 12 else ""))
         ok, lines = judge(arms)
         print("\n".join(lines))
         all_ok = all_ok and ok
