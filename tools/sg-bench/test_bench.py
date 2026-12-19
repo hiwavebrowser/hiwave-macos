@@ -79,6 +79,30 @@ class Bench(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_bench()
 
+    def test_aftermath_floor_is_150_gb(self):
+        self.assertEqual(bench.AFTERMATH_MIN_FREE_GB, 150)
+        self.assertEqual(bench.default_min_free_gb("aftermath"), 150)
+        self.assertEqual(bench.default_min_free_gb("busybee"), bench.DEFAULT_MIN_FREE_GB)
+
+    def test_prune_old_results_enforces_7_day_retention(self):
+        import time
+
+        self.assertEqual(bench.RETENTION_DAYS, 7)
+        old = self.dir / "old.jsonl"
+        fresh = self.dir / "fresh.jsonl"
+        other = self.dir / "keep.txt"
+        old.write_text("{}\n")
+        fresh.write_text("{}\n")
+        other.write_text("hi\n")
+        past = time.time() - 8 * 86400
+        os.utime(old, (past, past))
+        os.utime(other, (past, past))
+        removed = bench.prune_old_results(self.dir, retention_days=7)
+        self.assertEqual([pathlib.Path(p).name for p in removed], ["old.jsonl"])
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(other.exists())
+
 
 class Table(unittest.TestCase):
     def results(self, rows):

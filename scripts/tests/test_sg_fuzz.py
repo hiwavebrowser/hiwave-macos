@@ -175,6 +175,16 @@ class Minimize(unittest.TestCase):
         small = sg_fuzz.repro_text("keep-left\nnoise", lambda text: "keep-left" in text.splitlines())
         self.assertEqual(small, "keep-left")
 
+    def test_corpus_cap_refuses_when_directory_would_exceed_2gb(self):
+        self.assertEqual(sg_fuzz.CORPUS_CAP_BYTES, 2 * 1024 * 1024 * 1024)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "cases.json"
+            out.write_bytes(b"x" * 100)
+            self.assertIsNone(sg_fuzz.check_corpus_cap(out, 50, cap_bytes=200))
+            reason = sg_fuzz.check_corpus_cap(out, 150, cap_bytes=200)
+            self.assertIsNotNone(reason)
+            self.assertIn("cap", reason)
+
 
 if __name__ == "__main__":
     unittest.main()
