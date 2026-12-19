@@ -88,20 +88,26 @@ class Bench(unittest.TestCase):
         import time
 
         self.assertEqual(bench.RETENTION_DAYS, 7)
-        old = self.dir / "old.jsonl"
-        fresh = self.dir / "fresh.jsonl"
+        old = self.dir / "sg-old.jsonl"
+        fresh = self.dir / "sg-fresh.jsonl"
         other = self.dir / "keep.txt"
+        unrelated = self.dir / "other.jsonl"
         old.write_text("{}\n")
         fresh.write_text("{}\n")
         other.write_text("hi\n")
+        unrelated.write_text("{}\n")
         past = time.time() - 8 * 86400
         os.utime(old, (past, past))
         os.utime(other, (past, past))
-        removed = bench.prune_old_results(self.dir, retention_days=7)
-        self.assertEqual([pathlib.Path(p).name for p in removed], ["old.jsonl"])
+        os.utime(unrelated, (past, past))
+        # Calling bench.main writing to sg-*.jsonl must actually prune stale sg-*.jsonl files.
+        sg_out = self.dir / "sg-run.jsonl"
+        rc = bench.main(["--out", str(sg_out), "--min-free-gb", "0", "--engine", f"fast={engine_command('ok')}", str(self.dir / "a.js")])
+        self.assertEqual(rc, 0)
         self.assertFalse(old.exists())
         self.assertTrue(fresh.exists())
         self.assertTrue(other.exists())
+        self.assertTrue(unrelated.exists())
 
 
 class Table(unittest.TestCase):

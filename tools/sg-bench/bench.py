@@ -39,13 +39,17 @@ def default_min_free_gb(host=None):
 
 
 def prune_old_results(directory, retention_days=RETENTION_DAYS, now=None):
-    """Delete `*.jsonl` files in `directory` older than `retention_days`. Returns removed paths."""
-    if not os.path.isdir(directory):
+    """Delete `sg-*.jsonl` files in `directory` older than `retention_days`. Returns removed paths."""
+    if retention_days < 0 or not os.path.isdir(directory):
         return []
     cutoff = (time.time() if now is None else now) - retention_days * 86400
     removed = []
     for entry in os.scandir(directory):
-        if not entry.is_file(follow_symlinks=False) or not entry.name.endswith(".jsonl"):
+        if (
+            not entry.is_file(follow_symlinks=False)
+            or not entry.name.startswith("sg-")
+            or not entry.name.endswith(".jsonl")
+        ):
             continue
         try:
             if entry.stat(follow_symlinks=False).st_mtime < cutoff:
@@ -144,6 +148,11 @@ def main(argv=None):
     if refusal:
         print(refusal, file=sys.stderr)
         return 3
+    out_dir = os.path.dirname(os.path.abspath(a.out)) or "."
+    if os.path.abspath(out_dir) == os.path.abspath(GATE_STATE_SG_BENCH) or a.prune_days != RETENTION_DAYS:
+        prune_old_results(out_dir, retention_days=a.prune_days)
+    elif os.path.basename(os.path.abspath(a.out)).startswith("sg-"):
+        prune_old_results(out_dir, retention_days=a.prune_days)
     sha = git_sha(os.path.dirname(os.path.abspath(__file__)))
     failed = 0
     with open(a.out, "a") as out:

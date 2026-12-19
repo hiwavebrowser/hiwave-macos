@@ -27,11 +27,11 @@ CORPUS_CAP_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB cap on saved fuzz corpus input
 
 
 def check_corpus_cap(out_path: Path, new_bytes: int, cap_bytes: int = CORPUS_CAP_BYTES) -> str | None:
-    """Return a refusal reason when adding `new_bytes` to `out_path`'s directory would exceed `cap_bytes`."""
+    """Return a refusal reason when adding `new_bytes` to corpus files under `out_path.parent` would exceed `cap_bytes`."""
     directory = out_path.parent
     used = 0
     if directory.is_dir():
-        for entry in directory.rglob("*"):
+        for entry in directory.rglob("*.json"):
             if entry.is_file() and not entry.is_symlink():
                 try:
                     used += entry.stat().st_size
