@@ -142,6 +142,48 @@ class OracleReapTests(unittest.TestCase):
         self.assertIn("ps", buf.getvalue())
         self.assertIn("reap", buf.getvalue())
 
+    def hung_with(self, **patches):
+        """run_json on an oracle that ignores SIGTERM (1 s grace), with realsite_board attributes patched."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            pidfile = os.path.join(t, "grandchild.pid")
+            script = os.path.join(t, "oracle.py")
+            Path(script).write_text("LATE_CHROME = %r\n" % LATE_CHROME + HANG)
+            with mock.patch.object(realsite_board, "ORACLE_TERM_GRACE_S", 1), \
+                    mock.patch.multiple(realsite_board, **patches):
+                try:
+                    out = realsite_board.run_json([sys.executable, script, "ignores-term", pidfile], timeout=1)
+                except RuntimeError as e:
+                    out = e
+            gpid = int(Path(pidfile).read_text())
+        self.addCleanup(lambda: alive(gpid) and (os.kill(gpid, 9)))
+        return out, gpid
+
+    def test_a_ps_failure_after_the_pause_still_kills_the_paused(self):
+        """R2 6421225218 must-fix 1: ps fails once the descendants are paused; the final kill uses the last good
+        table, so nothing is left stopped (state T)."""
+        real, calls = realsite_board._ps_table, []
+        def flaky():
+            calls.append(1)
+            return real() if len(calls) <= 2 else None
+        out, gpid = self.hung_with(_ps_table=flaky)
+        self.assertEqual(out[1], "killed after 1s")
+        time.sleep(0.3)
+        self.assertFalse(alive(gpid), "left behind (stopped) when ps failed after the pause")
+
+    def test_an_error_mid_reap_kills_what_was_paused(self):
+        """R2 6421225218 must-fix 2: an exception after the pause leaves nothing stopped."""
+        real, calls = realsite_board._descendants, []
+        def boom(roots, table):
+            calls.append(1)
+            if len(calls) > 1:
+                raise RuntimeError("mid-reap")
+            return real(roots, table)
+        out, gpid = self.hung_with(_descendants=boom)
+        self.assertIsInstance(out, RuntimeError)
+        time.sleep(0.3)
+        self.assertFalse(alive(gpid), "left behind (stopped) after an error mid-reap")
+
     def test_a_normal_run_still_returns_its_json(self):
         res, err, code = realsite_board.run_json([sys.executable, "-c", "print('x'); print('{\"a\": 1}')"], timeout=20)
         self.assertEqual((res, err, code), ({"a": 1}, None, 0))

@@ -145,16 +145,21 @@ def _descendants(roots, table):
 
 
 def _kill_if_same(procs, sig, table=None):
-    """Send `sig` to each {pid: start time} whose pid still has that start time (it is still that process)."""
+    """Send `sig` to each {pid: start time} whose pid still has that start time (it is still that process), and
+    return the ones signalled. Start times come from ps's lstart, which has 1 s resolution: a pid reused within the
+    same second it was recorded would match, which needs the pid space to wrap inside a second."""
     table = _ps_table() if table is None else table
+    sent = {}
     if table is None:
-        return
+        return sent
     for pid, started in procs.items():
         if pid in table and table[pid][1] == started:
             try:
                 os.kill(pid, sig)
+                sent[pid] = started
             except OSError:
                 pass
+    return sent
 
 
 def _reap(p, grace_s=None):
@@ -165,35 +170,55 @@ def _reap(p, grace_s=None):
       2. Stop (SIGSTOP) every recorded descendant that is still the same process, so none can start another, then
          read the process table again and add the descendants of the recorded ones (a helper started during the
          grace window); repeat until nothing new turns up (R2 6420485748).
-      3. SIGKILL every recorded process that still has its recorded start time; a pid reused since is left alone."""
-    table = _ps_table()
-    tree = _descendants([p.pid], table) if table else {}
-    p.terminate()
+      3. SIGKILL every recorded process that still has its recorded start time in the last process table read; a pid
+         reused since is left alone. A stopped process cannot exit, so its pid cannot be reused: if ps fails after
+         the pause, the last good table still identifies what was paused (R2 6421225218).
+    Whatever happens between the pause and the kill (an exception included), every paused process is SIGKILLed on
+    the way out, or sent SIGCONT if the kill is refused, so nothing is left stopped.
+    Start times are ps's lstart, with 1 s resolution (see _kill_if_same)."""
+    paused, done = {}, False
     try:
-        p.wait(timeout=ORACLE_TERM_GRACE_S if grace_s is None else grace_s)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        p.wait()
-    stop = getattr(signal, "SIGSTOP", None)
-    for _ in range(20):
-        if not tree:
-            break
         table = _ps_table()
-        if table is None:
-            break
-        if stop is not None:
-            _kill_if_same(tree, stop, table)
-            table = _ps_table() or table
-        more = {k: v for k, v in _descendants(list(tree), table).items() if k not in tree}
-        if not more:
-            break
-        tree.update(more)
-    if tree:
-        _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM))
-    # wait, not communicate: a descendant that inherited the pipes would hold them open until it exits
-    for f in (p.stdout, p.stderr):
-        if f is not None:
-            f.close()
+        tree = _descendants([p.pid], table) if table else {}
+        p.terminate()
+        try:
+            p.wait(timeout=ORACLE_TERM_GRACE_S if grace_s is None else grace_s)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        stop = getattr(signal, "SIGSTOP", None)
+        last = table
+        for _ in range(20):
+            if not tree:
+                break
+            fresh = _ps_table()
+            if fresh is None:
+                break
+            last = fresh
+            if stop is not None:
+                paused.update(_kill_if_same(tree, stop, last))
+                last = _ps_table() or last
+            more = {k: v for k, v in _descendants(list(tree), last).items() if k not in tree}
+            if not more:
+                break
+            tree.update(more)
+        if tree and last:
+            _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM), last)
+        done = True
+    finally:
+        if not done:
+            for pid in paused:
+                try:
+                    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                except OSError:
+                    try:
+                        os.kill(pid, getattr(signal, "SIGCONT", signal.SIGTERM))
+                    except OSError:
+                        pass
+        # wait, not communicate: a descendant that inherited the pipes would hold them open until it exits
+        for f in (p.stdout, p.stderr):
+            if f is not None:
+                f.close()
 
 
 def run_json(cmd, timeout, env=None):
