@@ -10,6 +10,11 @@ per job, named for the job's start (UTC, to the second) and last written when th
 when its [start, end] meets the window at all, edges included (both are whole seconds). A job still running
 counts until now (its runner's newest record, recently written, without its closing line).
 
+A job sets a run aside only when it did work inside the run for MIN_OVERLAP_S or more (NIGHTLY-CONTAM-MIN,
+2026-12-18: the 02:00 periodic run threw out five runs, two ~38 min JetStream runs among them, for 2 s jobs that
+cannot move such a score). A shorter one is still found and named, as a note: run.py keeps it in the record's
+`ci_short`, and the command line prints it on stderr without changing its exit.
+
 On a runner with the pre-job hook (`job-started.sh`, which holds a job while a timed run holds gate.busy), a job
 works in two spans: from its arrival to the hook's start (the runner downloads and unpacks the job's actions before
 the hook: actions/runner JobExtension InitializeJob, PrepareActionsAsync), and from the hook's release to its end.
@@ -29,7 +34,8 @@ run "not checked" (set aside by the gate, unscored by report.py) until the setti
 many timed runs were not checked in its summary (gate_busy.sh `gate_ci_unchecked_summary`), so such a day is seen
 the same day.
 
-Exit code: 0 no CI job in the window, 1 one or more (one line each), 2 the records could not be read.
+Exit code: 0 no CI job in the window for MIN_OVERLAP_S or more (shorter ones are "note:" lines on stderr), 1 one
+or more (one line each on stdout), 2 the records could not be read.
 """
 import argparse
 import calendar
@@ -129,6 +135,9 @@ def hook_state(path):
 # seconds, is a job still running: it counts until now. Older than that, it was cut off (a runner that died), and
 # its last write is its end.
 RUNNING_FRESH_S = 120
+# A CI job beside a timed run counts (sets the run aside) only when it did work inside the run for this many
+# seconds or more; a shorter one is a note (NIGHTLY-CONTAM-MIN).
+MIN_OVERLAP_S = 30
 COMPLETED = "Job completed."
 
 
@@ -182,8 +191,8 @@ def spans(diag, start, end, name):
 
 def overlapping(spec, t0, t1):
     """Every CI job that did work in [t0, t1] (epoch seconds), as dicts: runner, log, start, end (the first and last
-    second of its spans that meet the window), spans (those spans). NotChecked when any of the runners' records
-    cannot be read."""
+    second of its spans that meet the window), spans (those spans), overlap_s (the seconds of those spans inside the
+    window). NotChecked when any of the runners' records cannot be read."""
     t0, t1 = int(t0), int(t1 + 0.999)  # the window out to whole seconds, as the records are
     hits = []
     for diag in folders(spec):
@@ -194,8 +203,16 @@ def overlapping(spec, t0, t1):
             # The hook is read only for jobs whose record meets the window, so a check reads a few logs, not all.
             met = [sp for sp in spans(diag, start, end, name) if sp[0] <= t1 and sp[1] >= t0]
             if met:
-                hits.append({"runner": runner, "log": name, "start": met[0][0], "end": met[-1][1], "spans": met})
+                inside = sum(min(sp[1], t1) - max(sp[0], t0) for sp in met)
+                hits.append({"runner": runner, "log": name, "start": met[0][0], "end": met[-1][1], "spans": met,
+                             "overlap_s": inside})
     return sorted(hits, key=lambda h: (h["start"], h["runner"]))
+
+
+def split(hits):
+    """(counted, short): the jobs that did work inside the run for MIN_OVERLAP_S or more, and the rest."""
+    counted = [h for h in hits if h["overlap_s"] >= MIN_OVERLAP_S]
+    return counted, [h for h in hits if h["overlap_s"] < MIN_OVERLAP_S]
 
 
 def describe(hit):
@@ -217,9 +234,12 @@ def main():
     except Exception as e:  # noqa: BLE001  any other failure is "not checked" (2), never a hit (1) or a traceback
         print("ci_windows: not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
-    for hit in hits:
+    counted, short = split(hits)
+    for hit in short:
+        print("note: %s, under %d s beside the run: not counted" % (describe(hit), MIN_OVERLAP_S), file=sys.stderr)
+    for hit in counted:
         print(describe(hit))
-    return 1 if hits else 0
+    return 1 if counted else 0
 
 
 if __name__ == "__main__":
