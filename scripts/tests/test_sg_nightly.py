@@ -244,6 +244,21 @@ class Nightly(unittest.TestCase):
             (gate / "gate.handed").write_text("1", encoding="utf-8")
             self.assertIsNotNone(nightly.check_gate_idle(gate))
 
+    def test_default_gate_dir_reads_gate_busy_sh(self):
+        sys.path.insert(0, str(REPO / "tools" / "sg-diff"))
+        import nightly  # noqa: E402
+
+        old = os.environ.pop("GATE_BUSY_DIR", None)
+        try:
+            self.assertEqual(nightly.default_gate_dir().as_posix(), "/Users/Shared/hiwave-ci")
+            os.environ["GATE_BUSY_DIR"] = "/custom/busy"
+            self.assertEqual(nightly.default_gate_dir().as_posix(), "/custom/busy")
+        finally:
+            if old is None:
+                os.environ.pop("GATE_BUSY_DIR", None)
+            else:
+                os.environ["GATE_BUSY_DIR"] = old
+
 
 if __name__ == "__main__":
     unittest.main()

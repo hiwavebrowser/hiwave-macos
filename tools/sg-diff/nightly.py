@@ -24,9 +24,23 @@ from sg_diff import compare_programs
 from triage import report
 
 REPO = Path(__file__).resolve().parents[2]
+GATE_BUSY_SH = REPO / "scripts" / "gate" / "gate_busy.sh"
+GATE_BUSY_DIR_RE = re.compile(r"^GATE_BUSY_DIR=\$\{GATE_BUSY_DIR:-([^}]+)\}", re.MULTILINE)
 DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DEFAULT_KEEP = 14
 DEFAULT_BUILD_JOBS = 4
+
+
+def default_gate_dir() -> Path:
+    """Resolve GATE_BUSY_DIR from env or `scripts/gate/gate_busy.sh` (single source of truth)."""
+    env = os.environ.get("GATE_BUSY_DIR")
+    if env:
+        return Path(env)
+    if GATE_BUSY_SH.is_file():
+        m = GATE_BUSY_DIR_RE.search(GATE_BUSY_SH.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            return Path(m.group(1).strip())
+    raise RuntimeError(f"cannot resolve GATE_BUSY_DIR from env or {GATE_BUSY_SH}")
 
 
 def default_left() -> list[str]:
@@ -48,8 +62,12 @@ def outside_repo(path: Path) -> bool:
 
 
 def check_gate_idle(gate_dir: Path | None = None) -> str | None:
-    """Return a refusal reason if `gate.busy` or `gate.handed` exists in `gate_dir`."""
-    root = gate_dir if gate_dir is not None else Path(os.environ.get("GATE_STATE_DIR") or Path.home() / "Repos" / "gate-state")
+    """Return a refusal reason if `gate.busy` or `gate.handed` exists in `gate_dir`.
+
+    Note: batch gates do not raise `gate.busy`; schedule the nightly build as an
+    aftermath lane job so it automatically yields to every gate.
+    """
+    root = gate_dir if gate_dir is not None else default_gate_dir()
     for marker in ("gate.busy", "gate.handed"):
         if (root / marker).exists():
             return f"gate marker present: {root / marker}"
