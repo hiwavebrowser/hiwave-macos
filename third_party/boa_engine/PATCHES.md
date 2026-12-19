@@ -35,6 +35,7 @@ on a stale index or a `## Patch` section here.
 - [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [escaped-class-modifiers](patches/escaped-class-modifiers.md): escaped class-element modifiers are names (`escaped-class-modifiers`)
+- [escaped-get-set-fields](patches/escaped-get-set-fields.md): escaped get and set are class field names (`escaped-get-set-fields`)
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)
 - [eval-order](patches/eval-order.md): a left operand is read before the right one can assign (`eval-order`)
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
