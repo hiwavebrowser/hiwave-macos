@@ -56,6 +56,8 @@ class Hook(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
                 p.wait()
+            if p.stdout is not None:
+                p.stdout.close()
         try:
             os.killpg(self.holder.pid, signal.SIGKILL)   # the holder's own group: its sleep child too
         except (ProcessLookupError, PermissionError):
@@ -171,18 +173,26 @@ class Hook(unittest.TestCase):
         """R2 6396948391: a pid reused by a shell started after gate.handed was written is not the timed run."""
         self.mark("gate.handed", age_s=3 * 60)       # written 3 min ago; the holder (a bash) started just now
         self.assertTrue(self.finishes(self.start(CI_STARVE_MIN=2), 3))
-        later = self.mark("gate.handed")              # and a bash started 2 s after a fresh marker
-        os.utime(later, (time.time() - 3, time.time() - 3))
         fresh = subprocess.Popen(["bash", "-c", "sleep 300; :"], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.procs.append(fresh)
-        self.mark("gate.handed", pid=fresh.pid, age_s=3)
+        self.mark("gate.handed", pid=fresh.pid, age_s=3)   # a bash started 2-3 s after the marker was written
         self.assertTrue(self.finishes(self.start(CI_STARVE_MIN=0), 3))
         os.killpg(fresh.pid, signal.SIGKILL)
 
     def test_an_old_gate_handed_with_a_dead_holder_does_not_hold_ci(self):
         self.mark("gate.handed", pid=self.dead_pid(), age_s=90 * 60)
         self.assertTrue(self.finishes(self.start(), 3))
+
+    def test_a_new_job_during_a_starved_runs_settle_yields_at_once(self):
+        """R1 6412787729 nit: gate.busy up (the settle) and gate.handed 20+ min old: a new job yields (ci.yield.*)
+        on its first poll, never ci.waiting.*, which would send the timed run back for one more settle."""
+        self.mark("gate.busy")
+        self.starving()
+        p = self.start(CI_STARVE_MIN=0)
+        self.assertTrue(self.waits(p))
+        self.assertEqual(self.lock("ci.waiting."), [])
+        self.assertEqual(len(self.lock("ci.yield.")), 1)
 
     def test_a_yielder_keeps_its_marker_when_the_timed_run_takes_gate_busy(self):
         handed = self.starving()
@@ -199,16 +209,17 @@ class Hook(unittest.TestCase):
         self.assertEqual(self.lock("ci.busy."), ["ci.busy.7.build"])
 
     def test_a_waiter_that_switches_to_yielding_drops_ci_waiting(self):
-        """R2 6396645373: a job waiting on gate.busy, then gate.busy comes down (the settle backed off) while
-        gate.handed is 20+ min old. The job yields, and must not leave its ci.waiting.K behind: the gate's quiet
-        check counts it, so the timed run would wait on the job that is waiting for it, until the CI cap."""
-        handed = self.starving()
+        """R2 6396645373: a job waiting on gate.busy, then gate.handed reaches 20+ min (the timed run is starved).
+        The job switches to yielding on its next poll (starved is checked before gate.busy), and must not leave its
+        ci.waiting.K behind: the gate's quiet check counts it, so the timed run would wait on the job that is
+        waiting for it, until the CI cap. gate.busy then comes down (the settle backed off) and the job still yields."""
         busy = self.mark("gate.busy")
         p = self.start(CI_STARVE_MIN=0)
         self.assertTrue(self.waits(p))
         self.assertEqual(len(self.lock("ci.waiting.7.build.")), 1)
+        handed = self.starving()           # gate.handed ages: the timed run now counts as starved, so the job yields
         busy.unlink()
-        self.assertTrue(self.waits(p, 1.5), "gate.handed is 20+ min old: the job now yields")
+        self.assertTrue(self.waits(p, 1.5), "gate.handed is 20+ min old: the job yields, also with gate.busy down")
         self.assertEqual(self.lock("ci.waiting."), [], "the switch to yielding takes ci.waiting.K down")
         self.assertEqual(len(self.lock("ci.yield.7.build.")), 1)
         g = gate_side(self.dir, "_gb_any && echo ci || echo quiet; gate_busy_ci_waiting && echo waiting || echo none")
