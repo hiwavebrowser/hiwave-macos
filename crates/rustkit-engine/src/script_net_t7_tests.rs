@@ -129,7 +129,6 @@ fn the_slot_ticket_is_taken_on_the_page_thread_before_any_worker_runs() {
     // before `start_live` returns: the failure is there at once, with no
     // wait, and the page side is already answered. On T7a's head the
     // refusal ran in the task, on a `rustkit-net` thread.
-    use std::future::Future as _;
     let mut rig = rig();
     rig.policy = Arc::new(FetchPolicy::with_limits(
         Url::parse(&format!("http://127.0.0.1:{}/", rig.port)).unwrap(),
