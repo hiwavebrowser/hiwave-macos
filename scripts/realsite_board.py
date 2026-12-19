@@ -209,6 +209,13 @@ def _reap(p, grace_s=None):
         done = True
     finally:
         if not done:
+            # an interrupt before SIGTERM (at the very first ps call): stop the command itself (R2 6421945448)
+            try:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=5)
+            except Exception:
+                pass
             # an interrupt before the first pause: the recorded tree (Chrome) is still running (R2 6421257331)
             if tree and last:
                 try:

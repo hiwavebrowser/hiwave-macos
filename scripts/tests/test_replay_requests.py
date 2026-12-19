@@ -125,6 +125,37 @@ class Rows(unittest.TestCase):
         ok, lines = rr.judge(arms)
         self.assertFalse(ok, lines)
 
+    def test_multiplexer_probes_from_review_6421945448(self):
+        """R2 6421945448 probes (POST to one endpoint multiplexed on op=, with ids and clocks):
+        P7: with three base runs, op sets {list, delete}, {list}, {delete} share values pairwise, so op stays kept
+        (a key is unstable only when every pair of runs' sets is disjoint) and a changed delete id is BEYOND.
+        P4-within: only the list id and the clocks moved; ts's context is built from the parameters kept for that
+        request (repeated until nothing changes), so it is WITHIN, as at #2071."""
+        u = "https://api.example.test/v1?"
+        def r(q):
+            return req(u + q, method="POST")
+        def verdict(bases, head):
+            vol = rr.volatile_params(bases)
+            arms = {"base%d" % (i + 1): rr.rows_for_arm(b, HAR, vol) for i, b in enumerate(bases)}
+            arms["head1"] = rr.rows_for_arm(head, HAR, vol)
+            return "WITHIN" if rr.judge(arms)[0] else "BEYOND"
+        two = [[r("op=list&id=1"), r("op=delete&id=5")], [r("op=list&id=2")]]
+        same = [[r("op=list&id=1"), r("op=delete&id=5")], [r("op=list&id=2"), r("op=delete&id=5")]]
+        clocks = [[r("op=list&id=1&ts=10"), r("op=delete&id=5&ts=11")], [r("op=list&id=2&ts=20"), r("op=delete&id=5&ts=21")]]
+        three = [[r("op=list&id=1"), r("op=delete&id=5")], [r("op=list&id=2")], [r("op=delete&id=5")]]
+        cases = [
+            ("P2", two, [r("op=list&id=3"), r("op=delete&id=9")], "BEYOND"),
+            ("P2-same-delete", two, [r("op=list&id=3"), r("op=delete&id=5")], "WITHIN"),
+            ("P3", same, [r("op=list&id=3"), r("op=delete&id=9")], "BEYOND"),
+            ("P3-only-list-moves", same, [r("op=list&id=3"), r("op=delete&id=5")], "WITHIN"),
+            ("P4", clocks, [r("op=list&id=3&ts=30"), r("op=delete&id=9&ts=31")], "BEYOND"),
+            ("P4-within", clocks, [r("op=list&id=3&ts=30"), r("op=delete&id=5&ts=31")], "WITHIN"),
+            ("P7", three, [r("op=list&id=3"), r("op=delete&id=9")], "BEYOND"),
+            ("P8-clock-3-runs", [[r("ev=a&ts=1")], [r("ev=a&ts=2")], [r("ev=a&ts=3")]], [r("ev=a&ts=4")], "WITHIN"),
+        ]
+        got = {name: verdict(b, h) for name, b, h, _ in cases}
+        self.assertEqual(got, {name: want for name, _, _, want in cases})
+
     def test_with_one_base_run_nothing_is_volatile(self):
         self.assertEqual(len(rr.volatile_params([[beacon(1), beacon(2)]])), 0)
 

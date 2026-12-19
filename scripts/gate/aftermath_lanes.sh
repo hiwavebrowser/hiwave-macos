@@ -109,10 +109,12 @@ gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running
 gate_wanted() {   # prints the first queued lane job the running gate ($GATE_JOB) names as one it waits on; 1 if none
   local f="$GATE_WAITS/$GATE_JOB" w
   [ -n "$GATE_JOB" ] && [ -r "$f" ] || return 1
-  # A last line with no newline still counts; whitespace (a CRLF's "\r", spaces around the name) is stripped, since
-  # job names have none (R2 6420617411 on #2065, R2 6421268322 on #2072).
+  # A last line with no newline still counts; leading and trailing whitespace (a CRLF's "\r", spaces around the
+  # name) is stripped, inner whitespace is kept, so "sg 999" names no job (R2 6420617411 on #2065, R2 6421268322 on
+  # #2072, R2 6421945448 on #2074).
   while IFS= read -r w || [ -n "$w" ]; do
-    w=${w//[[:space:]]/}
+    w=${w#"${w%%[![:space:]]*}"}; w=${w%"${w##*[![:space:]]}"}
+    case $w in *[[:space:]]*) continue ;; esac
     case $w in ''|*/*|.*) continue ;; esac   # a bare job name only
     [ -e "$Q/$w.cmd" ] && { echo "$Q/$w.cmd"; return 0; }
   done < "$f"
