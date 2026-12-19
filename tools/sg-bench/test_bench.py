@@ -82,7 +82,7 @@ class Bench(unittest.TestCase):
     def test_aftermath_floor_is_150_gb(self):
         self.assertEqual(bench.AFTERMATH_MIN_FREE_GB, 150)
         self.assertEqual(bench.default_min_free_gb("aftermath"), 150)
-        self.assertEqual(bench.default_min_free_gb("busybee"), bench.DEFAULT_MIN_FREE_GB)
+        self.assertEqual(bench.default_min_free_gb("other-host"), bench.DEFAULT_MIN_FREE_GB)
 
     def test_prune_old_results_enforces_7_day_retention(self):
         import time
