@@ -1,5 +1,5 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 98557 (95.36%)  not passing 4795
+runs 103352  pass 98563 (95.37%)  not passing 4789
   test/annexB/built-ins                                      414/482     85.89%
   test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
@@ -122,6 +122,6 @@ runs 103352  pass 98557 (95.36%)  not passing 4795
   test/staging/decorators                                     10/14      71.43%
   test/staging/explicit-resource-management                   54/105     51.43%
   test/staging/set-methods                                     6/6      100.00%
-  test/staging/sm                                           2500/2631    95.02%
+  test/staging/sm                                           2506/2631    95.25%
   test/staging/source-phase-imports                            2/4       50.00%
   test/staging/top-level-await                                 1/1      100.00%
