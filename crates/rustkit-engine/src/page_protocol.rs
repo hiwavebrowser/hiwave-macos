@@ -321,7 +321,11 @@ pub enum PageInput {
         /// Window-side routing, if this came from a content surface.
         window: Option<crate::WheelStep>,
     },
+    /// Enter in the focused field, with the modifiers held (#990).
     FormSubmit {
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
         reply: oneshot::Sender<Option<String>>,
     },
     /// The page's own navigation: where to, whether it replaces the entry, and
@@ -914,7 +918,7 @@ impl EndpointSide {
                 reply,
             } => {
                 let submitted = if key_code == 0x0D {
-                    engine.submit_focused_form(view)
+                    engine.submit_focused_form_with(view, ctrl, shift, alt)
                 } else {
                     None
                 };
@@ -1039,8 +1043,8 @@ impl EndpointSide {
                 }
                 self.publish_commit(engine);
             }
-            PageInput::FormSubmit { reply } => {
-                let url = engine.submit_focused_form(view);
+            PageInput::FormSubmit { ctrl, shift, alt, reply } => {
+                let url = engine.submit_focused_form_with(view, ctrl, shift, alt);
                 if let Some(url) = url.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
