@@ -64,6 +64,37 @@ class Rows(unittest.TestCase):
             ok, lines = rr.judge({"base1": a, "base2": a, "head1": b})
             self.assertFalse(ok, (base_q, lines))
 
+    def beyond(self, base, head):
+        vol = rr.volatile_params([base, base])
+        arms = {"base1": rr.rows_for_arm(base, HAR, vol), "base2": rr.rows_for_arm(base, HAR, vol),
+                "head1": rr.rows_for_arm(head, HAR, vol)}
+        return rr.judge(arms)
+
+    def test_several_stable_values_in_every_base_run_are_not_volatile(self):
+        # both base runs fetch id=1 and id=2: the same values each run, so a head id=999 is a new request
+        base = [req("https://api.example.test/item?id=1"), req("https://api.example.test/item?id=2")]
+        ok, lines = self.beyond(base, [req("https://api.example.test/item?id=1"), req("https://api.example.test/item?id=999")])
+        self.assertFalse(ok, lines)
+
+    def test_a_delete_of_another_id_than_the_base_runs_deleted_is_beyond(self):
+        base = [req("https://api.example.test/v1?op=delete&id=1", method="POST"),
+                req("https://api.example.test/v1?op=delete&id=2", method="POST")]
+        head = [req("https://api.example.test/v1?op=delete&id=1", method="POST"),
+                req("https://api.example.test/v1?op=delete&id=3", method="POST")]
+        ok, lines = self.beyond(base, head)
+        self.assertFalse(ok, lines)
+
+    def test_a_repeated_name_in_one_request_is_not_volatile(self):
+        ok, lines = self.beyond([req("https://api.example.test/item?id=1&id=2")], [req("https://api.example.test/item?id=1&id=3")])
+        self.assertFalse(ok, lines)
+
+    def test_with_one_base_run_nothing_is_volatile(self):
+        self.assertEqual(rr.volatile_params([[beacon(1), beacon(2)]]), set())
+
+    def test_a_beacon_clock_that_differs_between_base_runs_with_several_fires_is_dropped(self):
+        vol = rr.volatile_params([[beacon(1), beacon(2)], [beacon(3), beacon(4)]])
+        self.assertIn(("POST", "https://log.example.test/beacon", "ts"), vol)
+
     def test_unrecorded_keys_take_the_servers_url_normalisation(self):
         a = rr.rows_for_arm([req("https://API.example.test:443/v1?op=list")], HAR)
         b = rr.rows_for_arm([req("https://api.example.test/v1?op=list")], HAR)

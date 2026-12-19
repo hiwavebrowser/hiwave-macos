@@ -12,9 +12,10 @@ every arm made the same requests and was served the same answers:
     server makes (fresh per arm, in log order), so it is the entry the server answered with, or MISS for a request
     the recording does not hold; a /generate_204 probe is 204, as the server answers it;
   * a MISS is keyed by its URL after the server's own normalisation, with one change: a query parameter's value is
-    dropped when the base runs (or repeats within one base run) sent different values for that method, host, path
-    and parameter, as clocks and random ids in beacons do. Every other value is kept exactly, so two unrecorded
-    requests for different ids, files or redirect targets never merge. The parameters dropped are printed.
+    dropped when the base runs sent different sets of values for that method, host, path and parameter, as clocks
+    and random ids in beacons do (see volatile_params; with one base run nothing is dropped). Every other value is
+    kept exactly, so two unrecorded requests for different ids, files or redirect targets never merge, even when every
+    base run calls the endpoint with several ids. The parameters dropped are printed.
 
 Not compared: request bodies. The log holds a body_sha256 for POST/PUT/PATCH, but beacon bodies carry clocks and ids,
 so a body change is invisible here; judge body-affecting changes with their own test.
@@ -55,14 +56,32 @@ def _split(raw: str) -> tuple[str, str, list[tuple[str, str]]]:
 
 
 def volatile_params(base_logs: list[list[dict]]) -> set[tuple[str, str, str]]:
-    """(method, location, parameter) for which the base runs sent more than one value: a clock or a random id."""
-    seen: dict[tuple[str, str, str], set[str]] = collections.defaultdict(set)
+    """(method, location, parameter) whose values differ between base runs: a clock or a random id.
+
+    Each base run gives, per (method, location, parameter), the set of values it sent: one entry per request, the
+    tuple of that request's values for the name (so `?id=1&id=2` is the one entry ("1", "2")). A parameter is volatile
+    only when two or more base runs sent it and their sets differ. Several values that every run sends alike (an
+    endpoint called with id=1 and id=2 each time) are stable, so a different value in another arm stays visible. With
+    one base run there is no evidence of variance and nothing is dropped, which errs toward BEYOND, never toward hiding;
+    a parameter only one base run sent is kept exactly for the same reason.
+    """
+    per_run = []
     for log in base_logs:
+        values: dict[tuple[str, str, str], set[tuple[str, ...]]] = collections.defaultdict(set)
         for r in log:
             loc, _, pairs = _split(r.get("raw_url") or r["url"])
+            by_name: dict[str, list[str]] = collections.defaultdict(list)
             for name, value in pairs:
-                seen[(r["method"].upper(), loc, name)].add(value)
-    return {k for k, v in seen.items() if len(v) > 1}
+                by_name[name].append(value)
+            for name, vals in by_name.items():
+                values[(r["method"].upper(), loc, name)].add(tuple(vals))
+        per_run.append(values)
+    volatile = set()
+    for key in set().union(*per_run) if per_run else ():
+        sets = [run[key] for run in per_run if key in run]
+        if len(sets) > 1 and any(s != sets[0] for s in sets[1:]):
+            volatile.add(key)
+    return volatile
 
 
 def miss_key(method: str, raw: str, volatile: set[tuple[str, str, str]]) -> str:
