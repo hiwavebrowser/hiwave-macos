@@ -7,9 +7,8 @@ element name. Boa threw "keyword must not contain escaped characters" for all of
 
 **What.** In `ClassElement::parse` (`boa_parser/.../hoistable/class_decl/mod.rs`) the escaped-`static` and
 escaped-`async` early errors are gone, so those tokens fall through to the name arm; `a\u0073ync value() {}` on one
-line is still a SyntaxError because no `;` separates the two elements. The escaped `get`/`set` error stays except
-when the next token is `*`. Chrome rejects an escaped `get`/`set` before an element name although the spec allows ASI
-there, so 20 test262 files (`escaped-get-*` and `escaped-set-*` ASI cases) keep failing, as they do in Chrome.
+line is still a SyntaxError because no `;` separates the two elements. The escaped `get`/`set` ASI cases are
+`escaped-get-set-fields`.
 
 **Tests.** `crates/rustkit-js/tests/escaped_class_modifiers.rs` (16 cases, Chrome for Testing 148.0.7778.216;
 `docs/diagnostics/2026-12-14/boa-escaped-class-modifiers-probe.mjs`), 4 of 15 differ before and all pass after.
