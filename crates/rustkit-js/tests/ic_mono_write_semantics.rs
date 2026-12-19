@@ -1,5 +1,5 @@
 //! INLINE-CACHE (S0-3), HIWAVE PATCH (ic-mono-write): what a warm write site must still do. Values
-//! from Chrome for Testing 148.0.7778.216 (headless shell, legion5). Runs in `cargo test -p rustkit-js`.
+//! from Chrome for Testing 148.0.7778.216 (headless shell, a Linux lane machine). Runs in `cargo test -p rustkit-js`.
 
 use rustkit_js::{JsRuntime, JsValue};
 

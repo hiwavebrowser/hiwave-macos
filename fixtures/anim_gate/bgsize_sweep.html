@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- ANIM-BLIND-GATES fixture: a background-size sweep under background-clip:text, the shape of wordpress.com's
+     lohpx sweep that #1674 made paint-only (develop before it: one relayout per frame). Synthetic; no site content. -->
+<html><head><style>
+@keyframes sweep { 0% { background-size: 0 100%, auto } 50% { background-size: 180px 100%, auto } 100% { background-size: 0 100%, auto } }
+body { margin: 20px; font: 40px sans-serif; }
+.clip { color: transparent; background: linear-gradient(90deg, #3858e9, #3858e9) -16px 0 / 0 100% no-repeat, linear-gradient(#646970, #646970);
+        -webkit-background-clip: text; background-clip: text; animation: sweep 3s linear infinite; }
+.plain { width: 200px; height: 40px; margin-top: 20px; background: linear-gradient(90deg, #3858e9, #3858e9) 0 0 / 0 100% no-repeat, #eee;
+         animation: sweep 3s linear infinite; }
+</style></head><body><span class="clip">Start, run, grow</span><div class="plain"></div></body></html>

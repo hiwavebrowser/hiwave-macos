@@ -34,7 +34,7 @@ The value at the end of Perf-Dashboard, the last workload:
 |---|---|---|---|---|---|
 | Windows, develop | 1,634 MB | 1,753 MB | 1,200 MB | 140 MB | 22 / 20 / 22 |
 | Windows, develop + #1544, a collection before each sample | 1,609 MB | 1,730 MB | 1,192 MB | 127 MB | 22 / 20 / 22 |
-| Linux (legion5, Talos) | 1,556 MB | - | 1,212 MB | 151 MB | 22 / 20 / 22 |
+| Linux (lane machine, Talos) | 1,556 MB | - | 1,212 MB | 151 MB | 22 / 20 / 22 |
 
 Linux's `MALLOC_ARENA_MAX=2` left RSS and heap unchanged (1,547 MB and 1,217 MB): glibc's arenas
 cost address space, not resident memory.
@@ -82,7 +82,7 @@ The largest steps, Windows and Linux:
 | NewsSite-Nuxt | +73-141 MB |
 
 Attributing that heap is the next step of MEM-SPEEDO. What REALM-LEAK-FIX should change is the
-compounding across iterations; that needs a multi-iteration run, on legion5 and the Mac.
+compounding across iterations; that needs a multi-iteration run, on a Linux lane machine and the Mac.
 
 ## Chrome
 

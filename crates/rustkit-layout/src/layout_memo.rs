@@ -603,7 +603,7 @@ impl LayoutBox {
             || self.context_floats.as_ref().is_some_and(|f| !f.is_empty())
             || !descendants_at_least(self, memo_min_subtree())
         {
-            return self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height);
+            return self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
         }
         let epoch = EPOCH.with(|e| e.get());
         let key = key_for(self, definite_height, margin_context);
@@ -683,7 +683,7 @@ impl LayoutBox {
         // prepared tree, could never match a result recorded under the key taken before it.
         let margin_in = margin_context.clone();
         let shares_in = key.shares_floats;
-        self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height);
+        self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
 
         if verifying {
             count(|c| c.verified += 1);
@@ -851,6 +851,7 @@ fn flex_key(
     positioning_cb: Option<&Dimensions>,
     used_inner_height: Option<f32>,
     resolved: Option<f32>,
+    percent_min: Option<f32>,
 ) -> MemoKey {
     use std::hash::{Hash, Hasher};
     let mut h = crate::hashers::fingerprint_hasher();
@@ -865,6 +866,7 @@ fn flex_key(
     }
     positioning_cb.is_some().hash(&mut h);
     resolved.map(f32::to_bits).hash(&mut h);
+    percent_min.map(f32::to_bits).hash(&mut h);
     // The flex algorithm places the items from the containing box's origin, and the outputs are
     // stored relative to the container's own content origin: where the two differ, the offset is an
     // input (a positioning box's origin too, for absolutely positioned items).
@@ -903,6 +905,7 @@ impl LayoutBox {
         positioning_cb: Option<&Dimensions>,
         used_inner_height: Option<f32>,
         resolved: Option<f32>,
+        percent_min: Option<f32>,
         run: impl FnOnce(&mut LayoutBox),
     ) {
         let mode = memo_mode();
@@ -915,7 +918,7 @@ impl LayoutBox {
             return run(self);
         }
         let epoch = EPOCH.with(|e| e.get());
-        let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved);
+        let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved, percent_min);
         let mut memo = self
             .layout_memo
             .take()
@@ -999,7 +1002,7 @@ impl LayoutBox {
             match snapshot(self) {
                 Some(outputs) => {
                     count(|c| c.stored += 1);
-                    let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved);
+                    let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved, percent_min);
                     let mut entry =
                         MemoEntry::new(key, outputs, self.dimensions.content.height, MarginCollapseContext::new());
                     entry.end_width = self.dimensions.content.width;

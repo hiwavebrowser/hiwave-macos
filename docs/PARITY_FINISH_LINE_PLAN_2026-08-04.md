@@ -1,6 +1,6 @@
 # macOS Chrome-parity finish line — campaign plan
 
-> **Status:** **RATIFIED by Pete 2026-08-04.** All three §7 asks approved: the
+> **Status:** **RATIFIED by owner 2026-08-04.** All three §7 asks approved: the
 > finish line (§3) is the acceptance bar, the trench runs §5 config on the §4
 > queue, and the product-feel number stays unsigned until P5's holdout board.
 > This retires the 100%-raw-pixel acceptance criterion in
@@ -58,7 +58,7 @@ Before any corpus expansion, all 26 cases must hold **simultaneously**:
 ## 4. Campaign order (trench queue)
 
 **P0a — Re-instrument** (split oracle A/B/C + stability at pr_merge). No engine changes riding along.
-**P0b — Dual-oracle baseline receipt on master** — one commit stating geometry-fail count and paint-fail count. New ground truth Pete can trust.
+**P0b — Dual-oracle baseline receipt on master** — one commit stating geometry-fail count and paint-fail count. New ground truth the owner can trust.
 **P1 — Gradient/clip family** (gradient-backgrounds 14.44, -no-radius 13.96, -radius-only 10.77, gpu-gradient-regression 5.24). First root already landed as #86 (scaled gradient painted unclipped — PushClip fix, mutation-checked). Remaining: rounded clip for scaled gradients (corner notches), the -no-radius/radius-only residuals, interpolation color match.
 **P2 — Grid/sticky family** (sticky-scroll 11.71, card-grid 7.25). The `1fr` min-content floor diagnosis from 07-08 gets *finished*, not re-theorized.
 **P3 — Flex residual post-#85** (flex-positioning 10.80). Likely sibling class: alignment/baseline/absolute-in-flex. Flex is not "done". The #82 pair is **gated, not merged** — it does not merge until its own gate passes post-#83, and the trench must not treat this lane as open runway until it lands.
@@ -88,7 +88,7 @@ Each class shipped on macOS with a mutation-checked T-RED. Port seats verify the
 | Stretch targets containing block instead of container inner width | dba3d53 (in #82) | #81 inverted |
 | Instrument classes: metric prefers broken layout · stale attribution (#84) · unenforced stability | this doc §1 | every seat's parity harness should be audited for all three |
 
-## 7. Approval — GRANTED (Pete, 2026-08-04)
+## 7. Approval — GRANTED (owner, 2026-08-04)
 
 1. ✅ Finish line (§3) ratified — "100% raw pixel parity" retired as the acceptance bar.
 2. ✅ Trench approved on §5 config with the §4 queue. Starts at P0a (re-instrument), not at a family.
@@ -103,7 +103,7 @@ No README or PR prose may drift past that line.
 gradient-backgrounds 14.44 · gradient-no-radius 13.96 · about 13.14 · css-selectors 12.09 · sticky-scroll 11.71 · flex-positioning 10.80 · gradient-radius-only 10.77 · article-typography 9.62 · images-intrinsic 9.35 · card-grid 7.25 · image-gallery 6.89 · form-controls 6.42 · specificity 5.45 · gpu-gradient-regression 5.24 · form-elements 5.13 · combinators 4.67 · settings 4.05 · shelf 3.62 · pseudo-classes 3.51 · backgrounds 3.41 · rounded-corners 3.33 · new_tab 2.80 · chrome_rustkit 2.37 · bg-solid 1.61 · gradients 1.06 · bg-pure 0.00
 
 
-## Amendment (2026-08-12, ratified by Pete): geometry-first
+## Amendment (2026-08-12, ratified by the owner): geometry-first
 
 The §4 queue order was set from the old mean-diff board. Night 8's corrected
 instrument showed why it cannot stand: Gate B's discrete detectors may only

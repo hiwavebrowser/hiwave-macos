@@ -47,7 +47,9 @@ fn request(url: &str, destination: RequestDestination, referrer: Option<&str>) -
         referrer: referrer.map(|r| Url::parse(r).unwrap()),
         referrer_policy: Default::default(),
         destination,
+        mode: None,
         is_replay_proxied: false,
+        user_activation: false,
     }
 }
 

@@ -105,7 +105,7 @@ CI @ tip: audit · script-guards · selector-key · pr-swarm ×4 · pr-aggregate
 | Zero engine behavior | **HARD KEEP** |
 | P0b 1/26 as measurement of current master engine | **ACCEPT / bank as campaign baseline** |
 | Quote 1/26 as engine win / parity victory | **HARD NO** |
-| Flip A/B to blocking this PR | **HARD NO** — Pete/open decision; wait for deliberate macOS cycle |
+| Flip A/B to blocking this PR | **HARD NO** — the owner/open decision; wait for deliberate macOS cycle |
 | Tidy `getSelector` `/\\s+/` without regen | **HARD NO** |
 | Expand to engine paint/geometry fixes | **NO** this PR (P0c+ campaign) |
 | Merge | **Atlas** — not Prometheus |
@@ -117,7 +117,7 @@ CI @ tip: audit · script-guards · selector-key · pr-swarm ×4 · pr-aggregate
 
 - **Atlas:** land #130 when green; optional soft note on continue-on-error vs did-not-run visibility; do not banner 1/26 as product progress; next = real engine work against the honest 1/26 (geometry join failures ~115 named in digest) under separate PRs.
 - **Argos:** optional tip re-R1 greps (zero crates · STABILITY_MIN_RUNS · conjoin · board_ran exit 1).
-- **Pete:** when ready — A/B advisory→blocking decision (prefer after a second clean macOS receipt cycle); master go is separate from #110.
+- **The owner:** when ready — A/B advisory→blocking decision (prefer after a second clean macOS receipt cycle); master go is separate from #110.
 - **Prometheus next:** outside-eye first *new* tip only. Else **STOP** (do not re-pin #130 CLEAR @ `e2dba9c` · #133 MERGED · #110 CLEAR through #133 residual · flip HARD NO · #33 HOLD · #59 CLEAR body · #11 HARD AMEND · community #6 CLEAR · tank zero · Win keyboard FALLEN unless measurement changes).
 
 ---

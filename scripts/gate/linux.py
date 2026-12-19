@@ -1,6 +1,6 @@
 """LINUX-HEADLESS-OFFLOAD: the engine's headless suite from the Linux stage's verdict.
 
-legion5 runs every batch candidate's engine and library suites on hiwave-linux (the Linux stage,
+The Linux lane machine runs every batch candidate's engine and library suites on hiwave-linux (the Linux stage,
 LINUX-GATE-STAGES) and posts a `linux-verdict` on the org exchange: the candidate's sha and tree,
 GREEN / RED / STOPPED, per-suite passes and new failures, and the names of the engine tests it ran.
 When a batch config names `linux_seat`, the `engine` stage takes that verdict instead of running the

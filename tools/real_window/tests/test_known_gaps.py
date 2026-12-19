@@ -1,16 +1,16 @@
-"""b11's Settings lookup fails on the RustKit chrome, and the report says why (T39).
+"""Known engine gaps label their FAIL so a batch reader does not take it for a regression (T39).
 
-b11_settings_save finds the sidebar's Settings item with `hwdrive find`, an
-Accessibility lookup written for the WebKit chrome. The RustKit chrome (the
-default since #939) exposes no AX tree yet (A8), so the lookup finds nothing
-and the assertion fails on every run (Trace #243). The FAIL is honest and
-stays a FAIL until A8 lands; a4_settings covers the same flow by other means.
+`KNOWN_GAPS` in driver.py names (check, assertion) pairs that fail because
+of an engine gap that has a row. Its first entry was b11_settings_save's
+"the sidebar shows a Settings item": `hwdrive find` is an Accessibility
+lookup and the RustKit chrome had no AX tree until A8 (Trace #243). A8
+(#1678) gave the chrome its tree and b11 passed on the real path 2/2, so the
+entry is gone and a b11 miss is a plain FAIL again.
 
-What changes is the report: the assertion is labelled A8-blocked on the
-console line, in result.json and in the tally, so a batch reader does not
-take it for a regression. The label is narrow: only that assertion, only as
-a FAIL, only on the RustKit chrome. When the lookup starts to pass, the
-detail says the label can go.
+The mechanism stays for the next gap: these tests put a stand-in entry on
+b11's assertion. The label is narrow: only that assertion, only as a FAIL,
+only on the RustKit chrome. When a labelled assertion passes, the detail
+says the label can go.
 
 No app, no window: a fake App and a fake hwdrive answer the lookups.
 """
@@ -29,9 +29,13 @@ SETTINGS = "the sidebar shows a Settings item"
 LOG = "INFO rustkit_engine: Root box built total_children=1\n"
 
 
-def b11(tmp_path, monkeypatch, found=None, env=None, chrome_env=None):
+STAND_IN = {(CHECK, SETTINGS): ("A8", "a stand-in gap for the label's tests")}
+
+
+def b11(tmp_path, monkeypatch, found=None, env=None, chrome_env=None, gaps=STAND_IN):
     """Run b11 with a fake hwdrive whose `find` answers `found` (None = no
-    element, as on the RustKit chrome)."""
+    element) and `gaps` as the driver's KNOWN_GAPS."""
+    monkeypatch.setattr(rw, "KNOWN_GAPS", dict(gaps))
     d = driver_at(tmp_path, monkeypatch, LOG)
     d.can_input = True
     d.pre = {"accessibility": True, "screen_locked": False}
@@ -58,7 +62,22 @@ def labels(d):
     return [r for r in d.results if len(r) > 4 and r[4]]
 
 
-# ── the label ──────────────────────────────────────────────────────────────
+# ── A8 landed: b11 carries no label ────────────────────────────────────────
+
+def test_b11_has_no_known_gaps_entry():
+    assert not any(check == CHECK for check, _ in rw.KNOWN_GAPS)
+
+
+def test_a_b11_miss_on_the_rustkit_chrome_is_a_plain_fail(tmp_path, monkeypatch):
+    d = b11(tmp_path, monkeypatch, gaps=rw.KNOWN_GAPS)
+    st, detail = status(d, CHECK, SETTINGS)
+    assert st == "FAIL" and "A8" not in detail
+    assert labels(d) == []
+    tally, _ = d.summarise()
+    assert tally["blocked"] == {}
+
+
+# ── the label (a stand-in entry) ───────────────────────────────────────────
 
 def test_the_rustkit_chrome_fail_stays_a_fail_and_is_labelled_a8(tmp_path, monkeypatch, capsys):
     d = b11(tmp_path, monkeypatch)

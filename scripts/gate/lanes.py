@@ -1,7 +1,8 @@
 """Parallel lanes (`gate.py run --lanes`): the stages that do not depend on each other, side by side.
 
     crates     every crate suite, the script and tool tests, the release builds      (the one lane that runs cargo)
-    captures   the parity campaign, the chrome board, the 19-site A/B, WPT Tier-1    (capture binaries only)
+    captures   the parity campaign, the chrome board, the 19-site A/B, the animation leg, WPT Tier-1
+               (capture binaries only)
     test262    the test262 head and base runs and their comparison                   (the runners only)
 
 Everything else keeps its place in the row: merge and the members' tests before the lanes, the engine stage (the
@@ -39,7 +40,7 @@ import time
 
 import stages
 
-CAPTURES = ("campaign", "board", "ab", "wpt")
+CAPTURES = ("campaign", "board", "ab", "anim", "wpt")
 LANES = ("crates", "captures", "test262")
 
 

@@ -1,0 +1,7 @@
+l1 cursor=pointer display=inline position=static
+l2 cursor=auto display=inline position=static
+m1 cursor=auto display=inline position=static
+m2 cursor=auto display=none position=static
+p1 cursor=auto display=none position=static
+p2 cursor=auto display=none position=fixed
+chrome 148.0.7778.216

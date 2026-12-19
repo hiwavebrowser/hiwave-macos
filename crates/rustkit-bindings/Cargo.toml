@@ -26,6 +26,10 @@ rustkit-core = { path = "../rustkit-core" }
 rustkit-css = { path = "../rustkit-css" }
 # Canvas 2D recording (getContext('2d'), web_canvas.rs)
 rustkit-canvas = { path = "../rustkit-canvas" }
+# PNG for canvas.toDataURL (web_canvas.rs)
+rustkit-codecs = { path = "../rustkit-codecs" }
+# MediaSource's coded-frame state (web_mse.js through web_media.rs).
+rustkit-media = { path = "../rustkit-media" }
 
 # Error handling
 thiserror = "1.0"

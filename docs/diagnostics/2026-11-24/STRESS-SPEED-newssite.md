@@ -6,7 +6,7 @@ This is the breakdown, measured before any change, using only the engine's own t
 
 ## Short answer
 
-On legion5, both workloads take about 12.2 s (median of 3). **About 80% of that is forced layout
+On a Linux lane machine, both workloads take about 12.2 s (median of 3). **About 80% of that is forced layout
 after a checkbox toggle**, and most of the layout time is **flex**.
 
 1. **Forced layouts: about 9.8 s (81%).** Each NewsSite step toggles the navbar dropdown checkbox
@@ -55,7 +55,7 @@ checkbox's `checked`) and 51 forced layouts. The engine's forced-read log names 
 
 ## How it was measured
 
-- **Binary:** `parity-capture`, release build of macOS develop `b3329bff`, built and run on legion5
+- **Binary:** `parity-capture`, release build of macOS develop `b3329bff`, built and run on a Linux lane machine
   (Linux, `HIWAVE_NESTED_CONTEXTS=1`, no display, CI fonts).
 - **Tool:** `tools/stress/run.py` from #1445 (`athena/stress-windows` `bbda2378`), so the records
   are valid on Linux. Command: `--suite speedometer --engine hiwave-headless --only <workload>
@@ -90,7 +90,7 @@ checkbox's `checked`) and 51 forced layouts. The engine's forced-read log names 
 | host calls | 453 | 428 |
 | other | 1,483 | 848 |
 
-Records: legion5 `.talos-wt/stress_runs/base/` (six `speedometer_hiwave-headless_devb332_*` records,
+Records: on the Linux lane machine, `stress_runs/base/` (six `speedometer_hiwave-headless_devb332_*` records,
 with `--keep` work directories).
 
 ## Proposed first fix

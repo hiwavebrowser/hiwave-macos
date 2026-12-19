@@ -311,7 +311,36 @@ impl Document {
         self.attach(host, init, false)
     }
 
+    /// A user-agent shadow root for `host` (HTML §4.8.11.13: a media element's
+    /// controls): closed, and on an element that `attachShadow` refuses (`<video>`,
+    /// `<audio>`), so a page cannot reach it or attach its own. Fails when `host`
+    /// already has a root.
+    pub fn attach_ua_shadow(&self, host: &Rc<Node>) -> Result<Rc<Node>, DomError> {
+        if host.shadow_root().is_some() {
+            return Err(DomError::InvalidOperation("NotSupportedError".into()));
+        }
+        let init = ShadowRootInit {
+            mode: ShadowRootMode::Closed,
+            delegates_focus: false,
+            manual_slot_assignment: false,
+        };
+        self.attach_unchecked(host, init, false)
+    }
+
     fn attach(
+        &self,
+        host: &Rc<Node>,
+        init: ShadowRootInit,
+        declarative: bool,
+    ) -> Result<Rc<Node>, DomError> {
+        if !host.tag_name().is_some_and(is_valid_shadow_host_name) {
+            crate::note_mutation();
+            return Err(DomError::InvalidOperation("NotSupportedError".into()));
+        }
+        self.attach_unchecked(host, init, declarative)
+    }
+
+    fn attach_unchecked(
         &self,
         host: &Rc<Node>,
         init: ShadowRootInit,
@@ -319,9 +348,6 @@ impl Document {
     ) -> Result<Rc<Node>, DomError> {
         let not_supported = || DomError::InvalidOperation("NotSupportedError".into());
         crate::note_mutation();
-        if !host.tag_name().is_some_and(is_valid_shadow_host_name) {
-            return Err(not_supported());
-        }
         if let Some(existing) = host.shadow_root() {
             match &mut *existing.shadow.borrow_mut() {
                 Some(ShadowLink::Host(_, current, still_declarative))
@@ -387,7 +413,8 @@ impl Document {
 /// `replace_node_data` built `new` to stand for `old`: the shadow link
 /// moves to it, and the other side of the pair points at it.
 pub(crate) fn move_link(old: &Rc<Node>, new: &Rc<Node>) {
-    crate::note_mutation();
+    // Part of replace_node_data, which already advanced the DOM generation.
+    // Moving the link is not another write (most nodes have no link at all).
     let link = old.shadow.borrow_mut().take();
     match &link {
         Some(ShadowLink::Root(root)) => {

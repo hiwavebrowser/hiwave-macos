@@ -16,8 +16,12 @@
 // `@media`. A later `replaceSync`, `insertRule`, `deleteRule`, declaration
 // edit, `disabled` or `media.mediaText` change republishes every root that
 // adopted the sheet, and so does a change to the observable
-// `adoptedStyleSheets` list itself (`push`, `splice`, `length = 0`). A `<link>`'s sheet has no rules (the bindings never see its
-// text);
+// `adoptedStyleSheets` list itself (`push`, `splice`, `length = 0`). A
+// `<link>`'s sheet is parsed from the text of the sheet it loaded, which
+// the engine publishes once the sheet has arrived (`__rk.linkSheet`); until
+// then it has no rules, and another origin's sheet throws a SecurityError
+// on `cssRules` (no CORS request is made for it). A rule edit on a link's
+// sheet stays in the sheet object (it does not reach the cascade);
 // at-rules (@media, @font-face, ...) are CSSRule objects with their text only,
 // no nested cssRules; CSS.supports checks property names against the list the
 // engine applies and validates values only for display and position.
@@ -168,6 +172,7 @@
                   PAGE_RULE: 6, KEYFRAMES_RULE: 7, KEYFRAME_RULE: 8, NAMESPACE_RULE: 10, SUPPORTS_RULE: 12 };
     Object.keys(TYPES).forEach(function (k) { CSSRule[k] = CSSRule.prototype[k] = TYPES[k]; });
     var AT_TYPES = { charset: 2, 'import': 3, media: 4, 'font-face': 5, page: 6, keyframes: 7, namespace: 10, supports: 12 };
+    Object.setPrototypeOf(AT_TYPES, null);
     getter(CSSRule.prototype, 'cssText', function () { return this._raw; });
     getter(CSSRule.prototype, 'type', function () { return this._type; });
     getter(CSSRule.prototype, 'parentStyleSheet', function () { return this._sheet; });
@@ -275,23 +280,51 @@
         return s;
     }
     function isStyle(o) { return o && o._owner && o._owner.localName === 'style'; }
-    // A <style>'s wrapper the element no longer owns (its children changed,
-    // or it or an ancestor was inserted or removed since: a new generation).
+    function isLink(o) { return o && o._owner && o._owner.localName === 'link'; }
+    // Another origin's link sheet: its rules are not script's to read
+    // (CSSOM §6.1 origin-clean flag; Chrome's messages).
+    function readable(sheet, what) {
+        if (sheet._crossOrigin) {
+            throw domError(what === 'cssRules' || what === 'rules'
+                ? "Failed to read the '" + what + "' property from 'CSSStyleSheet': Cannot access rules"
+                : "Failed to execute '" + what + "' on 'CSSStyleSheet': Cannot access StyleSheet to " + what, 'SecurityError');
+        }
+        return sheet;
+    }
+    // A wrapper the element no longer owns (a style's children changed,
+    // a link's sheet was replaced, or the owner or its ancestor moved).
     // Chromium makes a new CSSStyleSheet then; the old object keeps its
     // rules, owns no node, and its disabled flag and rule edits reach
     // nothing. Marked the first time anyone asks, so a wrapper held across
     // the change is inert even before `.sheet` is read again.
     function stale(sheet) {
-        if (!isStyle(sheet)) return false;
+        if (!isStyle(sheet) && !isLink(sheet)) return false;
         if (!sheet._detached && sheet._gen !== sheetGeneration(sheet._owner)) sheet._detached = true;
         return !!sheet._detached;
     }
     // A <style>'s rules follow its text: reparse when script changed it.
     // A stale wrapper keeps the rules it had.
-    function sync(sheet) {
-        if (isStyle(sheet) && !sheet._detached) {
+    function sync(sheet, deferLinkRules) {
+        if (isStyle(sheet) && !stale(sheet)) {
             var text = sheet._owner.textContent || '';
             if (text !== sheet._text) { sheet._text = text; sheet._rules = parseSheet(text, sheet, false); }
+        } else if (isLink(sheet) && !stale(sheet) && typeof __rk.linkSheet === 'function') {
+            // A <link>'s rules follow the sheet it loaded: reparse when the
+            // engine published another (a new href, a late arrival).
+            var serial = __rk.linkSheet(sheet._owner, false);
+            if (serial !== sheet._serial) {
+                var loaded = serial ? __rk.linkSheet(sheet._owner, true) : null;
+                sheet._serial = serial;
+                sheet._crossOrigin = !!serial && loaded === null;
+                sheet._text = loaded;
+                sheet._parsePending = true;
+            }
+        }
+        // Listing sheets and toggling disabled do not need the parsed rules.
+        // A later first read can be on an already detached wrapper.
+        if (sheet._parsePending && !deferLinkRules) {
+            sheet._rules = sheet._text ? parseSheet(sheet._text, sheet, false) : [];
+            sheet._parsePending = false;
         }
         fill(sheet._list, sheet._rules);
         return sheet;
@@ -319,10 +352,10 @@
     function sheetGeneration(el) {
         return typeof __rk.sheetGeneration === 'function' ? __rk.sheetGeneration(el) : 0;
     }
-    // A <style>'s sheet.disabled goes to the engine, which leaves that sheet
+    // An owned sheet's disabled flag goes to the engine, which leaves it
     // out of the cascade for as long as it is the one the element owns.
     function publishDisabled(sheet) {
-        if (isStyle(sheet) && typeof __rk.setSheetDisabled === 'function') {
+        if ((isStyle(sheet) || isLink(sheet)) && typeof __rk.setSheetDisabled === 'function') {
             __rk.setSheetDisabled(sheet._owner, !!sheet._disabled);
         }
     }
@@ -332,7 +365,7 @@
     }
     var sheetMethods = {
         insertRule: function (rule, index) {
-            sync(this);
+            readable(sync(this), 'insertRule');
             index = index === undefined ? 0 : index >>> 0;
             checkIndex(this, index, this._rules.length);
             var raws = splitRules(String(rule)), r = raws.length === 1 ? parseRule(raws[0], this) : null;
@@ -350,7 +383,7 @@
             return index;
         },
         deleteRule: function (index) {
-            sync(this);
+            readable(sync(this), 'deleteRule');
             index = index >>> 0;
             checkIndex(this, index, this._rules.length - 1);
             this._rules.splice(index, 1)[0]._sheet = null;
@@ -368,11 +401,11 @@
         }
     };
     Object.keys(sheetMethods).forEach(function (k) { CSSStyleSheet.prototype[k] = sheetMethods[k]; });
-    getter(CSSStyleSheet.prototype, 'cssRules', function () { return sync(this)._list; });
-    getter(CSSStyleSheet.prototype, 'rules', function () { return sync(this)._list; });
+    getter(CSSStyleSheet.prototype, 'cssRules', function () { return readable(sync(this), 'cssRules')._list; });
+    getter(CSSStyleSheet.prototype, 'rules', function () { return readable(sync(this), 'rules')._list; });
     getter(CSSStyleSheet.prototype, 'ownerRule', function () { return null; });
     getter(StyleSheet.prototype, 'type', function () { return 'text/css'; });
-    getter(StyleSheet.prototype, 'ownerNode', function () { return this._detached ? null : (this._owner || null); });
+    getter(StyleSheet.prototype, 'ownerNode', function () { return stale(this) ? null : (this._owner || null); });
     getter(StyleSheet.prototype, 'parentStyleSheet', function () { return null; });
     getter(StyleSheet.prototype, 'href', function () {
         var o = this._owner;
@@ -402,19 +435,19 @@
         sheet._mediaList = list;
         return list;
     }
-    // `disabled` republishes a constructed sheet's adopters, and a <style>'s
-    // flag goes to the engine (for the text the sheet has now).
+    // `disabled` republishes a constructed sheet's adopters. An owned
+    // sheet's flag goes to the engine for the current generation.
     Object.defineProperty(StyleSheet.prototype, 'disabled', {
         get: function () { return !!this._disabled; },
         set: function (v) {
             var was = !!this._disabled;
             this._disabled = !!v;
             if (was === this._disabled) return;
-            if (isStyle(this)) {
+            if (isStyle(this) || isLink(this)) {
                 // A wrapper the element no longer owns keeps its own flag;
                 // the element's current sheet is untouched (Chromium).
                 if (stale(this)) return;
-                sync(this);
+                sync(this, true);
                 publishDisabled(this);
             }
             refreshAdopted(this);
@@ -430,15 +463,21 @@
     }
     function ownSheet(el) {
         if (!el.isConnected || (el.localName === 'link' && !isSheetLink(el))) return null;
+        var generation = sheetGeneration(el);
+        if (generation === null) return null; // future markup or a link awaiting reattachment
         var s = sheets.get(el);
         // New children in a <style>, or a move of it or an ancestor, make a
         // new sheet (CSSOM "update a style block"), enabled, a new object;
         // the old wrapper is detached with the rules it had (Chromium; the
         // identity pin in web_cssom_tests follows this).
-        if (s && el.localName === 'style' && stale(s)) s = null;
+        if (el.localName === 'style' && !/^(text\/css)?$/i.test(el.getAttribute('type') || '')) return null;
+        if (s && stale(s)) s = null;
         if (!s) {
             s = sheetFor(el);
-            if (el.localName === 'style') { s._gen = sheetGeneration(el); sync(s); }
+            s._gen = generation;
+            // Keep this sheet's rules and origin restrictions if a later
+            // href change detaches it before anyone reads cssRules.
+            sync(s, true);
             sheets.set(el, s);
         }
         return s;

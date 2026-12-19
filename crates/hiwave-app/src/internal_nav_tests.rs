@@ -19,6 +19,8 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator, NavOutcome};
 #[derive(Default)]
 pub(crate) struct RecordingContent {
     pub(crate) loads: RefCell<Vec<String>>,
+    /// How many times the app gave the page the keyboard (`take_keyboard`).
+    pub(crate) keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ContentWebViewOps for RecordingContent {
@@ -36,6 +38,9 @@ impl ContentWebViewOps for RecordingContent {
     }
     fn set_bounds(&self, _rect: wry::Rect) -> Result<(), String> {
         Ok(())
+    }
+    fn take_keyboard(&self) {
+        self.keyboard_taken.set(self.keyboard_taken.get() + 1);
     }
 }
 
@@ -159,4 +164,23 @@ fn the_initiator_changes_nothing_for_other_urls() {
         };
         assert_eq!(run(NavInitiator::Page), run(NavInitiator::Browser), "{url}");
     }
+}
+
+/// WINDOW-OPEN: a tab a page asks for becomes the active tab with that URL, the opener's
+/// tab kept; the browser's own pages and `javascript:`/`data:` URLs make no tab. Run by
+/// `cargo test -p hiwave-app --features rustkit --bin hiwave open_page_tab`.
+#[test]
+fn open_page_tab_makes_an_active_tab_for_web_urls_only() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let count = |s: &Arc<Mutex<AppState>>| s.lock().unwrap().shell.list_tabs(None).len();
+    let before = count(&state);
+    let made = crate::open_page_tab(&state, "http://127.0.0.1/popup.html").expect("a tab");
+    assert_eq!(count(&state), before + 1, "a tab was added, the opener's kept");
+    assert_eq!(active_tab_url(&state), "http://127.0.0.1/popup.html");
+    assert_eq!(state.lock().unwrap().shell.get_active_tab().map(|t| t.id), Some(made), "the tab it names");
+    assert!(crate::open_page_tab(&state, "about:blank").is_some());
+    for refused in ["hiwave://settings", "javascript:alert(1)", "data:text/html,x", "file:///etc/hosts"] {
+        assert!(crate::open_page_tab(&state, refused).is_none(), "{refused} became a tab");
+    }
+    assert_eq!(count(&state), before + 2);
 }

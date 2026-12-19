@@ -49,7 +49,7 @@
     // ---- a small event target (the DOM one is for nodes)
     var TYPES = ['readystatechange', 'loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
     function initTarget(target) {
-        var listeners = {};
+        var listeners = Object.create(null);
         Object.defineProperty(target, L, { value: listeners });
         TYPES.forEach(function (t) { target['on' + t] = null; });
     }
@@ -103,8 +103,10 @@
         'cookie2': 1, 'date': 1, 'dnt': 1, 'expect': 1, 'host': 1, 'keep-alive': 1, 'origin': 1,
         'referer': 1, 'te': 1, 'trailer': 1, 'transfer-encoding': 1, 'upgrade': 1, 'via': 1
     };
+    Object.setPrototypeOf(FORBIDDEN, null);
     var TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
     var RESPONSE_TYPES = { '': 1, 'text': 1, 'json': 1, 'arraybuffer': 1, 'blob': 1, 'document': 1 };
+    Object.setPrototypeOf(RESPONSE_TYPES, null);
 
     function normalizeMethod(method) {
         var m = String(method);
@@ -314,7 +316,11 @@
     }
 
     // The request body as bytes (and the Content-Type to default to), or a
-    // promise of them when they are not at hand.
+    // promise of them when they are not at hand. A promise carries its
+    // Content-Type as `type` at once (FETCH-FORMDATA-CONTENT-TYPE): a Blob's
+    // is known, and a form's boundary is chosen before its parts are read, so
+    // a Request or Response shows its type at construction, as in Chromium.
+    function typed(promise, type) { promise.type = type; return promise; }
     function encodeBody(body) {
         if (body === null || body === undefined) return null;
         if (typeof body === 'string') return { bytes: utf8(body), type: 'text/plain;charset=UTF-8' };
@@ -326,7 +332,7 @@
             return { bytes: new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)), type: null };
         }
         if (typeof g.Blob === 'function' && body instanceof g.Blob) {
-            return body.arrayBuffer().then(function (buf) { return { bytes: new Uint8Array(buf), type: body.type || null }; });
+            return typed(body.arrayBuffer().then(function (buf) { return { bytes: new Uint8Array(buf), type: body.type || null }; }), body.type || null);
         }
         if (typeof g.FormData === 'function' && body instanceof g.FormData) return encodeForm(body);
         return { bytes: utf8(String(body)), type: 'text/plain;charset=UTF-8' };
@@ -347,14 +353,14 @@
             }
             return Promise.resolve({ head: '--' + boundary + '\r\nContent-Disposition: form-data; name="' + esc(name) + '"\r\n\r\n', data: utf8(String(value).replace(/\r\n|\r|\n/g, '\r\n')) });
         });
-        return Promise.all(pending).then(function (parts) {
+        return typed(Promise.all(pending).then(function (parts) {
             parts.forEach(function (p) { chunks.push(utf8(p.head), p.data, utf8('\r\n')); });
             chunks.push(utf8('--' + boundary + '--\r\n'));
             var total = 0; chunks.forEach(function (c) { total += c.length; });
             var bytes = new Uint8Array(total), at = 0;
             chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
             return { bytes: bytes, type: 'multipart/form-data; boundary=' + boundary };
-        });
+        }), 'multipart/form-data; boundary=' + boundary);
     }
 
     function endRequest(s) {
@@ -386,6 +392,7 @@
         var encoded = encodeBody(body);
         s.sendFlag = true;
         var token = ++s.token;
+        var ord = net.note();
         var hasBody = encoded !== null;
         fire(x, 'loadstart', 0, 0);
         if (hasBody) fire(s.upload, 'loadstart', 0, 0);
@@ -398,6 +405,7 @@
         }
         Promise.resolve(encoded).then(function (enc) {
             if (s.token !== token) return; // aborted or reopened meanwhile
+            if (net.stopped(ord)) { XMLHttpRequest.prototype.abort.call(x); return; } // window.stop() came first
             if (blobUrl) {
                 // XHR-BLOB-URL: answered from the blob store, never from the network, as fetch
                 // answers it; a URL nothing stands behind (revoked, another origin's) is a network
@@ -419,6 +427,7 @@
             }, function (r) {
                 if (s.token !== token) return;
                 s.id = 0;
+                if (r.aborted) { XMLHttpRequest.prototype.abort.call(x); return; } // window.stop()
                 if (!r.ok) { finish(x, s, 'error', hasBody); return; }
                 deliver(x, s, r, hasBody);
             });

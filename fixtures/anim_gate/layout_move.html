@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- ANIM-BLIND-GATES fixture: animations of layout properties (width, margin, font-size, padding), so text
+     around them reflows every frame. Synthetic. -->
+<html><head><style>
+@keyframes grow { 0% { width: 200px } 50% { width: 700px } 100% { width: 200px } }
+@keyframes push { 0% { margin-left: 0 } 50% { margin-left: 300px } 100% { margin-left: 0 } }
+@keyframes size { 0% { font-size: 14px; padding: 4px } 50% { font-size: 28px; padding: 20px } 100% { font-size: 14px; padding: 4px } }
+body { margin: 20px; font: 16px/1.4 sans-serif; }
+.col { background: #f4d03f; animation: grow 3s ease-in-out infinite; }
+.pushed { background: #aed6f1; width: 400px; animation: push 3s linear infinite; }
+.flex { display: flex; gap: 10px; margin-top: 20px; }
+.flex > div { flex: 1; background: #d5f5e3; }
+.flex > .sized { flex: none; background: #f5b7b1; animation: size 3s linear infinite; }
+</style></head><body>
+<div class="col">This paragraph's box changes width, so its lines wrap differently on every frame. The quick brown fox
+jumps over the lazy dog; pack my box with five dozen liquor jugs; how vexingly quick daft zebras jump.</div>
+<div class="pushed">A pushed block: its margin moves it, and its text moves with it.</div>
+<div class="flex"><div>Flex item one, sharing the row.</div><div class="sized">Sized</div><div>Flex item three, sharing the row.</div></div>
+</body></html>

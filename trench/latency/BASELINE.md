@@ -3,7 +3,7 @@
 end_date: 2026-11-20
 exit_metric: script-budget stops per minute of interaction <= 1 on the 19-site list AND content-thread hold p95 <= 50 ms
 
-**Row:** LAT0 (hub `trench/z/PLAN-z.md`). **Asked by:** Pete 2026-11-05 ("a few of the sites the logs just churn and churn, and the sites are laggy").
+**Row:** LAT0 (hub `trench/z/PLAN-z.md`). **Asked by:** owner 2026-11-05 ("a few of the sites the logs just churn and churn, and the sites are laggy").
 **Source:** existing logs only, no new loads. Reproduce any number here with
 `tools/latency/baseline_from_logs.py LOG... [--rank] [--json] [--views]`.
 
@@ -23,7 +23,7 @@ exit_metric: script-budget stops per minute of interaction <= 1 on the 19-site l
    p50/p95, like the `Input to present … n=100` line). Until it lands, the stand-in is
    "logged holds per minute and their p95" plus the existing `Input to present` p95.
 
-Proposed amendment for Atlas/Pete to decide: `exit_metric: on the 19-site list, live
+Proposed amendment for Atlas/the owner to decide: `exit_metric: on the 19-site list, live
 script-budget stops/min <= 1 AND content-thread hold p95 (all entries, LAT1 line) <= 50 ms AND
 Input to present p95 <= 100 ms`.
 
@@ -31,10 +31,10 @@ Input to present p95 <= 100 ms`.
 
 | Source | What it is | Chrome |
 |---|---|---|
-| `live-20261031T1442.log` | Pete hand test, 466 s of dwell, 7 hosts | flag off (WebKit chrome) |
-| `live-20261103T1704.log` | Pete hand test, 1,014 s, 11 hosts | flag off |
-| `live-20261104T2116.log` | Pete hand test on 209f6a64, 567 s, 8 hosts | flag off |
-| `live-20261105T2246.log` | **Pete hand test tonight, `HIWAVE_RUSTKIT_CHROME=1`**, 03:47:51–03:53:22 UTC (331 s, 47,533 lines, complete); 6 hosts | **flag on** |
+| `live-20261031T1442.log` | the owner's hand test, 466 s of dwell, 7 hosts | flag off (WebKit chrome) |
+| `live-20261103T1704.log` | the owner's hand test, 1,014 s, 11 hosts | flag off |
+| `live-20261104T2116.log` | the owner's hand test on 209f6a64, 567 s, 8 hosts | flag off |
+| `live-20261105T2246.log` | **The owner's hand test tonight, `HIWAVE_RUSTKIT_CHROME=1`**, 03:47:51–03:53:22 UTC (331 s, 47,533 lines, complete); 6 hosts | **flag on** |
 | `batch25/x-batch25/*.stderr.txt` | 76 headless loads, the 19-site A/B list x4 (load phase only, no input) | n/a |
 | `batch2[345]/rw-on*`, `rw-off*` `*.app.log` | real-window checks on local pages, flag on vs off | both |
 
@@ -74,7 +74,7 @@ stop**. Live stops: timers 2 (5,269 and 5,669 ms elapsed), network 3 (1,071; 5,0
 page script 3 (5,004; 15,089 inline on cnn; one 0 ms on reddit), DOMContentLoaded 1 (380 ms on
 cnn). `late_ms` is 0 on every line.
 
-Holds and hover relayouts by site (the lag Pete feels):
+Holds and hover relayouts by site (the lag the owner feels):
 
 | site | move holds n (/min), p50/p95 ms | live_turn holds n, p50/p95 | hover relayouts n (/min), took p50/p95 | hover split p50: sheet-extract / build / layout | Input to present p95 per 100 inputs, ms |
 |---|---|---|---|---|---|
@@ -201,7 +201,7 @@ Mechanism totals, flag on (all views): relayouts `animation` 125.3 s (chrome 52.
 amazon 1.7), `timer` 28.2 s, `hover_or_focus` 18.8 s; holds `live_turn` 168.2 s, `load` 99.4 s,
 `move` 16.4 s.
 
-**Answer to Pete:** the churn in the flag-off logs is all engine. With the flag on there is a
+**Answer to the owner:** the churn in the flag-off logs is all engine. With the flag on there is a
 real chrome churn: ~40 full relayouts per second of the chrome document while a page is
 loading, from its infinite CSS animations. It's on the chrome's own thread, so it costs CPU and
 presents rather than page-thread time. The biggest churn in tonight's log is the **page's**
@@ -265,7 +265,7 @@ threshold, so this changes nothing today.
 
 ## 5. Proposed rows
 
-Tooling first (Pete 10-22): LAT1 makes the metric and mechanisms 4 and 9 measurable. After
+Tooling first (owner 10-22): LAT1 makes the metric and mechanisms 4 and 9 measurable. After
 that, order follows the ranking, with tonight's flag-on log weighing in (LAT2 is its biggest item). Every red is a headless test on a reduced page the
 lane writes itself.
 
@@ -275,12 +275,12 @@ lane writes itself.
 | **LAT2** (animations, page and chrome) | **S18, promoted:** transform/opacity/colour animations update the display list without a relayout. Tonight's log: cnn 199 animation relayouts x 354 ms = 71 s of the page thread in 106 s, and the RustKit chrome 6,980 x 6.7 ms ≈ 40/s on its own thread from `.loading-indicator.active`/`.tab.loading`/decayPulse. Until it lands, the chrome can pause its infinite animations after N cycles. | S18's red: a 500-item page with one `@keyframes` transform spinner shows 0 relayouts per frame after the first; plus the chrome HTML with `.loading-indicator.active` shows 0 animation relayouts over 1 s | cnn live_turn holds p50 359 → under 50 ms; chrome relayouts ~40/s → ~0. **Should land before CH3.A5 (flag default on)** |
 | **LAT3** | Hover restyle without a full relayout, part 2. #894 measured on tonight's log: ebay hover 853 → 210 ms p50, but all 59 now miss with `restyle_miss: a rule reads the pseudo-class where no compound shows it`; walmart 230 ms, layout-bound (layout 208). Next: (a) the new miss reason on ebay's sheet shape; (b) dirty-subtree relayout for layout-changing hovers (walmart); (c) reuse the previous move's boxes; (d) `:has(:hover)`. | 1,000-row page with `li:hover{padding-left:2px}`: a move relays out <5% of boxes and layout_ms < 5; a reduced ebay-shape rule (pseudo-class in a compound that isn't the subject's) takes the short path | move holds: ebay p50 222 → <50, walmart 241 → <30. Flag-off move-hold total was 166.7 s |
 | **LAT4** | Cache extracted stylesheets and custom properties across relayouts while no sheet, `<style>` or `style` attribute changed (sheet generation counter). | Page with 9 sheets and 741 custom properties: second hover relayout's extract_ms (LAT1) < 5% of the first | flag-off: ebay ~600 ms of every full relayout, 95 s total. Tonight it's lower (ebay 51, cnn 45 ms per relayout), but it still rides every animation/timer frame: 13.0 s of the 125 s of animation relayouts |
-| **LAT5** | Pointer-event budget policy (**S16, Pete's decision**, below). | See options | Live input stays responsive while a page script is heavy |
+| **LAT5** | Pointer-event budget policy (**S16, the owner's decision**, below). | See options | Live input stays responsive while a page script is heavy |
 | **LAT6** | Timer relayouts take the full path for `:has`/anywhere invalidation (`full/anywhere` 142, `full/has` 123). Scope `:has()` invalidation to the subjects whose argument matched, and batch timer mutations to one relayout per frame. | Page with `.card:has(.x)` and a 100 ms timer toggling `.x` on one of 500 cards: relayout path `subtree`, under 10% of boxes | tonight: walmart 55 timer relayouts x 226 ms (`full/has` 54), en.wikipedia 16 x 659; flag-off: yahoo 158 timer relayouts at 38 ms, foxnews 62 at 145, en.wikipedia 30 at 226: about 48 s of the flag-off total |
 | **LAT7** | Forced layout from a clean tree: `getBoundingClientRect`/`offsetWidth` after no write returns the cached geometry, and reads after a write lay out only the dirty subtree. | Script that reads `offsetWidth` 100 times in a loop with no write: 0 forced layouts; one write then a read: one subtree layout | microsoft 92 forced layouts/load. With LAT1's ms, sized against S16's 13–37 ms each (≈1.7 s of microsoft's 5 s budget) |
 | **LAT8** | Snapshot stage: en.wikipedia live_turn snapshot p50 436 ms; scroll holds are 90% snapshot. Find what the snapshot copies per frame and make it incremental. | 5,000-node page scrolled by 10 px: snapshot_ms < 5 | scroll holds (12.1 s) and part of live_turn (32.6 s snapshot) |
 | **LAT9** | Image subresource budget: ebay drops 69 images in one millisecond at the 8 s budget, during a live turn. Make the budget per image from its own request start, not per batch, and let a late image land in a later frame instead of being dropped for the page's life. | Local server delays 20 images by 9 s: all 20 paint after arrival, and no `Image over the subresource budget` line ends with an image missing | ebay 143 drops → 0 (visual: H24 "eBay icons") |
-| **LAT10** | Long script turns after load: the watchdog cuts on time (`ran_ms` = `budget_ms` + about 5 ms on all 8 cuts), but the budget a turn gets is what's left of the cumulative one: cnn's inline turn got 14,960 ms, ebay's timer turns 4,760–6,295. Option for Pete: cap any single post-load turn at 1 s (a timer or handler that runs longer is stopped and logged), separately from the load's cumulative budget. JS speed itself stays S14. | After `load`, `setTimeout(()=>{const t=Date.now();while(Date.now()-t<8000){}})` is stopped within 1,000 + 50 ms, and a 900 ms turn still completes | ebay live_turn p95 5,397 → ≤ ~1,200 ms; cnn 15 s hold → 1 s. Risk: a page whose real work needs >1 s loses it (Chrome doesn't stop it, it shows "page unresponsive") |
+| **LAT10** | Long script turns after load: the watchdog cuts on time (`ran_ms` = `budget_ms` + about 5 ms on all 8 cuts), but the budget a turn gets is what's left of the cumulative one: cnn's inline turn got 14,960 ms, ebay's timer turns 4,760–6,295. Option for the owner: cap any single post-load turn at 1 s (a timer or handler that runs longer is stopped and logged), separately from the load's cumulative budget. JS speed itself stays S14. | After `load`, `setTimeout(()=>{const t=Date.now();while(Date.now()-t<8000){}})` is stopped within 1,000 + 50 ms, and a 900 ms turn still completes | ebay live_turn p95 5,397 → ≤ ~1,200 ms; cnn 15 s hold → 1 s. Risk: a page whose real work needs >1 s loses it (Chrome doesn't stop it, it shows "page unresponsive") |
 
 ### S16 / LAT5: pointer-event budget options, with numbers
 
@@ -296,7 +296,7 @@ queued behind it (ebay `Input to present` p95 11–32 s). Options:
 | C. Run move handlers off the critical path (dispatch after the frame's paint) | The paint for the previous input isn't held by move handlers | Small here (handler time ~0); helps sites with heavy move handlers | Ordering subtleties with click |
 | D. Cancel on next move (drop a queued move's restyle when a newer move arrives before it starts) | Discards stale work | Same as B for the queue; with B it removes the 11 s backlog shape | Low |
 
-Recommendation for Pete: **B + D now** (bounded queue, no behaviour risk). Keep the 5 s budget
+Recommendation for the owner: **B + D now** (bounded queue, no behaviour risk). Keep the 5 s budget
 for handlers (A buys nothing on this data). The latency itself is LAT3/LAT4 (the restyle). The
 original S16 question (should forced-layout time count against the script budget?) waits on
 LAT1's forced-layout ms. Microsoft's 92 forced layouts per load are the case to size it on.

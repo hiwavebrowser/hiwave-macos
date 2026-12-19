@@ -1,0 +1,41 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "label": "slotted inline width after --w write",
+   "value": "300"
+  },
+  {
+   "label": "slotted width by the outer tree sheet after --w write",
+   "value": "300"
+  },
+  {
+   "label": "--t from none to translateX(0px), fixed child getBoundingClientRect().left",
+   "value": "50"
+  },
+  {
+   "label": "--t from none to translateX(0px), fixed child offsetLeft",
+   "value": "0"
+  },
+  {
+   "label": "--t from none to translateX(0px), fixed child offsetWidth",
+   "value": "100"
+  },
+  {
+   "label": "--t from 10px to translateX(0px), fixed child getBoundingClientRect().left",
+   "value": "50"
+  },
+  {
+   "label": "--t from 10px to translateX(0px), fixed child offsetLeft",
+   "value": "0"
+  },
+  {
+   "label": "--t from 10px to translateX(0px), fixed child offsetWidth",
+   "value": "100"
+  },
+  {
+   "label": ":host-context(.dark) on a nested host after a class write in the outer tree",
+   "value": "rgb(255, 255, 255)"
+  }
+ ]
+}

@@ -63,6 +63,26 @@ fn a_link_whose_sheet_has_not_landed_and_no_links_at_all() {
 }
 
 #[test]
+fn keyframes_must_match_the_link_and_the_enclosing_media() {
+    let fetched = Stylesheet::parse(
+        "@keyframes x { to { opacity: .5 } }
+         @media (min-width: 500px) { @keyframes x { to { opacity: 1 } } }",
+    )
+    .unwrap();
+    let opacity = |media: &str, viewport| {
+        let mut sheets = [sheet_under_media(&fetched, media)];
+        super::Engine::keep_rules_for_viewport(&mut sheets, viewport);
+        sheets[0].keyframes.last().and_then(|k| k.last)
+    };
+    assert_eq!(opacity("print", Some((800.0, 600.0))), None);
+    assert_eq!(opacity("screen", Some((400.0, 600.0))), Some(0.5));
+    assert_eq!(opacity("screen", Some((800.0, 600.0))), Some(1.0));
+    assert_eq!(opacity("", None), Some(0.5));
+    assert_eq!(fetched.keyframes.len(), 2);
+    assert!(fetched.keyframes[0].media.is_empty());
+}
+
+#[test]
 fn a_links_media_list_becomes_its_rules_outermost_condition() {
     let sheet = Stylesheet::parse("a { color: red } @media (min-width: 500px) { b { color: blue } }").expect("css");
     let same = sheet_under_media(&sheet, "");

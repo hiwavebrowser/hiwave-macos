@@ -250,7 +250,7 @@ fn an_idle_console_answer_does_not_wake_the_window() {
 
 #[test]
 fn the_panel_shows_text_and_urls_as_shapes() {
-    // Pete 2026-10-23: the Inspector is shape-only everywhere. Tree text and
+    // owner 2026-10-23: the Inspector is shape-only everywhere. Tree text and
     // comments give their length, not the page's words; a URL loses its
     // query and fragment.
     let (engine, view) = page(PAGE);

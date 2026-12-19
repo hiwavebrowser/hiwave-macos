@@ -239,3 +239,29 @@ fn create_paths_keep_owner_and_interface() {
         "true,true,true,true"
     );
 }
+
+/// NAMEDNODEMAP-NAMED-GETTER. Chrome for Testing 148.0.7778.216
+/// (tools/parity_oracle/namednodemap_named_log.mjs): `attributes[name]` is the
+/// Attr for a present name (HTML lowercases the lookup) and undefined for a
+/// missing one; the names are own, non-enumerable properties after the indices;
+/// a name the prototype chain has (`length`, `item`) is not shadowed; the map is
+/// live. jQuery 1.x's support test reads `attributes['onfocusin']`.
+/// Run by: `cargo test -p rustkit-bindings --lib node_apis_tests`.
+#[test]
+fn attributes_answers_named_properties_as_chrome_does() {
+    let b = bound();
+    assert_eq!(
+        ev(
+            &b,
+            "var m = document.getElementById('main'), a = m.attributes, r = []; \
+             r.push(String(a['onfocusin']), a['id'].value, a['id'] === a.getNamedItem('id'), a['data-x'].value, \
+                    a['ID'] instanceof Attr, 'id' in a, 'onfocusin' in a, \
+                    Object.prototype.hasOwnProperty.call(a, 'id'), Object.prototype.hasOwnProperty.call(a, 'onfocusin'), \
+                    Object.keys(a).join('+'), Object.getOwnPropertyNames(a).join('+'), \
+                    typeof a['length'], typeof a['item']); \
+             m.setAttribute('late', '1'); r.push(a['late'].value); m.removeAttribute('late'); r.push(String(a['late'])); \
+             r.join(',')"
+        ),
+        "undefined,main,true,1,true,true,false,true,false,0+1+2,0+1+2+id+class+data-x,number,function,1,undefined"
+    );
+}

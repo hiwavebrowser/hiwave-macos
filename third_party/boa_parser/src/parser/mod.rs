@@ -177,6 +177,18 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         Ok((ast, source))
     }
 
+    /// HIWAVE PATCH (bindings-parse-once): parse the full input as a Script without the scope
+    /// analysis, so the same tree can be cloned and analysed once per realm
+    /// ([`analyze_script_scope`]). The tree's identifiers are this `interner`'s.
+    ///
+    /// # Errors
+    ///
+    /// Will return `Err` on any parsing error, including invalid reads of the bytes being parsed.
+    pub fn parse_script_unanalyzed(&mut self, interner: &mut Interner) -> ParseResult<ScriptParseOutput> {
+        self.cursor.set_goal(InputElement::HashbangOrRegExp);
+        ScriptParser::new(false).parse(&mut self.cursor, interner)
+    }
+
     /// Parse the full input as an [ECMAScript Module][spec] into the boa AST representation without source text.
     /// The resulting `ModuleItemList` can be compiled into boa bytecode and executed in the boa vm.
     ///
@@ -274,6 +286,24 @@ impl<'a, R: ReadChar> Parser<'a, R> {
 }
 
 impl<R> Parser<'_, R> {
+    /// HIWAVE PATCH (lazy-reparse): note where each function starts, in the source text of the result (off unless
+    /// asked for: it is only of use to code that parses a function's text again, and costs a table entry each).
+    pub fn record_function_starts(&mut self)
+    where
+        R: ReadChar,
+    {
+        self.cursor.set_record_function_starts();
+    }
+
+    /// HIWAVE PATCH (lazy-reparse): the first `skip_columns` characters of the source are a wrapper (not counted,
+    /// not collected); the next one stands for `pos` and `linear` of the original source.
+    pub fn start_at(&mut self, pos: Position, linear: usize, skip_columns: u32)
+    where
+        R: ReadChar,
+    {
+        self.cursor.start_at(pos, linear, skip_columns);
+    }
+
     /// Set the parser strict mode to true.
     pub fn set_strict(&mut self)
     where
@@ -612,4 +642,14 @@ impl<T> OrAbrupt<T> for ParseResult<Option<T>> {
     fn or_abrupt(self) -> ParseResult<T> {
         self?.ok_or(Error::AbruptEnd)
     }
+}
+
+/// HIWAVE PATCH (bindings-parse-once): the scope analysis `parse_script_with_source` runs after
+/// parsing, for a tree from [`Parser::parse_script_unanalyzed`] (a fresh clone per realm).
+///
+/// # Errors
+///
+/// The analysis' error, as `parse_script_with_source` reports it.
+pub fn analyze_script_scope(ast: &mut boa_ast::Script, scope: &Scope, interner: &Interner) -> ParseResult<()> {
+    ast.analyze_scope(scope, interner).map_err(Error::scope_analysis)
 }

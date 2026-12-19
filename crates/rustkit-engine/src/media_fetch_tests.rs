@@ -19,6 +19,18 @@ pub(crate) struct Served {
     pub(crate) path: String,
     pub(crate) range: Option<String>,
     pub(crate) sent: usize,
+    /// Its request headers, names lowercased.
+    pub(crate) headers: Vec<(String, String)>,
+}
+
+impl Served {
+    /// A request header's value, or `-` when it was not sent.
+    pub(crate) fn header(&self, name: &str) -> String {
+        self.headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or_else(|| "-".to_string(), |(_, v)| v.clone())
+    }
 }
 
 pub(crate) struct MediaServer {
@@ -66,6 +78,14 @@ pub(crate) fn serve_media(routes: Vec<(&'static str, &'static str, Vec<u8>)>) ->
                         .eq_ignore_ascii_case("range")
                         .then(|| value.trim().to_string())
                 });
+                let headers: Vec<(String, String)> = head
+                    .lines()
+                    .skip(1)
+                    .filter_map(|l| {
+                        let (name, value) = l.split_once(':')?;
+                        Some((name.trim().to_ascii_lowercase(), value.trim().to_string()))
+                    })
+                    .collect();
                 if path.starts_with("/slow") {
                     std::thread::sleep(std::time::Duration::from_millis(1000));
                 }
@@ -108,6 +128,7 @@ pub(crate) fn serve_media(routes: Vec<(&'static str, &'static str, Vec<u8>)>) ->
                     path,
                     range,
                     sent: part.len(),
+                    headers,
                 });
             });
         }
@@ -220,10 +241,67 @@ fn media_is_fetched_by_range() {
     );
 }
 
+/// MEDIA-DEST: a video's and an audio's fetches carry the metadata Chrome 148 sends for
+/// them (`docs/diagnostics/2026-12-16/request-dest-headers/chrome-148-media.json`): their
+/// own destination, `no-cors`, `Accept: */*` and an identity `Accept-Encoding`, so a byte
+/// range is a range of the resource itself.
+#[test]
+fn media_fetches_carry_chrome_148s_media_metadata() {
+    let server = serve_media(vec![
+        (
+            "/",
+            "text/html",
+            b"<!doctype html><video id=m src=/v.mp4 preload=auto></video><audio id=a src=/a.mp4 preload=auto></audio>"
+                .to_vec(),
+        ),
+        ("/v.mp4", "video/mp4", COLOR_STEPS.to_vec()),
+        ("/a.mp4", "audio/mp4", COLOR_STEPS.to_vec()),
+    ]);
+    let (mut engine, view, rt) = open(&server);
+    let both = "(function(){var m=document.getElementById('m'),a=document.getElementById('a');\
+return (m.readyState>=1||!!m.error)&&(a.readyState>=1||!!a.error);})()";
+    assert!(settle(&mut engine, view, &rt, both));
+    for (path, dest) in [("/v.mp4", "video"), ("/a.mp4", "audio")] {
+        let served = server.served(path);
+        assert!(!served.is_empty(), "{path} was not fetched");
+        for s in &served {
+            let got: Vec<String> = [
+                "sec-fetch-dest",
+                "sec-fetch-mode",
+                "sec-fetch-site",
+                "accept",
+                "accept-encoding",
+            ]
+            .iter()
+            .map(|n| format!("{n}={}", s.header(n)))
+            .collect();
+            assert_eq!(
+                got,
+                [
+                    format!("sec-fetch-dest={dest}"),
+                    "sec-fetch-mode=no-cors".to_string(),
+                    "sec-fetch-site=same-origin".to_string(),
+                    "accept=*/*".to_string(),
+                    "accept-encoding=identity;q=1, *;q=0".to_string(),
+                ],
+                "{path}"
+            );
+        }
+    }
+}
+
 /// The metadata of a resource with 8 MB it does not need is read from a few ranges: the
 /// header, and the `moov` atom at the end by a seek. Not the resource.
+///
+/// MEDIA-FETCH-CAP-FLAKE (2026-12-18): AVFoundation reads on into the padding until it seeks,
+/// and how far it gets depends on how fast the chunks come back: under a lane job's load it
+/// read a third 1 MB chunk (3,158,315 bytes against the 3 MB cap) and gate 256 went RED.
+/// The read-ahead is bounded by bytes, what is held and in flight
+/// (`MediaSource::take_wants`), so with a 2 MB budget what is sent is at most two chunks of
+/// the header and padding, plus the `moov` atom, however slow the machine.
 #[test]
 fn the_metadata_fetches_only_what_it_reads() {
+    media::METADATA_BUDGET_FOR_TESTS.with(|c| c.set(Some(2 * media::CHUNK)));
     let big = padded_fixture();
     let total = big.len();
     let server = serve_media(vec![

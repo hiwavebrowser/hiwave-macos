@@ -1,4 +1,5 @@
 {
+  "_history": "Not current: taken 2026-01-05 by scripts/perf_check.py (builtin-page captures, another machine). Nothing runs that script; see its docstring. Speed is judged by tools/stress.",
   "chrome": {
     "engine_init": 4.36,
     "frame_capture": 8.24,

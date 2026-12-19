@@ -20,8 +20,9 @@
 // fire. Manual slot assignment (`slot.assign()`) assigns nothing.
 // `adoptedStyleSheets` is installed by web_cssom.js, which loads next, and
 // the engine applies that CSS with this tree's `<style>` elements.
-// composedPath() does not hide the inside of a closed shadow root from
-// listeners outside it.
+// composedPath() hides the inside of a closed shadow root from listeners
+// outside it (DOM section 2.2), and an event's path is built once, before
+// its first listener runs (dom.rs `shadowPath`, one host call).
 //
 // The event hooks are installed only once a document has a shadow root
 // (attachShadow, or a declarative one when the document is bound).
@@ -58,6 +59,9 @@
     // realm's Window (`g`) is recognised: a dispatch that reaches another realm's Window through
     // this realm's code (nested contexts) takes the old route, with the same result and the walk.
     function hostOf(n) { return n && n !== g && n.nodeType === 11 ? S.node('host', n) : null; }
+    // The focus code (dom/node_apis.js, installed before this file) crosses
+    // shadow roots through it.
+    __rk.shadowHost = hostOf;
 
     // ---- the tree
     function rootNode(n) { while (n !== g && n.parentNode) n = n.parentNode; return n; }
@@ -71,6 +75,8 @@
     }
     // DOM §2.7 "retarget".
     function retarget(a, b) {
+        var fast = S.retarget(a, b);
+        if (fast !== undefined) return fast;
         for (;;) {
             var r = rootNode(a);
             var host = hostOf(r);
@@ -86,6 +92,12 @@
         HOOKS.hostOf = hostOf;
         HOOKS.shadowParent = function (n, event) { return event.composed ? hostOf(n) : null; };
         HOOKS.retarget = retarget;
+        // What dispatch's path building asks (DOM §2.9 "dispatch"): a node's parent chain, and whether a
+        // node is in a shadow tree.
+        HOOKS.shadowEvent = {
+            path: function (n, composed) { return S.path(n, composed); },
+            inShadow: function (n) { var r = n === g ? g : rootNode(n); return r !== g && r.nodeType === 11 && initOf(r) !== null; }
+        };
     }
     // A newly bound document may come with declarative shadow roots.
     var reset = __rk.domReset;
@@ -121,6 +133,13 @@
         installHooks();
         return S.node('root', this);
     });
+    // A closed user-agent shadow root for `el` (a media element's controls,
+    // web_media_controls.js), which `attachShadow` would refuse. Null when it has one.
+    __rk.uaShadow = function (el) {
+        var root = S.node('uaAttach', el);
+        if (root) installHooks();
+        return root;
+    };
     getter(E, 'shadowRoot', function () {
         var r = S.node('root', this);
         return r && initOf(r).mode === 'open' ? r : null;
@@ -139,7 +158,20 @@
     getter(P, 'slotAssignment', function () { return rec(this, 'slotAssignment').slotAssignment; });
     getter(P, 'clonable', function () { rec(this, 'clonable'); return false; });
     getter(P, 'serializable', function () { rec(this, 'serializable'); return false; });
-    getter(P, 'activeElement', function () { rec(this, 'activeElement'); return null; });
+    // The focused element retargeted against this root (HTML §6.6.4): the
+    // focused element or the host of the shadow tree it is in, whichever
+    // is in this tree; null when the focus is not in it.
+    getter(P, 'activeElement', function () {
+        rec(this, 'activeElement');
+        var el = __rk.focusedElement();
+        while (el) {
+            var top = el;
+            while (top.parentNode) top = top.parentNode;
+            if (top === this) return el;
+            el = hostOf(top);
+        }
+        return null;
+    });
     var sheets = new WeakMap();
     getter(P, 'adoptedStyleSheets', function () {
         rec(this, 'adoptedStyleSheets');

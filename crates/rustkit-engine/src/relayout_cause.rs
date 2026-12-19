@@ -221,6 +221,73 @@ impl PendingCauses {
     }
 }
 
+/// Desktop content threads write to a synchronous console. Sample routine
+/// detail there, leaving load, resize and the headless measurement tools
+/// intact. The frame logger and the per-document counters see every event.
+pub(crate) fn detail(
+    state: &std::cell::Cell<(Option<std::time::Instant>, u32)>,
+    cause: &'static str,
+    now: std::time::Instant,
+    slow: bool,
+) -> Option<u32> {
+    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if matches!(cause, "initial_load" | "resize")
+        || *ALL.get_or_init(|| std::env::var("HIWAVE_RELAYOUT_LOG").is_ok_and(|v| v == "1"))
+        || super::frame_log::enabled()
+        // A slow relayout is the one a hand run needs the reason of: sampling only drops cheap lines.
+        || slow
+    {
+        return Some(0);
+    }
+    sample_detail(state, now)
+}
+
+fn sample_detail(
+    state: &std::cell::Cell<(Option<std::time::Instant>, u32)>,
+    now: std::time::Instant,
+) -> Option<u32> {
+    let (last, omitted) = state.get();
+    if last.is_some_and(|at| now.saturating_duration_since(at).as_secs() == 0) {
+        state.set((last, omitted.saturating_add(1)));
+        None
+    } else {
+        state.set((Some(now), 0));
+        Some(omitted)
+    }
+}
+
+/// A relayout slower than this (took or build, ms) is always logged.
+pub(crate) const SLOW_RELAYOUT_MS: f64 = 50.0;
+
+/// Whether a relayout is slow enough that its line is never sampled away.
+pub(crate) fn is_slow(took_ms: f64, build_ms: f64) -> bool {
+    took_ms > SLOW_RELAYOUT_MS || build_ms > SLOW_RELAYOUT_MS
+}
+
+#[test]
+fn a_slow_relayout_is_never_omitted_and_leaves_the_count_alone() {
+    let state = std::cell::Cell::default();
+    let now = std::time::Instant::now();
+    assert_eq!(detail(&state, "scroll", now, false), Some(0));
+    assert_eq!(detail(&state, "scroll", now, false), None);
+    assert_eq!(detail(&state, "hover_or_focus", now, false), None);
+    assert_eq!(detail(&state, "hover_or_focus", now, true), Some(0), "slow lines always log");
+    let later = now + std::time::Duration::from_secs(1);
+    assert_eq!(detail(&state, "scroll", later, false), Some(2), "the cheap ones are still counted");
+    assert!(is_slow(50.1, 0.0) && is_slow(1.0, 188.0) && !is_slow(50.0, 49.9));
+}
+
+#[test]
+fn routine_detail_counts_omitted_relayouts() {
+    let state = std::cell::Cell::default();
+    let now = std::time::Instant::now();
+    assert_eq!(sample_detail(&state, now), Some(0));
+    for _ in 0..60 {
+        assert_eq!(sample_detail(&state, now), None);
+    }
+    assert_eq!(sample_detail(&state, now + std::time::Duration::from_secs(1)), Some(60));
+}
+
 /// A view's relayouts since its current document was committed, by cause.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RelayoutStats {
@@ -237,9 +304,20 @@ pub struct RelayoutStats {
     /// Relayouts that kept the laid-out tree: the build changed only what
     /// is painted, so the layout pass was skipped.
     pub layouts_skipped: u32,
+    /// Synchronous reads that laid out only the resized block.
+    pub block_resizes: u64,
+    /// Published frames with background commands patched in the retained list.
+    pub background_patches: u64,
+    /// Measured edits with a new hit-test tree and the same display list.
+    pub lists_reused: u64,
     /// Animation frames painted without a relayout (LAT2): every value
     /// the frame moved was paint, copied onto the laid-out boxes.
     pub animation_frames_painted: u32,
+    /// Display lists built again over the same boxes for an element scroll,
+    /// a canvas that drew or a scrollbar's hover (`relist_after_element_scroll`).
+    pub relists: u32,
+    /// Element scrolls published by replacing only the scroller's command range.
+    pub panel_edits: u32,
     /// Time spent in them: the restyle, the patch and the display list
     /// (the commit to the presenter is not counted).
     pub animation_paint_ms: f64,
@@ -252,6 +330,11 @@ pub struct RelayoutStats {
     /// LAT19: reads after a paint-only Web Animations write answered from
     /// an animation frame over the published boxes instead of a build.
     pub forced_frames: u64,
+    /// REBUILD-AUDIT-READS: reads of computed style alone after a write, answered from a
+    /// style-only build (the cascade, no layout pass) instead of a forced layout, and their
+    /// time in milliseconds. Not in `forced_layouts` or `forced_ms`.
+    pub forced_styles: u64,
+    pub forced_style_ms: f64,
     /// Their time in milliseconds (LAT7; LAT1's sizing input).
     pub forced_ms: f64,
     /// Time spent in them, layout and the paint it ends with.
@@ -265,6 +348,10 @@ pub struct RelayoutStats {
     /// The most recent relayout's inline svg pre-pass, in milliseconds
     /// (`svg_ms` of the relayout log line).
     pub last_svg_ms: f64,
+    /// The most recent relayout's inline svgs serialized afresh (key lookup and parse count one each;
+    /// `svg_markups` of the relayout log line), and the svgs its pre-pass looked at (`svg_keys`).
+    pub last_svg_markups: u32,
+    pub last_svg_keys: u32,
     /// The most recent relayout's layout stage, in milliseconds (INC5's
     /// timing; under `RUSTKIT_INCREMENTAL_LAYOUT=verify` both passes).
     pub last_layout_ms: f64,
@@ -370,6 +457,10 @@ pub struct StageMs {
     pub snapshot: f64,
     pub render: f64,
     pub svg: f64,
+    /// Inline svgs the pre-pass serialized afresh (key lookup and parse count one each) this relayout.
+    pub svg_markups: u32,
+    /// Inline svgs the pre-pass looked at (0 when nothing changed since its last pass).
+    pub svg_keys: u32,
 }
 
 impl StageMs {
@@ -410,6 +501,8 @@ thread_local! {
             snapshot: 0.0,
             render: 0.0,
             svg: 0.0,
+            svg_markups: 0,
+            svg_keys: 0,
         })
     };
 }
@@ -471,6 +564,18 @@ pub(crate) fn snapshot_total_ms() -> f64 {
     SNAPSHOT_TOTAL_MS.with(|t| t.get())
 }
 
+/// The inline svg pre-pass's work for the relayout running on this thread: svgs it looked at and
+/// svgs it serialized afresh (key lookup and parse count one each): `svg_keys=` and `svg_markups=` of the
+/// relayout log line.
+pub(crate) fn count_svg_work(keys: u32, markups: u32) {
+    STAGE_MS.with(|c| {
+        let mut stages = c.get();
+        stages.svg_keys += keys;
+        stages.svg_markups += markups;
+        c.set(stages);
+    });
+}
+
 /// The stage times since the last take, left as they are (a forced read reads them before and
 /// after its build: the difference is that build's).
 pub(crate) fn stage_ms_so_far() -> StageMs {
@@ -505,6 +610,7 @@ mod tests {
             snapshot: 0.0,
             render: 3.0,
             svg: 0.25,
+            ..StageMs::default()
         }
         .to_string();
         assert_eq!(

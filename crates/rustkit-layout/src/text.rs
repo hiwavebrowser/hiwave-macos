@@ -2008,6 +2008,8 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        // The face is chosen for the text's first non-space character (R1 HOLD 6292996167, #1738).
+        let _probe = rustkit_text::webfonts::ProbeScope::for_text(text);
         if text.is_empty() {
             return Ok(ShapedRun {
                 text: String::new(),
@@ -2883,6 +2885,8 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        // The face is chosen for the text's first non-space character (R1 HOLD 6292996167, #1738).
+        let _probe = rustkit_text::webfonts::ProbeScope::for_text(text);
         #[cfg(test)]
         font_resolve_tests::SHAPES.with(|n| n.set(n.get() + 1));
         #[cfg(test)]
@@ -3168,6 +3172,74 @@ impl TextShaper {
         }
     }
 
+    /// Per-character pair kerning for `text` in the first face of `font_chain` that resolves
+    /// (as `shape` picks it): the `kerning_deltas` page text is shaped with, summed over each
+    /// character's UTF-16 units. Text controls add it to their per-character raster advances
+    /// (INPUT-PAIR-KERNING): Chrome kerns an input's value as it kerns page text.
+    #[cfg(target_os = "macos")]
+    pub fn pair_kerning(&self, text: &str, font_chain: &FontFamilyChain, weight: FontWeight, size: f32) -> Vec<f32> {
+        extern "C" {
+            fn CTFontGetGlyphsForCharacters(
+                font: core_text::font::CTFontRef,
+                characters: *const u16,
+                glyphs: *mut u16,
+                count: isize,
+            ) -> bool;
+            fn CTFontGetAdvancesForGlyphs(
+                font: core_text::font::CTFontRef,
+                orientation: u32,
+                glyphs: *const u16,
+                advances: *mut CGSize,
+                count: isize,
+            ) -> f64;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        if chars.len() < 2 || size <= 0.0 {
+            return vec![0.0; chars.len()];
+        }
+        let Some(ct_font) = font_chain
+            .all_families()
+            .find_map(|family| Self::create_ct_font_with_traits(family, size, weight.0, false).ok())
+        else {
+            return vec![0.0; chars.len()];
+        };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut glyphs = vec![0u16; units.len()];
+        let mut nominal = vec![CGSize::new(0.0, 0.0); units.len()];
+        unsafe {
+            CTFontGetGlyphsForCharacters(ct_font.as_concrete_TypeRef(), units.as_ptr(), glyphs.as_mut_ptr(), units.len() as isize);
+            CTFontGetAdvancesForGlyphs(ct_font.as_concrete_TypeRef(), 0, glyphs.as_ptr(), nominal.as_mut_ptr(), units.len() as isize);
+        }
+        let deltas = Self::kerning_deltas(&ct_font, text, &nominal, size);
+        let mut unit = 0;
+        chars
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                let n = c.len_utf16();
+                // Only a character the first face draws is kerned, as page
+                // text gates it (`GlyphFace::Primary if primary_has_glyph` in
+                // `shape`): for one it lacks, the delta is measured against
+                // its .notdef and is not kerning (#1750 HOLD: system-ui CJK
+                // +0.19 / -0.50 px a character). The same `select_face`
+                // decides, so FE0F/FE0E and ignorables match too.
+                let primary_has_glyph = glyphs[unit] != 0;
+                let primary = primary_has_glyph
+                    && (c.is_whitespace()
+                        || c.is_control()
+                        || rustkit_text::macos::select_face(
+                            &ct_font,
+                            c,
+                            rustkit_text::Variation::after(chars.get(i + 1).copied()),
+                            true,
+                        ) == rustkit_text::GlyphFace::Primary);
+                let d = if primary { deltas[unit..unit + n].iter().sum() } else { 0.0 };
+                unit += n;
+                d
+            })
+            .collect()
+    }
+
     /// Per-UTF-16-unit kerning adjustments for `text` in `font`.
     ///
     /// `CTFontGetAdvancesForGlyphs` returns each glyph's nominal advance, so
@@ -3287,7 +3359,7 @@ impl TextShaper {
     ) -> Result<core_text::font::CTFont, TextError> {
         use std::cell::RefCell;
 
-        type Key = (String, u32, u16, bool);
+        type Key = (String, u32, u16, bool, char);
         struct Resolved {
             generation: u64,
             fonts: HashMap<Key, Option<core_text::font::CTFont>>,
@@ -3303,7 +3375,7 @@ impl TextShaper {
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key: Key = (family.to_string(), size.to_bits(), weight, italic);
+        let key: Key = (family.to_string(), size.to_bits(), weight, italic, rustkit_text::webfonts::probe_char());
         let cached = RESOLVED.with(|r| {
             let mut r = r.borrow_mut();
             if r.generation != generation {
@@ -4524,6 +4596,9 @@ pub struct FontCacheKey {
     pub style: String,
     pub stretch: String,
     pub src: String,
+    /// The rule's `unicode-range` as written: two rules for one file with
+    /// different ranges are two faces (WEBFONT-UNICODE-RANGE).
+    pub unicode_range: String,
 }
 
 impl FontCacheKey {
@@ -4535,6 +4610,7 @@ impl FontCacheKey {
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
             src: rule.src.clone(),
+            unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
     }
 }
@@ -4556,6 +4632,7 @@ struct LoadedFont {
     weight: u16,
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
+    unicode_range: Vec<(u32, u32)>,
 }
 
 impl FontLoader {
@@ -4602,6 +4679,7 @@ impl FontLoader {
             weight: key.weight,
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
+            unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
         };
         self.failed.write().unwrap().remove(&key);
         self.loaded.write().unwrap().insert(key, entry);
@@ -4634,8 +4712,8 @@ impl FontLoader {
         // HashMap order is arbitrary; a stable order keeps the installed set
         // (and its identity tag) the same across relayouts.
         faces.sort_by(|(a, _), (b, _)| {
-            (&a.family, a.weight, &a.style, &a.stretch, &a.src)
-                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src))
+            (&a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
         });
         faces
             .into_iter()
@@ -4644,6 +4722,7 @@ impl FontLoader {
                 weight: f.weight,
                 italic: f.italic,
                 data: f.data.clone(),
+                unicode_range: f.unicode_range.clone(),
             })
             .collect()
     }
@@ -6480,6 +6559,7 @@ mod font_resolve_tests {
                 weight: 400,
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                unicode_range: Vec::new(),
             }],
         );
         shape();
@@ -6559,6 +6639,7 @@ mod font_resolve_tests {
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                unicode_range: Vec::new(),
             }],
         );
         shape();

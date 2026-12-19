@@ -11,6 +11,7 @@ license = "AGPL-3.0-or-later"
 rustkit-dom = { path = "../rustkit-dom" }
 rustkit-css = { path = "../rustkit-css" }
 rustkit-text = { path = "../rustkit-text" }
+unicode-segmentation = "1.10"
 
 # Error handling
 thiserror = "1.0"

@@ -15,6 +15,32 @@ default port removed, fragment removed, query pairs sorted. The nth request
 for a key replays the nth entry, then repeats the last. A miss is logged as
 `MISS METHOD url` (no cookie or authorization values) and answered 404.
 
+A few first-party beacon keys change on every run of the same recording
+with the same binary, so they lose their values too, on their own host and
+path only (`RUN_BUSTERS` in normalize.py): instagram `/ajax/bz` `__s`, bing
+`/fd/ls/l` `DATA`, google `/gen_204` `rt`, `t` and `zx`. They were found by
+replaying every board recording twice with one binary and comparing the
+request logs. Without this, the beacons were new misses on every run, so the
+replay gate's miss and request sets changed between runs of one build.
+
+Next.js's `_rsc=<hash>` cache-buster keeps its name in the key and loses
+its value: the hash differs between runs and browsers, so keeping it made
+every RSC fetch a miss, and dropping the name too would let an RSC fetch
+take the document's entry for the same path. The prefetch and the full RSC
+payload for one route still share a key, and a recording does not always
+keep request headers (the yahoo recording has none for these). So the live
+request picks: a request with an `RSC` header and `Next-Router-Prefetch`
+gets the smallest recorded body, one with `RSC` and no prefetch header gets
+the largest, and each such pick is logged on stderr (`RSC prefetch: entry
+i of n by size`), never in the miss log, whose lines callers count as
+misses. Everything else takes the nth entry as above: requests without
+`RSC`, segment prefetches (`Next-Router-Segment-Prefetch`, which differ
+only in a header), and a smallest or largest size shared by two entries.
+Two navigations from different pages are still not told apart: both get
+the largest. A measurement
+that depends on an RSC payload checks, in the page, the size it received.
+The server does not log response sizes.
+
 `www.redditstatic.com/js/concat?prefix=…&chunks=id,id,…` is built by the
 page, so the chunk list often matches no recorded URL. The server parses
 those ids and, when a recorded body is `SML.dm("id", …)` registrations

@@ -7,6 +7,9 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+# The host's languages for Accept-Language (LOCALE-FROM-HOST)
+rustkit-common = { path = "../rustkit-common" }
+
 # HTTP client (RustKit-owned)
 rustkit-http = { path = "../rustkit-http" }
 
@@ -33,6 +36,9 @@ tracing = "0.1"
 
 # Bytes
 bytes = "1.9"
+
+# Legacy text encodings for documents that are not UTF-8 (WHATWG Encoding Standard)
+encoding_rs = "0.8"
 
 # Headers
 http = "1.2"
