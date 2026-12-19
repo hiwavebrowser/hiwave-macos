@@ -528,7 +528,7 @@ jobs:
         run: node tools/parity_oracle/verify_selector_key.mjs
 
   # ===========================================================================
-  # Instrument guards (~1m). No Rust, no swarm, no captures.
+  # Instrument guards, in 4 shards of about 2-3 min each. No Rust, no swarm, no captures.
   # ===========================================================================
   script-guards:
     # Every gate in this campaign is held up by a mutation-checked guard in
@@ -537,11 +537,22 @@ jobs:
     # that no longer runs is worse than the decoration this campaign keeps
     # warning about: it reads as protection on a file nobody is checking.
     #
-    # Blocking, and cheap enough to be: the whole suite is pure Python over
-    # committed fixtures and finishes in about a minute.
+    # Blocking. The suite is pure Python over committed fixtures. It once
+    # finished in about a minute; by December 2026 one runner took 9.6 min at
+    # p90 (each file runs twice: `python3 <file>`, ~300 s, then pytest,
+    # ~230 s) and runs died at the old 10-minute timeout with no test failing
+    # (#1986 run 50501611748, #2051 run 50499043321). SCRIPT-GUARDS-SHARDS:
+    # the files are dealt to 4 shards by scripts/maint/guard_shards.py
+    # (measured weights, slowest first), so each shard runs about a quarter.
+    # timeout-minutes 20 is 2x the unsharded p90, so even a shard that grew to
+    # the whole suite's time would finish (scripts/tests/test_script_guard_shards.py).
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -583,11 +594,18 @@ jobs:
           # Globbed rather than listed: a new guard file joins CI by existing,
           # so a night that adds one cannot forget to register it here.
           shopt -s nullglob
-          files=(scripts/tests/test_*.py)
-          if [ ${#files[@]} -eq 0 ]; then
+          all=(scripts/tests/test_*.py)
+          if [ ${#all[@]} -eq 0 ]; then
             echo "No guard files matched. This is not a pass — the suite moved."
             exit 1
           fi
+          # This shard's files (every file is in exactly one shard).
+          mapfile -t files < <(python3 scripts/maint/guard_shards.py ${{ matrix.shard }} 4 "${all[@]}")
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Shard ${{ matrix.shard }} got no files. This is not a pass."
+            exit 1
+          fi
+          echo "shard ${{ matrix.shard }}: ${#files[@]} of ${#all[@]} files"
           failed=0
           for t in "${files[@]}"; do
             echo "::group::$t"
@@ -602,9 +620,15 @@ jobs:
         # helper named tests_gz, which pytest collects as a test and python3 never calls. Both runners
         # here, so CI sees what the gate will (rule 13: tools match). The python3 loop stays for the
         # files whose script mode does more than their test functions (test_stress_tool.py).
-        run: python3 -m pytest -q -p no:cacheprovider scripts/tests
+        # The same shard's files as the loop above.
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mapfile -t files < <(python3 scripts/maint/guard_shards.py ${{ matrix.shard }} 4 scripts/tests/test_*.py)
+          python3 -m pytest -q -p no:cacheprovider "${files[@]}"
 
       - name: Background fraction against its numpy reference
+        if: matrix.shard == 0
         # numpy only as a reference, in its own venv: the guard loop above runs
         # without it, so the scripts' numpy-free paths (realsite_board's and
         # scorer_v2's fallbacks) stay the ones CI exercises. This step compares
@@ -617,6 +641,7 @@ jobs:
           REALSITE_NUMPY_REFERENCE=1 "$RUNNER_TEMP/numpy-ref/bin/python" scripts/tests/test_realsite_background_fraction.py
 
       - name: Site A/B tool tests (need numpy)
+        if: matrix.shard == 0
         # tools/site_ab/ab.py imports numpy, so the guard loop above skips scripts/tests/test_site_ab_tool.py;
         # here it runs in the numpy venv, and SITE_AB_REQUIRE_NUMPY=1 makes a missing numpy a failure (rule 13).
         run: |
