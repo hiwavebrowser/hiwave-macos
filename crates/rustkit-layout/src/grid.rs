@@ -3544,9 +3544,21 @@ fn layout_grid_pass(
                                 d.padding.left + d.padding.right + d.border.left + d.border_with_gutter().right,
                                 d.padding.top + d.padding.bottom + d.border.top + d.border_with_gutter().bottom,
                             );
+                            // A definite `max-height` still caps the ratio
+                            // height, and the content height (R1 6304106596):
+                            // 2/1 with `max-height: 50px` in a 200px column is
+                            // 50 tall in Chrome 148.
+                            let cap = match definite_len(grandchild, &grandchild.style.max_height) {
+                                Some(max_h) if grandchild.style.box_sizing == BoxSizing::BorderBox => {
+                                    (max_h - (d.padding.top + d.padding.bottom + d.border.top + d.border_with_gutter().bottom))
+                                        .max(0.0)
+                                }
+                                Some(max_h) => max_h,
+                                None => f32::INFINITY,
+                            };
                             match ratio_height {
-                                Some(h) if grandchild.children.is_empty() => h,
-                                Some(h) => h.max(d.content.height),
+                                Some(h) if grandchild.children.is_empty() => h.min(cap),
+                                Some(h) => h.max(d.content.height).min(cap),
                                 None => d.content.height,
                             }
                         }
