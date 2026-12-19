@@ -22,6 +22,12 @@ static LOCATION_HOOK: std::sync::atomic::AtomicPtr<()> =
 /// `url`, `replace` (`location.replace` / reload).
 pub type LocationDiag = fn(&str, bool);
 
+/// Tell the JS engine's Intl the host's default locale (Chrome's rule: `rustkit_common::locale::host_intl_locale`). The engine
+/// calls this once at start, before the first page or worker realm; until it does, Intl answers `en-US`.
+pub fn set_host_intl_default_locale() {
+    rustkit_js::set_intl_default_locale(&rustkit_common::locale::host_intl_locale());
+}
+
 pub fn set_location_armed(on: bool) {
     LOCATION_ARMED.with(|cell| cell.set(on));
 }
@@ -169,6 +175,8 @@ mod document_all_tests;
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
+#[cfg(test)]
+mod web_intl_native_tests;
 mod web_intl_likely;
 #[cfg(test)]
 mod web_match_media_tests;

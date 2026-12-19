@@ -1,5 +1,6 @@
-// Intl for page scripts, as a script shim over plain JavaScript (Boa is built
-// without its ICU-backed `intl` feature, and no ICU crate is added).
+// Intl for page scripts, as a script shim over plain JavaScript. Boa is now built with its ICU4X `intl` feature
+// (all-locale data), and that Intl is the page's; this shim then only fills what it lacks (see `native` below).
+// Without it (a build with the feature off) it is the whole Intl, as before.
 //
 // LIMIT: this is an en-US baseline only. Every requested locale is checked
 // for well-formedness and then resolves to en-US, so
@@ -14,7 +15,9 @@
 // and routes Number/BigInt.prototype.toLocaleString and
 // Date.prototype.toLocale{,Date,Time}String through them.
 (function (g) {
-    if (typeof g.Intl === 'object' && g.Intl !== null && typeof g.Intl.NumberFormat === 'function') return;
+    // The engine's own Intl (Boa with its ICU4X `intl` feature) is the page's Intl when it is there; this shim
+    // then only supplies what that one lacks (today RelativeTimeFormat), so no page loses an API it had.
+    var native = typeof g.Intl === 'object' && g.Intl !== null && typeof g.Intl.NumberFormat === 'function';
 
     var LOCALE = 'en-US';
 
@@ -1200,7 +1203,20 @@
         hidden(C, 'supportedLocalesOf', function supportedLocalesOf(locales, options) { return supportedOf(locales, options); });
     });
     tag(Intl, 'Intl');
-    hidden(g, 'Intl', Intl);
+    if (native) {
+        // Per constructor, the engine's Intl or this one. The shim keeps what the engine's does worse than the
+        // Chrome 148 pins (web_intl_tests): NumberFormat (no currency/percent, formatToParts), DateTimeFormat
+        // (components, hour12, timeZoneName, formatToParts), Locale (week/text info, likely subtags) and
+        // RelativeTimeFormat (absent there). Everything else is the engine's, with its locale data. A
+        // constructor moves to the engine's when its pins pass; add nothing here without one.
+        var SHIM_OWNS = ['NumberFormat', 'DateTimeFormat', 'Locale', 'RelativeTimeFormat'];
+        Object.getOwnPropertyNames(Intl).forEach(function (name) {
+            if (typeof Intl[name] !== 'function') return;
+            if (SHIM_OWNS.indexOf(name) >= 0 || typeof g.Intl[name] === 'undefined') hidden(g.Intl, name, Intl[name]);
+        });
+    } else {
+        hidden(g, 'Intl', Intl);
+    }
 
     // ---- toLocaleString and friends, through the formatters above
     var defaults = Object.create(null);

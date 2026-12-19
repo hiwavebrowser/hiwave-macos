@@ -59,6 +59,21 @@ thread_local! {
     static DIAG_NAV: Cell<u64> = const { Cell::new(0) };
 }
 
+/// The locale the engine's Intl answers `DefaultLocale ( )` with, for every context of the process (`en-US` until set; the embedder
+/// maps the host's locale itself: rustkit-common's `host_intl_locale`). `false`, and no change, for a tag that is not a well-formed
+/// locale identifier, and with the engine built without Boa.
+pub fn set_intl_default_locale(tag: &str) -> bool {
+    #[cfg(feature = "boa")]
+    {
+        boa_engine::builtins::intl::set_default_locale(tag)
+    }
+    #[cfg(not(feature = "boa"))]
+    {
+        let _ = tag;
+        false
+    }
+}
+
 /// The kind of turn whose script is running: `load`, `live`, `navigation-teardown`.
 /// Empty when no turn has been marked. Restored when the guard drops.
 pub fn set_diag_turn(turn: &'static str) {
