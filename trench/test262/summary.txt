@@ -1,5 +1,5 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 98594 (95.39%)  not passing 4758
+runs 103352  pass 98594 (95.40%)  not passing 4758
   test/annexB/built-ins                                      414/482     85.89%
   test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
