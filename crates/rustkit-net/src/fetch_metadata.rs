@@ -165,8 +165,9 @@ pub fn apply(request: &Request, headers: &mut HeaderMap) {
     if user {
         set("sec-fetch-user", "?1");
     }
-    // After `set`'s last use: it borrows `headers`.
-    if let Some(value) = origin(request) {
+    // After `set`'s last use: it borrows `headers`. A replay-proxied hop's Origin was set (or left off, by its
+    // cors chain) against the original URL when the replay loop applied this to it (#2068 R1).
+    if let Some(value) = origin(request).filter(|_| !request.is_replay_proxied) {
         if !headers.contains_key("origin") {
             if let Ok(value) = HeaderValue::from_str(&value) {
                 headers.insert(HeaderName::from_static("origin"), value);
