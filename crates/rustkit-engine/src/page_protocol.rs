@@ -321,7 +321,11 @@ pub enum PageInput {
         /// Window-side routing, if this came from a content surface.
         window: Option<crate::WheelStep>,
     },
+    /// Enter in the focused field, with the modifiers held (#990).
     FormSubmit {
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
         reply: oneshot::Sender<Option<String>>,
     },
     /// The page's own navigation: where to, whether it replaces the entry, and
@@ -914,7 +918,7 @@ impl EndpointSide {
                 reply,
             } => {
                 let submitted = if key_code == 0x0D {
-                    engine.submit_focused_form(view)
+                    engine.submit_focused_form_with(view, ctrl, shift, alt)
                 } else {
                     None
                 };
@@ -1039,8 +1043,8 @@ impl EndpointSide {
                 }
                 self.publish_commit(engine);
             }
-            PageInput::FormSubmit { reply } => {
-                let url = engine.submit_focused_form(view);
+            PageInput::FormSubmit { ctrl, shift, alt, reply } => {
+                let url = engine.submit_focused_form_with(view, ctrl, shift, alt);
                 if let Some(url) = url.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
@@ -2567,6 +2571,40 @@ mod tests {
         assert_eq!(handle.last_sent_nav_id(), 1);
         endpoint.drain(None);
         assert_eq!(handle.last_sent_nav_id(), 1);
+        let _ = handle.drain_events();
+    }
+
+    /// #990: Enter's keydown, which `submit_focused_form` fires, carries
+    /// the modifiers held with it, so a page sees Shift+Enter (the find bar
+    /// steps back on it). Chrome for Testing 148.0.7778.216 on this page,
+    /// Playwright `keyboard.press('Shift+Enter')` then `('Enter')`:
+    /// `shift,plain`. Suite: `cargo test -p rustkit-engine --lib`.
+    #[test]
+    fn enter_keydown_carries_the_shift_key() {
+        let (handle, mut endpoint) = pair();
+        let (tx, _rx) = oneshot::channel();
+        handle.send(PageCmd::LoadHtml {
+            html: "<input id=i><script>window.seen = []; i.addEventListener('keydown', function (e) { \
+                   if (e.key === 'Enter') seen.push(e.shiftKey ? 'shift' : 'plain'); }); i.focus();</script>"
+                .into(),
+            nav_id: 0,
+            internal_page: false,
+            reply: tx,
+        });
+        endpoint.drain(None);
+        for shift in [true, false] {
+            let (reply, _rx) = oneshot::channel();
+            handle.send(PageCmd::Input(PageInput::TextKey {
+                key_code: 0x0D,
+                key: String::new(),
+                ctrl: false,
+                shift,
+                alt: false,
+                reply,
+            }));
+            endpoint.drain(None);
+        }
+        assert_eq!(eval(&handle, &mut endpoint, "String(seen.join(','))"), r#"String("shift,plain")"#);
         let _ = handle.drain_events();
     }
 
