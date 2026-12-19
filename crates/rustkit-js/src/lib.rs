@@ -331,6 +331,32 @@ pub fn vm_stats_opcode_count(_name: &str) -> Option<u64> {
     None
 }
 
+/// HIWAVE PATCH (sg-bench): every non-zero `(opcode_name, count)` on this thread when work
+/// counters or vm-stats are enabled; `None` when counters are off.
+#[cfg(feature = "boa")]
+pub fn vm_stats_opcodes() -> Option<Vec<(&'static str, u64)>> {
+    boa_engine::vm_stats::opcodes_snapshot()
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_opcodes() -> Option<Vec<(&'static str, u64)>> {
+    None
+}
+
+/// HIWAVE PATCH (sg-bench): inline-cache misses summed by site on this thread when
+/// `RUSTKIT_VM_STATS=1`; `None` when vm-stats is off.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_misses() -> Option<Vec<(&'static str, u64)>> {
+    boa_engine::vm_stats::ic_misses_by_site()
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_misses() -> Option<Vec<(&'static str, u64)>> {
+    None
+}
+
 /// The interpreter's code-block flags that are not one bit or share a bit with another, and how
 /// many flags there are (two patches once took the same bits). Tests.
 #[cfg(feature = "boa")]
