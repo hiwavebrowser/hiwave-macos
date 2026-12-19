@@ -24,7 +24,7 @@ import threading
 import time
 from pathlib import Path
 
-from corpus import generate_eval_order, load_corpus
+from corpus import generate_eval_order, load_corpus, load_jetstream, load_test262_language
 
 OUTPUT_CAP = 1_000_000
 REPORT_CAP = 4096
@@ -209,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--left", nargs="+", required=True, help="engine command, file path appended")
     parser.add_argument("--right", nargs="+", required=True, help="engine command, file path appended")
     parser.add_argument("--corpus", type=Path, required=True, help="directory of *_cases.json")
+    parser.add_argument("--test262", type=Path, help="test262 suite root to include test/language/**/*.js")
+    parser.add_argument("--jetstream", type=Path, help="JetStream directory to include *.js workloads")
     parser.add_argument("--generate", type=int, default=0, help="extra programs from the eval-order generator")
     parser.add_argument("--limit", type=int, default=0, help="run at most this many programs")
     parser.add_argument("--timeout", type=float, default=10.0)
@@ -217,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.monotonic()
     programs, skipped = load_corpus(args.corpus)
+    if args.test262 is not None:
+        programs.extend(load_test262_language(args.test262))
+    if args.jetstream is not None:
+        programs.extend(load_jetstream(args.jetstream))
     generated = None
     try:
         if args.generate:
