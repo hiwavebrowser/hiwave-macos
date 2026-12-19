@@ -1200,6 +1200,22 @@ fn replacing_the_children_of_body_restyles_the_new_children_not_the_page() {
     assert_eq!(set.full, None, "{set:?}");
 }
 
+/// BODY-CHILDLIST (c), review hold: a write that replaces body's children and takes a `<style>` or `<link>`
+/// away (it sat inside body) changes rules for the whole page, `html` included, so it stays the full path.
+/// The old children are gone by flush time; the write's record says one held a sheet owner. Run by the
+/// headless engine suite, whose `check` also fails if html is restyled outside the set.
+#[test]
+fn replacing_body_children_that_held_a_stylesheet_is_still_the_full_path() {
+    let page = "<!DOCTYPE html><html><body><style>html{color:rgb(255,0,0)}</style><p id=\"p1\">old</p></body></html>";
+    for write in [
+        "document.body.innerHTML = '<p id=\"n\">new</p>';",
+        "document.body.textContent = 'x';",
+    ] {
+        let (set, _) = check(page, write);
+        assert_eq!(set.full, Some("sheet"), "{write}: {set:?}");
+    }
+}
+
 /// BODY-CHILDLIST (b): a rule that reads `:empty` on any element (`:empty{display:none}`) does not
 /// make an append to body the full path when body keeps a child this flush did not touch: it was
 /// not empty before and is not now. A body that was empty and gets its first child still restyles.
