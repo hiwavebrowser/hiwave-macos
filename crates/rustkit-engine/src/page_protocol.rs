@@ -2328,9 +2328,20 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
             // input-to-present still counts from the first move (Z row S2:
             // eleven queued 430 ms moves held a navigation for 5.5 s).
             PageCmd::Input(PageInput::MouseMove { x, y }) => {
+                // INPUT-COALESCE: live turns and wheel steps between two moves do not keep both
+                // (a move, a step and a live turn in turn merged nothing, and each move was its own
+                // hover restyle); a press, key, click or navigation still does.
                 let earlier = out
                     .iter()
-                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                    .rposition(|c| {
+                        !matches!(
+                            c,
+                            PageCmd::NoteInput { .. }
+                                | PageCmd::Render { .. }
+                                | PageCmd::PumpLive { .. }
+                                | PageCmd::Input(PageInput::ScrollAt { .. })
+                        )
+                    })
                     .filter(|&i| matches!(out[i], PageCmd::Input(PageInput::MouseMove { .. })));
                 if let Some(i) = earlier {
                     out.remove(i);
@@ -2364,9 +2375,19 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                 let frame_of = |at: std::time::Instant| {
                     wheel_frames_from.map(|from| at.saturating_duration_since(from).as_micros() / WHEEL_FRAME_US)
                 };
+                // INPUT-COALESCE: moves and live turns between two steps do not keep both apart.
+                let passable = |c: &PageCmd| {
+                    matches!(
+                        c,
+                        PageCmd::NoteInput { .. }
+                            | PageCmd::Render { .. }
+                            | PageCmd::PumpLive { .. }
+                            | PageCmd::Input(PageInput::MouseMove { .. })
+                    )
+                };
                 let earlier = out
                     .iter()
-                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                    .rposition(|c| !passable(c))
                     .filter(|&i| {
                         gesture
                             && !began
@@ -2380,10 +2401,7 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                             // mark after the command before it; this step's
                             // mark is the latest one.
                             && {
-                                let before = out[..i]
-                                    .iter()
-                                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
-                                    .map_or(0, |j| j + 1);
+                                let before = out[..i].iter().rposition(|c| !passable(c)).map_or(0, |j| j + 1);
                                 let first = out[before..i].iter().find_map(wheel_mark);
                                 let this = out[i..].iter().rev().find_map(wheel_mark);
                                 match (first, this) {
@@ -2409,13 +2427,21 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                 }
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
-                if matches!(out.last(), Some(PageCmd::PumpLive { .. })) {
-                    if let Some(PageCmd::PumpLive {
-                        reply: previous, ..
-                    }) = out.pop()
-                    {
-                        let _ = previous.send(crate::LivePump::default());
-                    }
+                // INPUT-COALESCE: moves, wheel steps, marks and renders between two live turns do
+                // not keep both (the timers run once for the queue, after the input).
+                let earlier = out
+                    .iter()
+                    .rposition(|c| {
+                        !matches!(
+                            c,
+                            PageCmd::NoteInput { .. }
+                                | PageCmd::Render { .. }
+                                | PageCmd::Input(PageInput::MouseMove { .. } | PageInput::ScrollAt { .. })
+                        )
+                    })
+                    .filter(|&i| matches!(out[i], PageCmd::PumpLive { .. }));
+                if let Some(PageCmd::PumpLive { reply: previous, .. }) = earlier.map(|i| out.remove(i)) {
+                    let _ = previous.send(crate::LivePump::default());
                 }
                 out.push(PageCmd::PumpLive { elapsed_ms, reply });
             }
