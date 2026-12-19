@@ -222,6 +222,7 @@ fn digest(ix: &RuleIndex) -> String {
         inv.empty_targets,
         inv.empty_any,
     ));
+    out.push(format!("style_tests {:?} {} defined {}", inv.style_tests, inv.style_tests_unsure, inv.defined));
     out.join("\n")
 }
 
@@ -302,4 +303,39 @@ fn layer_order_and_importance_across_sheets_follow_every_change() {
     }
     assert_eq!(seen[0], "20x6", "the page as loaded");
     assert!(wrong.is_empty(), "{}\nall: {seen:?}", wrong.join("\n"));
+}
+
+/// STYLE-PAINT-CHECK: a merged index answers what custom property uses read, and which `[style]`
+/// tests and `:defined` rules there are, as a whole build does. Uses come from declarations,
+/// `@keyframes` (a sheet of keyframes alone has no rules, so no part) and `@container` preludes,
+/// none of which a part's key (its selectors) covers: the same selectors over other declarations
+/// must answer with the new uses, from a warm part cache.
+#[test]
+fn an_index_merged_from_parts_has_the_whole_indexs_custom_property_uses() {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let parse = |css: &[&str]| -> Vec<Stylesheet> {
+        css.iter().map(|css| Stylesheet::parse(css).unwrap_or_else(|_| Stylesheet::new())).collect()
+    };
+    let before = parse(&[
+        ".a { color: var(--x) } [style*=\"--q\"] { color: red } x-a:defined { color: red }",
+        "@keyframes k { to { transform: var(--t) } }",
+        "@container (min-width: 10px) { .b { color: var(--p) } } .c { --f: var(--g) }",
+    ]);
+    let after = parse(&[
+        ".a { width: var(--x) } [style*=\"--q\"] { color: red } x-a:defined { color: red }",
+        "@keyframes k { to { left: var(--t) } }",
+        "@container (min-width: 10px) { .b { height: var(--p) } } .c { --f: var(--g); margin: var(--f) }",
+    ]);
+    for sheets in [&before, &after, &before] {
+        let whole = engine.lctx.build_rule_index(sheets);
+        let merged = engine.lctx.rule_index_from_parts(sheets);
+        assert_eq!(digest(&merged), digest(&whole));
+        assert!(whole.reads.invalidation.defined && !whole.reads.invalidation.style_tests.is_empty());
+        assert_eq!(merged.reads.invalidation.var_uses, whole.reads.invalidation.var_uses);
+    }
+    assert_ne!(
+        engine.lctx.build_rule_index(&before).reads.invalidation.var_uses,
+        engine.lctx.build_rule_index(&after).reads.invalidation.var_uses,
+        "the edits change what the uses read"
+    );
 }

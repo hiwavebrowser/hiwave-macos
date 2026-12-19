@@ -52,7 +52,7 @@ pub(crate) enum SortAlgorithm {
 use crate::value::JsVariant;
 pub(crate) use array_iterator::ArrayIterator;
 
-#[cfg(feature = "experimental")]
+// HIWAVE PATCH (shipped-builtins): `Array.fromAsync` is not behind `experimental`.
 mod from_async;
 
 #[cfg(test)]
@@ -191,7 +191,7 @@ impl IntrinsicObject for Array {
                 Attribute::READONLY | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE,
             );
 
-        #[cfg(feature = "experimental")]
+        // HIWAVE PATCH (shipped-builtins)
         let builder = builder.static_method(Self::from_async, js_string!("fromAsync"), 1);
 
         builder.build();

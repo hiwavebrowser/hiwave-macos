@@ -87,9 +87,9 @@ impl MediaStore {
         (bytes, self.sources.len())
     }
 
-    /// `f` over MediaSource `id`'s audio: its codec and the coded frames starting in
-    /// [from, to) ([`mse::SourceBuffer::audio_frames`]), from its first buffer with an
-    /// audio track.
+    /// `f` over MediaSource `id`'s audio: the codec the frames were coded with and the
+    /// coded frames starting in [from, to), up to an audio quality switch
+    /// ([`mse::SourceBuffer::audio_run`]), from its first buffer with an audio track.
     pub(crate) fn with_mse_audio<R>(
         &self,
         id: u32,
@@ -103,10 +103,11 @@ impl MediaStore {
             .iter()
             .flatten()
             .find(|b| b.codec(false).is_some())?;
-        Some(f(buffer.codec(false)?, &buffer.audio_frames(from, to)))
+        let (codec, frames) = buffer.audio_run(from, to)?;
+        Some(f(codec, &frames))
     }
 
-    /// `f` over MediaSource `id`'s video at `t`: its codec, the coded frames to decode
+    /// `f` over MediaSource `id`'s video at `t`: the shown frame's codec, the coded frames to decode
     /// (decode order) and the shown frame's presentation time
     /// ([`mse::SourceBuffer::video_run`]), from its first buffer with a video track.
     pub(crate) fn with_mse_video<R>(
@@ -121,8 +122,10 @@ impl MediaStore {
             .iter()
             .flatten()
             .find(|b| b.codec(true).is_some())?;
-        let (frames, shown) = buffer.video_run(t)?;
-        Some(f(buffer.codec(true)?, &frames, shown))
+        // The shown frame's own configuration, not the latest init segment's (a frame
+        // buffered before a quality switch decodes with the configuration it was coded with).
+        let (codec, frames, shown) = buffer.video_run(t)?;
+        Some(f(codec, &frames, shown))
     }
 
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
@@ -436,7 +439,7 @@ pub(crate) fn install(
         "__rk.mediaCall = globalThis.__rustkit_media; delete globalThis.__rustkit_media;",
     )?;
     // MediaSource, SourceBuffer, SourceBufferList, navigator.mediaCapabilities.
-    runtime.evaluate_with_host(include_str!("web_mse.js"))?;
+    runtime.install_with_host(include_str!("web_mse.js"))?;
     Ok(())
 }
 

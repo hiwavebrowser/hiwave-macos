@@ -1,0 +1,71 @@
+{
+  "chrome": "148.0.7778.216",
+  "page": "http://127.0.0.1:62257/page",
+  "legend": "A = the page origin, - = no Origin",
+  "cases": {
+    "same-301": {
+      "post": "POST A",
+      "after": "GET -"
+    },
+    "same-302": {
+      "post": "POST A",
+      "after": "GET -"
+    },
+    "same-303": {
+      "post": "POST A",
+      "after": "GET -"
+    },
+    "same-307": {
+      "post": "POST A",
+      "after": "POST A"
+    },
+    "cross-301": {
+      "post": "POST A",
+      "after": "GET -"
+    },
+    "cross-302": {
+      "post": "POST A",
+      "after": "GET -"
+    },
+    "cross-303": {
+      "post": "POST A",
+      "after": "GET -"
+    },
+    "cross-307": {
+      "post": "POST A",
+      "after": "POST A"
+    },
+    "noref-same-301": {
+      "post": "POST null",
+      "after": "GET -"
+    },
+    "noref-same-302": {
+      "post": "POST null",
+      "after": "GET -"
+    },
+    "noref-same-303": {
+      "post": "POST null",
+      "after": "GET -"
+    },
+    "noref-same-307": {
+      "post": "POST null",
+      "after": "POST null"
+    },
+    "noref-cross-301": {
+      "post": "POST null",
+      "after": "GET -"
+    },
+    "noref-cross-302": {
+      "post": "POST null",
+      "after": "GET -"
+    },
+    "noref-cross-303": {
+      "post": "POST null",
+      "after": "GET -"
+    },
+    "noref-cross-307": {
+      "post": "POST null",
+      "after": "POST null"
+    }
+  }
+}

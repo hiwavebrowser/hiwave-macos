@@ -230,6 +230,22 @@ fn frames_follow_the_scroll_and_scroll_into_view_shows_the_node() {
 }
 
 #[test]
+fn aria_edits_refresh_the_tree_without_a_new_frame() {
+    let (mut engine, id) = page_with("<button id=t aria-label='Before'>x</button>");
+    let frame = engine.views[&id].frame_generation;
+    let before = engine.accessibility_key(id);
+    assert!(tree(&engine, id).find(|n| n.role == Role::Button && n.name == "Before").is_some());
+    engine.execute_script(id, "var t=document.getElementById('t'); t.setAttribute('aria-label','After')").unwrap();
+    let renamed = engine.accessibility_key(id);
+    assert_ne!(before, renamed);
+    assert!(tree(&engine, id).find(|n| n.role == Role::Button && n.name == "After").is_some());
+    engine.execute_script(id, "t.setAttribute('aria-hidden','true')").unwrap();
+    assert_ne!(engine.accessibility_key(id), renamed);
+    assert!(tree(&engine, id).find(|n| n.role == Role::Button).is_none());
+    assert_eq!(engine.views[&id].frame_generation, frame);
+}
+
+#[test]
 fn the_key_holds_while_nothing_changes() {
     let (mut engine, id) = page_with(SETTINGS_ROW);
     let _ = engine.render_view(id);

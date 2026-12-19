@@ -328,6 +328,7 @@ fn a_web_font_under_a_family_name_has_its_own_words() {
             data: std::sync::Arc::new(
                 include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf").to_vec(),
             ),
+            unicode_range: Vec::new(),
         }],
     );
     assert_eq!(installed, 1, "Ahem installs");
@@ -418,6 +419,7 @@ fn a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts() {
             data: std::sync::Arc::new(
                 include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf").to_vec(),
             ),
+            unicode_range: Vec::new(),
         }],
     );
     assert_eq!(installed, 1, "Ahem installs");

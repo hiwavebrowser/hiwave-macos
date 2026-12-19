@@ -28,6 +28,8 @@ mod history_markup_tests;
 mod address_bar_escape_tests;
 // NEWTAB-URL-NO-LOAD: a new tab's address bar has the keyboard.
 mod new_tab_focus_tests;
+// WEB-STORAGE-ORIGIN (#1839 R2): sessionStorage is the tab's, not the content view's.
+mod session_storage_tab_tests;
 
 /// chrome.html on a headless engine view, as the app's chrome view.
 struct HeadlessChrome {

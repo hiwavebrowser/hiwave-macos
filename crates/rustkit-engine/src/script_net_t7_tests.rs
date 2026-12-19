@@ -50,6 +50,10 @@ impl Rig {
             redirect: "follow".into(),
             destination: "fetch".into(),
             at_ms: 0,
+            beacon: false,
+            referrer: None,
+            referrer_policy: String::new(),
+            document_referrer_policy: String::new(),
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         start_live(Arc::clone(&self.policy), Arc::clone(&self.loader), request, deadline, Arc::clone(&self.inspector), out)
@@ -125,7 +129,6 @@ fn the_slot_ticket_is_taken_on_the_page_thread_before_any_worker_runs() {
     // before `start_live` returns: the failure is there at once, with no
     // wait, and the page side is already answered. On T7a's head the
     // refusal ran in the task, on a `rustkit-net` thread.
-    use std::future::Future as _;
     let mut rig = rig();
     rig.policy = Arc::new(FetchPolicy::with_limits(
         Url::parse(&format!("http://127.0.0.1:{}/", rig.port)).unwrap(),
@@ -252,6 +255,10 @@ fn mirror_lines_from_the_network_runtime_carry_the_pages_nav_and_no_query() {
         redirect: "follow".into(),
         destination: "fetch".into(),
         at_ms: 0,
+        beacon: false,
+        referrer: None,
+        referrer_policy: String::new(),
+        document_referrer_policy: String::new(),
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let live = start_live(
@@ -362,6 +369,10 @@ fn leaving_request(rig: &Rig, id: u64, path: &str) -> NetRequest {
         redirect: "follow".into(),
         destination: "fetch".into(),
         at_ms: 0,
+        beacon: false,
+        referrer: None,
+        referrer_policy: String::new(),
+        document_referrer_policy: String::new(),
     }
 }
 

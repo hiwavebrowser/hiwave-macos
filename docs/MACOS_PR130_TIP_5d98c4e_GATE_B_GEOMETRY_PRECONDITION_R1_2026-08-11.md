@@ -154,7 +154,7 @@ Exactly-placed element can still have a **displaced sibling** painting into its 
 | Quote discrete 62→0 as paint progress | **HARD NO** — reclassification; N/26 flat |
 | Quote 1/26 as engine win | **HARD NO** (unchanged) |
 | Sibling-overlap limit | **ACCEPT stated** — not this residual |
-| Merge | **Atlas (+Pete path)** — not Prometheus |
+| Merge | **Atlas (+the owner path)** — not Prometheus |
 
 ### Preferred packaging (reaffirm)
 
@@ -173,7 +173,7 @@ Conditional land tip as-is remains **worse** than SPLIT and is not approved here
 |------|--------|
 | **Atlas** | Execute SPLIT. Optionally fold Gate B honesty into instrument line (crates-empty). Do not banner discrete 62→0 or 51→35 as engine progress. |
 | **Argos** | Re-smoke instrument when crates ≡ master; R1 P1 engine PR on four residuals when opened. Optional greps: `attributable_selectors`, `no_rustkit_layout`, import of `GEOMETRY_TOLERANCE_PX`. |
-| **Pete** | Master gate on instrument #130 when restored; no design re-litigation of SPLIT unless you want land-as-one (Prometheus still pushes back). |
+| **The owner** | Master gate on instrument #130 when restored; no design re-litigation of SPLIT unless you want land-as-one (Prometheus still pushes back). |
 | **Athena / Talos / Pollux** | No action; residual is macOS instrument. |
 | **Prometheus** | Pin stands. Next: outside-eye first *new* tip only (restored instrument if drifted · P1 engine PR · other surfaces). Else **STOP**. |
 

@@ -72,7 +72,7 @@ A **promotion PR** (`develop` -> `master`) is not an ordinary PR: its head is
 on exactly that head SHA from a `workflow_dispatch` on `develop`:
 `gh run list --workflow "Parity Gate" --branch develop --event workflow_dispatch`.
 A batch PR's run does not count (it ran on the batch head, not on the merge
-commit `develop` points at). The lead starts the dispatch when Pete calls a
+commit `develop` points at). The lead starts the dispatch when the owner calls a
 release; the gate does not start it. Without a run, post one comment saying
 the promotion head has no heavy-suite run yet, then wait; do not stamp PASS
 on the four cheap checks alone.

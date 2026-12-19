@@ -1437,7 +1437,11 @@ pub enum FlexWrap {
 /// Justify content property (main axis alignment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JustifyContent {
+    /// `normal` (the initial value) and `stretch`: flex start in a flex container; in a grid
+    /// container the free space goes to the `auto` tracks first (CSS Grid 1 §12.8), which no
+    /// other value does.
     #[default]
+    Normal,
     FlexStart,
     FlexEnd,
     Center,
@@ -2544,6 +2548,45 @@ pub enum Direction {
     Rtl,
 }
 
+/// A physical box side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicalSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// The `writing-mode` and `direction` an element's flow-relative box sides
+/// (`margin-inline-end`, `padding-block-start`, …) map to physical sides with
+/// (css-logical-1 §4, css-writing-modes-4 §6.4). The cascade keeps this
+/// apart from `ComputedStyle::writing_mode` / `direction`, which layout reads
+/// and which stay horizontal-tb ltr: layout does not lay out other modes, and
+/// only the side a flow-relative value lands on changes. Inherited, as both
+/// properties are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LogicalFlow {
+    pub writing_mode: WritingMode,
+    pub direction: Direction,
+}
+
+impl LogicalFlow {
+    /// The physical sides of `[block-start, inline-end, block-end, inline-start]`:
+    /// `[Top, Right, Bottom, Left]` for horizontal-tb ltr.
+    pub fn sides(self) -> [PhysicalSide; 4] {
+        use PhysicalSide::{Bottom, Left, Right, Top};
+        let rtl = self.direction == Direction::Rtl;
+        match (self.writing_mode, rtl) {
+            (WritingMode::HorizontalTb, false) => [Top, Right, Bottom, Left],
+            (WritingMode::HorizontalTb, true) => [Top, Left, Bottom, Right],
+            (WritingMode::VerticalRl, false) => [Right, Bottom, Left, Top],
+            (WritingMode::VerticalRl, true) => [Right, Top, Left, Bottom],
+            (WritingMode::VerticalLr, false) => [Left, Bottom, Right, Top],
+            (WritingMode::VerticalLr, true) => [Left, Top, Right, Bottom],
+        }
+    }
+}
+
 // ==================== Transform Types ====================
 
 /// A single 2D transform operation.
@@ -3194,6 +3237,9 @@ impl ComputedStyle {
         self.webkit_text_fill_color = from.webkit_text_fill_color;
         self.box_shadows = from.box_shadows.clone();
         self.outline = from.outline.clone();
+        // The background longhands the cascade recorded (YT-POSTER-TILED) are not painted: paint
+        // reads the layers, compared on their own below. A hover `background: #eee` records them.
+        self.background_longhands = from.background_longhands.clone();
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
@@ -3369,6 +3415,9 @@ pub struct ComputedStyle {
     /// Legacy single gradient field - prefer using background_layers.
     /// This is kept for backwards compatibility during migration.
     pub background_gradient: Option<Gradient>,
+    /// The background longhands applied so far, replayed over the layers
+    /// `background-image` makes (YT-POSTER-TILED).
+    pub background_longhands: background::BackgroundLonghands,
     /// `mask-*` layers (CSS Masking 1 §6). Not inherited.
     pub mask: Mask,
 
@@ -3544,6 +3593,9 @@ pub struct ComputedStyle {
     /// does not honour it yet, but `@container` treats the box's width as
     /// unknown (its inline size is the physical height). Not inherited.
     pub writing_mode_declared: bool,
+    /// The writing mode and direction flow-relative box sides map with
+    /// (see [`LogicalFlow`]). Inherited.
+    pub logical_flow: LogicalFlow,
     /// `columns` or `column-width` other than `auto` was declared. Layout
     /// does not split into columns for them yet, but `@container` treats a
     /// child's width as unknown. Not inherited.
@@ -3889,6 +3941,7 @@ impl ComputedStyle {
             line_break: parent.line_break,
             direction: parent.direction,
             writing_mode: parent.writing_mode,
+            logical_flow: parent.logical_flow,
             visibility: parent.visibility,
             pointer_events: parent.pointer_events,
             cursor: parent.cursor,
@@ -3944,6 +3997,9 @@ pub struct Rule {
     /// lower loses to higher among normal declarations. Unlayered rules, and
     /// every rule until the order is assigned, are `UNLAYERED`.
     pub layer_order: u32,
+    /// The rule declares `direction` or `writing-mode` (set at parse): the
+    /// cascade walks only such rules to find an element's `logical_flow`.
+    pub declares_flow: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -3975,6 +4031,20 @@ impl LayerStatement {
 /// before the rules placed directly in it; unlayered rules stay `UNLAYERED`.
 /// Returns whether any rule is layered.
 pub fn assign_layer_order(sheets: &mut [Stylesheet]) -> bool {
+    use std::borrow::Cow;
+
+    // The parser gives anonymous layers a U+0001-prefixed name unique per
+    // parse. A cached sheet can occur more than once in the document. Scope
+    // each anonymous segment to that occurrence, leaving named ancestors
+    // shared and the original names untouched for subsequent builds.
+    fn layer_key(name: &str, sheet: usize) -> Cow<'_, str> {
+        if name.contains('\u{1}') {
+            Cow::Owned(name.replace('\u{1}', &format!("\u{1}{sheet}:")))
+        } else {
+            Cow::Borrowed(name)
+        }
+    }
+
     #[derive(Default)]
     struct Node {
         children: Vec<(String, Node)>,
@@ -4018,31 +4088,34 @@ pub fn assign_layer_order(sheets: &mut [Stylesheet]) -> bool {
         return false;
     }
     let mut root = Node::default();
-    for sheet in sheets.iter() {
+    for (index, sheet) in sheets.iter().enumerate() {
         let mut statements = sheet.layer_statements.iter().peekable();
         for (i, rule) in sheet.rules.iter().enumerate() {
             while let Some(s) = statements.next_if(|s| s.position <= i) {
-                declare(&mut root, &s.name);
+                declare(&mut root, &layer_key(&s.name, index));
             }
             if let Some(layer) = &rule.layer {
-                declare(&mut root, layer);
+                declare(&mut root, &layer_key(layer, index));
             }
         }
         for s in statements {
-            declare(&mut root, &s.name);
+            declare(&mut root, &layer_key(&s.name, index));
         }
     }
     let mut ranks = std::collections::HashMap::new();
     rank(&root, "", &mut 0, &mut ranks);
     let mut layered = false;
-    for rule in sheets.iter_mut().flat_map(|s| s.rules.iter_mut()) {
-        rule.layer_order = match &rule.layer {
-            Some(layer) => {
-                layered = true;
-                ranks.get(layer.as_str()).copied().unwrap_or(UNLAYERED)
-            }
-            None => UNLAYERED,
-        };
+    for (index, sheet) in sheets.iter_mut().enumerate() {
+        for rule in &mut sheet.rules {
+            rule.layer_order = match &rule.layer {
+                Some(layer) => {
+                    layered = true;
+                    let key = layer_key(layer, index);
+                    ranks.get(key.as_ref()).copied().unwrap_or(UNLAYERED)
+                }
+                None => UNLAYERED,
+            };
+        }
     }
     layered
 }
@@ -4145,6 +4218,9 @@ impl Stylesheet {
             .rules
             .into_iter()
             .map(|r| Rule {
+                declares_flow: r.declarations.iter().any(|d| {
+                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
                 media: r.media,
                 container: r.container,
                 layer: r.layer,
@@ -5616,6 +5692,44 @@ mod tests {
     }
 
     #[test]
+    fn cached_sheets_repeat_anonymous_layers_but_share_named_layers() {
+        let middle = Stylesheet::parse("@layer b { .t { width: 222px } }").unwrap();
+        for (name, expected) in [("", [0, 1, 2]), ("a", [0, 1, 0])] {
+            let css = format!("@layer {name} {{ .t {{ width: 111px }} }}");
+            let cached = Stylesheet::parse(&css).unwrap();
+            let mut sheets = [cached.clone(), middle.clone(), cached];
+            assert!(assign_layer_order(&mut sheets));
+            assert_eq!(sheets.each_ref().map(|s| s.rules[0].layer_order), expected);
+        }
+    }
+
+    #[test]
+    fn cached_anonymous_sublayers_keep_their_own_statement_order() {
+        // A named parent is shared, but the second anonymous block and
+        // its descendants come after the intervening outer.middle layer.
+        let css = "@layer outer {
+            @layer {
+                @layer first, second;
+                @layer second { .t { color: red !important } }
+                @layer first { .t { color: blue !important } }
+            }
+            .u { color: green }
+        }";
+        let middle = "@layer outer.middle { .t { color: black !important } }";
+        let cached = Stylesheet::parse(css).unwrap();
+        let mut sheets = [cached.clone(), Stylesheet::parse(middle).unwrap(), cached];
+        let fresh = layer_orders(&[css, middle, css]);
+        assert!(assign_layer_order(&mut sheets));
+        let ranks = sheets.iter().flat_map(|s| &s.rules).map(|r| r.layer_order);
+        assert!(ranks.eq(fresh.iter().map(|(_, rank)| *rank)));
+        let [left, middle, right] = &sheets;
+        let pivot = middle.rules[0].layer_order;
+        assert!(left.rules[0].layer_order < pivot);
+        assert!(pivot < right.rules[1].layer_order);
+        assert_eq!(left.rules[2].layer_order, right.rules[2].layer_order);
+    }
+
+    #[test]
     fn display_takes_flow_root_list_item_and_two_value_syntax() {
         let cases: &[(&str, Option<Display>)] = &[
             ("flow-root", Some(Display::Block)),
@@ -6512,6 +6626,7 @@ mod settle_animation_opacity_tests {
             [Stylesheet {
                 keyframes: vec![KeyframesAst {
                     name: "x".into(),
+                    media: Vec::new(),
                     first,
                     last,
                     frames: Vec::new(),

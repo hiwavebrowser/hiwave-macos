@@ -1,0 +1,9 @@
+[package]
+name = "sg-object"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: shapes, elements kinds and property storage (SG2)"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]

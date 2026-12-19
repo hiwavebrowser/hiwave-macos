@@ -65,3 +65,47 @@ fn a_parent_is_repainted_not_relaid_out_when_only_its_frame_changed() {
     });
     assert!(shown, "the parent's paint does not show the frame's current colour {want:?} (n = {n})");
 }
+
+#[test]
+fn scrolling_a_child_moves_its_pixels_but_keeps_its_fixed_bar_and_layout() {
+    let child = format!(
+        "<!doctype html><body style='margin:0'><div style='background:red;height:100px'></div>\
+         <div style='background:blue;height:100px'></div>{}\
+         <div style='position:fixed;top:0;left:0;width:100px;height:12px;background:lime'></div></body>",
+        "<div style='background:black;height:20px'></div>".repeat(512)
+    );
+    let server = serve_routes(vec![("/", "text/html", PARENT.to_string()), ("/tick.html", "text/html", child)]);
+    let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
+    let started = Instant::now();
+    while engine.execute_script(view, "window.loaded").unwrap() != "Boolean(true)" {
+        assert!(started.elapsed() < Duration::from_secs(8));
+        rt.block_on(engine.pump_live(view, 20));
+    }
+    let frame = engine.views[&view].frames.values().next().unwrap().view;
+    let child_list = engine.views[&frame].display_list.clone().unwrap();
+    let parent_layouts = engine.views[&view].relayout_stats.relayouts;
+    let path = std::env::temp_dir().join(format!("rustkit-child-scroll-{}.ppm", std::process::id()));
+    for (y, color) in [(0, [255, 0, 0]), (100, [0, 0, 255]), (600, [0, 0, 0]), (0, [255, 0, 0])] {
+        engine.execute_script(frame, &format!("requestAnimationFrame(function() {{ scrollTo(0,{y}); }})")).unwrap();
+        rt.block_on(engine.pump_live(view, 20));
+        assert_eq!(engine.views[&frame].scroll_offset.1, y as f32);
+        assert!(Arc::ptr_eq(&child_list, engine.views[&frame].display_list.as_ref().unwrap()));
+        assert_eq!(engine.views[&view].relayout_stats.relayouts, parent_layouts);
+        let parent = &engine.views[&view];
+        let commands = &parent.display_list.as_ref().unwrap().commands;
+        assert!(commands.len() < child_list.commands.len() / 2);
+        engine.presenter.as_mut().unwrap()
+            .capture_commands(parent.viewhost_id, (400, 300), path.to_str().unwrap(), commands).unwrap();
+        let ppm = std::fs::read(&path).unwrap();
+        let pixels = &ppm[ppm.len() - 400 * 300 * 3..];
+        let pixel = |row: usize| &pixels[(row * 400 + 30) * 3..(row * 400 + 31) * 3];
+        assert_eq!(pixel(5), [0, 255, 0], "fixed bar at {y}");
+        assert_eq!(pixel(50), color, "body at {y}");
+        assert_eq!(pixel(130), [255, 255, 255], "clipped at {y}");
+    }
+    let _ = std::fs::remove_file(path);
+}

@@ -541,7 +541,7 @@ fn layout_flex_container_at_run(
         Axis::Vertical
     };
     let cross_axis = main_axis.cross();
-    // Pete's option 2 (CH2.B19): an out-of-flow container whose main size
+    // The owner's option 2 (CH2.B19): an out-of-flow container whose main size
     // is `auto` and comes out 0 does not justify an overflowing line
     // unsafely (see `distribute_main_axis`).
     let zero_main_from_containing_block = matches!(container.position, crate::Position::Fixed | crate::Position::Absolute)
@@ -1899,7 +1899,7 @@ pub(crate) fn place_static_position_children(
         // top of the padding box, not the content box.
         let free_main = used_inner_main - outer_main;
         let main_start = match container_justify {
-            JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
+            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
             JustifyContent::FlexEnd => free_main,
             JustifyContent::Center
             | JustifyContent::SpaceAround
@@ -3208,7 +3208,7 @@ fn distribute_main_axis(
         free_space
     };
 
-    // Pete's option 2 (11-06), only for the case it covers: an out-of-flow
+    // The owner's option 2 (11-06), only for the case it covers: an out-of-flow
     // (fixed or absolute) container with an `auto` main size that came out
     // 0. A `position: fixed; inset: 0` overlay inside a zero-size fixed
     // wrapper is still sized against the wrapper here, not the viewport
@@ -3223,7 +3223,7 @@ fn distribute_main_axis(
         free_space
     };
     let (initial_offset, spacing) = match justify_content {
-        JustifyContent::FlexStart => (0.0, main_gap),
+        JustifyContent::Normal | JustifyContent::FlexStart => (0.0, main_gap),
         // `center` / `flex-end` place the signed space (auto margins take
         // none of a negative one, §9.5.12); the space-* values read the
         // clamped one, so they fall back to the start, as in Chromium.
@@ -4806,7 +4806,7 @@ mod tests {
             let mut holder = grid_row.clone();
             holder.style.display = rustkit_css::Display::Flex;
             assert!(crate::fragment::in_l0_inline_class(&holder));
-            inner.style = Box::new(ComputedStyle::new());
+            inner.style = ComputedStyle::new().into();
             edit(&mut inner.style);
             holder.children.push(inner.clone());
             assert!(!crate::fragment::in_l0_inline_class(&holder));
