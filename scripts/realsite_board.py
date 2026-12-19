@@ -108,44 +108,88 @@ def words(text):
 ORACLE_TERM_GRACE_S = 10
 
 
-def _descendants(pid):
-    """Every process below `pid` (children, grandchildren, ...), read from ps before anything is killed. Playwright
-    starts Chrome in its own process group, so a process-group kill does not reach it; its pid does."""
+def _ps_table():
+    """{pid: (ppid, start time)} for every process, from one ps call, or None (with a stderr line) when ps fails.
+    The start time is ps's lstart text: a pid is the same process only while its start time is unchanged."""
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,lstart="], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("realsite_board: ps failed (%s); a timed-out command's reap reaches only the command itself" % e,
+              file=sys.stderr)
+        return None
+    table = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2].strip())
+    if not table:
+        print("realsite_board: ps listed no processes (rc %s); a timed-out command's reap reaches only the command"
+              " itself" % r.returncode, file=sys.stderr)
+        return None
+    return table
+
+
+def _descendants(roots, table):
+    """{pid: start time} of every process below the pids in `roots` (children, grandchildren, ...) in `table`.
+    Playwright starts Chrome in its own process group, so a process-group kill does not reach it; its pid does."""
     kids = {}
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found, stack = [], [pid]
+    for pid, (ppid, _) in table.items():
+        kids.setdefault(ppid, []).append(pid)
+    found, stack = {}, list(roots)
     while stack:
         for c in kids.get(stack.pop(), []):
             if c not in found:
-                found.append(c)
+                found[c] = table[c][1]
                 stack.append(c)
     return found
 
 
+def _kill_if_same(procs, sig, table=None):
+    """Send `sig` to each {pid: start time} whose pid still has that start time (it is still that process)."""
+    table = _ps_table() if table is None else table
+    if table is None:
+        return
+    for pid, started in procs.items():
+        if pid in table and table[pid][1] == started:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+
+
 def _reap(p, grace_s=None):
-    """Stop a timed-out command and everything it started: SIGTERM first (the oracle's node closes its browser),
-    SIGKILL after the grace period, then SIGKILL by pid any recorded descendant still alive. subprocess.run's own
-    timeout sends SIGKILL to the command alone, which left Chrome running with parent pid 1 (batch 257 RS-PAIR)."""
-    tree = _descendants(p.pid)
+    """Stop a timed-out command and everything it started. subprocess.run's own timeout sends SIGKILL to the command
+    alone, which left Chrome running with parent pid 1 (batch 257 RS-PAIR).
+      1. Record the command's descendants (pid and start time), then SIGTERM the command: the oracle's node closes
+         its browser on SIGTERM. SIGKILL it after the grace period.
+      2. Stop (SIGSTOP) every recorded descendant that is still the same process, so none can start another, then
+         read the process table again and add the descendants of the recorded ones (a helper started during the
+         grace window); repeat until nothing new turns up (R2 6420485748).
+      3. SIGKILL every recorded process that still has its recorded start time; a pid reused since is left alone."""
+    table = _ps_table()
+    tree = _descendants([p.pid], table) if table else {}
     p.terminate()
     try:
         p.wait(timeout=ORACLE_TERM_GRACE_S if grace_s is None else grace_s)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
-    for pid in tree:
-        if _pid_alive(pid):
-            try:
-                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-            except OSError:
-                pass
+    stop = getattr(signal, "SIGSTOP", None)
+    for _ in range(20):
+        if not tree:
+            break
+        table = _ps_table()
+        if table is None:
+            break
+        if stop is not None:
+            _kill_if_same(tree, stop, table)
+            table = _ps_table() or table
+        more = {k: v for k, v in _descendants(list(tree), table).items() if k not in tree}
+        if not more:
+            break
+        tree.update(more)
+    if tree:
+        _kill_if_same(tree, getattr(signal, "SIGKILL", signal.SIGTERM))
     # wait, not communicate: a descendant that inherited the pipes would hold them open until it exits
     for f in (p.stdout, p.stderr):
         if f is not None:

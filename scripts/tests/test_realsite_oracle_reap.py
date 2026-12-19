@@ -12,6 +12,7 @@ No browser and no network. Runs in the batch gate's scripts stage (scripts/tests
 """
 
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -22,6 +23,17 @@ REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
 import realsite_board  # noqa: E402
+
+LATE_CHROME = (
+    "import signal, subprocess, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "def late(*_):\n"
+    "    h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], start_new_session=True)\n"
+    "    open(sys.argv[1], 'w').write(str(h.pid))\n"
+    "time.sleep(0.2); open(sys.argv[1] + '.ready', 'w').write('1')\n"
+    "signal.signal(signal.SIGALRM, late); signal.setitimer(signal.ITIMER_REAL, 3.5)\n"
+    "time.sleep(600)\n"
+)
 
 HANG = r'''
 import os, signal, subprocess, sys, time
@@ -34,6 +46,13 @@ if mode == "cleans-up-on-term":
     signal.signal(signal.SIGTERM, term)
 elif mode == "ignores-term":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+elif mode == "late-helper":
+    # R2 6420485748 should-fix 2: the detached "chrome" ignores SIGTERM and starts a detached helper 1 s into the
+    # grace window, after the first snapshot; the helper's pid goes to a second file
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    child.kill(); child.wait()
+    chrome = subprocess.Popen([sys.executable, "-c", LATE_CHROME, pidfile + ".helper"], start_new_session=True)
+    open(pidfile, "w").write(str(chrome.pid))
 time.sleep(600)
 '''
 
@@ -56,7 +75,7 @@ class OracleReapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             pidfile = os.path.join(t, "grandchild.pid")
             script = os.path.join(t, "oracle.py")
-            Path(script).write_text(HANG)
+            Path(script).write_text("LATE_CHROME = %r\n" % LATE_CHROME + HANG)
             t0 = time.monotonic()
             res, err, code = realsite_board.run_json([sys.executable, script, mode, pidfile], timeout=2)
             took = time.monotonic() - t0
@@ -83,6 +102,45 @@ class OracleReapTests(unittest.TestCase):
         self.assertEqual(err, "killed after 2s")
         self.assertFalse(alive(gpid))
         self.assertLess(took, 2 + 3, "the oracle exited on SIGTERM; no need to wait out the grace period")
+
+    def test_a_helper_started_during_the_grace_window_is_reaped_too(self):
+        """R2 6420485748 should-fix 2: the tree is read again after the SIGKILL, so a helper the detached chrome
+        started after the first snapshot is caught."""
+        with tempfile.TemporaryDirectory() as t:
+            pidfile = os.path.join(t, "grandchild.pid")
+            script = os.path.join(t, "oracle.py")
+            Path(script).write_text("LATE_CHROME = %r\n" % LATE_CHROME + HANG)
+            res, err, code = realsite_board.run_json([sys.executable, script, "late-helper", pidfile], timeout=2)
+            chrome = int(Path(pidfile).read_text())
+            helper = int(Path(pidfile + ".helper").read_text())
+        self.addCleanup(lambda: [alive(x) and os.kill(x, 9) for x in (chrome, helper)])
+        self.assertEqual(err, "killed after 2s")
+        time.sleep(0.3)
+        self.assertFalse(alive(chrome))
+        self.assertFalse(alive(helper), "a helper started after the first snapshot outlived the reap")
+
+    def test_a_recorded_pid_that_is_now_another_process_is_not_killed(self):
+        """R2 6420485748 should-fix 1: a pid is killed only while its start time matches the one recorded."""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait()))
+        table = realsite_board._ps_table()
+        self.assertIn(p.pid, table)
+        realsite_board._kill_if_same({p.pid: "Mon Jan  1 00:00:00 2001"}, 9)
+        time.sleep(0.2)
+        self.assertIsNone(p.poll(), "killed a pid whose start time did not match")
+        realsite_board._kill_if_same({p.pid: table[p.pid][1]}, 9)
+        p.wait(timeout=5)
+
+    def test_a_ps_failure_is_reported_on_stderr(self):
+        """R2 6420485748 should-fix 3: without ps the reap can only kill the command itself; say so."""
+        import contextlib, io
+        from unittest import mock
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"PATH": empty}), \
+                contextlib.redirect_stderr(buf):
+            self.assertIsNone(realsite_board._ps_table())
+        self.assertIn("ps", buf.getvalue())
+        self.assertIn("reap", buf.getvalue())
 
     def test_a_normal_run_still_returns_its_json(self):
         res, err, code = realsite_board.run_json([sys.executable, "-c", "print('x'); print('{\"a\": 1}')"], timeout=20)
