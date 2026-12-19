@@ -18,13 +18,46 @@ import argparse
 import datetime
 import json
 import os
+import platform
 import shlex
 import shutil
 import statistics
 import subprocess
 import sys
+import time
 
 DEFAULT_MIN_FREE_GB = 60  # the smaller of the two seats' floors; a seat with a different floor passes its own
+AFTERMATH_MIN_FREE_GB = 150
+RETENTION_DAYS = 7
+GATE_STATE_SG_BENCH = os.path.expanduser("~/Repos/gate-state/sg-bench")
+
+
+def default_min_free_gb(host=None):
+    """Return 150 GB on Aftermath hosts, else DEFAULT_MIN_FREE_GB."""
+    name = (host if host is not None else os.environ.get("HIWAVE_SEAT") or platform.node()).lower()
+    return AFTERMATH_MIN_FREE_GB if "aftermath" in name else DEFAULT_MIN_FREE_GB
+
+
+def prune_old_results(directory, retention_days=RETENTION_DAYS, now=None):
+    """Delete `sg-*.jsonl` files in `directory` older than `retention_days`. Returns removed paths."""
+    if retention_days < 0 or not os.path.isdir(directory):
+        return []
+    cutoff = (time.time() if now is None else now) - retention_days * 86400
+    removed = []
+    for entry in os.scandir(directory):
+        if (
+            not entry.is_file(follow_symlinks=False)
+            or not entry.name.startswith("sg-")
+            or not entry.name.endswith(".jsonl")
+        ):
+            continue
+        try:
+            if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                os.unlink(entry.path)
+                removed.append(entry.path)
+        except OSError:
+            continue
+    return removed
 
 
 def free_gb(path):
@@ -54,7 +87,7 @@ def steady(iteration_ms):
 
 
 def run_one(command, path, timeout):
-    argv = [a.replace("{file}", path) for a in shlex.split(command)]
+    argv = [a.replace("{file}", path) for a in shlex.split(command, posix=(os.name != "nt"))]
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -75,13 +108,14 @@ def run_one(command, path, timeout):
 
 
 def record(workload, engine, result, sha):
+    uname = platform.uname()
     line = {
         "schema": 1,
         "workload": workload,
         "engine": engine,
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git": sha,
-        "host": {"cpus": os.cpu_count(), "os": os.uname().release, "machine": os.uname().machine},
+        "host": {"cpus": os.cpu_count(), "os": uname.release, "machine": uname.machine},
     }
     if "error" in result:
         line["error"] = result["error"]
@@ -97,7 +131,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", required=True, help="JSONL file to append to")
     ap.add_argument("--engine", action="append", default=[], metavar="NAME=COMMAND", help="repeatable; {file} is the workload path")
-    ap.add_argument("--min-free-gb", type=float, default=DEFAULT_MIN_FREE_GB)
+    ap.add_argument("--min-free-gb", type=float, default=default_min_free_gb())
+    ap.add_argument("--prune-days", type=int, default=RETENTION_DAYS, help="retention days for gate-state/sg-bench JSONL")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per run")
     ap.add_argument("workloads", nargs="+")
     a = ap.parse_args(argv)
@@ -113,6 +148,11 @@ def main(argv=None):
     if refusal:
         print(refusal, file=sys.stderr)
         return 3
+    out_dir = os.path.dirname(os.path.abspath(a.out)) or "."
+    if os.path.abspath(out_dir) == os.path.abspath(GATE_STATE_SG_BENCH) or a.prune_days != RETENTION_DAYS:
+        prune_old_results(out_dir, retention_days=a.prune_days)
+    elif os.path.basename(os.path.abspath(a.out)).startswith("sg-"):
+        prune_old_results(out_dir, retention_days=a.prune_days)
     sha = git_sha(os.path.dirname(os.path.abspath(__file__)))
     failed = 0
     with open(a.out, "a") as out:

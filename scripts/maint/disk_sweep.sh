@@ -355,6 +355,29 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
   done
 fi
 
+# --- 3b. sg-bench / sg-* retention (7 days default, config-receipt path) -------------------------
+SG_BENCH_DIR=${DISK_SWEEP_SG_BENCH_DIR:-$HOME/Repos/gate-state/sg-bench}
+SG_RETENTION_DAYS=${DISK_SWEEP_SG_RETENTION_DAYS:-7}
+case "$SG_RETENTION_DAYS" in ''|*[!0-9]*) die "DISK_SWEEP_SG_RETENTION_DAYS is not a number: $SG_RETENTION_DAYS" ;; esac
+SG_RETENTION_MIN=$((SG_RETENTION_DAYS * 1440))
+if [ -d "$SG_BENCH_DIR" ] && [ ! -L "$SG_BENCH_DIR" ]; then
+  cd "$SG_BENCH_DIR" || die "cannot enter $SG_BENCH_DIR"
+  SG_REAL=$(pwd -P)
+  cd / || exit 2
+  if [ -n "$SG_REAL" ] && [ "$SG_REAL" != "/" ] && [ "$SG_REAL" != "$HOME_REAL" ]; then
+    for sg_entry in "$SG_REAL"/sg-*; do
+      [ -e "$sg_entry" ] || continue
+      if [ -L "$sg_entry" ]; then log "SKIP (symlink) $sg_entry"; continue; fi
+      older_than "$sg_entry" "$SG_RETENTION_MIN" || continue
+      if [ $DRY = 1 ]; then
+        log "WOULD-DELETE sg-bench $sg_entry"
+      else
+        rm -rf "$sg_entry" && log "DELETED sg-bench $sg_entry"
+      fi
+    done
+  fi
+fi
+
 # --- 4. free space ------------------------------------------------------------------------------
 FREE_GB=$(( $(free_kb) / 1048576 ))
 log "sweep end: $([ $DRY = 1 ] && echo 'would free' || echo 'freed') $((FREED_KB / 1048576)) GB; free ${FREE_GB} GB (floor ${FLOOR_GB} GB)"
