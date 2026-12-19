@@ -327,6 +327,8 @@ mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_splice_style_tests;
 #[cfg(test)]
+mod restyle_last_needed_unit_tests;
+#[cfg(test)]
 mod button_background_tests;
 #[cfg(test)]
 mod text_transform_layout_tests;
@@ -504,6 +506,10 @@ mod frame_parent_repaint_tests;
 mod frame_release_tests;
 #[cfg(test)]
 mod frames_sync_blank_tests;
+#[cfg(test)]
+mod spare_wanted_tests;
+#[cfg(test)]
+mod script_budget_charge_unit_tests;
 #[cfg(all(test, feature = "headless"))]
 mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -705,6 +711,10 @@ mod inline_line_pitch_tests;
 mod opacity_value_tests;
 #[cfg(test)]
 mod aspect_ratio_apply_tests;
+#[cfg(test)]
+mod logical_size_apply_tests;
+#[cfg(test)]
+mod svg_paint_rules_keep_tests;
 #[cfg(test)]
 mod color_shorthand_keep_tests;
 #[cfg(test)]
@@ -3788,9 +3798,13 @@ pub fn forced_layout_elements() -> u64 {
 /// given, is where each execution is stopped instead of at what is left of
 /// `limit` (a live turn with `EngineConfig::live_script_stop_ms`): `limit`
 /// then only decides whether another execution starts.
-struct ScriptJsInstall;
+pub(crate) struct ScriptJsInstall;
 
-fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duration>, interrupt: bool) -> ScriptJsInstall {
+pub(crate) fn install_script_js(
+    limit: std::time::Duration,
+    stop: Option<std::time::Duration>,
+    interrupt: bool,
+) -> ScriptJsInstall {
     SCRIPT_JS.with(|js| {
         js.limit_us
             .set(limit.as_micros().min(u64::MAX as u128) as u64);
@@ -3864,6 +3878,21 @@ pub fn js_work_units() -> u64 {
     rustkit_js::work_units()
 }
 
+/// CAPTURE-SCRIPT-BUDGET: units one execution is charged = its JavaScript work Δ plus the
+/// elements layouts it forced × units per element.
+pub(crate) fn script_work_units_for_execution(
+    js_work_delta: u64,
+    laid_elements: u64,
+    layout_units_per_element: u64,
+) -> u64 {
+    js_work_delta.saturating_add(laid_elements.saturating_mul(layout_units_per_element))
+}
+
+/// CAPTURE-SCRIPT-BUDGET: microseconds charged for `units` at `unit_ns` nanoseconds each.
+pub(crate) fn script_work_charge_us(units: u64, unit_ns: u64) -> u64 {
+    units.saturating_mul(unit_ns) / 1000
+}
+
 /// P4 work counters: bytecode ops run on the calling thread so far (wrapping; take the difference
 /// of two readings), with `RUSTKIT_WORK_COUNTERS=1` in the environment; `None` with it off.
 pub fn js_bytecode_ops() -> Option<u64> {
@@ -3874,13 +3903,26 @@ pub fn js_bytecode_ops() -> Option<u64> {
 /// `config` asks (`EngineConfig::script_budget_unit_ns`); without it it stays wall-clock time. With
 /// the watchdog on as well, the watchdog stops an execution at its real-time stop, and the units
 /// decide whether the next one starts (REPLAY-INTERRUPT-DEFAULT).
-fn charge_load_script_js_in_work(config: &EngineConfig) {
+/// `pub(crate)` so the portable charge-install pins can call it.
+pub(crate) fn charge_load_script_js_in_work(config: &EngineConfig) {
     let Some(unit_ns) = config.script_budget_unit_ns.filter(|ns| *ns > 0) else { return };
     SCRIPT_JS.with(|js| {
         js.unit_ns.set(unit_ns);
         js.wall_limit_us.set(config.script_budget_wall_backstop_ms.saturating_mul(1000).max(1));
         js.layout_units.set(config.script_budget_layout_units_per_element);
     });
+}
+
+/// Units per forced-layout element installed for the current script budget (0 when wall-clock).
+#[cfg(test)]
+pub(crate) fn script_js_layout_units_for_test() -> u64 {
+    SCRIPT_JS.with(|js| js.layout_units.get())
+}
+
+/// Nanoseconds per work unit installed for the current script budget (0 when wall-clock).
+#[cfg(test)]
+pub(crate) fn script_js_unit_ns_for_test() -> u64 {
+    SCRIPT_JS.with(|js| js.unit_ns.get())
 }
 
 impl Drop for ScriptJsInstall {
@@ -4069,11 +4111,13 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
                 // The layouts the execution forced count with its JavaScript, by the elements
                 // they laid out.
                 let laid = forced_layout_elements().wrapping_sub(elements_before);
-                let units = rustkit_js::work_units()
-                    .wrapping_sub(units_before)
-                    .saturating_add(laid.saturating_mul(js.layout_units.get()));
+                let units = script_work_units_for_execution(
+                    rustkit_js::work_units().wrapping_sub(units_before),
+                    laid,
+                    js.layout_units.get(),
+                );
                 js.wall_spent_us.set(js.wall_spent_us.get().saturating_add(elapsed_us));
-                let charge = units.saturating_mul(unit_ns) / 1000;
+                let charge = script_work_charge_us(units, unit_ns);
                 // FLIGHT-RECORDER: what this execution was charged, and the budget after it.
                 let after = js.spent_us.get().saturating_add(charge).min(js.limit_us.get());
                 rustkit_flight::fr_event!(WorkCharged, units, after);
@@ -9038,8 +9082,10 @@ impl Engine {
         // frames, as a top-level page does: before that, its first frame
         // attaches at the drain. Every Speedometer workload is a frameless
         // URL document in a frame, and built a spare it never used.
-        let blank = ancestry.first().is_none_or(|url| url.as_ref().is_none_or(|u| u.scheme() == "about"));
-        let wanted = !view.frames.is_empty() || (depth > 1 && blank);
+        let blank = ancestry
+            .first()
+            .is_none_or(|url| url.as_ref().is_none_or(|u| u.scheme() == "about"));
+        let wanted = spare_is_wanted(!view.frames.is_empty(), depth, blank);
         if !wanted {
             debug!(target: "frames_spare", outcome = "not_wanted");
             return;
@@ -9083,7 +9129,21 @@ impl Engine {
             Err(e) => debug!(target: "frames_spare", outcome = "refused", error = %e),
         }
     }
+}
 
+/// Whether a document should get a frame spare (SPARE-COST / #1481).
+///
+/// - Any document that already has child frames wants one (the next insertion
+///   can attach it).
+/// - A nested blank (`about:`) document wants one even before it has frames
+///   (JetStream `#magic`, a spare's own spare).
+/// - A nested URL document with no frames does **not** (Speedometer's workload
+///   frame): its first child attaches at the drain instead.
+pub(crate) fn spare_is_wanted(has_child_frames: bool, depth: usize, document_is_about: bool) -> bool {
+    has_child_frames || (depth > 1 && document_is_about)
+}
+
+impl Engine {
     /// Drop the frame of iframe `node` of view `id`, if it has one: its
     /// offscreen view goes, and its realm with it.
     fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
@@ -25888,7 +25948,7 @@ impl layout_ctx::LayoutCtx {
     /// with the root's custom properties: kept while the sheets, their
     /// order and media are the same (LAT4b), since reading them means
     /// visiting every rule of every sheet.
-    fn svg_paint_rules(
+    pub(crate) fn svg_paint_rules(
         &self,
         inline: Vec<Rc<Stylesheet>>,
         external: &Rc<Vec<Stylesheet>>,
@@ -34803,7 +34863,6 @@ fn ch_advance_px(style: &ComputedStyle) -> f32 {
         font_size * 0.5
     }
 }
-
 
 /// Parse a shorthand value with 1-4 parts (like margin, padding).
 /// Returns (top, right, bottom, left).
@@ -57279,18 +57338,37 @@ enum RestyleChild {
     Root,
 }
 
+/// BOX-REBUILD-ON-STYLE: the index of the last of `child_ids` (of `parent`) a build must reach.
+/// In a restyle build under a parent on its path, the last child that is on the path or a root
+/// (after it every child is skipped); otherwise the last child. Pure: the TLS wrapper
+/// [`restyle_last_needed`] feeds it the live build's path and roots.
+pub(crate) fn restyle_last_needed_index(
+    parent: usize,
+    child_ids: &[usize],
+    path: Option<&std::collections::HashSet<usize>>,
+    roots: Option<&std::collections::HashSet<usize>>,
+) -> Option<usize> {
+    match (path, roots) {
+        (Some(path), Some(roots)) if path.contains(&parent) => child_ids
+            .iter()
+            .rposition(|id| roots.contains(id) || path.contains(id)),
+        _ => child_ids.len().checked_sub(1),
+    }
+}
+
 /// BOX-REBUILD-ON-STYLE: the index of the last of `children` (of `parent`) a build must reach. In a
 /// restyle build under a parent on its path, the last child that is on the path or a root (after
 /// it every child is skipped); otherwise the last child. Read only: `restyle_child` counts the
 /// children it reaches down in `pending`, so this must not call it.
 fn restyle_last_needed(parent: usize, children: &[Rc<rustkit_dom::Node>]) -> Option<usize> {
+    let ids: Vec<usize> = children.iter().map(|c| c.id.raw()).collect();
     RESTYLE_BUILD.with(|build| {
         let build = build.borrow();
         match build.as_ref() {
-            Some(build) if build.path.contains(&parent) => children
-                .iter()
-                .rposition(|c| build.roots.contains(&c.id.raw()) || build.path.contains(&c.id.raw())),
-            _ => children.len().checked_sub(1),
+            Some(build) => {
+                restyle_last_needed_index(parent, &ids, Some(&build.path), Some(&build.roots))
+            }
+            None => restyle_last_needed_index(parent, &ids, None, None),
         }
     })
 }
