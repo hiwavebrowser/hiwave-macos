@@ -337,3 +337,31 @@ fn a_tree_change_inside_a_query_scope_fails_loudly() {
     doc.root().append_child(doc.create_node(rustkit_dom::NodeType::Text("x".to_string())));
     drop(scope);
 }
+
+/// #805: replaceWith/before with several nodes checks them as one fragment
+/// (DOM §4.2.6 "convert nodes into a node"), so a failed check inserts
+/// none of them. Chrome for Testing 148.0.7778.216 on the same calls:
+/// `HierarchyRequestError,2,1,true,null,false,HierarchyRequestError,2,null,
+/// <a></a>x<b></b>,<b></b>y<a></a>x`. Suite: `cargo test -p rustkit-bindings`.
+#[test]
+fn a_failed_multi_node_insert_inserts_none_of_them() {
+    let b = bound();
+    assert_eq!(
+        ev(
+            &b,
+            "var r = [], root = document.documentElement, \
+                 h1 = document.createElement('h1'), h2 = document.createElement('h2'); \
+             try { root.replaceWith(h1, h2); r.push('no-throw'); } catch (e) { r.push(e.name); } \
+             r.push(document.childNodes.length, document.children.length, document.documentElement === root, \
+                    h1.parentNode ? h1.parentNode.nodeType : 'null', h2.previousSibling === h1); \
+             var t = document.createTextNode('t'); \
+             try { root.before(document.createComment('c'), t); r.push('no-throw'); } catch (e) { r.push(e.name); } \
+             r.push(document.childNodes.length, t.parentNode ? t.parentNode.nodeType : 'null'); \
+             var d = document.createElement('div'), a = document.createElement('a'), c = document.createElement('b'); \
+             d.append(a, 'x', c); r.push(d.innerHTML); \
+             a.replaceWith(c, 'y', a); r.push(d.innerHTML); \
+             r.join(',')"
+        ),
+        "HierarchyRequestError,2,1,true,null,false,HierarchyRequestError,2,null,<a></a>x<b></b>,<b></b>y<a></a>x"
+    );
+}
