@@ -2590,6 +2590,7 @@ dependencies = [
  "dirs",
  "hiwave-analytics",
  "hiwave-core",
+ "hiwave-profile",
  "hiwave-shell",
  "hiwave-shield",
  "hiwave-shield-intercept",

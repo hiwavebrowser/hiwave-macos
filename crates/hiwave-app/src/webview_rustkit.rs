@@ -281,6 +281,29 @@ fn live_turn_budget_ms(raw: Option<&str>, marker: Option<&str>) -> u64 {
         .unwrap_or(LIVE_TURN_BUDGET_MS)
 }
 
+/// Subdirectory under `AppConfig::data_dir` where the browsing profile lives
+/// (`~/Library/Application Support/hiwave/profile/`, PROFILE-PERSISTENCE #1841).
+const PROFILE_SUBDIR: &str = "profile";
+/// Bounded wait for the cookie profile writer thread on exit (#1844).
+#[cfg(not(test))]
+const COOKIE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Whether this launch should attach the on-disk cookie profile.
+/// Automated test runs (`HIWAVE_TEST_HOOKS=1` in debug or `test-hooks` builds)
+/// keep cookies in memory so harnesses stay deterministic and never touch the
+/// login Keychain (#1841). Shipped release builds always attach the profile.
+fn should_attach_cookie_profile(test_hooks_env: Option<&str>) -> bool {
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    {
+        test_hooks_env != Some("1")
+    }
+    #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+    {
+        let _ = test_hooks_env;
+        true
+    }
+}
+
 /// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
 /// R2 on #1828): with an engine per tab, a jar per engine would keep a login
 /// in its own tab and lose it on close or discard.
@@ -290,6 +313,38 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
 }
 
+/// The process-lifetime persistent cookie profile attached to
+/// [`content_cookie_jar`] (PROFILE-PERSISTENCE phase 1, #1844).
+#[cfg(not(test))]
+static COOKIE_PROFILE: std::sync::OnceLock<Option<hiwave_profile::CookieProfile>> = std::sync::OnceLock::new();
+
+/// Attach `hiwave-profile` to the shared content cookie jar before the first
+/// content engine is created, restoring persistent cookies from
+/// `<data_dir>/profile/cookies.sqlite` and streaming changes to the writer
+/// thread. If the Keychain or database is unavailable, cookies stay in memory.
+#[cfg(not(test))]
+pub(crate) fn init_cookie_profile(data_dir: &std::path::Path) {
+    if !should_attach_cookie_profile(std::env::var("HIWAVE_TEST_HOOKS").ok().as_deref()) {
+        return;
+    }
+    let profile_dir = data_dir.join(PROFILE_SUBDIR);
+    COOKIE_PROFILE.get_or_init(|| {
+        let jar = content_cookie_jar();
+        hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &hiwave_profile::KeychainKey)
+    });
+}
+
+/// Flush pending persistent cookie writes before process exit (`Drop` does not
+/// run on `static`s at exit). Bounded to [`COOKIE_FLUSH_TIMEOUT`].
+#[cfg(not(test))]
+pub(crate) fn flush_cookie_profile_on_exit() {
+    if let Some(Some(profile)) = COOKIE_PROFILE.get() {
+        if !profile.flush(COOKIE_FLUSH_TIMEOUT) {
+            warn!("profile: cookie flush did not finish cleanly before exit");
+        }
+    }
+}
+
 /// In tests each builder gets a jar of its own: tests run in parallel and
 /// every local test server is `127.0.0.1` (cookies ignore the port). A test
 /// that wants views to share one passes it ([`RustKitView::headless_in_jar`]).
@@ -297,6 +352,12 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
 fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::new(rustkit_net::CookieJar::new())
 }
+
+#[cfg(test)]
+pub(crate) fn init_cookie_profile(_data_dir: &std::path::Path) {}
+
+#[cfg(test)]
+pub(crate) fn flush_cookie_profile_on_exit() {}
 
 /// The builder for an app-owned page (chrome, shelf, Inspector, settings):
 /// no shared cookie jar. Its engine keeps a jar of its own, empty, so a
@@ -2442,6 +2503,133 @@ mod tests {
     fn app_views_do_not_get_the_content_jar() {
         assert!(app_engine_builder().config().cookie_jar.is_none(), "an app page has no shared jar");
         assert!(content_view_builder().config().cookie_jar.is_some(), "a content view has the shared jar");
+    }
+
+    #[test]
+    fn should_attach_cookie_profile_skips_test_hooks_in_debug_or_hooks_build() {
+        assert!(should_attach_cookie_profile(None));
+        assert!(should_attach_cookie_profile(Some("0")));
+        assert!(should_attach_cookie_profile(Some("")));
+        let expected_under_hooks = !cfg!(any(debug_assertions, feature = "test-hooks"));
+        assert_eq!(should_attach_cookie_profile(Some("1")), expected_under_hooks);
+    }
+
+    /// PROFILE-PERSISTENCE phase 1 wiring: attaching `CookieProfile` to a
+    /// content view's jar persists `Max-Age` cookies (and not session cookies)
+    /// under `<data_dir>/profile/cookies.sqlite`, restores them into a fresh
+    /// jar, and removes them from disk when `clear_cookies()` runs.
+    #[test]
+    fn cookie_profile_persists_across_restarts_and_clears_from_disk() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).is_err() {
+                    continue;
+                }
+                let mut cookie = String::from("none");
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.strip_prefix("Cookie: ").or_else(|| line.strip_prefix("cookie: ")) {
+                        cookie = v.trim().to_string();
+                    }
+                }
+                let mut stream = stream;
+                let (extra, body) = if request_line.starts_with("GET /set-persist") {
+                    (
+                        "Set-Cookie: stay=yes; Max-Age=3600; Path=/\r\n",
+                        "<title>set-persist</title><p id=c>set</p>".to_string(),
+                    )
+                } else if request_line.starts_with("GET /set-session") {
+                    (
+                        "Set-Cookie: temp=no; Path=/\r\n",
+                        "<title>set-session</title><p id=c>set</p>".to_string(),
+                    )
+                } else {
+                    let path = request_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    ("", format!("<title>{path}</title><p id=c>{cookie}</p>"))
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+
+        let load_and_echo = |view: &RustKitView, url: &str, title: &str| -> String {
+            view.wry_load_url(url).expect("load");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while view.step_load() {
+                assert!(Instant::now() < deadline, "page did not load");
+            }
+            loop {
+                let raw = view.read_for_test("String(document.title)");
+                let cur = raw
+                    .strip_prefix("String(")
+                    .and_then(|r| r.strip_suffix(')'))
+                    .unwrap_or(&raw)
+                    .trim_matches('"');
+                if cur == title {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "title did not reach {title}, got {cur}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let raw = view.read_for_test("String(document.getElementById('c').textContent)");
+            raw.strip_prefix("String(")
+                .and_then(|r| r.strip_suffix(')'))
+                .unwrap_or(&raw)
+                .trim_matches('"')
+                .to_string()
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let profile_dir = dir.path().join(PROFILE_SUBDIR);
+        let key = hiwave_profile::FixedKey([0x5Au8; 32]);
+        let base = format!("http://127.0.0.1:{port}");
+        let bounds = Bounds::new(0, 0, 800, 600);
+
+        // Run 1: set both a persistent cookie and a session cookie, then flush.
+        {
+            let jar = Arc::new(rustkit_net::CookieJar::new());
+            let profile = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &key)
+                .expect("profile attached");
+            let view = RustKitView::headless_in_jar(bounds, Arc::clone(&jar), true);
+            load_and_echo(&view, &format!("{base}/set-persist"), "set-persist");
+            load_and_echo(&view, &format!("{base}/set-session"), "set-session");
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo0"), "/echo0"), "stay=yes; temp=no");
+            assert!(profile.flush(Duration::from_secs(2)), "flush 1");
+        }
+        assert!(profile_dir.join("cookies.sqlite").is_file(), "cookies.sqlite created");
+
+        // Run 2 (simulated restart): only the persistent cookie comes back; clear_cookies() wipes disk too.
+        {
+            let jar = Arc::new(rustkit_net::CookieJar::new());
+            let profile = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &key)
+                .expect("profile re-attached");
+            let view = RustKitView::headless_in_jar(bounds, Arc::clone(&jar), true);
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo1"), "/echo1"), "stay=yes");
+            assert!(view.clear_cookies(), "clear_cookies sent");
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo2"), "/echo2"), "none");
+            assert!(profile.flush(Duration::from_secs(2)), "flush 2");
+        }
+
+        // Run 3 (simulated restart after clear): cookies stay cleared.
+        {
+            let jar = Arc::new(rustkit_net::CookieJar::new());
+            let _profile = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &key)
+                .expect("profile re-attached after clear");
+            let view = RustKitView::headless_in_jar(bounds, Arc::clone(&jar), true);
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo3"), "/echo3"), "none");
+        }
     }
 
     #[test]
