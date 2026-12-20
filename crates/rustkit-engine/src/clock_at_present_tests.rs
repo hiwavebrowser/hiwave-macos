@@ -1,4 +1,4 @@
-//! CLOCK-AT-PRESENT: with one animation round per turn (RAF-ONE-ROUND, `set_one_animation_round`),
+//! CLOCK-AT-PRESENT: with one animation round per turn (RAF-ONE-ROUND),
 //! a turn that runs late presents the frame of the turn's time: its callbacks are stamped with
 //! that frame's time, and between turns the document timeline and the CSS animation clock hold at
 //! it. Pinned on Chrome for Testing 148.0.7778.216, headless,

@@ -2954,6 +2954,11 @@ thread_local! {
     /// ANIM-UPDATE-ORDER: the frame time this thread's current turn updated its animations to
     /// before its round (`Engine::presample_animations`).
     static PRESAMPLED_FRAME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// Views whose animations were already painted and counted by `presample_animations` in
+    /// the current live turn, so a subsequent empty-change post-rAF flush on the same view
+    /// does not double-count `layouts_skipped` / `animation_frames_painted`.
+    static PRESAMPLED_PAINTED: std::cell::RefCell<std::collections::HashSet<EngineViewId>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
 /// The animation clock a turn leaves (ANIM-UPDATE-ORDER): the frame's stamp `clock`, or the time
@@ -9203,6 +9208,7 @@ impl Engine {
         impl Drop for ResetPresampled {
             fn drop(&mut self) {
                 PRESAMPLED_FRAME.with(|p| p.set(None));
+                PRESAMPLED_PAINTED.with(|s| s.borrow_mut().clear());
             }
         }
         PRESAMPLED_FRAME.with(|p| p.set(at));
@@ -9316,8 +9322,21 @@ impl Engine {
             // Draw the frame at that time and send its animation and transition events, before
             // the round (Chrome 148: every event before its frame's rAF callbacks,
             // `anim_event_order_probe_cft148.json`); what their listeners write is laid out.
+            let painted_before = self
+                .views
+                .get(&vid)
+                .map_or(0, |v| v.relayout_stats.animation_frames_painted);
             if let Err(e) = self.settle_animations(vid) {
                 debug!(error = %e, "the turn's animation update failed");
+            }
+            if self
+                .views
+                .get(&vid)
+                .is_some_and(|v| v.relayout_stats.animation_frames_painted > painted_before)
+            {
+                PRESAMPLED_PAINTED.with(|s| {
+                    s.borrow_mut().insert(vid);
+                });
             }
         }
         Some(at)
@@ -16578,9 +16597,12 @@ impl Engine {
         }
         if let Some(view) = self.views.get_mut(&id) {
             let stats = &mut view.relayout_stats;
-            // Don't double-count a no-op post-rAF flush on a turn whose presample
-            // already painted and counted this frame (e.g., hidden/detached WAAPI).
-            if !changes.is_empty() || PRESAMPLED_FRAME.with(|p| p.get()).is_none() {
+            // Consume the presample-painted mark on the first empty-change post-rAF
+            // flush for this exact view so hidden/detached WAAPI writes do not
+            // double-count the frame presampling already painted.
+            let already_counted_presample =
+                changes.is_empty() && PRESAMPLED_PAINTED.with(|s| s.borrow_mut().remove(&id));
+            if !already_counted_presample {
                 stats.layouts_skipped = stats.layouts_skipped.saturating_add(1);
                 stats.animation_frames_painted = stats.animation_frames_painted.saturating_add(1);
             }
