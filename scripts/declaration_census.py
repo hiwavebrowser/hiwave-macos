@@ -74,7 +74,21 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 ENGINE_SOURCE = REPO_ROOT / "crates" / "rustkit-engine" / "src" / "lib.rs"
+ENGINE_STYLE_SOURCES = (
+    REPO_ROOT / "crates" / "rustkit-engine" / "src" / "style_apply.rs",
+    REPO_ROOT / "crates" / "rustkit-engine" / "src" / "style_cascade.rs",
+    REPO_ROOT / "crates" / "rustkit-engine" / "src" / "var_resolve.rs",
+    REPO_ROOT / "crates" / "rustkit-engine" / "src" / "custom_properties.rs",
+)
 LEDGER_PATH = REPO_ROOT / "cases" / "declaration_gaps.json"
+
+
+def read_engine_source() -> str:
+    """Read the engine style application and custom-property sources (falling back to lib.rs on pre-split trees)."""
+    existing = [p for p in ENGINE_STYLE_SOURCES if p.exists()]
+    if existing and (REPO_ROOT / "crates" / "rustkit-engine" / "src" / "style_apply.rs").exists():
+        return "\n".join(p.read_text(encoding="utf-8") for p in existing)
+    return ENGINE_SOURCE.read_text(encoding="utf-8")
 REGISTRY_PATH = REPO_ROOT / "cases" / "registry.json"
 
 APPLY_FN = "fn apply_style_property"
@@ -496,7 +510,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         report = run_census(
-            ENGINE_SOURCE.read_text(encoding="utf-8"),
+            read_engine_source(),
             load_registry(args.include_holdout),
             load_ledger(),
         )
