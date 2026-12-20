@@ -130,4 +130,10 @@ Five repo/CI guards updated in lockstep with their split PR:
 - **Rust modules (10 files + `tests.rs`):** `dom/{mod,types,host,layout_sync,mutate,dirty_reach,query,controls,serialize,node_info,host_fns,tests}.rs`.
 - **JS wrapper chunks (9 files, assembled once via `OnceLock<String>` in `dom::wrappers_js()`):** `dom/js/01_prelude_events_registry.js`, `02_slots_interfaces_media.js`, `03_node_element_mutation.js`, `04_forms_adjacent_classlist.js`, `05_geometry_computed_style.js`, `06_inline_style.js`, `07_selectors_range_selection.js`, `08_hittest_resources_input.js`, `09_event_target_doc_bridges.js`.
 
-*(PR 4 engine module map will be populated when PR 4 lands.)*
+### PR 4 — `crates/rustkit-engine/src/lib.rs` (66,694 → 5,780 lines, ~3,870 production lines + `src/tests/` declarations)
+- **CSS & custom properties (5 files):** `css_values/{mod,color_gradient,box_layout,transform_grid}.rs`, `var_resolve.rs`.
+- **Selectors, style cascade & memoization (8 files):** `selector_match.rs`, `selector_index.rs`, `rule_index.rs`, `style_cascade.rs`, `style_apply.rs`, `style_share.rs`, `restyle_plan.rs`, `style_memo.rs`.
+- **Layout, SVG & snapshots (5 files):** `layout_build.rs`, `box_build.rs`, `svg_layout.rs`, `computed_snapshot.rs`, `export_json.rs`.
+- **Engine runtime, input, forms, live loop, scripts, nav, resources, fonts & render (11 files):** `engine_input.rs`, `engine_forms.rs`, `engine_live.rs`, `engine_anim_frame.rs`, `script_budget.rs`, `engine_scripts.rs`, `engine_script_flush.rs`, `engine_nav.rs`, `engine_resources.rs`, `engine_fonts.rs`, `engine_render.rs`.
+- **Extracted inline test modules (73 files in `crates/rustkit-engine/src/tests/`):** all 71 inline `#[cfg(...test...)] mod ...` blocks extracted verbatim via `#[path = "tests/<name>.rs"]`, with `mod tests` split across `tests/lib_tests.rs` + `lib_tests_part1.rs` + `lib_tests_part2.rs` so every file stays ≤ 2,500 lines.
+- **Gate guards updated in lockstep:** `scripts/gate/stages.py` (`RW_FULL_PATHS` + `RW_ENGINE_LIB` → `engine_input.rs`), `scripts/gate/replayset.py` (`REQUEST_PATHS` + `engine_resources.rs`), and `scripts/gate0/baseline-engine-app.txt` (moved warning paths only).
