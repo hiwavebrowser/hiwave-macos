@@ -3484,6 +3484,17 @@ fn main() {
 
     info!("Application state initialized");
 
+    // Attach persistent cookies to the shared content jar before any content
+    // view is built (PROFILE-PERSISTENCE phase 1, #1844).
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    {
+        let (data_dir, persist_cookies) = {
+            let s = state.lock().unwrap();
+            (s.config.data_dir.clone(), s.get_settings().persist_cookies)
+        };
+        webview_rustkit::init_cookie_profile(&data_dir, persist_cookies);
+    }
+
     // Track session start
     {
         let s = state.lock().unwrap();
@@ -4577,6 +4588,8 @@ fn main() {
                     // The frame log's last lines (a scroll right before closing); waits at
                     // most 200 ms.
                     rustkit_engine::flush_frame_log_on_exit();
+                    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                    webview_rustkit::flush_cookie_profile_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -5892,6 +5905,17 @@ fn main() {
                         // The shield switch may have changed: the toolbar's
                         // shield state follows it (SHIELD-SETTING-UNWIRED).
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        // Cookie persistence toggle (PROFILE-PERSISTENCE):
+                        // turning off detaches the writer and removes saved
+                        // cookies; turning on re-attaches.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        {
+                            let (data_dir, persist_cookies) = {
+                                let s = state_for_events.lock().unwrap();
+                                (s.config.data_dir.clone(), s.get_settings().persist_cookies)
+                            };
+                            webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies);
+                        }
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -7072,8 +7096,13 @@ fn main() {
                 }
             }
             // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
-            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG).
-            Event::LoopDestroyed => rustkit_engine::flush_frame_log_on_exit(),
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
+            // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
+            Event::LoopDestroyed => {
+                rustkit_engine::flush_frame_log_on_exit();
+                #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                webview_rustkit::flush_cookie_profile_on_exit();
+            }
             _ => {}
         }
 
