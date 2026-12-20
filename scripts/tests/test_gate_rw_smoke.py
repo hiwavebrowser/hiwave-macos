@@ -116,6 +116,8 @@ class Smoke(unittest.TestCase):
                                ("crates/rustkit-engine/src/tests/select_popup_tests.rs", "full"),
                                ("crates/rustkit-engine/src/engine_input.rs", "full"),
                                ("crates/rustkit-engine/src/engine_forms.rs", "full"),
+                               ("crates/rustkit-engine/src/engine_render.rs", "full"),
+                               ("crates/rustkit-engine/src/engine_script_flush.rs", "full"),
                                ("crates/rustkit-engine/src/tab_focus.rs", "full"),
                                ("crates/rustkit-engine/src/drag_drop.rs", "full"),
                                ("crates/rustkit-engine/src/window_scroll.rs", "full"),
@@ -131,7 +133,8 @@ class Smoke(unittest.TestCase):
                 self.assertEqual(ctx.batch.rw_set, want)
                 self.assertIn("rw_set auto -> " + want, ctx.notes[0])
 
-            # rw_lib_hunks classifies hunks inside an engine file by whether they fall in an input/scroll function
+            # resolve_rw_set end-to-end on RW_ENGINE_LIB: full only when a changed line is inside an input/scroll function
+            lib = "crates/rustkit-engine/src/lib.rs"
             src = ("impl Engine {\n"                           # 1
                    "    pub fn layout_now(&mut self) {\n"      # 2
                    "        let x = 1;\n"                      # 3
@@ -141,9 +144,17 @@ class Smoke(unittest.TestCase):
                    "    }\n"                                   # 7
                    "}\n"                                       # 8
                    + "".join("fn %s() {}\n" % f for f in stages.RW_ENGINE_LIB_FNS if f != "wheel_at"))  # 9.. (all present)
-            for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", True), ("@@ -3 +3 @@\n-a\n+b\n", False),
-                               ("@@ -2,0 +3,2 @@\n+a\n+b\n", False), ("@@ -7,2 +7,0 @@\n-a\n-b\n", True)):
-                self.assertEqual(bool(stages.rw_lib_hunks(hunk, src)), want, hunk)
+            orig_lib = stages.RW_ENGINE_LIB
+            stages.RW_ENGINE_LIB = lib
+            try:
+                for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", "full"), ("@@ -3 +3 @@\n-a\n+b\n", "smoke"),
+                                   ("@@ -2,0 +3,2 @@\n+a\n+b\n", "smoke"), ("@@ -7,2 +7,0 @@\n-a\n-b\n", "full")):
+                    def fake(ctx, *a, check=True, hunk=hunk):
+                        return hunk if "-U0" in a else src if a[0] == "show" else lib
+                    stages.git = fake
+                    self.assertEqual(stages.resolve_rw_set(Ctx(batch())), want, hunk)
+            finally:
+                stages.RW_ENGINE_LIB = orig_lib
 
             def boom(ctx, *a, check=True):
                 raise RuntimeError("no such revision")

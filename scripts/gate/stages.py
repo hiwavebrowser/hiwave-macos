@@ -1074,6 +1074,8 @@ RW_FULL_PATHS = (
     "crates/rustkit-engine/src/text_input.rs",
     "crates/rustkit-engine/src/engine_input.rs",
     "crates/rustkit-engine/src/engine_forms.rs",
+    "crates/rustkit-engine/src/engine_render.rs",
+    "crates/rustkit-engine/src/engine_script_flush.rs",
     "crates/rustkit-engine/src/select_popup",      # select_popup*.rs
     "crates/rustkit-engine/src/tests/select_popup_tests.rs",
     "crates/rustkit-engine/src/tab_focus.rs",
