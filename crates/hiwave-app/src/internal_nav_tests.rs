@@ -36,7 +36,7 @@ impl ContentWebViewOps for RecordingContent {
     fn evaluate_script(&self, _script: &str) -> Result<(), String> {
         Ok(())
     }
-    fn set_bounds(&self, _rect: wry::Rect) -> Result<(), String> {
+    fn set_bounds(&self, _rect: crate::Rect) -> Result<(), String> {
         Ok(())
     }
     fn take_keyboard(&self) {
@@ -55,7 +55,7 @@ impl ChromeUi for RecordingChrome {
         self.scripts.borrow_mut().push(js.to_string());
         Ok(())
     }
-    fn place(&self, _rect: wry::Rect) {}
+    fn place(&self, _rect: crate::Rect) {}
 }
 
 impl RecordingChrome {

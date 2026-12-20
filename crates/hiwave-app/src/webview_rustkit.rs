@@ -793,11 +793,22 @@ impl RustKitView {
         let Some(handle) = self.handle.as_ref() else { return };
         let events = handle.drain_events();
         for event in &events {
-            // A Cmd chord the page did not claim goes on to the menu (CH2.E3).
-            if let PageEvent::KeyEquivalentDone { token, claimed } = event {
-                rustkit_viewhost::finish_key_equivalent(*token, *claimed);
+            match event {
+                // A Cmd chord the page did not claim goes on to the menu (CH2.E3).
+                PageEvent::KeyEquivalentDone { token, claimed } => {
+                    rustkit_viewhost::finish_key_equivalent(*token, *claimed);
+                }
+                // Deliver window.ipc and internal-read events on the inline
+                // (`HIWAVE_CONTENT_THREAD=0`) path as well so app-owned chrome
+                // and panel views stay functional now that WRY is retired.
+                PageEvent::Ipc { payload, .. } => {
+                    self.ipc_inbox.borrow_mut().push(payload.clone());
+                }
+                PageEvent::InternalRead { payload, nav_id } => {
+                    self.internal_reads.borrow_mut().push((*nav_id, payload.clone()));
+                }
+                _ => self.pointer_event(event),
             }
-            self.pointer_event(event);
         }
         #[cfg(test)]
         self.seen_events.borrow_mut().extend(events);
@@ -1165,12 +1176,15 @@ impl RustKitView {
     }
 
     /// The messages the page posted with `window.ipc.postMessage` since
-    /// the last call, oldest first (CH2.E9). Content thread only. The app
-    /// must hand these to its command handler only for a view showing the
-    /// app's own documents (chrome, shelf): a web page can post here too.
+    /// the last call, oldest first (CH2.E9). Works on both the content thread
+    /// and the inline (`HIWAVE_CONTENT_THREAD=0`) path. The app must hand
+    /// these to its command handler only for a view showing the app's own
+    /// documents (chrome, shelf): a web page can post here too.
     pub fn take_ipc_messages(&self) -> Vec<String> {
         if self.content.is_some() {
             self.harvest();
+        } else {
+            self.drop_events();
         }
         std::mem::take(&mut *self.ipc_inbox.borrow_mut())
     }
@@ -1435,6 +1449,8 @@ impl RustKitView {
     pub fn take_internal_reads(&self) -> Vec<(u64, String)> {
         if self.content.is_some() {
             self.harvest();
+        } else {
+            self.drop_events();
         }
         std::mem::take(&mut *self.internal_reads.borrow_mut())
     }
@@ -1599,7 +1615,7 @@ impl RustKitView {
     }
 
     /// Set bounds (WRY compatibility method).
-    pub fn wry_set_bounds(&self, rect: wry::Rect) -> Result<(), String> {
+    pub fn wry_set_bounds(&self, rect: crate::Rect) -> Result<(), String> {
         use rustkit_viewhost::Bounds;
         let bounds = Bounds::new(
             rect.position.to_logical::<f64>(1.0).x as i32,
@@ -3346,6 +3362,37 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
             view.execute_script_sync("document.title").as_deref(),
             Some(r#"String("object,object")"#)
         );
+    }
+
+    #[test]
+    fn a_flag_off_app_owned_view_delivers_ipc_and_internal_reads() {
+        // Inline mode (HIWAVE_CONTENT_THREAD=0) must still deliver window.ipc
+        // messages from app-owned chrome/panel views now that WRY is retired.
+        let chrome = view();
+        chrome.set_app_owned();
+        chrome
+            .load_html_internal(
+                r#"<script>window.ipc.postMessage('{"cmd":"get_sidebar_width"}');</script>"#,
+            )
+            .unwrap();
+        assert_eq!(
+            chrome.take_ipc_messages(),
+            vec![r#"{"cmd":"get_sidebar_width"}"#.to_string()]
+        );
+        assert!(chrome.take_ipc_messages().is_empty());
+
+        // Non-app-owned inline views must still deliver internal-page reads
+        // via take_internal_reads() while keeping take_ipc_messages() empty.
+        let content = view();
+        content
+            .load_internal_page(
+                r#"<script>window.ipc.postMessage('{"cmd":"read_report"}');</script>"#,
+            )
+            .unwrap();
+        let reads = content.take_internal_reads();
+        assert_eq!(reads.len(), 1, "{reads:?}");
+        assert_eq!(reads[0].1, r#"{"cmd":"read_report"}"#);
+        assert!(content.take_ipc_messages().is_empty());
     }
 
     /// A document the app loads itself keeps the address the app gave it.

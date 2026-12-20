@@ -1326,12 +1326,10 @@ impl EndpointSide {
     }
 
     /// Send the window what the page posted on `window.ipc` (CH2.E9).
-    /// Only the content thread reports it; the queue is Rust-side, so an
-    /// empty one costs no script.
+    /// Runs on both the content thread and the inline (`HIWAVE_CONTENT_THREAD=0`)
+    /// path so app-owned chrome and panel views deliver IPC even without a
+    /// content thread; the queue is Rust-side, so an empty one costs no script.
     fn report_ipc(&mut self, engine: &mut Engine) {
-        if !self.wake_window {
-            return;
-        }
         let (read_nav, reads) = engine.drain_view_internal_reads(self.view);
         for payload in reads {
             self.emit(PageEvent::InternalRead { payload, nav_id: read_nav });

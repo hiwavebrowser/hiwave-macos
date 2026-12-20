@@ -47,7 +47,7 @@ impl ChromeUi for HeadlessChrome {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    fn place(&self, _rect: wry::Rect) {}
+    fn place(&self, _rect: crate::Rect) {}
     fn take_keyboard(&self) {
         self.keyboard_taken.set(self.keyboard_taken.get() + 1);
     }

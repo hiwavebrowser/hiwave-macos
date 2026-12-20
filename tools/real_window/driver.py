@@ -54,9 +54,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 PAGES = HERE / "pages"
 NEW_TAB_URL = "hiwave://newtab"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-# The RustKit chrome is the app's default on macOS (CH3.A5a); a check that
-# covers the WebKit chrome (the escape hatch) launches with this.
-WEBKIT_CHROME = {"HIWAVE_RUSTKIT_CHROME": "0"}
+# Settle waits for the app's own chrome and content logs.
 # Assertions that fail on the RustKit chrome for a known engine gap, not a
 # regression. They stay FAIL (the exit code does not move); the report labels
 # them so a batch reader can tell them apart. Drop an entry when its gap lands
@@ -608,10 +606,8 @@ class Driver:
 
     # assertions
     def rustkit_chrome(self):
-        """Whether the app under test runs the RustKit chrome (the default)."""
-        env = dict(os.environ)
-        env.update(getattr(self.app, "env", None) or {})
-        return env.get("HIWAVE_RUSTKIT_CHROME") != "0"
+        """The app always runs the RustKit chrome (WRY fallback retired)."""
+        return True
 
     def note(self, check, name, status, detail=""):
         gap = KNOWN_GAPS.get((check, name))
@@ -1452,10 +1448,6 @@ class Driver:
         """CH2.E9: after a redirect the tab (which feeds the address bar) holds the committed URL and the title."""
         self.e9_redirect_on("e9_redirect")
 
-    def e9_redirect_webkit(self):
-        """CH2.E9 with HIWAVE_RUSTKIT_CHROME=0 (the WebKit chrome, CH3.A5a's escape hatch): the tab holds the committed URL and the title."""
-        self.e9_redirect_on("e9_redirect_webkit", WEBKIT_CHROME)
-
     def e9_redirect_on(self, c, env=None):
         if not self.open_page(c, "e9_start", env=env):
             return
@@ -1503,7 +1495,7 @@ class Driver:
         m = self.app.wait_log(r"the chrome is a RustKit view", 10)
         self.expect(c, "the app built the chrome as a RustKit view", bool(m))
         self.expect(c, "the startup line names the RustKit chrome",
-                    bool(self.app.wait_log(r"Chrome: RustKit \(default", 1)))
+                    bool(self.app.wait_log(r"Chrome: RustKit", 1)))
         # What the WebKit chrome posts at boot: its sidebar width, its workspaces.
         tabs = self.app.wait_log(r'RustKit chrome IPC body=\{"cmd":"get_sidebar_width"', 20)
         self.expect(c, "the chrome's script posted get_sidebar_width and the app's handler took it", bool(tabs),
@@ -1514,22 +1506,20 @@ class Driver:
         self.expect(c, "the app is still running 3 s later", self.app.alive())
 
     def a7_no_bridge_in_content(self):
-        """CH3.A7: a web page in the content view has no window.ipc / window.hiwaveChrome, with HIWAVE_RUSTKIT_CHROME=0 (flag off) and by default (flag on)."""
+        """CH3.A7: a web page in the content view has no window.ipc / window.hiwaveChrome while the RustKit chrome keeps its bridge."""
         c = "a7_no_bridge_in_content"
-        for label, env in (("flag off", WEBKIT_CHROME), ("flag on", None)):
-            if not self.open_page(c, "a7_bridge.html", env=env):
-                self.close_page()
-                continue
-            got = self.fixture.wait("beacon?a7-bridge=", 15, self.since)
-            seen = self.fixture.seen("a7-bridge=", self.since)
-            self.expect(c, "%s: the page's script ran and reported" % label, bool(got))
-            self.expect(c, "%s: the page sees typeof window.ipc, window.hiwaveChrome = undefined,undefined" % label,
-                        any("a7-bridge=undefined%2Cundefined" in r for r in seen), str(seen))
-            if label == "flag on":
-                # The chrome, an app-owned view, keeps its bridge meanwhile.
-                ipc = self.app.wait_log(r'RustKit chrome IPC body=\{"cmd":"get_sidebar_width"', 20)
-                self.expect(c, "%s: the chrome still posts get_sidebar_width" % label, bool(ipc))
+        if not self.open_page(c, "a7_bridge.html"):
             self.close_page()
+            return
+        got = self.fixture.wait("beacon?a7-bridge=", 15, self.since)
+        seen = self.fixture.seen("a7-bridge=", self.since)
+        self.expect(c, "the page's script ran and reported", bool(got))
+        self.expect(c, "the page sees typeof window.ipc, window.hiwaveChrome = undefined,undefined",
+                    any("a7-bridge=undefined%2Cundefined" in r for r in seen), str(seen))
+        # The chrome, an app-owned view, keeps its bridge meanwhile.
+        ipc = self.app.wait_log(r'RustKit chrome IPC body=\{"cmd":"get_sidebar_width"', 20)
+        self.expect(c, "the chrome still posts get_sidebar_width", bool(ipc))
+        self.close_page()
 
     def a2_chrome_navigate(self):
         """CH3.A2 3c: the address bar's navigate, run in the RustKit chrome, reaches the app and the page loads it."""
@@ -3737,7 +3727,7 @@ class Driver:
             self.close_page()
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "e9_redirect_webkit", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
