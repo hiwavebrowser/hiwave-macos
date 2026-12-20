@@ -222,19 +222,6 @@ pub(crate) fn script_js_stopped_ms() -> u64 {
     SCRIPT_JS.with(|js| js.stopped_us.get() / 1000)
 }
 
-/// A test's way to make a stylesheet link listener's turn panic: the
-/// engine has no panic a page can cause on purpose, and #1661's hazard 1
-/// (links left marked fired with no event) only shows after one.
-#[cfg(test)]
-#[path = "tests/link_event_tests_hook.rs"]
-pub(crate) mod link_event_tests_hook;
-
-/// A test's way to make a live turn's timers panic: a timer slice that panics before it runs anything,
-/// so the timers it held are still due on the next turn (LIVE-TURN-PANIC-RETIRE).
-#[cfg(test)]
-#[path = "tests/timer_turn_tests_hook.rs"]
-pub(crate) mod timer_turn_tests_hook;
-
 /// Run `body` as one script execution. With no budget installed, `body`
 /// just runs. The watchdog, when interruption is on, is armed for this
 /// call and disarmed before it returns, including when `body` panics.

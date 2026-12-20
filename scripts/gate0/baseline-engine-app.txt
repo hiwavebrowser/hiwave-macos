@@ -1,9 +1,9 @@
 # Gate 0 baseline: cargo check -p rustkit-engine --features headless + cargo check -p hiwave-app --features rustkit
 # (scripts/gate0/warnings.py). Taken at develop 9c0396ad; a change that adds a warning updates this file in the same PR and says why.
-associated function `install` is never used @ crates/rustkit-engine/src/lib.rs
+associated function `install` is never used @ crates/rustkit-engine/src/rule_index.rs
 associated function `load` is never used @ crates/hiwave-app/src/state.rs x2
-associated functions `inline_svg_markup` and `inline_svg_markup_with` are never used @ crates/rustkit-engine/src/lib.rs
-associated items `image_env` and `serialize_svg_subtree` are never used @ crates/rustkit-engine/src/lib.rs
+associated function `serialize_svg_subtree` is never used @ crates/rustkit-engine/src/svg_layout.rs
+associated functions `inline_svg_markup` and `inline_svg_markup_with` are never used @ crates/rustkit-engine/src/svg_layout.rs
 constant `AUDIO_DETECTOR` is never used @ crates/hiwave-app/src/main.rs
 constant `AUTOFILL_HELPER` is never used @ crates/hiwave-app/src/main.rs
 constant `CHROME_RUSTKIT_HTML` is never used @ crates/hiwave-app/src/webview_rustkit_chrome.rs
@@ -23,9 +23,10 @@ fields `state` and `event_rx` are never read @ crates/hiwave-app/src/webview_rus
 fields `title` and `favicon` are never read @ crates/hiwave-app/src/webview_rustkit_chrome.rs
 function `active` is never used @ crates/rustkit-engine/src/container_query.rs
 function `snapshot_total_ms` is never used @ crates/rustkit-engine/src/relayout_cause.rs
-method `build_layout_from_document` is never used @ crates/rustkit-engine/src/lib.rs
-method `discover_images` is never used @ crates/rustkit-engine/src/lib.rs
-method `inline_svg_markup_styled` is never used @ crates/rustkit-engine/src/lib.rs
+method `build_layout_from_document` is never used @ crates/rustkit-engine/src/layout_build.rs
+method `discover_images` is never used @ crates/rustkit-engine/src/engine_resources.rs
+method `image_env` is never used @ crates/rustkit-engine/src/engine_resources.rs
+method `inline_svg_markup_styled` is never used @ crates/rustkit-engine/src/svg_layout.rs
 methods `is_app_owned`, `mouse_down_at_point`, `title`, and `view_id` are never used @ crates/hiwave-app/src/webview_rustkit.rs
 methods `register_module` and `get_module` are never used @ crates/rustkit-js/src/module.rs
 multiple associated items are never used @ crates/hiwave-app/src/webview_rustkit_chrome.rs
@@ -38,5 +39,6 @@ unused import: `Duration` @ crates/rustkit-engine/src/content_thread.rs
 unused import: `FontLoader` @ crates/rustkit-engine/src/lib.rs
 unused imports: `coalesce` and `runs_mid_load` @ crates/rustkit-engine/src/content_thread.rs
 unused macro definition: `num_prop` @ crates/rustkit-engine/src/animations.rs
-variable `index` is assigned to, but never used @ crates/rustkit-engine/src/lib.rs
-variable does not need to be mutable @ crates/rustkit-engine/src/lib.rs x2
+variable `index` is assigned to, but never used @ crates/rustkit-engine/src/engine_scripts.rs
+variable does not need to be mutable @ crates/rustkit-engine/src/engine_scripts.rs
+variable does not need to be mutable @ crates/rustkit-engine/src/layout_build.rs

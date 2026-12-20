@@ -1072,7 +1072,10 @@ RW_FULL_PATHS = (
     "crates/rustkit-engine/src/page_protocol.rs",
     "crates/rustkit-engine/src/presenter.rs",
     "crates/rustkit-engine/src/text_input.rs",
+    "crates/rustkit-engine/src/engine_input.rs",
+    "crates/rustkit-engine/src/engine_forms.rs",
     "crates/rustkit-engine/src/select_popup",      # select_popup*.rs
+    "crates/rustkit-engine/src/tests/select_popup_tests.rs",
     "crates/rustkit-engine/src/tab_focus.rs",
     "crates/rustkit-engine/src/drag_drop.rs",
     "crates/rustkit-engine/src/window_scroll.rs",
@@ -1084,10 +1087,10 @@ RW_FULL_PATHS = (
 )
 # Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
 RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
-# rustkit-engine's lib.rs is mostly not input code: it calls for the full set only when a changed line (git diff -U0,
-# new side) falls inside one of these functions in the candidate's lib.rs. (`git diff -W` is no use: git has no Rust
-# function rule, so it widens a hunk to the whole impl block.)
-RW_ENGINE_LIB = "crates/rustkit-engine/src/lib.rs"
+# rustkit-engine's input entry points live in engine_input.rs (split out of lib.rs). engine_input.rs is in
+# RW_FULL_PATHS so every change to it runs the full real-window set; RW_ENGINE_LIB / rw_lib_hunks remain pinned
+# to it so renames of the input entry points are still caught by the script-guard tests.
+RW_ENGINE_LIB = "crates/rustkit-engine/src/engine_input.rs"
 RW_ENGINE_LIB_FNS = ("scroll_view", "wheel_at", "wheel_phase_at", "focus_at_point", "mouse_down_at_point",
                      "mouse_move_at_point")
 # Input handlers the entry points never call (R2 on #2007); the entry points' own callees are derived (rw_input_fns).

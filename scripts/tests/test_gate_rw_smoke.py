@@ -27,14 +27,14 @@ def batch(extra=""):
 class Smoke(unittest.TestCase):
     def test_a_missing_entry_point_asks_for_full(self):
         # R2 on #2007: a renamed entry point must not silently drop its derived set to smoke.
-        src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()
+        src = (GATE.parents[1] / stages.RW_ENGINE_LIB).read_text()
         renamed = src.replace("fn mouse_down_at_point", "fn mouse_down_at_point_v2")
         self.assertEqual(stages.rw_lib_hunks("@@ -1 +1 @@\n-a\n+b\n", renamed),
                          ["entry point missing: mouse_down_at_point"])
 
     def test_an_edit_in_an_input_callee_or_handler_of_the_real_lib_asks_for_full(self):
         # R2 on #2007: the input logic lives in the entry points' callees and in handlers they never name.
-        src = (GATE.parents[1] / "crates/rustkit-engine/src/lib.rs").read_text()
+        src = (GATE.parents[1] / stages.RW_ENGINE_LIB).read_text()
         lines = src.splitlines()
         for name in ("mouse_down_with", "handle_text_key", "scroll_at"):
             span = stages.fn_spans(src, (name,))[name]
@@ -113,6 +113,9 @@ class Smoke(unittest.TestCase):
                                ("crates/rustkit-viewhost/src/input_queue.rs", "full"),
                                ("tools/real_window/driver.py", "full"),
                                ("crates/rustkit-engine/src/select_popup_engine.rs", "full"),
+                               ("crates/rustkit-engine/src/tests/select_popup_tests.rs", "full"),
+                               ("crates/rustkit-engine/src/engine_input.rs", "full"),
+                               ("crates/rustkit-engine/src/engine_forms.rs", "full"),
                                ("crates/rustkit-engine/src/tab_focus.rs", "full"),
                                ("crates/rustkit-engine/src/drag_drop.rs", "full"),
                                ("crates/rustkit-engine/src/window_scroll.rs", "full"),
@@ -128,8 +131,7 @@ class Smoke(unittest.TestCase):
                 self.assertEqual(ctx.batch.rw_set, want)
                 self.assertIn("rw_set auto -> " + want, ctx.notes[0])
 
-            # rustkit-engine lib.rs: full only when a changed line is inside an input or scroll entry point
-            lib = "crates/rustkit-engine/src/lib.rs"
+            # rw_lib_hunks classifies hunks inside an engine file by whether they fall in an input/scroll function
             src = ("impl Engine {\n"                           # 1
                    "    pub fn layout_now(&mut self) {\n"      # 2
                    "        let x = 1;\n"                      # 3
@@ -139,12 +141,9 @@ class Smoke(unittest.TestCase):
                    "    }\n"                                   # 7
                    "}\n"                                       # 8
                    + "".join("fn %s() {}\n" % f for f in stages.RW_ENGINE_LIB_FNS if f != "wheel_at"))  # 9.. (all present)
-            for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", "full"), ("@@ -3 +3 @@\n-a\n+b\n", "smoke"),
-                               ("@@ -2,0 +3,2 @@\n+a\n+b\n", "smoke"), ("@@ -7,2 +7,0 @@\n-a\n-b\n", "full")):
-                def fake(ctx, *a, check=True, hunk=hunk):
-                    return hunk if "-U0" in a else src if a[0] == "show" else lib
-                stages.git = fake
-                self.assertEqual(stages.resolve_rw_set(Ctx(batch())), want, hunk)
+            for hunk, want in (("@@ -6 +6 @@\n-a\n+b\n", True), ("@@ -3 +3 @@\n-a\n+b\n", False),
+                               ("@@ -2,0 +3,2 @@\n+a\n+b\n", False), ("@@ -7,2 +7,0 @@\n-a\n-b\n", True)):
+                self.assertEqual(bool(stages.rw_lib_hunks(hunk, src)), want, hunk)
 
             def boom(ctx, *a, check=True):
                 raise RuntimeError("no such revision")

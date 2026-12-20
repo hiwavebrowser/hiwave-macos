@@ -190,10 +190,6 @@ pub(crate) fn scrolled_commands(
     scrolled
 }
 
-#[cfg(test)]
-#[path = "tests/scrolled_commands_tests.rs"]
-mod scrolled_commands_tests;
-
 /// The page-space affine this box's own `transform` contributes, or `None`
 /// when it has none.
 ///

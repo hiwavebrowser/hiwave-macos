@@ -1207,34 +1207,50 @@ mod style_share;
 use style_share::*;
 mod restyle_plan;
 use restyle_plan::*;
-mod style_memo;
 pub use restyle_plan::splice_differences;
+mod style_memo;
+use style_memo::*;
 mod layout_build;
-use layout_build::*;
+#[cfg(test)]
+use layout_build::HIDDEN_WALK_GRACE_BUILDS;
 mod box_build;
 mod svg_layout;
+use svg_layout::*;
 mod engine_input;
 mod engine_forms;
 mod script_budget;
 use script_budget::*;
+pub use script_budget::{
+    SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
+};
 mod engine_live;
 mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
 use engine_script_flush::*;
 mod engine_nav;
-pub use script_budget::{js_bytecode_ops, js_work_units};
 mod engine_resources;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
 mod engine_render;
 use engine_render::*;
-use engine_forms::*;
-use svg_layout::*;
-use style_memo::*;
 use rule_index::*;
 use var_resolve::*;
+/// A test's way to make a stylesheet link listener's turn panic: the
+/// engine has no panic a page can cause on purpose, and #1661's hazard 1
+/// (links left marked fired with no event) only shows after one.
+#[cfg(test)]
+#[path = "tests/link_event_tests_hook.rs"]
+pub(crate) mod link_event_tests_hook;
+/// A test's way to make a live turn's timers panic: a timer slice that panics before it runs anything,
+/// so the timers it held are still due on the next turn (LIVE-TURN-PANIC-RETIRE).
+#[cfg(test)]
+#[path = "tests/timer_turn_tests_hook.rs"]
+pub(crate) mod timer_turn_tests_hook;
+#[cfg(test)]
+#[path = "tests/scrolled_commands_tests.rs"]
+mod scrolled_commands_tests;
 #[cfg(test)]
 #[path = "tests/ancestor_attribute_tests.rs"]
 mod ancestor_attribute_tests;
