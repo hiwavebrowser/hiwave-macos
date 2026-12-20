@@ -155,9 +155,12 @@ pub fn clip_vector_command(
     }
 }
 
-/// The part of the polygon `points` inside `clip` (Sutherland-Hodgman, one
-/// pass per edge of the rectangle). A convex polygon stays convex.
-pub fn clip_polygon(points: Vec<(f32, f32)>, clip: Rect) -> Vec<(f32, f32)> {
+fn clip_polygon_with<V: Copy>(
+    points: Vec<V>,
+    clip: Rect,
+    point: impl Fn(V) -> (f32, f32),
+    interp: impl Fn(V, V, f32, (f32, f32)) -> V,
+) -> Vec<V> {
     let edges = [
         (true, clip.x, true),
         (true, clip.x + clip.width, false),
@@ -174,19 +177,27 @@ pub fn clip_polygon(points: Vec<(f32, f32)>, clip: Rect) -> Vec<(f32, f32)> {
         let inside = |p: (f32, f32)| if keep_from { along(p) >= bound } else { along(p) <= bound };
         let mut previous = last;
         for &current in &input {
-            if inside(current) != inside(previous) {
-                let t = (bound - along(previous)) / (along(current) - along(previous));
-                let x = previous.0 + (current.0 - previous.0) * t;
-                let y = previous.1 + (current.1 - previous.1) * t;
-                output.push(if vertical { (bound, y) } else { (x, bound) });
+            let (cp, pp) = (point(current), point(previous));
+            if inside(cp) != inside(pp) {
+                let t = (bound - along(pp)) / (along(cp) - along(pp));
+                let x = pp.0 + (cp.0 - pp.0) * t;
+                let y = pp.1 + (cp.1 - pp.1) * t;
+                let edge_pt = if vertical { (bound, y) } else { (x, bound) };
+                output.push(interp(previous, current, t, edge_pt));
             }
-            if inside(current) {
+            if inside(cp) {
                 output.push(current);
             }
             previous = current;
         }
     }
     output
+}
+
+/// The part of the polygon `points` inside `clip` (Sutherland-Hodgman, one
+/// pass per edge of the rectangle). A convex polygon stays convex.
+pub fn clip_polygon(points: Vec<(f32, f32)>, clip: Rect) -> Vec<(f32, f32)> {
+    clip_polygon_with(points, clip, |p| p, |_, _, _, edge_pt| edge_pt)
 }
 
 /// The part of the convex polygon `points` inside `clip`, as
@@ -203,35 +214,15 @@ pub fn clip_gradient_polygon(
         let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
         Color::new(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), a.a + (b.a - a.a) * t)
     };
-    let edges = [
-        (true, clip.x, true),
-        (true, clip.x + clip.width, false),
-        (false, clip.y, true),
-        (false, clip.y + clip.height, false),
-    ];
-    let mut output: Vec<((f32, f32), Color)> = points.into_iter().zip(colors).collect();
-    for (vertical, bound, keep_from) in edges {
-        let input = std::mem::take(&mut output);
-        let Some(&last) = input.last() else {
-            break;
-        };
-        let along = |p: (f32, f32)| if vertical { p.0 } else { p.1 };
-        let inside = |p: (f32, f32)| if keep_from { along(p) >= bound } else { along(p) <= bound };
-        let mut previous = last;
-        for &current in &input {
-            if inside(current.0) != inside(previous.0) {
-                let t = (bound - along(previous.0)) / (along(current.0) - along(previous.0));
-                let x = previous.0 .0 + (current.0 .0 - previous.0 .0) * t;
-                let y = previous.0 .1 + (current.0 .1 - previous.0 .1) * t;
-                output.push((if vertical { (bound, y) } else { (x, bound) }, lerp(previous.1, current.1, t)));
-            }
-            if inside(current.0) {
-                output.push(current);
-            }
-            previous = current;
-        }
-    }
-    output.into_iter().unzip()
+    let zipped: Vec<((f32, f32), Color)> = points.into_iter().zip(colors).collect();
+    clip_polygon_with(
+        zipped,
+        clip,
+        |v| v.0,
+        |prev, curr, t, edge_pt| (edge_pt, lerp(prev.1, curr.1, t)),
+    )
+    .into_iter()
+    .unzip()
 }
 
 /// Parse a CSS length value to pixels

@@ -25,11 +25,20 @@
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
     var gen = 0;
+    function currentSlot(node) {
+        var s = node != null ? node[SLOT] : undefined;
+        return s && s.gen === gen ? s : null;
+    }
+    function getter(proto, name, read, write) {
+        var desc = { get: read, enumerable: true, configurable: true };
+        if (write) desc.set = write;
+        Object.defineProperty(proto, name, desc);
+    }
     // For web_frames.js (installed only with nested browsing contexts on):
     // the node id of a wrapper of this document, or -1.
     HOOKS.nodeId = function (el) {
-        var s = el != null ? el[SLOT] : undefined;
-        return s && s.gen === gen ? s.id : -1;
+        var s = currentSlot(el);
+        return s ? s.id : -1;
     };
     // The wrappers by node id. An object with index keys, not a Map: Boa reads, writes and
     // deletes an index property without a call, where each `Map` method is a native call.
@@ -75,7 +84,7 @@
     // before any tree write that involves a node of the tree, so a tree that goes back in the
     // document (or is changed) is never held weakly while it is in it.
     function promote(o) {
-        var rec = o != null ? o[SLOT] : undefined, t = rec && rec.gen === gen && rec.tok;
+        var rec = currentSlot(o), t = rec && rec.tok;
         if (!t) return;
         for (var i = 0; i < t.n; i++) {
             var r = t.ws[i][SLOT];
@@ -223,9 +232,6 @@
             var l = mediaLocalOf(el);
             if (l.muted === null) l.muted = __rk.mediaCall(slotOf(el).gen, slotOf(el).id, 'defaultMuted') === true;
             return l.muted;
-        }
-        function getter(proto, name, read, write) {
-            Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });
         }
         function finite(v, name) {
             v = Number(v);
@@ -577,9 +583,6 @@
     function collect(o, kind, arg) {
         var s = slotOf(o);
         return s.gen === gen ? N.collect(s.gen, s.id, kind, String(arg)) : '';
-    }
-    function getter(proto, name, fn) {
-        Object.defineProperty(proto, name, { get: fn, configurable: true, enumerable: true });
     }
 
     [NodeList, HTMLCollection].forEach(function (C) {
