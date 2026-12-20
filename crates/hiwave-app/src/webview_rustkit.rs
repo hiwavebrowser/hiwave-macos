@@ -1261,7 +1261,7 @@ impl RustKitView {
         if self.content.is_some() {
             self.harvest();
             let mark = self.wheel_mark.take();
-            let window = if gesture && !self.app_owned.get() && self.surface.is_some() && rustkit_engine::WindowScroll::enabled() {
+            let window = if gesture && !self.app_owned.get() && self.surface.is_some() {
                 self.latest_commit.borrow_mut().as_mut()
                     .filter(|frame| !stale_nav(self.accepted_nav.get(), frame.nav_generation))
                     .map(|frame| self.window_scroll.borrow_mut().step(

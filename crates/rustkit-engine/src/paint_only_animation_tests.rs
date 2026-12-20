@@ -350,9 +350,7 @@ fn write_in_a_web_animation_frame(head: &str, body: &str, write: &str, expr: &st
     }
     let skip0 = skipped(&engine, view);
     frame(&mut engine, view, 16);
-    if animation_repaint_enabled() {
-        assert_eq!(skipped(&engine, view), skip0 + 1, "the animation frames take the paint path");
-    }
+    assert_eq!(skipped(&engine, view), skip0 + 1, "the animation frames take the paint path");
     run(&mut engine, view, &format!("requestAnimationFrame(function(){{{write}}})"));
     for _ in 0..4 {
         frame(&mut engine, view, 16);
@@ -560,9 +558,6 @@ fn lat7_page() -> (Engine, EngineViewId, crate::script_net_tests::Server) {
 /// path, and what it paints is what a full relayout paints.
 #[test]
 fn lat7_a_no_op_write_in_a_web_animation_frame_keeps_the_paint_path() {
-    if !animation_repaint_enabled() {
-        return;
-    }
     let (mut engine, view, _server) = lat7_page();
     run(
         &mut engine,

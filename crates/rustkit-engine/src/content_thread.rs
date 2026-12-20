@@ -2982,7 +2982,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "receipt: two heavy live pages loading at once in one process; run with HIWAVE_NET_RUNTIME on and =0"]
+    #[ignore = "receipt: two heavy live pages loading at once in one process"]
     fn two_heavy_tabs_receipt() {
         // T7a D1: both views' script requests share the one rustkit-net
         // thread. Wall clock from navigate to load complete, each view, and
@@ -3013,11 +3013,10 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let arm = std::env::var("HIWAVE_NET_RUNTIME").unwrap_or_else(|_| "on".into());
         for ((url, page), at) in sites.iter().zip(&pages).zip(&done) {
             let requests = read_network(page, Duration::from_secs(2)).map_or(0, |n| n.requests.len());
             eprintln!(
-                "two tabs HIWAVE_NET_RUNTIME={arm}: {url} load complete {} ({requests} network records listed)",
+                "two tabs net_runtime: {url} load complete {} ({requests} network records listed)",
                 at.map_or("not in 90 s".to_string(), |d| format!("{:.1} s", d.as_secs_f64()))
             );
         }
