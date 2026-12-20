@@ -29,9 +29,6 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 ## What it does not do
 
 - **No DRM.** Encrypted Media Extensions are out of scope.
-- **No video or audio playback by default.** Players need the `media-avf`
-  build feature, which is off. Media Source Extensions are in progress and
-  depend on it.
 - **No embedded frames by default.** An `<iframe>` is laid out as an empty
   box and its document is not loaded. `HIWAVE_NESTED_CONTEXTS=1` loads
   same-origin frames, for testing only.
@@ -115,7 +112,6 @@ Build features of `hiwave-app`:
 | Feature | Default | What it does |
 |---|---|---|
 | `rustkit` | on | The RustKit engine and wgpu (macOS only) |
-| `media-avf` | off | `<video>` and `<audio>` players on AVFoundation |
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
 Runtime switches (environment variables): `HIWAVE_RUSTKIT_CHROME=0`,

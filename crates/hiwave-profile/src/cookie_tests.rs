@@ -109,6 +109,25 @@ fn an_expired_row_is_not_restored_and_max_age_zero_deletes_a_row() {
     assert_eq!(rows(dir.path()), 0, "the expired row was deleted at startup");
 }
 
+/// CLEAR-DATA-COOKIES (R1 6302569261 on #1843): clearing the jar deletes
+/// the kept rows, so a restart restores nothing.
+#[test]
+fn a_clear_leaves_nothing_to_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (jar, profile) = start(dir.path(), &key());
+        set(&jar, "keep=1; Max-Age=3600");
+        set(&jar, "sess=1");
+        flush(&profile);
+        assert_eq!(rows(dir.path()), 1);
+        jar.clear();
+        flush(&profile);
+        assert_eq!(rows(dir.path()), 0, "the clear deleted the kept row");
+    }
+    let (jar, _profile) = start(dir.path(), &key());
+    assert_eq!(jar.header_for(&site(), false), None);
+}
+
 /// Privacy: a persistent cookie replaced by a session cookie of the same
 /// key leaves no row, so nothing comes back after a restart.
 #[test]

@@ -331,6 +331,32 @@ pub fn vm_stats_opcode_count(_name: &str) -> Option<u64> {
     None
 }
 
+/// HIWAVE PATCH (sg-bench): every non-zero `(opcode_name, count)` on this thread when work
+/// counters or vm-stats are enabled; `None` when counters are off.
+#[cfg(feature = "boa")]
+pub fn vm_stats_opcodes() -> Option<Vec<(&'static str, u64)>> {
+    boa_engine::vm_stats::opcodes_snapshot()
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_opcodes() -> Option<Vec<(&'static str, u64)>> {
+    None
+}
+
+/// HIWAVE PATCH (sg-bench): inline-cache misses summed by site on this thread when
+/// `RUSTKIT_VM_STATS=1`; `None` when vm-stats is off.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_misses() -> Option<Vec<(&'static str, u64)>> {
+    boa_engine::vm_stats::ic_misses_by_site()
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_misses() -> Option<Vec<(&'static str, u64)>> {
+    None
+}
+
 /// The interpreter's code-block flags that are not one bit or share a bit with another, and how
 /// many flags there are (two patches once took the same bits). Tests.
 #[cfg(feature = "boa")]
@@ -893,9 +919,6 @@ pub struct JsRuntime {
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
     embedder_parses: u64,
-    /// BINDINGS-PARSE-ONCE: whether embedder sources are parsed once per runtime (the default) or
-    /// every time (`HIWAVE_BINDINGS_PARSE_ONCE=0`, the rollback switch and the A/B arm).
-    parse_once: bool,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
@@ -1048,7 +1071,6 @@ impl JsRuntime {
             sources: source_context::ScriptSources::default(),
             source_tap: None,
             embedder_parses: 0,
-            parse_once: std::env::var("HIWAVE_BINDINGS_PARSE_ONCE").ok().as_deref() != Some("0"),
             #[cfg(feature = "boa")]
             kept: Vec::new(),
             kept_owner: next_runtime_id(),
@@ -1835,7 +1857,7 @@ impl JsRuntime {
             // BINDINGS-PARSE-ONCE: the install scripts are parsed once per context; everything
             // else (a host turn carries its arguments in `__a`, the source repeats) is the
             // per-realm function cache's.
-            let function = if install && self.parse_once {
+            let function = if install {
                 self.install_function(wrapped)?
             } else {
                 self.host_function(wrapped, Some(std::path::Path::new(diag::EMBEDDER_PATH)))?
@@ -2062,14 +2084,10 @@ impl JsRuntime {
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
             // BINDINGS-PARSE-ONCE: only an install script (`install_script`) is kept parsed.
-            let embedder = install && self.parse_once;
-            if install && !self.parse_once {
-                self.embedder_parses += 1;
-            }
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {
-                    if embedder {
+                    if install {
                         // BINDINGS-PARSE-ONCE, as in `call_with_host`.
                         boa_engine::Script::parse_shared(source, source_path, &mut self.context).map(|(script, parsed)| {
                             if parsed {

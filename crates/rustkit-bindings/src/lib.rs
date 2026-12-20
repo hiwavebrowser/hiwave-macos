@@ -6128,7 +6128,7 @@ mod tests {
             include_str!("web_streams.js"),
             include_str!("web_named_access.js"),
             include_str!("web_animations.js"),
-            dom::WRAPPERS_JS_FOR_TESTS,
+            dom::wrappers_js(),
         ]
         .concat();
         let mut reported: Vec<(String, String)> = sources

@@ -273,7 +273,7 @@ enum UserEvent {
     ImportStateDataResult(String),
     PickImportFile,
     // Clear data event
-    ClearBrowsingData { history: bool, downloads: bool, shelf: bool },
+    ClearBrowsingData { history: bool, downloads: bool, shelf: bool, cookies: bool },
     ClearBrowsingDataResult(String),
     // Cellar events
     GetCellar,
@@ -591,10 +591,10 @@ impl ChromeUi for ChromeView {
         #[cfg(all(target_os = "macos", feature = "rustkit"))]
         if let ChromeView::RustKit(view) = self {
             view.compose_region(width, height, rustkit_viewhost::RegionRect::new(hole.0, hole.1, hole.2, hole.3));
-            // CH3.A3c: with a transparent chrome, its document paints the
-            // body's colour down to the page column's top (chrome.html,
-            // `.rustkit-page-band`); told only when that top moves.
-            if rustkit_chrome_alpha() {
+            // CH3.A3c: the transparent chrome document paints the body's colour
+            // down to the page column's top (chrome.html, `.rustkit-page-band`);
+            // told only when that top moves.
+            {
                 use std::sync::atomic::{AtomicU64, Ordering};
                 static PAGE_TOP: AtomicU64 = AtomicU64::new(CHROME_HEIGHT_DEFAULT as u64);
                 let top = hole.1.round().max(0.0) as u64;
@@ -932,25 +932,12 @@ fn load_app_document(view: &webview_rustkit::RustKitView, document: &str) -> hiw
     view.load_html_internal(document)
 }
 
-/// The alpha route of the RustKit chrome over the page (CH3.A3c,
-/// `trench/chrome/A3-composition.md`): the chrome's surface is transparent
-/// and its pixels decide what covers the page. On with
-/// the RustKit chrome unless `HIWAVE_RUSTKIT_CHROME_ALPHA=0`, which
-/// keeps #925's opaque surface and mask (for comparison).
+/// The chrome document for the RustKit chrome: the root element carries
+/// `data-rustkit-alpha`, which chrome.html's CSS uses to leave the body
+/// unpainted so the chrome surface is transparent over the page.
 #[cfg(all(target_os = "macos", feature = "rustkit"))]
-fn rustkit_chrome_alpha() -> bool {
-    std::env::var("HIWAVE_RUSTKIT_CHROME_ALPHA").map(|v| v != "0").unwrap_or(true)
-}
-
-/// The chrome document for the RustKit chrome: with the alpha route, the
-/// root element carries `data-rustkit-alpha`, which chrome.html's CSS uses
-/// to leave the body unpainted (the WebKit chrome never sees it).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
-fn rustkit_chrome_html(alpha: bool) -> String {
+fn rustkit_chrome_html() -> String {
     let html = chrome_html_with_bridge();
-    if !alpha {
-        return html;
-    }
     match html.find("<html") {
         Some(at) => {
             let at = at + "<html".len();
@@ -1991,8 +1978,8 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
             IpcMessage::PickImportFile => {
                 let _ = settings_proxy.send_event(UserEvent::PickImportFile);
             }
-            IpcMessage::ClearBrowsingData { history, downloads, shelf } => {
-                let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf });
+            IpcMessage::ClearBrowsingData { history, downloads, shelf, cookies } => {
+                let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf, cookies });
             }
             IpcMessage::GetCellar => {
                 let _ = settings_proxy.send_event(UserEvent::GetCellar);
@@ -2721,6 +2708,9 @@ mod page_visibility_tests {
 mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod clear_cookies_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod close_tab_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
@@ -2788,15 +2778,14 @@ mod panel_tests {
         }
     }
 
-    /// CH3.A3c: only the RustKit chrome on the alpha route marks its root
-    /// element; chrome.html's transparent body and page band hang off it.
+    /// CH3.A3c: the RustKit chrome marks its root element with
+    /// `data-rustkit-alpha`; chrome.html's transparent body and page band hang off it.
     #[cfg(all(target_os = "macos", feature = "rustkit"))]
     #[test]
     fn the_alpha_route_marks_the_chrome_root_element() {
-        let alpha = rustkit_chrome_html(true);
+        let alpha = rustkit_chrome_html();
         assert!(alpha.contains("<html data-rustkit-alpha lang=\"en\">"), "{}", &alpha[..200]);
         assert_eq!(alpha.matches("data-rustkit-alpha").count(), CHROME_HTML.matches("data-rustkit-alpha").count() + 1);
-        assert_eq!(rustkit_chrome_html(false), chrome_html_with_bridge());
         assert!(CHROME_HTML.contains("html[data-rustkit-alpha] body {"));
         assert!(CHROME_HTML.contains(".rustkit-page-band {\n            display: none;"));
     }
@@ -3633,7 +3622,7 @@ fn main() {
         );
         let view = webview_rustkit::RustKitView::new(&window, bounds)
             .expect("Failed to create the RustKit chrome view");
-        load_app_document(&view, &rustkit_chrome_html(rustkit_chrome_alpha()))
+        load_app_document(&view, &rustkit_chrome_html())
             .expect("Failed to load the chrome into RustKit");
         Some(ChromeView::RustKit(view))
     } else {
@@ -4209,10 +4198,8 @@ fn main() {
         // CH3.A3c: a transparent surface, so its shadows, rounded corners
         // and the find modal's dimming layer reach the page; the region
         // below is then its hit region only.
-        if rustkit_chrome_alpha() {
-            chrome.set_transparent(true);
-            info!("RustKit chrome surface is transparent (alpha route)");
-        }
+        chrome.set_transparent(true);
+        info!("RustKit chrome surface is transparent (alpha route)");
         let scale = window.scale_factor();
         let size = window.inner_size();
         let (width, height) = (size.width as f64 / scale, size.height as f64 / scale);
@@ -6063,7 +6050,7 @@ fn main() {
                             let _ = settings_wv.eval(&script);
                         }
                     }
-                    UserEvent::ClearBrowsingData { history, downloads, shelf } => {
+                    UserEvent::ClearBrowsingData { history, downloads, shelf, cookies } => {
                         let mut state = state_for_events.lock().unwrap();
                         let mut cleared = Vec::new();
 
@@ -6083,6 +6070,17 @@ fn main() {
 
                         let _ = state.save_workspace_state();
                         drop(state);
+
+                        // CLEAR-DATA-COOKIES: the content engine's jar (every
+                        // request and `document.cookie`).
+                        if cookies {
+                            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                            if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                                if view.clear_cookies() {
+                                    cleared.push("cookies");
+                                }
+                            }
+                        }
 
                         let result_json = serde_json::json!({
                             "type": "clear_data_result",

@@ -608,6 +608,8 @@ mod ua_heading_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ua_control_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+mod var_uses_part_tests;
+#[cfg(all(test, feature = "headless"))]
 mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ch_font_size_tests;
@@ -719,6 +721,8 @@ mod svg_paint_rules_keep_tests;
 mod color_shorthand_keep_tests;
 #[cfg(test)]
 mod depth_perspective_refuse_tests;
+#[cfg(test)]
+mod detached_query_tests;
 #[cfg(test)]
 mod outline_apply_tests;
 #[cfg(test)]
@@ -954,6 +958,8 @@ mod abspos_percent_height_image_tests;
 mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
+#[cfg(all(test, feature = "headless"))]
+mod mm_count_change_tests;
 #[cfg(all(test, feature = "headless"))]
 mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1327,6 +1333,8 @@ mod flex_basis_calc_tests;
 mod gradient_two_position_stop_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
+#[cfg(test)]
+mod grid_item_aspect_ratio_tests;
 #[cfg(test)]
 mod clear_beside_float_tests;
 #[cfg(test)]
@@ -2818,9 +2826,7 @@ pub struct EngineConfig {
     pub webassembly: bool,
     /// With nested contexts on: pre-built spare frames, so a frame inserted
     /// by script has its about:blank document at once (JETSTREAM-IFRAME-SYNC).
-    /// On unless `HIWAVE_FRAME_SPARES=0`: the switch for the cost gate's
-    /// spares-on/off comparison, and a way back. Off, a script-inserted
-    /// frame attaches at the next drain, as before.
+    /// On by default; tests can set this to `false` to compare late attach.
     pub frame_spares: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
@@ -2922,7 +2928,7 @@ impl Default for EngineConfig {
             // frames in a built app or parity-capture before the flip.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
-            frame_spares: std::env::var("HIWAVE_FRAME_SPARES").ok().as_deref() != Some("0"),
+            frame_spares: true,
             replay_proxy: None,
             cookie_jar: None,
             interrupt_scripts_at_budget: false,
@@ -2953,24 +2959,14 @@ const MAX_LIVE_TIMER_CALLBACKS: u32 = 1_000;
 const LIVE_FRAME_MS: u64 = 16;
 
 thread_local! {
-    /// RAF-ONE-ROUND on this thread (`set_one_animation_round`); `None`: `HIWAVE_RAF_ONE_ROUND`.
-    static ONE_ANIMATION_ROUND: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// RAF-ONE-ROUND: a frame tree's live turn (one presented frame) runs one animation-frame round
-/// on this thread's engines. Off, a late turn ran a second round, of the frame a late callback
-/// asked for (due already), before the turn returned: MotionMark's heavy cells counted two suite
-/// frames per presented frame. Off by default (on with `HIWAVE_RAF_ONE_ROUND=1`): on, a frame
-/// document's CSS animation clock can be read at the timers' clock on a turn that defers that
-/// frame, ahead of the time its animations report (`css_timeline_tests`, RAF-ONE-ROUND PR).
-pub fn set_one_animation_round(on: bool) {
-    ONE_ANIMATION_ROUND.with(|c| c.set(Some(on)));
-}
-
-thread_local! {
     /// ANIM-UPDATE-ORDER: the frame time this thread's current turn updated its animations to
-    /// before its round (`Engine::presample_animations`), while one round a turn is on.
+    /// before its round (`Engine::presample_animations`).
     static PRESAMPLED_FRAME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// Views whose animations were already painted and counted by `presample_animations` in
+    /// the current live turn, so a subsequent empty-change post-rAF flush on the same view
+    /// does not double-count `layouts_skipped` / `animation_frames_painted`.
+    static PRESAMPLED_PAINTED: std::cell::RefCell<std::collections::HashSet<EngineViewId>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
 /// The animation clock a turn leaves (ANIM-UPDATE-ORDER): the frame's stamp `clock`, or the time
@@ -2989,16 +2985,6 @@ fn turn_animation_clock(clock: f64, presampled: Option<f64>) -> f64 {
 #[cfg(all(test, feature = "headless"))]
 pub(crate) fn turn_animation_clock_for_tests(clock: f64, presampled: Option<f64>) -> f64 {
     turn_animation_clock(clock, presampled)
-}
-
-fn one_animation_round() -> bool {
-    ONE_ANIMATION_ROUND.with(|c| {
-        c.get().unwrap_or_else(|| {
-            let on = std::env::var("HIWAVE_RAF_ONE_ROUND").ok().as_deref() == Some("1");
-            c.set(Some(on));
-            on
-        })
-    })
 }
 
 /// What a load lends the engine to at its safe points (LAT15): the content
@@ -9268,16 +9254,23 @@ impl Engine {
         }
         // WEB-STORAGE-ORIGIN: another tab's `localStorage` writes, as this turn's first task.
         self.deliver_storage_events(id);
-        if one_animation_round() {
-            // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
-                if let Err(e) = bindings.set_one_round(true) {
-                    debug!(error = %e, "the one-round mark failed");
-                }
+        // RAF-ONE-ROUND / CLOCK-AT-PRESENT / ANIM-UPDATE-ORDER: the tree's late rounds are the
+        // frames of their turns' time, and animations update to that frame time before callbacks.
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
+            if let Err(e) = bindings.set_one_round(true) {
+                debug!(error = %e, "the one-round mark failed");
             }
-            let at = self.presample_animations(id, elapsed_ms);
-            PRESAMPLED_FRAME.with(|p| p.set(at));
         }
+        let at = self.presample_animations(id, elapsed_ms);
+        struct ResetPresampled;
+        impl Drop for ResetPresampled {
+            fn drop(&mut self) {
+                PRESAMPLED_FRAME.with(|p| p.set(None));
+                PRESAMPLED_PAINTED.with(|s| s.borrow_mut().clear());
+            }
+        }
+        PRESAMPLED_FRAME.with(|p| p.set(at));
+        let _reset_presampled = ResetPresampled;
         if !self.config.nested_contexts {
             return self.pump_live_turn(id, elapsed_ms, real_clock).await;
         }
@@ -9387,8 +9380,21 @@ impl Engine {
             // Draw the frame at that time and send its animation and transition events, before
             // the round (Chrome 148: every event before its frame's rAF callbacks,
             // `anim_event_order_probe_cft148.json`); what their listeners write is laid out.
+            let painted_before = self
+                .views
+                .get(&vid)
+                .map_or(0, |v| v.relayout_stats.animation_frames_painted);
             if let Err(e) = self.settle_animations(vid) {
                 debug!(error = %e, "the turn's animation update failed");
+            }
+            if self
+                .views
+                .get(&vid)
+                .is_some_and(|v| v.relayout_stats.animation_frames_painted > painted_before)
+            {
+                PRESAMPLED_PAINTED.with(|s| {
+                    s.borrow_mut().insert(vid);
+                });
             }
         }
         Some(at)
@@ -9396,9 +9402,6 @@ impl Engine {
 
     /// Open or close the frame tree's turn on `id`'s timer queue (the tree's one).
     fn set_tree_turn(&self, id: EngineViewId, open: bool) {
-        if !one_animation_round() {
-            return;
-        }
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
             if let Err(e) = bindings.set_tree_turn(open) {
                 debug!(error = %e, open, "frames: the tree's turn mark failed");
@@ -14365,9 +14368,7 @@ impl Engine {
         let mut identity = Vec::new();
         let mut causes = match self.views.get_mut(&id) {
             Some(view) => {
-                view.restyle_only = restyle_repaint_enabled()
-                    && view.pointer_restyle
-                    && view.relayout_pending.is_empty();
+                view.restyle_only = view.pointer_restyle && view.relayout_pending.is_empty();
                 pointer_restyle = view.pointer_restyle.then_some(view.restyle_only);
                 dirty = view.pending_dirty.take();
                 identity = std::mem::take(&mut view.pending_identity);
@@ -14530,9 +14531,27 @@ impl Engine {
                 }
                 _ => None,
             };
+            // MM-COUNT-CHANGE-FRAMES: with the retained styles off, writes that change style and
+            // paint only (the ones the short path takes) may still build just the written elements
+            // and splice them into the kept box tree, so a box that comes or goes (a tile shown
+            // with `display`) does not restyle every element of the page.
+            // A sheet that names `:indeterminate` or `:default` makes one control's write restyle
+            // its radio group and form, which the written elements alone do not say.
+            let form_state = view.lay.rule_reads.borrow().as_ref().is_some_and(|index| {
+                let pseudos = &index.reads.invalidation.pseudos;
+                pseudos.contains_key("indeterminate") || pseudos.contains_key("default")
+            });
+            if !boxes && !form_state && script_restyle_enabled() && script_splice_mode() != ScriptSplice::Off {
+                if let Ok((roots, false)) = script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
+                    *view.lay.splice_roots.borrow_mut() = Some(roots);
+                    view.lay.want_script_unlaid.set(true);
+                    SCRIPT_SPLICE_ACTIVE.with(|a| a.set(true));
+                }
+            }
             *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
         }
         let layout_skipped = self.relayout_uncounted(id);
+        SCRIPT_SPLICE_ACTIVE.with(|a| a.set(false));
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
             view.lay.splice_identity.borrow_mut().clear();
@@ -14588,6 +14607,9 @@ impl Engine {
         }
         if let Some(write) = &dirty.root_write {
             would.push_str(&format!(" root_write={write}"));
+            if let Some(path) = dirty.full_path {
+                would.push_str(&format!(" full_path={path}"));
+            }
         }
         // INC5: what the incremental layout path did with this relayout.
         if incremental_layout::mode() != incremental_layout::Mode::Off {
@@ -16521,9 +16543,6 @@ impl Engine {
     /// an element has no captured style, the boxes do not show the last
     /// frame, or anything else is pending for the view.
     fn paint_animation_frame(&mut self, id: EngineViewId) -> Result<bool, EngineError> {
-        if !animation_repaint_enabled() {
-            return Ok(false);
-        }
         let miss = |why: &str| {
             debug!(?id, why, "Animation frame needs a layout");
             LAST_ANIMATION_MISS.with(|last| *last.borrow_mut() = why.to_string());
@@ -16631,8 +16650,15 @@ impl Engine {
         }
         if let Some(view) = self.views.get_mut(&id) {
             let stats = &mut view.relayout_stats;
-            stats.layouts_skipped = stats.layouts_skipped.saturating_add(1);
-            stats.animation_frames_painted = stats.animation_frames_painted.saturating_add(1);
+            // Consume the presample-painted mark on the first empty-change post-rAF
+            // flush for this exact view so hidden/detached WAAPI writes do not
+            // double-count the frame presampling already painted.
+            let already_counted_presample =
+                changes.is_empty() && PRESAMPLED_PAINTED.with(|s| s.borrow_mut().remove(&id));
+            if !already_counted_presample {
+                stats.layouts_skipped = stats.layouts_skipped.saturating_add(1);
+                stats.animation_frames_painted = stats.animation_frames_painted.saturating_add(1);
+            }
             stats.animation_paint_ms += took_ms;
         }
         debug!(?id, elements = changes.len(), took_ms, "Animation frame painted without layout");
@@ -17007,7 +17033,8 @@ impl layout_ctx::LayoutCtx {
         // later boxes the same way, and anywhere in the document. RustKit computes and draws none
         // of them yet (`rustkit_css::content::content_string`); when it does, a box that comes or
         // goes, or a written box whose counter properties changed, must refuse the splice the same
-        // way when the kept tree uses counters.
+        // way when the kept tree uses counters. `counters_do_not_compute_yet_so_the_splice_need_not_refuse_them`
+        // (mm_count_change_tests) fails when `counter()` starts to compute, to send you here.
         let plain_parent = |b: &LayoutBox| {
             matches!(b.box_type, BoxType::Block)
                 && block_level(b)
@@ -17166,6 +17193,7 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         // A removal may consume the saved tree without retaining a new one.
         let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
+        let splicing = splice.is_some() && SCRIPT_SPLICE_ACTIVE.with(std::cell::Cell::get);
         let mut spliced_single = false;
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -17186,13 +17214,15 @@ impl layout_ctx::LayoutCtx {
                 let full_build = || {
                     work_counters::count(|c| c.full_builds += 1);
                     let mut tree = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
-                    if retained_styles_mode().keeps_boxes() {
+                    if retained_styles_mode().keeps_boxes() || splicing {
                         number_in_document_order(&mut tree);
                     }
                     tree
                 };
+                let verify = retained_styles_mode() == RetainedStyles::BoxesVerify
+                    || (splicing && script_splice_mode() == ScriptSplice::Verify);
                 match spliced {
-                    Some(spliced) if retained_styles_mode() == RetainedStyles::BoxesVerify => {
+                    Some(spliced) if verify => {
                         // What the animation state's sweep would drop if the build ended with the
                         // splice, as `with_building` decides it (#1257 delta R1): the comparison
                         // build below visits every element, so the real sweep never shows it.
@@ -17204,7 +17234,10 @@ impl layout_ctx::LayoutCtx {
                             let total = SPLICE_DIFFERENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                             tracing::error!(%difference, total, "Kept box tree: the splice differs from a full build");
                             #[cfg(test)]
-                            SPLICE_MISMATCHES.with(|c| c.set(c.get() + 1));
+                            {
+                                SPLICE_MISMATCHES.with(|c| c.set(c.get() + 1));
+                                eprintln!("SPLICE-DIFF {difference}");
+                            }
                         };
                         if let Some(difference) = first_box_difference(&spliced, &full, &mut Vec::new()) {
                             note_difference(difference);
@@ -17927,8 +17960,7 @@ impl layout_ctx::LayoutCtx {
             }
         };
 
-        // On unless RUSTKIT_STYLE_SHARE turns it off. A shared style records
-        // no trace entries, so a traced build never shares.
+        // Always on. A shared style records no trace entries, so a traced build never shares.
         let _style_share = StyleShareScope::install(match traced {
             true => StyleShareMode::Off,
             false => style_share_mode(),
@@ -28631,7 +28663,7 @@ impl layout_ctx::LayoutCtx {
     /// a rule the matcher would accept. Keys are cached per selector string.
     fn build_rule_index(&self, stylesheets: &[Stylesheet]) -> RuleIndex {
         let mut ix = RuleIndex::empty(RuleIndex::source_of(stylesheets));
-        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
+        ix.reads.invalidation.var_uses = Rc::new(sheets_var_uses(stylesheets));
         for (s, sheet) in stylesheets.iter().enumerate() {
             self.index_sheet(&mut ix, s as u32, sheet);
         }
@@ -28756,8 +28788,9 @@ impl layout_ctx::LayoutCtx {
             ix.append(s as u32, &part.index);
         }
         // STYLE-PAINT-CHECK: what custom property uses read follows declarations, keyframes and
-        // container preludes, which a part (keyed on its selectors) does not; note it whole.
-        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
+        // container preludes, which a part (keyed on its selectors) does not: it comes from its
+        // own per-sheet cache, keyed on those (VAR-USES-PER-SHEET).
+        ix.reads.invalidation.var_uses = cached_sheets_var_uses(stylesheets);
         RULE_INDEX_PARTS.with(|c| c.borrow_mut().end_build());
         rule_index_sheets_count(reused, indexed);
         ix
@@ -28829,6 +28862,205 @@ fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarU
     uses
 }
 
+/// VAR-USES-PER-SHEET: what one sheet gives `sheets_var_uses`, in the order it meets them: each
+/// `@keyframes` frame's and each rule's declaration whose value names a custom property (`--`),
+/// with its property, and each `@container` prelude that names one (property `None`). Nothing
+/// else in the sheet changes what its uses read: `note_declaration` and `note_prelude` skip text
+/// without `--`.
+fn var_inputs(sheet: &Stylesheet) -> Vec<(Option<&str>, &str)> {
+    let mut inputs = Vec::new();
+    for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
+        for declaration in &frame.declarations {
+            if declaration.value.contains("--") {
+                inputs.push((Some(declaration.property.as_str()), declaration.value.as_str()));
+            }
+        }
+    }
+    for rule in &sheet.rules {
+        for declaration in &rule.declarations {
+            if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                if value.contains("--") {
+                    inputs.push((Some(declaration.property.as_str()), value.as_str()));
+                }
+            }
+        }
+        for prelude in &rule.container {
+            if prelude.contains("--") {
+                inputs.push((None, prelude.as_str()));
+            }
+        }
+    }
+    inputs
+}
+
+/// VAR-USES-PER-SHEET: what one sheet's custom property uses read, with the inputs
+/// (`var_inputs`) it was noted from.
+struct VarUsesPart {
+    inputs: Vec<(Option<String>, String)>,
+    uses: Rc<crate::style_paint_check::VarUses>,
+}
+
+impl VarUsesPart {
+    /// Where [`VarUsesParts`] files a sheet's part: a hash of its inputs, in order. Content only:
+    /// no URL, owner or position.
+    fn key(inputs: &[(Option<&str>, &str)]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        inputs.hash(&mut h);
+        h.finish()
+    }
+
+    /// Notes `inputs` as `sheets_var_uses` notes the sheet they came from.
+    fn note(inputs: &[(Option<&str>, &str)]) -> Self {
+        let mut uses = crate::style_paint_check::VarUses::default();
+        for (property, value) in inputs {
+            match property {
+                Some(property) => uses.note_declaration(property, value),
+                None => uses.note_prelude(value),
+            }
+        }
+        VarUsesPart {
+            inputs: inputs.iter().map(|(p, v)| (p.map(str::to_string), v.to_string())).collect(),
+            uses: Rc::new(uses),
+        }
+    }
+
+    /// Whether this part was noted from exactly `inputs` (a hash match is checked in full).
+    fn noted_from(&self, inputs: &[(Option<&str>, &str)]) -> bool {
+        self.inputs.len() == inputs.len()
+            && self.inputs.iter().zip(inputs).all(|((p, v), (q, w))| p.as_deref() == *q && v == w)
+    }
+}
+
+/// The per-sheet `var_uses` of this thread's recent builds, by [`VarUsesPart::key`], and the
+/// last merge. Bounded like [`RuleIndexParts`]: past [`VarUsesParts::MAX_INPUTS`], a build
+/// drops every part it did not use.
+#[derive(Default)]
+struct VarUsesParts {
+    /// Each part with the build that last used it.
+    entries: HashMap<u64, Vec<(Rc<VarUsesPart>, u64)>>,
+    inputs: usize,
+    build: u64,
+    /// The parts the last build merged, in order, and what the merge answered: the same parts
+    /// in the same order answer the same.
+    last: Option<(Vec<Rc<VarUsesPart>>, Rc<crate::style_paint_check::VarUses>)>,
+}
+
+impl VarUsesParts {
+    /// Several times the custom property uses of the largest board site's sheets.
+    const MAX_INPUTS: usize = 200_000;
+
+    fn get(&mut self, key: u64, inputs: &[(Option<&str>, &str)]) -> Option<Rc<VarUsesPart>> {
+        let build = self.build;
+        let (part, used) = self.entries.get_mut(&key)?.iter_mut().find(|(part, _)| part.noted_from(inputs))?;
+        *used = build;
+        Some(part.clone())
+    }
+
+    fn insert(&mut self, key: u64, part: Rc<VarUsesPart>) {
+        self.inputs += part.inputs.len();
+        self.entries.entry(key).or_default().push((part, self.build));
+    }
+
+    fn end_build(&mut self) {
+        if self.inputs > Self::MAX_INPUTS {
+            let build = self.build;
+            self.entries.retain(|_, parts| {
+                parts.retain(|(_, used)| *used == build);
+                !parts.is_empty()
+            });
+            self.inputs = self.entries.values().flatten().map(|(part, _)| part.inputs.len()).sum();
+        }
+        self.build += 1;
+    }
+}
+
+thread_local! {
+    /// The per-sheet `var_uses` `cached_sheets_var_uses` merges.
+    static VAR_USES_PARTS: std::cell::RefCell<VarUsesParts> =
+        std::cell::RefCell::new(VarUsesParts::default());
+}
+
+/// VAR-USES-PER-SHEET: `sheets_var_uses`, from one part per sheet, each kept under a hash of
+/// what the sheet says (`var_inputs`) and merged in document order, so a build notes only the
+/// sheets whose content it has not met. Noting YouTube's whole list cost ~5.5 ms of extract per
+/// build (#1779). Any change to a sheet's declarations, keyframes or container preludes (by
+/// CSSOM or new text) is other content, so another part; a disabled or removed sheet is not in
+/// `stylesheets`. The answer is the one `sheets_var_uses` gives (checked on every test build).
+fn cached_sheets_var_uses(stylesheets: &[Stylesheet]) -> Rc<crate::style_paint_check::VarUses> {
+    let merged = VAR_USES_PARTS.with(|c| {
+        let mut cache = c.borrow_mut();
+        let (mut reused, mut noted) = (0, 0);
+        let mut parts = Vec::with_capacity(stylesheets.len());
+        for sheet in stylesheets {
+            let inputs = var_inputs(sheet);
+            // No inputs, no uses: nothing to merge.
+            if inputs.is_empty() {
+                continue;
+            }
+            let key = VarUsesPart::key(&inputs);
+            let part = match cache.get(key, &inputs) {
+                Some(part) => {
+                    reused += 1;
+                    part
+                }
+                None => {
+                    noted += 1;
+                    let part = Rc::new(VarUsesPart::note(&inputs));
+                    cache.insert(key, part.clone());
+                    part
+                }
+            };
+            parts.push(part);
+        }
+        var_uses_sheets_count(reused, noted);
+        let same = |last: &[Rc<VarUsesPart>]| {
+            last.len() == parts.len() && last.iter().zip(&parts).all(|(a, b)| Rc::ptr_eq(a, b))
+        };
+        let merged = match &cache.last {
+            Some((last, uses)) if same(last) => uses.clone(),
+            _ => match parts.as_slice() {
+                [] => Rc::default(),
+                [one] => one.uses.clone(),
+                [first, rest @ ..] => {
+                    let mut uses = (*first.uses).clone();
+                    for part in rest {
+                        uses.append(&part.uses);
+                    }
+                    Rc::new(uses)
+                }
+            },
+        };
+        cache.last = Some((parts, merged.clone()));
+        cache.end_build();
+        merged
+    });
+    #[cfg(test)]
+    assert_eq!(*merged, sheets_var_uses(stylesheets), "VAR-USES-PER-SHEET: the cached answer is the whole-list one");
+    merged
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sheets the `var_uses` notes on this thread took from the per-sheet cache, and the
+    /// sheets they noted.
+    static VAR_USES_SHEETS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+}
+
+fn var_uses_sheets_count(_reused: usize, _noted: usize) {
+    #[cfg(test)]
+    VAR_USES_SHEETS.with(|c| {
+        let [reused, noted] = c.get();
+        c.set([reused + _reused, noted + _noted]);
+    });
+}
+
+/// [`VAR_USES_SHEETS`] so far on this thread: (taken from the cache, noted).
+#[cfg(test)]
+pub(crate) fn var_uses_sheets_for_test() -> [usize; 2] {
+    VAR_USES_SHEETS.with(|c| c.get())
+}
+
 impl layout_ctx::LayoutCtx {
     /// `build_rule_index`, reused while the selectors don't change. A page
     /// load lays out 2-3 times over a freshly extracted copy of the same
@@ -28873,7 +29105,10 @@ impl layout_ctx::LayoutCtx {
             // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
             // which follows the declarations, keyframes and container preludes, not the
             // selectors (#1779 R2): the same selectors over other declarations build again.
-            if sheets_var_uses(stylesheets) != last.index.reads.invalidation.var_uses {
+            let uses = cached_sheets_var_uses(stylesheets);
+            if !Rc::ptr_eq(&uses, &last.index.reads.invalidation.var_uses)
+                && *uses != *last.index.reads.invalidation.var_uses
+            {
                 return None;
             }
             rule_index_reuse_count(1);
@@ -28884,13 +29119,7 @@ impl layout_ctx::LayoutCtx {
             return ix;
         }
         rule_index_reuse_count(2);
-        let index = Rc::new(match rule_index_parts_enabled() {
-            true => self.rule_index_from_parts(stylesheets),
-            false => {
-                rule_index_sheets_count(0, stylesheets.len());
-                self.build_rule_index(stylesheets)
-            }
-        });
+        let index = Rc::new(self.rule_index_from_parts(stylesheets));
         let selectors = stylesheets
             .iter()
             .map(|sheet| sheet.rules.iter().map(|r| r.selector.clone()).collect())
@@ -31710,7 +31939,7 @@ impl Engine {
                     view.layout.as_deref(),
                     view.devtools_highlight,
                 ),
-                wheel: if self.presenter.is_none() && !view.app_owned && WindowScroll::enabled() {
+                wheel: if self.presenter.is_none() && !view.app_owned {
                     WheelFrame::for_page(view, self.page_commits.get(&id), step)
                 } else {
                     WheelFrame::default()
@@ -32883,6 +33112,16 @@ impl Engine {
         self.views.len()
     }
 
+    /// Forget every cookie this engine's requests and `document.cookie`
+    /// use (clearing browsing data, CLEAR-DATA-COOKIES). Whether it has a jar.
+    pub fn clear_cookies(&self) -> bool {
+        let Some(jar) = self.loader.cookie_jar() else {
+            return false;
+        };
+        jar.clear();
+        true
+    }
+
     /// Get the download manager.
     pub fn download_manager(&self) -> Arc<rustkit_net::DownloadManager> {
         self.loader.download_manager()
@@ -33504,7 +33743,7 @@ pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
     /// MEDIA-AVF step 3 (`avfoundation_media`).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     avf_media: bool,
 }
 
@@ -33514,7 +33753,7 @@ impl EngineBuilder {
         Self {
             config: EngineConfig::default(),
             interceptor: None,
-            #[cfg(all(target_os = "macos", feature = "media-avf"))]
+            #[cfg(target_os = "macos")]
             avf_media: false,
         }
     }
@@ -33650,7 +33889,7 @@ impl EngineBuilder {
     /// MEDIA-AVF step 3: media elements play through AVFoundation, on the main-thread
     /// `MediaHost` (`rustkit_media::avf_host`). The main thread's queue has to drain
     /// (AppKit's does in the app).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     pub fn avfoundation_media(mut self, on: bool) -> Self {
         self.avf_media = on;
         self
@@ -33674,7 +33913,7 @@ impl EngineBuilder {
     }
 
     fn media_backend(&self) -> Option<Arc<dyn rustkit_media::host::MediaBackend>> {
-        #[cfg(all(target_os = "macos", feature = "media-avf"))]
+        #[cfg(target_os = "macos")]
         if self.avf_media {
             return Some(Arc::new(rustkit_media::avf_host::AvfHost::new()));
         }
@@ -54660,14 +54899,6 @@ impl RuleIndexParts {
     }
 }
 
-/// Whether the rule index is merged from per-sheet parts: on unless
-/// `RUSTKIT_RULE_INDEX_PARTS` is `0` or `off`, which builds it whole as
-/// before.
-fn rule_index_parts_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| sheet_cache_from(std::env::var("RUSTKIT_RULE_INDEX_PARTS").ok().as_deref()))
-}
-
 struct LastRuleIndex {
     selectors: Vec<Vec<String>>,
     /// Each rule's [`rule_note`], per sheet (C2X-ROOT-CLASS-PAINT).
@@ -54847,25 +55078,19 @@ fn parse_style_sheet(css_text: &str) -> Option<Stylesheet> {
     }
 }
 
-/// `RUSTKIT_SHEET_CACHE`: on unless `0` or `off`. Off, every layout build
-/// parses every `<style>` sheet again and the rule index is reused only
-/// after comparing every selector.
+/// Sheet caching is always on in production; tests can override it per thread
+/// via `SHEET_CACHE_TEST_MODE` for cache-on/off equivalence checks.
 fn sheet_cache_enabled() -> bool {
     #[cfg(test)]
     if let Some(on) = SHEET_CACHE_TEST_MODE.with(|m| m.get()) {
         return on;
     }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| sheet_cache_from(std::env::var("RUSTKIT_SHEET_CACHE").ok().as_deref()))
-}
-
-fn sheet_cache_from(value: Option<&str>) -> bool {
-    !matches!(value.map(str::trim), Some("0" | "off"))
+    true
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Overrides `RUSTKIT_SHEET_CACHE` for the builds of one test.
+    /// Overrides sheet caching for the builds of one test.
     static SHEET_CACHE_TEST_MODE: Cell<Option<bool>> = const { Cell::new(None) };
     /// How `shared_rule_index` answered on this thread: by fingerprint, by
     /// comparing selectors, by building.
@@ -54995,69 +55220,31 @@ impl Drop for TreeRuleIndexScope {
     }
 }
 
-/// `RUSTKIT_INCREMENTAL_RESTYLE`: on by default, so the images relayout
-/// reuses the sheets relayout's per-element cascade. `0` or `off` turns it
-/// off; `verify` recomputes every style anyway and counts the ones that
-/// differ from the memo.
+/// Incremental restyle mode: always `Reuse` in production; `Off` and `Verify`
+/// remain available to unit tests via `StyleMemoScope::arm_with*`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 enum RestyleMode {
     Off,
     Reuse,
     Verify,
 }
 
-fn restyle_mode_from(value: Option<&str>) -> RestyleMode {
-    match value {
-        Some("0") | Some("off") => RestyleMode::Off,
-        Some("verify") => RestyleMode::Verify,
-        _ => RestyleMode::Reuse,
-    }
-}
-
-fn incremental_restyle_mode() -> RestyleMode {
-    static MODE: std::sync::OnceLock<RestyleMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| {
-        restyle_mode_from(std::env::var("RUSTKIT_INCREMENTAL_RESTYLE").ok().as_deref())
-    })
-}
-
-/// `RUSTKIT_TREE_REUSE`: on by default, so the images relayout takes the
-/// box tree the sheets relayout built (with image sizes resolved again)
-/// instead of walking the DOM a second time. `0` or `off` turns it off;
-/// `verify` walks anyway and counts the boxes that differ from that tree. It
-/// rides the style memo, so it does nothing under
-/// `RUSTKIT_INCREMENTAL_RESTYLE=0`.
+/// Box-tree reuse mode for images relayout: always `Reuse` in production;
+/// `Off` and `Verify` remain available to unit tests via `StyleMemoScope::arm_with_tree`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 enum TreeReuse {
     Off,
     Reuse,
     Verify,
 }
 
-fn tree_reuse_from(value: Option<&str>) -> TreeReuse {
-    match value {
-        Some("0") | Some("off") => TreeReuse::Off,
-        Some("verify") => TreeReuse::Verify,
-        _ => TreeReuse::Reuse,
-    }
-}
-
-fn tree_reuse_mode() -> TreeReuse {
-    static MODE: std::sync::OnceLock<TreeReuse> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| tree_reuse_from(std::env::var("RUSTKIT_TREE_REUSE").ok().as_deref()))
-}
-
-/// `RUSTKIT_STYLE_SHARE`: on by default. An element is handed the style an
-/// earlier element of the same build computed from the same parent style,
-/// tag, matched rules, inline style and UA hiding, instead of applying the
-/// declarations again. `0` or `off` applies them for every element. `verify`
-/// applies them anyway and counts the styles that differ from the shared one.
-///
-/// The default and `verify` also share matches (see [`MatchShareKey`]): an
-/// element takes the matched rules of an earlier element with the same tag,
-/// attributes and ancestor chain, for every rule that reads nothing else.
-/// `style` shares styles only.
+/// Style and match sharing mode: always `Share` in production (disabled only
+/// for traced builds); `Off`, `StyleOnly`, and `Verify` remain available to
+/// unit tests via `STYLE_SHARE_TEST_MODE`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 enum StyleShareMode {
     Off,
     StyleOnly,
@@ -55065,22 +55252,12 @@ enum StyleShareMode {
     Verify,
 }
 
-fn style_share_from(value: Option<&str>) -> StyleShareMode {
-    match value {
-        Some("0") | Some("off") => StyleShareMode::Off,
-        Some("style") => StyleShareMode::StyleOnly,
-        Some("verify") => StyleShareMode::Verify,
-        _ => StyleShareMode::Share,
-    }
-}
-
 fn style_share_mode() -> StyleShareMode {
     #[cfg(test)]
     if let Some(mode) = STYLE_SHARE_TEST_MODE.with(|m| m.get()) {
         return mode;
     }
-    static MODE: std::sync::OnceLock<StyleShareMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| style_share_from(std::env::var("RUSTKIT_STYLE_SHARE").ok().as_deref()))
+    StyleShareMode::Share
 }
 
 /// Everything the cascade reads once the matching rules are known. `parent`
@@ -56489,13 +56666,6 @@ fn note_snapshot_image(image_box: &LayoutBox, width: Option<f32>, height: Option
     });
 }
 
-/// Unless `RUSTKIT_ANIMATION_REPAINT=0`: an animation frame that moves
-/// only paint keeps the laid-out tree (LAT2). Read once.
-fn animation_repaint_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("RUSTKIT_ANIMATION_REPAINT").is_none_or(|v| v != "0"))
-}
-
 /// The animation key of a box: its element's raw NodeId, or the key of
 /// the `::before`/`::after` it was generated for (CH2.E16).
 fn animation_key_of(b: &LayoutBox) -> Option<usize> {
@@ -56735,9 +56905,6 @@ fn forced_animation_frame(
     view: layout_ctx::BuildView,
     bounds: (u32, u32),
 ) -> Result<rustkit_bindings::ForcedGeometry, String> {
-    if !animation_repaint_enabled() {
-        return Err("paint-only frames are off".into());
-    }
     if !lay.animated.borrow().controls.is_empty() {
         return Err("an animation control is pending".into());
     }
@@ -57162,6 +57329,47 @@ thread_local! {
     pub(crate) static HOLD_SCRIPT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// MM-COUNT-CHANGE-FRAMES: `RUSTKIT_SCRIPT_SPLICE`: `on` (default), `verify` (a full build beside
+/// every splice, the two compared, the full build's tree laid out) or `0`/`off`. Reaches only the
+/// writes the script short path takes (`script_restyle_roots`) while `RUSTKIT_RETAINED_STYLES` is off.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ScriptSplice {
+    Off,
+    On,
+    Verify,
+}
+
+fn script_splice_mode() -> ScriptSplice {
+    #[cfg(test)]
+    if let Some(mode) = SCRIPT_SPLICE_TEST.with(std::cell::Cell::get) {
+        return mode;
+    }
+    static MODE: std::sync::OnceLock<ScriptSplice> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
+        Some("0") | Some("off") => ScriptSplice::Off,
+        Some("verify") => ScriptSplice::Verify,
+        _ => ScriptSplice::On,
+    })
+}
+
+thread_local! {
+    /// This relayout's splice roots are the script splice's (`script_splice_mode`), not a forced
+    /// read's or a retained-styles mode's: its builds number elements in document order and
+    /// `verify` checks them.
+    static SCRIPT_SPLICE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCRIPT_SPLICE_TEST: std::cell::Cell<Option<ScriptSplice>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run this thread's relayouts with the script splice `mode`; `None` goes back to the environment's.
+#[cfg(test)]
+pub(crate) fn set_script_splice_for_test(mode: Option<ScriptSplice>) {
+    SCRIPT_SPLICE_TEST.with(|m| m.set(mode));
+}
+
 /// Whether `RUSTKIT_RETAINED_STYLES` is `off` (FORCED-LAYOUT-REUSE keeps no forced tree otherwise).
 pub(crate) fn retained_styles_off() -> bool {
     retained_styles_mode() == RetainedStyles::Off
@@ -57183,21 +57391,24 @@ pub(crate) fn set_retained_styles_for_test(mode: Option<RetainedStyles>) {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// LPF1, tests only: script style writes take the full rebuild (the cross-check's other arm).
+    static SCRIPT_RESTYLE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 pub(crate) fn set_script_restyle_for_test(on: bool) {
     SCRIPT_RESTYLE_OFF.with(|off| off.set(!on));
 }
 
-/// LPF1's switch: `RUSTKIT_SCRIPT_RESTYLE=0` turns the script restyle path off (on by default), so a
-/// batch can tell a mover from it; tests turn it off per thread.
+/// Script restyle short path: always on in production; tests can turn it off
+/// per thread via [`set_script_restyle_for_test`] for full-rebuild comparisons.
 fn script_restyle_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("RUSTKIT_SCRIPT_RESTYLE").is_none_or(|v| v != "0"))
-        && !SCRIPT_RESTYLE_OFF.with(std::cell::Cell::get)
-}
-
-fn restyle_repaint_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("RUSTKIT_RESTYLE_REPAINT").is_none_or(|v| v != "0"))
+    #[cfg(test)]
+    if SCRIPT_RESTYLE_OFF.with(std::cell::Cell::get) {
+        return false;
+    }
+    true
 }
 
 thread_local! {
@@ -57281,8 +57492,6 @@ thread_local! {
 }
 
 thread_local! {
-    /// LPF1, tests only: script style writes take the full rebuild (the cross-check's other arm).
-    static SCRIPT_RESTYLE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// LINKS-SLOW: the real time the content loop's clock kept from this turn (see
     /// [`Engine::pump_live_real_at`]).
     static LIVE_FRACTION_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
@@ -58528,7 +58737,7 @@ struct StyleMemoScope {
 
 impl StyleMemoScope {
     fn arm() -> Option<Self> {
-        Self::arm_with_tree(incremental_restyle_mode(), tree_reuse_mode())
+        Self::arm_with_tree(RestyleMode::Reuse, TreeReuse::Reuse)
     }
 
     #[cfg(test)]
@@ -59026,18 +59235,6 @@ mod style_share_tests {
             .collect::<Vec<_>>()
             .join("\n");
         (painted, STYLE_SHARE_LAST.with(|l| l.get()))
-    }
-
-    #[test]
-    fn sharing_is_on_unless_turned_off() {
-        assert_eq!(style_share_from(None), StyleShareMode::Share);
-        assert_eq!(style_share_from(Some("")), StyleShareMode::Share);
-        assert_eq!(style_share_from(Some("0")), StyleShareMode::Off);
-        assert_eq!(style_share_from(Some("off")), StyleShareMode::Off);
-        assert_eq!(style_share_from(Some("1")), StyleShareMode::Share);
-        assert_eq!(style_share_from(Some("on")), StyleShareMode::Share);
-        assert_eq!(style_share_from(Some("style")), StyleShareMode::StyleOnly);
-        assert_eq!(style_share_from(Some("verify")), StyleShareMode::Verify);
     }
 
     /// Look-alikes that match different rules: an ancestor's class, an
@@ -59614,17 +59811,6 @@ mod incremental_restyle_tests {
     }
 
     #[test]
-    fn tree_reuse_is_the_default_and_0_or_off_turns_it_off() {
-        assert_eq!(tree_reuse_from(None), TreeReuse::Reuse);
-        assert_eq!(tree_reuse_from(Some("")), TreeReuse::Reuse);
-        assert_eq!(tree_reuse_from(Some("0")), TreeReuse::Off);
-        assert_eq!(tree_reuse_from(Some("off")), TreeReuse::Off);
-        assert_eq!(tree_reuse_from(Some("1")), TreeReuse::Reuse);
-        assert_eq!(tree_reuse_from(Some("on")), TreeReuse::Reuse);
-        assert_eq!(tree_reuse_from(Some("verify")), TreeReuse::Verify);
-    }
-
-    #[test]
     fn a_reused_tree_paints_what_a_fresh_walk_paints() {
         let e = engine();
         for page in [PAGE, IMG_PAGE] {
@@ -59918,16 +60104,6 @@ mod incremental_restyle_tests {
         }
         assert!(memo_counts().is_none());
         assert!(StyleMemoScope::arm_with(RestyleMode::Off).is_none());
-    }
-
-    #[test]
-    fn restyle_reuse_is_the_default_and_0_or_off_turns_it_off() {
-        assert_eq!(restyle_mode_from(None), RestyleMode::Reuse);
-        assert_eq!(restyle_mode_from(Some("")), RestyleMode::Reuse);
-        assert_eq!(restyle_mode_from(Some("1")), RestyleMode::Reuse);
-        assert_eq!(restyle_mode_from(Some("0")), RestyleMode::Off);
-        assert_eq!(restyle_mode_from(Some("off")), RestyleMode::Off);
-        assert_eq!(restyle_mode_from(Some("verify")), RestyleMode::Verify);
     }
 }
 
@@ -65502,15 +65678,6 @@ mod sheet_cache_tests {
     /// (by fingerprint, by comparing selectors, built) since the last call.
     fn index_reuse() -> [usize; 3] {
         RULE_INDEX_REUSE.with(|c| c.replace([0; 3]))
-    }
-
-    #[test]
-    fn the_switch_is_on_unless_turned_off() {
-        assert!(sheet_cache_from(None));
-        assert!(sheet_cache_from(Some("1")));
-        assert!(sheet_cache_from(Some("")));
-        assert!(!sheet_cache_from(Some("0")));
-        assert!(!sheet_cache_from(Some("off")));
     }
 
     #[test]

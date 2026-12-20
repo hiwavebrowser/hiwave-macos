@@ -63,3 +63,18 @@ string and a `differs` check is supplied, the example is reduced to a
 
 The tool lives under `tools/sg-diff/`, which the `tools/sg-*/` gitignore
 exception already keeps. CI runs `scripts/tests/test_sg_triage.py`.
+
+## Nightly
+
+`nightly.sh` builds `sg-shell`, runs the corpus against Node, and writes
+`diffs.jsonl`, `triage.json`, and `summary.json` into a dated folder under
+`--out-root`. That folder must sit outside the repo. The first run saves the
+difference names. A later run exits 1 when a name is absent from that last
+saved table.
+
+```
+bash tools/sg-diff/nightly.sh --out-root /tmp/sg-diff-nightly
+```
+
+`--corpus` defaults to `tools/parity_oracle`. `--skip-build` uses the existing
+`sg-shell`. CI runs `scripts/tests/test_sg_nightly.py` with fake engines.

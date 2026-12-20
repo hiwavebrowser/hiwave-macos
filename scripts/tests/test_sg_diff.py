@@ -103,6 +103,37 @@ class Corpus(unittest.TestCase):
         self.assertGreater(skipped, 0)
         self.assertTrue(any(p["source"] == "eval_order_cases.json" for p in programs))
 
+    def test_load_test262_language_skips_fixtures(self):
+        import corpus
+
+        with tempfile.TemporaryDirectory() as tmp:
+            suite = Path(tmp)
+            lang = suite / "test" / "language" / "expressions"
+            lang.mkdir(parents=True)
+            (lang / "add.js").write_text("1 + 1;\n", encoding="utf-8")
+            (lang / "helper_FIXTURE.js").write_text("var x = 1;\n", encoding="utf-8")
+            other = suite / "test" / "built-ins" / "Array"
+            other.mkdir(parents=True)
+            (other / "push.js").write_text("[].push(1);\n", encoding="utf-8")
+            programs = corpus.load_test262_language(suite)
+        self.assertEqual(len(programs), 1)
+        self.assertEqual(programs[0]["source"], "test262/language")
+        self.assertEqual(programs[0]["name"], "test/language/expressions/add.js")
+        self.assertEqual(programs[0]["js"], "1 + 1;\n")
+
+    def test_load_jetstream_loads_js_workloads_and_skips_non_js(self):
+        import corpus
+
+        with tempfile.TemporaryDirectory() as tmp:
+            js_dir = Path(tmp) / "jetstream"
+            (js_dir / "nested").mkdir(parents=True)
+            (js_dir / "raytrace.js").write_text("class Benchmark { runIteration() {} }\n", encoding="utf-8")
+            (js_dir / "nested" / "splay.js").write_text("function splay() {}\n", encoding="utf-8")
+            (js_dir / "README.md").write_text("ignore me\n", encoding="utf-8")
+            programs = corpus.load_jetstream(js_dir)
+        self.assertEqual([p["name"] for p in programs], ["nested/splay.js", "raytrace.js"])
+        self.assertTrue(all(p["source"] == "jetstream" for p in programs))
+
 
 class Report(unittest.TestCase):
     def test_known_disagreement_is_one_json_difference(self):
