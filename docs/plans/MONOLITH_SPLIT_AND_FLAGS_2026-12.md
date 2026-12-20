@@ -51,7 +51,7 @@ This document records the planned modularization of the three monolith files (`c
 
 Every pure-refactor PR (PRs 1–6) enforces [`docs/REFACTOR_PLAN.md`](../REFACTOR_PLAN.md):
 - **Zero external API breakage:** Every `pub` item at `rustkit_bindings::dom::*`, `rustkit_layout::*`, and `rustkit_engine::*` remains re-exported at the exact same path.
-- **Exact test-count parity:** Record `--list` count before and verify `after == before` (zero dropped tests).
+- **Exact test-count parity:** Record `--list` count before and verify `after == before` (zero dropped tests). *Exception for PR 1:* retiring dead env-var parsers removes 7 pure env-parser unit tests (declared explicitly in #2091; workspace `#[test]` count 8,470 → 8,463).
 - **26/26 byte-identical parity campaign** (`scripts/parity_test.py`) and identical WPT Tier-1 pass/fail set (`scripts/wpt_tier1.py`).
 - **Zero new compiler/clippy warnings** (`scripts/gate0/warnings.py`).
 - **Preserve `use super::*;`:** Keep `#[cfg(...test...)] mod *_tests;` at crate root in `lib.rs` (using `#[path = "tests/<name>.rs"]` for tests in `src/tests/`) and `pub(crate) use` re-exports in `lib.rs` for moved internal symbols.
@@ -107,7 +107,7 @@ Five repo/CI guards updated in lockstep with their split PR:
 - Audit relative fixture paths (`include_str!`/`include_bytes!`/`Path`), relocate active test files via `#[path = "tests/<name>.rs"]`, and explicitly flag any superseded/antiquated tests.
 
 ### PRs 7–12 — Standalone Behavioral Flips & WRY Removal
-- One feature per PR, each fully gated (real-site / real-window / MotionMark / playback): `HIWAVE_RAF_ONE_ROUND` (PR 7), `HIWAVE_GPU_CANVAS` (PR 8), `RUSTKIT_RETAINED_STYLES` + `RUSTKIT_INCREMENTAL_LAYOUT` + `RUSTKIT_FORCED_REUSE` (PR 9), macOS playback-verified `media-avf` (PR 10), `hiwave-profile` cookie wiring (PR 11), full WRY fallback & `hiwave-app/rustkit` feature removal (PR 12).
+- One feature per PR, each fully gated (real-site / real-window / MotionMark / playback): `HIWAVE_RAF_ONE_ROUND` (PR 7, including narrowing the `paint_animation_frame` double-count guard to presampled views and resetting `PRESAMPLED_FRAME` via a Drop guard), `HIWAVE_GPU_CANVAS` (PR 8), `RUSTKIT_RETAINED_STYLES` + `RUSTKIT_INCREMENTAL_LAYOUT` + `RUSTKIT_FORCED_REUSE` (PR 9), macOS playback-verified `media-avf` (PR 10), `hiwave-profile` cookie wiring + `persist_cookies` Settings toggle (default on, deletes stored cookies when off, skips Keychain on unattended harnesses) (PR 11), full WRY fallback & `hiwave-app/rustkit` feature removal (PR 12).
 
 ---
 
@@ -122,4 +122,12 @@ Five repo/CI guards updated in lockstep with their split PR:
 
 ## 6. Completed Module Map (Updated As Each Split PR Lands)
 
-*(Populated in PRs 2, 3, and 4 with exact old → new module/symbol paths.)*
+### PR 2 (`#2092`) — `crates/rustkit-layout/src/lib.rs` (25,850 → 1,672 lines)
+- **Production modules (16 files):** `float_ctx.rs`, `text_measure.rs`, `hit_test.rs`, `paint/{mod,command,clip,background,border_outline,text,form}.rs`, `replaced_forms.rs`, `positioned.rs`, `inline_layout.rs`, `baseline.rs`, `block_layout.rs`, `block_sizing.rs`.
+- **Test files (12 sibling `*_tests.rs`):** `layout_core_tests.rs`, `paint_list_tests.rs`, `inline_float_tests.rs`, `hit_stack_tests.rs`, plus the 8 named inline test modules moved out verbatim.
+
+### PR 3 (`#2093`) — `crates/rustkit-bindings/src/dom.rs` (10,461 → 88 lines in `dom/mod.rs`)
+- **Rust modules (10 files + `tests.rs`):** `dom/{mod,types,host,layout_sync,mutate,dirty_reach,query,controls,serialize,node_info,host_fns,tests}.rs`.
+- **JS wrapper chunks (9 files, assembled once via `OnceLock<String>` in `dom::wrappers_js()`):** `dom/js/01_prelude_events_registry.js`, `02_slots_interfaces_media.js`, `03_node_element_mutation.js`, `04_forms_adjacent_classlist.js`, `05_geometry_computed_style.js`, `06_inline_style.js`, `07_selectors_range_selection.js`, `08_hittest_resources_input.js`, `09_event_target_doc_bridges.js`.
+
+*(PR 4 engine module map will be populated when PR 4 lands.)*
