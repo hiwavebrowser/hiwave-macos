@@ -2949,24 +2949,14 @@ const MAX_LIVE_TIMER_CALLBACKS: u32 = 1_000;
 const LIVE_FRAME_MS: u64 = 16;
 
 thread_local! {
-    /// RAF-ONE-ROUND on this thread (`set_one_animation_round`); `None`: `HIWAVE_RAF_ONE_ROUND`.
-    static ONE_ANIMATION_ROUND: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// RAF-ONE-ROUND: a frame tree's live turn (one presented frame) runs one animation-frame round
-/// on this thread's engines. Off, a late turn ran a second round, of the frame a late callback
-/// asked for (due already), before the turn returned: MotionMark's heavy cells counted two suite
-/// frames per presented frame. Off by default (on with `HIWAVE_RAF_ONE_ROUND=1`): on, a frame
-/// document's CSS animation clock can be read at the timers' clock on a turn that defers that
-/// frame, ahead of the time its animations report (`css_timeline_tests`, RAF-ONE-ROUND PR).
-pub fn set_one_animation_round(on: bool) {
-    ONE_ANIMATION_ROUND.with(|c| c.set(Some(on)));
-}
-
-thread_local! {
     /// ANIM-UPDATE-ORDER: the frame time this thread's current turn updated its animations to
-    /// before its round (`Engine::presample_animations`), while one round a turn is on.
+    /// before its round (`Engine::presample_animations`).
     static PRESAMPLED_FRAME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// Views whose animations were already painted and counted by `presample_animations` in
+    /// the current live turn, so a subsequent empty-change post-rAF flush on the same view
+    /// does not double-count `layouts_skipped` / `animation_frames_painted`.
+    static PRESAMPLED_PAINTED: std::cell::RefCell<std::collections::HashSet<EngineViewId>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
 /// The animation clock a turn leaves (ANIM-UPDATE-ORDER): the frame's stamp `clock`, or the time
@@ -2985,16 +2975,6 @@ fn turn_animation_clock(clock: f64, presampled: Option<f64>) -> f64 {
 #[cfg(all(test, feature = "headless"))]
 pub(crate) fn turn_animation_clock_for_tests(clock: f64, presampled: Option<f64>) -> f64 {
     turn_animation_clock(clock, presampled)
-}
-
-fn one_animation_round() -> bool {
-    ONE_ANIMATION_ROUND.with(|c| {
-        c.get().unwrap_or_else(|| {
-            let on = std::env::var("HIWAVE_RAF_ONE_ROUND").ok().as_deref() == Some("1");
-            c.set(Some(on));
-            on
-        })
-    })
 }
 
 /// What a load lends the engine to at its safe points (LAT15): the content
@@ -9214,16 +9194,23 @@ impl Engine {
         }
         // WEB-STORAGE-ORIGIN: another tab's `localStorage` writes, as this turn's first task.
         self.deliver_storage_events(id);
-        if one_animation_round() {
-            // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
-            if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
-                if let Err(e) = bindings.set_one_round(true) {
-                    debug!(error = %e, "the one-round mark failed");
-                }
+        // RAF-ONE-ROUND / CLOCK-AT-PRESENT / ANIM-UPDATE-ORDER: the tree's late rounds are the
+        // frames of their turns' time, and animations update to that frame time before callbacks.
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
+            if let Err(e) = bindings.set_one_round(true) {
+                debug!(error = %e, "the one-round mark failed");
             }
-            let at = self.presample_animations(id, elapsed_ms);
-            PRESAMPLED_FRAME.with(|p| p.set(at));
         }
+        let at = self.presample_animations(id, elapsed_ms);
+        struct ResetPresampled;
+        impl Drop for ResetPresampled {
+            fn drop(&mut self) {
+                PRESAMPLED_FRAME.with(|p| p.set(None));
+                PRESAMPLED_PAINTED.with(|s| s.borrow_mut().clear());
+            }
+        }
+        PRESAMPLED_FRAME.with(|p| p.set(at));
+        let _reset_presampled = ResetPresampled;
         if !self.config.nested_contexts {
             return self.pump_live_turn(id, elapsed_ms, real_clock).await;
         }
@@ -9333,8 +9320,21 @@ impl Engine {
             // Draw the frame at that time and send its animation and transition events, before
             // the round (Chrome 148: every event before its frame's rAF callbacks,
             // `anim_event_order_probe_cft148.json`); what their listeners write is laid out.
+            let painted_before = self
+                .views
+                .get(&vid)
+                .map_or(0, |v| v.relayout_stats.animation_frames_painted);
             if let Err(e) = self.settle_animations(vid) {
                 debug!(error = %e, "the turn's animation update failed");
+            }
+            if self
+                .views
+                .get(&vid)
+                .is_some_and(|v| v.relayout_stats.animation_frames_painted > painted_before)
+            {
+                PRESAMPLED_PAINTED.with(|s| {
+                    s.borrow_mut().insert(vid);
+                });
             }
         }
         Some(at)
@@ -9342,9 +9342,6 @@ impl Engine {
 
     /// Open or close the frame tree's turn on `id`'s timer queue (the tree's one).
     fn set_tree_turn(&self, id: EngineViewId, open: bool) {
-        if !one_animation_round() {
-            return;
-        }
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) {
             if let Err(e) = bindings.set_tree_turn(open) {
                 debug!(error = %e, open, "frames: the tree's turn mark failed");
@@ -16593,8 +16590,15 @@ impl Engine {
         }
         if let Some(view) = self.views.get_mut(&id) {
             let stats = &mut view.relayout_stats;
-            stats.layouts_skipped = stats.layouts_skipped.saturating_add(1);
-            stats.animation_frames_painted = stats.animation_frames_painted.saturating_add(1);
+            // Consume the presample-painted mark on the first empty-change post-rAF
+            // flush for this exact view so hidden/detached WAAPI writes do not
+            // double-count the frame presampling already painted.
+            let already_counted_presample =
+                changes.is_empty() && PRESAMPLED_PAINTED.with(|s| s.borrow_mut().remove(&id));
+            if !already_counted_presample {
+                stats.layouts_skipped = stats.layouts_skipped.saturating_add(1);
+                stats.animation_frames_painted = stats.animation_frames_painted.saturating_add(1);
+            }
             stats.animation_paint_ms += took_ms;
         }
         debug!(?id, elements = changes.len(), took_ms, "Animation frame painted without layout");

@@ -1,4 +1,4 @@
-//! CLOCK-AT-PRESENT: with one animation round per turn (RAF-ONE-ROUND, `set_one_animation_round`),
+//! CLOCK-AT-PRESENT: with one animation round per turn (RAF-ONE-ROUND),
 //! a turn that runs late presents the frame of the turn's time: its callbacks are stamped with
 //! that frame's time, and between turns the document timeline and the CSS animation clock hold at
 //! it. Pinned on Chrome for Testing 148.0.7778.216, headless,
@@ -35,11 +35,6 @@ function tick(t) {{ stamps.push(t); requestAnimationFrame(tick); }}
 
 impl Doc {
     fn load(page: String, child: String) -> Self {
-        Self::load_switched(page, child, true)
-    }
-
-    /// With one round a turn (`on`) or not, on this thread from the start.
-    fn load_switched(page: String, child: String, on: bool) -> Self {
         let server = serve_routes(vec![("/", "text/html", page), ("/child.html", "text/html", child)]);
         let config = EngineConfig {
             nested_contexts: true,
@@ -47,7 +42,6 @@ impl Doc {
             deterministic_page_clock: true,
             ..EngineConfig::default()
         };
-        crate::set_one_animation_round(on);
         let mut engine = Engine::new(config).expect("engine");
         let view = engine
             .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
@@ -222,25 +216,22 @@ fn turns_of_mixed_lengths_present_their_own_frames() {
     }
 }
 
-/// (2) `performance.now()` is not the frames': read after each turn of mixed lengths it is the
-/// same with one round a turn as without, but for the deterministic clock's read step (0.1 ms a
-/// clock read: a turn that stamps a frame reads the clock once more than one that does not).
+/// (2) `performance.now()` is not the frames': read after each turn of mixed lengths it advances
+/// by the turn's elapsed milliseconds (plus at most the deterministic clock's 0.1 ms read step).
 #[test]
-fn performance_now_is_the_same_with_one_round_a_turn() {
-    let reads = |on: bool| -> Vec<f64> {
-        let page = looped("window.ready = true; function w() { return window; } requestAnimationFrame(tick);");
-        let mut doc = Doc::load_switched(page, String::new(), on);
-        MIXED
-            .iter()
-            .map(|&ms| {
-                doc.turn(ms);
-                doc.nums("performance.now()")[0]
-            })
-            .collect()
-    };
-    let (on, off) = (reads(true), reads(false));
-    for (i, (a, b)) in on.iter().zip(&off).enumerate() {
-        assert!((a - b).abs() <= 0.1 + 1e-9, "turn {i}: performance.now() {a} with one round a turn, {b} without ({on:?} vs {off:?})");
+fn performance_now_advances_with_turn_elapsed_time() {
+    let page = looped("window.ready = true; function w() { return window; } requestAnimationFrame(tick);");
+    let mut doc = Doc::load(page, String::new());
+    let mut prev = doc.nums("performance.now()")[0];
+    for (i, &ms) in MIXED.iter().enumerate() {
+        doc.turn(ms);
+        let now = doc.nums("performance.now()")[0];
+        let delta = now - prev;
+        assert!(
+            (delta - ms as f64).abs() <= 0.25,
+            "turn {i} ({ms} ms): performance.now() delta {delta} ({prev} -> {now})"
+        );
+        prev = now;
     }
 }
 
