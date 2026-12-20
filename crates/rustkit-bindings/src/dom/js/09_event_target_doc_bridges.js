@@ -824,11 +824,7 @@
     }
     var docCookieAccess = null;
     function docAccessor(name, get, set) {
-        // No `set` key at all for a getter-only member: Boa refuses an
-        // explicit `set: undefined`.
-        var desc = { get: get, enumerable: true, configurable: true };
-        if (set) desc.set = set;
-        Object.defineProperty(Document.prototype, name, desc);
+        getter(Document.prototype, name, get, set);
     }
     docAccessor('readyState', function () { return docStateOf(this).readyState; });
     docAccessor('URL', function () { return docStateOf(this).URL; });
@@ -892,26 +888,26 @@
     // checkedness change, and dispatch is given the activation behaviours.
     g.__rkFormInternals = {
         noteChecked: function (el, v) {
-            var s = el != null ? el[SLOT] : undefined;
-            if (s && s.gen === gen) N.checked(s.gen, s.id, v);
+            var s = currentSlot(el);
+            if (s) N.checked(s.gen, s.id, v);
         },
         noteIndeterminate: function (el, v) {
-            var s = el != null ? el[SLOT] : undefined;
-            if (s && s.gen === gen) N.indeterminate(s.gen, s.id, !!v);
+            var s = currentSlot(el);
+            if (s) N.indeterminate(s.gen, s.id, !!v);
         },
         noteSubmit: function (form, submitter) {
-            var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;
-            if (s && s.gen === gen) N.submit(s.gen, s.id, b && b.gen === gen ? b.id : null);
+            var s = currentSlot(form), b = currentSlot(submitter);
+            if (s) N.submit(s.gen, s.id, b ? b.id : null);
         },
         // The DOM's form generation: equal readings mean no form control could
         // have joined or left a form in between.
         formGen: function (el) {
-            var s = el != null ? el[SLOT] : undefined;
-            return s && s.gen === gen ? N.info(s.gen, s.id, 'formGen') : null;
+            var s = currentSlot(el);
+            return s ? N.info(s.gen, s.id, 'formGen') : null;
         },
         anyFormAttr: function (el) {
-            var s = el != null ? el[SLOT] : undefined;
-            return s && s.gen === gen ? N.info(s.gen, s.id, 'anyFormAttr') : null;
+            var s = currentSlot(el);
+            return s ? N.info(s.gen, s.id, 'anyFormAttr') : null;
         },
         setActivation: function (f) { activation = f; },
         // The engine's own click, reset and dispatch, for the activation
@@ -942,9 +938,9 @@
     // For web_scripts.js, which deletes it: a script element to fetch and run.
     g.__rkScriptInternals = {
         fetch: function (el, url, inOrder) {
-            var s = el[SLOT];
+            var s = currentSlot(el);
             var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
-            if (s && s.gen === gen) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
+            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
         },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.
@@ -953,8 +949,8 @@
     // web_cssom.js publishes constructed-sheet text through this. The
     // wrapper's slot is private to this closure.
     __rk.setAdoptedStyles = function (node, json) {
-        var s = node != null ? node[SLOT] : undefined;
-        if (!s || s.gen !== gen) return;
+        var s = currentSlot(node);
+        if (!s) return;
         N.setAdopted(s.gen, s.id, String(json));
     };
     // web_cssom.js: CSS.registerProperty(); '' or the DOMException name.
@@ -963,15 +959,15 @@
     };
     // web_cssom.js: a <style>'s sheet.disabled, for the sheet it owns now.
     __rk.setSheetDisabled = function (node, on) {
-        var s = node != null ? node[SLOT] : undefined;
-        if (!s || s.gen !== gen) return;
+        var s = currentSlot(node);
+        if (!s) return;
         N.setSheetDisabled(s.gen, s.id, !!on);
     };
     // web_net_bridge.js: the document's <meta name=referrer> policy (the Document node's
     // `metaReferrer`), '' when none was set or `doc` is another document's.
     __rk.metaReferrerPolicy = function (doc) {
-        var s = doc != null ? doc[SLOT] : undefined;
-        if (!s || s.gen !== gen) return '';
+        var s = currentSlot(doc);
+        if (!s) return '';
         var p = N.info(s.gen, s.id, 'metaReferrer');
         return typeof p === 'string' ? p : '';
     };
@@ -979,16 +975,16 @@
     // when its children change or it moves); -1 for a node of another
     // document.
     __rk.sheetGeneration = function (node) {
-        var s = node != null ? node[SLOT] : undefined;
-        if (!s || s.gen !== gen) return -1;
+        var s = currentSlot(node);
+        if (!s) return -1;
         return N.info(s.gen, s.id, 'sheetGen');
     };
     // web_cssom.js: a <link rel=stylesheet>'s loaded sheet. Without `text`:
     // a number that changes when the sheet does, 0 while it has none. With
     // `text`: the sheet's text, or null when it is another origin's.
     __rk.linkSheet = function (node, text) {
-        var s = node != null ? node[SLOT] : undefined;
-        if (!s || s.gen !== gen) return text ? null : 0;
+        var s = currentSlot(node);
+        if (!s) return text ? null : 0;
         return N.info(s.gen, s.id, text ? 'linkSheetText' : 'linkSheet');
     };
 

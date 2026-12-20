@@ -13,6 +13,91 @@ use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+struct HostReg<'a> {
+    runtime: &'a mut JsRuntime,
+    host: &'a SharedDomHost,
+    dirty: &'a Rc<crate::DirtyMark>,
+    mutations: &'a Rc<RefCell<ScriptMutations>>,
+    log: &'a Rc<RefCell<MutationLog>>,
+}
+
+impl<'a> HostReg<'a> {
+    fn plain(
+        &mut self,
+        name: &str,
+        arity: usize,
+        f: impl Fn(&[JsValue]) -> JsValue + 'static,
+    ) -> Result<(), JsError> {
+        self.runtime.register_host_function(name, arity, Box::new(f))
+    }
+
+    fn with_host(
+        &mut self,
+        name: &str,
+        arity: usize,
+        f: impl Fn(&SharedDomHost, &[JsValue]) -> JsValue + 'static,
+    ) -> Result<(), JsError> {
+        let h = self.host.clone();
+        self.runtime
+            .register_host_function(name, arity, Box::new(move |args| f(&h, args)))
+    }
+
+    fn with_host_dirty(
+        &mut self,
+        name: &str,
+        arity: usize,
+        f: impl Fn(&SharedDomHost, &Rc<crate::DirtyMark>, &[JsValue]) -> JsValue + 'static,
+    ) -> Result<(), JsError> {
+        let (h, d) = (self.host.clone(), self.dirty.clone());
+        self.runtime
+            .register_host_function(name, arity, Box::new(move |args| f(&h, &d, args)))
+    }
+
+    fn with_all(
+        &mut self,
+        name: &str,
+        arity: usize,
+        f: impl Fn(
+                &SharedDomHost,
+                &Rc<crate::DirtyMark>,
+                &Rc<RefCell<ScriptMutations>>,
+                &Rc<RefCell<MutationLog>>,
+                &[JsValue],
+            ) -> JsValue
+            + 'static,
+    ) -> Result<(), JsError> {
+        let (h, d, m, l) = (
+            self.host.clone(),
+            self.dirty.clone(),
+            self.mutations.clone(),
+            self.log.clone(),
+        );
+        self.runtime
+            .register_host_function(name, arity, Box::new(move |args| f(&h, &d, &m, &l, args)))
+    }
+
+    fn control_writer(
+        &mut self,
+        name: &str,
+        attr: Option<&'static str>,
+        f: impl Fn(&mut DomHost, &[JsValue]) -> (JsValue, DomDirty) + 'static,
+    ) -> Result<(), JsError> {
+        self.with_all(name, 3, move |h, d, m, l, args| {
+            let (result, bucket) = f(&mut h.borrow_mut(), args);
+            let mut logged = crate::Logged::No;
+            if let Some(node) = h.borrow().node(args).filter(|_| bucket != DomDirty::Clean) {
+                l.borrow_mut().push(control_record(node.id.raw(), attr));
+                logged = crate::Logged::Yes;
+            }
+            note_mutation(m, bucket, MutationKind::FormValue, || {
+                node_label(&h.borrow(), args, 1)
+            });
+            d.mark(bucket, "form", logged);
+            result
+        })
+    }
+}
+
 /// Register the host functions and install the wrapper layer over the
 /// stub `document`. Call after the stub globals exist. Tree writes mark
 /// `dirty`.
@@ -24,27 +109,24 @@ pub(crate) fn install(
     log: &Rc<RefCell<MutationLog>>,
 ) -> Result<(), JsError> {
     host.borrow_mut().mutation_log = Some(log.clone());
+    let mut reg = HostReg { runtime, host, dirty, mutations, log };
     // `__rustkit_dom_resolve(base, relative)`: the absolute URL `relative`
     // names against `base`, or null when either does not parse. Backs the
     // URL-reflecting attributes (`script.src`).
-    runtime.register_host_function(
-        "__rustkit_dom_resolve",
-        2,
-        Box::new(|args| {
-            let (Some(base), Some(relative)) = (string_arg(args, 0), string_arg(args, 1)) else {
-                return JsValue::Null;
-            };
-            match url::Url::parse(base).and_then(|b| b.join(relative)) {
-                Ok(u) => JsValue::String(u.to_string()),
-                Err(_) => JsValue::Null,
-            }
-        }),
-    )?;
+    reg.plain("__rustkit_dom_resolve", 2, |args| {
+        let (Some(base), Some(relative)) = (string_arg(args, 0), string_arg(args, 1)) else {
+            return JsValue::Null;
+        };
+        match url::Url::parse(base).and_then(|b| b.join(relative)) {
+            Ok(u) => JsValue::String(u.to_string()),
+            Err(_) => JsValue::Null,
+        }
+    })?;
 
     // DOM-NODE-TABLE. `__rustkit_dom_handle(gen, id)`: the native handle a wrapper keeps, which
     // holds its node alive while the wrapper lives (the node table holds nodes weakly).
-    let h = host.clone();
-    runtime.register_handle_function(
+    let h = reg.host.clone();
+    reg.runtime.register_handle_function(
         "__rustkit_dom_handle",
         2,
         Box::new(move |args| {
@@ -63,8 +145,8 @@ pub(crate) fn install(
     // `JsRuntime::register_group_function`; the token's handle pins the root). Answers the new
     // tokens as `[root, token, ...]`. A root something in Rust holds (template content, an
     // engine reference) is kept for the next sweep.
-    let h = host.clone();
-    runtime.register_group_function(
+    let h = reg.host.clone();
+    reg.runtime.register_group_function(
         "__rustkit_dom_sweep",
         5,
         Box::new(move |args| {
@@ -139,80 +221,56 @@ pub(crate) fn install(
         }),
     )?;
     // `__rustkit_dom_tree_root(gen, id)`: the root of the detached tree the node is in, or -1.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_tree_root",
-        2,
-        Box::new(move |args| {
-            let node = h.borrow().node(args);
-            JsValue::Number(node.and_then(|n| n.detached_root()).map_or(-1.0, |r| r.id.raw() as f64))
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_tree_root", 2, |h, args| {
+        let node = h.borrow().node(args);
+        JsValue::Number(node.and_then(|n| n.detached_root()).map_or(-1.0, |r| r.id.raw() as f64))
+    })?;
     // `__rustkit_dom_note_detached(gen, id)`: look at this detached root again at the next sweep.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_note_detached",
-        2,
-        Box::new(move |args| {
-            if let Some(node) = h.borrow().node(args) {
-                rustkit_dom::note_detached(&node);
-            }
-            JsValue::Undefined
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_note_detached", 2, |h, args| {
+        if let Some(node) = h.borrow().node(args) {
+            rustkit_dom::note_detached(&node);
+        }
+        JsValue::Undefined
+    })?;
 
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_root",
-        2,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
-                return JsValue::Null;
-            };
-            match string_arg(args, 1) {
-                Some("document") => node_id(Some(document.root().clone())),
-                Some("documentElement") => node_id(document.document_element()),
-                Some("head") => node_id(document.head()),
-                Some("body") => node_id(document.body()),
-                _ => JsValue::Null,
-            }
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_root", 2, |h, args| {
+        let host = h.borrow();
+        let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
+            return JsValue::Null;
+        };
+        match string_arg(args, 1) {
+            Some("document") => node_id(Some(document.root().clone())),
+            Some("documentElement") => node_id(document.document_element()),
+            Some("head") => node_id(document.head()),
+            Some("body") => node_id(document.body()),
+            _ => JsValue::Null,
+        }
+    })?;
 
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_by_id",
-        2,
-        Box::new(move |args| {
-            let host = h.borrow();
-            match (
-                args.first().and_then(|g| host.document_for(g)),
-                string_arg(args, 1),
-            ) {
-                // The id table is first-come and keeps removed nodes, so a
-                // stale entry (say, content replaced by innerHTML that
-                // reuses the id) falls back to the first match in tree order.
-                // A connected hit is trusted: with duplicate ids (invalid
-                // HTML) it may not be the first in tree order.
-                (Some(document), Some(id)) if !id.is_empty() => node_id(
-                    document
-                        .get_element_by_id(id)
-                        .filter(|n| is_connected(n, document))
-                        .or_else(|| first_with_id(document, id)),
-                ),
-                _ => JsValue::Null,
-            }
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_by_id", 2, |h, args| {
+        let host = h.borrow();
+        match (
+            args.first().and_then(|g| host.document_for(g)),
+            string_arg(args, 1),
+        ) {
+            // The id table is first-come and keeps removed nodes, so a
+            // stale entry (say, content replaced by innerHTML that
+            // reuses the id) falls back to the first match in tree order.
+            // A connected hit is trusted: with duplicate ids (invalid
+            // HTML) it may not be the first in tree order.
+            (Some(document), Some(id)) if !id.is_empty() => node_id(
+                document
+                    .get_element_by_id(id)
+                    .filter(|n| is_connected(n, document))
+                    .or_else(|| first_with_id(document, id)),
+            ),
+            _ => JsValue::Null,
+        }
+    })?;
 
     // collect(gen, scopeId, kind, arg): elements in document order, limited
     // to the descendants of `scopeId` (the document root means all).
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_collect",
-        4,
-        Box::new(move |args| {
+    reg.with_host("__rustkit_dom_collect", 4, |h, args| {
             let host = h.borrow();
             let (Some(document), Some(scope)) = (
                 args.first().and_then(|g| host.document_for(g)),
@@ -319,40 +377,34 @@ pub(crate) fn install(
             } else {
                 id_list(found.into_iter().filter(|n| is_descendant(n, &scope)))
             }
-        }),
-    )?;
+    })?;
 
     // matches(gen, id, selector): a boolean, null for a stale node, or
     // "SyntaxError" for an invalid selector.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_matches",
-        3,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let (Some(node), Some(selector)) = (host.node(args), string_arg(args, 2)) else {
-                return JsValue::Null;
-            };
-            let _query = rustkit_dom::QueryScope::enter();
-            let matched = match (&host.matcher, &host.document) {
-                (Some(matcher), _) => matcher(&node, selector, &host.checked),
-                (None, Some(document)) => Some(
-                    QuerySelector::select(document, selector)
-                        .iter()
-                        .any(|n| n.id == node.id),
-                ),
-                (None, None) => return JsValue::Null,
-            };
-            match matched {
-                Some(b) => JsValue::Boolean(b),
-                None => JsValue::String("SyntaxError".to_string()),
-            }
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_matches", 3, |h, args| {
+        let host = h.borrow();
+        let (Some(node), Some(selector)) = (host.node(args), string_arg(args, 2)) else {
+            return JsValue::Null;
+        };
+        let _query = rustkit_dom::QueryScope::enter();
+        let matched = match (&host.matcher, &host.document) {
+            (Some(matcher), _) => matcher(&node, selector, &host.checked),
+            (None, Some(document)) => Some(
+                QuerySelector::select(document, selector)
+                    .iter()
+                    .any(|n| n.id == node.id),
+            ),
+            (None, None) => return JsValue::Null,
+        };
+        match matched {
+            Some(b) => JsValue::Boolean(b),
+            None => JsValue::String("SyntaxError".to_string()),
+        }
+    })?;
 
-    let h = host.clone();
-    let d = dirty.clone();
-    runtime.register_host_function_by_op(
+    let h = reg.host.clone();
+    let d = reg.dirty.clone();
+    reg.runtime.register_host_function_by_op(
         "__rustkit_dom_info",
         3,
         2,
@@ -543,189 +595,156 @@ pub(crate) fn install(
     )?;
 
     // scroll_element(gen, id, x, y): store where script scrolled an element.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_scroll_element",
-        4,
-        Box::new(move |args| {
-            let host = h.borrow();
-            if let (Some(node), Some(x), Some(y)) = (host.node(args), number_arg(args, 2), number_arg(args, 3)) {
-                let mut scrolls = host.element_scrolls.borrow_mut();
-                scrolls.offsets.insert(node.id.raw(), (x, y));
-                scrolls.generation += 1;
-                scrolls.unpainted = true;
-            }
-            JsValue::Undefined
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_scroll_element", 4, |h, args| {
+        let host = h.borrow();
+        if let (Some(node), Some(x), Some(y)) = (host.node(args), number_arg(args, 2), number_arg(args, 3)) {
+            let mut scrolls = host.element_scrolls.borrow_mut();
+            scrolls.offsets.insert(node.id.raw(), (x, y));
+            scrolls.generation += 1;
+            scrolls.unpainted = true;
+        }
+        JsValue::Undefined
+    })?;
 
     // animate(gen, id, entries): what Web Animations put on an element's
     // animated-style layer, as JSON `[[property, value, composite], ...]`
     // in animation order, or null to take the layer off. A script write
     // that lays the page out (the layer is read by the build).
-    let (h, d, l) = (host.clone(), dirty.clone(), log.clone());
-    runtime.register_host_function(
-        "__rustkit_dom_animate",
-        3,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(node) = host.node(args) else {
-                return JsValue::Undefined;
-            };
-            let entries: Option<Vec<(String, String, String)>> = match args.get(2) {
-                Some(JsValue::String(json)) => serde_json::from_str(json).ok(),
-                _ => None,
-            };
-            let mut layer = host.animated.borrow_mut();
-            // What the layer held and holds for the element: the reads a
-            // change can reach are those of both (LAT7c).
-            let (changed, reads) = match entries {
-                Some(entries) => {
-                    let reads = layer_reads(entries.iter().map(|e| e.0.as_str()));
-                    let old = layer.script.insert(node.id.raw(), entries.clone());
-                    let old_reads = old.as_ref().map_or(Some(0), |o| layer_reads(o.iter().map(|e| e.0.as_str())));
-                    (old.as_ref() != Some(&entries), reads.zip(old_reads).map(|(a, b)| a | b))
-                }
-                None => match layer.script.remove(&node.id.raw()) {
-                    Some(old) => (true, layer_reads(old.iter().map(|e| e.0.as_str()))),
-                    None => (false, None),
-                },
-            };
-            if changed {
-                layer.generation += 1;
-                match reads {
-                    // Paint properties only: the boxes did not move.
-                    Some(reads) => d.mark_animation_paint(crate::DomDirty::Layout, reads),
-                    None => d.mark_animation_layer(crate::DomDirty::Layout, "animation"),
-                }
-                // The element restyles as if its inline style changed, so
-                // the next build walks it rather than keep its box.
-                l.borrow_mut().push(MutationRecord {
-                    node: node.id.raw(),
-                    kind: MutationKind::Style,
-                    attr: None,
-                    old: None,
-                    child: None,
-                    gap: None,
-                });
+    reg.with_all("__rustkit_dom_animate", 3, |h, d, _, l, args| {
+        let host = h.borrow();
+        let Some(node) = host.node(args) else {
+            return JsValue::Undefined;
+        };
+        let entries: Option<Vec<(String, String, String)>> = match args.get(2) {
+            Some(JsValue::String(json)) => serde_json::from_str(json).ok(),
+            _ => None,
+        };
+        let mut layer = host.animated.borrow_mut();
+        // What the layer held and holds for the element: the reads a
+        // change can reach are those of both (LAT7c).
+        let (changed, reads) = match entries {
+            Some(entries) => {
+                let reads = layer_reads(entries.iter().map(|e| e.0.as_str()));
+                let old = layer.script.insert(node.id.raw(), entries.clone());
+                let old_reads = old.as_ref().map_or(Some(0), |o| layer_reads(o.iter().map(|e| e.0.as_str())));
+                (old.as_ref() != Some(&entries), reads.zip(old_reads).map(|(a, b)| a | b))
             }
-            JsValue::Undefined
-        }),
-    )?;
+            None => match layer.script.remove(&node.id.raw()) {
+                Some(old) => (true, layer_reads(old.iter().map(|e| e.0.as_str()))),
+                None => (false, None),
+            },
+        };
+        if changed {
+            layer.generation += 1;
+            match reads {
+                // Paint properties only: the boxes did not move.
+                Some(reads) => d.mark_animation_paint(crate::DomDirty::Layout, reads),
+                None => d.mark_animation_layer(crate::DomDirty::Layout, "animation"),
+            }
+            // The element restyles as if its inline style changed, so
+            // the next build walks it rather than keep its box.
+            l.borrow_mut().push(MutationRecord {
+                node: node.id.raw(),
+                kind: MutationKind::Style,
+                attr: None,
+                old: None,
+                child: None,
+                gap: None,
+            });
+        }
+        JsValue::Undefined
+    })?;
     // cssAnimations(): the engine's CSS animations and transitions as of
     // the last layout, as JSON, for `getAnimations()`.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_css_animations",
-        0,
-        Box::new(move |_| {
-            let host = h.borrow();
-            let layer = host.animated.borrow();
-            let items: Vec<String> = layer
-                .css
-                .iter()
-                .map(|a| {
-                    format!(
-                        "{{\"id\":{},\"node\":{},\"pseudo\":{},\"kind\":{:?},\"index\":{},\"name\":{},\"start\":{},\"paused\":{},\"delay\":{},\
-                         \"duration\":{},\"iterations\":{},\"direction\":{:?},\"fill\":{:?},\"easing\":{},\"ended\":{}}}",
-                        a.id,
-                        a.node,
-                        a.pseudo.map_or("null".to_string(), |p| format!("{p:?}")),
-                        a.kind,
-                        a.index,
-                        serde_json::to_string(&a.name).unwrap_or_default(),
-                        a.start_ms,
-                        a.paused_ms.map_or("null".to_string(), |p| p.to_string()),
-                        a.delay_ms,
-                        a.duration_ms,
-                        if a.iterations.is_infinite() { "null".to_string() } else { a.iterations.to_string() },
-                        a.direction,
-                        a.fill,
-                        serde_json::to_string(&a.easing).unwrap_or_default(),
-                        a.ended
-                    )
-                })
-                .collect();
-            JsValue::String(format!("[{}]", items.join(",")))
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_css_animations", 0, |h, _| {
+        let host = h.borrow();
+        let layer = host.animated.borrow();
+        let items: Vec<String> = layer
+            .css
+            .iter()
+            .map(|a| {
+                format!(
+                    "{{\"id\":{},\"node\":{},\"pseudo\":{},\"kind\":{:?},\"index\":{},\"name\":{},\"start\":{},\"paused\":{},\"delay\":{},\
+                     \"duration\":{},\"iterations\":{},\"direction\":{:?},\"fill\":{:?},\"easing\":{},\"ended\":{}}}",
+                    a.id,
+                    a.node,
+                    a.pseudo.map_or("null".to_string(), |p| format!("{p:?}")),
+                    a.kind,
+                    a.index,
+                    serde_json::to_string(&a.name).unwrap_or_default(),
+                    a.start_ms,
+                    a.paused_ms.map_or("null".to_string(), |p| p.to_string()),
+                    a.delay_ms,
+                    a.duration_ms,
+                    if a.iterations.is_infinite() { "null".to_string() } else { a.iterations.to_string() },
+                    a.direction,
+                    a.fill,
+                    serde_json::to_string(&a.easing).unwrap_or_default(),
+                    a.ended
+                )
+            })
+            .collect();
+        JsValue::String(format!("[{}]", items.join(",")))
+    })?;
     // animated(gen, id, property): whether the property is animated on the
     // element, by script's layer or by a CSS animation or transition, so a
     // computed read keeps the published (animated) row over the inline
     // text (#861's at-once read of a plain inline value).
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_animated",
-        3,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let (Some(node), Some(property)) = (host.node(args), string_arg(args, 2)) else {
-                return JsValue::Boolean(false);
-            };
-            let layer = host.animated.borrow();
-            let raw = node.id.raw();
-            let by_script = layer
-                .script
-                .get(&raw)
-                .is_some_and(|entries| entries.iter().any(|(p, _, _)| p == property));
-            let by_css = layer
-                .css_props
-                .get(&raw)
-                .is_some_and(|props| props.iter().any(|p| p == property));
-            JsValue::Boolean(by_script || by_css)
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_animated", 3, |h, args| {
+        let host = h.borrow();
+        let (Some(node), Some(property)) = (host.node(args), string_arg(args, 2)) else {
+            return JsValue::Boolean(false);
+        };
+        let layer = host.animated.borrow();
+        let raw = node.id.raw();
+        let by_script = layer
+            .script
+            .get(&raw)
+            .is_some_and(|entries| entries.iter().any(|(p, _, _)| p == property));
+        let by_css = layer
+            .css_props
+            .get(&raw)
+            .is_some_and(|props| props.iter().any(|p| p == property));
+        JsValue::Boolean(by_script || by_css)
+    })?;
     // cssControl(gen, id, kind, animationId, op): script's pause/play/
     // cancel/finish of one of them, by the engine's animation id; the
     // engine applies it at its next build.
-    let (h, d) = (host.clone(), dirty.clone());
-    runtime.register_host_function(
-        "__rustkit_dom_css_control",
-        5,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(node) = host.node(args) else {
-                return JsValue::Undefined;
-            };
-            let (Some(JsValue::String(kind)), Some(id), Some(JsValue::String(op))) =
-                (args.get(2), number_arg(args, 3), args.get(4))
-            else {
-                return JsValue::Undefined;
-            };
-            host.animated.borrow_mut().controls.push(CssAnimationControl {
-                id: id.max(0.0) as u64,
-                node: node.id.raw(),
-                kind: kind.clone(),
-                op: op.clone(),
-            });
-            d.mark(crate::DomDirty::Layout, "animation", crate::Logged::No);
-            JsValue::Undefined
-        }),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_css_control", 5, |h, d, args| {
+        let host = h.borrow();
+        let Some(node) = host.node(args) else {
+            return JsValue::Undefined;
+        };
+        let (Some(JsValue::String(kind)), Some(id), Some(JsValue::String(op))) =
+            (args.get(2), number_arg(args, 3), args.get(4))
+        else {
+            return JsValue::Undefined;
+        };
+        host.animated.borrow_mut().controls.push(CssAnimationControl {
+            id: id.max(0.0) as u64,
+            node: node.id.raw(),
+            kind: kind.clone(),
+            op: op.clone(),
+        });
+        d.mark(crate::DomDirty::Layout, "animation", crate::Logged::No);
+        JsValue::Undefined
+    })?;
 
     // noteWheel(listening, blocking): whether a wheel or mousewheel
     // listener or handler is registered now, and whether one of them is
     // not passive. Kept up to date as listeners come and go.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_note_wheel",
-        2,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let attribute = host.wheel_handler_attribute.get();
-            host.wants_wheel.set(matches!(args.first(), Some(JsValue::Boolean(true))) || attribute);
-            host.wheel_blocking.store(matches!(args.get(1), Some(JsValue::Boolean(true))) || attribute, std::sync::atomic::Ordering::Release);
-            JsValue::Null
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_note_wheel", 2, |h, args| {
+        let host = h.borrow();
+        let attribute = host.wheel_handler_attribute.get();
+        host.wants_wheel.set(matches!(args.first(), Some(JsValue::Boolean(true))) || attribute);
+        host.wheel_blocking.store(matches!(args.get(1), Some(JsValue::Boolean(true))) || attribute, std::sync::atomic::Ordering::Release);
+        JsValue::Null
+    })?;
 
     // wheelAttribute(): a wheel handler attribute was parsed or written.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_wheel_attribute",
-        0,
-        Box::new(move |_| JsValue::Boolean(h.borrow().wheel_handler_attribute.get())),
-    )?;
+    reg.with_host("__rustkit_dom_wheel_attribute", 0, |h, _| {
+        JsValue::Boolean(h.borrow().wheel_handler_attribute.get())
+    })?;
 
     // rangeTextRects(gen, "node from to;node from to;..."): where the
     // characters [from, to) of each of those text nodes are (offsets in
@@ -733,153 +752,125 @@ pub(crate) fn install(
     // [x, y, w, h, ...] array per node, in document coordinates; an empty
     // one before a layout or for a node with no box. One call for a whole
     // range: a selection over a long page asks about thousands of nodes.
-    let h = host.clone();
-    let d = dirty.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_range_text_rects",
-        2,
-        Box::new(move |args| {
-            DomHost::ensure_fresh_geometry(&h, &d, "text_rects");
-            let host = h.borrow();
-            let asks = string_arg(args, 1).unwrap_or("");
-            let document = args.first().and_then(|g| host.document_for(g));
-            let answers: Vec<String> = asks
-                .split(';')
-                .filter(|ask| !ask.is_empty())
-                .map(|ask| {
-                    let mut numbers = ask.split(' ').filter_map(|n| n.parse::<usize>().ok());
-                    let (Some(id), Some(from), Some(to)) = (numbers.next(), numbers.next(), numbers.next()) else {
-                        return "[]".to_string();
-                    };
-                    let (Some(rects), Some(node)) =
-                        (host.text_rects.as_ref(), document.and_then(|d| d.get_node(NodeId::new(id))))
-                    else {
-                        return "[]".to_string();
-                    };
-                    let NodeType::Text(data) = &node.node_type else {
-                        return "[]".to_string();
-                    };
-                    let (from, to) = (text_offsets(data, from), text_offsets(data, to));
-                    let flat: Vec<String> = rects(id, (from.0, to.0), (from.1, to.1))
-                        .iter()
-                        .flat_map(|r| r.iter().map(|v| if v.is_finite() { v.to_string() } else { "0".to_string() }))
-                        .collect();
-                    format!("[{}]", flat.join(","))
-                })
-                .collect();
-            JsValue::String(format!("[{}]", answers.join(",")))
-        }),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_range_text_rects", 2, |h, d, args| {
+        DomHost::ensure_fresh_geometry(h, d, "text_rects");
+        let host = h.borrow();
+        let asks = string_arg(args, 1).unwrap_or("");
+        let document = args.first().and_then(|g| host.document_for(g));
+        let answers: Vec<String> = asks
+            .split(';')
+            .filter(|ask| !ask.is_empty())
+            .map(|ask| {
+                let mut numbers = ask.split(' ').filter_map(|n| n.parse::<usize>().ok());
+                let (Some(id), Some(from), Some(to)) = (numbers.next(), numbers.next(), numbers.next()) else {
+                    return "[]".to_string();
+                };
+                let (Some(rects), Some(node)) =
+                    (host.text_rects.as_ref(), document.and_then(|d| d.get_node(NodeId::new(id))))
+                else {
+                    return "[]".to_string();
+                };
+                let NodeType::Text(data) = &node.node_type else {
+                    return "[]".to_string();
+                };
+                let (from, to) = (text_offsets(data, from), text_offsets(data, to));
+                let flat: Vec<String> = rects(id, (from.0, to.0), (from.1, to.1))
+                    .iter()
+                    .flat_map(|r| r.iter().map(|v| if v.is_finite() { v.to_string() } else { "0".to_string() }))
+                    .collect();
+                format!("[{}]", flat.join(","))
+            })
+            .collect();
+        JsValue::String(format!("[{}]", answers.join(",")))
+    })?;
 
     // svgHit(gen, svg, x, y, width, height): the shape of an `<svg>` a point
     // is on (from the top left of its content box, whose size is given),
     // as its NodeId; -1 when it is on none.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_svg_hit",
-        6,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let number = |i: usize| match args.get(i) {
-                Some(JsValue::Number(n)) if n.is_finite() => Some(*n),
-                _ => None,
-            };
-            let (Some(svg), Some(x), Some(y), Some(w), Some(height)) =
-                (host.node(args), number(2), number(3), number(4), number(5))
-            else {
-                return JsValue::Number(-1.0);
-            };
-            crate::svg_geometry::shape_at(&svg, (x, y), (w, height))
-                .map_or(JsValue::Number(-1.0), |id| JsValue::Number(id as f64))
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_svg_hit", 6, |h, args| {
+        let host = h.borrow();
+        let number = |i: usize| match args.get(i) {
+            Some(JsValue::Number(n)) if n.is_finite() => Some(*n),
+            _ => None,
+        };
+        let (Some(svg), Some(x), Some(y), Some(w), Some(height)) =
+            (host.node(args), number(2), number(3), number(4), number(5))
+        else {
+            return JsValue::Number(-1.0);
+        };
+        crate::svg_geometry::shape_at(&svg, (x, y), (w, height))
+            .map_or(JsValue::Number(-1.0), |id| JsValue::Number(id as f64))
+    })?;
 
     // hit(x, y): the node under a viewport point, or null before a layout
     // and on a miss. A layout's hit test wins; published boxes are the
     // stand-in when a test wrote them by hand.
-    let h = host.clone();
-    let d = dirty.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_hit",
-        2,
-        Box::new(move |args| {
-            DomHost::ensure_fresh_geometry(&h, &d, "hit_test");
-            let host = h.borrow();
-            if host.geometry.is_empty() {
-                return JsValue::Null;
-            }
-            let (Some(x), Some(y)) = (number_arg(args, 0), number_arg(args, 1)) else {
-                return JsValue::Null;
-            };
-            // With a layout, a point no box is under answers -1: the
-            // root element's, in the wrappers.
-            if let Some(tester) = host.hit_tester.clone() {
-                return tester(x, y, host.window_scroll())
-                    .map_or(JsValue::Number(-1.0), |id| JsValue::Number(id as f64));
-            }
-            box_hit(&host, x, y).map_or(JsValue::Null, |id| JsValue::Number(id as f64))
-        }),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_hit", 2, |h, d, args| {
+        DomHost::ensure_fresh_geometry(h, d, "hit_test");
+        let host = h.borrow();
+        if host.geometry.is_empty() {
+            return JsValue::Null;
+        }
+        let (Some(x), Some(y)) = (number_arg(args, 0), number_arg(args, 1)) else {
+            return JsValue::Null;
+        };
+        // With a layout, a point no box is under answers -1: the
+        // root element's, in the wrappers.
+        if let Some(tester) = host.hit_tester.clone() {
+            return tester(x, y, host.window_scroll())
+                .map_or(JsValue::Number(-1.0), |id| JsValue::Number(id as f64));
+        }
+        box_hit(&host, x, y).map_or(JsValue::Null, |id| JsValue::Number(id as f64))
+    })?;
 
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_attr",
-        3,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let (Some(node), Some(name)) = (host.node(args), string_arg(args, 2)) else {
-                return JsValue::Null;
-            };
-            // HTML attribute names are matched ASCII-lowercased.
-            let name = if is_html_element(&node) {
-                name.to_ascii_lowercase()
-            } else {
-                name.to_string()
-            };
-            node.get_attribute(&name)
-                .map_or(JsValue::Null, |v| JsValue::String(v.to_string()))
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_attr", 3, |h, args| {
+        let host = h.borrow();
+        let (Some(node), Some(name)) = (host.node(args), string_arg(args, 2)) else {
+            return JsValue::Null;
+        };
+        // HTML attribute names are matched ASCII-lowercased.
+        let name = if is_html_element(&node) {
+            name.to_ascii_lowercase()
+        } else {
+            name.to_string()
+        };
+        node.get_attribute(&name)
+            .map_or(JsValue::Null, |v| JsValue::String(v.to_string()))
+    })?;
 
-    let h = host.clone();
-    let d = dirty.clone();
-    let m = mutations.clone();
-    let l = log.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_mutate",
-        5,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let records = mutate_records(&host, args);
-            let (reach, cause) = mutate_reach(&host, args, &d);
-            match mutate(&host, args) {
-                Ok(no_frames) => {
-                    let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
-                    let mut log = l.borrow_mut();
-                    for record in records {
-                        log.push(record);
-                    }
-                    drop(log);
-                    trace_dirty(&host, args, DomDirty::Style);
-                    note_mutation(&m, DomDirty::Style, MutationKind::ChildList, || {
-                        node_label(&host, args, 2)
-                    });
-                    // Pin §3.3: a structure insert/remove/move restyles.
-                    reach.mark(&d, DomDirty::Style, cause, logged);
-                    JsValue::Boolean(no_frames)
+    reg.with_all("__rustkit_dom_mutate", 5, |h, d, m, l, args| {
+        let host = h.borrow();
+        let records = mutate_records(&host, args);
+        let (reach, cause) = mutate_reach(&host, args, d);
+        match mutate(&host, args) {
+            Ok(no_frames) => {
+                let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
+                let mut log = l.borrow_mut();
+                for record in records {
+                    log.push(record);
                 }
-                Err(name) => JsValue::String(name.to_string()),
+                drop(log);
+                trace_dirty(&host, args, DomDirty::Style);
+                note_mutation(m, DomDirty::Style, MutationKind::ChildList, || {
+                    node_label(&host, args, 2)
+                });
+                // Pin §3.3: a structure insert/remove/move restyles.
+                reach.mark(d, DomDirty::Style, cause, logged);
+                JsValue::Boolean(no_frames)
             }
-        }),
-    )?;
+            Err(name) => JsValue::String(name.to_string()),
+        }
+    })?;
 
     // write(gen, op, id, a, b): a string answer is the DOMException name
     // to throw; anything else is the result (a new node's id, or null).
-    let h = host.clone();
-    let d = dirty.clone();
-    let m = mutations.clone();
-    let l = log.clone();
-    runtime.register_host_function_by_op(
+    let (h, d, m, l) = (
+        reg.host.clone(),
+        reg.dirty.clone(),
+        reg.mutations.clone(),
+        reg.log.clone(),
+    );
+    reg.runtime.register_host_function_by_op(
         "__rustkit_dom_write",
         5,
         1,
@@ -892,181 +883,105 @@ pub(crate) fn install(
     // priority): `set` answers whether the attribute was written, `remove` the value the property had
     // (written exactly when it had one); either answers -1 when the element is not found. A write
     // takes `__rustkit_dom_write`'s own path (`dom_write`), as `setAttribute('style', text)` does.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_style_read",
-        4,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(node) = host.node(args) else {
-                return JsValue::Number(-1.0);
-            };
+    reg.with_host("__rustkit_style_read", 4, |h, args| {
+        let host = h.borrow();
+        let Some(node) = host.node(args) else {
+            return JsValue::Number(-1.0);
+        };
+        let raw = node.get_attribute("style");
+        let decls = host.style_decls(node.id.raw(), raw.as_deref().unwrap_or(""));
+        match string_arg(args, 2).unwrap_or("") {
+            "value" | "priority" => {
+                let name = crate::inline_style::property_name(string_arg(args, 3).unwrap_or(""));
+                let found = decls.iter().find(|d| d.name == name.as_ref());
+                JsValue::String(match (string_arg(args, 2), found) {
+                    (Some("value"), Some(d)) => d.value.clone(),
+                    (_, Some(d)) if d.important => "important".to_string(),
+                    _ => String::new(),
+                })
+            }
+            "item" => {
+                let i = number_arg(args, 3).unwrap_or(0.0);
+                JsValue::String(
+                    decls.get(i as usize).filter(|_| i >= 0.0).map(|d| d.name.clone()).unwrap_or_default(),
+                )
+            }
+            "length" => JsValue::Number(decls.len() as f64),
+            // An empty or absent attribute reads as no text at all.
+            "text" if raw.as_deref().is_some_and(|t| !t.is_empty()) => {
+                JsValue::String(crate::inline_style::serialize_decls(&decls))
+            }
+            _ => JsValue::String(String::new()),
+        }
+    })?;
+    reg.with_all("__rustkit_style_write", 6, |h, d, m, l, args| {
+        let found = h.borrow().node(args).map(|node| {
             let raw = node.get_attribute("style");
-            let decls = host.style_decls(node.id.raw(), raw.as_deref().unwrap_or(""));
-            match string_arg(args, 2).unwrap_or("") {
-                "value" | "priority" => {
-                    let name = crate::inline_style::property_name(string_arg(args, 3).unwrap_or(""));
-                    let found = decls.iter().find(|d| d.name == name.as_ref());
-                    JsValue::String(match (string_arg(args, 2), found) {
-                        (Some("value"), Some(d)) => d.value.clone(),
-                        (_, Some(d)) if d.important => "important".to_string(),
-                        _ => String::new(),
-                    })
-                }
-                "item" => {
-                    let i = number_arg(args, 3).unwrap_or(0.0);
-                    JsValue::String(
-                        decls.get(i as usize).filter(|_| i >= 0.0).map(|d| d.name.clone()).unwrap_or_default(),
-                    )
-                }
-                "length" => JsValue::Number(decls.len() as f64),
-                // An empty or absent attribute reads as no text at all.
-                "text" if raw.as_deref().is_some_and(|t| !t.is_empty()) => {
-                    JsValue::String(crate::inline_style::serialize_decls(&decls))
-                }
-                _ => JsValue::String(String::new()),
+            (node.id.raw(), h.borrow().style_decls(node.id.raw(), raw.as_deref().unwrap_or("")))
+        });
+        let Some((id, decls)) = found else {
+            return JsValue::Number(-1.0);
+        };
+        let name = string_arg(args, 3).unwrap_or("");
+        let (answer, written) = match string_arg(args, 2).unwrap_or("") {
+            "remove" => {
+                let (old, written) = crate::inline_style::remove_property(&decls, name);
+                (JsValue::String(old), written)
             }
-        }),
-    )?;
-    let h = host.clone();
-    let d = dirty.clone();
-    let m = mutations.clone();
-    let l = log.clone();
-    runtime.register_host_function(
-        "__rustkit_style_write",
-        6,
-        Box::new(move |args| {
-            let found = h.borrow().node(args).map(|node| {
-                let raw = node.get_attribute("style");
-                (node.id.raw(), h.borrow().style_decls(node.id.raw(), raw.as_deref().unwrap_or("")))
-            });
-            let Some((id, decls)) = found else {
+            _ => {
+                let written = crate::inline_style::set_property(
+                    &decls,
+                    name,
+                    string_arg(args, 4).unwrap_or(""),
+                    string_arg(args, 5).unwrap_or(""),
+                );
+                (JsValue::Boolean(written.is_some()), written)
+            }
+        };
+        if let Some(decls) = written {
+            let text = crate::inline_style::serialize_decls(&decls);
+            // The next read or write of this text needs no parse, when the list reads back as itself
+            // (the JS copy's `exactOf`). Kept before the write: a write the page's own code changes
+            // again (a custom element's callback) leaves other text, which is parsed.
+            if crate::inline_style::reads_back_as_itself(&decls) {
+                h.borrow().keep_style_decls(id, &text, decls);
+            }
+            let write_args =
+                [args[0].clone(), JsValue::String("setAttr".into()), JsValue::Number(id as f64), JsValue::String("style".into()), JsValue::String(text)];
+            if let JsValue::String(_) = dom_write(h, d, m, l, &write_args) {
                 return JsValue::Number(-1.0);
-            };
-            let name = string_arg(args, 3).unwrap_or("");
-            let (answer, written) = match string_arg(args, 2).unwrap_or("") {
-                "remove" => {
-                    let (old, written) = crate::inline_style::remove_property(&decls, name);
-                    (JsValue::String(old), written)
-                }
-                _ => {
-                    let written = crate::inline_style::set_property(
-                        &decls,
-                        name,
-                        string_arg(args, 4).unwrap_or(""),
-                        string_arg(args, 5).unwrap_or(""),
-                    );
-                    (JsValue::Boolean(written.is_some()), written)
-                }
-            };
-            if let Some(decls) = written {
-                let text = crate::inline_style::serialize_decls(&decls);
-                // The next read or write of this text needs no parse, when the list reads back as itself
-                // (the JS copy's `exactOf`). Kept before the write: a write the page's own code changes
-                // again (a custom element's callback) leaves other text, which is parsed.
-                if crate::inline_style::reads_back_as_itself(&decls) {
-                    h.borrow().keep_style_decls(id, &text, decls);
-                }
-                let write_args =
-                    [args[0].clone(), JsValue::String("setAttr".into()), JsValue::Number(id as f64), JsValue::String("style".into()), JsValue::String(text)];
-                if let JsValue::String(_) = dom_write(&h, &d, &m, &l, &write_args) {
-                    return JsValue::Number(-1.0);
-                }
             }
-            answer
-        }),
-    )?;
+        }
+        answer
+    })?;
 
     // Whether script has written to the DOM since the engine last took the
     // mark, i.e. whether the published geometry is stale and a layout is owed.
-    let d = dirty.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_dirty",
-        0,
-        Box::new(move |_| JsValue::Boolean(d.get() != DomDirty::Clean)),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_dirty", 0, |_, d, _| {
+        JsValue::Boolean(d.get() != DomDirty::Clean)
+    })?;
 
     // `__rustkit_parse_color(text)`: the colour as lowercase `#rrggbb` through the engine's CSS colour parser, or
     // null when it is not an opaque colour (the colour input's value sanitization, web_blob.js).
-    runtime.register_host_function(
-        "__rustkit_parse_color",
-        1,
-        Box::new(|args| match string_arg(args, 0).and_then(rustkit_css::parse_color) {
+    reg.plain("__rustkit_parse_color", 1, |args| {
+        match string_arg(args, 0).and_then(rustkit_css::parse_color) {
             Some(c) if c.a >= 1.0 => JsValue::String(format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)),
             _ => JsValue::Null,
-        }),
-    )?;
+        }
+    })?;
 
-    let h = host.clone();
-    let d = dirty.clone();
-    let m = mutations.clone();
-    let l = log.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_value",
-        3,
-        Box::new(move |args| {
-            let (result, bucket) = control_value(&mut h.borrow_mut(), args);
-            let mut logged = crate::Logged::No;
-            if let Some(node) = h.borrow().node(args).filter(|_| bucket != DomDirty::Clean) {
-                l.borrow_mut().push(control_record(node.id.raw(), None));
-                logged = crate::Logged::Yes;
-            }
-            note_mutation(&m, bucket, MutationKind::FormValue, || {
-                node_label(&h.borrow(), args, 1)
-            });
-            d.mark(bucket, "form", logged);
-            result
-        }),
-    )?;
-
-    let h = host.clone();
-    let d = dirty.clone();
-    let m = mutations.clone();
-    let l = log.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_indeterminate",
-        3,
-        Box::new(move |args| {
-            let bucket = control_indeterminate(&mut h.borrow_mut(), args);
-            let mut logged = crate::Logged::No;
-            if let Some(node) = h.borrow().node(args).filter(|_| bucket != DomDirty::Clean) {
-                l.borrow_mut().push(control_record(node.id.raw(), Some("indeterminate")));
-                logged = crate::Logged::Yes;
-            }
-            note_mutation(&m, bucket, MutationKind::FormValue, || {
-                node_label(&h.borrow(), args, 1)
-            });
-            d.mark(bucket, "form", logged);
-            JsValue::Null
-        }),
-    )?;
-
-    let h = host.clone();
-    let d = dirty.clone();
-    let m = mutations.clone();
-    let l = log.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_checked",
-        3,
-        Box::new(move |args| {
-            let bucket = control_checked(&mut h.borrow_mut(), args);
-            let mut logged = crate::Logged::No;
-            if let Some(node) = h.borrow().node(args).filter(|_| bucket != DomDirty::Clean) {
-                l.borrow_mut().push(control_record(node.id.raw(), Some("checked")));
-                logged = crate::Logged::Yes;
-            }
-            note_mutation(&m, bucket, MutationKind::FormValue, || {
-                node_label(&h.borrow(), args, 1)
-            });
-            d.mark(bucket, "form", logged);
-            JsValue::Null
-        }),
-    )?;
+    reg.control_writer("__rustkit_dom_value", None, control_value)?;
+    reg.control_writer("__rustkit_dom_indeterminate", Some("indeterminate"), |host, args| {
+        (JsValue::Null, control_indeterminate(host, args))
+    })?;
+    reg.control_writer("__rustkit_dom_checked", Some("checked"), |host, args| {
+        (JsValue::Null, control_checked(host, args))
+    })?;
 
     // With the page's frames that made the request, for the embedder's log
     // (NAV-FORMS): submissions and navigations are rare, so the walk is cheap.
-    let h = host.clone();
-    runtime.register_host_function_with_stack(
+    let h = reg.host.clone();
+    reg.runtime.register_host_function_with_stack(
         "__rustkit_dom_submit",
         3,
         Box::new(move |args, frames| {
@@ -1076,22 +991,17 @@ pub(crate) fn install(
     )?;
 
     // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
-    let h = host.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_stop",
-        0,
-        Box::new(move |_args| {
-            h.borrow_mut().stop_script_navigations();
-            JsValue::Null
-        }),
-    )?;
+    reg.with_host("__rustkit_dom_stop", 0, |h, _| {
+        h.borrow_mut().stop_script_navigations();
+        JsValue::Null
+    })?;
 
     // `navigate(url, replace, kind, policy)`: script asked for another document at this
     // absolute URL, replacing the current history entry or not; `kind` says what
     // asked (`link`, `assign`, `replace`, `reload`, `refresh`); `policy` is a link's
     // own referrer policy, or empty. Nothing navigates here; the embedder takes the request.
-    let h = host.clone();
-    runtime.register_host_function_with_stack(
+    let h = reg.host.clone();
+    reg.runtime.register_host_function_with_stack(
         "__rustkit_dom_navigate",
         4,
         Box::new(move |args, frames| {
@@ -1120,8 +1030,8 @@ pub(crate) fn install(
     // with this absolute `src`; `in_order` when it is not async (it runs
     // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
     // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
-    let h = host.clone();
-    runtime.register_host_function_with_caller(
+    let h = reg.host.clone();
+    reg.runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
         4,
         Box::new(move |args, caller| {
@@ -1150,96 +1060,78 @@ pub(crate) fn install(
     // `set_adopted(gen, id, json)`: CSS text of `node`'s adoptedStyleSheets,
     // a JSON array of strings in array order. An empty string is a disabled
     // sheet. The next layout applies them. Nothing is injected into the tree.
-    let h = host.clone();
-    let d = dirty.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_set_adopted",
-        3,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(node) = host.node(args) else {
-                return JsValue::Null;
-            };
-            let Some(json) = string_arg(args, 2) else {
-                return JsValue::Null;
-            };
-            let Ok(texts) = serde_json::from_str::<Vec<String>>(json) else {
-                return JsValue::Null;
-            };
-            node.set_adopted_styles(texts);
-            // #2950: a shadow root's sheets reach its host's flat subtree only (`:host`, the tree,
-            // `::slotted`): logged on the host. The document's reach the page: no record.
-            let logged = match node.shadow_host() {
-                Some(shadow_host) => log_tree(&host, &shadow_host),
-                None => crate::Logged::No,
-            };
-            d.mark(DomDirty::Style, "sheet", logged);
-            JsValue::Null
-        }),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_set_adopted", 3, |h, d, args| {
+        let host = h.borrow();
+        let Some(node) = host.node(args) else {
+            return JsValue::Null;
+        };
+        let Some(json) = string_arg(args, 2) else {
+            return JsValue::Null;
+        };
+        let Ok(texts) = serde_json::from_str::<Vec<String>>(json) else {
+            return JsValue::Null;
+        };
+        node.set_adopted_styles(texts);
+        // #2950: a shadow root's sheets reach its host's flat subtree only (`:host`, the tree,
+        // `::slotted`): logged on the host. The document's reach the page: no record.
+        let logged = match node.shadow_host() {
+            Some(shadow_host) => log_tree(&host, &shadow_host),
+            None => crate::Logged::No,
+        };
+        d.mark(DomDirty::Style, "sheet", logged);
+        JsValue::Null
+    })?;
 
     // `register_property(name, syntax, inherits, initialValue)`:
     // `CSS.registerProperty()` (css-properties-values-api-1 §3.1). The
     // descriptor is validated here and kept on the document as `@property`
     // text, which the next layout reads after the document's sheets.
     // Answers `''`, or the DOMException name to throw.
-    let h = host.clone();
-    let d = dirty.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_register_property",
-        4,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(document) = host.document.clone() else {
-                return JsValue::String(String::new());
-            };
-            let name = string_arg(args, 0).unwrap_or("");
-            let syntax = string_arg(args, 1).unwrap_or("*");
-            let inherits = matches!(args.get(2), Some(JsValue::Boolean(true)));
-            let initial = string_arg(args, 3);
-            let registration = match rustkit_css::Registration::new(name, syntax, Some(inherits), initial) {
-                Ok(r) => r,
-                Err(e) => return JsValue::String(e.to_string()),
-            };
-            let rule = rustkit_css::registered_property::registration_rule(
-                &registration.name,
-                syntax,
-                inherits,
-                initial,
-            );
-            if !document.register_property(name, rule) {
-                return JsValue::String("InvalidModificationError".into());
-            }
-            d.mark(DomDirty::Style, "sheet", crate::Logged::No);
-            JsValue::String(String::new())
-        }),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_register_property", 4, |h, d, args| {
+        let host = h.borrow();
+        let Some(document) = host.document.clone() else {
+            return JsValue::String(String::new());
+        };
+        let name = string_arg(args, 0).unwrap_or("");
+        let syntax = string_arg(args, 1).unwrap_or("*");
+        let inherits = matches!(args.get(2), Some(JsValue::Boolean(true)));
+        let initial = string_arg(args, 3);
+        let registration = match rustkit_css::Registration::new(name, syntax, Some(inherits), initial) {
+            Ok(r) => r,
+            Err(e) => return JsValue::String(e.to_string()),
+        };
+        let rule = rustkit_css::registered_property::registration_rule(
+            &registration.name,
+            syntax,
+            inherits,
+            initial,
+        );
+        if !document.register_property(name, rule) {
+            return JsValue::String("InvalidModificationError".into());
+        }
+        d.mark(DomDirty::Style, "sheet", crate::Logged::No);
+        JsValue::String(String::new())
+    })?;
 
     // `set_sheet_disabled(gen, id, on)`: an owned sheet's disabled flag.
     // The engine excludes this generation of the style or link sheet.
-    let h = host.clone();
-    let d = dirty.clone();
-    runtime.register_host_function(
-        "__rustkit_dom_set_sheet_disabled",
-        3,
-        Box::new(move |args| {
-            let host = h.borrow();
-            let Some(node) = host.node(args) else {
-                return JsValue::Null;
-            };
-            let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
-                return JsValue::Null;
-            };
-            let on = matches!(args.get(2), Some(JsValue::Boolean(true)));
-            document.set_style_sheet_disabled(&node, on);
-            d.mark(DomDirty::Style, "sheet", crate::Logged::No);
-            JsValue::Null
-        }),
-    )?;
+    reg.with_host_dirty("__rustkit_dom_set_sheet_disabled", 3, |h, d, args| {
+        let host = h.borrow();
+        let Some(node) = host.node(args) else {
+            return JsValue::Null;
+        };
+        let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
+            return JsValue::Null;
+        };
+        let on = matches!(args.get(2), Some(JsValue::Boolean(true)));
+        document.set_style_sheet_disabled(&node, on);
+        d.mark(DomDirty::Style, "sheet", crate::Logged::No);
+        JsValue::Null
+    })?;
 
     // Its listener and handler errors go to the host natives (`__rk`).
-    runtime.install_with_host(wrappers_js())?;
-    shadow::install(runtime, host, dirty)?;
-    node_apis::install(runtime, host)
+    reg.runtime.install_with_host(wrappers_js())?;
+    shadow::install(reg.runtime, host, dirty)?;
+    node_apis::install(reg.runtime, host)
 }
 

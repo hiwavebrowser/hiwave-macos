@@ -100,13 +100,7 @@ impl LayoutBox {
             match self.style.width {
                 Length::Px(px) if px > 0.0 => Some(px),
                 Length::Percent(pct) if pct > 0.0 => Some(pct / 100.0 * container_width),
-                Length::Em(em) if em > 0.0 => {
-                    let font_size = match self.style.font_size {
-                        Length::Px(px) => px,
-                        _ => 16.0,
-                    };
-                    Some(em * font_size)
-                }
+                Length::Em(em) if em > 0.0 => Some(em * self.font_size_px()),
                 _ => None,
             }
         };
@@ -120,13 +114,7 @@ impl LayoutBox {
                 Length::Percent(pct) if pct > 0.0 && containing_block.content.height > 0.0 => {
                     Some(pct / 100.0 * containing_block.content.height)
                 }
-                Length::Em(em) if em > 0.0 => {
-                    let font_size = match self.style.font_size {
-                        Length::Px(px) => px,
-                        _ => 16.0,
-                    };
-                    Some(em * font_size)
-                }
+                Length::Em(em) if em > 0.0 => Some(em * self.font_size_px()),
                 _ => None,
             }
         };
@@ -284,22 +272,8 @@ impl LayoutBox {
         let BoxType::Text(ref text) = self.box_type else {
             return 0.0;
         };
-        let font_size = match self.style.font_size {
-            Length::Px(px) => px,
-            _ => 16.0,
-        };
-        let letter_spacing = match self.style.letter_spacing {
-            Length::Px(px) => px,
-            Length::Em(em) => em * font_size,
-            Length::Rem(rem) => rem * rustkit_css::root_font_px(),
-            _ => 0.0,
-        };
-        let word_spacing = match self.style.word_spacing {
-            Length::Px(px) => px,
-            Length::Em(em) => em * font_size,
-            Length::Rem(rem) => rem * rustkit_css::root_font_px(),
-            _ => 0.0,
-        };
+        let font_size = self.font_size_px();
+        let (letter_spacing, word_spacing) = style_spacing_px(&self.style, font_size);
         measure_text_with_spacing(
             text,
             &self.style.font_family,
@@ -331,26 +305,9 @@ impl LayoutBox {
         containing_block: &Dimensions,
         container_is_definite_zero: bool,
     ) {
-        // Get font size
-        let font_size = match self.style.font_size {
-            Length::Px(px) => px,
-            _ => 16.0,
-        };
-
-        // Get letter-spacing and word-spacing in pixels
-        // CSS "normal" keyword (Auto/Zero) maps to 0.0 via the wildcard
-        let letter_spacing = match self.style.letter_spacing {
-            Length::Px(px) => px,
-            Length::Em(em) => em * font_size,
-            Length::Rem(rem) => rem * rustkit_css::root_font_px(),
-            _ => 0.0,
-        };
-        let word_spacing = match self.style.word_spacing {
-            Length::Px(px) => px,
-            Length::Em(em) => em * font_size,
-            Length::Rem(rem) => rem * rustkit_css::root_font_px(),
-            _ => 0.0,
-        };
+        let font_size = self.font_size_px();
+        // CSS "normal" keyword (Auto/Zero) maps to 0.0 via style_spacing_px
+        let (letter_spacing, word_spacing) = style_spacing_px(&self.style, font_size);
 
         // Use proper text measurement for width with spacing
         let metrics = measure_text_with_spacing(
