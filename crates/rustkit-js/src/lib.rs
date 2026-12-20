@@ -919,9 +919,6 @@ pub struct JsRuntime {
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
     embedder_parses: u64,
-    /// BINDINGS-PARSE-ONCE: whether embedder sources are parsed once per runtime (the default) or
-    /// every time (`HIWAVE_BINDINGS_PARSE_ONCE=0`, the rollback switch and the A/B arm).
-    parse_once: bool,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
@@ -1074,7 +1071,6 @@ impl JsRuntime {
             sources: source_context::ScriptSources::default(),
             source_tap: None,
             embedder_parses: 0,
-            parse_once: std::env::var("HIWAVE_BINDINGS_PARSE_ONCE").ok().as_deref() != Some("0"),
             #[cfg(feature = "boa")]
             kept: Vec::new(),
             kept_owner: next_runtime_id(),
@@ -1861,7 +1857,7 @@ impl JsRuntime {
             // BINDINGS-PARSE-ONCE: the install scripts are parsed once per context; everything
             // else (a host turn carries its arguments in `__a`, the source repeats) is the
             // per-realm function cache's.
-            let function = if install && self.parse_once {
+            let function = if install {
                 self.install_function(wrapped)?
             } else {
                 self.host_function(wrapped, Some(std::path::Path::new(diag::EMBEDDER_PATH)))?
@@ -2088,14 +2084,10 @@ impl JsRuntime {
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
             // BINDINGS-PARSE-ONCE: only an install script (`install_script`) is kept parsed.
-            let embedder = install && self.parse_once;
-            if install && !self.parse_once {
-                self.embedder_parses += 1;
-            }
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {
-                    if embedder {
+                    if install {
                         // BINDINGS-PARSE-ONCE, as in `call_with_host`.
                         boa_engine::Script::parse_shared(source, source_path, &mut self.context).map(|(script, parsed)| {
                             if parsed {
