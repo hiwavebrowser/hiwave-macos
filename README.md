@@ -12,10 +12,7 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 - Loads and renders web pages with RustKit: HTML parsing, CSS, layout, text,
   and GPU drawing through wgpu. Page script, style, layout and loading run
   on a content thread, off the window's thread.
-- Draws its own UI (tabs, address bar, sidebar, panels) with RustKit by
-  default. `HIWAVE_RUSTKIT_CHROME=0` switches the UI back to the system
-  WebView (WRY). So does `HIWAVE_CONTENT_THREAD=0`, because the RustKit UI
-  needs the content thread.
+- Draws its own UI (tabs, address bar, sidebar, panels) with RustKit.
 - Blocks ads and trackers inside the engine (`hiwave-shield`, built on
   Brave's `adblock-rust`). No extension needed.
 - Sends referrers with `strict-origin-when-cross-origin` by default, as
@@ -36,9 +33,6 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
   on an interpreter (wasmi).
 - **No JIT.** JavaScript runs in Boa's bytecode interpreter. This is the
   main reason the speed benchmarks below are far behind Chrome.
-- **Cookies are not saved to disk.** The app keeps cookies in memory, so they
-  are gone when it quits. An encrypted on-disk store (`hiwave-profile`)
-  exists but is not wired into the app yet.
 - **Not on Windows or Linux.** This repository builds for macOS only.
 
 ## Test results
@@ -111,12 +105,11 @@ Build features of `hiwave-app`:
 
 | Feature | Default | What it does |
 |---|---|---|
-| `rustkit` | on | The RustKit engine and wgpu (macOS only) |
+| `rustkit` | on | Compatibility no-op feature (RustKit is always enabled on macOS) |
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
-Runtime switches (environment variables): `HIWAVE_RUSTKIT_CHROME=0`,
-`HIWAVE_CONTENT_THREAD=0`, `HIWAVE_NESTED_CONTEXTS=1`,
-`HIWAVE_WEBASSEMBLY=1`.
+Runtime switches (environment variables): `HIWAVE_CONTENT_THREAD=0`,
+`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`.
 
 ## Tests
 

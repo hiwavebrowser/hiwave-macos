@@ -2602,7 +2602,6 @@ dependencies = [
  "url",
  "urlencoding",
  "wgpu 24.0.5",
- "wry",
 ]
 
 [[package]]

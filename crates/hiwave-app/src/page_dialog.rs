@@ -121,10 +121,10 @@ pub(crate) fn answer(kind: DialogKind, first: bool, field: Option<String>) -> Di
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 pub(crate) use sheet::pump;
 
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 // objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this
 // toolchain no longer knows (as in rustkit-viewhost's macos_accessibility.rs).
 #[allow(unexpected_cfgs)]

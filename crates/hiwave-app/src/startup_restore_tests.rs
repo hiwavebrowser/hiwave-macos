@@ -30,7 +30,7 @@ impl ChromeUi for Chrome {
         self.0.borrow_mut().push(js.to_string());
         Ok(())
     }
-    fn place(&self, _rect: wry::Rect) {}
+    fn place(&self, _rect: crate::Rect) {}
 }
 
 /// An app state as a launch with a saved session leaves it: the restored tab active.

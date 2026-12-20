@@ -131,7 +131,7 @@ impl<V: ChromeUi> ChromeUi for CoalescedChrome<V> {
         }
     }
 
-    fn place(&self, rect: wry::Rect) {
+    fn place(&self, rect: crate::Rect) {
         self.view.place(rect)
     }
 
@@ -162,7 +162,7 @@ mod tests {
             self.0.borrow_mut().push(js.to_string());
             Ok(())
         }
-        fn place(&self, _rect: wry::Rect) {}
+        fn place(&self, _rect: crate::Rect) {}
     }
 
     fn state(dir: &std::path::Path) -> Arc<Mutex<crate::AppState>> {
@@ -279,7 +279,7 @@ mod tests {
                 self.0.borrow_mut().push(js.to_string());
                 if self.1.get() { Err("not up".into()) } else { Ok(()) }
             }
-            fn place(&self, _rect: wry::Rect) {}
+            fn place(&self, _rect: crate::Rect) {}
         }
         let log = Rc::new(RefCell::new(Vec::new()));
         let chrome = CoalescedChrome::new(Failing(Rc::clone(&log), std::cell::Cell::new(true)), true);

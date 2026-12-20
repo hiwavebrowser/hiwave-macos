@@ -1599,7 +1599,7 @@ impl RustKitView {
     }
 
     /// Set bounds (WRY compatibility method).
-    pub fn wry_set_bounds(&self, rect: wry::Rect) -> Result<(), String> {
+    pub fn wry_set_bounds(&self, rect: crate::Rect) -> Result<(), String> {
         use rustkit_viewhost::Bounds;
         let bounds = Bounds::new(
             rect.position.to_logical::<f64>(1.0).x as i32,
