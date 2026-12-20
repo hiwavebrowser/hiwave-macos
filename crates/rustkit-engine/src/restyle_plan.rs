@@ -627,6 +627,9 @@ thread_local! {
     pub(crate) static SPLICES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Splices a `boxes-verify` build found different from the full build beside them, for tests.
     pub(crate) static SPLICE_MISMATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// FORCED-EMPTY-SET: reads boxes-verify laid out fresh instead of answering from the last
+    /// forced layout, and compared (tests).
+    pub(crate) static ANSWERS_VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static RETAINED_STYLES_TEST: std::cell::Cell<Option<RetainedStyles>> = const { std::cell::Cell::new(None) };
 }
 
@@ -638,6 +641,12 @@ pub(crate) static SPLICE_DIFFERENCES: std::sync::atomic::AtomicUsize = std::sync
 /// as an error, `Kept box tree: the splice differs from a full build`, with the running `total`.
 pub fn splice_differences() -> usize {
     SPLICE_DIFFERENCES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// FORCED-EMPTY-SET: reads on this thread that boxes-verify compared with a fresh layout (tests).
+#[cfg(test)]
+pub(crate) fn answers_verified_for_test() -> usize {
+    ANSWERS_VERIFIED.with(std::cell::Cell::get)
 }
 
 /// Splices `boxes-verify` builds on this thread found different from a full build so far (tests).
