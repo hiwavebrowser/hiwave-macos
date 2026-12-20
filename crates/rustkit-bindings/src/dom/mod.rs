@@ -50,16 +50,38 @@ pub(crate) use host_fns::install;
 pub(crate) use types::PendingGeometry;
 #[cfg(test)]
 pub(crate) use query::named_walks;
+#[cfg(test)]
+pub(crate) use types::{scrolling_chain_ids, FORCED_LAYOUTS_PER_TASK};
 use controls::control_record;
 use dirty_reach::{log_tree, rendered_connected};
 use mutate::{adopt_template_contents, is_valid_name, note_mutation};
 use node_info::{id_list, node_id, string_arg};
 
+/// Wrapper prototypes, the identity cache, and the `document` read
 /// surface. `__rk.domReset(gen)` rebinds it to a new document.
-#[cfg(test)]
-pub(crate) const WRAPPERS_JS_FOR_TESTS: &str = WRAPPERS_JS;
-
-const WRAPPERS_JS: &str = include_str!("wrappers.js");
+///
+/// Assembled once per process into a single IIFE from the modular JS files
+/// under `dom/js/` so all sections share the same lexical scope and every
+/// realm parses the script at most once (`binding_parse_once_tests`).
+pub(crate) fn wrappers_js() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE
+        .get_or_init(|| {
+            [
+                include_str!("js/01_prelude_events_registry.js"),
+                include_str!("js/02_slots_interfaces_media.js"),
+                include_str!("js/03_node_element_mutation.js"),
+                include_str!("js/04_forms_adjacent_classlist.js"),
+                include_str!("js/05_geometry_computed_style.js"),
+                include_str!("js/06_inline_style.js"),
+                include_str!("js/07_selectors_range_selection.js"),
+                include_str!("js/08_hittest_resources_input.js"),
+                include_str!("js/09_event_target_doc_bridges.js"),
+            ]
+            .concat()
+        })
+        .as_str()
+}
 
 #[cfg(test)]
 mod tests;

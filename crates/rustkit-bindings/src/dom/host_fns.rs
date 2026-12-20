@@ -6,7 +6,7 @@ use super::node_info::{box_hit, id_list, node_id, node_info, number_arg, string_
 use super::query::{first_with_id, has_id_like, is_connected, named_lookup, query_id_anchor, query_walk};
 use super::serialize::{is_descendant, is_html_element};
 use super::types::{scrolling_chain_ids, CssAnimationControl, StyleScope};
-use super::{node_apis, shadow, WRAPPERS_JS};
+use super::{node_apis, shadow, wrappers_js};
 use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
@@ -1238,7 +1238,7 @@ pub(crate) fn install(
     )?;
 
     // Its listener and handler errors go to the host natives (`__rk`).
-    runtime.install_with_host(WRAPPERS_JS)?;
+    runtime.install_with_host(wrappers_js())?;
     shadow::install(runtime, host, dirty)?;
     node_apis::install(runtime, host)
 }
