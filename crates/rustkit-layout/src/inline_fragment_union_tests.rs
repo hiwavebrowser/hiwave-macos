@@ -436,7 +436,7 @@ fn paint_seats_every_line_where_the_fragment_rule_puts_it() {
 /// So: the paint path must CALL the shared rule, not agree with it.
 #[test]
 fn paint_calls_the_fragment_rule_rather_than_restating_it() {
-    let src = include_str!("lib.rs");
+    let src = include_str!("paint/text.rs");
     let start = src
         .find("fn render_text(&mut self, layout_box: &LayoutBox)")
         .expect("render_text moved or was renamed; this guard must follow it");
