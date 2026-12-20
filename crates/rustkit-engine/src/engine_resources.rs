@@ -601,6 +601,7 @@ impl Engine {
     }
 
     /// The viewport and DPR an image source is selected for in `view`.
+    #[cfg(test)]
     pub(crate) fn image_env(&self, viewport: Option<(f32, f32)>) -> image_source::Env {
         image_env_of(&self.config, viewport)
     }
@@ -609,6 +610,7 @@ impl Engine {
 
 impl Engine {
 
+    #[cfg(test)]
     pub(crate) fn discover_images(&self, document: &Document, base_url: Option<&Url>) -> Vec<(String, Url)> {
         Self::img_elements(document, base_url, &self.image_env(None))
             .into_iter()

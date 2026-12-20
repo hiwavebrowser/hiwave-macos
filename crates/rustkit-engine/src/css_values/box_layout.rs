@@ -281,18 +281,12 @@ thread_local! {
 
 /// Holds `UA_CONTROL_BORDER` for one element's cascade and restores the
 /// previous value on drop (every return path, and a nested cascade).
-pub(crate) struct UaControlBorderScope(bool);
+pub(crate) struct UaControlBorderScope(#[allow(dead_code)] TlsCellGuard<bool>);
 
 impl UaControlBorderScope {
     pub(crate) fn enter(tag_name: &str) -> Self {
         let control = matches!(&*lower_tag(tag_name), "input" | "textarea" | "button" | "select");
-        Self(UA_CONTROL_BORDER.with(|c| c.replace(control)))
-    }
-}
-
-impl Drop for UaControlBorderScope {
-    fn drop(&mut self) {
-        UA_CONTROL_BORDER.with(|c| c.set(self.0));
+        Self(TlsCellGuard::replace(&UA_CONTROL_BORDER, control))
     }
 }
 

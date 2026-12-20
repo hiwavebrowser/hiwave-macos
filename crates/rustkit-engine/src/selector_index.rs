@@ -162,7 +162,7 @@ thread_local! {
 /// is styled. Dropping it (also on unwind) restores the previous one. The
 /// filter only answers for that slice and its suffixes, which are borrowed
 /// for the scope's whole life, so it can't describe a different chain.
-pub(crate) struct AncestorFilterScope(Option<CascadeAncestors>);
+pub(crate) struct AncestorFilterScope(#[allow(dead_code)] TlsRefCellGuard<Option<CascadeAncestors>>);
 
 impl AncestorFilterScope {
     pub(crate) fn install(ancestors: &[Ancestor]) -> Self {
@@ -171,14 +171,7 @@ impl AncestorFilterScope {
             len: ancestors.len(),
             filter: Default::default(),
         };
-        AncestorFilterScope(ANCESTOR_FILTER.with(|c| c.replace(Some(entry))))
-    }
-}
-
-impl Drop for AncestorFilterScope {
-    fn drop(&mut self) {
-        let previous = self.0.take();
-        ANCESTOR_FILTER.with(|c| *c.borrow_mut() = previous);
+        Self(TlsRefCellGuard::replace(&ANCESTOR_FILTER, Some(entry)))
     }
 }
 
@@ -445,17 +438,11 @@ thread_local! {
 
 /// Turns the `:indeterminate` / `:default` marks on for its lifetime (or off), then puts the previous
 /// setting back.
-pub(crate) struct FormStateScope(bool);
+pub(crate) struct FormStateScope(#[allow(dead_code)] TlsCellGuard<bool>);
 
 impl FormStateScope {
     pub(crate) fn enter(on: bool) -> Self {
-        FormStateScope(FORM_STATE_ON.with(|f| f.replace(on)))
-    }
-}
-
-impl Drop for FormStateScope {
-    fn drop(&mut self) {
-        FORM_STATE_ON.with(|f| f.set(self.0));
+        Self(TlsCellGuard::replace(&FORM_STATE_ON, on))
     }
 }
 
@@ -678,18 +665,11 @@ thread_local! {
 }
 
 /// Sets [`RELATIONAL_NODE`] for its lifetime and puts the previous one back.
-pub(crate) struct RelationalNodeScope(Option<Rc<Node>>);
+pub(crate) struct RelationalNodeScope(#[allow(dead_code)] TlsRefCellGuard<Option<Rc<Node>>>);
 
 impl RelationalNodeScope {
     pub(crate) fn enter(node: Option<Rc<Node>>) -> Self {
-        RelationalNodeScope(RELATIONAL_NODE.with(|n| n.replace(node)))
-    }
-}
-
-impl Drop for RelationalNodeScope {
-    fn drop(&mut self) {
-        let previous = self.0.take();
-        RELATIONAL_NODE.with(|n| *n.borrow_mut() = previous);
+        Self(TlsRefCellGuard::replace(&RELATIONAL_NODE, node))
     }
 }
 
