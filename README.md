@@ -33,6 +33,9 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
   on an interpreter (wasmi).
 - **No JIT.** JavaScript runs in Boa's bytecode interpreter. This is the
   main reason the speed benchmarks below are far behind Chrome.
+- **Cookies are not saved to disk.** The app keeps cookies in memory, so they
+  are gone when it quits. An encrypted on-disk store (`hiwave-profile`)
+  exists but is not wired into the app yet.
 - **Not on Windows or Linux.** This repository builds for macOS only.
 
 ## Test results

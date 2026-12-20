@@ -54,8 +54,6 @@ HERE = pathlib.Path(__file__).resolve().parent
 PAGES = HERE / "pages"
 NEW_TAB_URL = "hiwave://newtab"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-# The RustKit chrome is the app's default on macOS (CH3.A5a); a check that
-# covers the WebKit chrome (the escape hatch) launches with this.
 # Settle waits for the app's own chrome and content logs.
 # Assertions that fail on the RustKit chrome for a known engine gap, not a
 # regression. They stay FAIL (the exit code does not move); the report labels
