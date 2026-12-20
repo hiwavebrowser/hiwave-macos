@@ -289,18 +289,32 @@ const PROFILE_SUBDIR: &str = "profile";
 const COOKIE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Whether this launch should attach the on-disk cookie profile.
-/// Automated test runs (`HIWAVE_TEST_HOOKS=1` in debug or `test-hooks` builds)
-/// keep cookies in memory so harnesses stay deterministic and never touch the
-/// login Keychain (#1841). Shipped release builds always attach the profile.
-fn should_attach_cookie_profile(test_hooks_env: Option<&str>) -> bool {
-    #[cfg(any(debug_assertions, feature = "test-hooks"))]
-    {
-        test_hooks_env != Some("1")
-    }
-    #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
-    {
-        let _ = test_hooks_env;
-        true
+/// Returns `false` when the user turned off `persist_cookies` in Settings, or
+/// when running under an unattended test/benchmark harness (`HIWAVE_TEST_HOOKS`
+/// or `HIWAVE_TEST_SIDEBAR` present, regardless of value — covering
+/// `tools/real_window/driver.py`, `tools/stress/run.py`,
+/// `tools/latency/lat14_session.py`, `scripts/gate/stages.py`, and
+/// `scripts/hand-session.sh` in both debug and release builds) so harnesses stay
+/// deterministic and never raise a macOS login-Keychain prompt (#1841, #2096).
+fn should_attach_cookie_profile(
+    persist_cookies: bool,
+    test_hooks_env: Option<&str>,
+    test_sidebar_env: Option<&str>,
+) -> bool {
+    persist_cookies && test_hooks_env.is_none() && test_sidebar_env.is_none()
+}
+
+/// Remove the on-disk cookie database and its SQLite sidecar files (`-wal`,
+/// `-shm`) when cookie persistence is turned off.
+fn delete_cookie_profile_files(data_dir: &std::path::Path) {
+    let profile_dir = data_dir.join(PROFILE_SUBDIR);
+    for name in ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"] {
+        let path = profile_dir.join(name);
+        if path.exists() {
+            if let Err(e) = std::fs::remove_file(&path) {
+                warn!(error = %e, file = name, "profile: could not remove cookie file");
+            }
+        }
     }
 }
 
@@ -316,29 +330,77 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
 /// The process-lifetime persistent cookie profile attached to
 /// [`content_cookie_jar`] (PROFILE-PERSISTENCE phase 1, #1844).
 #[cfg(not(test))]
-static COOKIE_PROFILE: std::sync::OnceLock<Option<hiwave_profile::CookieProfile>> = std::sync::OnceLock::new();
+fn cookie_profile_slot() -> &'static std::sync::Mutex<Option<hiwave_profile::CookieProfile>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<hiwave_profile::CookieProfile>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
 
 /// Attach `hiwave-profile` to the shared content cookie jar before the first
 /// content engine is created, restoring persistent cookies from
 /// `<data_dir>/profile/cookies.sqlite` and streaming changes to the writer
-/// thread. If the Keychain or database is unavailable, cookies stay in memory.
+/// thread. If `persist_cookies` is false (Settings toggle), skips attach and
+/// deletes any stored cookie file; if running under an unattended test/bench
+/// harness, leaves cookies memory-only without touching the Keychain or disk.
 #[cfg(not(test))]
-pub(crate) fn init_cookie_profile(data_dir: &std::path::Path) {
-    if !should_attach_cookie_profile(std::env::var("HIWAVE_TEST_HOOKS").ok().as_deref()) {
+pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: bool) {
+    let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
+    let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
+    if !persist_cookies {
+        if test_hooks.is_none() && test_sidebar.is_none() {
+            delete_cookie_profile_files(data_dir);
+        }
+        return;
+    }
+    if !should_attach_cookie_profile(persist_cookies, test_hooks.as_deref(), test_sidebar.as_deref()) {
         return;
     }
     let profile_dir = data_dir.join(PROFILE_SUBDIR);
-    COOKIE_PROFILE.get_or_init(|| {
+    let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
         let jar = content_cookie_jar();
-        hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &hiwave_profile::KeychainKey)
-    });
+        *slot = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &hiwave_profile::KeychainKey);
+    }
+}
+
+/// Apply a runtime change to the Settings `persist_cookies` toggle: turning it
+/// off detaches the writer and removes stored cookie files from disk; turning
+/// it back on re-attaches the profile (when not in an unattended harness).
+#[cfg(not(test))]
+pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist_cookies: bool) {
+    let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
+    let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
+    if persist_cookies {
+        if should_attach_cookie_profile(true, test_hooks.as_deref(), test_sidebar.as_deref()) {
+            let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                let jar = content_cookie_jar();
+                let profile_dir = data_dir.join(PROFILE_SUBDIR);
+                *slot = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &hiwave_profile::KeychainKey);
+            }
+        }
+        return;
+    }
+    {
+        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+        let jar = content_cookie_jar();
+        jar.set_observer(Box::new(|_| {}));
+        if let Some(profile) = slot.take() {
+            let _ = profile.flush(COOKIE_FLUSH_TIMEOUT);
+        }
+    }
+    if test_hooks.is_none() && test_sidebar.is_none() {
+        delete_cookie_profile_files(data_dir);
+    }
 }
 
 /// Flush pending persistent cookie writes before process exit (`Drop` does not
-/// run on `static`s at exit). Bounded to [`COOKIE_FLUSH_TIMEOUT`].
+/// run on `static`s at exit). Bounded to [`COOKIE_FLUSH_TIMEOUT`]. Idempotent
+/// when called on both main-window `CloseRequested` and `Event::LoopDestroyed`.
 #[cfg(not(test))]
 pub(crate) fn flush_cookie_profile_on_exit() {
-    if let Some(Some(profile)) = COOKIE_PROFILE.get() {
+    let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(profile) = slot.as_ref() {
         if !profile.flush(COOKIE_FLUSH_TIMEOUT) {
             warn!("profile: cookie flush did not finish cleanly before exit");
         }
@@ -354,7 +416,10 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
 }
 
 #[cfg(test)]
-pub(crate) fn init_cookie_profile(_data_dir: &std::path::Path) {}
+pub(crate) fn init_cookie_profile(_data_dir: &std::path::Path, _persist_cookies: bool) {}
+
+#[cfg(test)]
+pub(crate) fn set_cookie_persistence_enabled(_data_dir: &std::path::Path, _persist_cookies: bool) {}
 
 #[cfg(test)]
 pub(crate) fn flush_cookie_profile_on_exit() {}
@@ -2506,12 +2571,32 @@ mod tests {
     }
 
     #[test]
-    fn should_attach_cookie_profile_skips_test_hooks_in_debug_or_hooks_build() {
-        assert!(should_attach_cookie_profile(None));
-        assert!(should_attach_cookie_profile(Some("0")));
-        assert!(should_attach_cookie_profile(Some("")));
-        let expected_under_hooks = !cfg!(any(debug_assertions, feature = "test-hooks"));
-        assert_eq!(should_attach_cookie_profile(Some("1")), expected_under_hooks);
+    fn should_attach_cookie_profile_respects_setting_and_unattended_lanes() {
+        // Normal user launch with persist_cookies=true attaches.
+        assert!(should_attach_cookie_profile(true, None, None));
+        // Settings toggle off never attaches.
+        assert!(!should_attach_cookie_profile(false, None, None));
+        // Every unattended harness sets HIWAVE_TEST_HOOKS (0 or 1) and/or HIWAVE_TEST_SIDEBAR.
+        assert!(!should_attach_cookie_profile(true, Some("1"), None));
+        assert!(!should_attach_cookie_profile(true, Some("0"), None));
+        assert!(!should_attach_cookie_profile(true, Some("0"), Some("closed")));
+        assert!(!should_attach_cookie_profile(true, Some("0"), Some("open")));
+        assert!(!should_attach_cookie_profile(true, None, Some("closed")));
+        assert!(!should_attach_cookie_profile(true, None, Some("open")));
+    }
+
+    #[test]
+    fn delete_cookie_profile_files_removes_db_and_sidecars() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let profile_dir = dir.path().join(PROFILE_SUBDIR);
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        for name in ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"] {
+            std::fs::write(profile_dir.join(name), b"data").unwrap();
+        }
+        delete_cookie_profile_files(dir.path());
+        for name in ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"] {
+            assert!(!profile_dir.join(name).exists(), "{name} should be deleted");
+        }
     }
 
     /// PROFILE-PERSISTENCE phase 1 wiring: attaching `CookieProfile` to a

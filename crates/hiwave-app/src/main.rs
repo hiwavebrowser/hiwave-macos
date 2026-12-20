@@ -3502,8 +3502,11 @@ fn main() {
     // view is built (PROFILE-PERSISTENCE phase 1, #1844).
     #[cfg(all(target_os = "macos", feature = "rustkit"))]
     {
-        let data_dir = state.lock().unwrap().config.data_dir.clone();
-        webview_rustkit::init_cookie_profile(&data_dir);
+        let (data_dir, persist_cookies) = {
+            let s = state.lock().unwrap();
+            (s.config.data_dir.clone(), s.get_settings().persist_cookies)
+        };
+        webview_rustkit::init_cookie_profile(&data_dir, persist_cookies);
     }
 
     // Track session start
@@ -5918,6 +5921,17 @@ fn main() {
                         // The shield switch may have changed: the toolbar's
                         // shield state follows it (SHIELD-SETTING-UNWIRED).
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        // Cookie persistence toggle (PROFILE-PERSISTENCE):
+                        // turning off detaches the writer and removes saved
+                        // cookies; turning on re-attaches.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        {
+                            let (data_dir, persist_cookies) = {
+                                let s = state_for_events.lock().unwrap();
+                                (s.config.data_dir.clone(), s.get_settings().persist_cookies)
+                            };
+                            webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies);
+                        }
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);

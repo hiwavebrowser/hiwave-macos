@@ -1989,6 +1989,11 @@ pub struct UserSettings {
     /// Shield (ad/tracker blocking) enabled by default
     pub shield_enabled: bool,
 
+    // Privacy / Cookies
+    /// Persist cookies across restarts (PROFILE-PERSISTENCE, default: true)
+    #[serde(default = "default_persist_cookies")]
+    pub persist_cookies: bool,
+
     // Focus Mode
     /// Default focus mode duration in minutes
     pub focus_duration_minutes: u32,
@@ -2011,6 +2016,11 @@ fn default_sidebar_width() -> u32 {
     220
 }
 
+// Serde default function for cookie persistence
+fn default_persist_cookies() -> bool {
+    true
+}
+
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
@@ -2029,6 +2039,9 @@ impl Default for UserSettings {
 
             // Shield
             shield_enabled: true,
+
+            // Privacy / Cookies
+            persist_cookies: true,
 
             // Focus Mode
             focus_duration_minutes: 25,

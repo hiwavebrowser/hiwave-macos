@@ -734,7 +734,20 @@
 
         <!-- Clear Data -->
         <div class="section">
-            <div class="section-title">Clear Browsing Data</div>
+            <div class="section-title">Cookies &amp; Browsing Data</div>
+
+            <div class="setting-row" style="margin-bottom: 1rem;">
+                <div class="setting-label">
+                    <strong>Keep Cookies Across Restarts</strong>
+                    <span>Save persistent site cookies encrypted on disk (turning off deletes saved cookies)</span>
+                </div>
+                <div class="setting-control">
+                    <label class="toggle">
+                        <input type="checkbox" id="persistCookies" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
 
             <div class="clear-options">
                 <label class="checkbox-label">
@@ -928,6 +941,7 @@
             autoShelfDays: document.getElementById('autoShelfDays'),
             newTabUrl: document.getElementById('newTabUrl'),
             shieldEnabled: document.getElementById('shieldEnabled'),
+            persistCookies: document.getElementById('persistCookies'),
             // Focus mode elements
             focusAutoEnabled: document.getElementById('focusAutoEnabled'),
             focusActivationDelay: document.getElementById('focusActivationDelay'),
@@ -1024,6 +1038,7 @@
             elements.autoShelfDays.value = settings.auto_shelf_days || 0;
             elements.newTabUrl.value = settings.new_tab_url || '';
             elements.shieldEnabled.checked = settings.shield_enabled !== false;
+            elements.persistCookies.checked = settings.persist_cookies !== false;
         }
 
         // Focus mode config state
@@ -1163,6 +1178,7 @@
                 auto_shelf_days: parseInt(elements.autoShelfDays.value) || null,
                 new_tab_url: elements.newTabUrl.value,
                 shield_enabled: elements.shieldEnabled.checked,
+                persist_cookies: elements.persistCookies.checked,
                 focus_duration_minutes: currentSettings.focus_duration_minutes || 25,
                 focus_break_minutes: currentSettings.focus_break_minutes || 5,
                 import_prefix_style: currentSettings.import_prefix_style || 'abbreviation',
