@@ -1968,6 +1968,11 @@ fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDirty), &'stat
 /// The per-node record a `write` op makes (the `MutationLog`), read before
 /// the write so `class` and `id` keep their old value. `None` for an op
 /// that writes no connected data (creation, clone) or an unknown node.
+fn holds_sheet_owner(node: &Rc<Node>) -> bool {
+    matches!(node.tag_name().map(str::to_ascii_lowercase).as_deref(), Some("style" | "link"))
+        || node.children().iter().any(holds_sheet_owner)
+}
+
 fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
     let node = host.node_at(args, 2)?;
     let record = |kind, attr: Option<String>, old: Option<String>| MutationRecord {
@@ -2002,7 +2007,12 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         }
         ("setText", NodeType::Text(_) | NodeType::Comment(_)) => Some(record(MutationKind::Text, None, None)),
         // The element's children are replaced.
-        ("setText" | "setHTML" | "setInnerText", _) => Some(record(MutationKind::ChildList, None, None)),
+        // A write that replaces every child says in `old` when it takes a `<style>` or `<link>` away: the
+        // old children are gone by flush time, and a sheet leaving body restyles the whole page.
+        ("setText" | "setHTML" | "setInnerText", _) => {
+            let held_sheet = node.children().iter().any(holds_sheet_owner);
+            Some(record(MutationKind::ChildList, None, held_sheet.then(|| "sheet".to_string())))
+        }
         _ => None,
     }
 }
@@ -3335,7 +3345,8 @@ pub(crate) fn install(
             // A scope the bound document's walk does not reach (a flat frame's document, whose
             // nodes sit apart from the root's tree) is searched through its own subtree: the
             // walk below would find the root's elements and drop them all as not under it.
-            // IFRAME-BLANK-DOC-HEAD.
+            // IFRAME-BLANK-DOC-HEAD. A detached element or a fragment's child takes the same
+            // path (jQuery 1.8's support test; DETACHED-SUBTREE-QUERIES).
             if matches!(string_arg(args, 2), Some("tag" | "class")) && !is_connected(&scope, document) {
                 let tag = string_arg(args, 2) == Some("tag");
                 let mut under = Vec::new();

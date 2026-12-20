@@ -18,6 +18,7 @@ import argparse
 import datetime
 import json
 import os
+import platform
 import shlex
 import shutil
 import statistics
@@ -54,7 +55,7 @@ def steady(iteration_ms):
 
 
 def run_one(command, path, timeout):
-    argv = [a.replace("{file}", path) for a in shlex.split(command)]
+    argv = [a.replace("{file}", path) for a in shlex.split(command, posix=(os.name != "nt"))]
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -75,13 +76,14 @@ def run_one(command, path, timeout):
 
 
 def record(workload, engine, result, sha):
+    uname = platform.uname()
     line = {
         "schema": 1,
         "workload": workload,
         "engine": engine,
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git": sha,
-        "host": {"cpus": os.cpu_count(), "os": os.uname().release, "machine": os.uname().machine},
+        "host": {"cpus": os.cpu_count(), "os": uname.release, "machine": uname.machine},
     }
     if "error" in result:
         line["error"] = result["error"]
@@ -90,6 +92,12 @@ def record(workload, engine, result, sha):
         line.update({"iterations": len(its), "iteration_ms": its, "steady_ms": steady(its)})
         if isinstance(result.get("work_counters"), dict):
             line["work_counters"] = result["work_counters"]
+        if isinstance(result.get("load_work_counters"), dict):
+            line["load_work_counters"] = result["load_work_counters"]
+        if "gc_final_live_bytes" in result and (
+            result["gc_final_live_bytes"] is None or isinstance(result["gc_final_live_bytes"], int)
+        ):
+            line["gc_final_live_bytes"] = result["gc_final_live_bytes"]
     return line
 
 
