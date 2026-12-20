@@ -1003,7 +1003,7 @@ impl Client {
         let status = response.status();
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
-            response_headers.insert(name.clone(), value.clone());
+            response_headers.append(name.clone(), value.clone());
         }
 
         let mut recv = response.into_body();
@@ -1209,7 +1209,7 @@ image/avif,image/webp,*/*;q=0.8",
                         HeaderName::try_from(name.trim()),
                         HeaderValue::try_from(value.trim()),
                     ) {
-                        response_headers.insert(n, v);
+                        response_headers.append(n, v);
                     }
                 }
             }
@@ -1952,7 +1952,7 @@ impl Client {
                     HeaderName::try_from(name.trim()),
                     HeaderValue::try_from(value.trim()),
                 ) {
-                    headers.insert(n, v);
+                    headers.append(n, v);
                 }
             }
         }
@@ -2119,6 +2119,62 @@ mod tests {
             default.cookie_jar().is_none(),
             "the builder default is off until cookie_store(true)"
         );
+    }
+
+    #[test]
+    fn multiple_set_cookie_response_headers_are_all_preserved_and_stored() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\n\
+                     Set-Cookie: first=1; Max-Age=3600; Path=/\r\n\
+                     Set-Cookie: second=2; Path=/\r\n\
+                     Set-Cookie: third=3; HttpOnly; Path=/\r\n\
+                     Content-Length: 2\r\n\
+                     Connection: close\r\n\r\nok"
+                );
+            }
+        });
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/login")).unwrap();
+        let client = ClientBuilder::new().cookie_store(true).build().expect("client");
+
+        // Regular HTTP/1.1 response: all three Set-Cookie headers preserved and stored in jar.
+        let resp = rt.block_on(client.get(url.as_str())).expect("get");
+        let set_cookies: Vec<&str> = resp
+            .headers
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(set_cookies.len(), 3, "all Set-Cookie headers must be preserved: {set_cookies:?}");
+        let jar = client.cookie_jar().expect("jar");
+        assert_eq!(
+            jar.header_for(&url, false).as_deref(),
+            Some("first=1; second=2; third=3")
+        );
+
+        // Streaming HTTP/1.1 response: all three Set-Cookie headers preserved.
+        let stream_resp = rt.block_on(client.get_streaming(url.as_str())).expect("streaming");
+        let stream_cookies: Vec<&str> = stream_resp
+            .headers
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(stream_cookies.len(), 3, "streaming must preserve all Set-Cookie headers: {stream_cookies:?}");
     }
 
     #[test]
