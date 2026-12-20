@@ -30,7 +30,7 @@
 //! are cancelled) and its bytes.
 //!
 //! Step 3 (§3.2, §3.3): when the engine has a [`MediaBackend`] (the main-thread
-//! `MediaHost`, feature `media-avf`), an element whose metadata is in gets a player
+//! `MediaHost`, always compiled on macOS), an element whose metadata is in gets a player
 //! there: `Create`, then `Load` over a feed of the same bytes, which the element keeps
 //! fetching by range as the player reads. The host answers with snapshots, drained at
 //! each live turn ([`MediaElements::tick_host`]): a failed item is

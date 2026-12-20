@@ -12,10 +12,18 @@
 //! (`docs/diagnostics/2026-11-19/media_frame_cft148.json`, from
 //! `tools/parity_oracle/media_frame_log.mjs`): a paused video that never played shows
 //! frame 0, whose colour Chrome's decoder gives as (233, 0, 2) for an encoded
-//! (255, 0, 0). Run with `cargo test -p rustkit-media --features media-avf --test media_host`.
+//! (255, 0, 0). Run with `cargo test -p rustkit-media --test media_host`.
 
-#![cfg(target_os = "macos")]
+#[cfg(not(target_os = "macos"))]
+fn main() {}
 
+#[cfg(target_os = "macos")]
+fn main() {
+    macos::run();
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
 use bytes::Bytes;
 use rustkit_media::avf::{Feed, MediaSource, CHUNK};
 use rustkit_media::avf_host::AvfHost;
@@ -353,7 +361,7 @@ fn destroy_while_playing_frees_the_resource(host: &Arc<AvfHost>) {
 
 type Case = (&'static str, fn(&Arc<AvfHost>));
 
-fn main() {
+pub(super) fn run() {
     let cases: Vec<Case> = vec![
         ("create_and_load_are_answered", create_and_load_are_answered),
         (
@@ -417,4 +425,5 @@ fn main() {
         .expect("the engine thread");
     // The main thread drains the main queue, where the host runs.
     objc2_core_foundation::CFRunLoop::run();
+}
 }
