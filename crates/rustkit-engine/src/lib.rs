@@ -321,22 +321,29 @@ mod focus_pseudo;
 mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
+#[path = "tests/selection_tests.rs"]
 mod selection_tests;
 #[cfg(test)]
+#[path = "tests/background_longhand_order_tests.rs"]
 mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/box_splice_style_tests.rs"]
 mod box_splice_style_tests;
 #[cfg(test)]
+#[path = "tests/button_background_tests.rs"]
 mod button_background_tests;
 #[cfg(test)]
+#[path = "tests/text_transform_layout_tests.rs"]
 mod text_transform_layout_tests;
 mod drag_drop;
 mod tab_focus;
 mod select_popup;
 mod select_popup_engine;
 #[cfg(test)]
+#[path = "tests/select_popup_engine_tests.rs"]
 mod select_popup_engine_tests;
 #[cfg(test)]
+#[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
 mod style_paint_check;
@@ -345,8 +352,10 @@ mod forced_reuse;
 mod background_patch;
 mod root_restyle;
 #[cfg(test)]
+#[path = "tests/restyle_invalidation_tests.rs"]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/incremental_layout_tests.rs"]
 mod incremental_layout_tests;
 mod window_scroll;
 pub use window_scroll::{WheelFrame, WheelStep, WindowScroll};
@@ -357,8 +366,10 @@ pub use painted_region::{painted_boxes, BACKDROP_COVER};
 /// The display list's rect, for `painted_boxes` (CH3.A3b).
 pub use rustkit_layout::Rect as PaintRect;
 #[cfg(test)]
+#[path = "tests/painted_region_tests.rs"]
 mod painted_region_tests;
 #[cfg(test)]
+#[path = "tests/transparent_frame_tests.rs"]
 mod transparent_frame_tests;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use presenter::WindowSurface;
@@ -429,14 +440,19 @@ pub use frame_stages::{
 mod work_counters;
 pub use work_counters::{work_counters, work_counters_final_collection, WorkCounters};
 #[cfg(test)]
+#[path = "tests/send_bounds_tests.rs"]
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_commit_tests.rs"]
 mod frame_commit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_log_tests.rs"]
 mod frame_log_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/wgate_engine_tests.rs"]
 mod wgate_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_stages_tests.rs"]
 mod frame_stages_tests;
 mod diagnostics;
 pub use diagnostics::{
@@ -444,12 +460,16 @@ pub use diagnostics::{
     DEFAULT_MAX_ELEMENTS, STYLE_PROPERTIES,
 };
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/diagnostics_tests.rs"]
 mod diagnostics_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/dialogs_tests.rs"]
 mod dialogs_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/nav_initiator_metadata_tests.rs"]
 mod nav_initiator_metadata_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
 pub use inspector_page::{
@@ -457,6 +477,7 @@ pub use inspector_page::{
     INSPECTOR_DIFF_SCHEMA, INSPECTOR_PAGE_TEMPLATE,
 };
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inspector_page_tests.rs"]
 mod inspector_page_tests;
 mod devtools;
 pub use devtools::{
@@ -465,6 +486,7 @@ pub use devtools::{
     DEVTOOLS_TREE_DEPTH, DEVTOOLS_TREE_MAX_NODES, RULE_SOURCES_UNAVAILABLE,
 };
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/devtools_tests.rs"]
 mod devtools_tests;
 mod devtools_service;
 pub use devtools_service::{
@@ -472,12 +494,14 @@ pub use devtools_service::{
     DevtoolsCounters,
 };
 #[cfg(test)]
+#[path = "tests/consent_click_tests.rs"]
 mod consent_click_tests;
 use presenter::Presenter;
 use relayout_cause::{time_stage, PendingCauses, Stage};
 mod shadow_tree;
 mod canvas_paint;
 #[cfg(test)]
+#[path = "tests/canvas_frame_cost_tests.rs"]
 mod canvas_frame_cost_tests;
 mod container_query;
 pub use relayout_cause::{CauseCounts, RelayoutCause, RelayoutStats, StageMs};
@@ -491,289 +515,428 @@ mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
+#[path = "tests/script_net_tests.rs"]
 mod script_net_tests;
 #[cfg(test)]
+#[path = "tests/script_net_t7_tests.rs"]
 mod script_net_t7_tests;
 #[cfg(test)]
+#[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
 #[cfg(test)]
+#[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
 #[cfg(test)]
+#[path = "tests/frame_parent_repaint_tests.rs"]
 mod frame_parent_repaint_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_release_tests.rs"]
 mod frame_release_tests;
 #[cfg(test)]
+#[path = "tests/frames_sync_blank_tests.rs"]
 mod frames_sync_blank_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_round_tests.rs"]
 mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/clock_at_present_tests.rs"]
 mod clock_at_present_tests;
 mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
+#[path = "tests/window_error_event_tests.rs"]
 mod window_error_event_tests;
 #[cfg(test)]
+#[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
 #[cfg(test)]
+#[path = "tests/frame_stage_timer_tests.rs"]
 mod frame_stage_timer_tests;
 #[cfg(test)]
+#[path = "tests/frame_sandbox_tests.rs"]
 mod frame_sandbox_tests;
 #[cfg(test)]
+#[path = "tests/inspector_tests.rs"]
 mod inspector_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inspector_engine_tests.rs"]
 mod inspector_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/console_file_tests.rs"]
 mod console_file_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inspector_network_tests.rs"]
 mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/relayout_cause_engine_tests.rs"]
 mod relayout_cause_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/data_attr_write_tests.rs"]
 mod data_attr_write_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/decode_pool_tests.rs"]
 mod decode_pool_tests;
 mod nav_cancel;
 pub use nav_cancel::NavCanceller;
 use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/load_cancel_tests.rs"]
 mod load_cancel_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/load_turns_tests.rs"]
 mod load_turns_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/live_pacing_tests.rs"]
 mod live_pacing_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_rate_tests.rs"]
 mod frame_rate_tests;
 #[cfg(test)]
+#[path = "tests/live_clock_tests.rs"]
 mod live_clock_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_stream_tests.rs"]
 mod script_stream_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/error_page_script_tests.rs"]
 mod error_page_script_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/resource_url_log_tests.rs"]
 mod resource_url_log_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/font_face_src_tests.rs"]
 mod font_face_src_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_submit_entries_engine_tests.rs"]
 mod form_submit_entries_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_data_form_engine_tests.rs"]
 mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/module_rejection_engine_tests.rs"]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/redirect_base_tests.rs"]
 mod redirect_base_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_loading_tests.rs"]
 mod script_loading_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_net_engine_tests.rs"]
 mod script_net_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/worker_url_e2e_tests.rs"]
 mod worker_url_e2e_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_module_tests.rs"]
 mod script_module_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_display_tests.rs"]
 mod css_display_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/computed_display_tests.rs"]
 mod computed_display_tests;
 #[cfg(test)]
+#[path = "tests/empty_block_box_tests.rs"]
 mod empty_block_box_tests;
 #[cfg(test)]
+#[path = "tests/clamp_height_tests.rs"]
 mod clamp_height_tests;
 #[cfg(test)]
+#[path = "tests/inline_size_ignored_tests.rs"]
 mod inline_size_ignored_tests;
 #[cfg(test)]
+#[path = "tests/aspect_ratio_width_tests.rs"]
 mod aspect_ratio_width_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/attr_write_style_tests.rs"]
 mod attr_write_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/pseudo_custom_props_var_tests.rs"]
 mod pseudo_custom_props_var_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/keyframes_opacity_tests.rs"]
 mod keyframes_opacity_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flight_recorder_tests.rs"]
 mod flight_recorder_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/float_margin_tests.rs"]
 mod float_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/ua_em_margin_tests.rs"]
 mod ua_em_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/ua_heading_font_size_tests.rs"]
 mod ua_heading_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/ua_control_margin_tests.rs"]
 mod ua_control_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/var_uses_part_tests.rs"]
 mod var_uses_part_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/wrapped_span_strut_tests.rs"]
 mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/ch_font_size_tests.rs"]
 mod ch_font_size_tests;
 #[cfg(test)]
+#[path = "tests/font_cascade_tests.rs"]
 mod font_cascade_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_child_computed_style_tests.rs"]
 mod svg_child_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_shape_visual_rect_tests.rs"]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_use_box_tests.rs"]
 mod svg_use_box_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/sync_xhr_tests.rs"]
 mod sync_xhr_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_mid_line_tests.rs"]
 mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/window_event_path_tests.rs"]
 mod window_event_path_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/window_open_tests.rs"]
 mod window_open_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/window_frame_element_tests.rs"]
 mod window_frame_element_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/window_stop_tests.rs"]
 mod window_stop_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_remeasure_tests.rs"]
 mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/emoji_presentation_fallback_tests.rs"]
 mod emoji_presentation_fallback_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/inline_block_scroll_baseline_tests.rs"]
 mod inline_block_scroll_baseline_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/inline_content_area_tests.rs"]
 mod inline_content_area_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/inline_flex_baseline_tests.rs"]
 mod inline_flex_baseline_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/float_in_items_tests.rs"]
 mod float_in_items_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/cleared_float_width_tests.rs"]
 mod cleared_float_width_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/dom1_attr_order_hit_tests.rs"]
 mod dom1_attr_order_hit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/str8_web_api_tests.rs"]
 mod str8_web_api_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/spd1_key_click_tests.rs"]
 mod spd1_key_click_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lay2_fixed_containing_block_tests.rs"]
 mod lay2_fixed_containing_block_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/html1_noscript_tests.rs"]
 mod html1_noscript_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/html1_noscript_serialize_tests.rs"]
 mod html1_noscript_serialize_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/html2_noscript_owner_document_tests.rs"]
 mod html2_noscript_owner_document_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/spd3_range_rects_tests.rs"]
 mod spd3_range_rects_tests;
 // Menlo: the expected rects are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/wrapped_inline_align_tests.rs"]
 mod wrapped_inline_align_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/ro_hidden_target_tests.rs"]
 mod ro_hidden_target_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/root_class_paint_tests.rs"]
 mod root_class_paint_tests;
 // Menlo: the expected boxes are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/root_rem_tests.rs"]
 mod root_rem_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/root_rem_cross_view_tests.rs"]
 mod root_rem_cross_view_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/rule_index_part_tests.rs"]
 mod rule_index_part_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/svg2_svg_geometry_events_tests.rs"]
 mod svg2_svg_geometry_events_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/r1_stack_pins_tests.rs"]
 mod r1_stack_pins_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/whl1_trusted_wheel_tests.rs"]
 mod whl1_trusted_wheel_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/whl2_discrete_wheel_tests.rs"]
 mod whl2_discrete_wheel_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/whl3_wheel_sequence_tests.rs"]
 mod whl3_wheel_sequence_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/grid_item_final_width_tests.rs"]
 mod grid_item_final_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/icon_box_shrink_tests.rs"]
 mod icon_box_shrink_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/idle_turns_tests.rs"]
 mod idle_turns_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/stretched_row_height_tests.rs"]
 mod stretched_row_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/select_height_tests.rs"]
 mod select_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/input_height_tests.rs"]
 mod input_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/input_width_tests.rs"]
 mod input_width_tests;
 #[cfg(test)]
+#[path = "tests/intrinsic_relative_width_tests.rs"]
 mod intrinsic_relative_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/set5_input_content_width_tests.rs"]
 mod set5_input_content_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/inline_line_pitch_tests.rs"]
 mod inline_line_pitch_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/opacity_value_tests.rs"]
 mod opacity_value_tests;
 #[cfg(test)]
+#[path = "tests/aspect_ratio_apply_tests.rs"]
 mod aspect_ratio_apply_tests;
 #[cfg(test)]
+#[path = "tests/color_shorthand_keep_tests.rs"]
 mod color_shorthand_keep_tests;
 #[cfg(test)]
+#[path = "tests/depth_perspective_refuse_tests.rs"]
 mod depth_perspective_refuse_tests;
 #[cfg(test)]
+#[path = "tests/detached_query_tests.rs"]
 mod detached_query_tests;
 #[cfg(test)]
+#[path = "tests/outline_apply_tests.rs"]
 mod outline_apply_tests;
 #[cfg(test)]
+#[path = "tests/computed_read_unit_tests.rs"]
 mod computed_read_unit_tests;
 #[cfg(test)]
+#[path = "tests/fetch_referrer_policy_tests.rs"]
 mod fetch_referrer_policy_tests;
 #[cfg(test)]
+#[path = "tests/redirect_url_tests.rs"]
 mod redirect_url_tests;
 #[cfg(test)]
+#[path = "tests/request_dest_headers_tests.rs"]
 mod request_dest_headers_tests;
 #[cfg(test)]
+#[path = "tests/late_sheet_slot_tests.rs"]
 mod late_sheet_slot_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/adopted_sheets_tests.rs"]
 mod adopted_sheets_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/named_collections_engine_tests.rs"]
 mod named_collections_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/element_internals_engine_tests.rs"]
 mod element_internals_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/xpath_engine_tests.rs"]
 mod xpath_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/unhandled_rejection_engine_tests.rs"]
 mod unhandled_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/unicode_range_web_font_tests.rs"]
 mod unicode_range_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/video_poster_box_tests.rs"]
 mod video_poster_box_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/style_media_disabled_tests.rs"]
 mod style_media_disabled_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/sheet_reuse_tests.rs"]
 mod sheet_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_fresh_layout_tests.rs"]
 mod script_fresh_layout_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/load_geometry_read_tests.rs"]
 mod load_geometry_read_tests;
 #[cfg(test)]
+#[path = "tests/load_virtual_frame_tests.rs"]
 mod load_virtual_frame_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/forced_layout_cause_tests.rs"]
 mod forced_layout_cause_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/forced_layout_reuse_tests.rs"]
 mod forced_layout_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_item_child_max_height_tests.rs"]
 mod flex_item_child_max_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/forced_subtree_build_tests.rs"]
 mod forced_subtree_build_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_item_paint_order_tests.rs"]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/fixed_zindex_paint_order_tests.rs"]
 mod fixed_zindex_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lifted_clip_tests.rs"]
 mod lifted_clip_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hit_test_cost_tests.rs"]
 mod hit_test_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/query_scope_tests.rs"]
 mod query_scope_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/range_hit_tests.rs"]
 mod range_hit_tests;
 #[cfg(test)]
+#[path = "tests/content_string_tests.rs"]
 mod content_string_tests;
 #[cfg(test)]
+#[path = "tests/html_element_ancestor_tests.rs"]
 mod html_element_ancestor_tests;
 #[cfg(test)]
+#[path = "tests/is_complex_argument_tests.rs"]
 mod is_complex_argument_tests;
 /// The CSS generic family keywords: written bare they name the generic, quoted a family.
 const GENERIC_FONT_FAMILIES: &[&str] = &[
@@ -865,383 +1028,569 @@ fn serialize_font_family_list(stored: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "tests/ancestor_attribute_query_tests.rs"]
 mod ancestor_attribute_query_tests;
 #[cfg(test)]
+#[path = "tests/annex_b_tests.rs"]
 mod annex_b_tests;
 #[cfg(test)]
+#[path = "tests/font_family_serialization_tests.rs"]
 mod font_family_serialization_tests;
 #[cfg(test)]
+#[path = "tests/match_media_tests.rs"]
 mod match_media_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/max_content_line_break_tests.rs"]
 mod max_content_line_break_tests;
 #[cfg(test)]
+#[path = "tests/computed_content_tests.rs"]
 mod computed_content_tests;
 mod computed_read;
 pub(crate) mod image_source;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/image_source_engine_tests.rs"]
 mod image_source_engine_tests;
 #[cfg(test)]
+#[path = "tests/computed_read_tests.rs"]
 mod computed_read_tests;
 #[cfg(test)]
+#[path = "tests/style_attr_declaration_tests.rs"]
 mod style_attr_declaration_tests;
 #[cfg(test)]
+#[path = "tests/style_string_brace_tests.rs"]
 mod style_string_brace_tests;
 #[cfg(test)]
+#[path = "tests/canvas_context_tests.rs"]
 mod canvas_context_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_path2d_tests.rs"]
 mod canvas_path2d_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_path2d_cost_tests.rs"]
 mod canvas_path2d_cost_tests;
 #[cfg(test)]
+#[path = "tests/canvas_pixels_tests.rs"]
 mod canvas_pixels_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/capture_exact_glyphs_tests.rs"]
 mod capture_exact_glyphs_tests;
 #[cfg(test)]
+#[path = "tests/canvas_gpu_screen_tests.rs"]
 mod canvas_gpu_screen_tests;
 #[cfg(test)]
+#[path = "tests/flex_percent_cross_tests.rs"]
 mod flex_percent_cross_tests;
 #[cfg(test)]
+#[path = "tests/flex_cross_size_tests.rs"]
 mod flex_cross_size_tests;
 #[cfg(test)]
+#[path = "tests/flex_fit_content_tests.rs"]
 mod flex_fit_content_tests;
 #[cfg(test)]
+#[path = "tests/empty_declaration_tests.rs"]
 mod empty_declaration_tests;
 #[cfg(test)]
+#[path = "tests/inner_text_style_tests.rs"]
 mod inner_text_style_tests;
 #[cfg(test)]
+#[path = "tests/control_percent_height_tests.rs"]
 mod control_percent_height_tests;
 #[cfg(test)]
+#[path = "tests/flex_hidden_gap_tests.rs"]
 mod flex_hidden_gap_tests;
 #[cfg(test)]
+#[path = "tests/flex_column_definite_height_tests.rs"]
 mod flex_column_definite_height_tests;
 #[cfg(test)]
+#[path = "tests/percent_height_chain_tests.rs"]
 mod percent_height_chain_tests;
 #[cfg(test)]
+#[path = "tests/computed_pseudo_tests.rs"]
 mod computed_pseudo_tests;
 #[cfg(test)]
+#[path = "tests/css_display_apply_tests.rs"]
 mod css_display_apply_tests;
 #[cfg(test)]
+#[path = "tests/display_inherit_apply_tests.rs"]
 mod display_inherit_apply_tests;
 #[cfg(test)]
+#[path = "tests/border_medium_apply_tests.rs"]
 mod border_medium_apply_tests;
 #[cfg(test)]
+#[path = "tests/appearance_apply_tests.rs"]
 mod appearance_apply_tests;
 #[cfg(test)]
+#[path = "tests/pointer_reads_has_tests.rs"]
 mod pointer_reads_has_tests;
 #[cfg(test)]
+#[path = "tests/pointer_reads_lat20_tests.rs"]
 mod pointer_reads_lat20_tests;
 #[cfg(test)]
+#[path = "tests/border_shorthand_no_style_apply_tests.rs"]
 mod border_shorthand_no_style_apply_tests;
 #[cfg(test)]
+#[path = "tests/transform_parse_pure_tests.rs"]
 mod transform_parse_pure_tests;
 #[cfg(test)]
+#[path = "tests/individual_translate_parse_tests.rs"]
 mod individual_translate_parse_tests;
 #[cfg(test)]
+#[path = "tests/author_svg_stroke_tests.rs"]
 mod author_svg_stroke_tests;
 #[cfg(test)]
+#[path = "tests/pseudo_display_none_tests.rs"]
 mod pseudo_display_none_tests;
 #[cfg(test)]
+#[path = "tests/positioned_paint_order_tests.rs"]
 mod positioned_paint_order_tests;
 #[cfg(test)]
+#[path = "tests/abspos_percent_height_image_tests.rs"]
 mod abspos_percent_height_image_tests;
 #[cfg(test)]
+#[path = "tests/accessibility_tests.rs"]
 mod accessibility_tests;
 #[cfg(test)]
+#[path = "tests/flex_abspos_static_position_tests.rs"]
 mod flex_abspos_static_position_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/mm_count_change_tests.rs"]
 mod mm_count_change_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/observer_tick_skip_tests.rs"]
 mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/offscreen_animation_frame_tests.rs"]
 mod offscreen_animation_frame_tests;
 #[cfg(test)]
+#[path = "tests/offset_parent_tests.rs"]
 mod offset_parent_tests;
 #[cfg(test)]
+#[path = "tests/details_tests.rs"]
 mod details_tests;
 #[cfg(test)]
+#[path = "tests/aspect_ratio_tests.rs"]
 mod aspect_ratio_tests;
 #[cfg(test)]
+#[path = "tests/relative_offset_tests.rs"]
 mod relative_offset_tests;
 #[cfg(test)]
+#[path = "tests/checked_sibling_tests.rs"]
 mod checked_sibling_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_attr_var_tests.rs"]
 mod svg_attr_var_tests;
 #[cfg(test)]
+#[path = "tests/svg_background_clip_tests.rs"]
 mod svg_background_clip_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_scroll_tests.rs"]
 mod script_scroll_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/resize_coalesce_tests.rs"]
 mod resize_coalesce_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_percent_basis_tests.rs"]
 mod flex_percent_basis_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_pplx_centering_tests.rs"]
 mod flex_pplx_centering_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_aspect_ratio_tests.rs"]
 mod flex_aspect_ratio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/render_on_change_tests.rs"]
 mod render_on_change_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/image_budget_tests.rs"]
 mod image_budget_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/image_load_event_tests.rs"]
 mod image_load_event_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/scroll_paints_first_tests.rs"]
 mod scroll_paints_first_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/scroll_repaint_probe_tests.rs"]
 mod scroll_repaint_probe_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/scroll_after_yielded_load_tests.rs"]
 mod scroll_after_yielded_load_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/feed_reveal_trigger_tests.rs"]
 mod feed_reveal_trigger_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/web_animations_tests.rs"]
 mod web_animations_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/web_storage_tests.rs"]
 mod web_storage_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_tests.rs"]
 mod css_transitions_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_colors_tests.rs"]
 mod css_transitions_colors_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_individual_transforms_tests.rs"]
 mod css_transitions_individual_transforms_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_sizes_tests.rs"]
 mod css_transitions_sizes_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_visibility_tests.rs"]
 mod css_transitions_visibility_tests;
 #[cfg(test)]
+#[path = "tests/css_var_depth_tests.rs"]
 mod css_var_depth_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/custom_property_resolution_tests.rs"]
 mod custom_property_resolution_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_property_tests.rs"]
 mod css_transitions_property_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/registered_transition_fastpath_tests.rs"]
 mod registered_transition_fastpath_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_lists_tests.rs"]
 mod css_transitions_lists_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_grid_tests.rs"]
 mod css_transitions_grid_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_computed_paint_tests.rs"]
 mod svg_computed_paint_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_custom_props_memo_tests.rs"]
 mod svg_custom_props_memo_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_gradient_fill_tests.rs"]
 mod svg_gradient_fill_tests;
 #[cfg(test)]
+#[path = "tests/block_in_inline_tests.rs"]
 mod block_in_inline_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/block_replaced_margin_tests.rs"]
 mod block_replaced_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_svg_paint_tests.rs"]
 mod css_transitions_svg_paint_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_box_tests.rs"]
 mod media_box_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_controls_tests.rs"]
 mod media_controls_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_load_tests.rs"]
 mod media_load_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_fetch_tests.rs"]
 mod media_fetch_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_host_tests.rs"]
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_attach_tests.rs"]
 mod media_mse_attach_tests;
 // AAC through AVFoundation (`Media::mse_audio`, `rustkit_media::audio_sync`): macOS only.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/media_mse_audio_tests.rs"]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_frame_tests.rs"]
 mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_mse_play_tests.rs"]
 mod media_mse_play_tests;
 // macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/media_mse_switch_tests.rs"]
 mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/replaced_float_avoid_tests.rs"]
 mod replaced_float_avoid_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_control_float_avoid_tests.rs"]
 mod form_control_float_avoid_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/anim_read_jump_tests.rs"]
 mod anim_read_jump_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_transitions_cost_tests.rs"]
 mod css_transitions_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/border_radius_computed_tests.rs"]
 mod border_radius_computed_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_animations_tests.rs"]
 mod css_animations_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_timeline_tests.rs"]
 mod css_timeline_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/paint_only_animation_tests.rs"]
 mod paint_only_animation_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/layout_per_frame_tests.rs"]
 mod layout_per_frame_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_restyle_tests.rs"]
 mod script_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lat19_animation_rect_read_tests.rs"]
 mod lat19_animation_rect_read_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lat22_forced_read_build_tests.rs"]
 mod lat22_forced_read_build_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lazy_computed_style_tests.rs"]
 mod lazy_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hidden_box_model_tests.rs"]
 mod hidden_box_model_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hidden_tiles_build_tests.rs"]
 mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/paint_only_web_font_tests.rs"]
 mod paint_only_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/paint_style_read_tests.rs"]
 mod paint_style_read_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/animation_layer_reset_tests.rs"]
 mod animation_layer_reset_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/pseudo_animation_tests.rs"]
 mod pseudo_animation_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/chrome_bridge_tests.rs"]
 mod chrome_bridge_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/waapi_layer_tests.rs"]
 mod waapi_layer_tests;
 #[cfg(test)]
+#[path = "tests/wasm_engine_tests.rs"]
 mod wasm_engine_tests;
 #[cfg(test)]
+#[path = "tests/clock_live_timer_tests.rs"]
 mod clock_live_timer_tests;
 #[cfg(test)]
+#[path = "tests/clock_flag_tests.rs"]
 mod clock_flag_tests;
 mod animations;
 mod registered_props;
 mod custom_properties;
 #[cfg(test)]
+#[path = "tests/ancestor_attribute_tests.rs"]
 mod ancestor_attribute_tests;
 #[cfg(test)]
+#[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/attr_value_escape_tests.rs"]
 mod attr_value_escape_tests;
 #[cfg(test)]
+#[path = "tests/css_has_tests.rs"]
 mod css_has_tests;
 #[cfg(test)]
+#[path = "tests/container_query_tests.rs"]
 mod container_query_tests;
 #[cfg(test)]
+#[path = "tests/subgrid_tests.rs"]
 mod subgrid_tests;
 #[cfg(test)]
+#[path = "tests/cq_units_tests.rs"]
 mod cq_units_tests;
 #[cfg(test)]
+#[path = "tests/is_complex_selector_tests.rs"]
 mod is_complex_selector_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/nav_forms2_tests.rs"]
 mod nav_forms2_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/nav_state_reset_tests.rs"]
 mod nav_state_reset_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/live_turn_budget_tests.rs"]
 mod live_turn_budget_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/clipboard_edit_tests.rs"]
 mod clipboard_edit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/app_bridge_tests.rs"]
 mod app_bridge_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/deep_relayout_cost_tests.rs"]
 mod deep_relayout_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_input_tests.rs"]
 mod text_input_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_control_select_tests.rs"]
 mod text_control_select_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/leaving_input_tests.rs"]
 mod leaving_input_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/letter_spacing_break_tests.rs"]
 mod letter_spacing_break_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/letter_spacing_edges_tests.rs"]
 mod letter_spacing_edges_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/live_timer_slice_tests.rs"]
 mod live_timer_slice_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/clock_chain_live_tests.rs"]
 mod clock_chain_live_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inserted_script_live_tests.rs"]
 mod inserted_script_live_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/vm_interrupt_tests.rs"]
 mod vm_interrupt_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/layout_memo_exact_tests.rs"]
 mod layout_memo_exact_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/layout_once_tests.rs"]
 mod layout_once_tests;
 #[cfg(test)]
+#[path = "tests/loop_limit_tests.rs"]
 mod loop_limit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/sort_comparator_tests.rs"]
 mod sort_comparator_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/navigation_release_tests.rs"]
 mod navigation_release_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_budget_tests.rs"]
 mod script_budget_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_fit_content_tests.rs"]
 mod button_fit_content_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_line_height_tests.rs"]
 mod button_line_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_width_tests.rs"]
 mod button_width_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/microtask_cap_tests.rs"]
 mod microtask_cap_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/mm_style_write_tests.rs"]
 mod mm_style_write_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/record_elapsed_tests.rs"]
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_nav_image_wait_tests.rs"]
 mod script_nav_image_wait_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/post_form_referrer_tests.rs"]
 mod post_form_referrer_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/post_navigation_tests.rs"]
 mod post_navigation_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/post_onload_requests_tests.rs"]
 mod post_onload_requests_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/pre_wrap_newline_before_inline_tests.rs"]
 mod pre_wrap_newline_before_inline_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/pre_wrap_newline_inline_end_tests.rs"]
 mod pre_wrap_newline_inline_end_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_action_url_tests.rs"]
 mod form_action_url_tests;
 #[cfg(test)]
+#[path = "tests/form_empty_submit_tests.rs"]
 mod form_empty_submit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/glyph_atlas_overflow_tests.rs"]
 mod glyph_atlas_overflow_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/outline_tests.rs"]
 mod outline_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/monospace_size_tests.rs"]
 mod monospace_size_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/glyph_phase_tests.rs"]
 mod glyph_phase_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/text_coverage_tests.rs"]
 mod text_coverage_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/vector_clip_tests.rs"]
 mod vector_clip_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/vertical_align_text_top_tests.rs"]
 mod vertical_align_text_top_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_control_decoration_tests.rs"]
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/color_space_syntax_tests.rs"]
 mod color_space_syntax_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/polygon_transform_tests.rs"]
 mod polygon_transform_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/fixed_under_scroll_tests.rs"]
 mod fixed_under_scroll_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/render_no_clone_tests.rs"]
 mod render_no_clone_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/layer_frame_time_tests.rs"]
 mod layer_frame_time_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hover_miss_label_tests.rs"]
 mod hover_miss_label_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hover_restyle_tests.rs"]
 mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_paint_state_tests.rs"]
 mod svg_paint_state_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/focus_pseudo_tests.rs"]
 mod focus_pseudo_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_setter_calls_tests.rs"]
 mod form_setter_calls_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_title_tests.rs"]
 mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/template_in_head_tests.rs"]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/timer_beacon_wait_tests.rs"]
 mod timer_beacon_wait_tests;
 #[cfg(test)]
+#[path = "tests/track_size_nesting_tests.rs"]
 mod track_size_nesting_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/dispatch_event_argument_tests.rs"]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/submit_toggle_trusted_tests.rs"]
 mod submit_toggle_trusted_tests;
 
 #[cfg(test)]
@@ -1258,8 +1607,10 @@ pub(crate) fn title_reads() -> u64 {
     TITLE_READS.with(|reads| reads.get())
 }
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hover_after_layout_tests.rs"]
 mod hover_after_layout_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_svg_prepass_tests.rs"]
 mod inline_svg_prepass_tests;
 #[cfg(test)]
 thread_local! {
@@ -1274,170 +1625,253 @@ thread_local! {
     pub(crate) static SVG_PAINT_SELECTOR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/drag_drop_tests.rs"]
 mod drag_drop_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/mouse_surface_tests.rs"]
 mod mouse_surface_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_flexible_row_tests.rs"]
 mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_block_axis_align_tests.rs"]
 mod grid_block_axis_align_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_abspos_tests.rs"]
 mod grid_item_abspos_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/positioned_form_control_tests.rs"]
 mod positioned_form_control_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_control_author_size_tests.rs"]
 mod form_control_author_size_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/form_control_min_max_tests.rs"]
 mod form_control_min_max_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_justify_overflow_tests.rs"]
 mod flex_justify_overflow_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_lone_text_tests.rs"]
 mod grid_item_lone_text_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_min_max_tests.rs"]
 mod grid_item_min_max_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_justify_content_auto_tests.rs"]
 mod grid_justify_content_auto_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_sparse_step1_tests.rs"]
 mod grid_sparse_step1_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/unitless_zero_tests.rs"]
 mod unitless_zero_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/border_medium_tests.rs"]
 mod border_medium_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/border_shorthand_no_style_tests.rs"]
 mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_static_margin_tests.rs"]
 mod abspos_static_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_static_rest_tests.rs"]
 mod abspos_static_rest_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_inline_line_tests.rs"]
 mod abspos_inline_line_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_basis_calc_tests.rs"]
 mod flex_basis_calc_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/gradient_two_position_stop_tests.rs"]
 mod gradient_two_position_stop_tests;
 #[cfg(test)]
+#[path = "tests/grid_in_flex_tests.rs"]
 mod grid_in_flex_tests;
 #[cfg(test)]
+#[path = "tests/grid_item_aspect_ratio_tests.rs"]
 mod grid_item_aspect_ratio_tests;
 #[cfg(test)]
+#[path = "tests/clear_beside_float_tests.rs"]
 mod clear_beside_float_tests;
 #[cfg(test)]
+#[path = "tests/grid_inline_item_percent_tests.rs"]
 mod grid_inline_item_percent_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/has_checked_property_tests.rs"]
 mod has_checked_property_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/rotated_clip_tests.rs"]
 mod rotated_clip_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_auto_repeat_percent_tests.rs"]
 mod grid_auto_repeat_percent_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_flex_percent_tests.rs"]
 mod grid_item_flex_percent_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_viewport_height_tests.rs"]
 mod grid_item_viewport_height_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_percent_block_tests.rs"]
 mod grid_item_percent_block_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_item_percent_padding_tests.rs"]
 mod grid_item_percent_padding_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_percent_height_cyclic_tests.rs"]
 mod grid_percent_height_cyclic_tests;
 #[cfg(test)]
+#[path = "tests/grid_percent_height_indefinite_tests.rs"]
 mod grid_percent_height_indefinite_tests;
 #[cfg(test)]
+#[path = "tests/grid_percent_width_contribution_tests.rs"]
 mod grid_percent_width_contribution_tests;
 #[cfg(test)]
+#[path = "tests/grid_span_calc_tests.rs"]
 mod grid_span_calc_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/image_sizing_matrix_tests.rs"]
 mod image_sizing_matrix_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/indeterminate_default_pseudo_tests.rs"]
 mod indeterminate_default_pseudo_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_maximize_tracks_tests.rs"]
 mod grid_maximize_tracks_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_fit_content_tests.rs"]
 mod grid_fit_content_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_float_tests.rs"]
 mod flex_float_tests;
 #[cfg(test)]
+#[path = "tests/nested_layout_matrix_tests.rs"]
 mod nested_layout_matrix_tests;
 #[cfg(test)]
+#[path = "tests/network_identity_tests.rs"]
 mod network_identity_tests;
 #[cfg(test)]
+#[path = "tests/zero_font_size_tests.rs"]
 mod zero_font_size_tests;
 #[cfg(test)]
+#[path = "tests/zero_size_overflow_clip_tests.rs"]
 mod zero_size_overflow_clip_tests;
 #[cfg(test)]
+#[path = "tests/table_engine_tests.rs"]
 mod table_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/ws_beside_block_replaced_tests.rs"]
 mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/shadow_focus_nav_tests.rs"]
 mod shadow_focus_nav_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/shadow_tree_tests.rs"]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/skip_identical_render_tests.rs"]
 mod skip_identical_render_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/box_sizing_inherit_tests.rs"]
 mod box_sizing_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/display_inherit_tests.rs"]
 mod display_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/element_scroll_tests.rs"]
 mod element_scroll_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/styled_scrollbar_tests.rs"]
 mod styled_scrollbar_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/transform_parse_tests.rs"]
 mod transform_parse_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/transform_rect_tests.rs"]
 mod transform_rect_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/replaced_ratio_tests.rs"]
 mod replaced_ratio_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/visually_hidden_tests.rs"]
 mod visually_hidden_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/wheel_routing_tests.rs"]
 mod wheel_routing_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/work_counters_tests.rs"]
 mod work_counters_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/scroll_into_view_tests.rs"]
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inert_sheet_tests.rs"]
 mod inert_sheet_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inserted_link_tests.rs"]
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/live_turn_panic_tests.rs"]
 mod live_turn_panic_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lend_safe_point_tests.rs"]
 mod lend_safe_point_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/link_sheet_cssom_tests.rs"]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/link_sheet_order_tests.rs"]
 mod link_sheet_order_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_paint_sheet_order_tests.rs"]
 mod svg_paint_sheet_order_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/sticky_scroll_tests.rs"]
 mod sticky_scroll_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/sticky_flex_grid_tests.rs"]
 mod sticky_flex_grid_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/sticky_table_paint_tests.rs"]
 mod sticky_table_paint_tests;
 #[cfg(test)]
+#[path = "tests/flex_shorthand_tests.rs"]
 mod flex_shorthand_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/lazy_geometry_tests.rs"]
 mod lazy_geometry_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/snapshot_stage_tests.rs"]
 mod snapshot_stage_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/feed_fill_paint_tests.rs"]
 mod feed_fill_paint_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/backdrop_filter_tests.rs"]
 mod backdrop_filter_tests;
 #[cfg(test)]
+#[path = "tests/beacon_tests.rs"]
 mod beacon_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/box_shadow_blur_tests.rs"]
 mod box_shadow_blur_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/clip_path_shape_tests.rs"]
 mod clip_path_shape_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_global_lexical_tests.rs"]
 mod script_global_lexical_tests;
 use rustkit_net::policy::FetchPolicy;
 use rustkit_net::{LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
