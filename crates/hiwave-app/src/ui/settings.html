@@ -736,19 +736,6 @@
         <div class="section">
             <div class="section-title">Cookies &amp; Browsing Data</div>
 
-            <div class="setting-row" style="margin-bottom: 1rem;">
-                <div class="setting-label">
-                    <strong>Keep Cookies Across Restarts</strong>
-                    <span>Save persistent site cookies encrypted on disk (turning off deletes saved cookies)</span>
-                </div>
-                <div class="setting-control">
-                    <label class="toggle">
-                        <input type="checkbox" id="persistCookies" checked>
-                        <span class="toggle-slider"></span>
-                    </label>
-                </div>
-            </div>
-
             <div class="clear-options">
                 <label class="checkbox-label">
                     <input type="checkbox" id="clearHistory">
@@ -769,6 +756,19 @@
             </div>
             <button class="btn btn-danger" id="clearDataBtn" disabled>Clear Selected Data</button>
             <div class="status" id="clearStatus"></div>
+
+            <div class="setting-row" id="persistCookiesRow" style="margin-top: 1rem;">
+                <div class="setting-label">
+                    <strong>Keep Cookies Across Restarts</strong>
+                    <span>Save persistent site cookies encrypted on disk (turning off deletes saved cookies)</span>
+                </div>
+                <div class="setting-control">
+                    <label class="toggle">
+                        <input type="checkbox" id="persistCookies" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
         </div>
 
         <!-- Vault (Password Manager) -->
