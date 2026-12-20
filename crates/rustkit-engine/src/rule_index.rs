@@ -1421,9 +1421,10 @@ pub(crate) fn rule_index_sheets_for_test() -> [usize; 2] {
 /// Installs a rule index for the duration of one layout build. Dropping it
 /// (also on unwind) restores the previous one, so an index can never outlive
 /// the stylesheet slice it describes.
-pub(crate) struct RuleIndexScope(Option<InstalledRuleIndex>);
+pub(crate) struct RuleIndexScope(#[allow(dead_code)] TlsRefCellGuard<Option<InstalledRuleIndex>>);
 
 impl RuleIndexScope {
+    #[cfg(test)]
     pub(crate) fn install(index: RuleIndex) -> Self {
         Self::install_for(index.source, Rc::new(index))
     }
@@ -1431,14 +1432,7 @@ impl RuleIndexScope {
     /// Install `index` for the slice whose `source_of` is `source`. The index
     /// must have been built from the same selectors in the same sheets.
     pub(crate) fn install_for(source: (usize, usize, usize), index: Rc<RuleIndex>) -> Self {
-        RuleIndexScope(RULE_INDEX.with(|c| c.replace(Some((source, index)))))
-    }
-}
-
-impl Drop for RuleIndexScope {
-    fn drop(&mut self) {
-        let previous = self.0.take();
-        RULE_INDEX.with(|c| *c.borrow_mut() = previous);
+        Self(TlsRefCellGuard::replace(&RULE_INDEX, Some((source, index))))
     }
 }
 
@@ -1490,23 +1484,14 @@ pub(crate) fn set_tree_rule_index_off_for_test(off: bool) {
 /// key, names them until the build ends) and the index.
 pub(crate) type TreeRuleIndexEntry = (Rc<Vec<Stylesheet>>, Rc<RuleIndex>);
 
-pub(crate) struct TreeRuleIndexScope(rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>);
+pub(crate) struct TreeRuleIndexScope(
+    #[allow(dead_code)]
+    TlsRefCellGuard<rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>>,
+);
 
 impl TreeRuleIndexScope {
     pub(crate) fn install() -> Self {
         UNINDEXED_CASCADES.with(|c| c.set(0));
-        TreeRuleIndexScope(TREE_RULE_INDEXES.with(|c| std::mem::take(&mut *c.borrow_mut())))
-    }
-}
-
-impl Drop for TreeRuleIndexScope {
-    fn drop(&mut self) {
-        let outer = std::mem::take(&mut self.0);
-        // try_: a panic inside a borrow must not become a double panic.
-        TREE_RULE_INDEXES.with(|c| {
-            if let Ok(mut indexes) = c.try_borrow_mut() {
-                *indexes = outer;
-            }
-        });
+        Self(TlsRefCellGuard::take_default(&TREE_RULE_INDEXES))
     }
 }

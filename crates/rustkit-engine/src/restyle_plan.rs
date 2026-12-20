@@ -22,14 +22,12 @@ pub(crate) enum TreeReuse {
 
 /// `RK_NO_POS` is set. Read once: the walk asks for every box.
 pub(crate) fn positioning_disabled() -> bool {
-    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SET.get_or_init(|| std::env::var("RK_NO_POS").is_ok())
+    env_once!(bool, std::env::var("RK_NO_POS").is_ok())
 }
 
 /// `RK_NO_PSEUDO_POS` is set. Read once, like `positioning_disabled`.
 pub(crate) fn pseudo_positioning_disabled() -> bool {
-    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SET.get_or_init(|| std::env::var("RK_NO_PSEUDO_POS").is_ok())
+    env_once!(bool, std::env::var("RK_NO_PSEUDO_POS").is_ok())
 }
 
 /// A recording build's tree is not kept for the next one: a box in it takes its size from something a reused tree
@@ -739,8 +737,7 @@ pub(crate) fn script_splice_mode() -> ScriptSplice {
     if let Some(mode) = SCRIPT_SPLICE_TEST.with(std::cell::Cell::get) {
         return mode;
     }
-    static MODE: std::sync::OnceLock<ScriptSplice> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
+    env_once!(ScriptSplice, match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
         Some("0") | Some("off") => ScriptSplice::Off,
         Some("verify") => ScriptSplice::Verify,
         _ => ScriptSplice::On,
@@ -909,8 +906,7 @@ thread_local! {
 
 /// LINKS-SLOW part 2, diagnostics only: whether `HIWAVE_LINKS_TRACE` is set (read once).
 pub(crate) fn links_trace_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("HIWAVE_LINKS_TRACE").is_some())
+    env_once!(bool, std::env::var_os("HIWAVE_LINKS_TRACE").is_some())
 }
 
 /// LINKS-SLOW part 2, diagnostics only: the stamps the last pump left (its first live turn's

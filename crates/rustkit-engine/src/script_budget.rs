@@ -497,8 +497,7 @@ impl EngineConfig {
 /// `RUSTKIT_CASCADE_TIMING=1` logs a "Cascade timing" line per layout build
 /// (the cascade-speed trench's instrument). Read once; off by default.
 pub(crate) fn cascade_timing_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("RUSTKIT_CASCADE_TIMING").is_some_and(|v| v != "0"))
+    env_once!(bool, std::env::var_os("RUSTKIT_CASCADE_TIMING").is_some_and(|v| v != "0"))
 }
 
 /// css-text §4.1 "document white space": the characters that collapse under

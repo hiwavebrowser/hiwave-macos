@@ -517,23 +517,11 @@ thread_local! {
 
 /// Names `node` as the element whose children are built inside this scope: a child a retained
 /// memo replays must not be under an element whose style changed (TREE-REUSE a).
-pub(crate) struct RetainParent;
+pub(crate) struct RetainParent(#[allow(dead_code)] TlsVecGuard<rustkit_dom::NodeId>);
 
 impl RetainParent {
     pub(crate) fn enter(node: rustkit_dom::NodeId) -> Self {
-        RETAIN_PARENTS.with(|s| s.borrow_mut().push(node));
-        RetainParent
-    }
-}
-
-impl Drop for RetainParent {
-    fn drop(&mut self) {
-        // try_: a panic inside a borrow must not become a double panic.
-        RETAIN_PARENTS.with(|s| {
-            if let Ok(mut s) = s.try_borrow_mut() {
-                s.pop();
-            }
-        });
+        Self(TlsVecGuard::push(&RETAIN_PARENTS, node))
     }
 }
 

@@ -8,6 +8,7 @@ impl Engine {
     /// order is not a contract between two maps. Attribute values are
     /// emitted verbatim except for `"` — rustkit-svg reads them literally
     /// and does not decode entities.
+    #[cfg(test)]
     pub(crate) fn serialize_svg_subtree(node: &Node) -> String {
         Self::serialize_svg_subtree_with(node, &HashMap::new())
     }
@@ -113,6 +114,7 @@ impl layout_ctx::LayoutCtx {
     /// `inline_svg_markup` with the author paint declarations of
     /// `svg_paint_styles` written in: what the cache, the box build and the
     /// shape index all key and parse, so the three agree.
+    #[cfg(test)]
     pub(crate) fn inline_svg_markup_styled(&self, svg: &Rc<Node>) -> String {
         Engine::inline_svg_markup_with(svg, &self.svg_paint_styles.borrow())
     }
@@ -954,12 +956,14 @@ impl Engine {
     /// references could not resolve. Being part of the markup, the
     /// referenced content is part of the cache key: a sprite sheet inserted
     /// or changed later re-parses the icon.
+    #[cfg(test)]
     pub(crate) fn inline_svg_markup(svg: &Rc<Node>) -> String {
         Self::inline_svg_markup_with(svg, &HashMap::new())
     }
 
     /// `inline_svg_markup`, with author paint declarations written into the
     /// elements `paint` names (`serialize_svg_subtree_with`).
+    #[cfg(test)]
     pub(crate) fn inline_svg_markup_with(svg: &Rc<Node>, paint: &HashMap<usize, SvgPaintStyle>) -> String {
         relayout_cause::count_svg_work(0, 1);
         #[cfg(test)]

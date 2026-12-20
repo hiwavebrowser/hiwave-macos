@@ -27,7 +27,9 @@ use tokio::sync::oneshot;
 use url::Url;
 
 use crate::nav_cancel::NavCanceller;
-use crate::page_protocol::{adopt, coalesce, runs_mid_load};
+use crate::page_protocol::adopt;
+#[cfg(test)]
+use crate::page_protocol::{coalesce, runs_mid_load};
 use crate::devtools_service::{
     ask_console as devtools_ask_console, ask_network as devtools_ask_network, watch as devtools_watch, DevtoolsCount, DevtoolsCounters,
 };
