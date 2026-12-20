@@ -358,7 +358,7 @@ fn content_engine_builder() -> EngineBuilder {
     let builder = EngineBuilder::new();
     // MEDIA-AVF step 3: media players on the main-thread host (AppKit's main thread
     // drains its queue).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     let builder = builder.avfoundation_media(true);
     #[cfg(feature = "test-hooks")]
     let builder = builder.replay_proxy(replay_proxy_from_env());

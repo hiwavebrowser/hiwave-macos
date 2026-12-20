@@ -648,7 +648,7 @@ fn current_time_moves_between_events() {
     );
 }
 
-/// With no player host (the default until `media-avf` is on), play() rejects as before
+/// With no player host (the headless `EngineBuilder` default), play() rejects as before
 /// step 4 and nothing fires.
 #[test]
 fn without_a_host_play_rejects() {

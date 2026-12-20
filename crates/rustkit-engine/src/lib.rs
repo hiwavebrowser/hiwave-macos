@@ -33679,7 +33679,7 @@ pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
     /// MEDIA-AVF step 3 (`avfoundation_media`).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     avf_media: bool,
 }
 
@@ -33689,7 +33689,7 @@ impl EngineBuilder {
         Self {
             config: EngineConfig::default(),
             interceptor: None,
-            #[cfg(all(target_os = "macos", feature = "media-avf"))]
+            #[cfg(target_os = "macos")]
             avf_media: false,
         }
     }
@@ -33825,7 +33825,7 @@ impl EngineBuilder {
     /// MEDIA-AVF step 3: media elements play through AVFoundation, on the main-thread
     /// `MediaHost` (`rustkit_media::avf_host`). The main thread's queue has to drain
     /// (AppKit's does in the app).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     pub fn avfoundation_media(mut self, on: bool) -> Self {
         self.avf_media = on;
         self
@@ -33849,7 +33849,7 @@ impl EngineBuilder {
     }
 
     fn media_backend(&self) -> Option<Arc<dyn rustkit_media::host::MediaBackend>> {
-        #[cfg(all(target_os = "macos", feature = "media-avf"))]
+        #[cfg(target_os = "macos")]
         if self.avf_media {
             return Some(Arc::new(rustkit_media::avf_host::AvfHost::new()));
         }
