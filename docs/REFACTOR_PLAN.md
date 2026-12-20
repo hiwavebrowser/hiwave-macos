@@ -1,6 +1,7 @@
 # RustKit refactor plan
 
-**Status:** approved by owner 2026-09-23 · **Author seat:** a dedicated Grok agent (not Prometheus) · **Reviewers:** Prometheus (R1) + Cursor R2 gate bot · **Merger:** Prometheus
+**Status:** approved by owner 2026-09-23 · **Author seat:** a dedicated Grok agent (not Prometheus) · **Reviewers:** Prometheus (R1) + Cursor R2 gate bot · **Merger:** Prometheus  
+**2026-12 execution plan & module map:** See [`docs/plans/MONOLITH_SPLIT_AND_FLAGS_2026-12.md`](plans/MONOLITH_SPLIT_AND_FLAGS_2026-12.md) for the active monolith split (`rustkit-layout`, `rustkit-bindings/dom`, `rustkit-engine`) and feature-flag retirement roadmap.
 
 ## Goal
 

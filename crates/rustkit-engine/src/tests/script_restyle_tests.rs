@@ -570,12 +570,6 @@ fn a_hover_between_script_writes_paints_as_the_full_rebuild() {
     }
 }
 
-/// `RUSTKIT_SCRIPT_RESTYLE` reads as on unless it is `0`; the batch turns the path off with it.
-#[test]
-fn the_production_switch_is_read_from_the_environment() {
-    assert!(script_restyle_enabled() || std::env::var_os("RUSTKIT_SCRIPT_RESTYLE").is_some_and(|v| v == "0"));
-}
-
 /// R1 delta hold: a control's selection moved by script (`setSelectionRange` on the focused field)
 /// in the same task as a paint write. The selection move is in no `MutationLog` record, so the
 /// task is not all in the set the short path trusts: the highlight is painted as the full rebuild

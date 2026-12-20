@@ -358,7 +358,7 @@ fn content_engine_builder() -> EngineBuilder {
     let builder = EngineBuilder::new();
     // MEDIA-AVF step 3: media players on the main-thread host (AppKit's main thread
     // drains its queue).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     let builder = builder.avfoundation_media(true);
     #[cfg(feature = "test-hooks")]
     let builder = builder.replay_proxy(replay_proxy_from_env());
@@ -1261,7 +1261,7 @@ impl RustKitView {
         if self.content.is_some() {
             self.harvest();
             let mark = self.wheel_mark.take();
-            let window = if gesture && !self.app_owned.get() && self.surface.is_some() && rustkit_engine::WindowScroll::enabled() {
+            let window = if gesture && !self.app_owned.get() && self.surface.is_some() {
                 self.latest_commit.borrow_mut().as_mut()
                     .filter(|frame| !stale_nav(self.accepted_nav.get(), frame.nav_generation))
                     .map(|frame| self.window_scroll.borrow_mut().step(
