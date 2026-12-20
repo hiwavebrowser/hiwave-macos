@@ -1165,6 +1165,15 @@ impl LayoutBox {
         // that opens starts at it, so it is aligned with that line.
         let mut pending_oof: Option<usize> = None;
 
+        // `cb.content.height = cursor_y` below is the STATIC POSITION trick
+        // (calculate_block_position stacks a box at cb.y + cb.height), not
+        // the containing block's height — so `bottom: 0` / `inset: 0` on an
+        // abspos child resolves against "content laid out so far". A
+        // `::after { inset: 0 }` cover on a `height: 100px` div holding two
+        // 27px lines came out 54px tall (WPT overflow-wrap-anywhere-001).
+        // Once this box is final, reanchor_absolute_children re-resolves the
+        // child against the real padding box (CSS 2.1 §10.1).
+
         // PRE-WRAP-NEWLINE-AT-INLINE-END: the inline before this child ended with a preserved
         // newline, so this child starts the next line box (`inline_ends_with_preserved_newline`).
         let mut break_after_inline = false;
@@ -1198,12 +1207,31 @@ impl LayoutBox {
             // `bottom`/`inset` are re-resolved against the real padding box
             // by reanchor_absolute_children once this box is final.
             if child.position == Position::Absolute || child.position == Position::Fixed {
-                let mut cb = self.dimensions.clone();
                 // Out-of-flow boxes do not participate in margin collapsing
-                // (CSS 2.1 §8.3.1): static position sits past any pending
-                // sibling margin while leaving the live context intact.
-                // A block-level box closes the open line; an inline-level one
-                // stays on the line, where it would have gone (CH2.B25/B25b).
+                // (CSS 2.1 §8.3.1). The static position is past the pending
+                // sibling margin, materialized here; the box's own top margin
+                // goes on top of it rather than collapsing with it (Chromium:
+                // `<p>` then `margin-top:50px` abspos sits 16 + 50 below the
+                // text, WPT clip-path-rectangle-ref; CH2.B24). A replaced box
+                // never reads a margin context, so it needs the cursor to
+                // carry the margin as well. The live context stays intact for
+                // the next in-flow sibling (an abspos box between two blocks
+                // must not swallow the margin between them).
+                //
+                // An abspos box is blockified, and a block-level box closes
+                // the open line: its static position is below that line box,
+                // not at its top (Chromium 148: after a 20px inline-block
+                // with `margin-bottom:15px`, 39 below the container top, not
+                // 0; CH2.B25). An open line has already taken the pending
+                // margin, so at most one of the two terms is non-zero.
+                //
+                // An abspos box that was inline-level before it was
+                // blockified keeps the place it would have had on the line:
+                // the line's top, after what the line holds so far (Chromium
+                // 148: `ab<span style=position:absolute>` at x 19, y 0, not
+                // below the line), past the floats that narrow the line. The
+                // line's `text-align` moves it with the line (CH2.B25b).
+                let mut cb = self.dimensions.clone();
                 cb.content.height = cursor_y
                     + collapse
                         .as_ref()
@@ -1254,7 +1282,13 @@ impl LayoutBox {
             // CSS 2.1 §9.5.1: a float leaves the flow. Its top is the
             // current line's top (never above an earlier float); it goes
             // as far left/right as the floats already placed allow, moving
-            // down until it fits. The flow cursor does not advance.
+            // down until it fits. The flow cursor does not advance. Before
+            // this, a float laid out at x=0 like a block (left and right
+            // floats alike), so a row of `float:left` items stacked on top
+            // of each other. In the collapse path it is laid out against
+            // throwaway contexts: floats take no part in margin collapsing,
+            // and `layout_float`'s own placement (absolute exclusion rects
+            // measured against a relative width) is replaced by place_float's.
             if child.float != Float::None {
                 let mut cb = self.dimensions.clone();
                 cb.content.height = cursor_y;
@@ -1276,6 +1310,9 @@ impl LayoutBox {
                 // and 8: it may not overlap the line's content).
                 let (old_left, old_width) =
                     floats.line_band(cursor_y, empty_line_height, container_width);
+                // The block before it keeps its margin: the float starts past
+                // the pending margin, and its own does not collapse with it
+                // (CSS 2.1 §8.3.1). The context stays for the next block.
                 let pending_margin = collapse
                     .as_ref()
                     .map_or(0.0, |(margin_ctx, _, _)| margin_ctx.resolve());
@@ -1310,6 +1347,12 @@ impl LayoutBox {
             // first materialize the pending block margin into the cursor —
             // otherwise the preceding block's bottom margin is silently
             // dropped — and must not collapse margins across the line box.
+            // A replaced element (`BoxType::Image`) is inline-level only when it is
+            // displayed inline: a block-level one (`<video style="display:block">`) is
+            // a block box whose margins adjoin its siblings' (Chromium 148; a replaced
+            // box is never empty, so they never collapse through it).
+            // A form control likewise (row FORM-CONTROL-FLOAT-AVOID: Chrome 148
+            // collapses a `display: block` input's top margin with the one before it).
             if let Some((margin_context, _, _)) = collapse.as_mut() {
                 let is_inline_level = is_inline_block
                     || matches!(
@@ -1382,9 +1425,16 @@ impl LayoutBox {
                         BoxType::Inline | BoxType::FormControl(_) | BoxType::Image { .. }
                     ))
                 // IFC Slice B (symmetric join): a fitting text run joins the
-                // line from ANY cursor position, including 0.
+                // line from ANY cursor position, including 0. The old
+                // cursor_x > 0 gate sent the FIRST text sibling down the
+                // block path, so `Some <b>bold</b> text` stacked as
+                // "Some" / "bold text" — half line-model, half leaf-model
+                // (session-3 falsification). Non-fitting text keeps the
+                // block path (wrap or phase-5 split as before).
                 // Under nowrap/pre, text never soft-wraps, so it joins the
-                // line from any cursor position — even past container_width.
+                // line from any cursor position — even past container_width
+                // (e.g. whitespace between inline-blocks in an overflow-x
+                // scroller). Otherwise it flows inline only when it fits.
                 || (matches!(child.box_type, BoxType::Text(_))
                     && (!container_allows_wrap
                         || child.text_single_line_width() <= line_avail - cursor_x));
@@ -1543,7 +1593,9 @@ impl LayoutBox {
                 }
 
                 // Position the child. The cursor addresses the MARGIN box;
-                // the content rect sits margin+border+padding inside it.
+                // the content rect sits margin+border+padding inside it
+                // (dropping border/padding here shifted every decorated
+                // inline-block up-left by border+padding).
                 child.dimensions.content.x = self.dimensions.content.x
                     + line_left
                     + cursor_x
@@ -1559,19 +1611,40 @@ impl LayoutBox {
                 // NON-REPLACED inline (§10.6.1/§10.8.1): the rect is the
                 // content area, but the LINE still advances by the child's
                 // line-height, and the content box sits a half-leading below
-                // the line top.
+                // the line top. Replaced/atomic inlines keep border-box line
+                // sizing. Without the decoupling, shrinking the rect would
+                // collapse every line to font height — the advance and the
+                // report are different quantities.
                 if matches!(child.box_type, BoxType::Inline) {
                     let (_, half_leading) = child.inline_content_area();
+                    // Negative too: the rect sits above its slot when the
+                    // line-height is smaller than the content area.
                     if half_leading != 0.0 {
                         child.shift_inline_content_area(half_leading);
                     }
                     line_height = line_height.max(child.get_line_height());
+                    // The inline's text wrapped onto several line boxes: the
+                    // flow must advance past ALL of them, exactly as the
+                    // phase-5 split below does for a bare text run. Before
+                    // n50 the line advanced by ONE line-height and the next
+                    // block sibling was laid over lines 2..n (`<p><span>long
+                    // text</span></p>` was one line tall; `<pre><code>` six
+                    // lines painted over the following paragraph).
                     let wrapped_pitch = Self::set_wrapped_pitch(child, strut);
                     if let Some((n_lines, last_end, _)) =
                         Self::inline_wrapped_tail(child, self.dimensions.content.x)
                     {
+                        // SET2 (see the split run): the strut union per line.
                         let (own, lh, pitch) =
                             wrapped_pitch.unwrap_or(((0.0, 0.0), line_height, line_height));
+                        // WRAPPED-SPAN-STRUT: SET2 steps the lines by the strut union, but each
+                        // line's baseline is also the LARGER ascent below its top, and the span
+                        // was left at its own half-leading. When the strut reaches higher above
+                        // the baseline than the run's box, the run sits that much lower on every
+                        // line (Chrome for Testing 148: a 12.8px span with line-height 1.5 in a
+                        // 16px Segoe UI block sits 17 - 15 = 2 lower; under Arial the two are
+                        // equal). Only an inline that starts its line: one after other content
+                        // shares a baseline the recorded-lines pass seats.
                         let seat = (strut.0 - own.0).max(0.0);
                         if wrapped_pitch.is_some() && cursor_x == 0.0 && seat > 0.0 {
                             crate::flex::translate_subtree(child, 0.0, seat);
@@ -1601,6 +1674,11 @@ impl LayoutBox {
                         seam = Self::seam_edge(child, true);
                         continue;
                     }
+                    // The atomic inlines inside it are on this line too.
+                    // Not above: wrapped text inside one of them is counted
+                    // there as the inline's own lines, and both together
+                    // made a two-line `inline-block` heading in a link 130
+                    // tall for its 76.
                     line_height = line_height.max(child.tallest_atomic_in_inline());
                 } else {
                     line_height = line_height.max(child_height);
@@ -1609,6 +1687,18 @@ impl LayoutBox {
                 cursor_x += child_width;
                 line_width += child_width;
                 seam = Self::seam_edge(child, true);
+                // vertical-align: top|bottom boxes do not anchor to the
+                // baseline at all (CSS2 §10.8): a top-aligned box hangs from
+                // the line-box top, so a tall one SWALLOWS the strut instead
+                // of stacking above its descent. Extending the strut under
+                // them made every nowrap card row strut_descent too tall —
+                // sticky-scroll's .horizontal-scroll read 156.8 where Chrome
+                // reads 150 (+6.8 = descent + half-leading at line-height
+                // 1.6), and the error cascaded into every later sibling's y.
+                // Every baseline-anchored member raises the line's ascent or
+                // deepens its descent; the line box is their sum, not the
+                // tallest member (n54: `<label>Text:</label><input>` with no
+                // whitespace between built a 19px line for Chrome's 24).
                 let member_extents = match child.float {
                     Float::None => child.line_member_baseline_extents(&self.style),
                     _ => None,
@@ -1651,9 +1741,15 @@ impl LayoutBox {
                     line_width += last_w;
                     line_height = line_height.max(lh);
                 } else {
-                    // B2: closed lines aligned by align_split_close after the loop.
+                    // Line 0 closes the current line box; middle lines are
+                    // full; the LAST line stays open for following content.
+                    // B2: the closed lines are aligned by align_split_close
+                    // after the loop (the open last line is aligned by the
+                    // recorded-lines pass when it eventually closes).
                     split_records.push((line_start_index.unwrap_or(i), i));
-                    // SET2: every line is the union of the strut and the run's box.
+                    // SET2: every line is the union of the strut and the
+                    // run's box, so the middle lines step by that pitch and
+                    // the open last line carries the run's extents.
                     let (own, _, pitch) =
                         Self::set_wrapped_pitch(child, strut).unwrap_or(((0.0, 0.0), lh, lh));
                     let first = (line_extents.0.max(own.0), line_extents.1.max(own.1));
@@ -1701,8 +1797,9 @@ impl LayoutBox {
                 {
                     let margins_before = shared.as_ref().map(|_| margin_context.clone());
                     match (container_is_definite_zero, &child.box_type) {
-                        // Author `width: 0`: block-path text wraps against it.
-                        // Text has no margins to collapse, so bypassing collapse is exact.
+                        // Author `width: 0`: block-path text wraps against it
+                        // (see layout_text_with_zero_wrap). Text has no margins
+                        // to collapse, so bypassing the collapse entry is exact.
                         (true, BoxType::Text(t)) => {
                             let t = t.clone();
                             child.layout_text_with_zero_wrap(t, &cb, true);
@@ -1741,7 +1838,8 @@ impl LayoutBox {
                     shift
                 } else {
                     match (container_is_definite_zero, &child.box_type) {
-                        // Author `width: 0`: block-path text wraps against it.
+                        // Author `width: 0`: block-path text wraps against it
+                        // (see layout_text_with_zero_wrap).
                         (true, BoxType::Text(t)) => {
                             let t = t.clone();
                             child.layout_text_with_zero_wrap(t, &cb, true);
@@ -1783,7 +1881,10 @@ impl LayoutBox {
                         (0.0, container_width),
                     ));
                 }
-                // IFC Slice A: a text run laid on the block path is a single-item line.
+                // IFC Slice A: a text run laid on the block path (a lone or
+                // first text child — the inline gate requires cursor_x > 0)
+                // is a single-item line. Leaves no longer self-align, so
+                // without this record centered headings would go left.
                 if matches!(child.box_type, BoxType::Text(_)) {
                     lines.push((
                         i,
@@ -1796,7 +1897,10 @@ impl LayoutBox {
                 if let Some((margin_context, _, _)) = collapse.as_mut() {
                     // An empty block leaves the flow where it was, its margins all
                     // pending. If clearance moved it, the flow resumes one TOP
-                    // margin above its border edge, with its own two margins pending.
+                    // margin above its border edge, with its own two margins
+                    // pending, so the next box sits at
+                    // `y - top + collapse(top, bottom, next top)` (Chromium 143,
+                    // top and bottom margins set apart, negative ones too).
                     let through = std::mem::take(&mut margin_context.child_collapsed_through);
                     if through && shift > 0.0 {
                         let (top, bottom) =
@@ -1842,8 +1946,9 @@ impl LayoutBox {
             cursor_y += line_advance(line_height, line_below_baseline, line_extents, strut);
         }
 
-        // IFC Slice B2: align the CLOSED lines of each mid-line split before
-        // the recorded-lines pass touches last fragments.
+        // IFC Slice B2: align the CLOSED lines of each mid-line split
+        // (line 0 = prior siblings + first fragment as one unit; middles
+        // per-line) before the recorded-lines pass touches last fragments.
         for (start, end, dx) in line_shifts {
             Self::shift_line_content(&mut self.children[start..end], dx);
         }
@@ -1880,12 +1985,25 @@ impl LayoutBox {
             // Slice C: vertical alignment about the line baseline.
             Self::apply_vertical_align(&mut self.children[start..end], &valign_font);
         }
-        // An inline-level abspos box on no recorded line sits on an empty line
-        // and is aligned as one (CH2.B25b).
+        // An inline-level abspos box on no recorded line (alone, or before a
+        // block or a break) sits on an empty line and is aligned as one
+        // (Chromium 148: alone in a 400px `text-align:center` block, x 200).
         Self::align_lone_inline_oof(&mut self.children, &inline_oof, &line_ranges, text_align);
 
-        // CSS 2.1 §8.3.1: materialize the last in-flow block child's pending
-        // bottom margin when this box does not allow parent-child collapse-through.
+        // CSS 2.1 §8.3.1: the last in-flow block child's bottom margin is
+        // still pending in the context. When this box's own padding-bottom /
+        // border-bottom / definite height blocks parent-child collapse, that
+        // margin belongs INSIDE this box — materialize it into the content
+        // height. (Every padded container was measuring 10px short: the
+        // pending margin was silently dropped on return, and the form-control
+        // bare-height blobs had calibrated themselves against the deficit.)
+        // When collapse-through is allowed (the owner set the flag), the
+        // margin stays pending: layout_block_with_collapse adjoins it to the
+        // owner's own bottom margin. (It used to be silently dropped here —
+        // `ul > li:last-child{margin-bottom:2px}` lost its 2px, and a plain
+        // wrapper's last child lost its 4px on css-selectors.) Contexts
+        // without the flag — flex/grid item re-layouts, closed bottom edges —
+        // keep the margin inside the box, as a formatting root must.
         if let Some((margin_context, _, _)) = collapse {
             if !margin_context.last_child_collapses_through {
                 cursor_y += margin_context.resolve();
@@ -1894,7 +2012,9 @@ impl LayoutBox {
         }
 
         // CSS 2.1 §10.6.7: a box that establishes a formatting context
-        // grows to contain its floats.
+        // grows to contain its floats (the auto height of a floated card
+        // or an `overflow:hidden` row of floated items). Other boxes let
+        // them overflow; a clearfix clears them above.
         if !floats.is_empty()
             && (self.formatting_root || crate::margin_collapse::establishes_bfc(&self.style, self.float))
         {
