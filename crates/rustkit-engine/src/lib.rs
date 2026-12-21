@@ -1296,6 +1296,9 @@ mod app_bridge_tests;
 #[path = "tests/deep_relayout_cost_tests.rs"]
 mod deep_relayout_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/tab_focus_tests.rs"]
+mod tab_focus_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/text_input_tests.rs"]
 mod text_input_tests;
 #[cfg(all(test, feature = "headless"))]
