@@ -139,11 +139,11 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(self.smoke.tests_run(log), 0)
 
     def test_shards_split_by_module_cover_every_test_once(self):
-        names = ["a::x", "a::y", "a::z", "b::x", "b::y", "c::x", "root_test", "d::e::f"]
+        names = ["a::x", "a::y", "a::z", "b::x", "b::y", "c::x", "console", "d::console"]
         parts = self.smoke.partition(names, 3)
-        self.assertEqual(len(parts), 3)
-        self.assertEqual(sum(self.smoke.expected(names, f) for f in parts), len(names))
-        self.assertEqual(sorted(f for p in parts for f in p), ["a::", "b::", "c::", "d::", "root_test"])
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(names))   # every test exactly once
+        self.assertEqual(sorted(len(p) for p in parts), [2, 3, 3])
+        self.assertIn(["a::x", "a::y", "a::z"], parts)   # a module stays together
 
     def test_a_harnessless_target_counts_as_one_test(self):
         log = self.tmp / "w.log"

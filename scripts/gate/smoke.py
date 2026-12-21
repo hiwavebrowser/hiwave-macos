@@ -200,23 +200,15 @@ def lane(a) -> int:
 
 
 def partition(names: list[str], k: int) -> list[list[str]]:
-    """libtest filters for k shards: one per top-level module ("mod::"), or the test's own name at the root,
-    dealt largest group first to the emptiest shard."""
+    """k shards of full test names (run with --exact: a substring filter like `console` matched most of the suite),
+    grouped by top-level module and dealt largest group first to the emptiest shard."""
     groups = {}
     for n in names:
-        groups.setdefault(n.split("::", 1)[0] + "::" if "::" in n else n, []).append(n)
+        groups.setdefault(n.split("::", 1)[0], []).append(n)
     shards = [[] for _ in range(k)]
-    sizes = [0] * k
-    for f, members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
-        i = sizes.index(min(sizes))
-        shards[i].append(f)
-        sizes[i] += len(members)
+    for _, members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        min(shards, key=len).extend(members)
     return [sh for sh in shards if sh]
-
-
-def expected(names: list[str], filters: list[str]) -> int:
-    """How many tests libtest runs for these substring filters (so a shard that ran fewer is caught)."""
-    return sum(1 for n in names if any(f in n for f in filters))
 
 
 def counted(log: Path) -> int:
@@ -258,7 +250,7 @@ def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int
     jobs = []
     for i, filt in enumerate(parts):
         name = "%s-%s-s%d" % (out.name, crate, i)
-        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\ncd %s || exit 4\n%sexec %s %s\n" % (
+        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\ncd %s || exit 4\n%sexec %s --exact %s\n" % (
             name, i + 1, len(parts), crate, shlex.quote(str(pkg_dir)), renv, shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
         (out / (name + ".sh")).write_text(body)
         if i:
@@ -267,7 +259,7 @@ def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int
             tmp.rename(q / (name + ".cmd"))
         jobs.append((name, filt))
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
-        crate, len(names), len(parts), ", ".join(str(expected(names, f)) for _, f in jobs), len(others)))
+        crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
     bad, n, times = [], 0, {}
     local = [jobs[0][0]]
     ts = time.time()
@@ -312,7 +304,7 @@ def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int
         times[name] = (rc, secs)
     for name, filt in jobs:
         rc, secs = times[name]
-        got, want = counted(out / "logs" / (name + ".log")), expected(names, filt)
+        got, want = counted(out / "logs" / (name + ".log")), len(filt)
         say("%s rc %d in %s, %d of %d tests%s" % (name, rc, mins(max(secs, 0)), got, want, " (here)" if name in local else " (lane)"))
         n += got
         if rc:
