@@ -11,10 +11,14 @@
 use super::*;
 use crate::script_net_tests::serve_routes;
 
-/// About nine million callbacks, with a host call every 4096: far longer
-/// than the budgets below, and stoppable at a host call.
+/// 27 billion callbacks, with a host call every 4096 (where `window.spun` is published): hours
+/// of work, and stoppable at a host call. Two levels (nine million) ended in ~1.55 s on a debug
+/// build, a race with the 1.5 s stop below that the spin sometimes won.
 const SPIN: &str = "window.started = true; var spun = 0; var row = new Array(3000).fill(0);
-row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); });";
+window.spinTotal = row.length * row.length * row.length;
+row.forEach(function () { row.forEach(function () { row.forEach(function () {
+spun++; if (spun % 4096 === 0) { window.spun = spun; document.getElementById('p'); } }); }); });
+window.finished = true;";
 
 fn config() -> EngineConfig {
     EngineConfig {
@@ -418,6 +422,24 @@ fn a_callback_that_does_not_end_is_stopped_at_the_stop_not_the_allowance() {
     assert_eq!(over_budget(&engine, view), ["timers"], "{:#?}", engine.script_log(view));
     assert!(took >= std::time::Duration::from_millis(1_400), "stopped at the allowance, not the stop: {took:?}");
     assert!(took < std::time::Duration::from_millis(4_000), "ran on past the stop: {took:?}");
+}
+
+/// The callback above is stopped mid-way, not raced: at the stop it has done a sliver of its work.
+/// With the nine-million-callback spin this failed either way the race went (no stop record, or
+/// a stop after ~97% of the work), whatever the machine's load.
+#[test]
+fn the_callback_that_does_not_end_is_stopped_long_before_it_could_end() {
+    let (mut engine, view) = load(split_config(), timer_page());
+    runtime().block_on(engine.pump_live(view, 60_000));
+    assert_eq!(engine.execute_script(view, "window.finished === undefined").unwrap(), "Boolean(true)", "the spin ended before the stop");
+    assert_eq!(over_budget(&engine, view), ["timers"], "{:#?}", engine.script_log(view));
+    assert_eq!(
+        engine.execute_script(view, "window.spun > 0 && window.spun * 100 < window.spinTotal").unwrap(),
+        "Boolean(true)",
+        "spun {} of {}",
+        engine.execute_script(view, "window.spun").unwrap(),
+        engine.execute_script(view, "window.spinTotal").unwrap()
+    );
 }
 
 /// An input event's listeners get the stop as well.
