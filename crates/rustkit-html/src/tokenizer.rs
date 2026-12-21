@@ -1290,6 +1290,44 @@ mod tests {
         ));
     }
 
+    /// A start tag that ends on `/` at EOF (`<div/`, a truncated response)
+    /// must finish. HTML §13.2.5.40 eof-in-tag ignores the incomplete tag;
+    /// Chrome 157.0.8103.50 `innerHTML` of `<div/`, `<div /`, `<br/` and
+    /// `<img src=a /` is empty. The hang is the bug: the self-closing state
+    /// treated EOF as another character, and before-attribute-name rewound
+    /// a character it had not consumed, so the `/` was read forever.
+    #[test]
+    fn a_solidus_at_eof_does_not_hang_and_drops_the_incomplete_tag() {
+        for html in ["<div/", "<div /", "<br/", "<img src=a /"] {
+            let tokens = tokenize(html).unwrap_or_else(|e| panic!("{html}: {e}"));
+            assert!(
+                tokens.iter().all(|t| !matches!(t, Token::StartTag { .. })),
+                "{html}: eof-in-tag must ignore the incomplete start tag, got {tokens:?}"
+            );
+            assert!(matches!(tokens.last(), Some(Token::Eof)), "{html}: {tokens:?}");
+        }
+    }
+
+    /// An unexpected solidus is reconsumed, so the attribute that follows it
+    /// keeps its first character. Chrome 157.0.8103.50: `<div/id=1>` is
+    /// `id=1`, and `<div/ class=x>` is `class=x`.
+    #[test]
+    fn an_unexpected_solidus_is_reconsumed_as_an_attribute() {
+        let tokens = tokenize("<div/id=1>").unwrap();
+        let Token::StartTag { name, attrs, self_closing } = &tokens[0] else {
+            panic!("Expected StartTag, got {tokens:?}");
+        };
+        assert_eq!(name, "div");
+        assert!(!self_closing);
+        assert_eq!(attrs.get("id").map(String::as_str), Some("1"), "{tokens:?}");
+
+        let tokens = tokenize("<div/ class=x>").unwrap();
+        let Token::StartTag { attrs, .. } = &tokens[0] else {
+            panic!("Expected StartTag, got {tokens:?}");
+        };
+        assert_eq!(attrs.get("class").map(String::as_str), Some("x"), "{tokens:?}");
+    }
+
     #[test]
     fn test_attributes() {
         let tokens = tokenize("<div id=\"test\" class=\"foo\"></div>").unwrap();
