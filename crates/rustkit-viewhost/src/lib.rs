@@ -367,7 +367,7 @@ pub fn is_tab_cycle_chord(mac_keycode: u16, ctrl: bool, cmd: bool, alt: bool) ->
 }
 
 thread_local! {
-    /// A claimed Ctrl+Tab's Tab release is still to come (main thread).
+    /// A claimed Ctrl+Tab's Tab release is still to come (main thread). One flag for every window.
     static TAB_UP_OWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

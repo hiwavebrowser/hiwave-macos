@@ -3776,7 +3776,9 @@ class Driver:
         return bool(self.app.wait_log(self.ACTIVATE_IPC, 3, log_from))
 
     def vt_shows(self, c, name, i):
-        """Whether a capture now shows tab i's colour over at least a fifth of the window (None: no capture)."""
+        """Whether a capture now shows tab i's colour over at least a fifth of the window (None: no capture,
+        which the caller counts as a failure). screencapture takes ~100 ms itself, so 0/16 ms frames are not
+        measurable this way: the checks capture ~50 ms (two tabs) or 250 ms (twelve) after activate_tab."""
         f = self.frame(c, name, self.VT_COLOURS)
         if f is None:
             return None
@@ -3820,11 +3822,13 @@ class Driver:
             if k == 20:
                 focus_mark = self.fixture.mark()
             time.sleep(0.05)
-            if self.vt_shows(c, "s%02d" % k, i) is False:
-                wrong.append((k, i))
+            shown = self.vt_shows(c, "s%02d" % k, i)
+            if not shown:
+                wrong.append((k, i, "no capture" if shown is None else "other colour"))
             time.sleep(0.3)
         self.expect(c, "every Ctrl+Tab sent activate_tab", not missed, str(missed))
-        self.expect(c, "every switch showed the tab's own colour", not wrong, str(wrong))
+        self.expect(c, "every switch showed the tab's own colour in a capture ~50 ms after activate_tab", not wrong,
+                    str(wrong))
         fetched = self.fixture.seen("/vt_tab.html", mark)
         self.expect(c, "neither page was fetched again", not fetched, str(fetched[:3]))
         loads = self.vt_loads(0, mark) + self.vt_loads(1, mark)
@@ -3870,8 +3874,9 @@ class Driver:
                     missed.append((rnd, i))
                     continue
                 time.sleep(0.25)
-                if self.vt_shows(c, "r%d_t%02d" % (rnd, i), i) is False:
-                    wrong.append((rnd, i))
+                shown = self.vt_shows(c, "r%d_t%02d" % (rnd, i), i)
+                if not shown:
+                    wrong.append((rnd, i, "no capture" if shown is None else "other colour"))
         self.expect(c, "every Ctrl+Tab sent activate_tab", not missed, str(missed[:6]))
         self.expect(c, "every switch showed the tab's own colour within 250 ms", not wrong, str(wrong[:6]))
         reloads = [i for i in range(n) if self.vt_loads(i, mark)]
@@ -3880,10 +3885,13 @@ class Driver:
         bad = re.findall(r"[^\n]*(?:panicked|[Dd]evice lost|[Oo]ut of memory|wgpu error|Validation Error)[^\n]*",
                          self.app.log_text())
         self.expect(c, "no panic or GPU error in the log", not bad, str([b[:160] for b in bad[:3]]))
+        log_from = len(self.app.log_text())
         for _ in range(n - 1):
             self.hw("key", pid, 13, "cmd")  # Cmd+W
             time.sleep(0.5)
         time.sleep(2.0)
+        closed = len(re.findall(r"Closed tab", self.app.log_text()[log_from:]))
+        self.expect(c, "Cmd+W closed all %d" % (n - 1), closed == n - 1, "%d closed" % closed)
         self.note(c, "after closing %d" % (n - 1), "INFO", usage())
         self.expect(c, "the app is still running after the closes", self.app.alive())
 
