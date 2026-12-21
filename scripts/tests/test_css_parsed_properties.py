@@ -22,6 +22,52 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 INLINE_JS = REPO / "crates/rustkit-bindings/src/dom/js/06_inline_style.js"
 CASES = REPO / "tools/parity_oracle/style_in_cases.json"
+# Parsed but not drawn (no layout or paint reads the value past a stacking-context bit or a flag):
+# claiming them would send a site down a path it then cannot see. Each leaves when the engine draws it.
+NOT_DRAWN = {
+    "mask-mode", "mask-composite", "-webkit-mask-mode", "-webkit-mask-composite",  # accepted, not modelled
+    "perspective", "transform-style",  # a stacking context only; no 3D
+    "mix-blend-mode",  # a stacking context only; no blending
+    "content-visibility", "view-transition-name",  # a stacking context only
+    "writing-mode", "-webkit-writing-mode",  # a flag only; no vertical text
+    "columns", "column-width",  # a flag only; no multi-column layout
+}
+# CSS.supports' hand list before STYLE-IN (develop 21eb4b104). None may turn false: a site that saw yes
+# and drew with it would switch to its fallback. (column-count is on it and only sets a flag: CSS audit.)
+SUPPORTED_BEFORE = set("""
+    -webkit-background-clip -webkit-text-fill-color align-content align-items align-self animation
+    animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count
+    animation-name animation-play-state animation-timing-function aspect-ratio background
+    background-clip background-color background-image background-origin background-position
+    background-repeat background-size block-size border border-block border-block-color border-block-end
+    border-block-end-color border-block-end-style border-block-end-width border-block-start
+    border-block-start-color border-block-start-style border-block-start-width border-block-style
+    border-block-width border-bottom border-bottom-color border-bottom-left-radius
+    border-bottom-right-radius border-bottom-style border-bottom-width border-color
+    border-end-end-radius border-end-start-radius border-inline border-inline-color border-inline-end
+    border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start
+    border-inline-start-color border-inline-start-style border-inline-start-width border-inline-style
+    border-inline-width border-left border-left-color border-left-style border-left-width border-radius
+    border-right border-right-color border-right-style border-right-width border-start-end-radius
+    border-start-start-radius border-style border-top border-top-color border-top-left-radius
+    border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing
+    clear color column-count column-gap content display flex flex-basis flex-direction flex-grow
+    flex-shrink flex-wrap float font font-family font-size font-style font-weight gap grid-area
+    grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end grid-column-start
+    grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas
+    grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end
+    inset-block-start inset-inline inset-inline-end inset-inline-start justify-content justify-items
+    justify-self left letter-spacing line-break line-height margin margin-block margin-block-end
+    margin-block-start margin-bottom margin-inline margin-inline-end margin-inline-start margin-left
+    margin-right margin-top max-block-size max-height max-inline-size max-width min-block-size
+    min-height min-inline-size min-width object-fit opacity order overflow overflow-wrap overflow-x
+    overflow-y padding padding-block padding-block-end padding-block-start padding-bottom padding-inline
+    padding-inline-end padding-inline-start padding-left padding-right padding-top position right rotate
+    row-gap scale text-align text-decoration text-decoration-color text-decoration-line
+    text-decoration-style text-overflow text-transform top transform transform-origin transition
+    transition-delay transition-duration transition-property transition-timing-function translate
+    vertical-align visibility white-space width word-break word-spacing word-wrap z-index
+""".split())
 SIGNATURES = ("fn apply_style_property(", "fn apply_style_property_with_weight(", "fn logical_to_physical(")
 
 
@@ -111,9 +157,13 @@ class ParsedProperties(unittest.TestCase):
         arms, unread = engine_arms()
         self.assertEqual(unread, [], "arms the reader cannot follow hide parsed properties")
         self.assertIn("transform", arms)
-        want, have = arms & chrome, listed()
+        want, have = (arms & chrome) - NOT_DRAWN, listed()
         self.assertEqual(sorted(have - want), [], "listed but not parsed (or not a Chromium property): a faked API")
         self.assertEqual(sorted(want - have), [], "parsed but not listed: pages are told the engine lacks them")
+
+    def test_nothing_css_supports_said_yes_to_turns_no(self):
+        self.assertEqual(len(SUPPORTED_BEFORE), 196)
+        self.assertEqual(sorted(SUPPORTED_BEFORE - listed()), [])
 
 
 if __name__ == "__main__":

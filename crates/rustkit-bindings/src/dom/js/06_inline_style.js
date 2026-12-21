@@ -489,51 +489,50 @@
     // STYLE-IN: the CSS properties the engine parses, as dashed names: an arm in
     // apply_style_property or logical_to_physical (rustkit-engine), read as the CSS census reads them.
     // scripts/tests/test_css_parsed_properties.py keeps the list equal to those arms that are CSS
-    // properties in the pinned Chromium. CSS.supports reads it too (`__rk.parsedCssProperty`).
+    // properties in the pinned Chromium, less the ones parsed but not drawn (NOT_DRAWN there): a yes
+    // would send a site down a path it then cannot see. CSS.supports reads it too (`__rk.parsedCssProperty`).
     // A property the engine drops is not here: `'x' in el.style` is how pages test for a feature.
     var PARSED_CSS = objCreate(null);
     ('-webkit-appearance -webkit-background-clip -webkit-box-orient -webkit-clip-path -webkit-filter ' +
-     '-webkit-font-smoothing -webkit-line-clamp -webkit-mask -webkit-mask-clip -webkit-mask-composite ' +
-     '-webkit-mask-image -webkit-mask-mode -webkit-mask-origin -webkit-mask-position -webkit-mask-repeat ' +
-     '-webkit-mask-size -webkit-text-fill-color -webkit-writing-mode align-content align-items align-self ' +
-     'animation animation-delay animation-direction animation-duration animation-fill-mode ' +
-     'animation-iteration-count animation-name animation-play-state animation-timing-function appearance ' +
-     'aspect-ratio backdrop-filter background background-clip background-color background-image ' +
-     'background-origin background-position background-repeat background-size block-size border ' +
-     'border-block border-block-color border-block-end border-block-end-color border-block-end-style ' +
-     'border-block-end-width border-block-start border-block-start-color border-block-start-style ' +
-     'border-block-start-width border-block-style border-block-width border-bottom border-bottom-color ' +
-     'border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width ' +
-     'border-collapse border-color border-end-end-radius border-end-start-radius border-inline ' +
-     'border-inline-color border-inline-end border-inline-end-color border-inline-end-style ' +
-     'border-inline-end-width border-inline-start border-inline-start-color border-inline-start-style ' +
-     'border-inline-start-width border-inline-style border-inline-width border-left border-left-color ' +
-     'border-left-style border-left-width border-radius border-right border-right-color ' +
-     'border-right-style border-right-width border-spacing border-start-end-radius ' +
-     'border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
-     'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing ' +
-     'clear clip clip-path color column-count column-gap column-width columns contain container ' +
-     'container-name container-type content content-visibility cursor display filter flex flex-basis ' +
-     'flex-direction flex-grow flex-shrink flex-wrap float font font-family font-size font-smooth ' +
-     'font-style font-weight gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows grid-column ' +
-     'grid-column-end grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template ' +
-     'grid-template-areas grid-template-columns grid-template-rows height inline-size inset inset-block ' +
-     'inset-block-end inset-block-start inset-inline inset-inline-end inset-inline-start isolation ' +
-     'justify-content justify-items justify-self left letter-spacing line-break line-height margin ' +
-     'margin-block margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
-     'margin-inline-start margin-left margin-right margin-top mask mask-clip mask-composite mask-image ' +
-     'mask-mode mask-origin mask-position mask-repeat mask-size max-block-size max-height max-inline-size ' +
-     'max-width min-block-size min-height min-inline-size min-width mix-blend-mode object-fit ' +
-     'object-position opacity order outline outline-color outline-offset outline-style outline-width ' +
-     'overflow overflow-wrap overflow-x overflow-y padding padding-block padding-block-end ' +
-     'padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start ' +
-     'padding-left padding-right padding-top perspective place-content place-items place-self ' +
-     'pointer-events position right rotate row-gap scale scrollbar-color scrollbar-width text-align ' +
-     'text-decoration text-decoration-color text-decoration-line text-decoration-style text-overflow ' +
-     'text-rendering text-transform top transform transform-origin transform-style transition ' +
-     'transition-delay transition-duration transition-property transition-timing-function translate ' +
-     'vertical-align view-transition-name visibility white-space width will-change word-break ' +
-     'word-spacing word-wrap writing-mode z-index').split(' ').forEach(function (p) { if (p) PARSED_CSS[p] = true; });
+     '-webkit-font-smoothing -webkit-line-clamp -webkit-mask -webkit-mask-clip -webkit-mask-image ' +
+     '-webkit-mask-origin -webkit-mask-position -webkit-mask-repeat -webkit-mask-size ' +
+     '-webkit-text-fill-color align-content align-items align-self animation animation-delay ' +
+     'animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name ' +
+     'animation-play-state animation-timing-function appearance aspect-ratio backdrop-filter background ' +
+     'background-clip background-color background-image background-origin background-position ' +
+     'background-repeat background-size block-size border border-block border-block-color ' +
+     'border-block-end border-block-end-color border-block-end-style border-block-end-width ' +
+     'border-block-start border-block-start-color border-block-start-style border-block-start-width ' +
+     'border-block-style border-block-width border-bottom border-bottom-color border-bottom-left-radius ' +
+     'border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-color ' +
+     'border-end-end-radius border-end-start-radius border-inline border-inline-color border-inline-end ' +
+     'border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start ' +
+     'border-inline-start-color border-inline-start-style border-inline-start-width border-inline-style ' +
+     'border-inline-width border-left border-left-color border-left-style border-left-width border-radius ' +
+     'border-right border-right-color border-right-style border-right-width border-spacing ' +
+     'border-start-end-radius border-start-start-radius border-style border-top border-top-color ' +
+     'border-top-left-radius border-top-right-radius border-top-style border-top-width border-width ' +
+     'bottom box-shadow box-sizing clear clip clip-path color column-count column-gap contain container ' +
+     'container-name container-type content cursor display filter flex flex-basis flex-direction ' +
+     'flex-grow flex-shrink flex-wrap float font font-family font-size font-smooth font-style font-weight ' +
+     'gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end ' +
+     'grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
+     'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +
+     'inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content ' +
+     'justify-items justify-self left letter-spacing line-break line-height margin margin-block ' +
+     'margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
+     'margin-inline-start margin-left margin-right margin-top mask mask-clip mask-image mask-origin ' +
+     'mask-position mask-repeat mask-size max-block-size max-height max-inline-size max-width ' +
+     'min-block-size min-height min-inline-size min-width object-fit object-position opacity order ' +
+     'outline outline-color outline-offset outline-style outline-width overflow overflow-wrap overflow-x ' +
+     'overflow-y padding padding-block padding-block-end padding-block-start padding-bottom ' +
+     'padding-inline padding-inline-end padding-inline-start padding-left padding-right padding-top ' +
+     'place-content place-items place-self pointer-events position right rotate row-gap scale ' +
+     'scrollbar-color scrollbar-width text-align text-decoration text-decoration-color ' +
+     'text-decoration-line text-decoration-style text-overflow text-rendering text-transform top ' +
+     'transform transform-origin transition transition-delay transition-duration transition-property ' +
+     'transition-timing-function translate vertical-align visibility white-space width will-change ' +
+     'word-break word-spacing word-wrap z-index').split(' ').forEach(function (p) { if (p) PARSED_CSS[p] = true; });
     __rk.parsedCssProperty = function (name) { return PARSED_CSS[name] === true; };
     // Each IDL attribute name of a listed property (CSSOM §6.7.1) -> its dashed name: the camel-cased
     // attribute (`backgroundColor`, `WebkitLineClamp`), the webkit-cased one (`webkitLineClamp`), the

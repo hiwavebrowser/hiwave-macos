@@ -50,18 +50,20 @@ fn style_declarations_answer_in_as_chrome_does() {
     assert!(gaps <= 40, "the known differences grew to {gaps}");
 }
 
-/// CSS.supports and `in` read one list: a parsed property is supported, a name the engine drops is not.
+/// CSS.supports and `in` read one list: a drawn property is supported; one the engine drops, or parses
+/// and does not draw (`perspective`, `mask-mode`), is not.
 #[test]
 fn css_supports_and_in_agree_on_property_names() {
     let page = cases()["page"].as_str().unwrap().to_string();
     let js = "var s = document.getElementById('d').style; \
-              ['transform', 'background-color', 'perspective', 'float', '-webkit-line-clamp', 'mask-image', \
-               '-webkit-transform', 'frob'].map(function (n) { \
+              ['transform', 'background-color', 'float', '-webkit-line-clamp', 'mask-image', \
+               '-webkit-transform', 'perspective', 'mask-mode', 'frob'].map(function (n) { \
                  return n + ':' + CSS.supports(n, 'inherit') + '/' + (n in s); }).join(' ')";
     assert_eq!(
         answer(&page, js),
-        "transform:true/true background-color:true/true perspective:true/true float:true/true \
-         -webkit-line-clamp:true/true mask-image:true/true -webkit-transform:false/false frob:false/false"
+        "transform:true/true background-color:true/true float:true/true -webkit-line-clamp:true/true \
+         mask-image:true/true -webkit-transform:false/false perspective:false/false mask-mode:false/false \
+         frob:false/false"
     );
 }
 
