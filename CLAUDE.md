@@ -221,10 +221,12 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
     app startup on every batch, and two full runs only when the batch
     touches app or event-loop code (`rw_set = "auto"`,
     `scripts/gate/stages.py` `RW_FULL_PATHS`); the full set runs nightly
-12. the live real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
+12. the real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
     need` says so: an A/B mover or candidate-only cut, a request-path change
-    or a member marked `default_flip = true`; the nightly runs it develop
-    vs develop
+    or a member marked `default_flip = true`. It gates on HAR replay
+    (`scripts/gate/rs_pair_replay.py`); the live pair is report-only
+    (`scripts/gate/rs_pair_batch.sh` runs both). The nightly runs the live
+    pair develop vs develop
 
 Rules of the gate:
 

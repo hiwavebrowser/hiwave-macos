@@ -27,6 +27,7 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import rulings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
@@ -451,13 +452,16 @@ def stage_campaign(ctx) -> bool:
     mv = camp_movers(H0, R0, *heads[0])
     ctx.note("campaign: reproducible; movers base -> head %d of %d" % (len(mv), len(R0)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "campaign", set())
         return True
     return attribute(ctx, "campaign", mv, lambda arm, binary: campaign_arm(ctx, arm, binary), lambda x, y: camp_movers(x[0], x[1], y[0], y[1]))
 
 
 def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
     """Capture `what` with every per-merge bin, find the member at which each mover changes, and apply the
-    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers."""
+    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers.
+    A mover named in the rulings file (rulings.py) is logged RULED and neither stops nor waits."""
+    ruled, used = ctx.rulings(), set()   # first: a malformed file stops the stage before the captures
     bins = [("base", ctx.store.bank(ctx.batch.previous) / "parity-capture")]
     bins += [(str(m.pr), ctx.dir / "bins" / ("pc-after%d" % m.pr)) for m in ctx.batch.members]
     caps = [capture("attr-" + t, p) for t, p in bins]
@@ -467,7 +471,11 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
         at = [bins[i][0] for i in range(1, len(bins)) if any((x.get("case") or x.get("row")) == key for x in diff(caps[i - 1], caps[i]))]
         bad = [p for p in at if int(p) not in allowed]
         line = "%s mover %s changes at %s; %s" % (what, key, at or "no single member (unstable?)", json.dumps({k: v for k, v in mv.items() if k not in ("case", "row")})[:200])
-        if bad or not at:
+        r = rulings.find(ruled, what, key)
+        if r:
+            used.add(key)
+            ctx.log("RULED %s (ruling: %s)" % (line, r.reason))
+        elif bad or not at:
             ctx.log("RED " + line)
             ok = False
         elif mv.get("away"):
@@ -475,7 +483,13 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
             ok = False
         else:
             ctx.log("NOTE-JUDGE " + line + " (allowed member: judge by hand vs Chrome for Testing 148)")
+    log_unused_rulings(ctx, ruled, what, used)
     return ok
+
+
+def log_unused_rulings(ctx, ruled, what: str, used: set) -> None:
+    for r in rulings.unused(ruled, what, used):
+        ctx.log("RULING UNUSED: %s %s did not move (%s)" % (what, r.key, r.reason))
 
 
 # ------------------------------------------------------------------ chrome board
@@ -524,6 +538,7 @@ def stage_board(ctx) -> bool:
         red = [r for r in rows if not r.get("green", True)]
         ctx.note("board green %d/%d" % (len(rows) - len(red), len(rows)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "board", set())
         return True
     return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff)
 
@@ -820,14 +835,20 @@ def stage_anim(ctx) -> bool:
     final frame is a NOTE-JUDGE; milliseconds are reported, never judged."""
     import anim
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ruled = ctx.rulings()   # read before the leg: a malformed file stops the stage before its captures
     ctx.wait_load("anim")
-    ok = True
+    ok, used = True, set()
     for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
-        if verdict == "red":
+        r = rulings.find(ruled, "anim", line.split()[0]) if verdict in ("red", "judge") and line.split() else None
+        if r:
+            used.add(r.key)
+            ctx.log("RULED anim %s (ruling: %s)" % (line, r.reason))
+        elif verdict == "red":
             ctx.log("RED anim " + line)
             ok = False
         elif verdict == "judge":
             ctx.log("NOTE-JUDGE anim " + line + ": bisect with bins/pc-after<pr>; an animation change needs its PR to say so")
+    log_unused_rulings(ctx, ruled, "anim", used)
     return ok
 
 
@@ -1345,6 +1366,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
     try:
         flaky.load()
     except flaky.FlakyListError as e:
+        probs.append(str(e))
+    try:
+        ctx.rulings()
+    except rulings.RulingsError as e:
         probs.append(str(e))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):

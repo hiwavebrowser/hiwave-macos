@@ -49,7 +49,10 @@ Exit 0 NEEDED (prints `RS-PAIR NEEDED: <reasons>`), 3 SKIPPED (prints `RS-PAIR S
 an A/B table with no rows, a site with no scored row in any table, an unscored row, an unreadable site set, config
 or run directory, or any other error, is NEEDED.
 
-CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
+GATING (review/gate redesign, 2026-12-21): a batch's RS-PAIR gates on HAR replay (scripts/gate/rs_pair_replay.py);
+the live pair is run with --report-only (scripts/gate/rs_pair_batch.sh runs both).
+
+CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b] [--report-only]
 [--base-bin B --cand-bin C [--recheck-runs N]] reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
 is skipped), prints the report and ends with `RS-PAIR GREEN|RED: lost [...]`. Exit 0 GREEN, 1 RED,
 2 usage error (missing run directory, an arm with no site JSON, malformed JSON).
@@ -382,6 +385,8 @@ def main(argv=None):
     cp.add_argument("--base-bin", help="base parity-capture: with --cand-bin, a candidate-only cut is rechecked (rule 9)")
     cp.add_argument("--cand-bin", help="candidate parity-capture (rule 9)")
     cp.add_argument("--recheck-runs", type=int, default=RECHECK_RUNS, help="recheck runs per arm (default %d)" % RECHECK_RUNS)
+    cp.add_argument("--report-only", action="store_true",
+                    help="the live pair as a report: exit 0 whatever was lost (rs_pair_replay.py gates); 2 still on a usage error")
     a = ap.parse_args(argv)
     if a.cmd == "need":
         return need_main(a)
@@ -401,8 +406,13 @@ def main(argv=None):
         return 2
     recheck = make_recheck(Path(a.out_dir), a.base_bin, a.cand_bin, a.recheck_runs) if a.base_bin else None
     res = compare(base, cand, flakes, recheck)
-    print(report(res))
-    return 0 if res["green"] else 1
+    text = report(res)
+    if a.report_only:   # live flukes no longer hold a batch; the replay pair gates
+        text = text.rsplit("\n", 1)
+        text[-1] = "RS-PAIR LIVE REPORT (report-only): lost %s" % res["lost"]
+        text = "\n".join(text)
+    print(text)
+    return 0 if res["green"] or a.report_only else 1
 
 
 if __name__ == "__main__":
