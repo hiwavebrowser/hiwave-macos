@@ -729,12 +729,20 @@ fn guard_names(cond: &str, src: &str, helpers: &str, arms: &mut BTreeSet<String>
     read
 }
 
+/// The functions whose match heads name properties. `apply_style_property` is a
+/// wrapper: the match lives in `apply_style_property_with_weight`.
+const SIGNATURES: [&str; 3] = [
+    "fn apply_style_property(",
+    "fn apply_style_property_with_weight(",
+    "fn logical_to_physical(",
+];
+
 /// The property names the engine has an arm for, read from the source much as
 /// `scripts/declaration_census.py` does, plus what its guard arms accept. The
 /// logical map's arms count too.
 pub fn extract_arms(src: &str, helpers: &str) -> BTreeSet<String> {
     let mut arms = BTreeSet::new();
-    for signature in ["fn apply_style_property", "fn logical_to_physical"] {
+    for signature in SIGNATURES {
         let Some(body) = fn_body(src, signature) else {
             continue;
         };
@@ -775,7 +783,7 @@ pub fn engine_sources(root: &Path) -> std::io::Result<String> {
 /// properties the census would call unsupported, so a run refuses them.
 pub fn unread_guards(src: &str, helpers: &str) -> Vec<String> {
     let mut unread = Vec::new();
-    for signature in ["fn apply_style_property", "fn logical_to_physical"] {
+    for signature in SIGNATURES {
         let Some(body) = fn_body(src, signature) else {
             continue;
         };
