@@ -2,7 +2,7 @@
 name = "sg-engine"
 version = "0.1.0"
 edition = "2021"
-description = "sg engine: the engine interface (run a program, get normalized output) and the shell that differential tests run through"
+description = "sg engine: the shell that differential tests run through, and the Boa fork's engine (the interface is sg-engine-api)"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 

@@ -19,7 +19,7 @@ Rules for every sg change: counters decide and wall-clock only reports (opcodes,
 the fork are the reference; conformance never drops; `unsafe` stays in `sg-heap` and the executable-memory module, each use with a
 `SAFETY` comment.
 
-## The engine contract (`sg-engine`)
+## The engine contract (`sg-engine-api`)
 
 The full text is the header of `crates/sg-engine-api/src/lib.rs`; in short:
 

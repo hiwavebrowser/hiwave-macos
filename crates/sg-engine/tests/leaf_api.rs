@@ -29,7 +29,7 @@ fn the_engine_trait_lives_in_a_leaf_crate_with_no_dependencies() {
 }
 
 #[test]
-fn sg_engine_reaches_boa_and_the_api_but_the_api_does_not_reach_boa() {
+fn sg_engine_depends_on_the_api_and_keeps_boa() {
     let packages = workspace_packages();
     let shell = dependencies_of(&packages, "sg-engine").expect("sg-engine is a workspace member");
     assert!(shell.iter().any(|d| d == "sg-engine-api"), "sg-engine depends on {shell:?}");
