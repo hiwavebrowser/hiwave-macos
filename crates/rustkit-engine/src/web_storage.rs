@@ -1,21 +1,26 @@
 //! WEB-STORAGE-ORIGIN: `localStorage` and `sessionStorage` for the whole
 //! process.
 //!
+//! SITE-STORAGE: every area is keyed by its [`Partition`] (top-level site, origin), and
+//! `localStorage` is also kept on disk when the app names a directory
+//! ([`set_dir`]): an area is read from the file the first time a document asks for it, and
+//! every change is written after. `sessionStorage` stays in memory, per tab.
+//!
 //! `localStorage` is the origin's: every document of that origin, in every
 //! view and every engine (the app runs one engine per content view, some on
 //! their own threads), reads and writes the same area. `sessionStorage` is
 //! the origin's within one tab: a view keeps its [`Tab`] across
-//! navigations, so its session areas outlive them and a reload. Both last
-//! as long as the process. Nothing is written to disk.
+//! navigations, so its session areas outlive them and a reload.
 //!
 //! A `localStorage` write that changes the area queues a `storage` event
 //! for every other tab showing a document of that origin (Chrome 148; the
 //! writer gets none). Each engine takes its views' events at its next script
 //! turn and dispatches them ([`take_events`]).
 
-use std::collections::HashMap;
+use rustkit_storage::{LocalStore, Partition};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Chrome 148's quota per area: 10 MiB counted as UTF-16, keys and values
 /// (`tools/parity_oracle/web_storage_log.mjs`: four 1 Mi-character values fit,
@@ -83,10 +88,23 @@ pub(crate) struct StorageEvent {
 
 #[derive(Default)]
 struct Store {
-    local: HashMap<String, Items>,
-    session: HashMap<(u64, String), Items>,
-    /// Each live tab's current document origin and its undelivered events.
-    tabs: HashMap<u64, (String, Vec<StorageEvent>)>,
+    local: HashMap<Partition, Items>,
+    session: HashMap<(u64, Partition), Items>,
+    /// Each live tab's current document partition and its undelivered events.
+    tabs: HashMap<u64, (Partition, Vec<StorageEvent>)>,
+    /// Where `localStorage` is kept on disk; `None`: memory only.
+    disk: Option<Arc<dyn Disk>>,
+    /// The same store as `disk`, as the file it is (to close it when it is replaced).
+    open: Option<Arc<LocalStore>>,
+    /// Partitions whose area could not be read from disk: memory only for the run.
+    memory_only: HashSet<Partition>,
+    /// A read failed: no more reads this run.
+    reads_off: bool,
+    /// Why saved site data exists that this process cannot reach (the file would not open, or
+    /// did not close): a clear cannot remove it, so it must not report success.
+    unreachable: Option<String>,
+    /// Bumped by every clear of all areas: a disk read begun before it is stale.
+    clear_generation: u64,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -94,9 +112,12 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(Default::default)
 }
 
+fn lock(shared: &Mutex<Store>) -> std::sync::MutexGuard<'_, Store> {
+    shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
-    let mut guard = store().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    f(&mut guard)
+    f(&mut lock(store()))
 }
 
 /// A view's browsing context for storage: its session areas and its
@@ -161,11 +182,11 @@ pub(crate) fn session_areas_of_app_tab(app_tab: u64) -> usize {
     with(|s| s.session.keys().filter(|(tab, _)| *tab == key).count())
 }
 
-/// The tab now shows a document of `origin`: it hears that origin's
+/// The tab now shows a document of `partition`: it hears that partition's
 /// events from here on, and any it had not taken are dropped.
-pub(crate) fn show(tab: u64, origin: &str) {
+pub(crate) fn show(tab: u64, partition: &Partition) {
     with(|s| {
-        s.tabs.insert(tab, (origin.to_string(), Vec::new()));
+        s.tabs.insert(tab, (partition.clone(), Vec::new()));
     });
 }
 
@@ -179,16 +200,109 @@ pub(crate) fn has_events(tab: u64) -> bool {
     with(|s| s.tabs.get(&tab).is_some_and(|(_, queue)| !queue.is_empty()))
 }
 
-fn items<'a>(s: &'a mut Store, area: Area, tab: u64, origin: &str) -> &'a mut Items {
+fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &'a mut Items {
     match area {
-        Area::Local => s.local.entry(origin.to_string()).or_default(),
-        Area::Session => s.session.entry((tab, origin.to_string())).or_default(),
+        // Read from disk before the lock was taken (`ensure_loaded`); absent only after a clear,
+        // when the file is empty too.
+        Area::Local => s.local.entry(partition.clone()).or_default(),
+        Area::Session => s.session.entry((tab, partition.clone())).or_default(),
     }
 }
 
-fn notify(s: &mut Store, writer: u64, origin: &str, event: StorageEvent) {
+/// The disk behind `localStorage` ([`LocalStore`]; a fake in tests).
+pub(crate) trait Disk: Send + Sync {
+    fn load(&self, partition: &Partition) -> Result<Vec<(String, String)>, String>;
+    fn set(&self, partition: &Partition, key: &str, value: &str);
+    fn remove(&self, partition: &Partition, key: &str);
+    fn clear(&self, partition: &Partition);
+    /// Queues the clear now; the answer waits for the file to confirm it.
+    fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send>;
+    fn flush(&self, timeout: std::time::Duration) -> bool;
+}
+
+impl Disk for LocalStore {
+    fn load(&self, partition: &Partition) -> Result<Vec<(String, String)>, String> {
+        LocalStore::load(self, partition).map_err(|e| e.to_string())
+    }
+    fn set(&self, partition: &Partition, key: &str, value: &str) {
+        LocalStore::set(self, partition, key, value)
+    }
+    fn remove(&self, partition: &Partition, key: &str) {
+        LocalStore::remove(self, partition, key)
+    }
+    fn clear(&self, partition: &Partition) {
+        LocalStore::clear(self, partition)
+    }
+    fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send> {
+        let pending = LocalStore::begin_clear_all(self);
+        Box::new(move || pending.wait(FLUSH_TIMEOUT).map_err(|e| e.to_string()))
+    }
+    fn flush(&self, timeout: std::time::Duration) -> bool {
+        LocalStore::flush(self, timeout)
+    }
+}
+
+/// Have `partition`'s `localStorage` area in memory, reading it from disk the first time. The
+/// read runs with the store unlocked, so a slow disk holds up only the document that asked. A
+/// read that fails or times out turns disk reads off for the run, and that partition (and any
+/// read after) stays memory-only: nothing it does may overwrite or clear data it never saw.
+fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
+    if area != Area::Local {
+        return;
+    }
+    let (disk, generation) = {
+        let mut s = lock(shared);
+        if s.local.contains_key(partition) {
+            return;
+        }
+        match s.disk.clone() {
+            Some(disk) if !s.reads_off => (disk, s.clear_generation),
+            disk => {
+                if disk.is_some() {
+                    s.memory_only.insert(partition.clone());
+                }
+                s.local.insert(partition.clone(), Items::default());
+                return;
+            }
+        }
+    };
+    let read = disk.load(partition);
+    let mut s = lock(shared);
+    if s.local.contains_key(partition) {
+        return;
+    }
+    let mut loaded = Items::default();
+    match read {
+        // Site data was cleared while this read ran: what it found is gone from the file too.
+        Ok(_) if s.clear_generation != generation => {}
+        Ok(rows) => {
+            for (key, value) in rows {
+                // The file holds no more than one quota's worth; a hand-edited one is cut there.
+                let _ = loaded.set(&key, &value);
+            }
+        }
+        Err(error) => {
+            if !s.reads_off {
+                tracing::error!(%error, "site storage: a localStorage read failed; storage not yet read stays in memory this run");
+            }
+            s.reads_off = true;
+            s.memory_only.insert(partition.clone());
+        }
+    }
+    s.local.insert(partition.clone(), loaded);
+}
+
+/// Where a change to `partition`'s `localStorage` goes on disk: nowhere for a memory-only one.
+fn disk_for(s: &Store, partition: &Partition) -> Option<Arc<dyn Disk>> {
+    if s.memory_only.contains(partition) {
+        return None;
+    }
+    s.disk.clone()
+}
+
+fn notify(s: &mut Store, writer: u64, partition: &Partition, event: StorageEvent) {
     for (tab, (shown, queue)) in s.tabs.iter_mut() {
-        if *tab != writer && shown == origin {
+        if *tab != writer && shown == partition {
             queue.push(event.clone());
         }
     }
@@ -206,56 +320,410 @@ pub(crate) enum Answer {
 pub(crate) fn call(
     area: Area,
     tab: u64,
-    origin: &str,
+    origin: &Partition,
     url: &str,
     op: &str,
     key: Option<&str>,
     value: Option<&str>,
 ) -> Result<Answer, ()> {
-    with(|s| {
-        let key = key.unwrap_or("");
-        let answer = match op {
-            "get" => Answer::Value(items(s, area, tab, origin).get(key)),
-            "length" => Answer::Length(items(s, area, tab, origin).order.len()),
-            "keys" => Answer::Keys(items(s, area, tab, origin).order.clone()),
-            "key" => {
-                let n: usize = key.parse().unwrap_or(usize::MAX);
-                Answer::Value(items(s, area, tab, origin).order.get(n).cloned())
-            }
-            "set" => {
-                let value = value.unwrap_or("");
-                let old = items(s, area, tab, origin).set(key, value)?;
-                if area == Area::Local && old.as_deref() != Some(value) {
-                    let event = StorageEvent {
-                        key: Some(key.to_string()),
-                        old_value: old,
-                        new_value: Some(value.to_string()),
-                        url: url.to_string(),
-                    };
-                    notify(s, tab, origin, event);
-                }
-                Answer::Done
-            }
-            "remove" => {
-                let old = items(s, area, tab, origin).remove(key);
-                if area == Area::Local && old.is_some() {
-                    let event = StorageEvent { key: Some(key.to_string()), old_value: old, new_value: None, url: url.to_string() };
-                    notify(s, tab, origin, event);
-                }
-                Answer::Done
-            }
-            "clear" => {
-                let area_items = items(s, area, tab, origin);
-                let had = !area_items.order.is_empty();
-                *area_items = Items::default();
-                if area == Area::Local && had {
-                    let event = StorageEvent { key: None, old_value: None, new_value: None, url: url.to_string() };
-                    notify(s, tab, origin, event);
-                }
-                Answer::Done
-            }
-            _ => Answer::Done,
-        };
-        Ok(answer)
-    })
+    call_in(store(), area, tab, origin, url, op, key, value)
 }
+
+#[allow(clippy::too_many_arguments)]
+fn call_in(
+    shared: &Mutex<Store>,
+    area: Area,
+    tab: u64,
+    origin: &Partition,
+    url: &str,
+    op: &str,
+    key: Option<&str>,
+    value: Option<&str>,
+) -> Result<Answer, ()> {
+    ensure_loaded(shared, area, origin);
+    let mut guard = lock(shared);
+    let s = &mut *guard;
+    let key = key.unwrap_or("");
+    let answer = match op {
+        "get" => Answer::Value(items(s, area, tab, origin).get(key)),
+        "length" => Answer::Length(items(s, area, tab, origin).order.len()),
+        "keys" => Answer::Keys(items(s, area, tab, origin).order.clone()),
+        "key" => {
+            let n: usize = key.parse().unwrap_or(usize::MAX);
+            Answer::Value(items(s, area, tab, origin).order.get(n).cloned())
+        }
+        "set" => {
+            let value = value.unwrap_or("");
+            let old = items(s, area, tab, origin).set(key, value)?;
+            if area == Area::Local && old.as_deref() != Some(value) {
+                if let Some(disk) = disk_for(s, origin) {
+                    disk.set(origin, key, value);
+                }
+                let event = StorageEvent {
+                    key: Some(key.to_string()),
+                    old_value: old,
+                    new_value: Some(value.to_string()),
+                    url: url.to_string(),
+                };
+                notify(s, tab, origin, event);
+            }
+            Answer::Done
+        }
+        "remove" => {
+            let old = items(s, area, tab, origin).remove(key);
+            if area == Area::Local && old.is_some() {
+                if let Some(disk) = disk_for(s, origin) {
+                    disk.remove(origin, key);
+                }
+                let event = StorageEvent { key: Some(key.to_string()), old_value: old, new_value: None, url: url.to_string() };
+                notify(s, tab, origin, event);
+            }
+            Answer::Done
+        }
+        "clear" => {
+            let area_items = items(s, area, tab, origin);
+            let had = !area_items.order.is_empty();
+            *area_items = Items::default();
+            if area == Area::Local && had {
+                if let Some(disk) = disk_for(s, origin) {
+                    disk.clear(origin);
+                }
+                let event = StorageEvent { key: None, old_value: None, new_value: None, url: url.to_string() };
+                notify(s, tab, origin, event);
+            }
+            Answer::Done
+        }
+        _ => Answer::Done,
+    };
+    Ok(answer)
+}
+
+/// SITE-STORAGE: keep `localStorage` in `dir` from now on (`None`: memory only). The areas
+/// already in memory are written to it, so turning persistence on mid-run keeps them. An error
+/// (a damaged or unwritable file, or another instance holding it) leaves storage in memory for
+/// this run and the file untouched. The file in use is closed first: `Err` when its writer did
+/// not stop in time, and then its files must not be deleted.
+pub(crate) fn set_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
+    set_dir_in(store(), dir)
+}
+
+fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<(), String> {
+    if let Some(dir) = dir {
+        let file = dir.join(rustkit_storage::local::FILE);
+        if lock(shared).open.as_ref().is_some_and(|open| open.path() == file) {
+            return Ok(());
+        }
+    }
+    // Close the current file before opening one: the new store needs its lock.
+    let old = {
+        let mut s = lock(shared);
+        s.disk = None;
+        s.memory_only.clear();
+        s.reads_off = false;
+        s.open.take()
+    };
+    if let Some(old) = old {
+        if !old.close(FLUSH_TIMEOUT) {
+            lock(shared).unreachable = Some("the saved site data file is still being written".into());
+            return Err("the localStorage writer did not stop in time".into());
+        }
+    }
+    let Some(dir) = dir else { return Ok(()) };
+    let opened = match LocalStore::open(dir) {
+        Ok(opened) => Arc::new(opened),
+        Err(error) => {
+            lock(shared).unreachable = Some(match error {
+                rustkit_storage::StorageError::Locked(_) => "another HiWave window is using the saved site data".into(),
+                _ => "the saved site data file could not be opened".into(),
+            });
+            return Err(error.to_string());
+        }
+    };
+    let mut s = lock(shared);
+    for (partition, area) in &s.local {
+        for key in &area.order {
+            if let Some(value) = area.values.get(key) {
+                opened.set(partition, key, value);
+            }
+        }
+    }
+    s.unreachable = None;
+    s.disk = Some(opened.clone() as Arc<dyn Disk>);
+    s.open = Some(opened);
+    Ok(())
+}
+
+/// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
+/// off; call after `set_dir(None)`). `Err` when they are still in use, by this process or another
+/// instance: they stay, and the next start that can open them deletes them.
+pub(crate) fn delete_dir_files(dir: &std::path::Path) -> Result<(), String> {
+    delete_dir_files_in(store(), dir)
+}
+
+fn delete_dir_files_in(shared: &Mutex<Store>, dir: &std::path::Path) -> Result<(), String> {
+    if lock(shared).open.is_some() {
+        return Err("the saved site data file is open".into());
+    }
+    match rustkit_storage::local::delete_files(dir) {
+        Ok(()) => {
+            lock(shared).unreachable = None;
+            Ok(())
+        }
+        Err(rustkit_storage::StorageError::Locked(_)) => {
+            let why = "another HiWave window is using the saved site data";
+            lock(shared).unreachable = Some(why.into());
+            Err(why.into())
+        }
+        Err(error) => {
+            lock(shared).unreachable = Some("the saved site data file could not be deleted".into());
+            Err(error.to_string())
+        }
+    }
+}
+
+/// How long a flush, a clear and a close wait for the writer.
+const FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// "Clear browsing data": every `localStorage` area, in memory and on disk. Session areas are
+/// the open tabs' own and stay. No `storage` event fires, as in Chrome. `Err` when the file
+/// could not be cleared: the caller must not report it cleared.
+pub(crate) fn clear_all_local() -> Result<(), String> {
+    clear_all_in(store())
+}
+
+fn clear_all_in(shared: &Mutex<Store>) -> Result<(), String> {
+    // Queued under the lock, so every read that starts after this queues behind the clear.
+    let (pending, unreachable) = {
+        let mut s = lock(shared);
+        s.local.clear();
+        s.clear_generation += 1;
+        (s.disk.as_ref().map(|disk| disk.begin_clear_all()), s.unreachable.clone())
+    };
+    match (pending, unreachable) {
+        (Some(wait), _) => wait(),
+        (None, Some(why)) => Err(why),
+        (None, None) => Ok(()),
+    }
+}
+
+/// Wait for queued `localStorage` writes to reach the file (app exit). True when they did, or
+/// when nothing is kept on disk.
+pub(crate) fn flush() -> bool {
+    let disk = with(|s| s.disk.clone());
+    disk.map_or(true, |disk| disk.flush(FLUSH_TIMEOUT))
+}
+
+/// Tests: forget a `localStorage` area held in memory, as a restart of the app would; the next
+/// document of its partition reads it from disk again.
+#[cfg(test)]
+pub(crate) fn forget_in_memory(partition: &Partition) {
+    with(|s| {
+        s.local.remove(partition);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(top: &str, origin: &str) -> Partition {
+        Partition { top_site: top.into(), origin: origin.into() }
+    }
+
+    #[test]
+    fn one_origin_under_two_top_level_sites_has_two_local_areas() {
+        let tab = Tab::new();
+        let a = p("https://a-site.test", "https://w-partition.test");
+        let b = p("https://b-site.test", "https://w-partition.test");
+        let set = |partition: &Partition, value: &str| call(Area::Local, tab.id(), partition, "https://w-partition.test/", "set", Some("k"), Some(value));
+        let get = |partition: &Partition| match call(Area::Local, tab.id(), partition, "", "get", Some("k"), None) {
+            Ok(Answer::Value(v)) => v,
+            _ => panic!("get"),
+        };
+        assert!(set(&a, "under a").is_ok());
+        assert_eq!(get(&b), None, "the area under another site is empty");
+        assert!(set(&b, "under b").is_ok());
+        assert_eq!(get(&a).as_deref(), Some("under a"));
+        assert_eq!(get(&b).as_deref(), Some("under b"));
+    }
+
+    /// A disk whose reads block until released or fail outright, and which records every change.
+    #[derive(Default)]
+    struct FakeDisk {
+        saved: Vec<(String, String)>,
+        fail_reads: bool,
+        fail_clears: bool,
+        /// Held by the test while a read should block.
+        gate: Mutex<()>,
+        reading: std::sync::atomic::AtomicBool,
+        changes: Mutex<Vec<String>>,
+        /// The store this disk backs, to check a clear is queued while it is locked.
+        store: Mutex<std::sync::Weak<Mutex<Store>>>,
+        cleared_while_locked: Mutex<Vec<bool>>,
+    }
+
+    impl Disk for FakeDisk {
+        fn load(&self, _: &Partition) -> Result<Vec<(String, String)>, String> {
+            self.reading.store(true, Ordering::SeqCst);
+            drop(self.gate.lock().unwrap());
+            if self.fail_reads {
+                return Err("read timed out".into());
+            }
+            Ok(self.saved.clone())
+        }
+        fn set(&self, _: &Partition, key: &str, value: &str) {
+            self.changes.lock().unwrap().push(format!("set {key}={value}"));
+        }
+        fn remove(&self, _: &Partition, key: &str) {
+            self.changes.lock().unwrap().push(format!("remove {key}"));
+        }
+        fn clear(&self, _: &Partition) {
+            self.changes.lock().unwrap().push("clear".into());
+        }
+        fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send> {
+            self.changes.lock().unwrap().push("clear_all".into());
+            if let Some(store) = self.store.lock().unwrap().upgrade() {
+                let locked = matches!(store.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+                self.cleared_while_locked.lock().unwrap().push(locked);
+            }
+            let fail = self.fail_clears;
+            Box::new(move || if fail { Err("disk full".into()) } else { Ok(()) })
+        }
+        fn flush(&self, _: std::time::Duration) -> bool {
+            true
+        }
+    }
+
+    fn store_on(disk: Arc<FakeDisk>) -> Arc<Mutex<Store>> {
+        let shared = Arc::new(Mutex::new(Store { disk: Some(disk.clone()), ..Default::default() }));
+        *disk.store.lock().unwrap() = Arc::downgrade(&shared);
+        shared
+    }
+
+    fn op(shared: &Mutex<Store>, area: Area, partition: &Partition, op: &str, key: Option<&str>, value: Option<&str>) -> Answer {
+        call_in(shared, area, 1, partition, "", op, key, value).ok().expect("not over quota")
+    }
+
+    #[test]
+    fn a_slow_disk_read_does_not_hold_up_other_storage_calls() {
+        let disk = Arc::new(FakeDisk { saved: vec![("k".into(), "v".into())], ..Default::default() });
+        let shared = store_on(disk.clone());
+        let held = disk.gate.lock().unwrap();
+        let slow = {
+            let shared = shared.clone();
+            std::thread::spawn(move || match op(&shared, Area::Local, &p("https://slow.test", "https://slow.test"), "get", Some("k"), None) {
+                Answer::Value(v) => v,
+                _ => None,
+            })
+        };
+        while !disk.reading.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        // Another document's sessionStorage, and a localStorage area already in memory, answer
+        // while the read is stuck.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let other = p("https://fast.test", "https://fast.test");
+                op(&shared, Area::Session, &other, "set", Some("a"), Some("1"));
+                shared.lock().unwrap().local.insert(other.clone(), Items::default());
+                op(&shared, Area::Local, &other, "set", Some("a"), Some("1"));
+                let _ = done_tx.send(());
+            });
+        }
+        assert!(
+            done_rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(),
+            "a storage call waited for another partition's disk read"
+        );
+        drop(held);
+        assert_eq!(slow.join().unwrap().as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn a_partition_whose_read_failed_never_writes_or_clears_the_disk() {
+        let disk = Arc::new(FakeDisk { saved: vec![("token".into(), "saved".into())], fail_reads: true, ..Default::default() });
+        let shared = store_on(disk.clone());
+        let page = p("https://a.test", "https://a.test");
+        assert!(matches!(op(&shared, Area::Local, &page, "get", Some("token"), None), Answer::Value(None)));
+        op(&shared, Area::Local, &page, "set", Some("token"), Some("default"));
+        op(&shared, Area::Local, &page, "remove", Some("token"), None);
+        op(&shared, Area::Local, &page, "set", Some("x"), Some("1"));
+        op(&shared, Area::Local, &page, "clear", None, None);
+        // After a failed read, no partition is read again this run, and none of them write.
+        let later = p("https://b.test", "https://b.test");
+        op(&shared, Area::Local, &later, "set", Some("y"), Some("2"));
+        op(&shared, Area::Local, &later, "clear", None, None);
+        assert!(disk.changes.lock().unwrap().is_empty(), "saved data it never saw was overwritten: {:?}", disk.changes.lock().unwrap());
+        assert!(matches!(op(&shared, Area::Local, &page, "get", Some("x"), None), Answer::Value(None)), "memory still works");
+    }
+
+    #[test]
+    fn a_failed_clear_of_all_site_data_is_reported() {
+        let disk = Arc::new(FakeDisk { fail_clears: true, ..Default::default() });
+        let result = clear_all_in(&store_on(disk.clone()));
+        assert!(result.is_err(), "the clear failed on disk, so it must not be reported as done");
+        assert_eq!(*disk.changes.lock().unwrap(), ["clear_all"]);
+    }
+
+    #[test]
+    fn clearing_while_another_instance_holds_the_file_is_reported_with_the_reason() {
+        // A throwaway profile directory, never a real one.
+        let dir = std::env::temp_dir().join(format!("rk-ws-locked-{}-{}", std::process::id(), Tab::new().id()));
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Gone(dir);
+        let first = LocalStore::open(&dir.0).unwrap();
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first instance holds the file");
+        let error = clear_all_in(&second).err().expect("the saved data is still on disk");
+        assert!(error.contains("another HiWave window"), "{error}");
+        // Turning the setting off here must not delete the first instance's files either.
+        set_dir_in(&second, None).unwrap();
+        assert!(delete_dir_files_in(&second, &dir.0).is_err());
+        assert!(dir.0.join(rustkit_storage::local::FILE).exists());
+        assert!(clear_all_in(&second).is_err(), "still unreachable, still not cleared");
+        drop(first);
+        delete_dir_files_in(&second, &dir.0).expect("deleted once free");
+        assert!(clear_all_in(&second).is_ok(), "nothing left on disk");
+    }
+
+    #[test]
+        #[test]
+    fn a_read_begun_before_a_clear_of_all_site_data_does_not_bring_values_back() {
+        let disk = Arc::new(FakeDisk { saved: vec![("token".into(), "old".into())], ..Default::default() });
+        let shared = store_on(disk.clone());
+        let held = disk.gate.lock().unwrap();
+        let page = p("https://a.test", "https://a.test");
+        let reader = {
+            let shared = shared.clone();
+            let page = page.clone();
+            std::thread::spawn(move || match op(&shared, Area::Local, &page, "get", Some("token"), None) {
+                Answer::Value(v) => v,
+                _ => None,
+            })
+        };
+        while !disk.reading.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        clear_all_in(&shared).unwrap();
+        drop(held);
+        assert_eq!(reader.join().unwrap(), None, "the in-flight read saw the cleared value");
+        assert!(matches!(op(&shared, Area::Local, &page, "get", Some("token"), None), Answer::Value(None)));
+    }
+
+    /// R2 6449632789: the clear is queued before the store is unlocked, so no read can start in
+    /// between and be answered with the rows the clear removes.
+    #[test]
+    fn the_clear_of_all_site_data_is_queued_while_the_store_is_locked() {
+        let disk = Arc::new(FakeDisk::default());
+        let shared = store_on(disk.clone());
+        clear_all_in(&shared).unwrap();
+        assert_eq!(*disk.cleared_while_locked.lock().unwrap(), [true]);
+    }
+}
+

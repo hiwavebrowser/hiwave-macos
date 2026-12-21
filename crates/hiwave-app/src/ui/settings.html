@@ -751,7 +751,7 @@
                 </label>
                 <label class="checkbox-label">
                     <input type="checkbox" id="clearCookies">
-                    Cookies (signs you out of sites)
+                    Cookies and site data (signs you out of sites)
                 </label>
             </div>
             <button class="btn btn-danger" id="clearDataBtn" disabled>Clear Selected Data</button>
@@ -759,8 +759,8 @@
 
             <div class="setting-row" id="persistCookiesRow" style="margin-top: 1rem;">
                 <div class="setting-label">
-                    <strong>Keep Cookies Across Restarts</strong>
-                    <span>Save persistent site cookies encrypted on disk (turning off deletes saved cookies)</span>
+                    <strong>Keep Cookies and Site Data Across Restarts</strong>
+                    <span>Save persistent cookies (encrypted) and site data such as localStorage (not encrypted, readable only by your user account) on disk. Turning off deletes them.</span>
                 </div>
                 <div class="setting-control">
                     <label class="toggle">
@@ -1539,6 +1539,9 @@
                     elements.saveBtn.disabled = false;
                     if (data.ok === false || data.error) {
                         showStatus(elements.backupStatus, 'error', 'Settings not saved: ' + (data.error || 'unknown error'));
+                    } else if (data.notice) {
+                        // Saved, but a delete was put off or site data stays in memory: say so.
+                        showStatus(elements.backupStatus, 'error', 'Settings saved. ' + data.notice);
                     } else {
                         showStatus(elements.backupStatus, 'success', 'Settings saved!');
                         setTimeout(() => hideStatus(elements.backupStatus), 2000);
@@ -1660,9 +1663,16 @@
                     updateClearButton();
 
                     const cleared = data.cleared || [];
-                    showStatus(elements.clearStatus, 'success',
-                        `Cleared: ${cleared.join(', ') || 'nothing'}`
-                    );
+                    const failed = data.failed || [];
+                    if (failed.length) {
+                        showStatus(elements.clearStatus, 'error',
+                            `Could not clear: ${failed.join(', ')}` + (cleared.length ? `. Cleared: ${cleared.join(', ')}` : '')
+                        );
+                    } else {
+                        showStatus(elements.clearStatus, 'success',
+                            `Cleared: ${cleared.join(', ') || 'nothing'}`
+                        );
+                    }
                     break;
 
                 case 'cellar_result':
@@ -1683,6 +1693,11 @@
                 case 'cellar_cleared':
                     elements.clearCellarBtn.disabled = true;
                     elements.clearCellarBtn.textContent = 'Clear Cellar';
+                    if (data.success === false) {
+                        elements.clearCellarBtn.disabled = false;
+                        showStatus(elements.cellarStatus, 'error', 'Could not clear the cellar: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     cellarItems = [];
                     renderCellar();
                     showStatus(elements.cellarStatus, 'success', 'Cellar cleared');
@@ -1704,6 +1719,10 @@
                 case 'analytics_data_cleared':
                     elements.clearAnalyticsBtn.disabled = false;
                     elements.clearAnalyticsBtn.textContent = 'Clear All Data';
+                    if (data.success === false) {
+                        showStatus(elements.analyticsStatus, 'error', 'Could not clear analytics data: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     showStatus(elements.analyticsStatus, 'success', 'All analytics data cleared');
                     setTimeout(() => hideStatus(elements.analyticsStatus), 3000);
                     break;

@@ -5351,10 +5351,11 @@ fn main() {
                         }
                     }
                     UserEvent::SaveSettings(settings_value) => {
-                        let result_json = {
+                        #[allow(unused_mut)]
+                        let mut reply = {
                             let mut state = state_for_events.lock().unwrap();
                             save_settings_reply(&mut state, settings_value)
-                        }.to_string();
+                        };
                         // The shield switch may have changed: the toolbar's
                         // shield state follows it (SHIELD-SETTING-UNWIRED).
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
@@ -5367,8 +5368,12 @@ fn main() {
                                 let s = state_for_events.lock().unwrap();
                                 (s.config.data_dir.clone(), s.get_settings().persist_cookies)
                             };
-                            webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies);
+                            // A delete put off, or storage kept in memory: Settings says so.
+                            if let Some(notice) = webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies) {
+                                reply["notice"] = notice.into();
+                            }
                         }
+                        let result_json = reply.to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -5529,23 +5534,34 @@ fn main() {
                     }
                     UserEvent::ClearBrowsingData { history, downloads, shelf, cookies } => {
                         let mut state = state_for_events.lock().unwrap();
-                        let mut cleared = Vec::new();
+                        // Each item is reported cleared only once it is gone from disk too.
+                        let mut cleared: Vec<String> = Vec::new();
+                        let mut failed: Vec<String> = Vec::new();
 
                         if history {
-                            if state.clear_visit_history().is_ok() {
-                                cleared.push("history");
+                            match state.clear_visit_history() {
+                                Ok(()) => cleared.push("history".into()),
+                                Err(error) => {
+                                    warn!(%error, "clear data: history not saved");
+                                    failed.push("history".into());
+                                }
                             }
                         }
                         if downloads {
                             state.clear_download_history();
-                            cleared.push("downloads");
                         }
                         if shelf {
                             state.clear_shelf();
-                            cleared.push("shelf");
                         }
-
-                        let _ = state.save_workspace_state();
+                        let saved = state.save_workspace_state();
+                        if let Err(error) = &saved {
+                            warn!(%error, "clear data: downloads and shelf not saved");
+                        }
+                        for (asked, name) in [(downloads, "downloads"), (shelf, "shelf")] {
+                            if asked {
+                                if saved.is_ok() { cleared.push(name.into()) } else { failed.push(name.into()) }
+                            }
+                        }
                         drop(state);
 
                         // CLEAR-DATA-COOKIES: the content engine's jar (every
@@ -5554,15 +5570,30 @@ fn main() {
                             #[cfg(target_os = "macos")]
                             {
                                 let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
-                                if view.clear_cookies() {
-                                    cleared.push("cookies");
+                                view.clear_cookies();
+                                let data_dir = state_for_events.lock().unwrap().config.data_dir.clone();
+                                match webview_rustkit::clear_saved_cookies(&data_dir) {
+                                    Ok(()) => cleared.push("cookies".into()),
+                                    Err(error) => {
+                                        warn!(%error, "clear data: cookies");
+                                        failed.push("cookies".into());
+                                    }
+                                }
+                            }
+                            // SITE-STORAGE: "cookies and site data", as in Chrome.
+                            match rustkit_engine::clear_site_data() {
+                                Ok(()) => cleared.push("site data".into()),
+                                Err(error) => {
+                                    warn!(%error, "site storage: clearing site data failed");
+                                    failed.push(format!("site data ({error})"));
                                 }
                             }
                         }
 
                         let result_json = serde_json::json!({
                             "type": "clear_data_result",
-                            "cleared": cleared
+                            "cleared": cleared,
+                            "failed": failed
                         }).to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
@@ -5638,12 +5669,16 @@ fn main() {
                     UserEvent::ClearCellar => {
                         let mut state = state_for_events.lock().unwrap();
                         state.clear_cellar();
-                        let _ = state.save_workspace_state();
+                        let saved = state.save_workspace_state();
                         drop(state);
-
-                        let result_json = serde_json::json!({
-                            "type": "cellar_cleared"
-                        }).to_string();
+                        // The cellar is cleared only once the saved session no longer has it.
+                        let result_json = match saved {
+                            Ok(()) => serde_json::json!({ "type": "cellar_cleared", "success": true }),
+                            Err(e) => {
+                                warn!(error = %e, "clear cellar: not saved");
+                                serde_json::json!({ "type": "cellar_cleared", "success": false, "error": e.to_string() })
+                            }
+                        }.to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
