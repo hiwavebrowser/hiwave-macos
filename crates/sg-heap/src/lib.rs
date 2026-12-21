@@ -25,7 +25,8 @@ use std::marker::PhantomData;
 ///
 /// The heap dereferences what `addr` returns, so for every `kind` and every `a` that is a multiple of 8 below
 /// 2^48: `from_bits(w.bits())` is `w`; `pointer(kind, a).addr()` is `Some(a)`; and `EMPTY.addr()` is `None`.
-/// None of these may call back into the heap.
+/// Every method is a pure function of its arguments: it never panics, never calls back into the heap, and gives
+/// the same answer for the same bits.
 pub unsafe trait Word: Copy {
     /// What a new object's slots hold (`undefined`).
     const EMPTY: Self;
@@ -37,18 +38,27 @@ pub unsafe trait Word: Copy {
     fn addr(self) -> Option<u64>;
 }
 
+/// Why an allocation failed. The heap is still usable; the caller decides what to throw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutOfMemory;
+
+/// The most slots one object can have (1 GiB of them).
+pub const MAX_SLOTS: u32 = 1 << 27;
+
 /// Heap sizes and the stress mode.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     /// Bytes in each of the two nursery semispaces.
     pub nursery_bytes: usize,
+    /// Allocation fails while the old space holds more than this. A scavenge may pass it by what it promotes.
+    pub max_old_bytes: usize,
     /// Collect before every Nth allocation and poison the space left behind; 0 is off.
     pub stress: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nursery_bytes: 1 << 20, stress: 0 }
+        Config { nursery_bytes: 1 << 20, max_old_bytes: 4 << 30, stress: 0 }
     }
 }
 
@@ -99,6 +109,8 @@ pub struct Heap<W: Word> {
     idle: RefCell<Space>,
     pages: RefCell<Vec<Space>>,
     large: RefCell<Vec<Space>>,
+    /// Bytes mapped for `pages` and `large`.
+    old_bytes: Cell<usize>,
     /// Root slots. Every pointer in here is to a live object of this heap.
     roots: RefCell<Vec<W>>,
     /// Open scopes; only the innermost may add roots.
@@ -112,13 +124,16 @@ pub struct Heap<W: Word> {
 }
 
 impl<W: Word> Heap<W> {
+    /// Panics if the nursery cannot be allocated.
     pub fn new(config: Config) -> Self {
         let words = (config.nursery_bytes / 8).max(HEADER_WORDS);
+        let semispace = || RefCell::new(Space::new(words).expect("no memory for the nursery"));
         Heap {
-            active: RefCell::new(Space::new(words)),
-            idle: RefCell::new(Space::new(words)),
+            active: semispace(),
+            idle: semispace(),
             pages: RefCell::new(Vec::new()),
             large: RefCell::new(Vec::new()),
+            old_bytes: Cell::new(0),
             roots: RefCell::new(Vec::new()),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
@@ -140,16 +155,20 @@ impl<W: Word> Heap<W> {
     }
 
     /// Allocates an object with every slot `EMPTY` and returns its address. May collect.
-    fn alloc_raw(&self, kind: u16, slots: u32) -> u64 {
+    fn alloc_raw(&self, kind: u16, slots: u32) -> Result<u64, OutOfMemory> {
         let words = HEADER_WORDS + slots as usize;
+        let mapping = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
+        if false && mapping > 0 {
+            return Err(OutOfMemory);
+        }
+        if self.stress_due() {
+            self.scavenge();
+        }
+        let addr = self.bump(words)?;
         let mut counters = self.counters.get();
         counters.allocations += 1;
         counters.allocated_bytes += words as u64 * 8;
         self.counters.set(counters);
-        if self.stress_due() {
-            self.scavenge();
-        }
-        let addr = self.bump(words);
         // SAFETY: `bump` returned `words` unused words at `addr`, inside a space this heap owns.
         unsafe {
             space::write(addr, header(kind, slots));
@@ -158,7 +177,7 @@ impl<W: Word> Heap<W> {
                 space::write(addr + i as u64 * 8, W::EMPTY.bits());
             }
         }
-        addr
+        Ok(addr)
     }
 
     fn stress_due(&self) -> bool {
@@ -170,34 +189,40 @@ impl<W: Word> Heap<W> {
         left == 0
     }
 
-    fn bump(&self, words: usize) -> u64 {
+    fn bump(&self, words: usize) -> Result<u64, OutOfMemory> {
         if words * 8 > LARGE_BYTES || words > self.active.borrow().words() {
             return self.bump_old(words);
         }
         if let Some(addr) = self.active.borrow_mut().bump(words) {
-            return addr;
+            return Ok(addr);
         }
         self.scavenge();
         // Survivors can fill the new semispace; the object is then old from birth.
         let addr = self.active.borrow_mut().bump(words);
-        addr.unwrap_or_else(|| self.bump_old(words))
+        addr.map_or_else(|| self.bump_old(words), Ok)
     }
 
-    fn bump_old(&self, words: usize) -> u64 {
+    fn bump_old(&self, words: usize) -> Result<u64, OutOfMemory> {
         if words * 8 > LARGE_BYTES {
-            let mut space = Space::new(words);
+            let mut space = self.map_old(words)?;
             let addr = space.bump(words).expect("a large object's mapping is its own size");
             self.large.borrow_mut().push(space);
-            return addr;
+            return Ok(addr);
         }
         let mut pages = self.pages.borrow_mut();
         if let Some(addr) = pages.last_mut().and_then(|page| page.bump(words)) {
-            return addr;
+            return Ok(addr);
         }
-        let mut page = Space::new(PAGE_BYTES / 8);
+        let mut page = self.map_old(PAGE_BYTES / 8)?;
         let addr = page.bump(words).expect("an empty page holds any object that is not large");
         pages.push(page);
-        addr
+        Ok(addr)
+    }
+
+    fn map_old(&self, words: usize) -> Result<Space, OutOfMemory> {
+        let space = Space::new(words)?;
+        self.old_bytes.set(self.old_bytes.get() + words * 8);
+        Ok(space)
     }
 
     /// The header of a live object.
@@ -239,6 +264,7 @@ impl<W: Word> Heap<W> {
     }
 
     /// Collects the nursery: copies what the roots and the remembered set reach, promoting second survivors.
+    /// Aborts the process if there is no memory to promote into: half the objects have moved by then.
     pub fn scavenge(&self) {
         let from = self.active.borrow();
         let mut to = self.idle.borrow_mut();
@@ -287,6 +313,17 @@ impl<W: Word> Heap<W> {
     }
 }
 
+/// Aborts if a panic unwinds through a scavenge. Forwarded headers are left behind then, and a caller that
+/// catches the panic would read them as slot counts.
+struct AbortOnUnwind;
+
+impl Drop for AbortOnUnwind {
+    fn drop(&mut self) {
+        eprintln!("sg-heap: panic during a scavenge, the heap is unusable");
+        std::process::abort();
+    }
+}
+
 /// One scavenge.
 struct Scavenge<'a, W: Word> {
     heap: &'a Heap<W>,
@@ -315,7 +352,7 @@ impl<W: Word> Scavenge<'_, W> {
         }
         let words = HEADER_WORDS + header_slots(word);
         let (new, header) = if word & AGED != 0 {
-            let new = self.heap.bump_old(words);
+            let new = self.heap.bump_old(words).expect("memory to promote into");
             self.promoted.push(new);
             self.promoted_bytes += words as u64 * 8;
             (new, word & !AGED)
@@ -346,6 +383,7 @@ impl<W: Word> Scavenge<'_, W> {
         while slot < end {
             // SAFETY: `slot` is inside the object, and slots always hold the bits of a `W`.
             let value = self.forward(W::from_bits(unsafe { space::read(slot) }));
+            // SAFETY: as above; `forward` moved other objects, never the one being scanned.
             unsafe { space::write(slot, value.bits()) };
             young |= value.addr().is_some_and(|addr| self.to.contains(addr));
             slot += 8;

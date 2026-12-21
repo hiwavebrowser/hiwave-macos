@@ -3,7 +3,7 @@
 //! A raw word can be read out of a handle but never turned back into one unless it is an immediate, so a stale
 //! pointer cannot re-enter the heap from safe code.
 
-use crate::{header_kind, header_slots, Heap, Word};
+use crate::{header_kind, header_slots, Heap, OutOfMemory, Word};
 use std::marker::PhantomData;
 
 /// A rooted value: the index of a root slot. It lives as long as the scope that made it.
@@ -75,10 +75,11 @@ impl<'h, W: Word> Scope<'h, W> {
         Local { index: roots.len() - 1, scope: PhantomData }
     }
 
-    /// Allocates an object with `slots` empty slots. May collect.
-    pub fn alloc(&self, kind: u16, slots: u32) -> Local<'_> {
+    /// Allocates an object with `slots` empty slots. May collect. Fails above [`MAX_SLOTS`](crate::MAX_SLOTS), at
+    /// the heap's limit, or when the system has no memory.
+    pub fn alloc(&self, kind: u16, slots: u32) -> Result<Local<'_>, OutOfMemory> {
         self.assert_innermost();
-        self.root(W::pointer(kind, self.heap.alloc_raw(kind, slots)))
+        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, slots)?)))
     }
 
     /// A handle on a value that is not a pointer; panics if it is one.

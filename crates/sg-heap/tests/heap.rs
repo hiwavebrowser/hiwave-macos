@@ -4,13 +4,14 @@
 mod common;
 
 use common::{int, NONE, W};
-use sg_heap::{Config, Counters, Heap};
+use sg_heap::{Config, Counters, Heap, OutOfMemory, Word, MAX_SLOTS};
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// 512-byte semispaces: 16 objects of two slots. The stress count is never reached; it turns on poisoning, so a
 /// pointer the collector failed to update reads as poison and not as the old contents.
 fn small() -> Heap<W> {
-    Heap::new(Config { nursery_bytes: 512, stress: u32::MAX })
+    Heap::new(Config { nursery_bytes: 512, stress: u32::MAX, ..Config::default() })
 }
 
 fn panics(f: impl FnOnce()) -> bool {
@@ -21,7 +22,7 @@ fn panics(f: impl FnOnce()) -> bool {
 fn a_new_object_has_its_kind_and_empty_slots() {
     let heap = small();
     let scope = heap.scope();
-    let object = scope.alloc(7, 3);
+    let object = scope.alloc(7, 3).unwrap();
     assert_eq!((scope.kind(object), scope.slots(object)), (7, 3));
     assert_eq!([0, 1, 2].map(|i| scope.peek(object, i)), [NONE; 3]);
     let want = Counters { allocations: 1, allocated_bytes: 40, ..Counters::default() };
@@ -32,7 +33,7 @@ fn a_new_object_has_its_kind_and_empty_slots() {
 fn a_scavenge_moves_the_object_and_keeps_its_contents() {
     let heap = small();
     let scope = heap.scope();
-    let object = scope.alloc(9, 2);
+    let object = scope.alloc(9, 2).unwrap();
     scope.store_immediate(object, 1, int(42));
     let before = scope.get(object);
     heap.scavenge();
@@ -46,11 +47,11 @@ fn a_scavenge_moves_the_object_and_keeps_its_contents() {
 fn unreachable_objects_are_dropped() {
     let heap = small();
     let scope = heap.scope();
-    let kept = scope.alloc(0, 2);
+    let kept = scope.alloc(0, 2).unwrap();
     {
         let inner = scope.child();
-        inner.alloc(0, 2);
-        inner.alloc(0, 2);
+        inner.alloc(0, 2).unwrap();
+        inner.alloc(0, 2).unwrap();
     }
     assert_eq!(heap.used_bytes(), 96);
     heap.scavenge();
@@ -62,7 +63,7 @@ fn unreachable_objects_are_dropped() {
 fn a_cycle_and_a_shared_object_are_copied_once() {
     let heap = small();
     let scope = heap.scope();
-    let (a, b) = (scope.alloc(1, 2), scope.alloc(2, 2));
+    let (a, b) = (scope.alloc(1, 2).unwrap(), scope.alloc(2, 2).unwrap());
     scope.store(a, 0, b);
     scope.store(a, 1, b);
     scope.store(b, 0, a);
@@ -77,7 +78,7 @@ fn a_cycle_and_a_shared_object_are_copied_once() {
 fn the_second_survival_promotes_and_the_third_moves_nothing() {
     let heap = small();
     let scope = heap.scope();
-    let object = scope.alloc(3, 2);
+    let object = scope.alloc(3, 2).unwrap();
     heap.scavenge();
     heap.scavenge();
     let counters = heap.counters();
@@ -93,12 +94,12 @@ fn the_second_survival_promotes_and_the_third_moves_nothing() {
 fn an_old_object_keeps_a_young_one_alive() {
     let heap = small();
     let scope = heap.scope();
-    let holder = scope.alloc(0, 1);
+    let holder = scope.alloc(0, 1).unwrap();
     heap.scavenge();
     heap.scavenge();
     {
         let inner = scope.child();
-        let young = inner.alloc(5, 1);
+        let young = inner.alloc(5, 1).unwrap();
         inner.store_immediate(young, 0, int(77));
         inner.store(holder, 0, young);
     }
@@ -117,11 +118,11 @@ fn an_old_object_keeps_a_young_one_alive() {
 fn an_object_promoted_before_its_child_keeps_it_alive() {
     let heap = small();
     let scope = heap.scope();
-    let holder = scope.alloc(0, 1);
+    let holder = scope.alloc(0, 1).unwrap();
     heap.scavenge();
     {
         let inner = scope.child();
-        let young = inner.alloc(5, 1);
+        let young = inner.alloc(5, 1).unwrap();
         inner.store_immediate(young, 0, int(78));
         inner.store(holder, 0, young);
     }
@@ -138,13 +139,13 @@ fn an_object_promoted_before_its_child_keeps_it_alive() {
 fn a_dropped_old_reference_stops_keeping_the_young_object() {
     let heap = small();
     let scope = heap.scope();
-    let holder = scope.alloc(0, 1);
+    let holder = scope.alloc(0, 1).unwrap();
     heap.scavenge();
     heap.scavenge();
     let used = heap.used_bytes();
     {
         let inner = scope.child();
-        let young = inner.alloc(0, 1);
+        let young = inner.alloc(0, 1).unwrap();
         inner.store(holder, 0, young);
         inner.store_immediate(holder, 0, int(1));
     }
@@ -157,9 +158,9 @@ fn a_large_object_is_old_from_birth_and_never_moves() {
     let heap = small();
     let scope = heap.scope();
     for slots in [100, 10_000] {
-        let big = scope.alloc(4, slots);
+        let big = scope.alloc(4, slots).unwrap();
         let at = scope.get(big);
-        let young = scope.alloc(0, 1);
+        let young = scope.alloc(0, 1).unwrap();
         scope.store_immediate(young, 0, int(slots));
         scope.store(big, slots - 1, young);
         heap.scavenge();
@@ -175,7 +176,7 @@ fn a_nursery_full_of_survivors_overflows_into_the_old_space() {
     let scope = heap.scope();
     let all: Vec<_> = (0..100)
         .map(|i| {
-            let object = scope.alloc(0, 2);
+            let object = scope.alloc(0, 2).unwrap();
             scope.store_immediate(object, 0, int(i));
             object
         })
@@ -192,8 +193,8 @@ fn a_value_escapes_its_scope() {
     let kept = {
         let child = scope.escapable();
         child.escape(|inner| {
-            inner.alloc(0, 1);
-            let object = inner.alloc(6, 1);
+            inner.alloc(0, 1).unwrap();
+            let object = inner.alloc(6, 1).unwrap();
             inner.store_immediate(object, 0, int(5));
             object
         })
@@ -207,7 +208,7 @@ fn a_value_escapes_its_scope() {
 fn misuse_panics() {
     let heap = small();
     let scope = heap.scope();
-    let object = scope.alloc(0, 2);
+    let object = scope.alloc(0, 2).unwrap();
     let number = scope.immediate(int(1));
     let raw = scope.get(object);
     assert!(panics(|| drop(heap.scope())), "two outermost scopes");
@@ -218,17 +219,88 @@ fn misuse_panics() {
     let child = scope.child();
     assert!(panics(|| _ = scope.alloc(0, 1)), "a handle in a scope that is not innermost");
     drop(child);
-    scope.alloc(0, 1);
+    scope.alloc(0, 1).unwrap();
 }
 
 #[test]
 fn stress_collects_before_every_nth_allocation() {
     for (stress, want) in [(1, 12), (5, 2), (0, 0)] {
-        let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, stress });
+        let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, stress, ..Config::default() });
         let scope = heap.scope();
         for _ in 0..12 {
-            scope.alloc(0, 1);
+            scope.alloc(0, 1).unwrap();
         }
         assert_eq!(heap.counters().collections_young, want, "stress {stress}");
     }
+}
+
+#[test]
+fn an_object_with_too_many_slots_is_refused() {
+    let heap = small();
+    let scope = heap.scope();
+    for slots in [MAX_SLOTS + 1, u32::MAX] {
+        assert_eq!(scope.alloc(0, slots).err(), Some(OutOfMemory));
+    }
+    assert_eq!(heap.counters(), Counters::default(), "a refused allocation changes nothing");
+    scope.alloc(0, 1).unwrap();
+}
+
+#[test]
+fn allocation_fails_at_the_limit_and_the_heap_still_works() {
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 512, max_old_bytes: 1 << 20, stress: 0 });
+    let scope = heap.scope();
+    let first = scope.alloc(0, 10_000).unwrap();
+    scope.store_immediate(first, 9_999, int(3));
+    let more = (0..100).take_while(|_| scope.alloc(0, 10_000).is_ok()).count();
+    assert_eq!(more, 12, "13 objects of 80,016 bytes fit in 1 MiB");
+    let small = scope.alloc(0, 1).unwrap();
+    scope.store(small, 0, first);
+    heap.scavenge();
+    assert_eq!(scope.peek(scope.load(small, 0), 9_999), int(3));
+}
+
+thread_local!(static BREAK: Cell<bool> = const { Cell::new(false) });
+
+/// `W`, except that it breaks `Word`'s contract on demand: the only way to panic inside a scavenge on purpose.
+#[derive(Clone, Copy)]
+struct Panicky(W);
+
+// SAFETY: as `W` until `BREAK` is set. After that the process must abort, which is what the test checks.
+unsafe impl Word for Panicky {
+    const EMPTY: Self = Panicky(NONE);
+    fn bits(self) -> u64 {
+        self.0.bits()
+    }
+    fn from_bits(bits: u64) -> Self {
+        Panicky(W::from_bits(bits))
+    }
+    fn pointer(kind: u16, addr: u64) -> Self {
+        assert!(!BREAK.get(), "on purpose");
+        Panicky(W::pointer(kind, addr))
+    }
+    fn addr(self) -> Option<u64> {
+        self.0.addr()
+    }
+}
+
+/// Runs itself in a child process, which catches the panic and would carry on with a half-moved heap.
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot start a process")]
+fn a_panic_in_a_scavenge_aborts() {
+    const CHILD: &str = "SG_HEAP_PANIC_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let heap: Heap<Panicky> = Heap::new(Config::default());
+        let scope = heap.scope();
+        scope.alloc(0, 1).unwrap();
+        BREAK.set(true);
+        assert!(panics(|| heap.scavenge()));
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["a_panic_in_a_scavenge_aborts", "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(!child.status.success() && stderr.contains("panic during a scavenge"), "{child:?}");
 }

@@ -1,23 +1,34 @@
 //! A block of 8-byte words with a bump pointer, and raw access to words by address.
 
-use std::cell::UnsafeCell;
+use crate::OutOfMemory;
+use std::alloc::{alloc_zeroed, dealloc, Layout};
 
 /// A fixed block of memory. Addresses in it stay valid until it is dropped, even if the `Space` itself moves.
 pub(crate) struct Space {
-    block: *mut [UnsafeCell<u64>],
+    block: *mut u8,
+    layout: Layout,
     start: u64,
     top: u64,
     end: u64,
 }
 
 impl Space {
-    pub(crate) fn new(words: usize) -> Self {
-        let block: Box<[UnsafeCell<u64>]> = (0..words).map(|_| UnsafeCell::new(0)).collect();
-        let block = Box::into_raw(block);
-        let start = block.cast::<u64>().expose_provenance() as u64;
-        let end = start + words as u64 * 8;
-        assert!(end <= 1 << 48, "address {end:#x} does not fit in a value");
-        Space { block, start, top: start, end }
+    pub(crate) fn new(words: usize) -> Result<Self, OutOfMemory> {
+        assert!(words > 0);
+        let layout = Layout::array::<u64>(words).map_err(|_| OutOfMemory)?;
+        // SAFETY: the layout is not empty.
+        let block = unsafe { alloc_zeroed(layout) };
+        if block.is_null() {
+            return Err(OutOfMemory);
+        }
+        let start = block.expose_provenance() as u64;
+        let end = start + layout.size() as u64;
+        let space = Space { block, layout, start, top: start, end };
+        // A value has 48 bits for an address.
+        if end > 1 << 48 {
+            return Err(OutOfMemory);
+        }
+        Ok(space)
     }
 
     /// The next `words` words, or `None` if they do not fit.
@@ -65,8 +76,8 @@ impl Space {
 
 impl Drop for Space {
     fn drop(&mut self) {
-        // SAFETY: `block` came from `Box::into_raw` in `new` and is freed only here.
-        drop(unsafe { Box::from_raw(self.block) });
+        // SAFETY: `block` was allocated with `layout` in `new` and is freed only here.
+        unsafe { dealloc(self.block, self.layout) };
     }
 }
 
@@ -80,6 +91,6 @@ pub(crate) unsafe fn read(addr: u64) -> u64 {
 /// # Safety
 /// `addr` is an aligned word of a `Space` that is still alive.
 pub(crate) unsafe fn write(addr: u64, word: u64) {
-    // SAFETY: the caller's contract; the block is `UnsafeCell`, so writing through a shared space is allowed.
+    // SAFETY: the caller's contract; no reference to a block's memory ever exists, only its raw pointer.
     unsafe { std::ptr::with_exposed_provenance_mut::<u64>(addr as usize).write(word) }
 }

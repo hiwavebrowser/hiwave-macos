@@ -52,7 +52,7 @@ fn measure(name: &str, config: Config, program: fn(&Scope<W>)) -> Counters {
 
 /// Right answers with a small nursery, and with a collection at every allocation; the same counters twice.
 fn check(name: &str, program: fn(&Scope<W>)) -> Counters {
-    let config = Config { nursery_bytes: if cfg!(miri) { 1 << 10 } else { 16 << 10 }, stress: 0 };
+    let config = Config { nursery_bytes: if cfg!(miri) { 1 << 10 } else { 16 << 10 }, ..Config::default() };
     let counters = measure(name, config, program);
     assert_eq!(measure(name, config, program), counters, "the counters repeat");
     let stressed = measure(name, Config { stress: 1, ..config }, program);
@@ -79,11 +79,11 @@ const LITERAL_SLOTS: u32 = 4;
 
 /// Allocates literals and keeps the last `WINDOW` alive.
 fn literal_churn(scope: &Scope<W>) {
-    let window = scope.alloc(0, WINDOW);
+    let window = scope.alloc(0, WINDOW).unwrap();
     let mut model = VecDeque::new();
     for step in 0..STEPS {
         let inner = scope.child();
-        let literal = inner.alloc(1, LITERAL_SLOTS);
+        let literal = inner.alloc(1, LITERAL_SLOTS).unwrap();
         for slot in 0..LITERAL_SLOTS {
             inner.store_immediate(literal, slot, int(step + slot));
         }
@@ -119,7 +119,7 @@ const RIGHT: u32 = 2;
 
 fn node(scope: &Scope<W>, at: Local, key: u32) {
     let inner = scope.child();
-    let new = inner.alloc(2, 3);
+    let new = inner.alloc(2, 3).unwrap();
     inner.store_immediate(new, KEY, int(key));
     inner.assign(at, new);
 }
@@ -137,7 +137,7 @@ fn splay(scope: &Scope<W>, root: Local, key: u32) {
         return;
     }
     let s = scope.child();
-    let sides = s.alloc(2, 3);
+    let sides = s.alloc(2, 3).unwrap();
     let (left, right, next) = (s.immediate(NONE), s.immediate(NONE), s.immediate(NONE));
     s.assign(left, sides);
     s.assign(right, sides);
@@ -255,7 +255,7 @@ fn hash_map(scope: &Scope<W>) {
     let buckets = scope.immediate(NONE);
     {
         let s = scope.child();
-        s.assign(buckets, s.alloc(3, 8));
+        s.assign(buckets, s.alloc(3, 8).unwrap());
     }
     let mut model = BTreeMap::new();
     let mut random = Random(2);
@@ -296,7 +296,7 @@ fn hash_map(scope: &Scope<W>) {
 
 fn grow(scope: &Scope<W>, buckets: Local) {
     let s = scope.child();
-    let bigger = s.alloc(3, s.slots(buckets) * 2);
+    let bigger = s.alloc(3, s.slots(buckets) * 2).unwrap();
     let (entry, next) = (s.immediate(NONE), s.immediate(NONE));
     for bucket in 0..s.slots(buckets) {
         s.load_into(entry, buckets, bucket);
