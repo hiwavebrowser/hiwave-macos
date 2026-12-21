@@ -162,9 +162,11 @@ def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | N
         members = set(metadata.get("workspace_members", []))
         touched = {p["name"] for p in metadata.get("packages", []) if p.get("id") in members or not members}
     crates = reverse_deps(touched, metadata) if "suites" in stages else set()
+    # crates whose own files changed: only these must run tests (a whole-workspace or reverse-dependency sweep may run 0)
+    edited = {c for c in (crate_of(f, repo) for f in files) if c}
     return {"files": len(files), "stages": sorted(stages), "smoke": [s for s in SMOKE if s in stages],
             "tip_gate": sorted(s for s in stages if s not in SMOKE and s != "ci"), "workspace": workspace,
-            "touched": sorted(touched), "suites": suite_cmds(crates, m, metadata), "why": why}
+            "touched": sorted(touched), "edited": sorted(edited), "suites": suite_cmds(crates, m, metadata), "why": why}
 
 
 def changed(repo: Path, base: str, head: str) -> list[str]:

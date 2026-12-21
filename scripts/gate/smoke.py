@@ -140,7 +140,7 @@ def lane(a) -> int:
     if os.environ.get("SMOKE_CARGO_JOBS"):
         env["CARGO_BUILD_JOBS"] = os.environ["SMOKE_CARGO_JOBS"]
     pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
-    st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "suites")}
+    st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
     if not pl["smoke"]:
@@ -169,8 +169,8 @@ def lane(a) -> int:
         say("%s rc %d in %s%s" % (name, rc, mins(secs), "" if n is None else ", %d tests" % n))
         if rc:
             failed.append(name)
-        elif crate and crate in pl["touched"] and n == 0:
-            failed.append("%s (0 tests ran)" % name)   # a touched crate whose suite ran nothing proves nothing
+        elif crate and ran_nothing(crate, n, pl):
+            failed.append("%s (0 tests ran)" % name)
         total += n or 0
     for h in sharded:   # heavy suites: their lane shards ran while the steps above did (docs/GATES.md)
         ts = time.time()
@@ -179,7 +179,7 @@ def lane(a) -> int:
                               "wall_s": round(time.time() - ts)})
         save(out, st)
         failed += bad
-        if h["crate"] in pl["touched"] and n == 0:
+        if ran_nothing(h["crate"], n, pl):
             failed.append("test-%s (0 tests ran)" % h["crate"])
         total += n
     if not failed and pl["suites"] and total == 0 and not window_tests:
@@ -202,6 +202,12 @@ def lane(a) -> int:
     save(out, st)
     post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
+
+
+def ran_nothing(crate: str, n: int, pl: dict) -> bool:
+    """A crate the diff edits whose suite ran no test proves nothing. Crates swept in by a whole-workspace run or
+    as reverse dependencies may have no tests."""
+    return n == 0 and crate in pl["edited"]
 
 
 def partition(names: list[str], k: int, local_share: float = 0.0) -> list[list[str]]:
