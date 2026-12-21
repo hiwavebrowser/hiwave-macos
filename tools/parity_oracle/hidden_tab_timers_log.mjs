@@ -37,6 +37,11 @@ const PAGE = `<!doctype html><body><script>
   const now = () => Math.round(performance.now() - t0);
   document.addEventListener('visibilitychange', () =>
     rec.vis.push([now(), document.visibilityState, document.hidden]));
+  // The order against the window's focus and blur (a tab switch moves both).
+  window.order = [];
+  ['focus', 'blur'].forEach((t) => window.addEventListener(t, (e) => {
+    if (e.target === window) order.push([now(), t, document.visibilityState]); }));
+  document.addEventListener('visibilitychange', () => order.push([now(), 'visibilitychange:' + document.visibilityState]));
   setInterval(() => rec.interval.push(now()), 10);
   (function chain() { rec.chain.push(now()); setTimeout(chain, 0); })();
   (function frame() { rec.raf.push(now()); requestAnimationFrame(frame); })();
@@ -79,11 +84,11 @@ async function run(audible) {
   if (cdp) await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
   await a.bringToFront();
   await a.waitForTimeout(2000);
-  const rec = await a.evaluate(() => ({ rec: window.rec }));
+  const rec = await a.evaluate(() => ({ rec: window.rec, order: window.order }));
   const vis = rec.rec.vis;
   const hide = vis.find((v) => v[1] === 'hidden');
   const show = vis.find((v) => v[1] === 'visible');
-  const out = { audible, tone: toneState, state_after_bringToFront_b: hiddenState, visibilitychange: vis };
+  const out = { audible, tone: toneState, state_after_bringToFront_b: hiddenState, visibilitychange: vis, order: rec.order };
   if (hide && show) {
     // Skip the first second after each change: the alignment settles.
     const [h, s] = [hide[0], show[0]];
