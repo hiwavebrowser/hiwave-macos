@@ -1216,6 +1216,30 @@ fn replacing_body_children_that_held_a_stylesheet_is_still_the_full_path() {
     }
 }
 
+/// BODY-CHILDLIST (c), review nit: only a `<link>` that loads a sheet (`rel` has the `stylesheet` token)
+/// is a sheet owner. A body that held `<link rel=icon>` and has its children replaced, or an added
+/// `<link rel=preload>`, changes no rules, so the write stays out of the full path; a `rel=stylesheet`
+/// link (alone or with other tokens) still takes it. Run by the headless engine suite.
+#[test]
+fn only_a_link_that_loads_a_sheet_makes_a_body_write_the_full_path() {
+    let held = |rel: &str| {
+        format!(
+            "<!DOCTYPE html><html><body><link rel=\"{rel}\" href=\"x.css\"><p id=\"p1\">old</p></body></html>"
+        )
+    };
+    for rel in ["icon", "preload", "dns-prefetch"] {
+        let (set, _) = check(&held(rel), "document.body.innerHTML = '<p id=\"n\">new</p>';");
+        assert_eq!(set.full, None, "held rel={rel}: {set:?}");
+    }
+    let plain = "<!DOCTYPE html><html><body><p id=\"p1\">old</p></body></html>";
+    let (set, _) = check(plain, "document.body.innerHTML = '<link rel=\"icon\" href=\"x.ico\"><p id=\"n\">new</p>';");
+    assert_eq!(set.full, None, "added rel=icon: {set:?}");
+    for rel in ["stylesheet", "alternate STYLESHEET"] {
+        let (set, _) = check(&held(rel), "document.body.textContent = 'x';");
+        assert_eq!(set.full, Some("sheet"), "held rel={rel}: {set:?}");
+    }
+}
+
 /// BODY-CHILDLIST (b): a rule that reads `:empty` on any element (`:empty{display:none}`) does not
 /// make an append to body the full path when body keeps a child this flush did not touch: it was
 /// not empty before and is not now. A body that was empty and gets its first child still restyles.
