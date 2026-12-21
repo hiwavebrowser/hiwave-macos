@@ -128,6 +128,8 @@ def lane(a) -> int:
     sha = git(wt, "rev-parse", "FETCH_HEAD")
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
+        if len(a.sha) == 40:   # a push landed after the poller queued this head: its `pending` must not stay
+            post(a.sha, "error", "superseded by %s before the smoke started; not run" % sha[:8], a.post)
         return 2
     a.posted_sha = sha
     git(wt, "checkout", "-q", "--detach", sha)
@@ -154,7 +156,7 @@ def lane(a) -> int:
     steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
     failed, total = [], 0
-    sharded = [start_sharded(s, wt, out, env, t0) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
+    sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
         if left <= 0:
@@ -233,7 +235,10 @@ def cargo_env(wt: Path) -> str:
     return "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in vals.items() if v is not None)
 
 
-def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
+SHARDS: dict[str, str] = {}   # lane shard job name -> its test binary, for stop_shards
+
+
+def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: str = "") -> dict:
     """Build the crate's tests once and queue lib-test shards 1..N-1 as lane jobs on that binary (read-only)."""
     crate, k = s["crate"], s["shards"]
     log = out / "logs" / ("build-%s.log" % crate)
@@ -263,20 +268,68 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
     parts = partition(names, k, LOCAL_SHARE)
     q = qdir_of() / "lanes"
     renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
-    jobs = []
+    jobs, sha = [], git(wt, "rev-parse", "HEAD")
     for i, filt in enumerate(parts):
-        name = "%s-%s-s%d" % (out.name, crate, i)
-        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\ncd %s || exit 4\n%sexec %s --exact %s\n" % (
-            name, i + 1, len(parts), crate, shlex.quote(str(pkg_dir)), renv, shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
+        name = shard_name(out, run_id, crate, i)
+        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
+            name, i + 1, len(parts), crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
+            shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
         (out / (name + ".sh")).write_text(body)
         if i:
             tmp = q / (name + ".cmd.tmp")
             tmp.write_text(body)
             tmp.rename(q / (name + ".cmd"))
+            SHARDS[name] = lib_bin
         jobs.append((name, filt))
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
         crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
     return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time()}
+
+
+def shard_name(out: Path, run_id: str, crate: str, i: int) -> str:
+    """The run id keeps two smokes of one head (a rerun) from stopping each other's shards."""
+    return "%s-%s-%s-s%d" % (out.name, run_id[:8], crate, i)
+
+
+def shard_preflight(name: str, wt: Path, sha: str, exe: str) -> str:
+    """A shard reads fixtures from the checkout at run time: a checkout gone or moved to another commit
+    (a later job re-cloned it) fails the shard at once instead of failing its tests one by one."""
+    q = shlex.quote
+    return ("[ \"$(git -C %s rev-parse HEAD 2>/dev/null)\" = %s ] || { echo %s; exit 4; }\n"
+            "[ -x %s ] || { echo %s; exit 4; }\n") % (
+        q(str(wt.resolve())), sha, q("smoke shard %s: checkout %s is missing or no longer at %s; not run" % (name, wt, sha[:8])),
+        q(exe), q("smoke shard %s: test binary %s is missing; not run" % (name, exe)))
+
+
+def stop_shards() -> list[str]:
+    """A stopped smoke takes its lane shards with it: queued ones leave the queue, and running ones get SIGTERM
+    by the pid in running/<name>.pid, only when that pid is still this shard (bash on its .cmd or its binary)."""
+    lanes, said = qdir_of() / "lanes", []
+    for name, exe in list(SHARDS.items()):
+        try:
+            (lanes / (name + ".cmd")).unlink()
+            said.append("%s unqueued" % name)
+            continue
+        except FileNotFoundError:
+            pass
+        pf = lanes / "running" / (name + ".pid")
+        for _ in range(5):   # the runner moves the .cmd before it writes the pid file
+            if pf.exists() or not (lanes / "running" / (name + ".cmd")).exists():
+                break
+            time.sleep(1)
+        try:
+            pid = int(pf.read_text().split()[1])
+            cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        except (OSError, IndexError, ValueError):
+            continue
+        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):
+            try:
+                os.kill(pid, signal.SIGTERM)
+                said.append("%s pid %d stopped" % (name, pid))
+            except ProcessLookupError:
+                pass
+    SHARDS.clear()
+    return said
 
 
 def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
@@ -355,12 +408,14 @@ def queue_window(a, out: Path) -> int:
     name = "%s-w" % out.name
     body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
-    body += "cd %s && %s %s window --out %s --wt %s%s\n" % (
+    body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
         shlex.quote(str(a.wt)), shlex.quote(sys.executable), shlex.quote(str(HERE / "smoke.py")),
-        shlex.quote(str(out)), shlex.quote(str(a.wt)), " --post" if a.post else "")
+        shlex.quote(str(out)), shlex.quote(str(a.wt)), " --post" if a.post else "",
+        "".join(" --remove-after %s" % shlex.quote(r) for r in (getattr(a, "remove_after", None) or [])))
     tmp = q / (name + ".cmd.tmp")
     tmp.write_text(body)
     tmp.rename(q / (name + ".cmd"))
+    a.window_queued = True   # the window job removes the --remove-after paths, not this phase
     say("queued the window phase as serial job %s" % name)
     return 0
 
@@ -537,14 +592,25 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
 
 def guarded(fn, a) -> int:
     """Any exception or deadline posts failure: the status never stays pending."""
-    a.posted_sha = None
+    a.posted_sha, a.window_queued = None, False
     try:
         return fn(a)
     except BaseException as e:   # noqa: BLE001  (KeyboardInterrupt / SIGTERM too)
-        say("%s: %s" % (type(e).__name__, e))
-        if a.posted_sha:
-            post(a.posted_sha, "failure", "smoke %s stopped: %s: %s" % (a.cmd, type(e).__name__, str(e)[:80]), a.post)
+        old = signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second SIGTERM must not cut the stop short
+        try:
+            say("%s: %s" % (type(e).__name__, e))
+            for line in stop_shards():
+                say(line)
+            if a.posted_sha:
+                post(a.posted_sha, "failure", "smoke %s stopped: %s: %s" % (a.cmd, type(e).__name__, str(e)[:80]), a.post)
+        finally:
+            signal.signal(signal.SIGTERM, old)
         return 2
+    finally:
+        if not a.window_queued:   # the last phase of this run: its own checkout, target and binaries go
+            for r in getattr(a, "remove_after", None) or []:
+                shutil.rmtree(r, ignore_errors=True)
+                say("removed %s" % r)
 
 
 def main(argv=None) -> int:
@@ -558,10 +624,12 @@ def main(argv=None) -> int:
     ln.add_argument("--target", help="CARGO_TARGET_DIR (default <wt>/target)")
     ln.add_argument("--post", action="store_true", help="post the commit status (else print it only)")
     ln.add_argument("--lane-only", action="store_true", help="trial: stop after the lane phase, queue no window job")
+    ln.add_argument("--remove-after", action="append", help="a path of this run's own to delete after its last phase")
     w = sub.add_parser("window")
     w.add_argument("--out", required=True)
     w.add_argument("--wt", required=True)
     w.add_argument("--post", action="store_true")
+    w.add_argument("--remove-after", action="append", help="a path of this run's own to delete when it ends")
     pl = sub.add_parser("plan", help="print the plan for a PR's checkout without running anything")
     pl.add_argument("--wt", required=True)
     pl.add_argument("--base", required=True)
