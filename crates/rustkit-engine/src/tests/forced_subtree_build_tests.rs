@@ -80,9 +80,9 @@ fn walked_in_one_task(script: &str) -> u64 {
     walked_and_forced("", script).0
 }
 
-/// The same page with `extra` after `#h`: what the forced builds of one task walk, and how many
-/// forced layouts it ran.
-fn walked_and_forced(extra: &str, script: &str) -> (u64, u64) {
+/// The same page with `extra` after `#h`: what the forced builds of one task walk, how many
+/// forced layouts it ran, and how many of them spliced.
+fn walked_and_forced(extra: &str, script: &str) -> (u64, u64, usize) {
     let mut body = format!("<!doctype html><body style=margin:0><div id=m style=width:10px></div><div id=h><i>light</i></div>{extra}");
     for i in 0..300 {
         body.push_str(&format!("<div class=r>{i}</div>"));
@@ -93,11 +93,13 @@ fn walked_and_forced(extra: &str, script: &str) -> (u64, u64) {
     engine.load_html(view, &body).expect("load_html");
     let forced = engine.relayout_stats(view).unwrap().forced_layouts;
     let walked = forced_layout_elements();
+    let spliced = splices_for_test().0;
     engine.execute_script(view, &format!("var m = document.getElementById('m'); {script}")).unwrap();
     let walked = forced_layout_elements().wrapping_sub(walked);
     let forced = engine.relayout_stats(view).unwrap().forced_layouts - forced;
+    let spliced = splices_for_test().0 - spliced;
     set_retained_styles_for_test(None);
-    (walked, forced)
+    (walked, forced, spliced)
 }
 
 /// What a small insert and read walks in the same task after `first` and its own forced read:
@@ -176,21 +178,40 @@ fn a_component_connecting_splices_like_a_full_build() {
 /// is a paint-only reach (C2X-ROOT-CLASS-PAINT) and the read lays out nothing at all.
 const SHADOW_HOST: &str = "<div id=sh></div><script>document.getElementById('sh').attachShadow({mode: 'open'})</script>";
 
-/// What the forced read after `m`'s width write and read, then `then`, is charged in one task,
-/// and whether it ran a forced layout of its own.
-fn charged_after_first_read(then: &str) -> (u64, u64) {
+/// A scroller: scrolling it changes what the last forced layout read, so a read after it cannot
+/// be answered from that layout.
+const SCROLLER: &str = "<div id=sc style='height:20px;overflow:auto'><div style=height:200px></div></div>";
+
+/// What the forced read after `m`'s width write and read, then `then`, is charged in one task on
+/// the page with `extra`, whether it ran a forced layout of its own, and whether that spliced.
+fn charged_after_first_read_on(extra: &str, then: &str) -> (u64, u64, usize) {
     let first = "m.style.width = '20px'; m.offsetWidth;";
-    let (walked, forced) = walked_and_forced(SHADOW_HOST, &format!("{first} {then}"));
-    let (walked_first, forced_first) = walked_and_forced(SHADOW_HOST, first);
-    (walked.wrapping_sub(walked_first), forced - forced_first)
+    let (walked, forced, spliced) = walked_and_forced(extra, &format!("{first} {then}"));
+    let (walked_first, forced_first, spliced_first) = walked_and_forced(extra, first);
+    (walked.wrapping_sub(walked_first), forced - forced_first, spliced - spliced_first)
+}
+
+fn charged_after_first_read(then: &str) -> (u64, u64, usize) {
+    charged_after_first_read_on(&format!("{SHADOW_HOST}{SCROLLER}"), then)
+}
+
+/// The precondition of these tests: with no shadow root the unread class write is paint-only and
+/// the read is no forced read. If this fails, the pages above may no longer need a shadow root.
+#[test]
+fn with_no_shadow_root_an_unread_class_write_is_no_forced_read() {
+    let (_, forced, _) = charged_after_first_read_on(SCROLLER, "m.classList.add('unread'); window.__w = m.offsetWidth;");
+    assert_eq!(forced, 0, "the read after an unread class write on a page with no shadow root was forced");
 }
 
 /// An empty set styles no element: the splice takes the kept tree as it is (it was charged the
-/// whole page, 300 boxes and more).
+/// whole page, 300 boxes and more). The scroll keeps the read from the last layout's answer.
 #[test]
 fn a_forced_read_after_writes_the_set_places_nowhere_styles_nothing() {
-    let (charged, forced) = charged_after_first_read("m.classList.add('unread'); window.__w = m.offsetWidth;");
+    let (charged, forced, spliced) = charged_after_first_read(
+        "document.getElementById('sc').scrollTop = 30; m.classList.add('unread'); window.__w = m.offsetWidth;",
+    );
     assert_eq!(forced, 1, "the read after the unread class write is a forced read");
+    assert_eq!(spliced, 1, "the read took the empty splice, not the last forced layout's answer");
     assert!(charged <= 50, "the forced read after an unread class write was charged {charged}");
 }
 
@@ -225,7 +246,7 @@ fn a_forced_read_after_an_element_scroll_and_writes_placed_nowhere_lays_out_only
 /// from that layout (charged 0: no element styled, no box laid out).
 #[test]
 fn a_forced_read_after_writes_the_set_places_nowhere_lays_out_nothing() {
-    let (charged, forced) = charged_after_first_read("m.classList.add('unread'); m.setAttribute('data-x', '1'); window.__w = m.offsetWidth;");
+    let (charged, forced, _) = charged_after_first_read("m.classList.add('unread'); m.setAttribute('data-x', '1'); window.__w = m.offsetWidth;");
     assert_eq!(forced, 1, "the read after the unread writes is a forced read");
     assert_eq!(charged, 0, "the forced read after writes no rule reads was charged {charged}");
 }
