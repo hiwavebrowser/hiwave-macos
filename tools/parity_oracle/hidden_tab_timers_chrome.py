@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""VIEW-PER-TAB VT2: what Chrome 148 does to a page whose tab is hidden behind another one.
+
+Playwright cannot measure this: it keeps every page it drives visible (headless or headed, a tab
+behind another or a minimised window: a Playwright probe read `visible` throughout on 2026-12-21,
+#2128). So this
+drives a plain Chrome for Testing: tab A opens, tab B is opened in front of it by a second
+launch, and A is brought back with AppleScript. A's page counts a 10 ms interval, a setTimeout(0)
+chain and rAF per second, logs visibilitychange against the window's focus and blur, and posts
+its record here once it has been shown again for 2 s. Once silent, once playing a WebAudio tone.
+
+It opens real windows: run it only under the real-window lock (the serial queue), with the
+machine idle. It kills only the Chrome it started.
+
+Usage: hidden_tab_timers_chrome.py --chrome <Chrome for Testing 148.0.7778.216 binary> [--hide-s 15]
+"""
+import argparse
+import http.server
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+PAGE = """<!doctype html><title>%(name)s</title><body style="background:%(bg)s"><script>
+const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
+const rec = { vis: [], order: [], interval: [], chain: [], raf: [] };
+document.addEventListener('visibilitychange', () => {
+  rec.vis.push([now(), document.visibilityState]);
+  rec.order.push([now(), 'visibilitychange:' + document.visibilityState]);
+  if (document.visibilityState === 'visible' && rec.vis.some((v) => v[1] === 'hidden'))
+    setTimeout(() => fetch('/rec', { method: 'POST', body: JSON.stringify(rec) }), 2000);
+});
+['focus', 'blur'].forEach((t) => addEventListener(t, (e) => { if (e.target === window) rec.order.push([now(), t]); }));
+if (%(main)s) {
+  setInterval(() => rec.interval.push(now()), 10);
+  (function chain() { rec.chain.push(now()); setTimeout(chain, 0); })();
+  (function frame() { rec.raf.push(now()); requestAnimationFrame(frame); })();
+  if (location.search.includes('tone')) {
+    const ac = new AudioContext(), osc = ac.createOscillator(), gain = ac.createGain();
+    gain.gain.value = 0.02; osc.connect(gain).connect(ac.destination); osc.start();
+    rec.tone = ac.state;
+  }
+}
+</script>"""
+
+RECORDS = []
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        main = self.path.startswith("/a")
+        body = (PAGE % {"name": "A" if main else "B", "bg": "#f00" if main else "#00f",
+                        "main": "true" if main else "false"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        RECORDS.append(json.loads(self.rfile.read(n)))
+        self.send_response(204)
+        self.end_headers()
+
+
+def per_second(times, start, end):
+    """Callbacks in each whole second of [start, end)."""
+    out = []
+    t = start
+    while t + 1000 <= end:
+        out.append(sum(1 for x in times if t <= x < t + 1000))
+        t += 1000
+    return out
+
+
+def summarise(rec):
+    hide = next((v[0] for v in rec["vis"] if v[1] == "hidden"), None)
+    show = next((v[0] for v in rec["vis"] if v[1] == "visible"), None)
+    out = {"tone": rec.get("tone"), "order": rec["order"], "hidden_ms": None}
+    if hide is None or show is None:
+        out["error"] = "no hide/show seen: %s" % rec["vis"]
+        return out
+    out["hidden_ms"] = show - hide
+    for k in ("interval", "chain", "raf"):
+        out[k] = {"shown_before_per_s": per_second(rec[k], max(0, hide - 2000), hide),
+                  "hidden_per_s": per_second(rec[k], hide, show),
+                  "shown_after_per_s": per_second(rec[k], show, show + 2000),
+                  "first_after_show_ms": next((x - show for x in rec[k] if x >= show), None)}
+    return out
+
+
+def run(chrome, port, hide_s, tone):
+    RECORDS.clear()
+    profile = tempfile.mkdtemp(prefix="hidden-tab-oracle-")
+    base = "http://127.0.0.1:%d" % port
+    args = [chrome, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+            "--autoplay-policy=no-user-gesture-required", "--disable-features=Translate"]
+    a = subprocess.Popen(args + [base + "/a" + ("?tone" if tone else "")], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(5)
+        # A second launch on the same profile opens B as a tab in front of A.
+        subprocess.run(args + [base + "/b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        time.sleep(hide_s)
+        subprocess.run(["osascript", "-e", 'tell application id "com.google.chrome.for.testing" '
+                        'to set active tab index of front window to 1'], timeout=30)
+        end = time.time() + 10
+        while not RECORDS and time.time() < end:
+            time.sleep(0.2)
+        return summarise(RECORDS[0]) if RECORDS else {"error": "A posted nothing"}
+    finally:
+        a.terminate()
+        try:
+            a.wait(10)
+        except subprocess.TimeoutExpired:
+            a.kill()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--chrome", required=True)
+    ap.add_argument("--hide-s", type=float, default=15)
+    a = ap.parse_args()
+    version = subprocess.run([a.chrome, "--version"], capture_output=True, text=True).stdout.strip()
+    if "148.0.7778.216" not in version:
+        print("expected Chrome for Testing 148.0.7778.216, got %r" % version, file=sys.stderr)
+        return 2
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    out = {"chrome": version, "hide_s": a.hide_s, "silent": run(a.chrome, port, a.hide_s, False),
+           "audible": run(a.chrome, port, a.hide_s, True)}
+    print(json.dumps(out, indent=1))
+    server.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
