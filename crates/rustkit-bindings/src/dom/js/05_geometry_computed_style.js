@@ -510,7 +510,7 @@
             } });
         Object.defineProperty(decl, 'length', { configurable: true, enumerable: false,
             get: function () { return names().length; } });
-        return new Proxy(decl, {
+        return new Proxy(decl, styleTraps({
             get: function (t, p, r) {
                 if (typeof p !== 'string') return Reflect.get(t, p, r);
                 var c0 = p.charCodeAt(0);
@@ -522,7 +522,7 @@
                 return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
             },
             set: function (t, p) { if (typeof p === 'string' && (styleNameOf(p) !== null || !(p in t))) ro(); return false; }
-        });
+        }, function () { return names().length; }, function (t, i) { return names()[i]; }));
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {
         if (!el || el.nodeType !== 1) {

@@ -150,7 +150,7 @@
         var target = Object.create(RuleStyle.prototype), st;
         Object.defineProperty(target, DECLS, { value: decls });
         Object.defineProperty(target, RULE, { value: rule });
-        st = new Proxy(target, {
+        st = new Proxy(target, __rk.styleTraps({
             get: function (t, p) {
                 if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
                 if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
@@ -161,7 +161,7 @@
                 t.setProperty(cssName(p), v);
                 return true;
             }
-        });
+        }, function (t) { return t[DECLS].length; }, function (t, i) { return t[DECLS][i].name; }));
         return st;
     }
 

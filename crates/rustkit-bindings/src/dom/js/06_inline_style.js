@@ -479,6 +479,9 @@
         }
     };
     Object.keys(styleMethods).forEach(function (k) { CSSStyleDeclaration.prototype[k] = styleMethods[k]; });
+    // `cssFloat` is the one property name on the prototype (CSSOM §6.7.1, as in Chromium).
+    accessor(CSSStyleDeclaration.prototype, 'cssFloat', function () { return this.getPropertyValue('float'); },
+        function (v) { this.setProperty('float', v == null ? '' : String(v)); });
     getter(CSSStyleDeclaration.prototype, 'length', function () {
         return styleNative ? styleRead(this, 'length', 0) : keptDecls(this).n;
     });
@@ -536,26 +539,57 @@
     __rk.parsedCssProperty = function (name) { return PARSED_CSS[name] === true; };
     // Each IDL attribute name of a listed property (CSSOM §6.7.1) -> its dashed name: the camel-cased
     // attribute (`backgroundColor`, `WebkitLineClamp`), the webkit-cased one (`webkitLineClamp`), the
-    // dashed one (`background-color`) and `cssFloat`. The names are accessors on
-    // CSSStyleDeclaration.prototype, as in Chromium, so `in`, `hasOwnProperty` on the prototype and
-    // `for...in` answer as there; the declarations' Proxies read and write them first (`styleNameOf`).
-    var STYLE_NAMES = objCreate(null);
+    // dashed one (`background-color`) and `cssFloat`. As in Chromium they are own properties of each
+    // declaration (its Proxy's has / getOwnPropertyDescriptor / ownKeys traps, `styleTraps`), listed
+    // camel- or webkit-cased; only `cssFloat` is on the prototype.
+    var STYLE_NAMES = objCreate(null), STYLE_OWN = [];
     Object.keys(PARSED_CSS).forEach(function (d) {
         var camel = d.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
         STYLE_NAMES[camel] = d;   // `-webkit-x` gives `WebkitX`
-        if (d.indexOf('-webkit-') === 0) STYLE_NAMES['w' + camel.slice(1)] = d;
+        if (d.indexOf('-webkit-') === 0) {
+            camel = 'w' + camel.slice(1);
+            STYLE_NAMES[camel] = d;
+        }
         if (d.indexOf('-') >= 0) STYLE_NAMES[d] = d;
+        STYLE_OWN.push(camel);
     });
+    STYLE_OWN.sort();
     if (PARSED_CSS['float']) STYLE_NAMES.cssFloat = 'float';
     function styleNameOf(p) { return ownKey(STYLE_NAMES, p) ? STYLE_NAMES[p] : null; }
-    Object.keys(STYLE_NAMES).forEach(function (n) {
-        var d = STYLE_NAMES[n];
-        Object.defineProperty(CSSStyleDeclaration.prototype, n, {
-            get: function () { return this.getPropertyValue(d); },
-            set: function (v) { this.setProperty(d, v == null ? '' : String(v)); },
-            enumerable: true, configurable: true
-        });
-    });
+    function styleIndex(p) {
+        var c0 = strCode(p, 0);
+        return c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p) ? +p : -1;
+    }
+    // `in`, hasOwnProperty, Object.keys and for...in on a declaration's Proxy: its indexes below
+    // `length`, then the property names, then the target's own keys. `len(t)` and `item(t, i)` read it.
+    function styleTraps(handler, len, item) {
+        handler.has = function (t, p) {
+            if (typeof p === 'string') {
+                if (styleNameOf(p) !== null) return true;
+                var i = styleIndex(p);
+                if (i >= 0) return i < len(t);
+            }
+            return p in t;
+        };
+        handler.getOwnPropertyDescriptor = function (t, p) {
+            if (typeof p === 'string') {
+                if (styleNameOf(p) !== null) {
+                    return { value: handler.get(t, p, t), writable: true, enumerable: true, configurable: true };
+                }
+                var i = styleIndex(p);
+                if (i >= 0 && i < len(t)) return { value: item(t, i), writable: false, enumerable: true, configurable: true };
+            }
+            return Reflect.getOwnPropertyDescriptor(t, p);
+        };
+        handler.ownKeys = function (t) {
+            var keys = [], n = len(t), i;
+            for (i = 0; i < n; i++) keys.push(String(i));
+            return keys.concat(STYLE_OWN, Reflect.ownKeys(t));
+        };
+        return handler;
+    }
+    __rk.styleTraps = styleTraps;
+    __rk.styleNameOf = styleNameOf;
     // Property names (el.style.backgroundColor) go through a Proxy, so any
     // CSS property reads and writes without a per-property table.
     var styles = new WeakMap();
@@ -564,7 +598,7 @@
         if (st) return st;
         var target = Object.create(CSSStyleDeclaration.prototype);
         Object.defineProperty(target, OWNER, { value: el });
-        st = new Proxy(target, {
+        st = new Proxy(target, styleTraps({
             get: function (t, p) {
                 if (typeof p !== 'string') return Reflect.get(t, p, st);
                 var name = styleNameOf(p);
@@ -585,7 +619,7 @@
                 else t.setProperty(name, v);
                 return true;
             }
-        });
+        }, function (t) { return t.length; }, function (t, i) { return t.item(i); }));
         styles.set(el, st);
         return st;
     }
