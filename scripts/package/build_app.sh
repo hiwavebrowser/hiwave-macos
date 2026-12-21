@@ -38,9 +38,19 @@ BUILD=$(git -C "$REPO" rev-list --count HEAD)
 echo "HiWave $VERSION ($BUILD) from $(git -C "$REPO" rev-parse --short HEAD)"
 
 # Release, no test-hooks: the shipped build has no test probe (bundle.py check looks for it).
+# Panic locations name source files: map the checkout and cargo's home so the shipped binary does
+# not carry the builder's paths (user name included). Encoded flags: paths may hold spaces.
+CARGO_HOME_DIR=${CARGO_HOME:-$HOME/.cargo}
+export CARGO_ENCODED_RUSTFLAGS
+CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f%s' "--remap-path-prefix=$REPO=/hiwave" "--remap-path-prefix=$CARGO_HOME_DIR=/cargo")
 (cd "$REPO" && cargo build --release --locked -p hiwave-app --bin hiwave)
 BIN="$TARGET_DIR/release/hiwave"
 [ "$(lipo -archs "$BIN")" = arm64 ] || { echo "$BIN is not arm64: $(lipo -archs "$BIN")" >&2; exit 1; }
+if strings "$BIN" | grep -qF -e "$REPO/" -e "$HOME/"; then
+  echo "$BIN still names a local path:" >&2
+  strings "$BIN" | grep -oF -e "$REPO/" -e "$HOME/" | sort | uniq -c >&2
+  exit 1
+fi
 
 APP="$OUT/HiWave.app"
 rm -rf "$APP"

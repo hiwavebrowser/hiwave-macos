@@ -136,6 +136,11 @@ class BuildScript(unittest.TestCase):
                 if "--sign" in line:
                     self.assertRegex(line, r'--sign (-|"\$HIWAVE_SIGN_IDENTITY")', line)
 
+    def test_the_binary_carries_no_build_paths(self):
+        self.assertIn('--remap-path-prefix=$REPO=/hiwave', BUILD_SH)
+        self.assertIn('--remap-path-prefix=$CARGO_HOME_DIR=/cargo', BUILD_SH)
+        self.assertIn('grep -qF -e "$REPO/" -e "$HOME/"', BUILD_SH)
+
     def test_the_default_signature_is_ad_hoc(self):
         self.assertIn('codesign --force --sign - "$APP"', BUILD_SH)
 
