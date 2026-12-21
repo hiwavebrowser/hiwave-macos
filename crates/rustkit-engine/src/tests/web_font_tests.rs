@@ -180,6 +180,7 @@ fn test_engine() -> Option<LockedEngine> {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,

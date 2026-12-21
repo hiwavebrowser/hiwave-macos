@@ -5416,6 +5416,7 @@ dependencies = [
  "bytes",
  "cocoa 0.25.0",
  "futures",
+ "hiwave-shield",
  "http",
  "libc",
  "objc",

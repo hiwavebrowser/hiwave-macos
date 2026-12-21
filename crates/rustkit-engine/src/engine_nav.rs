@@ -937,6 +937,9 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            if let Some(filter) = &self.script_filter {
+                bindings.set_script_filter(filter(&url));
+            }
             if bench_hook {
                 bindings.evaluate(work_counters::BENCH_HOOK_JS).map_err(|e| EngineError::JsError(e.to_string()))?;
             }

@@ -4463,6 +4463,12 @@ impl DomBindings {
             .map_err(Into::into)
     }
 
+    /// Keep the page's scripts whose text contains one of `texts` from running (see
+    /// [`JsRuntime::set_script_filter`]).
+    pub fn set_script_filter(&self, texts: Vec<String>) {
+        self.runtime.borrow_mut().set_script_filter(texts);
+    }
+
     /// Show this page's alerts, confirms and prompts, and its frames', with
     /// `handler` (`None`: none is shown, and each is answered as cancelled).
     /// The handler runs on this thread, and the page's script waits for its

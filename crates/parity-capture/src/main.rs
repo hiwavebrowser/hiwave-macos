@@ -1455,6 +1455,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         builder = builder.request_interceptor(interceptor);
     } else if let Some(interceptor) = shield_interceptor(args) {
         builder = builder.request_interceptor(interceptor);
+        builder = builder.script_filter(hiwave_shield_intercept::script_filter(None));
     }
     let engine_result = builder.build();
 

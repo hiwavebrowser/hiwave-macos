@@ -275,6 +275,17 @@ static READY: AtomicBool = AtomicBool::new(false);
 /// The worker builds its engine naming matched rules (see [`name_matched_rules`]).
 static NAME_RULES: AtomicBool = AtomicBool::new(false);
 
+/// The shield's curated script filters for a document's URL (`hiwave_shield::script_filters`),
+/// as the engine asks for them; none while `switch` (the shield's on/off) is off.
+pub fn script_filter(switch: Option<Arc<AtomicBool>>) -> Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync> {
+    Arc::new(move |url: &Url| {
+        if switch.as_ref().is_some_and(|on| !on.load(Ordering::Relaxed)) {
+            return Vec::new();
+        }
+        hiwave_shield::script_filters::for_url(url)
+    })
+}
+
 /// Build the filter engine so a block names its rule and list (the event
 /// log's `failure.blocked_by`). The rule text costs about 9 MB, so only a
 /// tool that reports it asks (parity-capture `--shield`); call it before
