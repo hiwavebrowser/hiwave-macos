@@ -17,9 +17,16 @@ comparable without timing.
 
 | Exit | SG counter (per run, JSONL from sg-bench) | V8 side |
 |---|---|---|
-| Object literal alloc <= 2x Ignition | `allocs_per_literal`, `bytes_per_literal` (heap allocation count and bytes divided by literal evaluations, from a micro that evaluates one literal shape N times) | `--trace-gc-nvp`: `allocated` over the N-literal run, plus object count from `--trace-gc-object-stats` or a heap-size delta around a forced GC. OPEN: confirm the field names against d8 14.8 output; do not rely on memory |
-| Splay / hash-map GC <= 2x Ignition | per collection: `bytes_traced`, `bytes_copied`, `bytes_promoted`, `bytes_swept`; per run: `collections_young`, `collections_old` | `--trace-gc-nvp` lines: `gc=` kind, `promoted`, `semi_space_copied`, `total_size_before/after`. OPEN: map each to ours; pick the subset both sides report |
+| Object literal alloc <= 2x Ignition | existing `gc_allocations` and `gc_allocated_bytes` divided by N literal evaluations (a micro that evaluates one literal shape N times); no new field | `--trace-gc-nvp`: `allocated` over the N-literal run, plus object count from `--trace-gc-object-stats` or a heap-size delta around a forced GC. OPEN: confirm the field names against d8 14.8 output; do not rely on memory |
+| Splay / hash-map GC <= 2x Ignition | existing `gc_collections`, `gc_survivor_bytes`, `gc_peak_survivor_bytes`, `gc_final_live_bytes`; new `gc_collections_young`, `gc_collections_old` (their sum is `gc_collections`), `gc_bytes_copied`, `gc_bytes_promoted`, `gc_bytes_swept`, `gc_bytes_traced` | `--trace-gc-nvp` lines: `gc=` kind, `promoted`, `semi_space_copied`, `total_size_before/after`. OPEN: map each to ours; pick the subset both sides report |
 | GC-stress / Miri / ASan clean | pass/fail, no counter | n/a |
+
+Counter set. `sg-bench` already writes `GcCounters { allocations, allocated_bytes, collections, survivor_bytes,
+peak_survivor_bytes }` as `gc_*` JSONL fields under `BenchRecord.schema` (1 today), plus `gc_final_live_bytes`. SG1 does
+not add a second set: the fields above marked new are added to `GcCounters` and to the JSON line, and `schema` goes from
+1 to 2 in the same change (new fields only, none renamed or removed, so a reader of schema 1 keeps working). Meaning of
+`gc_survivor_bytes` stays "bytes alive after a collection, summed": young scavenges count copied plus promoted bytes,
+old collections count marked bytes.
 
 Rules: (a) a counter compares only against a V8 figure of the same kind; (b) pointer compression affects V8's bytes
 (Chrome uses it, a stock d8 build may not): OPEN, check `d8 --version` build flags and compare allocation COUNT first,
@@ -28,13 +35,18 @@ without running anything.
 
 ## 3. Value
 
-64-bit NaN-boxed. A double is stored as itself; every NaN produced by arithmetic is canonicalized to one quiet NaN
-before it can be stored, so no double collides with a tagged pattern. The tagged space is the negative quiet-NaN
+64-bit NaN-boxed. A double is stored as itself; every NaN is canonicalized to one quiet NaN before any double
+becomes a Value (arithmetic results, `Float64Array` and `DataView` reads, `Math` builtins, host and bindings
+values), so no double collides with a tagged pattern. The tagged space is the negative quiet-NaN
 range; a tag in the high bits and a 48-bit payload below.
 
 Tags: `int32` (own tag: integer fast paths and, in SG2, elements kinds depend on it), `undefined`, `null`, `bool`,
-and heap pointers `string`, `symbol`, `bigint`, `object`. An `int32` result that overflows becomes a double (same
-observable semantics as the number type; the int32 tag is a representation, never visible).
+`hole`, and heap pointers `string`, `symbol`, `bigint`, `object`. `hole` is internal and never a user value: it marks
+a missing element in holey arrays (SG2) and an uninitialised `let`/`const` binding (the TDZ, SG3); reading it as a
+value is an engine bug, so it gets its tag now and the layout does not change later. An `int32` result that
+overflows becomes a double (same observable semantics as the number type; the int32 tag is a representation, never
+visible). `-0` is always a double, never the `int32` tag: an integer operation whose result is `-0` (`0 * -1`,
+`0 / -1`) leaves the int path and produces the double.
 
 Properties: Value is `Copy`, 8 bytes, has no lifetime. A Value holding a heap pointer is NOT safe to keep across
 anything that can allocate (the object may move). That rule is what the handle model in section 5 exists to enforce
@@ -50,7 +62,9 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
   header (8) + shape word (8, SG2) + inline slots (8 each). That is the number section 2 gates on.
 - Nursery: two semispaces, bump allocation (a pointer compare and add on the fast path), default 1 MB each,
   configurable by flag and by the stress harness. Scavenge is a Cheney copy: roots plus the remembered set
-  (section 6), copy live objects to the other semispace; an object that survives two scavenges is promoted.
+  (section 6), copy live objects to the other semispace; an object that survives two scavenges is promoted. During the copy the
+  old object's header word is overwritten with the new address (aligned, so the low bits are free) and the forwarding
+  bit is set in it; the original header is copied to the new object first, so nothing is lost.
 - Old space: page-based (256 KB pages), allocated by promotion and by direct pretenuring of large or known
   long-lived allocations. Stop-the-world mark-sweep first; compaction evacuates the most fragmented pages
   (forwarding words in the old copy). Incremental or concurrent marking is NOT in SG1 (OPEN: decide after counters
@@ -79,7 +93,8 @@ Moving GC means a Rust reference or raw Value held across an allocation dangles.
 - Exceptions: a thrown value lives in a rooted `pending_exception` slot of the realm; `Err(Exception)` is a unit
   marker, never a Value payload, so no unrooted Value travels in a `Result`.
 - Borrows: one `CallCtx<'s> { realm, scope }` is passed to natives and to re-entry, so there are not two `&mut`
-  parameters plus a callback. `Heap` mutation uses interior mutability inside `sg-heap` (the only unsafe crate);
+  parameters plus a callback. `Heap` is `!Send` and `!Sync` (one heap per thread, matching `Engine::run` in `sg-engine-api`, which runs on the thread
+  that built the engine) and mutation uses interior mutability inside `sg-heap` (the only unsafe crate);
   the public API takes `&Heap`.
 
 Native function ABI needs (from the SG4 builtins work), all expressed in these types:
@@ -132,12 +147,16 @@ harness becomes the cross-check that the interpreter allocates what the mutator 
 `sg-engine` (Cargo.toml:10) depends on `rustkit-js`, which pulls Boa into anything that only wants the trait. Plan:
 new crate `sg-engine-api` holding `Engine`, `Outcome`, `End` and the contract text, with an empty dependency list;
 `sg-engine` keeps `BoaEngine` and the shell and depends on the api crate, re-exporting the names so users do not
-change. Red test first: a script test over `cargo metadata` asserting `sg-engine-api` has no dependencies at all; it
-fails on develop (the crate does not exist) and then on any later regression. Runs in the script-guards stage.
+change. Implemented by #2113. Its red test is a cargo integration test, `crates/sg-engine/tests/leaf_api.rs`, run by
+`cargo test -p sg-engine --test leaf_api`: over `cargo metadata` it asserts `sg-engine-api` has no dependencies at all
+and that `sg-engine` depends on it and still on `rustkit-js`; it failed on develop (the crate did not exist) and fails
+on any later regression.
 
 ## 11. Open questions (need a decision or data)
 
 1. Pointer compression comparison basis (section 2b). 2. Large-object threshold (64 KB start). 3. Card table vs slot
 buffer. 4. Incremental marking in SG1 or later. 5. Ropes in SG1 or SG4. 6. DOM-to-JS edges: traced vs Global
 (recommend traced). 7. ASan toolchain lane. 8. Exact V8 field names (section 2) from a real d8 14.8 run: the
-SG0 re-baseline will have those lines, so read them there instead of guessing.
+SG0 re-baseline will have those lines, so read them there instead of guessing. 9. The `hole` tag (section 3): confirm
+that SG2's elements kinds and SG3's TDZ both use it rather than separate sentinels. 10. The `GcCounters` schema bump
+from 1 to 2 (section 2): any reader of the JSONL outside `sg-bench` (the nightly diff tooling) must accept both.
