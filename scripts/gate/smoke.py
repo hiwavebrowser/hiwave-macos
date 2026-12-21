@@ -94,7 +94,8 @@ def lane(a) -> int:
     wt, out = Path(a.wt), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "logs").mkdir(exist_ok=True)
-    git(wt, "fetch", "-q", "origin", "develop", "pull/%d/head" % a.pr)
+    git(wt, "fetch", "-q", "origin", "+develop:refs/remotes/origin/develop")
+    git(wt, "fetch", "-q", "origin", "pull/%d/head" % a.pr)   # alone, so FETCH_HEAD is the PR head
     sha = git(wt, "rev-parse", "FETCH_HEAD")
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
