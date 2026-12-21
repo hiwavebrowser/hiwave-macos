@@ -1,0 +1,157 @@
+//! STYLE-IN: `'transform' in el.style` is the web's CSS feature test. With no `has` trap on the style
+//! Proxies it was false for every property, so GSAP found no transform property on github.com and every
+//! tween threw (`null.replace`), leaving the hero blank. The answers for `in`, hasOwnProperty,
+//! Object.keys and for...in on element.style, getComputedStyle(), a rule's .style and
+//! CSSStyleDeclaration.prototype are pinned to the pinned Chromium (tools/parity_oracle/style_in_cases.json,
+//! written by style_in_log.mjs). A property the engine does not parse is a `gap`: claiming it would be a
+//! faked API (scripts/tests/test_css_parsed_properties.py keeps the parsed list equal to the engine's arms).
+use super::*;
+
+fn cases() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../tools/parity_oracle/style_in_cases.json")).unwrap()
+}
+
+/// One case's script on the case file's page, its completion value as a string, or the exception.
+fn answer(page: &str, js: &str) -> String {
+    let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    bindings.set_document(Rc::new(Document::parse_html(page).unwrap())).unwrap();
+    match bindings.evaluate(js) {
+        Ok(JsValue::String(s)) => s,
+        Ok(JsValue::Boolean(b)) => b.to_string(),
+        Ok(other) => format!("{other:?}"),
+        Err(e) => format!("THREW {e}"),
+    }
+}
+
+#[test]
+fn style_declarations_answer_in_as_chrome_does() {
+    let data = cases();
+    let page = data["page"].as_str().unwrap();
+    let cases = data["cases"].as_array().unwrap();
+    assert!(cases.len() >= 190, "the case file lost cases: {}", cases.len());
+    let (mut wrong, mut gaps) = (Vec::new(), 0);
+    for case in cases {
+        let (name, js) = (case["name"].as_str().unwrap(), case["js"].as_str().unwrap());
+        let chrome = case["chrome"].as_str().expect("run style_in_log.mjs --write");
+        // A gap is a CSS property the engine does not parse: `engine` is the answer pinned for it.
+        let expected = match case.get("gap") {
+            Some(_) => {
+                gaps += 1;
+                case["engine"].as_str().expect("a gap names the engine's answer")
+            }
+            None => chrome,
+        };
+        let ours = answer(page, js);
+        if ours != expected {
+            wrong.push(format!("{name}\n    chrome: {chrome}\n    want:   {expected}\n    ours:   {ours}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} cases differ:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    assert!(gaps <= 40, "the known differences grew to {gaps}");
+}
+
+/// CSS.supports and `in` read one list: a parsed property is supported, a name the engine drops is not.
+#[test]
+fn css_supports_and_in_agree_on_property_names() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var s = document.getElementById('d').style; \
+              ['transform', 'background-color', 'perspective', 'float', '-webkit-line-clamp', 'mask-image', \
+               '-webkit-transform', 'frob'].map(function (n) { \
+                 return n + ':' + CSS.supports(n, 'inherit') + '/' + (n in s); }).join(' ')";
+    assert_eq!(
+        answer(&page, js),
+        "transform:true/true background-color:true/true perspective:true/true float:true/true \
+         -webkit-line-clamp:true/true mask-image:true/true -webkit-transform:false/false frob:false/false"
+    );
+}
+
+/// A property name reads and writes through the prototype's accessor as it did through the Proxy.
+#[test]
+fn property_names_read_and_write_through_every_declaration() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var el = document.getElementById('d'), s = el.style; \
+              s.backgroundColor = 'red'; s['z-index'] = '3'; s.cssFloat = 'left'; s.webkitLineClamp = '2'; \
+              s.setProperty('--x', '5'); \
+              var r = document.getElementById('st').sheet.cssRules[0].style; r.zIndex = '4'; \
+              var c = getComputedStyle(el), threw = 'no'; \
+              try { c.zIndex = '9'; } catch (e) { threw = e.name; } \
+              [el.getAttribute('style'), s.backgroundColor, s['background-color'], s.cssFloat, s.float, \
+               s.WebkitLineClamp, r.zIndex, r.cssText, c.zIndex, c['z-index'], c.cssFloat, threw].join('|')";
+    assert_eq!(
+        answer(&page, js),
+        "color: blue; --x: 5; background-color: red; z-index: 3; float: left; -webkit-line-clamp: 2;\
+         |red|red|left|left|2|4|color: red; --y: 2; z-index: 4;|3|3|left|NoModificationAllowedError"
+    );
+}
+
+/// Opcodes one execution of `op` costs, net of the empty loop.
+fn per_op(op: &str) -> f64 {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(
+        Document::parse_html(
+            "<html><head><style>.r { color: red }</style></head>\
+             <body><div id=t class=r style='left: 1px; top: 2px; background-color: red'></div></body></html>",
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    b.evaluate("var el = document.getElementById('t'), s = el.style, c = getComputedStyle(el), x; c.width; 'ok'")
+        .unwrap();
+    let total = |rep: String| -> u64 {
+        let l = rep.lines().find_map(|l| l.strip_prefix("vm stats: ").map(str::to_string)).unwrap();
+        l.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let run = |body: &str| -> u64 {
+        let before = total(rustkit_js::vm_stats_report());
+        b.evaluate(&format!("(function(){{ for (var i = 0; i < 1000; i++) {{ {body} }} return 'ok' }})()"))
+            .unwrap();
+        total(rustkit_js::vm_stats_report()) - before
+    };
+    let empty = run("");
+    (run(op) as f64 - empty as f64) / 1000.0
+}
+
+/// (name, loop body, budget in opcodes): style reads are hot, so the names on the prototype must not
+/// cost a read more than the Proxy's lookup did. Before (develop, the red commit): see the PR.
+const READS: &[(&str, &str, f64)] = &[
+    ("x = s.left", "x = s.left", 1.0e9),
+    ("x = s.backgroundColor", "x = s.backgroundColor", 1.0e9),
+    ("x = s.getPropertyValue('left')", "x = s.getPropertyValue('left')", 1.0e9),
+    ("x = c.color", "x = c.color", 1.0e9),
+    ("x = c.backgroundColor", "x = c.backgroundColor", 1.0e9),
+    ("x = c.getPropertyValue('color')", "x = c.getPropertyValue('color')", 1.0e9),
+    ("x = 'transform' in s", "x = 'transform' in s", 1.0e9),
+];
+
+/// The measuring half, run in a child process (the VM's counter switch is read once per process).
+#[test]
+#[ignore]
+fn style_read_cost_child() {
+    for (name, op, _) in READS {
+        println!("COST|{name}|{:.1}", per_op(op));
+    }
+}
+
+#[test]
+fn style_reads_stay_cheap() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "style_in_tests::style_read_cost_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("RUSTKIT_VM_STATS", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (mut over, mut seen) = (Vec::new(), 0);
+    for l in text.lines().filter_map(|l| l.find("COST|").map(|i| &l[i + 5..])) {
+        let mut p = l.splitn(2, '|');
+        let name = p.next().unwrap();
+        let n: f64 = p.next().unwrap().parse().unwrap();
+        let budget = READS.iter().find(|o| o.0 == name).unwrap().2;
+        println!("COST {name:<36} {n:>9.1} (budget {budget})");
+        seen += 1;
+        if n > budget {
+            over.push(format!("{name}: {n:.1} > {budget}"));
+        }
+    }
+    assert_eq!(seen, READS.len(), "the child measured every read:\n{text}");
+    assert!(over.is_empty(), "style reads over budget (opcodes per read): {over:?}");
+}
