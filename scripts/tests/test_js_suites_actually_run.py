@@ -89,13 +89,15 @@ def test_the_receipt_reaches_the_job_summary():
     )
 
 
-def test_the_lane_is_not_skipped_on_pull_requests():
+def test_the_lane_condition_is_the_tip_report_rule():
     # Batch-level CI (owner 2026-11-13, #1125): the heavy lane runs on push,
     # schedule, dispatch and on the batch PR (head batch/NN), not on every
     # member PR. Exactly that condition is allowed; anything else that keeps
     # the lane off pull_request (or off the batch PR) still fails.
     cond = str(_lane().get("if", "")).strip()
-    allowed = "github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')"
+    # TIP-REPORT (review/gate redesign, 2026-12-21): batches ended; the lane runs on develop's tip, master/main,
+    # the schedule and dispatch, never on a PR.
+    allowed = "github.event_name != 'pull_request'"
     assert cond in ("", allowed), (
         f"lane condition changed from the batch-level rule (if: {cond})"
     )

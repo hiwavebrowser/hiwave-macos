@@ -5,7 +5,8 @@ reference every sg result is compared with, and the engine pages run on until sg
 
 | crate | segment | holds |
 |---|---|---|
-| `sg-engine` | SG0 | the engine interface and the shell that differential tests run through |
+| `sg-engine-api` | SG0 | the engine interface (`Engine`, `Outcome`, `End`) and its contract; a leaf crate with no dependencies |
+| `sg-engine` | SG0 | the shell that differential tests run through, and the Boa fork's engine; re-exports the interface |
 | `sg-bench` | SG0 | the benchmark driver and its counters |
 | `sg-value` | SG1 | the value representation |
 | `sg-heap` | SG1 | the managed heap (the only crate besides the later executable-memory module that may use `unsafe`) |
@@ -18,9 +19,9 @@ Rules for every sg change: counters decide and wall-clock only reports (opcodes,
 the fork are the reference; conformance never drops; `unsafe` stays in `sg-heap` and the executable-memory module, each use with a
 `SAFETY` comment.
 
-## The engine contract (`sg-engine`)
+## The engine contract (`sg-engine-api`)
 
-The full text is the header of `crates/sg-engine/src/lib.rs`; in short:
+The full text is the header of `crates/sg-engine-api/src/lib.rs`; in short:
 
 - A program is source text run by an indirect `eval` in a fresh global (top-level `var` and functions are global; `let`/`const` stay local to the program).
 - It prints with `print(...args)`: each argument through `String`, joined by one space, one entry per call, kept exactly (an empty entry stays, an embedded newline stays); lone surrogates become U+FFFD.
