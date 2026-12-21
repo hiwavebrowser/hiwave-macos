@@ -113,14 +113,19 @@ class Plan(unittest.TestCase):
         self.assertIsNone(sp.status_of(A, lambda path: {"statuses": other if path.endswith("page=1") else []}))
 
     def test_a_job_that_cannot_start_posts_error_before_it_exits(self):
-        home = self.tmp / "home"   # no ~/repos/hiwave-macos: the clone fails
+        home = self.tmp / "home"   # the clone source does not exist: the clone fails
         gh = home / ".venvs/gate/bin/gh"
         gh.parent.mkdir(parents=True)
         gh.write_text('#!/bin/bash\necho "$@" >> %s\n' % (self.tmp / "gh.log"))
         gh.chmod(0o755)
         (self.tmp / "art").mkdir()
         env = dict(os.environ, HOME=str(home), GATE_ARTIFACT_DIR=str(self.tmp / "art"), LANE_SLOT="1")
-        r = subprocess.run(["bash", "-c", sp.job_body(2107, A, B, post=True)], env=env, capture_output=True, text=True)
+        os.environ["SMOKE_POLL_SOURCE"] = str(self.tmp / "no-such-checkout")
+        try:
+            body = sp.job_body(2107, A, B, post=True)
+        finally:
+            os.environ.pop("SMOKE_POLL_SOURCE")
+        r = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertIn("smoke job could not start: clone", r.stdout)
         posted = (self.tmp / "gh.log").read_text()
@@ -128,6 +133,17 @@ class Plan(unittest.TestCase):
         self.assertIn("state=error", posted)
         self.assertIn("description=smoke job could not start: clone", posted)
         self.assertEqual(sorted(p.name for p in (self.tmp / "art").iterdir()), [])
+
+    def test_jobs_clone_from_the_pollers_own_checkout_only(self):
+        os.environ.pop("SMOKE_POLL_SOURCE", None)
+        body = sp.job_body(2107, A, B, post=False)
+        self.assertIn("git clone -q --no-checkout %s " % REPO, body)
+        self.assertNotIn("repos/hiwave-macos", body)
+        os.environ["SMOKE_POLL_SOURCE"] = "/srv/gate-tools"
+        try:
+            self.assertIn("git clone -q --no-checkout /srv/gate-tools ", sp.job_body(2107, A, B, post=False))
+        finally:
+            os.environ.pop("SMOKE_POLL_SOURCE")
 
     def test_the_job_is_valid_bash_and_cleans_up_after_itself(self):
         body = sp.job_body(2107, A, B, post=True)

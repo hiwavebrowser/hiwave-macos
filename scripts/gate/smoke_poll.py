@@ -82,6 +82,12 @@ def status_of(sha: str, gh=gh_json) -> dict | None:
         page += 1
 
 
+def clone_source() -> str:
+    """Where a job clones from: the poller's own checkout (a dedicated one, kept on develop), never another
+    checkout on the machine, whose state can change under the job. SMOKE_POLL_SOURCE overrides it."""
+    return os.environ.get("SMOKE_POLL_SOURCE") or str(HERE.parents[1])
+
+
 def job_name(pr: int, sha: str) -> str:
     return "%s%d-%s" % (PREFIX, pr, sha[:8])
 
@@ -162,9 +168,9 @@ fail() {{   # the poller posted pending: a job that cannot start says so, or the
   exit 4
 }}
 rm -rf "$J-tool" "$J-wt"
-# local clones (hard links) of the gate's checkout, pointed at the https remote (ssh has no key here)
+# local clones (hard links) of the poller's own checkout, pointed at the https remote (ssh has no key here)
 for d in "$J-tool" "$J-wt"; do
-  git clone -q --no-checkout ~/repos/hiwave-macos "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
+  git clone -q --no-checkout {source} "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
 done
 git -C "$J-tool" fetch -q origin develop && git -C "$J-tool" checkout -q --detach {develop} || fail "tool checkout"
 cp -cR "$A/lane-target-$LANE_SLOT" "$J-target" 2>/dev/null || mkdir -p "$J-target" || fail target
@@ -172,7 +178,7 @@ cd "$J-wt" || fail cd
 exec python "$J-tool/scripts/gate/smoke.py" lane --pr {pr} --sha {sha} --wt "$J-wt" --out "$A/smoke{pr}-{sha8}" \\
   --target "$J-target"{post} --remove-after "$J-wt" --remove-after "$J-target" --remove-after "$J-tool" \\
   --remove-after "$A/smoke{pr}-{sha8}/bins"
-""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG,
+""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG, source=q(clone_source()),
            post=" --post" if post else "",
            fail_post=('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
                       '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT))
