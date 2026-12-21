@@ -2,7 +2,7 @@
 """scripts/gate/smoke_poll.py: the pre-merge smoke's per-PR trigger (one poll per launchd run).
 
 It queues one smoke lane job per new head of an open, non-draft, same-repository PR with no `aftermath-smoke`
-status, reviewed PRs first, then the oldest, up to the cap; a newer head replaces its PR's job still waiting in the queue. Also: smoke.py
+status, reviewed PRs first, then the longest since a smoke, up to the cap; a newer head replaces its PR's job still waiting in the queue. Also: smoke.py
 --remove-after deletes a run's own checkout, target and tool copy after its last phase.
 
 Pure Python standard library plus bash (script-guards CI lane).
@@ -51,13 +51,18 @@ class Plan(unittest.TestCase):
         self.assertEqual([p["number"] for p in queue], [5])
         self.assertEqual(drop, [])
 
-    def test_reviewed_prs_get_a_slot_first_then_the_oldest(self):
-        def row(n, sha, labels, updated):
-            return {"number": n, "draft": False, "labels": [{"name": l} for l in labels], "updated_at": updated,
-                    "head": {"sha": sha, "repo": {"full_name": sp.REPO_SLUG}}, "base": {"repo": {"full_name": sp.REPO_SLUG}}}
-        rows = [row(9, A, [], "2026-12-21T22:00:00Z"), row(8, B, ["r2-pass"], "2026-12-21T21:00:00Z"),
-                row(3, C, [], "2026-12-21T20:00:00Z"), row(7, A, ["r1-clear", "r2-pass"], "2026-12-21T01:00:00Z")]
-        self.assertEqual([p["number"] for p in sp.open_prs(lambda *a: rows)], [7, 8, 3, 9])
+    def test_reviewed_prs_first_then_the_longest_since_a_smoke(self):
+        prs = [pr(3, A), pr(4, A), pr(5, A, labels=["r2-pass", "r1-clear", "r2-fail"]), pr(7, A, labels=["r1-clear", "r2-pass"]),
+               pr(8, A, labels=["r2-pass"])]
+        (self.tmp / "done").mkdir()
+        (self.tmp / "done" / (sp.job_name(3, B) + ".log")).write_text("")
+        last = sp.last_smokes(self.tmp)
+        self.assertEqual([p["number"] for p in sorted(prs, key=lambda p: sp.slot_order(p, last))], [7, 8, 4, 5, 3])
+
+    def test_a_pr_with_a_running_job_does_not_take_a_second_slot(self):
+        for live in (sp.job_name(1, A), sp.window_name(1, A)):
+            queue, drop = sp.plan([pr(1, B), pr(2, C)], lambda sha: False, {}, {live}, cap=3)
+            self.assertEqual(([p["number"] for p in queue], drop), ([2], []), live)
 
     def test_the_cap_counts_jobs_queued_and_running(self):
         (self.tmp / "lanes" / "running" / (sp.job_name(9, C) + ".cmd")).write_text("")

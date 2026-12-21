@@ -2,7 +2,7 @@
 """The pre-merge smoke's per-PR trigger: one poll, run by launchd every few minutes (docs/GATES.md, Pre-merge smoke).
 
 Each run queues a smoke lane job (smoke.py lane) for every new head of an open, non-draft, same-repository PR on
-develop that has no `aftermath-smoke` status yet, reviewed PRs first, then the oldest, up to the cap; a PR whose newer head arrives while
+develop that has no `aftermath-smoke` status yet, reviewed PRs first, then the longest since a smoke, up to the cap; a PR whose newer head arrives while
 its older job still waits in the queue gets the old job replaced. It exits at once when another poll holds its lock.
 
     smoke_poll.py [--post] [--dry-run]
@@ -54,14 +54,28 @@ def gh_json(*args):
     return json.loads(r.stdout)
 
 
-def slot_order(p: dict) -> tuple:
-    """Closest to landing first (r2-pass and r1-clear, then either), then the oldest PR. Newest-update-first let every
-    push to a PR still in review go ahead of finished ones: on 2026-12-21 two waited over an hour that way."""
-    return (-len({"r2-pass", "r1-clear"} & set(p["labels"])), p["number"])
+def slot_order(p: dict, last: dict) -> tuple:
+    """Closest to landing first (r2-pass and r1-clear, then either; r2-fail counts as unreviewed), then the PR whose
+    last smoke is longest ago (`last`; never smoked first), then the oldest PR. Newest-update-first let every push to
+    a PR still in review go ahead of finished ones: on 2026-12-21 two waited over an hour that way."""
+    labels = set(p["labels"])
+    reviewed = 0 if "r2-fail" in labels else len({"r2-pass", "r1-clear"} & labels)
+    return (-reviewed, last.get(p["number"], 0.0), p["number"])
+
+
+def last_smokes(q: Path) -> dict:
+    """{pr: when its latest lane job of this poller ended}, from done/."""
+    out = {}
+    for f in (q / "done").glob(PREFIX + "*.log"):
+        m = JOB.match(f.name[:-4])
+        if m:
+            n = int(m.group(1))
+            out[n] = max(out.get(n, 0.0), f.stat().st_mtime)
+    return out
 
 
 def open_prs(gh=gh_json) -> list[dict]:
-    """Open PRs on develop, in the order they get a slot (`slot_order`): {number, sha, draft, fork, labels, updated}."""
+    """Open PRs on develop, by number: {number, sha, draft, fork, labels, updated}."""
     out, page = [], 1
     while True:
         rows = gh("repos/%s/pulls?state=open&base=develop&per_page=100&page=%d" % (REPO_SLUG, page))
@@ -70,7 +84,7 @@ def open_prs(gh=gh_json) -> list[dict]:
                         "fork": (p["head"].get("repo") or {}).get("full_name") != REPO_SLUG,
                         "labels": [l["name"] for l in p.get("labels", [])], "updated": p.get("updated_at", "")})
         if len(rows) < 100:
-            return sorted(out, key=slot_order)
+            return sorted(out, key=lambda p: p["number"])
         page += 1
 
 
@@ -148,8 +162,10 @@ def window_name(pr: int, sha: str) -> str:
 
 def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> tuple[list[dict], list[Path]]:
     """(PRs to queue, waiting jobs to drop). Skipped: drafts, forks (their code would run on the gate machine),
-    `no-check`, heads that have a status or a job already. A newer head drops its PR's waiting older job."""
+    `no-check`, heads that have a status or a job already. A newer head drops its PR's waiting older job;
+    while the older job runs (lane or window phase) the newer head waits, so one PR never holds two slots."""
     queue, drop = [], []
+    busy = {int(m.group(1)) for m in (JOB.match(n) or WINDOW.match(n) for n in running) if m}
     room = cap - len(running) - sum(len(v) for v in waiting.values())
     for p in prs:
         if p["draft"] or p["fork"] or "no-check" in p["labels"]:
@@ -158,7 +174,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
         old = waiting.get(p["number"], [])
         if name in running or any(f.name == name + ".cmd" for f in old):
             continue
-        if status_of(p["sha"]):
+        if status_of(p["sha"]) or p["number"] in busy:
             continue
         stale = [f for f in old if f.name != name + ".cmd"]
         if room + len(stale) <= 0:   # the slots of its stale jobs count only if they are dropped
@@ -254,6 +270,8 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
         say("disk %d GB free < %d: nothing queued" % (free, DISK_FLOOR_GB))
         return 0
     develop = develop or gh("repos/%s/commits/develop" % REPO_SLUG)["sha"]
+    last = last_smokes(q)
+    prs.sort(key=lambda p: slot_order(p, last))
     queue, drop = plan(prs, lambda sha: status[sha] is not None, waiting, running, CAP)
     started = set()   # PRs whose old job a lane started before the drop: that job holds the slot instead
     for f in ([] if dry else drop):
