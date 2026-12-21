@@ -6009,7 +6009,13 @@ name = "sg-engine"
 version = "0.1.0"
 dependencies = [
  "rustkit-js",
+ "serde_json",
+ "sg-engine-api",
 ]
+
+[[package]]
+name = "sg-engine-api"
+version = "0.1.0"
 
 [[package]]
 name = "sg-heap"
