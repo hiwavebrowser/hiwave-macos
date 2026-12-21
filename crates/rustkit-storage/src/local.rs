@@ -135,12 +135,14 @@ impl LocalStore {
     /// Empty every area ("clear browsing data") and wait up to `timeout` for the values to be gone
     /// from the files. `Err` when they may not be.
     pub fn clear_all(&self, timeout: Duration) -> Result<(), StorageError> {
+        self.begin_clear_all().wait(timeout)
+    }
+
+    /// Queue the clear of every area now (every later read queues behind it), and wait for it with
+    /// [`PendingClear::wait`].
+    pub fn begin_clear_all(&self) -> PendingClear {
         let (reply, done) = mpsc::channel();
-        if !self.send(Op::ClearAll(reply)) {
-            return Err(StorageError::Unavailable("the storage thread is gone".into()));
-        }
-        done.recv_timeout(timeout)
-            .unwrap_or_else(|_| Err(StorageError::Unavailable("the clear timed out".into())))
+        PendingClear(self.send(Op::ClearAll(reply)).then_some(done))
     }
 
     /// Write what is queued, close the file and stop the writer, waiting up to `timeout`. True
@@ -159,6 +161,19 @@ impl LocalStore {
     pub fn flush(&self, timeout: Duration) -> bool {
         let (reply, done) = mpsc::channel();
         self.send(Op::Flush(reply)) && done.recv_timeout(timeout).is_ok()
+    }
+}
+
+/// A clear of every area, queued; [`Self::wait`] for the file to confirm it.
+pub struct PendingClear(Option<mpsc::Receiver<Result<(), StorageError>>>);
+
+impl PendingClear {
+    pub fn wait(self, timeout: Duration) -> Result<(), StorageError> {
+        let Some(done) = self.0 else {
+            return Err(StorageError::Unavailable("the storage thread is gone".into()));
+        };
+        done.recv_timeout(timeout)
+            .unwrap_or_else(|_| Err(StorageError::Unavailable("the clear timed out".into())))
     }
 }
 

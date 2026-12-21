@@ -27,7 +27,9 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - A disk read that was already running when site data was cleared is thrown away, so cleared values cannot come back into memory (a clear generation counter).
 - **What the UI reports.** Every "Cleared" and every delete in Settings is true:
   - History, downloads and shelf are reported cleared only once their files are saved.
-  - Cookies are reported cleared only once the shared jar is empty and the saved cookies are deleted (the cookie writer's flush succeeded).
+  - The same rule for cookies and site data: a clear is reported only once the store on disk confirms it. For cookies, the writer deletes every row (with `secure_delete`), empties its log and removes damaged copies moved aside, then answers. If the cookie store never attached this run (no Keychain key, a file that would not open) or an earlier delete was put off, the clear reports why instead. With keeping cookies off and files left by a failed delete, the clear deletes them now, or reports that it could not.
+  - Turning cookies off stops the cookie writer and waits for it to close the file before deleting. If it has not finished, the files stay, Settings says they will be deleted at the next start, and a clear reports them until then.
+  - Known gap: the cookie file has no single-instance lock, unlike site data. Two instances on one profile can both write it, and one turning cookies off can delete it under the other.
   - Site data as above. Turning the setting off reports a put-off or failed delete of site data or cookies.
 - **Clearing removes the bytes.** `secure_delete` is on, so deleted rows are overwritten in the file. After a clear, a `wal_checkpoint(TRUNCATE)` moves the result into the main file and empties the log, so no old copy of a value stays in `-wal`. A checkpoint that cannot finish counts as a failed clear.
   - Exit waits for pending writes, with a bounded flush.
@@ -71,5 +73,7 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - A failed clear of all site data is reported.
   - An instance that could not open the file (another holds it) reports its clear as failed, with "another HiWave window" as the reason. It does not delete the files, and still reports clears as failed until the delete has happened.
   - A disk read in flight when site data is cleared does not bring the old values back.
+  - The clear of all site data is queued while the store is still locked, so no read can slip in ahead of it.
+- `hiwave-profile`: a clear reports the saved cookies when the key was refused, when the file would not open, and after a failed delete (deleting them now when it can). A clear of the attached store leaves no row, no cookie name in any byte of the files, and no damaged copy. Turning cookies off keeps the files while the writer is still writing.
   - Lone surrogates round-trip in keys, values, `key()`, `Object.keys` and `storage` events.
   - `tests/site_storage_restart.rs` restarts for real by running each phase as a new process against one throwaway profile: write, read back after the restart, clear site data, read empty. A damaged file leaves the page with working in-memory storage and the file untouched.

@@ -5571,7 +5571,8 @@ fn main() {
                             {
                                 let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
                                 view.clear_cookies();
-                                match webview_rustkit::clear_saved_cookies() {
+                                let data_dir = state_for_events.lock().unwrap().config.data_dir.clone();
+                                match webview_rustkit::clear_saved_cookies(&data_dir) {
                                     Ok(()) => cleared.push("cookies".into()),
                                     Err(error) => {
                                         warn!(%error, "clear data: cookies");

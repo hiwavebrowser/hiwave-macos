@@ -215,8 +215,8 @@ pub(crate) trait Disk: Send + Sync {
     fn set(&self, partition: &Partition, key: &str, value: &str);
     fn remove(&self, partition: &Partition, key: &str);
     fn clear(&self, partition: &Partition);
-    /// Waits for the result.
-    fn clear_all(&self) -> Result<(), String>;
+    /// Queues the clear now; the answer waits for the file to confirm it.
+    fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send>;
     fn flush(&self, timeout: std::time::Duration) -> bool;
 }
 
@@ -233,8 +233,9 @@ impl Disk for LocalStore {
     fn clear(&self, partition: &Partition) {
         LocalStore::clear(self, partition)
     }
-    fn clear_all(&self) -> Result<(), String> {
-        LocalStore::clear_all(self, FLUSH_TIMEOUT).map_err(|e| e.to_string())
+    fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send> {
+        let pending = LocalStore::begin_clear_all(self);
+        Box::new(move || pending.wait(FLUSH_TIMEOUT).map_err(|e| e.to_string()))
     }
     fn flush(&self, timeout: std::time::Duration) -> bool {
         LocalStore::flush(self, timeout)
@@ -491,14 +492,15 @@ pub(crate) fn clear_all_local() -> Result<(), String> {
 }
 
 fn clear_all_in(shared: &Mutex<Store>) -> Result<(), String> {
-    let (disk, unreachable) = {
+    // Queued under the lock, so every read that starts after this queues behind the clear.
+    let (pending, unreachable) = {
         let mut s = lock(shared);
         s.local.clear();
         s.clear_generation += 1;
-        (s.disk.clone(), s.unreachable.clone())
+        (s.disk.as_ref().map(|disk| disk.begin_clear_all()), s.unreachable.clone())
     };
-    match (disk, unreachable) {
-        (Some(disk), _) => disk.clear_all(),
+    match (pending, unreachable) {
+        (Some(wait), _) => wait(),
         (None, Some(why)) => Err(why),
         (None, None) => Ok(()),
     }
@@ -555,6 +557,9 @@ mod tests {
         gate: Mutex<()>,
         reading: std::sync::atomic::AtomicBool,
         changes: Mutex<Vec<String>>,
+        /// The store this disk backs, to check a clear is queued while it is locked.
+        store: Mutex<std::sync::Weak<Mutex<Store>>>,
+        cleared_while_locked: Mutex<Vec<bool>>,
     }
 
     impl Disk for FakeDisk {
@@ -575,12 +580,14 @@ mod tests {
         fn clear(&self, _: &Partition) {
             self.changes.lock().unwrap().push("clear".into());
         }
-        fn clear_all(&self) -> Result<(), String> {
+        fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send> {
             self.changes.lock().unwrap().push("clear_all".into());
-            if self.fail_clears {
-                return Err("disk full".into());
+            if let Some(store) = self.store.lock().unwrap().upgrade() {
+                let locked = matches!(store.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+                self.cleared_while_locked.lock().unwrap().push(locked);
             }
-            Ok(())
+            let fail = self.fail_clears;
+            Box::new(move || if fail { Err("disk full".into()) } else { Ok(()) })
         }
         fn flush(&self, _: std::time::Duration) -> bool {
             true
@@ -588,7 +595,9 @@ mod tests {
     }
 
     fn store_on(disk: Arc<FakeDisk>) -> Arc<Mutex<Store>> {
-        Arc::new(Mutex::new(Store { disk: Some(disk), ..Default::default() }))
+        let shared = Arc::new(Mutex::new(Store { disk: Some(disk.clone()), ..Default::default() }));
+        *disk.store.lock().unwrap() = Arc::downgrade(&shared);
+        shared
     }
 
     fn op(shared: &Mutex<Store>, area: Area, partition: &Partition, op: &str, key: Option<&str>, value: Option<&str>) -> Answer {
@@ -705,6 +714,16 @@ mod tests {
         drop(held);
         assert_eq!(reader.join().unwrap(), None, "the in-flight read saw the cleared value");
         assert!(matches!(op(&shared, Area::Local, &page, "get", Some("token"), None), Answer::Value(None)));
+    }
+
+    /// R2 6449632789: the clear is queued before the store is unlocked, so no read can start in
+    /// between and be answered with the rows the clear removes.
+    #[test]
+    fn the_clear_of_all_site_data_is_queued_while_the_store_is_locked() {
+        let disk = Arc::new(FakeDisk::default());
+        let shared = store_on(disk.clone());
+        clear_all_in(&shared).unwrap();
+        assert_eq!(*disk.cleared_while_locked.lock().unwrap(), [true]);
     }
 }
 
