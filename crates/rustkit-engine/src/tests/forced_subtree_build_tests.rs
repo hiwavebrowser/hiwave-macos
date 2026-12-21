@@ -77,7 +77,13 @@ fn forced_splices_match_a_full_build_under_boxes_verify() {
 /// A page of 300 boxes with one `#m` to write: what the forced builds of one task walk when it
 /// runs `script`.
 fn walked_in_one_task(script: &str) -> u64 {
-    let mut body = String::from("<!doctype html><body style=margin:0><div id=m style=width:10px></div><div id=h><i>light</i></div>");
+    walked_and_forced("", script).0
+}
+
+/// The same page with `extra` after `#h`: what the forced builds of one task walk, and how many
+/// forced layouts it ran.
+fn walked_and_forced(extra: &str, script: &str) -> (u64, u64) {
+    let mut body = format!("<!doctype html><body style=margin:0><div id=m style=width:10px></div><div id=h><i>light</i></div>{extra}");
     for i in 0..300 {
         body.push_str(&format!("<div class=r>{i}</div>"));
     }
@@ -85,11 +91,13 @@ fn walked_in_one_task(script: &str) -> u64 {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
     engine.load_html(view, &body).expect("load_html");
+    let forced = engine.relayout_stats(view).unwrap().forced_layouts;
     let walked = forced_layout_elements();
     engine.execute_script(view, &format!("var m = document.getElementById('m'); {script}")).unwrap();
     let walked = forced_layout_elements().wrapping_sub(walked);
+    let forced = engine.relayout_stats(view).unwrap().forced_layouts - forced;
     set_retained_styles_for_test(None);
-    walked
+    (walked, forced)
 }
 
 /// What a small insert and read walks in the same task after `first` and its own forced read:
@@ -164,17 +172,25 @@ fn a_component_connecting_splices_like_a_full_build() {
 // With no roots, the splice's path was empty and its walk built every child of body: a full
 // build (microsoft: 22 of 100 forced builds, about 6 ms each), then a layout of the whole tree.
 
-/// What the forced read after `m`'s width write and read, then `then`, is charged in one task.
-fn charged_after_first_read(then: &str) -> u64 {
+/// A shadow root on the page, as microsoft's components have. Without one an unread class write
+/// is a paint-only reach (C2X-ROOT-CLASS-PAINT) and the read lays out nothing at all.
+const SHADOW_HOST: &str = "<div id=sh></div><script>document.getElementById('sh').attachShadow({mode: 'open'})</script>";
+
+/// What the forced read after `m`'s width write and read, then `then`, is charged in one task,
+/// and whether it ran a forced layout of its own.
+fn charged_after_first_read(then: &str) -> (u64, u64) {
     let first = "m.style.width = '20px'; m.offsetWidth;";
-    walked_in_one_task(&format!("{first} {then}")).wrapping_sub(walked_in_one_task(first))
+    let (walked, forced) = walked_and_forced(SHADOW_HOST, &format!("{first} {then}"));
+    let (walked_first, forced_first) = walked_and_forced(SHADOW_HOST, first);
+    (walked.wrapping_sub(walked_first), forced - forced_first)
 }
 
 /// An empty set styles no element: the splice takes the kept tree as it is (it was charged the
 /// whole page, 300 boxes and more).
 #[test]
 fn a_forced_read_after_writes_the_set_places_nowhere_styles_nothing() {
-    let charged = charged_after_first_read("m.classList.add('unread'); window.__w = m.offsetWidth;");
+    let (charged, forced) = charged_after_first_read("m.classList.add('unread'); window.__w = m.offsetWidth;");
+    assert_eq!(forced, 1, "the read after the unread class write is a forced read");
     assert!(charged <= 50, "the forced read after an unread class write was charged {charged}");
 }
 
@@ -183,8 +199,8 @@ fn a_forced_read_after_writes_the_set_places_nowhere_styles_nothing() {
 /// charged (1/8 per box).
 #[test]
 fn a_forced_read_after_an_element_scroll_and_writes_placed_nowhere_lays_out_only() {
-    let mut body = String::from("<!doctype html><body style=margin:0><div id=m style=width:10px></div>\
-        <div id=sc style='height:20px;overflow:auto'><div style=height:200px></div></div>");
+    let mut body = format!("<!doctype html><body style=margin:0><div id=m style=width:10px></div>\
+        <div id=sc style='height:20px;overflow:auto'><div style=height:200px></div></div>{SHADOW_HOST}");
     for i in 0..300 {
         body.push_str(&format!("<div class=r>{i}</div>"));
     }
@@ -202,14 +218,15 @@ fn a_forced_read_after_an_element_scroll_and_writes_placed_nowhere_lays_out_only
     let first = "m.style.width = '20px'; m.offsetWidth;";
     let charged = charged(&format!("{first} sc.scrollTop = 30; m.classList.add('unread'); window.__w = m.offsetWidth;"))
         .wrapping_sub(charged(first));
-    assert!(charged <= 50, "the forced read after a scroll and an unread class write was charged {charged}");
+    assert!(charged > 0 && charged <= 50, "the forced read after a scroll and an unread class write was charged {charged}");
 }
 
 /// And lays out nothing: nothing it reads has changed since the last forced layout, so it answers
 /// from that layout (charged 0: no element styled, no box laid out).
 #[test]
 fn a_forced_read_after_writes_the_set_places_nowhere_lays_out_nothing() {
-    let charged = charged_after_first_read("m.classList.add('unread'); m.setAttribute('data-x', '1'); window.__w = m.offsetWidth;");
+    let (charged, forced) = charged_after_first_read("m.classList.add('unread'); m.setAttribute('data-x', '1'); window.__w = m.offsetWidth;");
+    assert_eq!(forced, 1, "the read after the unread writes is a forced read");
     assert_eq!(charged, 0, "the forced read after writes no rule reads was charged {charged}");
 }
 
@@ -223,7 +240,7 @@ fn a_forced_read_after_an_empty_set_answers_as_a_full_build() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
     engine
-        .load_html(view, "<!doctype html><body style=margin:0><div id=m>m</div><div id=n>n</div><div>after</div>")
+        .load_html(view, &format!("<!doctype html><body style=margin:0><div id=m>m</div><div id=n>n</div><div>after</div>{SHADOW_HOST}"))
         .expect("load_html");
     engine
         .execute_script(view, "var m = document.getElementById('m'), n = document.getElementById('n'); \
@@ -233,11 +250,12 @@ fn a_forced_read_after_an_empty_set_answers_as_a_full_build() {
         .unwrap();
     let _ = engine.relayout(view);
     let mismatches = splice_mismatches_for_test() - mismatches;
+    let verified = answers_verified_for_test() - verified;
     set_retained_styles_for_test(None);
     // A full build's values (m 20 px wide, one 18 px line; n 30 px tall, so the next block at 48).
     assert_eq!(read(&mut engine, view, "window.__w"), "20,20,48,30,20");
     assert_eq!(mismatches, 0);
-    // Note: on current develop, unread class writes on a sheetless page are already skipped
-    // before calling `forced_layout_for`, so `answers_verified_for_test()` stays 0 here.
-    let _ = verified;
+    // The reads after the unread class writes would have been answered from the last forced
+    // layout: boxes-verify laid them out fresh and compared.
+    assert!(verified > 0, "no read was checked against a fresh layout");
 }
