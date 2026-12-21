@@ -638,8 +638,9 @@ again();
 // `Array.prototype.forEach` callbacks for more than two minutes. No loop
 // statement, so the loop-iteration limit never counted it, and the
 // budget was only read between scripts: the live app stopped answering.
+// Three levels (3.4 billion callbacks): two (~0.4 s debug) were within 2x of the 200 ms budget.
 const SPIN: &str = "var spun = 0; var row = new Array(1500).fill(0);
-row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); });";
+row.forEach(function () { row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); }); });";
 
 #[test]
 fn a_script_still_running_at_the_budget_is_stopped_at_its_next_host_call() {

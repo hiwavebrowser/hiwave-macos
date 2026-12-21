@@ -423,11 +423,11 @@ fn a_line_is_written_when_it_is_logged_not_when_its_script_ends() {
     crate::console_file::force_for_test(Some(Forced::On(path.clone(), MAX_FILE_BYTES)));
     // Logs, then spins (callbacks, not a loop statement, so the
     // loop-iteration limit does not end it) until the budget interrupt
-    // stops it at a host call.
+    // stops it at a host call. Three levels: two (~2.8 s debug) were within 3x of the budget.
     let page = "<html><body><p id=\"p\"></p><script>
 console.log('logged-before-the-spin');
 var spun = 0; var row = new Array(4000).fill(0);
-row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); });
+row.forEach(function () { row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); }); });
 console.log('never-reached');
 </script></body></html>";
     let server = serve(vec![Route::html("/", page)]);
