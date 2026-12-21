@@ -177,6 +177,14 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(self.run_window_with([ok("a2_chrome_boots"), hold, ok("h3")]), 0)
         self.assertIn("timing report-only: i0a_layout", self.posts[-1][1])
 
+    def test_a_window_thread_hang_fails_the_smoke(self):
+        ok = lambda c: {"check": c, "name": "%s works" % c, "status": "PASS"}
+        hang = {"check": "i0a_layout", "name": "the load and six layouts: the window thread never hung (held 2000 ms or more, or still held)",
+                "status": "FAIL", "detail": "holds (ms): [2400]", "kind": None}
+        hold = dict(hang, name="the load and six layouts: the window thread was never held 200 ms or more", kind="timing")
+        self.assertEqual(self.run_window_with([ok("a2_chrome_boots"), hang, hold, ok("h3")]), 1)
+        self.assertIn("real window FAIL i0a_layout", self.posts[-1][1])
+
     def test_a_non_timing_smoke_fail_still_fails_beside_a_timing_one(self):
         late = {"check": "i0a_layout", "name": "resize: a resize is answered within 200 ms", "status": "FAIL", "kind": "timing"}
         hover = {"check": "h3", "name": "hover restyles the link", "status": "FAIL"}

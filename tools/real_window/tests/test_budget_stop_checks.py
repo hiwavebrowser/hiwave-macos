@@ -195,3 +195,28 @@ def test_a_window_thread_hold_is_a_timing_row(tmp_path, monkeypatch):
     d.expect_no_hold("i0a_script", "while the script runs", 0)
     row = [r for r in d.results if "never held" in r[1]][-1]
     assert (row[2], row[5]) == ("FAIL", "timing"), row
+    hang = [r for r in d.results if "never hung" in r[1]][-1]
+    assert (hang[2], hang[5]) == ("PASS", None), hang   # 480 ms is not a hang
+
+
+def hang_row(tmp_path, monkeypatch, log):
+    d = driver_at(tmp_path, monkeypatch, log)
+    d.app = LogApp(None, tmp_path, None).start()
+    d.expect_no_hold("i0a_script", "5 s of the script running", 0)
+    return [r for r in d.results if "never hung" in r[1]][-1]
+
+
+def test_a_hold_of_two_seconds_or_more_is_a_gating_hang(tmp_path, monkeypatch):
+    row = hang_row(tmp_path, monkeypatch, "INFO hiwave: Window thread held ms=2400\n")
+    assert (row[2], row[5]) == ("FAIL", None), row
+
+
+def test_a_hold_still_going_at_the_end_is_a_gating_hang(tmp_path, monkeypatch):
+    row = hang_row(tmp_path, monkeypatch, "INFO hiwave: Window thread held ms=300\nINFO hiwave: Window thread holding ms=600\n")
+    assert (row[2], row[5]) == ("FAIL", None), row
+    assert "still held at the end" in row[3], row
+
+
+def test_a_hold_that_ended_under_two_seconds_is_not_a_hang(tmp_path, monkeypatch):
+    row = hang_row(tmp_path, monkeypatch, "INFO hiwave: Window thread holding ms=900\nINFO hiwave: Window thread held ms=1900\n")
+    assert row[2] == "PASS", row

@@ -1196,6 +1196,7 @@ class Driver:
     # in for them: a loop that turns can still draw nothing.
 
     LIMIT_MS = 200
+    HANG_MS = 2000   # a window-thread hold this long is a hang, never a timing note
     STALL_ENV = {"HIWAVE_STALL_LOG": "1"}
 
     def stall_log_on(self, c):
@@ -1219,9 +1220,15 @@ class Driver:
         if log_from is None:
             return
         holds = self.holds(log_from)
-        # kind "timing": a wall-clock threshold, report-only in the pre-merge smoke; it gates everywhere else
+        text = self.app.log_text()[log_from:]
+        going = text.rfind("Window thread holding ms=") > text.rfind("Window thread held ms=")
+        detail = "holds (ms): %s%s" % (holds or "none", "; still held at the end" if going else "")
+        # A hang (HANG_MS or more, or still held) always gates; a shorter hold is kind "timing", report-only in the
+        # pre-merge smoke (a wall-clock threshold right after lane builds) and gating everywhere else.
+        self.expect(c, "%s: the window thread never hung (held %d ms or more, or still held)" % (during, self.HANG_MS),
+                    not going and all(h < self.HANG_MS for h in holds), detail)
         self.note(c, "%s: the window thread was never held %d ms or more" % (during, self.LIMIT_MS),
-                  "FAIL" if holds else "PASS", "holds (ms): %s" % (holds or "none"), kind="timing")
+                  "FAIL" if holds else "PASS", detail, kind="timing")
         return not holds
 
     def expect_controls(self, c, during, close=False, new_tab=True, frame="info"):
