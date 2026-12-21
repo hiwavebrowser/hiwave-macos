@@ -348,21 +348,47 @@ class SmokeHelpers(unittest.TestCase):
 
     def test_a_stopped_smoke_kills_its_running_shards_by_recorded_pid_only(self):
         import subprocess
-        lanes, stop = self.stopped_with_shards({"smoke7-abc-eng-s1": "/t/eng", "smoke7-abc-eng-s2": "/t/eng"})
+        lanes, stop = self.stopped_with_shards({n: "/t/eng" for n in ("smoke7-abc-eng-s1", "smoke7-abc-eng-s2", "smoke7-abc-eng-s3")})
         run = lanes / "running"
         procs = {}
-        for n in ("smoke7-abc-eng-s1", "other-job"):   # the shard and another seat's job, each bash on its .cmd
+        for n in ("smoke7-abc-eng-s1", "other-job", "xsmoke7-abc-eng-s3"):   # the shard, another job, one whose name ends with s3
             (run / (n + ".cmd")).write_text("sleep 30\n")
             procs[n] = subprocess.Popen(["bash", str(run / (n + ".cmd"))])
             (run / (n + ".pid")).write_text("1 %d" % procs[n].pid)
         procs["reused"] = subprocess.Popen(["sleep", "30"])   # s2's recorded pid now belongs to another process
         (run / "smoke7-abc-eng-s2.cmd").write_text("sleep 30\n")
         (run / "smoke7-abc-eng-s2.pid").write_text("2 %d" % procs["reused"].pid)
+        (run / "smoke7-abc-eng-s3.cmd").write_text("sleep 30\n")   # s3's pid now runs a job whose name ends with its own
+        (run / "smoke7-abc-eng-s3.pid").write_text("3 %d" % procs["xsmoke7-abc-eng-s3"].pid)
         self.addCleanup(lambda: [p.kill() for p in procs.values()])
         self.assertEqual(stop(), 2)
         self.assertEqual(procs["smoke7-abc-eng-s1"].wait(timeout=5), -15)
-        self.assertIsNone(procs["other-job"].poll())
-        self.assertIsNone(procs["reused"].poll())
+        for n in ("other-job", "xsmoke7-abc-eng-s3", "reused"):   # still alive a second later
+            with self.assertRaises(subprocess.TimeoutExpired, msg=n):
+                procs[n].wait(timeout=1 if n == "other-job" else 0.1)
+
+    def test_a_second_sigterm_does_not_cut_the_stop_short(self):
+        import os
+        import signal
+        lanes, stop = self.stopped_with_shards({"smoke7-abc-eng-s1": "/t/eng", "smoke7-abc-eng-s2": "/t/eng"})
+        for n in ("smoke7-abc-eng-s1", "smoke7-abc-eng-s2"):
+            (lanes / (n + ".cmd")).write_text("exit 0\n")
+        real = self.smoke.say
+        self.smoke.say = lambda m: (os.kill(os.getpid(), signal.SIGTERM), real(m))   # a SIGTERM at every step
+        old = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+        try:
+            self.assertEqual(stop(), 2)
+        finally:
+            self.smoke.say = real
+            signal.signal(signal.SIGTERM, old)
+        self.assertEqual(list(lanes.glob("*.cmd")), [])
+        self.assertEqual(self.posts[-1][0], "failure")
+
+    def test_two_smokes_of_one_head_name_their_shards_apart(self):
+        out = self.tmp / "smoke7-abcdef12"
+        a, b = (self.smoke.shard_name(out, r, "rustkit-engine", 1) for r in ("1111aaaa2222", "3333bbbb4444"))
+        self.assertNotEqual(a, b)
+        self.assertEqual(a, "smoke7-abcdef12-1111aaaa-rustkit-engine-s1")
 
     def test_a_shard_whose_checkout_is_gone_or_moved_fails_fast(self):
         import subprocess

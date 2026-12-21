@@ -154,7 +154,7 @@ def lane(a) -> int:
     steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
     failed, total = [], 0
-    sharded = [start_sharded(s, wt, out, env, t0) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
+    sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
         if left <= 0:
@@ -236,7 +236,7 @@ def cargo_env(wt: Path) -> str:
 SHARDS: dict[str, str] = {}   # lane shard job name -> its test binary, for stop_shards
 
 
-def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
+def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: str = "") -> dict:
     """Build the crate's tests once and queue lib-test shards 1..N-1 as lane jobs on that binary (read-only)."""
     crate, k = s["crate"], s["shards"]
     log = out / "logs" / ("build-%s.log" % crate)
@@ -268,7 +268,7 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
     renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
     jobs, sha = [], git(wt, "rev-parse", "HEAD")
     for i, filt in enumerate(parts):
-        name = "%s-%s-s%d" % (out.name, crate, i)
+        name = shard_name(out, run_id, crate, i)
         body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\n%scd %s || exit 4\n%sexec %s --exact %s\n" % (
             name, i + 1, len(parts), crate, shard_preflight(name, wt, sha, lib_bin), shlex.quote(str(pkg_dir)), renv,
             shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
@@ -282,6 +282,11 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
         crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
     return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time()}
+
+
+def shard_name(out: Path, run_id: str, crate: str, i: int) -> str:
+    """The run id keeps two smokes of one head (a rerun) from stopping each other's shards."""
+    return "%s-%s-%s-s%d" % (out.name, run_id[:8], crate, i)
 
 
 def shard_preflight(name: str, wt: Path, sha: str, exe: str) -> str:
@@ -315,7 +320,7 @@ def stop_shards() -> list[str]:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
         except (OSError, IndexError, ValueError):
             continue
-        if name + ".cmd" in cmd or cmd.startswith(exe):
+        if "/running/%s.cmd" % name in cmd or cmd.startswith(exe):
             try:
                 os.kill(pid, signal.SIGTERM)
                 said.append("%s pid %d stopped" % (name, pid))
@@ -587,11 +592,15 @@ def guarded(fn, a) -> int:
     try:
         return fn(a)
     except BaseException as e:   # noqa: BLE001  (KeyboardInterrupt / SIGTERM too)
-        say("%s: %s" % (type(e).__name__, e))
-        for line in stop_shards():
-            say(line)
-        if a.posted_sha:
-            post(a.posted_sha, "failure", "smoke %s stopped: %s: %s" % (a.cmd, type(e).__name__, str(e)[:80]), a.post)
+        old = signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second SIGTERM must not cut the stop short
+        try:
+            say("%s: %s" % (type(e).__name__, e))
+            for line in stop_shards():
+                say(line)
+            if a.posted_sha:
+                post(a.posted_sha, "failure", "smoke %s stopped: %s: %s" % (a.cmd, type(e).__name__, str(e)[:80]), a.post)
+        finally:
+            signal.signal(signal.SIGTERM, old)
         return 2
 
 
