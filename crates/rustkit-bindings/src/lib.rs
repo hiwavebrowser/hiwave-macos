@@ -4837,6 +4837,20 @@ impl DomBindings {
         Ok(!matches!(result, JsValue::Boolean(false)))
     }
 
+    /// VIEW-PER-TAB VT2: the page's tab was hidden or shown. `document.visibilityState` and
+    /// `hidden` follow, and the document hears `visibilitychange` (HTML "update the visibility
+    /// state": only on a change; a new document starts in its view's state without one,
+    /// `announce` false). Returns whether it changed.
+    pub fn set_page_hidden(&self, hidden: bool, announce: bool) -> Result<bool, BindingError> {
+        let changed = self.runtime.borrow_mut().evaluate_with_host(&format!(
+            "(function () {{ if ((__rk.pageHidden === true) === {hidden}) return false; \
+             __rk.pageHidden = {hidden}; if (!{announce}) return true; \
+             var e = __rk.make('Event', 'visibilitychange', {{ bubbles: true }}); \
+             __rk.trust(e); __rk.dispatchTo(document, e); return true; }})()"
+        ))?;
+        Ok(matches!(changed, JsValue::Boolean(true)))
+    }
+
     /// The view lost or regained the system focus: `document.hasFocus()`
     /// answers it. A page that was never told reads as focused.
     pub fn set_view_focused(&self, focused: bool) -> Result<(), BindingError> {

@@ -783,6 +783,7 @@ impl EndpointSide {
             }
             PageCmd::SetVisible { visible } => {
                 self.visible = visible;
+                engine.set_page_hidden(self.view, !visible);
             }
             PageCmd::ClearCookies => {
                 engine.clear_cookies();

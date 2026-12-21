@@ -13,7 +13,7 @@
 // Honest limits: document.fonts never loads a font (FontFace.load() resolves,
 // the face is not installed in the engine), the collections are snapshots
 // taken when read (not live; their named properties are of that snapshot),
-// and the document is always visible and focused.
+// and the document is focused unless the engine says otherwise.
 (function (g) {
     var document = g.document;
     if (!document || !g.Document) return;
@@ -35,10 +35,13 @@
     getter('defaultView', function () { return g; });
 
     // ---- state
-    getter('visibilityState', function () { return 'visible'; });
-    getter('hidden', function () { return false; });
-    getter('webkitVisibilityState', function () { return 'visible'; });
-    getter('webkitHidden', function () { return false; });
+    // VIEW-PER-TAB VT2: hidden while the page's tab is behind another or its window is minimised
+    // (`__rk.pageHidden`, set by the engine with `visibilitychange`).
+    function state() { return __rk.pageHidden === true ? 'hidden' : 'visible'; }
+    getter('visibilityState', state);
+    getter('hidden', function () { return __rk.pageHidden === true; });
+    getter('webkitVisibilityState', state);
+    getter('webkitHidden', function () { return __rk.pageHidden === true; });
     getter('characterSet', function () { return 'UTF-8'; });
     getter('charset', function () { return 'UTF-8'; });
     getter('inputEncoding', function () { return 'UTF-8'; });

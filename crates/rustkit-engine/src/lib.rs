@@ -2403,6 +2403,9 @@ struct ViewState {
     /// it came back: `document.hasFocus()` is false. A view that was never
     /// told either way (a headless one) reads as focused.
     view_blurred: bool,
+    /// VIEW-PER-TAB VT2: the view's tab is behind another one, or its window is minimised
+    /// (`PageCmd::SetVisible`): `document.hidden`, and every new document starts so.
+    page_hidden: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
@@ -4373,6 +4376,7 @@ impl Engine {
             select_drag: None,
             view_focused: false,
             view_blurred: false,
+            page_hidden: false,
             headless_bounds,
             pending_resize: None,
             announced_viewport: None,
