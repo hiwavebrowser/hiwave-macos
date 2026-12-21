@@ -1178,7 +1178,7 @@ impl EndpointSide {
             let forward = |side: &std::cell::RefCell<&mut EndpointSide>| {
                 let mut side = side.borrow_mut();
                 let side = &mut **side;
-                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake);
+                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake, side.visible);
             };
             loop {
                 // Polled on the runtime's waker via the sleep below: a fetch
@@ -1457,6 +1457,7 @@ impl EndpointSide {
             &mut self.failed_nav,
             nav_id,
             wake,
+            self.visible,
         );
     }
 
@@ -2209,6 +2210,8 @@ fn forward_events(
     failed_nav: &mut u64,
     nav_id: u64,
     wake: bool,
+    // VT2: false while the page is hidden: its frames are not sent (`SetVisible` sends the frame).
+    paint: bool,
 ) {
     let Some(rx) = engine_events.as_mut() else {
         return;
@@ -2260,7 +2263,7 @@ fn forward_events(
             }
             EngineEvent::ViewFocused { .. } => vec![PageEvent::Focused(true)],
             EngineEvent::FrameCommitted(commit) => {
-                if commit.list.is_none() {
+                if commit.list.is_none() || !paint {
                     Vec::new()
                 } else {
                     let key = (commit.nav_generation, commit.generation, commit.scroll_offset);

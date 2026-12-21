@@ -676,9 +676,6 @@ impl Engine {
         if view.view_blurred {
             let _ = bindings.set_view_focused(false);
         }
-        if view.page_hidden {
-            let _ = bindings.set_page_hidden(true, false);
-        }
         bindings.set_loop_iteration_limit(loop_limit);
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
