@@ -32,7 +32,6 @@ DISK_FLOOR_GB = int(os.environ.get("SMOKE_POLL_DISK_GB", "170"))   # a smoke gro
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
 WINDOW = re.compile(r"^smoke\d+-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
-WINDOW_LIVE_S = 3 * 3600   # a window log without EXIT, untouched this long, is a runner lost mid-job
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
@@ -104,15 +103,6 @@ def alive(pid_file: Path) -> bool:
     return True
 
 
-def exited(log: Path) -> bool:
-    try:
-        with open(log, "rb") as f:
-            f.seek(max(0, f.seek(0, 2) - 300))
-            return re.search(rb"^EXIT ", f.read(), re.M) is not None
-    except OSError:
-        return False
-
-
 def ours(q: Path) -> tuple[dict, set]:
     """{pr: queued job paths} of this poller's lane jobs not yet started, and the names of every smoke that holds
     a slot: this poller's live lane jobs plus any smoke's window phase, queued or running (it keeps its target)."""
@@ -124,12 +114,8 @@ def ours(q: Path) -> tuple[dict, set]:
     for f in (q / "lanes" / "running").glob(PREFIX + "*.cmd"):
         if JOB.match(f.name[:-4]) and alive(f.with_suffix(".pid")):
             running.add(f.name[:-4])
-    for f in q.glob("smoke*-w.cmd"):
+    for f in q.glob("smoke*-w.cmd"):   # the serial runner runs a job in place and moves it to done/ after EXIT
         if WINDOW.match(f.name[:-4]):
-            running.add(f.name[:-4])
-    for f in (q / "done").glob("smoke*-w.cmd"):   # the serial runner moves a job to done/ when it starts it
-        lg = f.with_suffix(".log")
-        if WINDOW.match(f.name[:-4]) and lg.exists() and not exited(lg) and time.time() - lg.stat().st_mtime < WINDOW_LIVE_S:
             running.add(f.name[:-4])
     return waiting, running
 
@@ -200,9 +186,12 @@ def post_status(sha: str, state: str, desc: str, enabled: bool) -> None:
                         "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60)
 
 
-def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float) -> None:
+def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float,
+          gh=gh_json) -> None:
     """A head left `pending` by a job lost to a reboot or a kill: no lane job or window phase behind it, this
-    poller's job did start (done/ has it), and nothing changed for LOST_S. It gets `error`."""
+    poller's job did start (done/ has it), and nothing changed for LOST_S. It gets `error`. The job snapshot
+    (`running`, `waiting`) is older than `status`, and the status is read again right before the post: a job that
+    finished during the poll has posted its result, which must not be overwritten."""
     for p in prs:
         st = status.get(p["sha"])
         if not st or st.get("state") != "pending":
@@ -218,6 +207,9 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
             continue
         if age < LOST_S:
             continue
+        again = status_of(p["sha"], gh)
+        if not again or again.get("state") != "pending":
+            continue
         say("%s: pending %d min with no live job behind it" % (name, age // 60))
         if not dry:
             post_status(p["sha"], "error", "smoke job lost (no live job behind this pending); remove the status to rerun", post)
@@ -225,10 +217,11 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
 
 def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: float | None = None) -> int:
     q = qdir()
-    prs = [p for p in open_prs(gh) if not (p["draft"] or p["fork"] or "no-check" in p["labels"])]
-    status = {p["sha"]: status_of(p["sha"], gh) for p in prs}
-    waiting, running = ours(q)
-    sweep(prs, status, q, running, waiting, post, dry, now or time.time())
+    waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
+    mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
+    status = {p["sha"]: status_of(p["sha"], gh) for p in mine}
+    sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh)
+    prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
     free = shutil.disk_usage(q).free // (1 << 30)
     if free < DISK_FLOOR_GB:
         say("disk %d GB free < %d: nothing queued" % (free, DISK_FLOOR_GB))

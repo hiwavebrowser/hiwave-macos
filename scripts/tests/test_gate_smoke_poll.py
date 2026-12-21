@@ -86,10 +86,10 @@ class Plan(unittest.TestCase):
     def test_a_smoke_waiting_for_its_window_phase_holds_a_slot(self):
         q = self.tmp
         (q / "done").mkdir()
-        (q / "smoke5-aaaaaaaa-w.cmd").write_text("")   # queued on the serial runner
-        (q / "done" / "smoke6-bbbbbbbb-w.cmd").write_text("")   # running: no EXIT yet
-        (q / "done" / "smoke6-bbbbbbbb-w.log").write_text("starting\n")
-        (q / "done" / "smoke4-cccccccc-w.cmd").write_text("")   # finished
+        (q / "smoke5-aaaaaaaa-w.cmd").write_text("")   # queued, or running: the runner runs it in place
+        (q / "done" / "smoke6-bbbbbbbb-w.log").write_text("starting\n")   # its log, mid-run
+        (q / "smoke6-bbbbbbbb-w.cmd").write_text("")
+        (q / "done" / "smoke4-cccccccc-w.cmd").write_text("")   # finished: moved after EXIT
         (q / "done" / "smoke4-cccccccc-w.log").write_text("x\nEXIT 0 2026-12-21 08:00:00\n")
         self.assertEqual(sp.ours(q)[1], {"smoke5-aaaaaaaa-w", "smoke6-bbbbbbbb-w"})
         queue, _ = sp.plan([pr(1, A)], lambda sha: False, *sp.ours(q), cap=2)
@@ -202,6 +202,44 @@ class Poll(unittest.TestCase):
         sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=sp.calendar.timegm((2026, 12, 21, 8, 5, 0, 0, 0, 0)))
         self.assertEqual(got, [])   # too recent
         sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=now)
+        self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
+
+    def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
+        sp.DISK_FLOOR_GB = 10 ** 9
+        got = self.posted()
+        q = self.tmp / "q"
+        (q / "done").mkdir()
+        (q / "done" / (sp.job_name(11, A) + ".log")).write_text("x\n")
+        live = q / "lanes" / "running" / (sp.job_name(11, A) + ".cmd")
+        pending = {"context": sp.CONTEXT, "state": "pending", "updated_at": "2026-12-21T08:00:00Z"}
+        now = sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0))
+        states = []
+
+        def gh(path):   # each status read returns the next state; the job ends at the first read
+            if "/status?" in path:
+                live.unlink(missing_ok=True)
+                return {"statuses": [dict(pending, state=states.pop(0))]}
+            return self.gh(path)
+        # live when the poll starts, done by the time its status is read (its success post still on the way)
+        live.write_text("")
+        states[:] = ["pending", "pending"]
+        sp.poll(post=False, dry=False, gh=gh, develop=C, now=now)
+        self.assertEqual(got, [])
+        # not live at the snapshot, and its success lands between the status read and the post
+        states[:] = ["pending", "success"]
+        sp.poll(post=False, dry=False, gh=gh, develop=C, now=now)
+        self.assertEqual(got, [])
+
+    def test_a_pending_on_a_pr_turned_draft_is_swept_too(self):
+        sp.DISK_FLOOR_GB = 10 ** 9
+        got = self.posted()
+        q = self.tmp / "q"
+        (q / "done").mkdir()
+        (q / "done" / (sp.job_name(11, A) + ".log")).write_text("EXIT 137 2026-12-21 08:30:00\n")
+        self.statuses[A] = [{"context": sp.CONTEXT, "state": "pending", "updated_at": "2026-12-21T08:00:00Z"}]
+        real = self.gh
+        self.gh = lambda path: [dict(p, draft=True) for p in real(path)] if "/pulls?" in path else real(path)
+        sp.poll(post=False, dry=False, gh=self.gh, develop=C, now=sp.calendar.timegm((2026, 12, 21, 10, 0, 0, 0, 0, 0)))
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
 
     def test_an_old_job_a_lane_started_first_is_not_replaced(self):
