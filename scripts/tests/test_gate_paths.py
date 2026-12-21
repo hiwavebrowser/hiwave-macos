@@ -170,13 +170,16 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual([len(p) for p in parts], [20, 40, 40])
         self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
 
-    def run_window_with(self, assertions, stop=None):
+    def run_window_with(self, assertions, stop=None, app_log="", window_tests=()):
         import json
         a, out = self.window_args(checks=("a2_chrome_boots", "i0a_layout", "h3"))
+        st = json.loads((out / "smoke.json").read_text())
+        (out / "smoke.json").write_text(json.dumps({**st, "window_tests": list(window_tests)}))
         driver = Path(a.wt) / "tools/real_window/driver.py"
         driver.write_text("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nimport os\nos.makedirs(out)\n"
-                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\nprint(%r)\nsys.exit(1)\n" % (
-                              {"tally": {}, "assertions": assertions}, "  STOP (HID safety): %s" % stop if stop else ""))
+                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\n"
+                          "open(os.path.join(out, 'h3.app.log'), 'w').write(%r)\nprint(%r)\nsys.exit(1)\n" % (
+                              {"tally": {}, "assertions": assertions}, app_log, "  STOP (HID safety): %s" % stop if stop else ""))
         share, queue = self.tmp / "share", self.tmp / "q"
         share.mkdir()
         self.fake_machine(share, queue)
@@ -186,6 +189,25 @@ class SmokeHelpers(unittest.TestCase):
         boots = {"check": "a2_chrome_boots", "name": "the app fetched the page it was restored on", "status": "FAIL"}
         self.assertEqual(self.run_window_with([boots], stop="pid 7 is not frontmost (frontmost 683)"), 1)
         self.assertIn("real window FAIL a2_chrome_boots; then stopped: pid 7 is not frontmost", self.posts[-1][1])
+
+    def test_a_panic_before_a_hid_stop_is_a_failure(self):
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        got = self.run_window_with([ok], stop="pid 7 is not frontmost", app_log="thread 'main' panicked at src/main.rs:1:1")
+        self.assertEqual(got, 1)
+        self.assertIn("app panicked: h3.app.log; then stopped", self.posts[-1][1])
+
+    def test_failed_window_tests_are_not_lost_to_a_hid_stop(self):
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        real = self.smoke.run
+        def fake(cmd, log, *a, **k):
+            if cmd[0] != "cargo":
+                return real(cmd, log, *a, **k)
+            Path(log).write_text("test result: FAILED. 0 passed; 1 failed;\n")
+            return 101, 1.0
+        self.smoke.run = fake
+        self.addCleanup(setattr, self.smoke, "run", real)
+        self.assertEqual(self.run_window_with([ok], stop="someone is using this Mac", window_tests=["test -p x --test w"]), 1)
+        self.assertIn("window tests w; then stopped", self.posts[-1][1])
 
     def test_a_hid_stop_with_no_failure_says_why_it_stopped(self):
         late = {"check": "i0a_layout", "name": "laid out within 200 ms", "status": "FAIL", "kind": "timing"}
