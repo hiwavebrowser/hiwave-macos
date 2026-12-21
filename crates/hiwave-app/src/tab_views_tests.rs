@@ -393,6 +393,77 @@ fn visibilitychange_fires() {
     }
 }
 
+/// A page that counts its timers and animation frames, and changes its text on each interval.
+const COUNTS: &str = "<title>A</title><p id=t>0</p><script>\
+     window.ticks = 0; window.links = 0; window.frames = 0;\
+     setInterval(function () { ticks++; document.getElementById('t').textContent = ticks; }, 10);\
+     (function chain() { links++; setTimeout(chain, 0); })();\
+     (function frame() { frames++; requestAnimationFrame(frame); })();\
+     </script>";
+
+fn count(content: &UnifiedContentWebView, name: &str) -> u64 {
+    read(content, name).parse().unwrap_or(0)
+}
+
+/// VT2 (section 5): a hidden tab's timers wake about once a second (Chrome's hidden-page
+/// alignment; hidden_tab_timers_log.mjs): a 10 ms interval and a `setTimeout(0)` chain each run at
+/// most once per wake while hidden, and at full rate again once shown. Content thread only: inline
+/// background pages get their turns from the window loop (section 5, inline mode).
+#[test]
+fn background_timers_throttled() {
+    let (a, b) = (TabId(9191), TabId(9192));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), COUNTS);
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    read_until(&page_a, "ticks", |t| t.parse::<u64>().unwrap_or(0) > 20);
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    // Let the hide land, then measure 3 s hidden.
+    std::thread::sleep(Duration::from_millis(300));
+    let (ticks, links) = (count(&page_a, "ticks"), count(&page_a, "links"));
+    std::thread::sleep(Duration::from_millis(3000));
+    let (ticks2, links2) = (count(&page_a, "ticks"), count(&page_a, "links"));
+    assert!(ticks2 - ticks <= 5, "a 10 ms interval ran {} times in 3 s hidden", ticks2 - ticks);
+    assert!(links2 - links <= 5, "a setTimeout(0) chain ran {} links in 3 s hidden", links2 - links);
+
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
+    std::thread::sleep(Duration::from_millis(300));
+    let ticks3 = count(&page_a, "ticks");
+    std::thread::sleep(Duration::from_millis(1000));
+    let shown = count(&page_a, "ticks") - ticks3;
+    assert!(shown >= 30, "shown again, the 10 ms interval ran only {shown} times in 1 s");
+}
+
+/// VT2 (section 5): a hidden tab runs no animation frame callbacks and publishes no frame, though
+/// its timers still change the page; shown again, the held callbacks run and a frame comes.
+#[test]
+fn background_no_raf_no_paint() {
+    let (a, b) = (TabId(9193), TabId(9194));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), COUNTS);
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    read_until(&page_a, "frames", |f| f.parse::<u64>().unwrap_or(0) > 5);
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    std::thread::sleep(Duration::from_millis(300));
+    let frames = count(&page_a, "frames");
+    let published = rk(&page_a).published_frame_for_test();
+    let ticks = count(&page_a, "ticks");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(count(&page_a, "ticks") > ticks, "the hidden page's timers still run");
+    assert_eq!(count(&page_a, "frames"), frames, "no animation frame ran while hidden");
+    assert_eq!(rk(&page_a).published_frame_for_test(), published, "no frame was published while hidden");
+
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
+    let after = read_until(&page_a, "frames", |f| f.parse::<u64>().unwrap_or(0) > frames);
+    assert!(after.parse::<u64>().unwrap_or(0) > frames, "shown again, the held frame callbacks ran");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rk(&page_a).published_frame_for_test() == published && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_ne!(rk(&page_a).published_frame_for_test(), published, "shown again, a frame was published");
+}
+
 fn page_a_compose(page_a: &UnifiedContentWebView) {
     let view = rk(page_a);
     view.read_for_test("document.getElementById('f').focus()");
