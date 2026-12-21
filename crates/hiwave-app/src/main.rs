@@ -76,6 +76,8 @@ mod chrome_state;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
+#[cfg(test)]
+mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]
