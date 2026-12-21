@@ -45,7 +45,8 @@ is_routine() {   # name: 0 when it matches a ROUTINE pattern
   set +f
   return $rc
 }
-age_s() { echo $(( $(date +%s) - $(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || date +%s) )); }
+# date -r <file> reads the mtime in BSD and GNU date alike (GNU `stat -f %m` is a filesystem query, not the mtime)
+age_s() { echo $(( $(date +%s) - $(date -r "$1" +%s 2>/dev/null || date +%s) )); }
 urgent() {   # path: a non-routine job, or a routine one queued longer than the age cap
   is_routine "$(basename "$1" .cmd)" || return 0
   [ "$(age_s "$1")" -ge "$ROUTINE_MAX_AGE_S" ]
