@@ -130,6 +130,8 @@ def run(out: Path, base_bin: Path, cand_bin: Path, store: Path, sites: list[str]
         lost += site_lost
         for n in notes:
             print(("LOST " if site_lost else "NOTE ") + n)
+        if not notes:
+            print("OK %s: loads in all four runs, readable kept (%d steady words)" % (site, len((runs[0]["words"] or set()) & (runs[2]["words"] or set()))))
     if not judged:
         print("RS-PAIR RED: no site could be judged on replay (instrument error)")
         return 2
