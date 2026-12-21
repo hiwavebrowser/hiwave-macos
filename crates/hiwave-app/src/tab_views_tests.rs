@@ -358,6 +358,41 @@ fn switch_releases_held_input() {
     }
 }
 
+/// VT2 (section 5): a tab hidden behind another reads `document.hidden` and hears
+/// `visibilitychange`, once per change; shown again, the same back. A document loaded while its
+/// tab is hidden starts hidden, with no event.
+#[test]
+fn visibilitychange_fires() {
+    const VIS: &str = "<title>A</title><script>window.log = [];\
+         document.addEventListener('visibilitychange', function (e) {\
+           log.push(document.visibilityState + ':' + document.hidden + ':' + e.isTrusted);\
+         });</script>";
+    for mode in MODES {
+        let (a, b) = (TabId(9181), TabId(9182));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), VIS);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(read(&page_a, "document.visibilityState"), "visible", "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| !l.is_empty());
+        assert_eq!(log, "hidden:true:true", "{mode:?}: hidden tab A");
+        assert_eq!(read(&views.active_content(), "document.hidden"), "false", "{mode:?}: the shown tab");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("visible"));
+        assert_eq!(log, "hidden:true:true visible:false:true", "{mode:?}: shown again");
+
+        // A load in the hidden tab: the new document is hidden from its first script.
+        assert_eq!(views.activate(b, || None), Activation::Shown { load: false }, "{mode:?}");
+        load(&page_a, "<title>A2</title><script>window.first = document.visibilityState; window.log = [];\
+                       document.addEventListener('visibilitychange', function () { log.push('x'); });</script>");
+        assert_eq!(read(&page_a, "window.first"), "hidden", "{mode:?}");
+        assert_eq!(read(&page_a, "log.length"), "0", "{mode:?}: no event for the new document");
+    }
+}
+
 fn page_a_compose(page_a: &UnifiedContentWebView) {
     let view = rk(page_a);
     view.read_for_test("document.getElementById('f').focus()");
