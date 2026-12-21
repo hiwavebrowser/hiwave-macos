@@ -83,6 +83,27 @@ class PathMap(unittest.TestCase):
             self.assertTrue(p["workspace"], f)
             self.assertEqual({s["crate"] for s in p["suites"]}, {q["name"] for q in META["packages"]}, f)
 
+    def test_0_tests_fails_only_a_crate_whose_own_files_the_diff_changes(self):
+        import smoke
+        meta = dict(META, workspace_members=META["workspace_members"] + ["hiwave-core 0.1"],
+                    packages=META["packages"] + [pkg("hiwave-core")])
+        lock = plan("Cargo.lock", metadata=meta)   # the whole workspace, hiwave-core included, edits no crate
+        self.assertIn("hiwave-core", {s["crate"] for s in lock["suites"]})
+        self.assertFalse(smoke.ran_nothing("hiwave-core", 0, lock))
+        dep = plan("crates/rustkit-layout/src/flex.rs", metadata=META)   # a reverse dependency may run 0 too
+        self.assertFalse(smoke.ran_nothing("hiwave-app", 0, dep))
+        self.assertTrue(smoke.ran_nothing("rustkit-layout", 0, dep))
+        own = plan("crates/hiwave-core/src/lib.rs", metadata=meta)
+        self.assertEqual(own["edited"], ["hiwave-core"])
+        self.assertTrue(smoke.ran_nothing("hiwave-core", 0, own))
+        self.assertFalse(smoke.ran_nothing("hiwave-core", 3, own))
+        boa = plan("third_party/boa_engine/src/builtins/promise/mod.rs")   # tested through its users
+        self.assertTrue({"rustkit-js", "rustkit-bindings"} <= set(boa["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-js", 0, boa))
+        fx = plan("fixtures/anim_gate/fade.html")
+        self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])
