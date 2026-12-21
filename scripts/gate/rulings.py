@@ -1,28 +1,19 @@
-"""Rulings: board, campaign and anim movers a person has judged and accepted, kept outside the batch file.
+"""Rulings: board, campaign and anim movers judged and accepted on GitHub, kept outside the batch file.
 
-A ruling used to mean editing the batch config, which changes its digest, so the run dir refused to resume
-(batch 265, 2026-12-20). A rulings file sits in the store, is read fresh each time a stage judges its movers
-(so a resume picks it up), is not part of the batch fingerprint, and `gate.py bank` keeps a copy with the bank.
-
-    <store>/rulings/<run dir name>.toml     when it exists (a run dir given with --run-dir)
-    <store>/rulings/batch<N>.toml           otherwise
-
-    [[ruling]]
-    stage = "board"                          # board, campaign or anim
-    key = "news/bbc/1280x800"                # the mover's row, case or fixture, as its RED / NOTE-JUDGE line names it
-    reason = "toward Chrome 148: header gap now 8 px as in Chrome (#2081 review)"
-
-A ruled mover is logged as RULED with its reason and neither stops the run nor waits for a judgement.
-A ruling the run never used is logged as RULING UNUSED (a warning: the expected move did not happen).
+Keyed to the batch config's digest so a recut never inherits them; format and rules in docs/GATES.md (Rulings).
 """
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-STAGES = ("board", "campaign", "anim")
-KEYS = {"stage", "key", "reason"}
+# What a ruling may clear, per stage: pixel / layout moves and anim judge lines only, never a correctness loss.
+KINDS = {"board": ("frame", "layout"), "campaign": ("diff",), "anim": ("judge",)}
+KEYS = {"stage", "key", "kind", "reason", "by"}
+BY = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+"
+                r"(#(issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+))?$")
 
 
 class RulingsError(ValueError):
@@ -33,7 +24,9 @@ class RulingsError(ValueError):
 class Ruling:
     stage: str
     key: str
+    kind: str
     reason: str
+    by: str
 
 
 def path_for(store_root: Path, run_dir: Path, number: int) -> Path:
@@ -43,14 +36,17 @@ def path_for(store_root: Path, run_dir: Path, number: int) -> Path:
     return own if own.exists() else d / ("batch%d.toml" % number)
 
 
-def parse(text: str, where: str = "rulings") -> list[Ruling]:
+def parse(text: str, digest: str, where: str = "rulings") -> list[Ruling]:
     try:
         d = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise RulingsError("%s: not TOML: %s" % (where, e)) from None
-    extra = sorted(set(d) - {"ruling"})
+    extra = sorted(set(d) - {"ruling", "fingerprint"})
     if extra:
-        raise RulingsError("%s: unknown top-level key(s) %s (only [[ruling]])" % (where, ", ".join(extra)))
+        raise RulingsError("%s: unknown top-level key(s) %s (only fingerprint and [[ruling]])" % (where, ", ".join(extra)))
+    if d.get("fingerprint") != digest:
+        raise RulingsError("%s: fingerprint %r is not this run's batch config %s (a recut does not inherit rulings)"
+                           % (where, d.get("fingerprint"), digest))
     items = d.get("ruling", [])
     if not isinstance(items, list):
         raise RulingsError("%s: `ruling` must be an array of tables ([[ruling]])" % where)
@@ -58,18 +54,22 @@ def parse(text: str, where: str = "rulings") -> list[Ruling]:
     for i, r in enumerate(items):
         w = "%s ruling[%d]" % (where, i)
         if not isinstance(r, dict):
-            raise RulingsError("%s: must be a table {stage, key, reason}" % w)
+            raise RulingsError("%s: must be a table {stage, key, kind, reason, by}" % w)
         bad = sorted(set(r) - KEYS)
         if bad:
-            raise RulingsError("%s: unknown key(s) %s (only stage, key, reason)" % (w, ", ".join(bad)))
+            raise RulingsError("%s: unknown key(s) %s (only %s)" % (w, ", ".join(bad), ", ".join(sorted(KEYS))))
         vals = {}
-        for k in ("stage", "key", "reason"):
+        for k in ("stage", "key", "kind", "reason", "by"):
             v = r.get(k)
             if not isinstance(v, str) or not v.strip():
                 raise RulingsError("%s: `%s` must be a non-empty string" % (w, k))
             vals[k] = v.strip()
-        if vals["stage"] not in STAGES:
-            raise RulingsError("%s: stage must be one of %s" % (w, ", ".join(STAGES)))
+        if vals["stage"] not in KINDS:
+            raise RulingsError("%s: stage must be one of %s" % (w, ", ".join(KINDS)))
+        if vals["kind"] not in KINDS[vals["stage"]]:
+            raise RulingsError("%s: a %s ruling's kind must be one of %s" % (w, vals["stage"], ", ".join(KINDS[vals["stage"]])))
+        if not BY.match(vals["by"]):
+            raise RulingsError("%s: `by` must be the judgement's GitHub PR, review or comment URL" % w)
         if (vals["stage"], vals["key"]) in seen:
             raise RulingsError("%s: %s %s is ruled twice" % (w, vals["stage"], vals["key"]))
         seen.add((vals["stage"], vals["key"]))
@@ -77,10 +77,10 @@ def parse(text: str, where: str = "rulings") -> list[Ruling]:
     return out
 
 
-def load(path: Path) -> list[Ruling]:
-    """The file's rulings; [] when there is no file. A malformed file raises RulingsError (the stage goes red)."""
+def load(path: Path, digest: str) -> list[Ruling]:
+    """The file's rulings; [] when there is no file. Malformed or another config's: RulingsError (the stage goes red)."""
     p = Path(path)
-    return parse(p.read_text(), str(p)) if p.exists() else []
+    return parse(p.read_text(), digest, str(p)) if p.exists() else []
 
 
 def find(rulings: list[Ruling], stage: str, key: str) -> Ruling | None:

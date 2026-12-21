@@ -434,7 +434,8 @@ def camp_movers(H0, R0, H1, R1) -> list[dict]:
             continue
         d = (db - da) if da is not None and db is not None else None
         away = (d is not None and d >= 0.0005) or (a.get("passed") and not b.get("passed"))
-        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away)})
+        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away),
+                    "pass_changed": bool(a.get("passed")) != bool(b.get("passed"))})
     return out
 
 
@@ -460,7 +461,7 @@ def stage_campaign(ctx) -> bool:
 def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
     """Capture `what` with every per-merge bin, find the member at which each mover changes, and apply the
     members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers.
-    A mover named in the rulings file (rulings.py) is logged RULED and neither stops nor waits."""
+    A ruling (rulings.py) clears only a pixel / layout mover of its kind at a single member; never a correctness loss."""
     ruled, used = ctx.rulings(), set()   # first: a malformed file stops the stage before the captures
     bins = [("base", ctx.store.bank(ctx.batch.previous) / "parity-capture")]
     bins += [(str(m.pr), ctx.dir / "bins" / ("pc-after%d" % m.pr)) for m in ctx.batch.members]
@@ -472,10 +473,15 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
         bad = [p for p in at if int(p) not in allowed]
         line = "%s mover %s changes at %s; %s" % (what, key, at or "no single member (unstable?)", json.dumps({k: v for k, v in mv.items() if k not in ("case", "row")})[:200])
         r = rulings.find(ruled, what, key)
+        kind = mover_kind(what, mv) if at else None   # "no single member" is instability: never ruled
+        if r and r.kind == kind:
+            used.add(key)
+            ctx.log("RULED %s (ruling %s: %s; %s)" % (line, kind, r.reason, r.by))
+            continue
         if r:
             used.add(key)
-            ctx.log("RULED %s (ruling: %s)" % (line, r.reason))
-        elif bad or not at:
+            ctx.log("RULING IGNORED (correctness: %s, ruled %s) %s" % (kind or "no single member", r.kind, line))
+        if bad or not at:
             ctx.log("RED " + line)
             ok = False
         elif mv.get("away"):
@@ -485,6 +491,16 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
             ctx.log("NOTE-JUDGE " + line + " (allowed member: judge by hand vs Chrome for Testing 148)")
     log_unused_rulings(ctx, ruled, what, used)
     return ok
+
+
+def mover_kind(what: str, mv: dict) -> str | None:
+    """The ruling kind a mover may be cleared under, or None for a correctness loss (a missing row or layout,
+    a case that changed pass / fail)."""
+    if what == "board":
+        return {"frame": "frame", "layout beyond 8 ulps": "layout"}.get(mv.get("why"))
+    if what == "campaign":
+        return None if mv.get("pass_changed", True) else "diff"
+    return None
 
 
 def log_unused_rulings(ctx, ruled, what: str, used: set) -> None:
@@ -839,11 +855,15 @@ def stage_anim(ctx) -> bool:
     ctx.wait_load("anim")
     ok, used = True, set()
     for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
-        r = rulings.find(ruled, "anim", line.split()[0]) if verdict in ("red", "judge") and line.split() else None
-        if r:
+        r = rulings.find(ruled, "anim", line.split()[0]) if line.split() else None
+        if r and verdict == "judge":   # a failed candidate capture ("red") is a correctness loss: never ruled
             used.add(r.key)
-            ctx.log("RULED anim %s (ruling: %s)" % (line, r.reason))
-        elif verdict == "red":
+            ctx.log("RULED anim %s (ruling judge: %s; %s)" % (line, r.reason, r.by))
+            continue
+        if r and verdict == "red":
+            used.add(r.key)
+            ctx.log("RULING IGNORED (correctness: capture failed) anim " + line)
+        if verdict == "red":
             ctx.log("RED anim " + line)
             ok = False
         elif verdict == "judge":

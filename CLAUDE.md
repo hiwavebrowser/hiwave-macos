@@ -224,9 +224,9 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 12. the real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
     need` says so: an A/B mover or candidate-only cut, a request-path change
     or a member marked `default_flip = true`. It gates on HAR replay
-    (`scripts/gate/rs_pair_replay.py`); the live pair is report-only
-    (`scripts/gate/rs_pair_batch.sh` runs both). The nightly runs the live
-    pair develop vs develop
+    (`scripts/gate/rs_pair_replay.py`); the live pair gates only the sites
+    replay cannot judge (`scripts/gate/rs_pair_batch.sh` runs both). The
+    nightly runs the live pair develop vs develop
 
 Rules of the gate:
 

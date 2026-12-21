@@ -1,22 +1,7 @@
 #!/usr/bin/env python3
-"""RS-PAIR on replay: the real-site pair's verdict, judged on recorded bytes instead of live loads.
+"""RS-PAIR on replay: the real-site pair judged on recorded bytes, so a live fluke cannot hold a batch.
 
-Live loads change between runs (google.com cost an hour on 2026-12-19 and needed a replay to clear), so the batch's
-RS-PAIR gates here and the live pair (rs_pair.py compare --report-only) is a report. Both arms load the same
-recording from the A/B replay set (replayset.py: <store>/replayset/<stamp>/, newest within MAX_AGE_H), A, B, A, B
-per site, and each site is judged against develop's own two runs (there is no Chrome capture on replay):
-
-- LOADS lost: both develop runs load (status ok, a frame, not blank by the board's floor) and neither candidate
-  run does.
-- READABLE lost: develop's steady words (in both of its runs) are the reference; both candidate runs keep under
-  the board's READABLE_MIN of them while each develop run keeps at least that much of the other's.
-- CUT lost: both candidate runs were cut short and neither develop run was (a slowdown that reproduces).
-Anything that does not reproduce in both runs of an arm, a site with no intact recording, a develop run cut short,
-or a site whose candidate asks for different requests (replayset.request_change), is a note, not lost.
-Exit 0 GREEN, 1 RED (`RS-PAIR GREEN|RED: lost [...]` last), 2 instrument error (no replay set, no site replayed).
-
-CLI: rs_pair_replay.py <out-dir> --base-bin B --cand-bin C [--store DIR] [--sites-file F] [--site ID ...]
-     [--record-if-missing]   (no fresh set: record one with the base binary first, as the nightly recorder would)
+A site replay cannot judge is judged on the live pair instead (`final`); rules in docs/GATES.md (RS-PAIR on replay).
 """
 from __future__ import annotations
 
@@ -54,12 +39,16 @@ def _hit(ref: set, got) -> float:
     return 1.0 if not ref else len(ref & (got or set())) / len(ref)
 
 
+MIN_JUDGED = 0.80   # the share of the site list that must be judged (replay or live) for a GREEN
+
+
 def judge(site: str, runs: list[dict], readable_min: float = 0.80) -> tuple[list[str], list[str]]:
-    """(lost, notes) for one site's four runs in order A0, B1, A2, B3 (run_facts)."""
+    """(lost, notes) for one site's four runs in order A0, B1, A2, B3 (run_facts). A note starting with
+    UNJUDGED means replay could not judge the site at all (it goes to the live pair)."""
     a, b = [runs[0], runs[2]], [runs[1], runs[3]]
     lost, notes = [], []
     if any(r["cut"] for r in a):
-        notes.append("%s: NOT COMPARABLE: a develop run was cut short (%s)" % (site, "; ".join(r["cut"] for r in a if r["cut"])))
+        notes.append("UNJUDGED %s: NOT COMPARABLE: a develop run was cut short (%s)" % (site, "; ".join(r["cut"] for r in a if r["cut"])))
         return lost, notes
     if all(r["cut"] for r in b):
         lost.append("%s:cut" % site)
@@ -72,7 +61,7 @@ def judge(site: str, runs: list[dict], readable_min: float = 0.80) -> tuple[list
         notes.append("%s: develop loads in both runs, the candidate in neither" % site)
         return lost, notes
     if not all(r["loads"] for r in a):
-        notes.append("%s: develop did not load in both runs: readable not judged" % site)
+        notes.append("UNJUDGED %s: develop did not load in both runs" % site)
         return lost, notes
     w0, w2 = a[0]["words"] or set(), a[1]["words"] or set()
     ref = w0 & w2
@@ -105,15 +94,21 @@ def run(out: Path, base_bin: Path, cand_bin: Path, store: Path, sites: list[str]
         replayset.record(st.root, base_bin, record_with, REPO / "scripts", dt.datetime.now())
         replayset.prune(st.root)
         set_dir, man = replayset.latest(st.root, dt.datetime.now())
+    lost, judged, unjudged = [], [], {}
+
+    def done(rc):
+        (out / "verdict.json").write_text(json.dumps({"sites": sites, "judged": judged, "unjudged": unjudged, "lost": lost}, indent=1))
+        print("RS-PAIR REPLAY: judged %d of %d, lost %s, to the live pair: %s" % (len(judged), len(sites), lost, sorted(unjudged)))
+        return rc
     if set_dir is None:
-        print("RS-PAIR RED: no replay set to judge on (%s)" % man)
-        return 2
+        unjudged.update({s: "no replay set (%s)" % man for s in sites})
+        return done(2)
     print("RS-PAIR replay set %s (manifest sha256 %s)" % (set_dir.name, replayset.sha256(set_dir / "manifest.json")[:16]))
-    lost, judged = [], 0
     for site in sites:
         har, why = replayset.site_har(set_dir, man, site)
         if har is None:
-            print("NOTE %s: not judged (%s)" % (site, why))
+            unjudged[site] = why
+            print("NOTE %s: to the live pair (%s)" % (site, why))
             continue
         runs, profiles = [], []
         for i, binary in enumerate([base_bin, cand_bin, base_bin, cand_bin]):
@@ -123,24 +118,54 @@ def run(out: Path, base_bin: Path, cand_bin: Path, store: Path, sites: list[str]
             profiles.append(replayset.request_profile(d / "requests.jsonl"))
         change = replayset.request_change(profiles)
         if change:
-            print("NOTE %s: not judged: the candidate asks for different requests (%s); see the live report" % (site, change))
+            unjudged[site] = "requests changed: %s" % change
+            print("NOTE %s: to the live pair: the candidate asks for different requests (%s)" % (site, change))
             continue
-        judged += 1
         site_lost, notes = judge(site, runs, rb.READABLE_MIN)
+        if any(n.startswith("UNJUDGED") for n in notes):
+            unjudged[site] = notes[0]
+        else:
+            judged.append(site)
         lost += site_lost
         for n in notes:
             print(("LOST " if site_lost else "NOTE ") + n)
         if not notes:
             print("OK %s: loads in all four runs, readable kept (%d steady words)" % (site, len((runs[0]["words"] or set()) & (runs[2]["words"] or set()))))
-    if not judged:
-        print("RS-PAIR RED: no site could be judged on replay (instrument error)")
-        return 2
-    print("RS-PAIR %s: lost %s" % ("GREEN" if not lost else "RED", lost))
-    return 0 if not lost else 1
+    return done(1 if lost else 0)
+
+
+def final(replay: dict, live: dict | None, min_judged: float = MIN_JUDGED) -> tuple[int, str]:
+    """(rc, last line) for the batch: replay's losses, plus the live pair's for the sites replay did not judge; RED
+    (rc 2) when fewer than min_judged of the site list were judged either way. `live` None: the live pair did not run."""
+    sites, unjudged = replay["sites"], replay["unjudged"]
+    live_compared = set((live or {}).get("compared", []))
+    by_live = sorted(s for s in unjudged if s in live_compared)
+    lost = list(replay["lost"]) + [l for l in (live or {}).get("lost", []) if l.split(":", 1)[0] in unjudged]
+    n = len(replay["judged"]) + len(by_live)
+    frac = n / len(sites) if sites else 0.0
+    tail = "judged %d of %d (%d on replay, %d on the live pair)" % (n, len(sites), len(replay["judged"]), len(by_live))
+    if frac < min_judged:
+        return 2, "RS-PAIR RED: lost %s; only %s, under %d%% (instrument)" % (lost, tail, 100 * min_judged)
+    return (1 if lost else 0), "RS-PAIR %s: lost %s; %s" % ("RED" if lost else "GREEN", lost, tail)
+
+
+def final_main(argv) -> int:
+    ap = argparse.ArgumentParser(prog="rs_pair_replay.py final")
+    ap.add_argument("--replay", required=True, help="the replay run's verdict.json")
+    ap.add_argument("--live", help="rs_pair.py compare --json output (absent: the live pair did not run)")
+    ap.add_argument("--min-judged", type=float, default=MIN_JUDGED)
+    a = ap.parse_args(argv)
+    live = json.loads(Path(a.live).read_text()) if a.live and Path(a.live).exists() else None
+    rc, line = final(json.loads(Path(a.replay).read_text()), live, a.min_judged)
+    print(line)
+    return rc
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["final"]:
+        return final_main(argv[1:])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("out_dir")
     ap.add_argument("--base-bin", required=True)
     ap.add_argument("--cand-bin", required=True)

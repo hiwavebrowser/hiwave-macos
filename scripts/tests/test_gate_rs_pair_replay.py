@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """RS-PAIR on replay (scripts/gate/rs_pair_replay.py) gates a batch; the live pair (rs_pair.py compare --report-only)
-is a report (review/gate redesign, 2026-12-21). The judge works on each site's four replay runs, A0 B1 A2 B3: a loss
-must reproduce in both candidate runs against both develop runs.
+gates only the sites replay could not judge. A loss must reproduce in both candidate runs against both develop runs.
 
 Pure Python standard library only (script-guards CI lane).
 Run: python3 scripts/tests/test_gate_rs_pair_replay.py
@@ -54,6 +53,35 @@ class Judge(unittest.TestCase):
         self.assertEqual(rr.judge("s", [r(False), r(False), r(), r(False)])[0], [])
 
 
+class Final(unittest.TestCase):
+    SITES = ["s%d" % i for i in range(10)]
+
+    def replay(self, judged, unjudged=(), lost=()):
+        return {"sites": self.SITES, "judged": list(judged), "unjudged": {s: "no recording" for s in unjudged}, "lost": list(lost)}
+
+    def test_all_judged_on_replay_and_nothing_lost_is_green(self):
+        self.assertEqual(rr.final(self.replay(self.SITES), None)[0], 0)
+
+    def test_a_site_replay_could_not_judge_is_gated_by_the_live_pair(self):
+        rep = self.replay(self.SITES[1:], unjudged=["s0"])
+        self.assertEqual(rr.final(rep, {"compared": ["s0"], "lost": ["s0:loads"]})[0], 1)
+        self.assertEqual(rr.final(rep, {"compared": ["s0"], "lost": []})[0], 0)
+
+    def test_a_live_loss_on_a_site_replay_judged_does_not_gate(self):
+        self.assertEqual(rr.final(self.replay(self.SITES), {"compared": ["s0"], "lost": ["s0:loads"]})[0], 0)
+
+    def test_under_the_judged_floor_is_red_even_with_nothing_lost(self):
+        rep = self.replay(self.SITES[:7], unjudged=self.SITES[7:])
+        rc, line = rr.final(rep, None)
+        self.assertEqual(rc, 2)
+        self.assertIn("RS-PAIR RED", line)
+        self.assertEqual(rr.final(rep, {"compared": self.SITES[7:8], "lost": []})[0], 0)   # 8 of 10 judged
+
+    def test_a_develop_cut_is_unjudged_so_it_goes_to_the_live_pair(self):
+        notes = rr.judge("s", [r(cut="settle"), r(), r(), r()])[1]
+        self.assertTrue(notes[0].startswith("UNJUDGED"))
+
+
 class LiveReportOnly(unittest.TestCase):
     def arm(self, root, name, loads):
         d = Path(root) / name
@@ -67,7 +95,8 @@ class LiveReportOnly(unittest.TestCase):
             self.arm(t, "cand", False)
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = rs_pair.main(["compare", t, "--report-only"])
+                rc = rs_pair.main(["compare", t, "--report-only", "--json", str(Path(t) / "live.json")])
+            self.assertEqual(json.loads((Path(t) / "live.json").read_text())["compared"], ["github"])
             self.assertEqual(rc, 0)
             self.assertTrue(buf.getvalue().strip().endswith("RS-PAIR LIVE REPORT (report-only): lost ['github:loads']"))
             with redirect_stdout(io.StringIO()):

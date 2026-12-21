@@ -20,12 +20,8 @@
 #
 # Oldest first (by modification time), every 5 s. Ctrl-C stops it between and during jobs (the job gets the signal).
 #
-# GATE-QUEUE-PRIORITY (review/gate redesign, 2026-12-21: batch 265 waited 1 h behind a c2x-periodic job): a ROUTINE
-# job (name matching AFTERMATH_RUNNER_ROUTINE, default "c2x-* periodic-* lb-weekly-*") starts only when no other job
-# is queued, so gate jobs go first. A routine job runs in the background; when another job is queued meanwhile the
-# runner writes $GATE_QUEUE_DIR/yield, and a routine job that calls gate_yield_point (routine_yield.sh) between its
-# steps writes yield.paused and waits. The runner then runs every queued non-routine job and removes yield; the
-# routine job carries on. A routine job with no yield points simply finishes first, as before.
+# GATE-QUEUE-PRIORITY (batch 265 waited 1 h behind a c2x-periodic job): routine jobs yield to gate jobs, within an
+# age cap so they cannot starve; rules in docs/GATES.md (Serial queue priority).
 set -u
 export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
 export GATE_QUEUE_DIR="${GATE_QUEUE_DIR:-$GATE_STATE_DIR/queue}"
@@ -36,20 +32,29 @@ log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 log "runner start pid $$ (tty $([ -t 0 ] && tty || echo none))"
 . "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
 legacy_queue_link
-ROUTINE=${AFTERMATH_RUNNER_ROUTINE:-c2x-* periodic-* lb-weekly-*}
+ROUTINE=${AFTERMATH_RUNNER_ROUTINE:-c2x-periodic-[0-9]* c2x-dev-[0-9a-f]* periodic-20[0-9][0-9]-* lb-weekly-20[0-9][0-9]-*}
+ROUTINE_MAX_AGE_S=$(( ${AFTERMATH_RUNNER_ROUTINE_MAX_AGE_H:-4} * 3600 ))   # older: it runs as a gate job would
+PAUSE_MAX=${AFTERMATH_RUNNER_PAUSE_MAX:-3}   # jobs run per pause before the routine job gets the machine back
 is_routine() {   # name: 0 when it matches a ROUTINE pattern
-  local p
+  local p rc=1
+  set -f   # the patterns must not expand against files in the cwd
   for p in $ROUTINE; do
     # shellcheck disable=SC2254  # the patterns are globs on purpose
-    case $1 in $p) return 0 ;; esac
+    case $1 in $p) rc=0; break ;; esac
   done
-  return 1
+  set +f
+  return $rc
 }
-next_job() {   # arg "priority": the oldest non-routine .cmd only; else that, or the oldest routine one
+age_s() { echo $(( $(date +%s) - $(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || date +%s) )); }
+urgent() {   # path: a non-routine job, or a routine one queued longer than the age cap
+  is_routine "$(basename "$1" .cmd)" || return 0
+  [ "$(age_s "$1")" -ge "$ROUTINE_MAX_AGE_S" ]
+}
+next_job() {   # [priority [EXCLUDE]]: the oldest urgent .cmd only (never EXCLUDE); else that, or the oldest routine one
   local f first=""
   while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    is_routine "$(basename "$f" .cmd)" || { echo "$f"; return 0; }
+    [ -n "$f" ] && [ "$f" != "${2:-}" ] || continue
+    urgent "$f" && { echo "$f"; return 0; }
     [ -n "$first" ] || first=$f
   done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
   [ "${1:-}" = priority ] && return 1
@@ -66,22 +71,24 @@ run_job() {   # path: run it in the foreground, as the runner always has
   mv "$next" "$D/$name.cmd"
   log "done $name rc=$rc"
 }
-run_routine() {   # path: run it in the background and let queued jobs in at its yield points
-  local next=$1 name rc pid p
+run_routine() {   # path: run it in its own process group and let queued jobs in at its yield points
+  local next=$1 name rc pid p n
   name=$(basename "$next" .cmd)
   rm -f "$Q/yield" "$Q/yield.paused"
   log "run $name"
   echo "[$(date '+%F %T')] START $name" > "$D/$name.log"
-  bash "$next" >> "$D/$name.log" 2>&1 &
-  pid=$!; ROUTINE_PID=$pid
+  set -m; bash "$next" >> "$D/$name.log" 2>&1 & pid=$!; set +m   # -m: its own group, so a stop reaches its children
+  ROUTINE_PID=$pid
   while kill -0 "$pid" 2>/dev/null; do
-    if p=$(next_job priority); then
+    if p=$(next_job priority "$next"); then
       [ -e "$Q/yield" ] || { echo "$name $pid" > "$Q/yield"; log "routine $name asked to yield to $(basename "$p" .cmd)"; }
       if [ -e "$Q/yield.paused" ]; then
         log "routine $name paused"
-        while p=$(next_job priority); do run_job "$p"; done
+        n=0
+        while [ "$n" -lt "$PAUSE_MAX" ] && p=$(next_job priority "$next"); do run_job "$p"; n=$((n + 1)); done
         rm -f "$Q/yield"; log "routine $name resumes"
         while [ -e "$Q/yield.paused" ] && kill -0 "$pid" 2>/dev/null; do sleep 1; done
+        sleep "${AFTERMATH_RUNNER_RESUME_S:-60}"   # the routine job's next step gets the machine before another yield
       fi
     fi
     sleep 5
@@ -93,10 +100,15 @@ run_routine() {   # path: run it in the background and let queued jobs in at its
   log "done $name rc=$rc"
 }
 ROUTINE_PID=""
-trap 'log "runner stop pid $$"; [ -n "$ROUTINE_PID" ] && kill "$ROUTINE_PID" 2>/dev/null; rm -f "$Q/yield"; exit 0' INT TERM HUP   # HUP: a closed terminal (R2 6414741510 on #2056)
+stop() {   # the routine job's whole process group (its pid is the group id), then the runner
+  log "runner stop pid $$"
+  [ -n "$ROUTINE_PID" ] && kill -TERM -- "-$ROUTINE_PID" 2>/dev/null
+  rm -f "$Q/yield"; exit 0
+}
+trap stop INT TERM HUP   # HUP: a closed terminal (R2 6414741510 on #2056)
 while :; do
   legacy_queue_check
   next=$(next_job)
   if [ -z "$next" ]; then sleep 5; continue; fi
-  if is_routine "$(basename "$next" .cmd)"; then run_routine "$next"; else run_job "$next"; fi
+  if urgent "$next"; then run_job "$next"; else run_routine "$next"; fi
 done

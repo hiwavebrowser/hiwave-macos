@@ -49,8 +49,7 @@ Exit 0 NEEDED (prints `RS-PAIR NEEDED: <reasons>`), 3 SKIPPED (prints `RS-PAIR S
 an A/B table with no rows, a site with no scored row in any table, an unscored row, an unreadable site set, config
 or run directory, or any other error, is NEEDED.
 
-GATING (review/gate redesign, 2026-12-21): a batch's RS-PAIR gates on HAR replay (scripts/gate/rs_pair_replay.py);
-the live pair is run with --report-only (scripts/gate/rs_pair_batch.sh runs both).
+GATING (2026-12-21): replay gates (rs_pair_replay.py); the live pair gates only the sites replay could not judge.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b] [--report-only]
 [--base-bin B --cand-bin C [--recheck-runs N]] reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
@@ -242,8 +241,10 @@ def compare(base, cand, flakes=FLAKES, recheck=None):
         elif arm_b or arm_c:
             notes.append("%s: app budget arm in the %s run only (scripts over budget there)" % (
                 sid, "base" if arm_b else "candidate"))
+    # The sites this pair could judge (both runs, comparable, not live-variant): rs_pair_replay.py final reads it.
+    compared = sorted((set(base) & set(cand)) - set(not_comparable) - set(flakes))
     return {"green": not lost, "lost": lost, "notes": notes, "rows": rows, "not_comparable": not_comparable,
-            "rechecks": rechecks}
+            "rechecks": rechecks, "compared": compared}
 
 
 class RunError(Exception):
@@ -385,6 +386,7 @@ def main(argv=None):
     cp.add_argument("--base-bin", help="base parity-capture: with --cand-bin, a candidate-only cut is rechecked (rule 9)")
     cp.add_argument("--cand-bin", help="candidate parity-capture (rule 9)")
     cp.add_argument("--recheck-runs", type=int, default=RECHECK_RUNS, help="recheck runs per arm (default %d)" % RECHECK_RUNS)
+    cp.add_argument("--json", help="also write the result (lost, compared) as JSON here")
     cp.add_argument("--report-only", action="store_true",
                     help="the live pair as a report: exit 0 whatever was lost (rs_pair_replay.py gates); 2 still on a usage error")
     a = ap.parse_args(argv)
@@ -406,6 +408,8 @@ def main(argv=None):
         return 2
     recheck = make_recheck(Path(a.out_dir), a.base_bin, a.cand_bin, a.recheck_runs) if a.base_bin else None
     res = compare(base, cand, flakes, recheck)
+    if a.json:
+        Path(a.json).write_text(json.dumps({k: res[k] for k in ("lost", "compared", "not_comparable")}, indent=1))
     text = report(res)
     if a.report_only:   # live flukes no longer hold a batch; the replay pair gates
         text = text.rsplit("\n", 1)

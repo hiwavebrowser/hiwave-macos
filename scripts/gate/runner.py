@@ -177,7 +177,7 @@ class Ctx:
     def rulings(self) -> list:
         """The rulings file (rulings.py), read fresh on every call so a resume sees a ruling added after a RED."""
         import rulings
-        return rulings.load(rulings.path_for(self.store.root, self.dir, self.batch.number))
+        return rulings.load(rulings.path_for(self.store.root, self.dir, self.batch.number), self.batch.digest)
 
     @property
     def load_max(self) -> float:

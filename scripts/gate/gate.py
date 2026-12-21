@@ -26,8 +26,7 @@
                                                  last-run, test262 runner and board work as batch<N> baselines,
                                                  and the run's rulings file beside them
 
-Rulings (rulings.py): <store>/rulings/batch<N>.toml accepts named board, campaign and anim movers with a reason.
-It is read on every stage and resume, and is not part of the config digest, so adding one never breaks a resume.
+Rulings (rulings.py, docs/GATES.md): <store>/rulings/batch<N>.toml, keyed to the config digest, read on every stage.
 
 <config> is a path, or a batch number (the store's batches/batch<N>.toml). Config format: config.py.
 Store layout: store.py. Stages and their tiers: stages.py.
@@ -241,7 +240,7 @@ def cmd_bank(args, store):
     import rulings
     rp = rulings.path_for(store.root, ctx.dir, b.number)
     try:
-        ruled = rulings.load(rp)
+        ruled = rulings.load(rp, b.digest)
     except rulings.RulingsError as e:
         print("not banked: %s" % e)
         return 1
