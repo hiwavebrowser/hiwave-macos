@@ -148,6 +148,8 @@ def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | N
     stages, why, touched, workspace = set(), {}, set(), False
     for f in files:
         st, names, ws = stages_of(f, m)
+        if any(r.get("crate_suites") for r in m.get("rule", []) if r.get("name") in names) and crate_of(f, repo):
+            st = st | {"suites"}
         stages |= st
         why[f] = names
         workspace |= ws

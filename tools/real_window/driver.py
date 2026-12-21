@@ -513,7 +513,7 @@ class Driver:
         self.can_input = bool(self.pre.get("post_events")) and unlocked
         self.can_resize = bool(self.pre.get("accessibility")) and unlocked
         self.can_capture = bool(self.pre.get("screen_capture")) and unlocked
-        self.results = []  # (check, assertion, status, detail)
+        self.results = []  # (check, assertion, status, detail, blocked_by, kind)
         self.app = None
         self.template = None
         self.record_dir = pathlib.Path(args.record_dir).expanduser() if getattr(args, "record", False) else None
@@ -609,7 +609,7 @@ class Driver:
         """The app always runs the RustKit chrome (WRY fallback retired)."""
         return True
 
-    def note(self, check, name, status, detail=""):
+    def note(self, check, name, status, detail="", kind=None):
         gap = KNOWN_GAPS.get((check, name))
         blocked = None
         if gap and self.rustkit_chrome():
@@ -618,12 +618,21 @@ class Driver:
                 detail = "%s-blocked (%s)%s" % (gap[0], gap[1], ("; " + detail) if detail else "")
             elif status == "PASS":
                 detail = "known %s gap passed: drop its KNOWN_GAPS entry%s" % (gap[0], ("; " + detail) if detail else "")
-        self.results.append((check, name, status, detail, blocked))
+        self.results.append((check, name, status, detail, blocked, kind))
         print("  %-8s %s%s" % (status, name, (" — " + detail) if detail else ""), flush=True)
 
     def expect(self, check, name, ok, detail=""):
         self.note(check, name, "PASS" if ok else "FAIL", detail)
         return ok
+
+    def expect_timed(self, check, what, limit_ms, happened, ms, detail=""):
+        """Two outcomes: `<what>` (it happened: always gates) and `<what> within N ms` (kind "timing": recorded only
+        when it happened and a time was measured, so a missing answer is never a timing failure; the pre-merge smoke
+        reports timing without gating on it)."""
+        self.expect(check, what, happened, detail)
+        if happened and ms is not None:
+            self.note(check, "%s within %d ms" % (what, limit_ms), "PASS" if ms < limit_ms else "FAIL", detail, kind="timing")
+        return bool(happened) and ms is not None and ms < limit_ms
 
     def not_run(self, check, name, reason):
         self.note(check, name, "NOT RUN", reason)
@@ -1236,11 +1245,9 @@ class Driver:
         keep it)."""
         if not self.can_input:
             for what in ["a resize"] + (["a new tab (Cmd+T)"] if new_tab else []) + (["closing the tab (Cmd+W)"] if close else []):
-                self.not_run(c, "%s: %s is answered within %d ms" % (during, what, self.LIMIT_MS),
-                             self.why_not("Accessibility"))
+                self.not_run(c, "%s: %s is answered" % (during, what), self.why_not("Accessibility"))
             if frame == "assert":
-                self.not_run(c, "%s: the page is laid out at the new size within %d ms" % (during, self.LIMIT_MS),
-                             self.why_not("Accessibility"))
+                self.not_run(c, "%s: the page is laid out at the new size" % during, self.why_not("Accessibility"))
             return
         pid = self.app.proc.pid
 
@@ -1269,17 +1276,14 @@ class Driver:
             post = out.get("post_ms") if isinstance(out, dict) else None
             detail += "; subprocess wall %.0f ms%s" % (
                 wall * 1000, ", posting %.0f ms" % post if isinstance(post, (int, float)) else "")
-            self.expect(c, "%s: %s is answered within %d ms" % (during, what, self.LIMIT_MS),
-                        ms is not None and ms < self.LIMIT_MS, detail)
+            self.expect_timed(c, "%s: %s is answered" % (during, what), self.LIMIT_MS, ms is not None, ms, detail)
 
         if self.can_resize:
             self.expect_resize(c, during, pid, frame)
         else:
-            self.not_run(c, "%s: a resize is answered within %d ms" % (during, self.LIMIT_MS),
-                         self.why_not("Accessibility"))
+            self.not_run(c, "%s: a resize is answered" % during, self.why_not("Accessibility"))
             if frame == "assert":
-                self.not_run(c, "%s: the page is laid out at the new size within %d ms" % (during, self.LIMIT_MS),
-                             self.why_not("Accessibility"))
+                self.not_run(c, "%s: the page is laid out at the new size" % during, self.why_not("Accessibility"))
         if new_tab:
             key(17, r"New tab - navigating to start page", "a new tab (Cmd+T)")
         if close:
@@ -1320,12 +1324,10 @@ class Driver:
                          "%.1f ms" % ax if ax is not None else "-", took * 1000, w, h, json.dumps(now)))
         if frame != "assert":
             ack_detail += "; info, not asserted: the page's first frame at the new size: " + detail
-        self.expect(c, "%s: a resize is answered within %d ms" % (during, self.LIMIT_MS),
-                    code == 0 and ack is not None and ack < self.LIMIT_MS and abs(now.get("w", 0) - w) < 4,
-                    ack_detail)
+        reached = code == 0 and ack is not None and abs(now.get("w", 0) - w) < 4   # the window took the asked size
+        self.expect_timed(c, "%s: a resize is answered" % during, self.LIMIT_MS, reached, ack, ack_detail)
         if frame == "assert":
-            self.expect(c, "%s: the page is laid out at the new size within %d ms" % (during, self.LIMIT_MS),
-                        ms is not None and ms < self.LIMIT_MS, detail)
+            self.expect_timed(c, "%s: the page is laid out at the new size" % during, self.LIMIT_MS, ms is not None, ms, detail)
 
     def start_spin(self, c):
         """Opens the page whose timer starts an endless script and returns the
@@ -3575,8 +3577,7 @@ class Driver:
             if chord and focus:
                 pressed = self.log_epoch(chord.group(1)) - int(chord.group(2)) / 1000.0
                 ms = round((self.log_epoch(focus.group(1)) - pressed) * 1000, 1)
-            self.expect(c, "%s: Cmd+L took the address bar within 250 ms of the press" % what,
-                        bool(took) and ms is not None and ms < 250,
+            self.expect_timed(c, "%s: Cmd+L took the address bar" % what, 250, bool(took) and ms is not None, ms,
                         "%s ms from the press (driver wall clock %.0f ms); %s" % (
                             ms, (time.time() - t) * 1000, chord.group(0)[-160:] if chord else "no chord-to-menu line"))
             if query == "slowimg":
@@ -3867,7 +3868,8 @@ class Driver:
         summary = {
             "app": str(self.binary), "sha256": sha, "seat": self.pre, "tally": tally,
             "assertions": [dict(check=r[0], name=r[1], status=r[2], detail=r[3],
-                                blocked_by=r[4] if len(r) > 4 else None) for r in self.results],
+                                blocked_by=r[4] if len(r) > 4 else None, kind=r[5] if len(r) > 5 else None)
+                           for r in self.results],
             "requests": getattr(self.fixture, "requests", []),
             "recording": recording,
         }

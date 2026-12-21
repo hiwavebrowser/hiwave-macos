@@ -5,7 +5,7 @@
 name = "docs"
 match = ["docs/", "CHANGELOG.md", "CLA.md", "CLAUDE.md", "COMMERCIAL-LICENSE.md", "CONTRIBUTING.md", "MISSION.md",
          "README.md", "THIRD_PARTY_NOTICES.md", "LICENSE*", "third_party/*/PATCHES.md", "third_party/*/patches/*.md",
-         "crates/*/README.md"]
+         "crates/*/README.md", "trench/*.md"]
 stages = ["ci"]
 exclusive = true
 
@@ -62,6 +62,12 @@ match = ["crates/rustkit-http/", "crates/rustkit-net/", "crates/rustkit-common/s
          "crates/rustkit-engine/src/engine_resources.rs", "crates/rustkit-engine/src/script_net.rs",
          "crates/rustkit-sw/", "crates/rustkit-worker/", "crates/hiwave-shield/", "crates/hiwave-shield-intercept/"]
 stages = ["suites", "startup", "rs_pair_replay"]
+
+[[rule]]
+name = "trench"   # plans, digests and tools: only a file inside a workspace crate there runs that crate's suite
+match = ["trench/"]
+stages = ["ci"]
+crate_suites = true
 
 [[rule]]
 name = "css census tool"

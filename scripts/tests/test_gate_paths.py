@@ -65,8 +65,13 @@ class PathMap(unittest.TestCase):
             f = f + "x.rs" if f.endswith("/") else f
             self.assertIn("realwindow", plan(f)["smoke"], f)
 
-    def test_trench_and_fixtures_are_not_ci_only(self):
-        self.assertEqual(set(plan("trench/z/PLAN-z.md")["stages"]), set(paths.ALL))
+    def test_a_trench_only_pr_runs_only_the_trench_crates_suite(self):
+        self.assertEqual(plan("trench/z/PLAN-z.md")["stages"], ["ci"])
+        self.assertEqual(plan("trench/latency/data/run.json")["stages"], ["ci"])
+        p = plan("trench/devtools/tools/css_census/src/main.rs", "trench/z/PLAN-z.md")
+        self.assertEqual((p["stages"], p["touched"], p["workspace"]), (["ci", "suites"], ["css-census"], False))
+
+    def test_fixtures_are_not_ci_only(self):
         p = plan("fixtures/anim_gate/fade.html")
         self.assertIn("suites", p["smoke"])
         self.assertTrue({"board", "campaign", "wpt"} <= set(p["tip_gate"]))
@@ -158,18 +163,55 @@ class SmokeHelpers(unittest.TestCase):
 
     def test_a_timing_threshold_fail_is_report_only_in_the_smoke(self):
         ok = lambda c: {"check": c, "name": "%s works" % c, "status": "PASS"}
+        done = {"check": "i0a_layout", "name": "resize: the page is laid out at the new size", "status": "PASS"}
         late = {"check": "i0a_layout", "name": "resize: the page is laid out at the new size within 200 ms",
-                "status": "FAIL", "detail": "727 ms after the request"}
-        self.assertEqual(self.run_window_with([ok("a2_chrome_boots"), late, ok("h3")]), 0)
+                "status": "FAIL", "detail": "727 ms after the request", "kind": "timing"}
+        self.assertEqual(self.run_window_with([ok("a2_chrome_boots"), done, late, ok("h3")]), 0)
         self.assertEqual(self.posts[-1][0], "success")
         self.assertIn("timing report-only: i0a_layout", self.posts[-1][1])
 
     def test_a_non_timing_smoke_fail_still_fails_beside_a_timing_one(self):
-        late = {"check": "i0a_layout", "name": "resize: a resize is answered within 200 ms", "status": "FAIL"}
+        late = {"check": "i0a_layout", "name": "resize: a resize is answered within 200 ms", "status": "FAIL", "kind": "timing"}
         hover = {"check": "h3", "name": "hover restyles the link", "status": "FAIL"}
         self.assertEqual(self.run_window_with([{"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}, late, hover]), 1)
         self.assertEqual(self.posts[-1][0], "failure")
         self.assertIn("real window FAIL h3", self.posts[-1][1])
+
+    def test_an_action_that_never_happened_fails_even_with_ms_in_its_name(self):
+        for never in ({"check": "i0a_close", "name": "closing the tab (Cmd+W) is answered", "status": "FAIL",
+                       "detail": "no log line in 3 s"},
+                      {"check": "i0a_layout", "name": "resize: a resize is answered within 200 ms", "status": "FAIL",
+                       "detail": "ack none in 2 s"}):   # an older driver's combined row: no kind, so it gates
+            self.posts.clear()
+            got = self.run_window_with([{"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}, never])
+            self.assertEqual((got, self.posts[-1][0]), (1, "failure"), never)
+            self.assertNotIn("report-only", self.posts[-1][1])
+            import shutil
+            shutil.rmtree(self.tmp / "out")
+            shutil.rmtree(self.tmp / "wt")
+            shutil.rmtree(self.tmp / "share")
+
+    def test_a_shard_that_ran_the_wrong_count_fails(self):
+        import argparse
+        out, q = self.tmp / "out", self.tmp / "q"
+        (out / "logs").mkdir(parents=True)
+        (q / "lanes").mkdir(parents=True)
+        (q / "done").mkdir()
+        import os
+        os.environ["GATE_QUEUE_DIR"] = str(q)
+        self.addCleanup(lambda: os.environ.pop("GATE_QUEUE_DIR", None))
+        names = ["m::a", "m::b", "m::c"]
+        (out / "x-s0.sh").write_text("#!/bin/bash\necho 'test result: ok. 2 passed; 0 failed; 0 ignored'\n")
+        h = {"crate": "c", "bad": [], "jobs": [("x-s0", names)], "others": [], "pkg_dir": self.tmp, "queued_at": 0}
+        n, bad = self.smoke.finish_sharded(h, self.tmp, out, dict(os.environ), self.smoke.time.time())
+        self.assertEqual(n, 2)
+        self.assertEqual(bad, ["x-s0 ran 2 of 3 tests"])
+
+    def test_no_lane_shard_is_ever_empty(self):
+        names = ["big::%d" % i for i in range(30)] + ["small::a"]   # two module groups, three shards
+        parts = self.smoke.partition(names, 3, 0.5)
+        self.assertTrue(all(parts[1:]), parts)
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
 
     def test_shards_split_by_module_cover_every_test_once(self):
         names = ["a::x", "a::y", "a::z", "b::x", "b::y", "c::x", "console", "d::console"]
@@ -244,7 +286,7 @@ class SmokeHelpers(unittest.TestCase):
         self.assertIn("no result.json", self.posts[-1][1])
         self.assertEqual(sorted(p.name for p in share.iterdir()), [])   # gate.busy / gate.handed released
 
-    def test_the_window_waits_for_running_lane_jobs_holding_gate_handed_then_gives_up(self):
+    def test_the_window_waits_for_running_lane_jobs_holding_gate_smoke_then_gives_up(self):
         import os
         a, out = self.window_args()
         share, queue = self.tmp / "share", self.tmp / "q"
@@ -254,16 +296,17 @@ class SmokeHelpers(unittest.TestCase):
         self.fake_machine(share, queue)
         seen = []
         real_sleep = self.smoke.time.sleep
-        self.smoke.time.sleep = lambda s: seen.append((share / "gate.handed").read_text())
+        self.smoke.time.sleep = lambda s: (seen.append(sorted(p.name for p in share.iterdir())), real_sleep(0.6))
         old = self.smoke.WINDOW_WAIT_S
-        self.smoke.WINDOW_WAIT_S = 0
+        self.smoke.WINDOW_WAIT_S = 1
         try:
             self.assertEqual(self.smoke.guarded(self.smoke.window, a), 2)
         finally:
             self.smoke.time.sleep, self.smoke.WINDOW_WAIT_S = real_sleep, old
         self.assertEqual(self.posts[-1][0], "failure")
         self.assertIn("lane jobs running: crate-suite", self.posts[-1][1])
-        self.assertFalse((share / "gate.handed").exists())
+        self.assertEqual(seen[0], ["gate.smoke"])   # its own marker while it waits: never gate.busy / gate.handed
+        self.assertEqual(list(share.iterdir()), [])
 
 
 class TipReportWorkflow(unittest.TestCase):

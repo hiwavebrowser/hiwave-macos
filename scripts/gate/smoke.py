@@ -36,9 +36,6 @@ APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
 APP_BUILD = "build --profile %s -p hiwave-app --features rustkit,test-hooks" % APP_PROFILE
 PASSED = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed", re.M)
 RESULT = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", re.M)
-# An assertion whose name sets a time threshold ("within 200 ms", "held 200 ms or more"): report-only here, since the
-# smoke follows lane builds, not a quiet timed window; the tip gate judges these under quiet conditions.
-TIMING = re.compile(r"\b\d+ ms\b")
 LOCAL_SHARE = float(os.environ.get("SMOKE_LOCAL_SHARE", "0.15"))   # the smoke's own shard starts after the small suites
 SHARD_START_S = int(os.environ.get("SMOKE_SHARD_START_S", "120"))   # a shard no lane took by then runs here
 
@@ -217,7 +214,7 @@ def partition(names: list[str], k: int, local_share: float = 0.0) -> list[list[s
     for _, members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
         i = max(range(k), key=lambda j: (target[j] - len(shards[j]), -j))
         shards[i].extend(members)
-    return shards if shards[0] else [[]] + [sh for sh in shards[1:] if sh]
+    return [shards[0]] + [sh for sh in shards[1:] if sh]   # an empty lane shard would run every test (--exact, no names)
 
 
 def counted(log: Path) -> int:
@@ -386,8 +383,8 @@ def holder(share: Path, m: str) -> int | None:
 
 
 def timed_holds(share: Path, me: int | None = None) -> bool:
-    """A live timed run other than `me` holds or waits for the machine (gate.busy / gate.handed)."""
-    return any(holder(share, m) not in (None, me) for m in ("busy", "handed"))
+    """A live holder other than `me` of gate.busy / gate.handed (a timed run) or gate.smoke (another smoke)."""
+    return any(holder(share, m) not in (None, me) for m in ("busy", "handed", "smoke"))
 
 
 def lanes_running(qdir: Path) -> list[str]:
@@ -442,18 +439,17 @@ def window(a) -> int:
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
     try:
-        while True:   # stand in line: gate.handed stops new lane jobs; re-check it names us (another may race)
-            wait_for(lambda: "a timed run holds the machine" if timed_holds(share, me) else "", "handed", until)
-            mark(share, "handed", what)
-            if holder(share, "handed") == me and not timed_holds(share, me):
+        # gate.smoke, the smoke's own marker (gate.busy means a timed run only): new lane jobs and CI jobs wait on it.
+        while True:   # re-check it names us: another taker may race
+            wait_for(lambda: "a timed run or another smoke holds the machine" if timed_holds(share, me) else "", "marker", until)
+            mark(share, "smoke", what)
+            if holder(share, "smoke") == me and not timed_holds(share, me):
                 break
-            unmark(share, "handed")
+            unmark(share, "smoke")
         wait_for(lambda: ("lane jobs running: %s" % ",".join(lanes_running(qdir))) if lanes_running(qdir) else
                  "the real-window lock is held" if store.lock.exists() else
                  "load %.1f >= %g" % (load1(), store.load_max) if load1() >= store.load_max else
                  "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "", "drain", until)
-        mark(share, "busy", what)
-        unmark(share, "handed")
         pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True, timeout=60).stdout
         try:
             pfj = json.loads(pf)
@@ -462,15 +458,14 @@ def window(a) -> int:
         if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
-        store.lock.mkdir()   # free a moment ago, and gate.busy keeps the other takers out
+        store.lock.mkdir()   # free a moment ago; gate.smoke keeps the lanes and CI from starting meanwhile
         t0 = time.time()
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
         finally:
             store.lock.rmdir()
     finally:
-        unmark(share, "busy")
-        unmark(share, "handed")
+        unmark(share, "smoke")
 
 
 def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait: float, t0: float) -> int:
@@ -519,10 +514,12 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
             ran = {x.get("check") for x in d.get("assertions") or []}
             missing = [c for c in checks if c not in ran]
             bad = [x for x in d.get("assertions") or [] if x.get("status") == "FAIL"]
-            timing = sorted({x.get("check") for x in bad if TIMING.search(x.get("name") or "")})
-            fails = sorted({x.get("check") for x in bad if not TIMING.search(x.get("name") or "")})
+            # The driver's kind "timing" rows: a measured time over its limit, written only when the action happened
+            # (expect_timed). Report-only here: the smoke follows lane builds, not a quiet window; the tip gate judges them.
+            timing = sorted({x.get("check") for x in bad if x.get("kind") == "timing"})
+            fails = sorted({x.get("check") for x in bad if x.get("kind") != "timing"})
             for x in bad:
-                if x.get("check") in timing and TIMING.search(x.get("name") or ""):
+                if x.get("kind") == "timing":
                     say("REPORT-ONLY timing FAIL %s: %s (%s)" % (x.get("check"), x.get("name"), x.get("detail")))
             rc_unexplained = drc and not bad   # the driver exits 1 for any FAIL, timing ones included
             if fails or missing or (d.get("tally") or {}).get("NOT RUN") or rc_unexplained:
