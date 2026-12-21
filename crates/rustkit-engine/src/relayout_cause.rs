@@ -348,6 +348,10 @@ pub struct RelayoutStats {
     /// The most recent relayout's inline svg pre-pass, in milliseconds
     /// (`svg_ms` of the relayout log line).
     pub last_svg_ms: f64,
+    /// The most recent relayout's inline svgs serialized afresh (key lookup and parse count one each;
+    /// `svg_markups` of the relayout log line), and the svgs its pre-pass looked at (`svg_keys`).
+    pub last_svg_markups: u32,
+    pub last_svg_keys: u32,
     /// The most recent relayout's layout stage, in milliseconds (INC5's
     /// timing; under `RUSTKIT_INCREMENTAL_LAYOUT=verify` both passes).
     pub last_layout_ms: f64,
@@ -453,6 +457,10 @@ pub struct StageMs {
     pub snapshot: f64,
     pub render: f64,
     pub svg: f64,
+    /// Inline svgs the pre-pass serialized afresh (key lookup and parse count one each) this relayout.
+    pub svg_markups: u32,
+    /// Inline svgs the pre-pass looked at (0 when nothing changed since its last pass).
+    pub svg_keys: u32,
 }
 
 impl StageMs {
@@ -493,6 +501,8 @@ thread_local! {
             snapshot: 0.0,
             render: 0.0,
             svg: 0.0,
+            svg_markups: 0,
+            svg_keys: 0,
         })
     };
 }
@@ -550,8 +560,21 @@ thread_local! {
 }
 
 /// The snapshot stage's time on this thread so far, in ms.
+#[cfg(test)]
 pub(crate) fn snapshot_total_ms() -> f64 {
     SNAPSHOT_TOTAL_MS.with(|t| t.get())
+}
+
+/// The inline svg pre-pass's work for the relayout running on this thread: svgs it looked at and
+/// svgs it serialized afresh (key lookup and parse count one each): `svg_keys=` and `svg_markups=` of the
+/// relayout log line.
+pub(crate) fn count_svg_work(keys: u32, markups: u32) {
+    STAGE_MS.with(|c| {
+        let mut stages = c.get();
+        stages.svg_keys += keys;
+        stages.svg_markups += markups;
+        c.set(stages);
+    });
 }
 
 /// The stage times since the last take, left as they are (a forced read reads them before and
@@ -588,6 +611,7 @@ mod tests {
             snapshot: 0.0,
             render: 3.0,
             svg: 0.25,
+            ..StageMs::default()
         }
         .to_string();
         assert_eq!(

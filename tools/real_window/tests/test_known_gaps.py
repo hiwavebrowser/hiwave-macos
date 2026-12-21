@@ -32,17 +32,13 @@ LOG = "INFO rustkit_engine: Root box built total_children=1\n"
 STAND_IN = {(CHECK, SETTINGS): ("A8", "a stand-in gap for the label's tests")}
 
 
-def b11(tmp_path, monkeypatch, found=None, env=None, chrome_env=None, gaps=STAND_IN):
+def b11(tmp_path, monkeypatch, found=None, env=None, gaps=STAND_IN):
     """Run b11 with a fake hwdrive whose `find` answers `found` (None = no
     element) and `gaps` as the driver's KNOWN_GAPS."""
     monkeypatch.setattr(rw, "KNOWN_GAPS", dict(gaps))
     d = driver_at(tmp_path, monkeypatch, LOG)
     d.can_input = True
     d.pre = {"accessibility": True, "screen_locked": False}
-    if chrome_env is not None:
-        monkeypatch.setenv("HIWAVE_RUSTKIT_CHROME", chrome_env)
-    else:
-        monkeypatch.delenv("HIWAVE_RUSTKIT_CHROME", raising=False)
     if env is not None:
         real_open = d.open_page
         d.open_page = lambda c, page, e=None: real_open(c, page, env)
@@ -109,20 +105,6 @@ def test_the_summary_line_names_the_blocked_fails(tmp_path, monkeypatch):
     assert rw.tally_line(tally) == "PASS %d  FAIL %d (1 A8-blocked)  NOT RUN %d" % (
         tally["PASS"], tally["FAIL"], tally["NOT RUN"])
     assert rw.tally_line({"PASS": 3, "FAIL": 0, "NOT RUN": 1, "blocked": {}}) == "PASS 3  FAIL 0  NOT RUN 1"
-
-
-def test_the_webkit_chrome_fail_is_not_labelled(tmp_path, monkeypatch):
-    # The WebKit chrome has an AX tree: a miss there is a real fail.
-    d = b11(tmp_path, monkeypatch, env=rw.WEBKIT_CHROME)
-    st, detail = status(d, CHECK, SETTINGS)
-    assert st == "FAIL" and "A8" not in detail
-    assert labels(d) == []
-
-
-def test_the_webkit_chrome_from_the_runner_env_is_not_labelled(tmp_path, monkeypatch):
-    d = b11(tmp_path, monkeypatch, chrome_env="0")
-    assert status(d, CHECK, SETTINGS)[0] == "FAIL"
-    assert labels(d) == []
 
 
 def test_other_fails_are_not_labelled(tmp_path, monkeypatch):

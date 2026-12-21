@@ -301,14 +301,17 @@ impl Error {
     /// More information:
     ///  - [Proposal][spec]
     ///
-    /// [spec]: https://tc39.es/proposal-error-stacks/
-    #[allow(clippy::unnecessary_wraps)]
+    /// [spec]: https://tc39.es/proposal-error-stack-accessor/
     fn get_stack(this: &JsValue, _: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
         // 1. Let E be the this value.
-        // 2. If E is not an Object, return undefined.
+        // 2. If E is not an Object, throw a TypeError exception.
+        // HIWAVE PATCH (error-stack-getter-this): a non-object this is TypeError, not undefined.
         let Some(e) = this.as_object() else {
-            return Ok(JsValue::undefined());
+            return Err(JsNativeError::typ()
+                .with_message("Error.prototype.stack getter requires that 'this' be an Object")
+                .into());
         };
+        // END HIWAVE PATCH
 
         // 3. Let errorData be the value of the [[ErrorData]] internal slot of E.
         // 4. If errorData is undefined, return undefined.

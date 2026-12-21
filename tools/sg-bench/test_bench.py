@@ -79,6 +79,21 @@ class Bench(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_bench()
 
+    def test_detailed_counters_and_gc_final_live_bytes_reach_jsonl(self):
+        rc = self.run_bench("--engine", f"boa={engine_command('counters')}")
+        self.assertEqual(rc, 0)
+        [line] = self.lines()
+        wc = line["work_counters"]
+        self.assertEqual(wc["bytecode_ops"], 120)
+        self.assertEqual(wc["calls"], 14)
+        self.assertEqual(wc["opcodes"], {"Add": 40, "GetPropertyByName": 20})
+        self.assertEqual(wc["ic_hits"], 17)
+        self.assertEqual(wc["ic_misses"], 3)
+        self.assertEqual(wc["ic_by_site"], {"GetPropertyByName": 3})
+        self.assertEqual(wc["gc_allocations"], 5)
+        self.assertEqual(line["load_work_counters"]["bytecode_ops"], 30)
+        self.assertEqual(line["gc_final_live_bytes"], 4096)
+
 
 class Table(unittest.TestCase):
     def results(self, rows):

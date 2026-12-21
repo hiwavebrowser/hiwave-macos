@@ -33,12 +33,9 @@ clickable while transparent) came first, so the step was `NOT RUN`
 ## Which chrome
 
 The RustKit chrome (chrome.html, the shelf, the Inspector and the settings
-page as RustKit views) is the app's default on macOS (CH3.A5a), so every
-check runs on it unless it says otherwise; the app logs
-`Chrome: RustKit (default; ...)` at startup. `HIWAVE_RUSTKIT_CHROME=0` keeps
-the WebKit chrome (the escape hatch). Only the checks that cover the escape
-hatch set it: `e9_redirect_webkit` and the flag-off half of
-`a7_no_bridge_in_content`.
+page as RustKit views) is the app's sole chrome backend on macOS (the WRY
+WebKit fallback and `HIWAVE_RUSTKIT_CHROME=0` escape hatch have been retired);
+the app logs `Chrome: RustKit` at startup.
 
 ## What a run does
 
@@ -76,10 +73,8 @@ its detail starts `A8-blocked (...)`, its `result.json` row has
 `tally.blocked` counts them per gap, and the summary line reads
 `FAIL 3 (1 A8-blocked)`. The table is empty today: its one entry, b11's
 "the sidebar shows a Settings item", was dropped once A8 gave the RustKit
-chrome an Accessibility tree and b11 passed on the real path (#1678). The
-label applies only on the RustKit chrome; with `HIWAVE_RUSTKIT_CHROME=0` a
-miss is a plain `FAIL`. When a labelled assertion passes, its detail says to
-drop the entry.
+chrome an Accessibility tree and b11 passed on the real path (#1678). When a
+labelled assertion passes, its detail says to drop the entry.
 
 ## Recording a pass (`--record`)
 
@@ -162,8 +157,7 @@ of a run (about a minute for all checks).
 | `e4_cursor_hand` | CH2.E4 CSS cursor | `e4_mouse.html`: `hwdrive cursor` reads the system cursor: hand over the link, left-right over `ew-resize`, arrow in the title bar | yes |
 | `e4_tooltip` | CH2.E4 `title` | the link's `title` is the view's tooltip (debug log) and a tooltip window shows after a rest | yes |
 | `e9_redirect` | CH2.E9 redirect | `e9_start` redirects to `e9_final.html`: the saved tab holds the committed URL and the title | no |
-| `e9_redirect_webkit` | CH2.E9, `HIWAVE_RUSTKIT_CHROME=0` | as `e9_redirect`, on the WebKit chrome (the escape hatch) | no |
-| `a7_no_bridge_in_content` | CH3.A7 | `a7_bridge.html`: the page sees no `window.ipc` / `window.hiwaveChrome`, with `HIWAVE_RUSTKIT_CHROME=0` and by default | no |
+| `a7_no_bridge_in_content` | CH3.A7 | `a7_bridge.html`: the page sees no `window.ipc` / `window.hiwaveChrome`, while the RustKit chrome keeps its bridge | no |
 | `e4_chrome_tab` | CH2.E4, RustKit chrome (the default) | hand over a chrome tab; a right press on it reaches chrome.html's handler (Tab Actions panel in the saved frame), no native menu | yes |
 | `e19_icon_hover` | CH2.E19 | `e19_icon_hover.html`: an inline svg icon filled red, green by `#b:hover svg path`; the frame at rest, under the pointer, and off the button | yes |
 | `e22_focus_ring` | CH2.E22 | `e22_focus_ring.html`: the chrome's toolbar row before and after a click in the address bar (its `:focus-within` accent border); a field bordered red, green by `#f:focus`, before and after Tab from the page's blank half | yes |
@@ -261,7 +255,6 @@ Moved to nightly (53 checks):
 - `e3`: `e3_dead_key`, `e3_dead_key_no_field`, `e3_paste`, `e3_cut_copy`, `e3_undo`, `e3_cmd_key_to_page`, `e3_chrome_paste_url`
 - `e4`: `e4_contextmenu_prevented`, `e4_dblclick_selects_word`, `e4_drag`, `e4_cursor_hand`, `e4_tooltip`, `e4_chrome_tab`
 - `e6b`: `e6b_select_over_page`
-- `e9`: `e9_redirect_webkit`
 - `h1`: `h1`, `h1_slow`
 - `h4`: `h4`, `h4_slow`
 - `h6`: `h6_extent`
