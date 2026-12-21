@@ -138,11 +138,11 @@ impl Value {
     }
 
     pub fn as_int32(self) -> Option<i32> {
-        (self.kind() == Kind::Int32).then(|| self.0 as u32 as i32)
+        (self.kind() == Kind::Int32).then_some(self.0 as u32 as i32)
     }
 
     pub fn as_bool(self) -> Option<bool> {
-        (self.kind() == Kind::Bool).then(|| self.0 & 1 == 1)
+        (self.kind() == Kind::Bool).then_some(self.0 & 1 == 1)
     }
 
     /// The 48-bit payload of a tagged value (the address for a heap pointer).
