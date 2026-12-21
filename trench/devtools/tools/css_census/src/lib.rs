@@ -18,6 +18,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 pub const VIEWPORT: (u32, u32) = (400, 300);
 
@@ -744,6 +745,30 @@ pub fn extract_arms(src: &str, helpers: &str) -> BTreeSet<String> {
         }
     }
     arms
+}
+
+/// Every `.rs` file under the engine's `src/`, in path order. The style arms
+/// live in modules, not lib.rs, so the reader needs the whole tree.
+pub fn engine_sources(root: &Path) -> std::io::Result<String> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.join("crates/rustkit-engine/src")];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d)? {
+            let p: PathBuf = e?.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut text = String::new();
+    for f in files {
+        text.push_str(&std::fs::read_to_string(f)?);
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 /// Guards on the property name the reader could not turn into names. Each hides
