@@ -120,11 +120,7 @@ class Plan(unittest.TestCase):
         gh.chmod(0o755)
         (self.tmp / "art").mkdir()
         env = dict(os.environ, HOME=str(home), GATE_ARTIFACT_DIR=str(self.tmp / "art"), LANE_SLOT="1")
-        os.environ["SMOKE_POLL_SOURCE"] = str(self.tmp / "no-such-checkout")
-        try:
-            body = sp.job_body(2107, A, B, post=True)
-        finally:
-            os.environ.pop("SMOKE_POLL_SOURCE")
+        body = sp.job_body(2107, A, B, post=True, source=str(self.tmp / "no-such-checkout"))
         r = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertIn("smoke job could not start: clone", r.stdout)
@@ -139,11 +135,35 @@ class Plan(unittest.TestCase):
         body = sp.job_body(2107, A, B, post=False)
         self.assertIn("git clone -q --no-checkout %s " % REPO, body)
         self.assertNotIn("repos/hiwave-macos", body)
-        os.environ["SMOKE_POLL_SOURCE"] = "/srv/gate-tools"
+        other = self.tmp / "gate-tools"
+        (other / ".git").mkdir(parents=True)
+        os.environ["SMOKE_POLL_SOURCE"] = str(other)
         try:
-            self.assertIn("git clone -q --no-checkout /srv/gate-tools ", sp.job_body(2107, A, B, post=False))
+            self.assertIn("git clone -q --no-checkout %s " % other, sp.job_body(2107, A, B, post=False))
         finally:
             os.environ.pop("SMOKE_POLL_SOURCE")
+
+    def test_a_relative_bare_or_gate_checkout_source_is_refused(self):
+        gate = self.tmp / "gate"
+        (gate / ".git").mkdir(parents=True)
+        (self.tmp / "x").mkdir()
+        keep = {k: os.environ.get(k) for k in ("SMOKE_POLL_SOURCE", "GATE_CHECKOUT")}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in keep.items()])
+        os.environ["GATE_CHECKOUT"] = str(gate)
+        for src, why in (("repos/gate-tools", "not an absolute path"), (str(self.tmp), "holds no git repo"),
+                         (str(gate), "is the gate's checkout"), (str(self.tmp / "x" / ".." / "gate"), "is the gate's checkout")):
+            os.environ["SMOKE_POLL_SOURCE"] = src
+            with self.assertRaises(ValueError, msg=src) as e:
+                sp.clone_source()
+            self.assertIn(why, str(e.exception))
+        os.environ["SMOKE_POLL_SOURCE"] = str(gate)   # a poll then queues nothing
+        q = self.tmp / "q"
+        (q / "lanes").mkdir(parents=True)
+        os.environ["GATE_QUEUE_DIR"] = str(q)
+        self.addCleanup(lambda: os.environ.pop("GATE_QUEUE_DIR", None))
+        self.assertEqual(sp.poll(post=False, dry=False, gh=lambda p: self.fail("polled GitHub")), 2)
+        self.assertEqual(list((q / "lanes").iterdir()), [])
 
     def test_the_job_is_valid_bash_and_cleans_up_after_itself(self):
         body = sp.job_body(2107, A, B, post=True)
@@ -157,8 +177,9 @@ class Poll(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="smoke_poll_"))
         (self.tmp / "q" / "lanes" / "running").mkdir(parents=True)
-        self.env = {k: os.environ.get(k) for k in ("GATE_QUEUE_DIR", "GATE_STATE_DIR")}
-        os.environ.update(GATE_QUEUE_DIR=str(self.tmp / "q"), GATE_STATE_DIR=str(self.tmp))
+        self.env = {k: os.environ.get(k) for k in ("GATE_QUEUE_DIR", "GATE_STATE_DIR", "GATE_CHECKOUT")}
+        os.environ.update(GATE_QUEUE_DIR=str(self.tmp / "q"), GATE_STATE_DIR=str(self.tmp),
+                          GATE_CHECKOUT=str(self.tmp / "gate"))   # whatever checkout runs the tests is not the gate's
         self.statuses = {}
 
     def tearDown(self):

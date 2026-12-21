@@ -84,8 +84,18 @@ def status_of(sha: str, gh=gh_json) -> dict | None:
 
 def clone_source() -> str:
     """Where a job clones from: the poller's own checkout (a dedicated one, kept on develop), never another
-    checkout on the machine, whose state can change under the job. SMOKE_POLL_SOURCE overrides it."""
-    return os.environ.get("SMOKE_POLL_SOURCE") or str(HERE.parents[1])
+    checkout on the machine, whose state can change under the job. SMOKE_POLL_SOURCE overrides it. Refused
+    (ValueError): a relative path (a job would resolve it in the lane runner's directory), a path with no git
+    repo, and the gate's checkout (GATE_CHECKOUT, default ~/repos/hiwave-macos), as when run by hand from there."""
+    src = os.environ.get("SMOKE_POLL_SOURCE") or str(HERE.parents[1])
+    gate = os.environ.get("GATE_CHECKOUT") or str(Path.home() / "repos/hiwave-macos")
+    if not os.path.isabs(src):
+        raise ValueError("clone source %r is not an absolute path" % src)
+    if not (Path(src) / ".git").exists():
+        raise ValueError("clone source %s holds no git repo" % src)
+    if Path(src).resolve() == Path(gate).resolve():
+        raise ValueError("clone source %s is the gate's checkout" % src)
+    return src
 
 
 def job_name(pr: int, sha: str) -> str:
@@ -153,7 +163,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
     return queue, drop
 
 
-def job_body(pr: int, sha: str, develop: str, post: bool) -> str:
+def job_body(pr: int, sha: str, develop: str, post: bool, source: str | None = None) -> str:
     """A lane job: its own tool copy (develop at queue time), checkout and target, removed after its last phase."""
     name = job_name(pr, sha)
     q = shlex.quote
@@ -178,7 +188,7 @@ cd "$J-wt" || fail cd
 exec python "$J-tool/scripts/gate/smoke.py" lane --pr {pr} --sha {sha} --wt "$J-wt" --out "$A/smoke{pr}-{sha8}" \\
   --target "$J-target"{post} --remove-after "$J-wt" --remove-after "$J-target" --remove-after "$J-tool" \\
   --remove-after "$A/smoke{pr}-{sha8}/bins"
-""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG, source=q(clone_source()),
+""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG, source=q(source or clone_source()),
            post=" --post" if post else "",
            fail_post=('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
                       '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT))
@@ -222,6 +232,11 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
 
 
 def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: float | None = None) -> int:
+    try:
+        source = clone_source()
+    except ValueError as e:
+        say("not polling: %s" % e)
+        return 2
     q = qdir()
     waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
     mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
@@ -256,7 +271,7 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
             say("would queue %s" % name)
             continue
         tmp = q / "lanes" / (name + ".cmd.tmp")
-        tmp.write_text(job_body(p["number"], p["sha"], develop, post))
+        tmp.write_text(job_body(p["number"], p["sha"], develop, post, source))
         tmp.rename(q / "lanes" / (name + ".cmd"))
         post_status(p["sha"], "pending", "queued on aftermath", post)   # so the next poll skips this head
         say("queued %s" % name)
