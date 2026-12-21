@@ -9,6 +9,22 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Sets the load phase hook for the life of the guard.
+struct PhaseHook;
+
+impl PhaseHook {
+    fn set(hook: impl FnMut(&str) + 'static) -> Self {
+        nav_cancel::LOAD_PHASE_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+        PhaseHook
+    }
+}
+
+impl Drop for PhaseHook {
+    fn drop(&mut self) {
+        nav_cancel::LOAD_PHASE_HOOK.with(|h| *h.borrow_mut() = None);
+    }
+}
+
 /// Records every top-level commit the engine reports.
 #[derive(Default)]
 struct Commits(Mutex<Vec<String>>);
@@ -102,6 +118,8 @@ fn an_empty_error_response_keeps_the_shown_pages_site() {
     assert_eq!(*commits.0.lock().unwrap(), vec!["/landed".to_string()]);
 }
 
+/// A body cut short. Today the fetch reads a document's whole body before it returns, so this fails
+/// before the response is handled at all; kept so a streamed body cannot regress it.
 #[test]
 fn a_body_that_cannot_be_read_keeps_the_shown_pages_site() {
     let (port, _headers, _release) = server();
@@ -112,21 +130,21 @@ fn a_body_that_cannot_be_read_keeps_the_shown_pages_site() {
     assert_eq!(*commits.0.lock().unwrap(), vec!["/landed".to_string()]);
 }
 
+/// Cancelled after the response and the parse, before the document is stored (the `parse` load
+/// phase sits between the two): the old page stays on screen.
 #[test]
 fn a_load_cancelled_after_its_response_keeps_the_shown_pages_site() {
-    let (port, headers, release) = server();
+    let (port, _headers, _release) = server();
     let (mut engine, view, commits) = engine_with_commits();
     let rt = runtime();
     rt.block_on(engine.load_url(view, at(port, "/landed"))).expect("landed");
     let canceller = engine.nav_canceller(view).unwrap();
-    let stopper = std::thread::spawn(move || {
-        headers.recv_timeout(Duration::from_secs(10)).expect("the response headers went out");
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(canceller.cancel_current(), "the load was in progress");
-        let _ = release.send(());
+    let _hook = PhaseHook::set(move |phase| {
+        if phase == "parse" {
+            assert!(canceller.cancel_current(), "the load was in progress");
+        }
     });
-    rt.block_on(engine.load_url(view, at(port, "/slow"))).expect("a cancelled load is not an error");
-    stopper.join().expect("stopper");
+    rt.block_on(engine.load_url(view, at(port, "/next"))).expect("a cancelled load is not an error");
     assert_eq!(*commits.0.lock().unwrap(), vec!["/landed".to_string()]);
 }
 
