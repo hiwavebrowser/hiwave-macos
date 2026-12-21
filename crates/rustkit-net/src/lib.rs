@@ -772,6 +772,14 @@ impl ResourceLoader {
         self.cache.stats()
     }
 
+    /// The view's top-level document committed at `url` (after redirects): handed to the
+    /// interceptor's handlers ([`InterceptHandler::top_level_committed`]).
+    pub async fn top_level_committed(&self, url: &Url) {
+        if let Some(interceptor) = &self.interceptor {
+            interceptor.read().await.top_level_committed(url);
+        }
+    }
+
     /// Set the request interceptor.
     pub fn set_interceptor(&mut self, interceptor: RequestInterceptor) {
         self.interceptor = Some(Arc::new(RwLock::new(interceptor)));

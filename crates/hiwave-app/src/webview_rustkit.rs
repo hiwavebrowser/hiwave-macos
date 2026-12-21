@@ -4,7 +4,7 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
-use super::shield_adapter::create_shield_interceptor_with_switch;
+use super::shield_adapter::create_shield_interceptor_for_view;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
@@ -525,6 +525,15 @@ fn render_every_wake() -> bool {
     *EVERY_WAKE.get_or_init(|| std::env::var("HIWAVE_RENDER_EVERY_WAKE").is_ok_and(|v| v == "1"))
 }
 
+/// What a content view's shield shares with the app: the blocked-request counter, the Settings
+/// "shield" switch and the per-site exception list.
+#[derive(Clone)]
+pub struct ContentShield {
+    pub counter: Arc<AtomicU64>,
+    pub switch: Arc<AtomicBool>,
+    pub exceptions: hiwave_shield::SiteExceptions,
+}
+
 impl RustKitView {
     /// An app-owned page's view (chrome, shelf, Inspector, settings): no
     /// shield, no shared cookie jar.
@@ -536,7 +545,7 @@ impl RustKitView {
     /// reading the Settings "shield" switch on every request, so turning it
     /// off reaches this view while it is open (SHIELD-SETTING-UNWIRED), and
     /// the cookie jar every tab shares.
-    pub fn content(window: &Window, bounds: Bounds, shield: (Arc<AtomicU64>, Arc<AtomicBool>)) -> HiWaveResult<Self> {
+    pub fn content(window: &Window, bounds: Bounds, shield: ContentShield) -> HiWaveResult<Self> {
         Self::build(window, bounds, content_view_builder(), Some(shield))
     }
 
@@ -544,9 +553,9 @@ impl RustKitView {
         window: &Window,
         bounds: Bounds,
         builder: EngineBuilder,
-        shield: Option<(Arc<AtomicU64>, Arc<AtomicBool>)>,
+        shield: Option<ContentShield>,
     ) -> HiWaveResult<Self> {
-        let blocked_counter = shield.as_ref().map(|(counter, _)| counter.clone());
+        let blocked_counter = shield.as_ref().map(|shield| shield.counter.clone());
         info!("Creating RustKit view");
 
         // Get raw window handle from TAO window
@@ -559,9 +568,9 @@ impl RustKitView {
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
-        if let Some((counter, switch)) = shield {
+        if let Some(shield) = shield {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_with_switch(counter, switch);
+            let interceptor = create_shield_interceptor_for_view(shield.counter, shield.switch, shield.exceptions);
             builder = builder.request_interceptor(interceptor);
         }
 

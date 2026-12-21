@@ -762,6 +762,10 @@ impl Engine {
             return Ok(());
         }
 
+        // The page is this URL's from here on: the shield's per-site exceptions key on it, and a
+        // redirect may have moved it to another site.
+        self.loader.top_level_committed(&url).await;
+
         // A server's error page is a page: the body of a 403 or a 404 is
         // shown like any other document. Only an error response with
         // nothing in it fails the navigation.

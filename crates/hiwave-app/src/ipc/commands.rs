@@ -82,6 +82,8 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         // Shield commands
         IpcMessage::GetShieldStats => handle_get_shield_stats(state),
         IpcMessage::ToggleShield { enabled } => handle_toggle_shield(state, enabled),
+        IpcMessage::SetShieldSiteException { site, allowed } => handle_set_shield_site_exception(state, &site, allowed),
+        IpcMessage::GetShieldExceptions => handle_get_shield_exceptions(state),
         IpcMessage::BlockAndClose { id } => handle_block_and_close(state, &id),
         IpcMessage::GetBlocklist => handle_get_blocklist(state),
         IpcMessage::UnblockDomain { domain } => handle_unblock_domain(state, &domain),
@@ -984,6 +986,26 @@ fn handle_get_shield_stats(state: &Arc<Mutex<AppState>>) -> IpcResponse {
         requests_blocked: stats.requests_blocked,
         trackers_blocked: stats.trackers_blocked,
     })
+}
+
+/// Answer: the normalized `site`, its state, whether the list `changed` (the caller reloads the
+/// tab then), and the whole list.
+fn handle_set_shield_site_exception(state: &Arc<Mutex<AppState>>, site: &str, allowed: bool) -> IpcResponse {
+    let mut state = state.lock().unwrap();
+    match state.set_shield_site_allowed(site, allowed) {
+        Ok((site, changed)) => IpcResponse::success(serde_json::json!({
+            "site": site,
+            "allowed": allowed,
+            "changed": changed,
+            "exceptions": state.user_settings.shield_site_exceptions,
+        })),
+        Err(e) => IpcResponse::error(format!("Shield exception not changed: {}", e)),
+    }
+}
+
+fn handle_get_shield_exceptions(state: &Arc<Mutex<AppState>>) -> IpcResponse {
+    let state = state.lock().unwrap();
+    IpcResponse::success(serde_json::json!({ "exceptions": state.user_settings.shield_site_exceptions }))
 }
 
 fn handle_toggle_shield(state: &Arc<Mutex<AppState>>, enabled: bool) -> IpcResponse {
@@ -2148,5 +2170,61 @@ mod shield_toggle_tests {
         assert_eq!(shield(&state, &config), (true, true, true, true), "palette on");
         let _ = handle_execute_command(&state, "toggle_shield");
         assert_eq!(shield(&state, &config), (false, false, false, false), "palette off");
+    }
+}
+
+/// Per-site shield exceptions over IPC, as the chrome's shield panel and Settings send them.
+#[cfg(test)]
+mod shield_site_exception_tests {
+    use super::*;
+
+    fn state() -> (tempfile::TempDir, Arc<Mutex<AppState>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        (dir, Arc::new(Mutex::new(AppState::new(config).unwrap())))
+    }
+
+    fn send(state: &Arc<Mutex<AppState>>, body: &str) -> IpcResponse {
+        handle_message(state, serde_json::from_str::<IpcMessage>(body).expect("the page's message parses"))
+    }
+
+    fn data(response: IpcResponse) -> serde_json::Value {
+        match response {
+            IpcResponse::Success { data } => data,
+            other => panic!("an error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allow_then_block_a_site_over_ipc() {
+        let (_dir, state) = state();
+        let allowed = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"https://www.yahoo.com/news","allowed":true}"#));
+        assert_eq!(allowed["site"], "yahoo.com");
+        assert_eq!(allowed["changed"], true);
+        assert_eq!(allowed["exceptions"], serde_json::json!(["yahoo.com"]));
+        let again = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"yahoo.com","allowed":true}"#));
+        assert_eq!(again["changed"], false, "no reload for a no-op");
+        let listed = data(send(&state, r#"{"cmd":"get_shield_exceptions"}"#));
+        assert_eq!(listed["exceptions"], serde_json::json!(["yahoo.com"]));
+        assert!(state.lock().unwrap().shield_exceptions().contains_site("yahoo.com"));
+
+        let blocked = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"finance.yahoo.com","allowed":false}"#));
+        assert_eq!(blocked["changed"], true);
+        assert_eq!(blocked["exceptions"], serde_json::json!([]));
+        assert!(!state.lock().unwrap().shield_exceptions().contains_site("yahoo.com"));
+    }
+
+    #[test]
+    fn a_page_that_is_not_a_web_site_is_refused() {
+        let (_dir, state) = state();
+        for site in ["", "hiwave://newtab", "about:blank", "two words"] {
+            let body = serde_json::json!({ "cmd": "set_shield_site_exception", "site": site, "allowed": true }).to_string();
+            assert!(matches!(send(&state, &body), IpcResponse::Error { .. }), "{site:?} accepted");
+        }
+        assert!(state.lock().unwrap().user_settings.shield_site_exceptions.is_empty());
     }
 }

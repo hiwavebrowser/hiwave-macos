@@ -290,6 +290,9 @@ enum UserEvent {
     SaveFocusModeConfigFromSettings(serde_json::Value),
     AddToFocusBlocklistFromSettings(String),
     RemoveFromFocusBlocklistFromSettings(String),
+    // Per-site shield exceptions from the settings page: change one, or list them.
+    SetShieldSiteFromSettings { site: String, allowed: bool },
+    GetShieldExceptionsForSettings,
     // Script evaluation (for IPC responses that need to send data back to chrome)
     EvaluateScript(String),
     // Script evaluation on content webview
@@ -654,7 +657,7 @@ fn last_content_rect() -> Option<Rect> {
 fn build_tab_view(
     window: &tao::window::Window,
     chrome: &ChromeView,
-    shield: &(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicBool>),
+    shield: &webview_rustkit::ContentShield,
 ) -> Option<Arc<UnifiedContentWebView>> {
     let rect = last_content_rect()?;
     let at = rect.position.to_logical::<f64>(1.0);
@@ -1620,6 +1623,13 @@ fn handle_chrome_ipc(
                 info!("Unblock domain response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
             }
+            IpcMessage::SetShieldSiteException { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Shield site exception response: {}", ipc_log_shape(body, &response));
+                for event in shield_exception_events(&chrome_state, &response) {
+                    let _ = chrome_proxy.send_event(event);
+                }
+            }
             IpcMessage::GetDownloads => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Get downloads response: {}", ipc_log_shape(body, &response));
@@ -1891,6 +1901,12 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
             IpcMessage::RemoveFromFocusBlocklist { domain } => {
                 let _ = settings_proxy.send_event(UserEvent::RemoveFromFocusBlocklistFromSettings(domain));
             }
+            IpcMessage::SetShieldSiteException { site, allowed } => {
+                let _ = settings_proxy.send_event(UserEvent::SetShieldSiteFromSettings { site, allowed });
+            }
+            IpcMessage::GetShieldExceptions => {
+                let _ = settings_proxy.send_event(UserEvent::GetShieldExceptionsForSettings);
+            }
             // Vault IPC commands
             IpcMessage::GetVaultStatus => {
                 let _ = settings_proxy.send_event(UserEvent::GetVaultStatus);
@@ -2042,13 +2058,35 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// What follows a per-site exception change: the shield button's new state, and a reload of the
+/// shown tab when the change is for its site (a page loaded under the old rule keeps what it got).
+fn shield_exception_events(state: &Arc<Mutex<AppState>>, response: &ipc::IpcResponse) -> Vec<UserEvent> {
+    let mut events = vec![UserEvent::SyncShieldStats];
+    let ipc::IpcResponse::Success { data } = response else { return events };
+    let changed = data.get("changed").and_then(|c| c.as_bool()).unwrap_or(false);
+    let site = data.get("site").and_then(|s| s.as_str());
+    let shown = state
+        .lock()
+        .ok()
+        .and_then(|s| s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url)));
+    if changed && site.is_some() && site == shown.as_deref() {
+        events.push(UserEvent::Reload);
+    }
+    events
+}
+
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
         let stats = s.shield.get_stats();
+        // The shown page's site, for the shield panel's per-site choice (none on the app's pages).
+        let site = s.shell.get_active_tab().and_then(|tab| hiwave_shield::site_of_url(&tab.url));
+        let site_allowed = site.as_deref().is_some_and(|site| s.shield_exceptions().contains_site(site));
         let payload = serde_json::json!({
             "enabled": s.shield.is_enabled(),
             "requests_blocked": stats.requests_blocked,
-            "trackers_blocked": stats.trackers_blocked
+            "trackers_blocked": stats.trackers_blocked,
+            "site": site,
+            "site_allowed": site_allowed
         });
         let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
         chrome.send_state("shield", json);
@@ -3515,10 +3553,11 @@ fn main() {
     // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
     // with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
-    let content_shield = (
-        Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        state.lock().unwrap().shield_switch(),
-    );
+    let content_shield = webview_rustkit::ContentShield {
+        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        switch: state.lock().unwrap().shield_switch(),
+        exceptions: state.lock().unwrap().shield_exceptions(),
+    };
     // RustKit content webview (macOS with rustkit feature, default)
     #[cfg(target_os = "macos")]
     let content_webview = {
@@ -5708,6 +5747,36 @@ fn main() {
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
                             let _ = settings_wv.eval(&script);
+                        }
+                    }
+                    UserEvent::SetShieldSiteFromSettings { site, allowed } => {
+                        let response = ipc::commands::handle_message(
+                            &state_for_events,
+                            IpcMessage::SetShieldSiteException { site, allowed },
+                        );
+                        let reply = match &response {
+                            ipc::IpcResponse::Success { data } => serde_json::json!({
+                                "type": "shield_exceptions_updated",
+                                "exceptions": data.get("exceptions").cloned().unwrap_or_default(),
+                            }),
+                            ipc::IpcResponse::Error { message } => serde_json::json!({
+                                "type": "shield_exceptions_updated",
+                                "error": message,
+                            }),
+                        }
+                        .to_string();
+                        if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
+                            let _ = settings_wv.eval(&format!("window.postMessage({}, '*');", reply));
+                        }
+                        for event in shield_exception_events(&state_for_events, &response) {
+                            let _ = click_proxy.send_event(event);
+                        }
+                    }
+                    UserEvent::GetShieldExceptionsForSettings => {
+                        let list = state_for_events.lock().unwrap().user_settings.shield_site_exceptions.clone();
+                        let reply = serde_json::json!({ "type": "shield_exceptions_updated", "exceptions": list }).to_string();
+                        if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
+                            let _ = settings_wv.eval(&format!("window.postMessage({}, '*');", reply));
                         }
                     }
                     UserEvent::RemoveFromFocusBlocklistFromSettings(domain) => {
