@@ -14,10 +14,11 @@ use crate::script_net_tests::serve_routes;
 /// 27 billion callbacks, with a host call every 4096 (where `window.spun` is published): hours
 /// of work, and stoppable at a host call. Two levels (nine million) ended in ~1.55 s on a debug
 /// build, a race with the 1.5 s stop below that the spin sometimes won.
+/// A 20 s wall-clock cap ends it without a stop, so a broken stop fails the tests instead of hanging them.
 const SPIN: &str = "window.started = true; var spun = 0; var row = new Array(3000).fill(0);
 window.spinTotal = row.length * row.length * row.length;
-row.forEach(function () { row.forEach(function () { row.forEach(function () {
-spun++; if (spun % 4096 === 0) { window.spun = spun; document.getElementById('p'); } }); }); });
+var t0 = Date.now(), cap = {}; try { row.forEach(function () { row.forEach(function () { row.forEach(function () {
+spun++; if (spun % 4096 === 0) { window.spun = spun; if (Date.now() - t0 > 20000) throw cap; document.getElementById('p'); } }); }); }); } catch (e) { if (e !== cap) throw e; }
 window.finished = true;";
 
 fn config() -> EngineConfig {

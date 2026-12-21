@@ -424,10 +424,11 @@ fn a_line_is_written_when_it_is_logged_not_when_its_script_ends() {
     // Logs, then spins (callbacks, not a loop statement, so the
     // loop-iteration limit does not end it) until the budget interrupt
     // stops it at a host call. Three levels: two (~2.8 s debug) were within 3x of the budget.
+    // A 20 s cap ends it without a stop, so a broken stop fails the test instead of hanging it.
     let page = "<html><body><p id=\"p\"></p><script>
 console.log('logged-before-the-spin');
 var spun = 0; var row = new Array(4000).fill(0);
-row.forEach(function () { row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); }); });
+var t0 = Date.now(), cap = {}; try { row.forEach(function () { row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { if (Date.now() - t0 > 20000) throw cap; document.getElementById('p'); } }); }); }); } catch (e) { if (e !== cap) throw e; }
 console.log('never-reached');
 </script></body></html>";
     let server = serve(vec![Route::html("/", page)]);
