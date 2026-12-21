@@ -1654,10 +1654,12 @@ class Driver:
             time.sleep(0.1)
         return self.e3_value(field, mark)
 
-    def e3_focus(self, c, pid, w, h, field="a"):
+    def e3_focus(self, c, pid, w, h, field="a", since=None):
+        """Click the field; it took the focus if it heard `focus` since the click, or since `since` (a tab
+        shown again live: its field kept the focus and heard `focus` then, so the click hears none)."""
         mark = self.fixture.mark()
         self.hw("click", pid, w * 0.7, h * (0.35 if field == "a" else 0.75))
-        ok = self.fixture.wait("beacon?e3-%s-focus" % field, 4, mark)
+        ok = self.fixture.wait("beacon?e3-%s-focus" % field, 4, mark if since is None else since)
         self.expect(c, "#%s took the focus" % field, ok)
         time.sleep(0.4)
         return ok
@@ -2192,9 +2194,11 @@ class Driver:
         self.hw("key", pid, 13, "cmd")  # Cmd+W
         closed = self.app.wait_log(r"Closed tab", 5, log_from)
         self.expect(c, "Cmd+W closed the new tab", bool(closed))
-        back = self.app.wait_log(r"Loading URL .*a3_page\.html", 10, log_from)
+        # One view for all tabs loads the page again; a view per tab (HIWAVE_VIEW_PER_TAB) shows it live.
+        back = self.app.wait_log(r"Loading URL .*a3_page\.html|Activated tab: TabId\(\d+\) \(live\)", 10, log_from)
         self.expect(c, "the page came back", bool(back))
-        self.fixture.wait("beacon?a3-ready-", 10, mark)
+        if back and back.group(0).startswith("Loading"):
+            self.fixture.wait("beacon?a3-ready-", 10, mark)
         time.sleep(1.5)
         mark, log_from = self.fixture.mark(), len(self.app.log_text())
         self.hw("type", pid, "k")
@@ -3474,9 +3478,10 @@ class Driver:
         self.expect(c, "the click that gives the page the keyboard opened no tab", not made_by_click,
                     made_by_click.group(0) if made_by_click else "")
         time.sleep(0.4)
+        switched = self.fixture.mark()
         self.m1d_press(c, "Cmd+9 with the page focused", 25, ["cmd"], made[3], "select_last_tab")
         time.sleep(1.0)
-        self.e3_focus(c, pid, w, h)
+        self.e3_focus(c, pid, w, h, since=switched)
         # Ctrl let go before Tab: the release carries no Ctrl (R1 nit 1).
         mark = self.fixture.mark()
         first = self.m1d_press(c, "Ctrl+Tab in a page text field, Ctrl released first (from the last: wraps to the first)",
@@ -3736,6 +3741,152 @@ class Driver:
             (self.out / ("%s.%d.app.log" % (c, ms_listen))).write_text(self.app.log_text())
             self.close_page()
 
+    # ── VIEW-PER-TAB (docs/plans/VIEW-PER-TAB.md, RW-VT in docs/design/RW_SCENARIOS_2026-12.md) ──
+    # The app runs with HIWAVE_VIEW_PER_TAB=1 whatever the driver's environment says.
+
+    VT_ENV = {"HIWAVE_VIEW_PER_TAB": "1"}
+    VT_COLOURS = [RED, GREEN, BLUE]
+
+    def vt_loads(self, i, since):
+        return self.fixture.seen("beacon?vt-%d-load=" % i, since)
+
+    def vt_value(self, i, since):
+        seen = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?vt-%d-v=" % i, since)]
+        return seen[-1].split("-v=", 1)[1] if seen else None
+
+    def vt_new_tab(self, c, pid, i):
+        """Cmd+T, then vt_tab.html?i=<i> typed in its address bar."""
+        mark, log_from = self.fixture.mark(), len(self.app.log_text())
+        self.hw("key", pid, 17, "cmd")  # Cmd+T
+        self.app.wait_log(r"Created tab: TabId", 5, log_from)
+        time.sleep(0.8)
+        self.hw("key", pid, 37, "cmd")  # Cmd+L
+        time.sleep(0.4)
+        self.hw("type", pid, "%s/vt_tab.html?i=%d" % (self.fixture.base, i))
+        self.hw("key", pid, 36)
+        ok = self.fixture.wait("beacon?vt-%d-load=" % i, 15, mark)
+        self.expect(c, "tab %d loaded" % i, ok)
+        time.sleep(1.0)
+        return ok
+
+    def vt_switch(self, c, pid, keys, what):
+        """Ctrl+Tab (with `keys`): whether the chrome sent activate_tab."""
+        log_from = len(self.app.log_text())
+        self.hw("key", pid, 48, *keys)
+        return bool(self.app.wait_log(self.ACTIVATE_IPC, 3, log_from))
+
+    def vt_shows(self, c, name, i):
+        """Whether a capture now shows tab i's colour over at least a fifth of the window (None: no capture)."""
+        f = self.frame(c, name, self.VT_COLOURS)
+        if f is None:
+            return None
+        w, h = f["size"]
+        return f[self.VT_COLOURS[i % 3]] / float(w * h) > 0.2
+
+    def vt_open(self, c):
+        if not self.open_page(c, "vt_tab.html?i=0", env=self.VT_ENV):
+            return None
+        if not self.can_input:
+            self.not_run(c, "switch tabs", self.why_not("Accessibility"))
+            return None
+        pid = self.app.proc.pid
+        self.app.wait_log(r'RustKit chrome IPC body=\{"cmd":"get_workspaces"', 20)
+        time.sleep(1.0)
+        self.hw("activate", pid)
+        return pid
+
+    def vt_switch_keeps_page(self):
+        """RW-VT-1: two live tabs, type in A, Ctrl+Tab between them 21 times: each switch shows the tab's own colour, neither page is fetched or loaded again, every activation logs (live), A's field hears focus when shown and typing goes on in it."""
+        c = "vt_switch_keeps_page"
+        pid = self.vt_open(c)
+        if pid is None:
+            return
+        code, win = self.hw("window", pid)
+        mark = self.fixture.mark()
+        self.hw("click", pid, win["w"] * 0.7, win["h"] * 0.3)
+        self.fixture.wait("beacon?vt-0-focus", 4, mark)
+        self.hw("type", pid, "a")
+        time.sleep(0.6)
+        self.expect(c, "A's field took 'a'", self.vt_value(0, mark) == "a", str(self.vt_value(0, mark)))
+        if not self.vt_new_tab(c, pid, 1):
+            return
+        mark, log_from = self.fixture.mark(), len(self.app.log_text())
+        missed, wrong = [], []
+        for k in range(21):  # from B; Ctrl+Tab wraps to A, so odd counts end on A
+            i = 0 if k % 2 == 0 else 1
+            if not self.vt_switch(c, pid, ["ctrl"], "switch %d" % k):
+                missed.append(k)
+                continue
+            if k == 20:
+                focus_mark = self.fixture.mark()
+            time.sleep(0.05)
+            if self.vt_shows(c, "s%02d" % k, i) is False:
+                wrong.append((k, i))
+            time.sleep(0.3)
+        self.expect(c, "every Ctrl+Tab sent activate_tab", not missed, str(missed))
+        self.expect(c, "every switch showed the tab's own colour", not wrong, str(wrong))
+        fetched = self.fixture.seen("/vt_tab.html", mark)
+        self.expect(c, "neither page was fetched again", not fetched, str(fetched[:3]))
+        loads = self.vt_loads(0, mark) + self.vt_loads(1, mark)
+        self.expect(c, "neither page loaded again", not loads, str(loads[:3]))
+        log = self.app.log_text()[log_from:]
+        live = re.findall(r"Activated tab: TabId\(\d+\) \(live\)", log)
+        loading = re.findall(r"Activated tab: TabId\(\d+\) \(loading[^\n]*", log)
+        self.expect(c, "every switch logged a live activation and none a load", len(live) == 21 - len(missed) and not loading,
+                    "%d live, loading %s" % (len(live), loading[:2]))
+        if 20 not in missed:
+            self.expect(c, "A's field heard focus when its tab was shown", self.fixture.wait("beacon?vt-0-focus", 3, focus_mark))
+        mark = self.fixture.mark()
+        self.hw("type", pid, "b")
+        time.sleep(0.8)
+        self.expect(c, "typing after the last switch goes on in A's field ('ab')", self.vt_value(0, mark) == "ab",
+                    "A %s, B %s" % (self.vt_value(0, mark), self.vt_value(1, mark)))
+        self.expect(c, "the app is still running", self.app.alive())
+
+    def vt_many_tabs(self):
+        """RW-VT-2 (switching part): twelve live tabs, Ctrl+Tab through all of them twice: each shows its own colour and none reloads; no panic or GPU error; resident memory and threads reported after opening, switching and closing eleven."""
+        c = "vt_many_tabs"
+        n = 12
+        pid = self.vt_open(c)
+        if pid is None:
+            return
+        t0 = time.time()
+        for i in range(1, n):
+            if not self.vt_new_tab(c, pid, i):
+                return
+        self.note(c, "opening %d tabs" % n, "INFO", "%.1f s" % (time.time() - t0))
+
+        def usage():
+            rss = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            threads = subprocess.run(["ps", "-M", "-p", str(pid)], capture_output=True, text=True).stdout.splitlines()
+            return "RSS %d MB, threads %d" % (int(rss or 0) // 1024, max(len(threads) - 1, 0))
+
+        self.note(c, "after opening", "INFO", usage())
+        mark = self.fixture.mark()
+        missed, wrong = [], []
+        for rnd in range(2):
+            for i in range(n):  # from the last tab, Ctrl+Tab wraps to the first
+                if not self.vt_switch(c, pid, ["ctrl"], "round %d to tab %d" % (rnd, i)):
+                    missed.append((rnd, i))
+                    continue
+                time.sleep(0.25)
+                if self.vt_shows(c, "r%d_t%02d" % (rnd, i), i) is False:
+                    wrong.append((rnd, i))
+        self.expect(c, "every Ctrl+Tab sent activate_tab", not missed, str(missed[:6]))
+        self.expect(c, "every switch showed the tab's own colour within 250 ms", not wrong, str(wrong[:6]))
+        reloads = [i for i in range(n) if self.vt_loads(i, mark)]
+        self.expect(c, "no tab loaded again while switching", not reloads, str(reloads))
+        self.note(c, "after switching", "INFO", usage())
+        bad = re.findall(r"[^\n]*(?:panicked|[Dd]evice lost|[Oo]ut of memory|wgpu error|Validation Error)[^\n]*",
+                         self.app.log_text())
+        self.expect(c, "no panic or GPU error in the log", not bad, str([b[:160] for b in bad[:3]]))
+        for _ in range(n - 1):
+            self.hw("key", pid, 13, "cmd")  # Cmd+W
+            time.sleep(0.5)
+        time.sleep(2.0)
+        self.note(c, "after closing %d" % (n - 1), "INFO", usage())
+        self.expect(c, "the app is still running after the closes", self.app.alive())
+
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
@@ -3750,7 +3901,7 @@ class Driver:
               "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
-              "m1g_cmd_l_slow_listener"]
+              "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs"]
 
     # ── T26: --record, one screen recording of the whole run ───────────────
 
