@@ -795,6 +795,7 @@ impl Engine {
         // `readyState` has moved on from `loading`.
         let mut parsing_ended = false;
         // Counts the scripts that reach their run, as before LAT17.
+        #[cfg(test)]
         let mut index = 0usize;
         while let Some(position) = rest.next() {
             // Between scripts, on the same cadence as a live turn: the load
@@ -875,8 +876,10 @@ impl Engine {
             };
             // Between two scripts: a cancelled load runs none of the rest.
             #[cfg(test)]
-            load_phase(&format!("script:{index}"));
-            index += 1;
+            {
+                load_phase(&format!("script:{index}"));
+                index += 1;
+            }
             if nav_cancel::cancelled(watch) {
                 debug!(source = %label, "Navigation cancelled: the rest of its scripts do not run");
                 facts.cancelled(&inspector, &label);
@@ -1193,7 +1196,7 @@ impl Engine {
         // lifecycle events fire (a handler can start more; see the rounds).
         // Delivery only: the timers run in their own step below.
         load_phase("network");
-        let mut pump = |timers: Option<(u64, u32)>, requests: bool| {
+        let pump = |timers: Option<(u64, u32)>, requests: bool| {
             let policy = policy.clone();
             let loader = loader.clone();
             let document = document_url.clone();

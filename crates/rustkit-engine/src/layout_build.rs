@@ -496,6 +496,7 @@ impl Engine {
 
     /// A build outside `build_layout_for_view` (no view: tests and ad-hoc
     /// builds), with the engine's scripting setting.
+    #[cfg(test)]
     pub(crate) fn build_layout_from_document(&self, document: &Document, external_stylesheets: &[Stylesheet]) -> LayoutBox {
         self.lctx
             .build_layout_from_document(document, external_stylesheets, self.config.javascript_enabled)
@@ -1207,7 +1208,7 @@ impl layout_ctx::LayoutCtx {
                 let Some(unlaid) = unlaid.as_ref() else { break };
                 let mut marks = HashMap::new();
                 root_box.collect_scrollbar_marks(&mut marks);
-                let mut fresh = unlaid.clone();
+                let fresh = unlaid.clone();
                 fresh.apply_scrollbar_marks(&marks);
                 root_box = fresh;
             }

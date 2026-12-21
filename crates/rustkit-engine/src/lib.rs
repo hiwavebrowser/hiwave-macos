@@ -1188,6 +1188,8 @@ mod clock_live_timer_tests;
 mod clock_flag_tests;
 mod animations;
 mod registered_props;
+mod tls_guard;
+use tls_guard::{TlsCellGuard, TlsRefCellGuard, TlsVecGuard, env_once};
 mod custom_properties;
 mod css_values;
 use css_values::*;
@@ -2296,7 +2298,6 @@ struct ViewState {
     /// release, the press's mouse events target it, and the release fires
     /// no `click` (Chrome).
     scrollbar_pressed: Option<usize>,
-    id: EngineViewId,
     /// Counts the display lists this view has been given.
     frame_generation: u64,
     presented: Option<PresentedFrame>,
@@ -3008,18 +3009,11 @@ fn serving() -> bool {
 }
 
 /// Marks this thread as inside a safe point until dropped.
-struct ServingScope;
+struct ServingScope(#[allow(dead_code)] TlsCellGuard<bool>);
 
 impl ServingScope {
     fn enter() -> Self {
-        SERVING.with(|s| s.set(true));
-        ServingScope
-    }
-}
-
-impl Drop for ServingScope {
-    fn drop(&mut self) {
-        SERVING.with(|s| s.set(false));
+        Self(TlsCellGuard::replace(&SERVING, true))
     }
 }
 
@@ -4272,36 +4266,16 @@ impl Engine {
         self.event_rx.take()
     }
 
-    /// Create a new view.
-    #[cfg(target_os = "windows")]
-    pub fn create_view(
-        &mut self,
-        parent: WindowHandle,
-        bounds: Bounds,
-    ) -> Result<EngineViewId, EngineError> {
-        let id = EngineViewId::new();
-
-        debug!(?id, ?bounds, "Creating view");
-
-        // Create viewhost view (using trait method)
-        let viewhost_id = self
-            .presenter
-            .as_mut()
-            .unwrap()
-            .create_host_view(parent, bounds)?;
-
-        // Create compositor surface
-        self.presenter
-            .as_mut()
-            .unwrap()
-            .attach_surface(viewhost_id, bounds)?;
-
-        // Create navigation state machine
+    /// Build a fresh view state shared by windowed (`create_view`) and
+    /// offscreen (`insert_offscreen_view`) view constructors.
+    fn new_view_state(
+        &self,
+        viewhost_id: ViewId,
+        headless_bounds: Option<Bounds>,
+    ) -> ViewState {
         let (nav_tx, nav_rx) = mpsc::unbounded_channel();
         let navigation = NavigationStateMachine::new(nav_tx);
-
-        // Create view state
-        let view_state = ViewState {
+        ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
@@ -4362,7 +4336,6 @@ impl Engine {
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
-            id,
             control: rustkit_js::Watchdog::shared().view_control(),
             app_owned: false,
             viewhost_id,
@@ -4400,14 +4373,40 @@ impl Engine {
             select_drag: None,
             view_focused: false,
             view_blurred: false,
-            headless_bounds: None,
+            headless_bounds,
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
             storage_tab: web_storage::Tab::new(),
             app_storage_tab: None,
-        };
+        }
+    }
 
+    /// Create a new view.
+    #[cfg(target_os = "windows")]
+    pub fn create_view(
+        &mut self,
+        parent: WindowHandle,
+        bounds: Bounds,
+    ) -> Result<EngineViewId, EngineError> {
+        let id = EngineViewId::new();
+
+        debug!(?id, ?bounds, "Creating view");
+
+        // Create viewhost view (using trait method)
+        let viewhost_id = self
+            .presenter
+            .as_mut()
+            .unwrap()
+            .create_host_view(parent, bounds)?;
+
+        // Create compositor surface
+        self.presenter
+            .as_mut()
+            .unwrap()
+            .attach_surface(viewhost_id, bounds)?;
+
+        let view_state = self.new_view_state(viewhost_id, None);
         self.views.insert(id, view_state);
 
         // Render initial background
@@ -4443,118 +4442,8 @@ impl Engine {
             .unwrap()
             .create_host_view(parent, bounds)?;
 
-        // Create view state (without compositor surface for now)
-        let (nav_tx, nav_rx) = mpsc::unbounded_channel();
-        let navigation = NavigationStateMachine::new(nav_tx);
-
-        let view_state = ViewState {
-            frames: HashMap::new(),
-            frames_nav: 0,
-            doc: DocState {
-                base_url_cache: std::cell::RefCell::new(None),
-                lay: Rc::default(),
-                url: None,
-                title: None,
-                http_status: None,
-                document: None,
-                layout: None,
-                held_fixed: None,
-                display_list: None,
-                bindings: None,
-                canvases: None,
-                canvas_paints: HashMap::new(),
-                hovered_node: None,
-                pending_dirty: None,
-                pending_identity: Vec::new(),
-                retained_styles: None,
-                title_stale: false,
-                last_dirty: None,
-                pointer_restyle: false,
-                restyle_only: false,
-                animation_list_behind: false,
-                laid_with: None,
-                doc_selection: None,
-                scroll_offset: (0.0, 0.0),
-                max_scroll_offset: (0.0, 0.0),
-                external_stylesheets: Rc::default(),
-                initial_layout_deferred: false,
-                script_log: Vec::new(),
-                script_retired: false,
-                header_referrer_policy: None,
-                images_attempted: std::collections::HashSet::new(),
-                stopped_images: std::collections::HashSet::new(),
-                images_planned_for: 0,
-                script_policy: None,
-                live_requests: Vec::new(),
-                live_modules: Vec::new(),
-                live_modules_started: 0,
-                live_images: Vec::new(),
-                media: media::MediaElements::default(),
-                live_media: Vec::new(),
-                live_sheets: Vec::new(),
-                sheet_links: Vec::new(),
-                external_sheet_owners: Rc::default(),
-                fetched_sheets: std::collections::HashMap::new(),
-                sheet_urls_seen: std::collections::HashSet::new(),
-                sheet_link_events: std::collections::HashMap::new(),
-                style_preloads: Vec::new(),
-                sheets_checked_for: None,
-                live_inserted: script_net::InsertedScripts::new(),
-                load_tail: None,
-                armed_post: std::cell::RefCell::new(None),
-                nav_initiator: std::cell::RefCell::new(None),
-                open_posts: std::cell::RefCell::new(Vec::new()),
-                navs_begun: 0,
-                relayout_pending: PendingCauses::default(),
-                relayout_stats: RelayoutStats::default(),
-            },
-            id: EngineViewId::new(),
-            control: rustkit_js::Watchdog::shared().view_control(),
-            app_owned: false,
-            viewhost_id,
-            devtools_highlight: None,
-            input_pending: Vec::new(),
-            inputs_unpresented: 0,
-            visit_host: Arc::from("-"),
-            frame_generation: 0,
-            presented: None,
-            frames_presented: 0,
-            frames_unchanged: 0,
-            navigation,
-            nav_id: 0,
-            nav_signal: Arc::new(tokio::sync::Notify::new()),
-            decode_epoch: 0,
-            nav_event_rx: nav_rx,
-            compat_mouse_suppressed: false,
-            wheel_gesture: None,
-            scrollbar_drag: None,
-            scrollbar_hover: None,
-            scrollbar_pressed: None,
-            focus_by_pointer: false,
-            space_armed: None,
-            keys_held: Vec::new(),
-            pointer_at: None,
-            hover_hit_at: None,
-            primary_button_down: false,
-            press_target: None,
-            image_click: std::cell::Cell::new(None),
-            drag: drag_drop::DragState::default(),
-            press_settled_focus: false,
-            press_clicks: 1,
-            event_clicks: 1,
-            hover_reported: None,
-            select_drag: None,
-            view_focused: false,
-            view_blurred: false,
-            headless_bounds: None,
-            pending_resize: None,
-            announced_viewport: None,
-            inspector: Inspector::new(&self.config.inspector),
-            storage_tab: web_storage::Tab::new(),
-            app_storage_tab: None,
-        };
-
-        let id = view_state.id;
+        let id = EngineViewId::new();
+        let view_state = self.new_view_state(viewhost_id, None);
         self.views.insert(id, view_state);
 
         // Create compositor surface
@@ -4606,117 +4495,7 @@ impl Engine {
 
         debug!(?id, ?bounds, "Creating offscreen view");
 
-        // Create navigation state machine
-        let (nav_tx, nav_rx) = mpsc::unbounded_channel();
-        let navigation = NavigationStateMachine::new(nav_tx);
-
-        let view_state = ViewState {
-            frames: HashMap::new(),
-            frames_nav: 0,
-            doc: DocState {
-                base_url_cache: std::cell::RefCell::new(None),
-                lay: Rc::default(),
-                url: None,
-                title: None,
-                http_status: None,
-                document: None,
-                layout: None,
-                held_fixed: None,
-                display_list: None,
-                bindings: None,
-                canvases: None,
-                canvas_paints: HashMap::new(),
-                hovered_node: None,
-                pending_dirty: None,
-                pending_identity: Vec::new(),
-                retained_styles: None,
-                title_stale: false,
-                last_dirty: None,
-                pointer_restyle: false,
-                restyle_only: false,
-                animation_list_behind: false,
-                laid_with: None,
-                doc_selection: None,
-                scroll_offset: (0.0, 0.0),
-                max_scroll_offset: (0.0, 0.0),
-                external_stylesheets: Rc::default(),
-                initial_layout_deferred: false,
-                script_log: Vec::new(),
-                script_retired: false,
-                header_referrer_policy: None,
-                images_attempted: std::collections::HashSet::new(),
-                stopped_images: std::collections::HashSet::new(),
-                images_planned_for: 0,
-                script_policy: None,
-                live_requests: Vec::new(),
-                live_modules: Vec::new(),
-                live_modules_started: 0,
-                live_images: Vec::new(),
-                media: media::MediaElements::default(),
-                live_media: Vec::new(),
-                live_sheets: Vec::new(),
-                sheet_links: Vec::new(),
-                external_sheet_owners: Rc::default(),
-                fetched_sheets: std::collections::HashMap::new(),
-                sheet_urls_seen: std::collections::HashSet::new(),
-                sheet_link_events: std::collections::HashMap::new(),
-                style_preloads: Vec::new(),
-                sheets_checked_for: None,
-                live_inserted: script_net::InsertedScripts::new(),
-                load_tail: None,
-                armed_post: std::cell::RefCell::new(None),
-                nav_initiator: std::cell::RefCell::new(None),
-                open_posts: std::cell::RefCell::new(Vec::new()),
-                navs_begun: 0,
-                relayout_pending: PendingCauses::default(),
-                relayout_stats: RelayoutStats::default(),
-            },
-            id,
-            control: rustkit_js::Watchdog::shared().view_control(),
-            app_owned: false,
-            viewhost_id,
-            devtools_highlight: None,
-            input_pending: Vec::new(),
-            inputs_unpresented: 0,
-            visit_host: Arc::from("-"),
-            frame_generation: 0,
-            presented: None,
-            frames_presented: 0,
-            frames_unchanged: 0,
-            navigation,
-            nav_id: 0,
-            nav_signal: Arc::new(tokio::sync::Notify::new()),
-            decode_epoch: 0,
-            nav_event_rx: nav_rx,
-            compat_mouse_suppressed: false,
-            wheel_gesture: None,
-            scrollbar_drag: None,
-            scrollbar_hover: None,
-            scrollbar_pressed: None,
-            focus_by_pointer: false,
-            space_armed: None,
-            keys_held: Vec::new(),
-            pointer_at: None,
-            hover_hit_at: None,
-            primary_button_down: false,
-            press_target: None,
-            image_click: std::cell::Cell::new(None),
-            drag: drag_drop::DragState::default(),
-            press_settled_focus: false,
-            press_clicks: 1,
-            event_clicks: 1,
-            hover_reported: None,
-            select_drag: None,
-            view_focused: false,
-            view_blurred: false,
-            headless_bounds: Some(bounds),
-            pending_resize: None,
-            announced_viewport: None,
-            inspector: Inspector::new(&self.config.inspector),
-            storage_tab: web_storage::Tab::new(),
-            app_storage_tab: None,
-        };
-
+        let view_state = self.new_view_state(viewhost_id, Some(bounds));
         self.views.insert(id, view_state);
         Ok(id)
     }

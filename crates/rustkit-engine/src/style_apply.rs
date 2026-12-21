@@ -613,43 +613,20 @@ impl layout_ctx::LayoutCtx {
                     style.border_left_width = l;
                 }
             }
-            "border-top" => {
+            "border-top" | "border-right" | "border-bottom" | "border-left" => {
                 if let Some((width, color)) = parse_border_shorthand(value) {
-                    note_border_style(border_side_bit("border-top"));
-                    style.border_top_style = border_style_keyword(value);
-                    style.border_top_width = width;
+                    note_border_style(border_side_bit(property));
+                    let side_style = border_style_keyword(value);
+                    let (st, w, c) = match property {
+                        "border-top" => (&mut style.border_top_style, &mut style.border_top_width, &mut style.border_top_color),
+                        "border-right" => (&mut style.border_right_style, &mut style.border_right_width, &mut style.border_right_color),
+                        "border-bottom" => (&mut style.border_bottom_style, &mut style.border_bottom_width, &mut style.border_bottom_color),
+                        _ => (&mut style.border_left_style, &mut style.border_left_width, &mut style.border_left_color),
+                    };
+                    *st = side_style;
+                    *w = width;
                     if let Some(color) = color {
-                        style.border_top_color = color;
-                    }
-                }
-            }
-            "border-right" => {
-                if let Some((width, color)) = parse_border_shorthand(value) {
-                    note_border_style(border_side_bit("border-right"));
-                    style.border_right_style = border_style_keyword(value);
-                    style.border_right_width = width;
-                    if let Some(color) = color {
-                        style.border_right_color = color;
-                    }
-                }
-            }
-            "border-bottom" => {
-                if let Some((width, color)) = parse_border_shorthand(value) {
-                    note_border_style(border_side_bit("border-bottom"));
-                    style.border_bottom_style = border_style_keyword(value);
-                    style.border_bottom_width = width;
-                    if let Some(color) = color {
-                        style.border_bottom_color = color;
-                    }
-                }
-            }
-            "border-left" => {
-                if let Some((width, color)) = parse_border_shorthand(value) {
-                    note_border_style(border_side_bit("border-left"));
-                    style.border_left_style = border_style_keyword(value);
-                    style.border_left_width = width;
-                    if let Some(color) = color {
-                        style.border_left_color = color;
+                        *c = color;
                     }
                 }
             }
@@ -1003,24 +980,27 @@ impl layout_ctx::LayoutCtx {
             // The flow-relative names map onto the physical corners of a
             // horizontal-tb, left-to-right box (css-logical-1 §4.5); other
             // writing modes are not mapped.
-            "border-top-left-radius" | "border-start-start-radius" => {
+            "border-top-left-radius"
+            | "border-start-start-radius"
+            | "border-top-right-radius"
+            | "border-start-end-radius"
+            | "border-bottom-right-radius"
+            | "border-end-end-radius"
+            | "border-bottom-left-radius"
+            | "border-end-start-radius" => {
                 if let Some(corner) = parse_corner_radius(value) {
-                    style.border_top_left_radius = corner;
-                }
-            }
-            "border-top-right-radius" | "border-start-end-radius" => {
-                if let Some(corner) = parse_corner_radius(value) {
-                    style.border_top_right_radius = corner;
-                }
-            }
-            "border-bottom-right-radius" | "border-end-end-radius" => {
-                if let Some(corner) = parse_corner_radius(value) {
-                    style.border_bottom_right_radius = corner;
-                }
-            }
-            "border-bottom-left-radius" | "border-end-start-radius" => {
-                if let Some(corner) = parse_corner_radius(value) {
-                    style.border_bottom_left_radius = corner;
+                    match property {
+                        "border-top-left-radius" | "border-start-start-radius" => {
+                            style.border_top_left_radius = corner;
+                        }
+                        "border-top-right-radius" | "border-start-end-radius" => {
+                            style.border_top_right_radius = corner;
+                        }
+                        "border-bottom-right-radius" | "border-end-end-radius" => {
+                            style.border_bottom_right_radius = corner;
+                        }
+                        _ => style.border_bottom_left_radius = corner,
+                    }
                 }
             }
             "box-shadow" => {
