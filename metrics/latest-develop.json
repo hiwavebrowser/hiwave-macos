@@ -1,13 +1,13 @@
 {
-  "timestamp": "2026-12-14T20:49:51.800086",
-  "commit": "8ec569a5ba03ba81f397f6783f2298248c53b556",
+  "timestamp": "2026-12-21T11:50:01.781743",
+  "commit": "76b46aa2f81f46cf4155bbe6d422610e8a216284",
   "branch": "develop",
   "total": 26,
   "passed": 26,
   "failed": 0,
   "not_measured": 0,
   "measured": 26,
-  "average_diff": 0.3770827050214868,
+  "average_diff": 0.3770973769340469,
   "worst_case": {
     "name": "article-typography",
     "diff": 3.4947265625000004
@@ -65,7 +65,7 @@
     },
     {
       "name": "settings",
-      "diff": 0.24731953938802084,
+      "diff": 0.24770100911458334,
       "threshold": 15,
       "passed": true,
       "type": "builtins",
