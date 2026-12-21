@@ -36,6 +36,10 @@ APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
 APP_BUILD = "build --profile %s -p hiwave-app --features rustkit,test-hooks" % APP_PROFILE
 PASSED = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed", re.M)
 RESULT = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", re.M)
+# An assertion whose name sets a time threshold ("within 200 ms", "held 200 ms or more"): report-only here, since the
+# smoke follows lane builds, not a quiet timed window; the tip gate judges these under quiet conditions.
+TIMING = re.compile(r"\b\d+ ms\b")
+LOCAL_SHARE = float(os.environ.get("SMOKE_LOCAL_SHARE", "0.15"))   # the smoke's own shard starts after the small suites
 SHARD_START_S = int(os.environ.get("SMOKE_SHARD_START_S", "120"))   # a shard no lane took by then runs here
 
 
@@ -198,19 +202,22 @@ def lane(a) -> int:
     st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
     post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
-    return queue_window(a, out)
+    return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
 
 
-def partition(names: list[str], k: int) -> list[list[str]]:
+def partition(names: list[str], k: int, local_share: float = 0.0) -> list[list[str]]:
     """k shards of full test names (run with --exact: a substring filter like `console` matched most of the suite),
-    grouped by top-level module and dealt largest group first to the emptiest shard."""
+    grouped by top-level module. Shard 0 (the smoke's own, which starts after the small suites) gets local_share of
+    the tests, the lane shards an even split of the rest; groups go largest first to the shard furthest under."""
     groups = {}
     for n in names:
         groups.setdefault(n.split("::", 1)[0], []).append(n)
+    target = [len(names) * local_share] + [len(names) * (1 - local_share) / (k - 1)] * (k - 1) if k > 1 else [len(names)]
     shards = [[] for _ in range(k)]
     for _, members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
-        min(shards, key=len).extend(members)
-    return [sh for sh in shards if sh]
+        i = max(range(k), key=lambda j: (target[j] - len(shards[j]), -j))
+        shards[i].extend(members)
+    return shards if shards[0] else [[]] + [sh for sh in shards[1:] if sh]
 
 
 def counted(log: Path) -> int:
@@ -256,7 +263,7 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
         return {"crate": crate, "bad": ["build-%s: no lib test binary" % crate]}
     names = [l[:-len(": test")] for l in subprocess.run([lib_bin, "--list", "--format", "terse"], cwd=str(pkg_dir),
              capture_output=True, text=True, timeout=120).stdout.splitlines() if l.endswith(": test")]
-    parts = partition(names, k)
+    parts = partition(names, k, LOCAL_SHARE)
     q = qdir_of() / "lanes"
     renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
     jobs = []
@@ -283,8 +290,12 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[
     q = qdir_of() / "lanes"
     bad, n, times = [], 0, {}
     local = [jobs[0][0]]
-    times[jobs[0][0]] = run(["bash", str(out / (jobs[0][0] + ".sh"))], out / "logs" / (jobs[0][0] + ".log"), wt, env,
-                            int(LANE_DEADLINE_S - (time.time() - t0)))
+    if jobs[0][1]:   # an empty shard 0 must not run: --exact with no names runs every test
+        times[jobs[0][0]] = run(["bash", str(out / (jobs[0][0] + ".sh"))], out / "logs" / (jobs[0][0] + ".log"), wt, env,
+                                int(LANE_DEADLINE_S - (time.time() - t0)))
+    else:
+        (out / "logs" / (jobs[0][0] + ".log")).write_text("")
+        times[jobs[0][0]] = (0, 0.0)
     for exe in others:   # integration tests: whole, here
         nm = "%s-%s" % (crate, Path(exe).name.rsplit("-", 1)[0])
         rc2, secs2 = run([exe], out / "logs" / (nm + ".log"), pkg_dir, {**env, "CARGO_MANIFEST_DIR": str(pkg_dir)},
@@ -463,7 +474,7 @@ def window(a) -> int:
 
 
 def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait: float, t0: float) -> int:
-    sha, failed = st["sha"], []
+    sha, failed, timing = st["sha"], [], []
     env = {**os.environ, "CARGO_TARGET_DIR": st["target"], "CARGO_INCREMENTAL": "0"}
     for i, args in enumerate(st.get("window_tests", [])):   # integration tests that open a window, built in the lane
         rc, secs = run(["cargo", *shlex.split(args)], out / "logs" / ("window-test-%d.log" % i), Path(a.wt), env, DRIVER_S)
@@ -507,15 +518,22 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
         else:
             ran = {x.get("check") for x in d.get("assertions") or []}
             missing = [c for c in checks if c not in ran]
-            fails = sorted({x.get("check") for x in d.get("assertions") or [] if x.get("status") == "FAIL"})
-            if fails or missing or (d.get("tally") or {}).get("NOT RUN") or drc:
+            bad = [x for x in d.get("assertions") or [] if x.get("status") == "FAIL"]
+            timing = sorted({x.get("check") for x in bad if TIMING.search(x.get("name") or "")})
+            fails = sorted({x.get("check") for x in bad if not TIMING.search(x.get("name") or "")})
+            for x in bad:
+                if x.get("check") in timing and TIMING.search(x.get("name") or ""):
+                    say("REPORT-ONLY timing FAIL %s: %s (%s)" % (x.get("check"), x.get("name"), x.get("detail")))
+            rc_unexplained = drc and not bad   # the driver exits 1 for any FAIL, timing ones included
+            if fails or missing or (d.get("tally") or {}).get("NOT RUN") or rc_unexplained:
                 failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
-                                                          "; driver rc %d" % drc if drc else ""))
+                                                          "; driver rc %d" % drc if rc_unexplained else ""))
+    note = "; timing report-only: %s" % ",".join(timing) if timing else ""
     if failed:
-        post(sha, "failure", "%s (%s)" % ("; ".join(failed), mins(total)), a.post)
+        post(sha, "failure", "%s (%s)%s" % ("; ".join(failed), mins(total), note), a.post)
         return 1
-    post(sha, "success", "%d tests + startup%s green in %s; tip gate: %s" % (
-        st.get("lane_tests", 0), " + RW smoke" if len(checks) > 1 else "", mins(total),
+    post(sha, "success", "%d tests + startup%s green in %s%s; tip gate: %s" % (
+        st.get("lane_tests", 0), " + RW smoke" if len(checks) > 1 else "", mins(total), note,
         ", ".join(st["plan"]["tip_gate"]) or "none"), a.post)
     return 0
 
@@ -542,6 +560,7 @@ def main(argv=None) -> int:
     ln.add_argument("--out", required=True)
     ln.add_argument("--target", help="CARGO_TARGET_DIR (default <wt>/target)")
     ln.add_argument("--post", action="store_true", help="post the commit status (else print it only)")
+    ln.add_argument("--lane-only", action="store_true", help="trial: stop after the lane phase, queue no window job")
     w = sub.add_parser("window")
     w.add_argument("--out", required=True)
     w.add_argument("--wt", required=True)

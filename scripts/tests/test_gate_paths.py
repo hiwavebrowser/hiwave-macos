@@ -138,9 +138,42 @@ class SmokeHelpers(unittest.TestCase):
         log.write_text("test result: ok. 0 passed; 0 failed; 0 ignored\n")
         self.assertEqual(self.smoke.tests_run(log), 0)
 
+    def test_the_smokes_own_shard_gets_the_local_share(self):
+        names = ["m%d::t%d" % (i // 10, i) for i in range(100)]   # ten modules of ten
+        parts = self.smoke.partition(names, 3, 0.2)
+        self.assertEqual([len(p) for p in parts], [20, 40, 40])
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
+
+    def run_window_with(self, assertions):
+        import json
+        a, out = self.window_args(checks=("a2_chrome_boots", "i0a_layout", "h3"))
+        driver = Path(a.wt) / "tools/real_window/driver.py"
+        driver.write_text("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nimport os\nos.makedirs(out)\n"
+                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\nsys.exit(1)\n" % (
+                              {"tally": {}, "assertions": assertions},))
+        share, queue = self.tmp / "share", self.tmp / "q"
+        share.mkdir()
+        self.fake_machine(share, queue)
+        return self.smoke.guarded(self.smoke.window, a)
+
+    def test_a_timing_threshold_fail_is_report_only_in_the_smoke(self):
+        ok = lambda c: {"check": c, "name": "%s works" % c, "status": "PASS"}
+        late = {"check": "i0a_layout", "name": "resize: the page is laid out at the new size within 200 ms",
+                "status": "FAIL", "detail": "727 ms after the request"}
+        self.assertEqual(self.run_window_with([ok("a2_chrome_boots"), late, ok("h3")]), 0)
+        self.assertEqual(self.posts[-1][0], "success")
+        self.assertIn("timing report-only: i0a_layout", self.posts[-1][1])
+
+    def test_a_non_timing_smoke_fail_still_fails_beside_a_timing_one(self):
+        late = {"check": "i0a_layout", "name": "resize: a resize is answered within 200 ms", "status": "FAIL"}
+        hover = {"check": "h3", "name": "hover restyles the link", "status": "FAIL"}
+        self.assertEqual(self.run_window_with([{"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}, late, hover]), 1)
+        self.assertEqual(self.posts[-1][0], "failure")
+        self.assertIn("real window FAIL h3", self.posts[-1][1])
+
     def test_shards_split_by_module_cover_every_test_once(self):
         names = ["a::x", "a::y", "a::z", "b::x", "b::y", "c::x", "console", "d::console"]
-        parts = self.smoke.partition(names, 3)
+        parts = self.smoke.partition(names, 3, 1 / 3)
         self.assertEqual(sorted(n for p in parts for n in p), sorted(names))   # every test exactly once
         self.assertEqual(sorted(len(p) for p in parts), [2, 3, 3])
         self.assertIn(["a::x", "a::y", "a::z"], parts)   # a module stays together
