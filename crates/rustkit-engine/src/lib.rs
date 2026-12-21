@@ -2406,6 +2406,9 @@ struct ViewState {
     /// it came back: `document.hasFocus()` is false. A view that was never
     /// told either way (a headless one) reads as focused.
     view_blurred: bool,
+    /// MULTI-VIEW-TABS: the view's tab is behind another one (`set_tab_focus`). Kept apart from
+    /// `view_blurred`: the system focus moves as the tab is switched, in either order.
+    tab_hidden: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
@@ -4376,6 +4379,7 @@ impl Engine {
             select_drag: None,
             view_focused: false,
             view_blurred: false,
+            tab_hidden: false,
             headless_bounds,
             pending_resize: None,
             announced_viewport: None,

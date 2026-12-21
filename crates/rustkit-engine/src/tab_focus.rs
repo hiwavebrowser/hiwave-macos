@@ -24,8 +24,9 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return;
         };
-        // Told once per change. A view never hidden is focused already.
-        if view.view_blurred != focused {
+        // Told once per change of the tab, whatever the system focus did first (the shown view
+        // takes the keyboard as it is shown). A view never hidden is focused already.
+        if view.tab_hidden != focused {
             return;
         }
         if !focused {
@@ -34,6 +35,7 @@ impl Engine {
         let Some(view) = self.views.get_mut(&id) else {
             return;
         };
+        view.tab_hidden = !focused;
         view.view_focused = focused;
         view.view_blurred = !focused;
         if let Some(bindings) = view.doc.bindings.as_ref() {
