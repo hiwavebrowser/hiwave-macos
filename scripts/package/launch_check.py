@@ -13,6 +13,10 @@ TMPDIR, and Info.plist's LSEnvironment) and no HIWAVE_TEST_HOOKS, then:
 - the profile was written under the throwaway HOME, and nothing under the copied bundle changed;
 - Quit in the app menu (Accessibility, no HID event) ends it with exit code 0 within 20 s, no panic.
 
+The profile starts with Settings' "keep cookies" off. With it on, the first launch reads or creates the
+cookie key in the login Keychain, and a throwaway HOME has no login keychain: macOS then shows a dialog
+that blocks startup, which nobody may answer on the gate machine. So the Keychain path is not covered here.
+
 It waits until the real-window lock is free and nobody has used the keyboard or mouse for 180 s (at most
 60 min), checks the display is awake and unlocked, and holds the lock while the app runs.
 Python standard library, plus swiftc for tools/real_window/hwdrive.swift. Prints PASS/FAIL lines; rc 1 on a FAIL.
@@ -34,6 +38,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "gate"))
 HID_IDLE_S, HID_WAIT_S = 180, 3600
+# UserSettings' defaults (crates/hiwave-app/src/state.rs) with persist_cookies off: see the docstring.
+SETTINGS = {"theme": "dark", "default_mode": "balanced", "sidebar_default_open": True, "sidebar_auto_hide_secs": None,
+            "sidebar_width": 220, "url_bar_auto_hide_secs": None, "tab_decay_days": 7, "auto_shelf_days": None,
+            "new_tab_url": "", "shield_enabled": True, "persist_cookies": False, "focus_duration_minutes": 25,
+            "focus_break_minutes": 5, "import_prefix_style": "abbreviation", "devtools_enabled": False,
+            "workspace_save_interval_secs": 30}
 
 
 def snapshot(root: Path) -> dict:
@@ -90,7 +100,9 @@ def run(a, results, expect) -> int:
     app = work / "Applications" / "HiWave.app"
     shutil.copytree(a.app, app, symlinks=True)
     home = work / "home"
-    home.mkdir()
+    data = home / "Library/Application Support/hiwave"
+    data.mkdir(parents=True)
+    (data / "settings.json").write_text(json.dumps(SETTINGS))
     before = snapshot(app)
     pl = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     exe = app / "Contents/MacOS" / pl["CFBundleExecutable"]
@@ -117,10 +129,13 @@ def run(a, results, expect) -> int:
         expect("the app is still running 5 s later", proc.poll() is None)
         expect("the panel probe is ignored: no test hooks",
                "HIWAVE_RUSTKIT_PANEL_PROBE ignored: this build has no test hooks" in text())
-        quit_item = None
+        expect("the profile's settings were read, not moved aside", not list(data.glob("settings.json.corrupt*")))
+        quit_item, got = None, {}
         if proc.poll() is None:
+            subprocess.run([str(hwdrive), "activate", str(proc.pid)], capture_output=True, text=True)
+            time.sleep(1)
             menu, item = pl["CFBundleName"], "Quit " + pl["CFBundleName"]
-            for _ in range(3):
+            for _ in range(6):
                 r = subprocess.run([str(hwdrive), "menu", str(proc.pid), menu, item], capture_output=True, text=True)
                 try:
                     got = json.loads(r.stdout.strip().splitlines()[-1])
@@ -134,7 +149,7 @@ def run(a, results, expect) -> int:
                 elif "items" in got:
                     item = next((i for i in got["items"] if i.startswith("Quit")), item)
                 else:
-                    break
+                    time.sleep(2)   # no menu bar yet
             expect("Quit pressed in the app menu", quit_item, json.dumps(got)[:300])
         try:
             rc = proc.wait(timeout=20)
@@ -142,8 +157,7 @@ def run(a, results, expect) -> int:
             rc = None
         expect("the app quit with exit code 0", rc == 0, "rc %s" % rc)
         expect("no panic in the log", "panicked" not in text())
-        expect("the profile is under the throwaway HOME",
-               (home / "Library/Application Support/hiwave").is_dir())
+        expect("the profile is under the throwaway HOME", (data / "workspace_state.json").is_file())
         expect("the bundle was not written to", snapshot(app) == before)
     finally:
         if proc.poll() is None:   # only the pid this script started

@@ -116,6 +116,20 @@ class Check(unittest.TestCase):
             self.assertIn(f, BUILD_SH)
 
 
+class LaunchProfile(unittest.TestCase):
+    def test_the_launch_profile_names_every_user_setting(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("launch_check", REPO / "scripts/package/launch_check.py")
+        lc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lc)
+        src = (REPO / "crates/hiwave-app/src/state.rs").read_text()
+        body = src[src.index("pub struct UserSettings {"):]
+        body = body[:body.index("\n}\n")]
+        fields = re.findall(r"^\s*pub (\w+):", body, re.M)
+        self.assertEqual(sorted(lc.SETTINGS), sorted(fields))   # a missing field moves the file aside
+        self.assertIs(lc.SETTINGS["persist_cookies"], False)
+
+
 class BuildScript(unittest.TestCase):
     def test_the_release_build_has_no_test_hooks_and_no_extra_features(self):
         builds = [l for l in BUILD_SH.splitlines() if "cargo build" in l and not l.lstrip().startswith("#")]
