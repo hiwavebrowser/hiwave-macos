@@ -1312,3 +1312,32 @@ fn every_suspended_state_a_raced_stop_leaves_settles_later() {
         |_| SUSPENDED_STATES_TURN.into(),
     );
 }
+
+/// #714 (R1 HOLD on #709 @ 308e2028): a thenable whose `then` throws an
+/// ordinary error after the stop. The job's reject of that error was refused
+/// by the stop, so the promise stayed pending; it rejects with the error
+/// `then` threw. `return(v)` with such a thenable settles the async
+/// generator's request, and later calls answer as on a finished generator.
+#[test]
+fn a_thenable_whose_then_throws_after_the_stop_settles() {
+    let thenable = "{ then: function (r) { arm(); throw 2; } }";
+    for (tag, source) in [
+        ("Promise.resolve", format!("var p = Promise.resolve({thenable});")),
+        ("resolve function", format!("var p = new Promise(function (r) {{ r({thenable}); }});")),
+    ] {
+        let mut page = Page::new();
+        assert_interrupt_or_ok(page.turn(&source), tag);
+        assert_eq!(page.settle("p"), "err 2", "{tag}");
+        page.assert_recovers(tag);
+    }
+    let tag = "async generator return(thenable)";
+    let mut page = Page::new();
+    assert_interrupt_or_ok(
+        page.turn(&format!("var g = (async function* () {{}})(); g.next(); var p = g.return({thenable});")),
+        tag,
+    );
+    let settled = page.settle("p");
+    assert!(settled == "err 2" || settled == INTERRUPTED_GENERATOR, "{tag}: {settled}");
+    assert_eq!(page.settle_json("g.next()"), r#"ok {"done":true}"#, "{tag}");
+    page.assert_recovers(tag);
+}

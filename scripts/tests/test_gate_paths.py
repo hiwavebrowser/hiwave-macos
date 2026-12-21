@@ -83,6 +83,27 @@ class PathMap(unittest.TestCase):
             self.assertTrue(p["workspace"], f)
             self.assertEqual({s["crate"] for s in p["suites"]}, {q["name"] for q in META["packages"]}, f)
 
+    def test_0_tests_fails_only_a_crate_whose_own_files_the_diff_changes(self):
+        import smoke
+        meta = dict(META, workspace_members=META["workspace_members"] + ["hiwave-core 0.1"],
+                    packages=META["packages"] + [pkg("hiwave-core")])
+        lock = plan("Cargo.lock", metadata=meta)   # the whole workspace, hiwave-core included, edits no crate
+        self.assertIn("hiwave-core", {s["crate"] for s in lock["suites"]})
+        self.assertFalse(smoke.ran_nothing("hiwave-core", 0, lock))
+        dep = plan("crates/rustkit-layout/src/flex.rs", metadata=META)   # a reverse dependency may run 0 too
+        self.assertFalse(smoke.ran_nothing("hiwave-app", 0, dep))
+        self.assertTrue(smoke.ran_nothing("rustkit-layout", 0, dep))
+        own = plan("crates/hiwave-core/src/lib.rs", metadata=meta)
+        self.assertEqual(own["edited"], ["hiwave-core"])
+        self.assertTrue(smoke.ran_nothing("hiwave-core", 0, own))
+        self.assertFalse(smoke.ran_nothing("hiwave-core", 3, own))
+        boa = plan("third_party/boa_engine/src/builtins/promise/mod.rs")   # tested through its users
+        self.assertTrue({"rustkit-js", "rustkit-bindings"} <= set(boa["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-js", 0, boa))
+        fx = plan("fixtures/anim_gate/fade.html")
+        self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])
@@ -322,6 +343,99 @@ class SmokeHelpers(unittest.TestCase):
         self.assertIn("lane jobs running: crate-suite", self.posts[-1][1])
         self.assertEqual(seen[0], ["gate.smoke"])   # its own marker while it waits: never gate.busy / gate.handed
         self.assertEqual(list(share.iterdir()), [])
+
+    def stopped_with_shards(self, shards):
+        import argparse
+        import os
+        q = self.tmp / "q"
+        (q / "lanes/running").mkdir(parents=True)
+        os.environ["GATE_QUEUE_DIR"] = str(q)
+        self.addCleanup(lambda: os.environ.pop("GATE_QUEUE_DIR", None))
+        self.smoke.SHARDS.clear()
+        self.smoke.SHARDS.update(shards)
+
+        def stopped(a):
+            a.posted_sha = "abc"
+            raise SystemExit("SIGTERM")
+        return q / "lanes", lambda: self.smoke.guarded(stopped, argparse.Namespace(cmd="lane", post=False))
+
+    def test_a_stopped_smoke_takes_its_queued_shards_off_the_lane_queue(self):
+        lanes, stop = self.stopped_with_shards({"smoke7-abc-eng-s1": "/t/eng", "smoke7-abc-eng-s2": "/t/eng"})
+        for n in ("smoke7-abc-eng-s1", "smoke7-abc-eng-s2", "someone-elses-job"):
+            (lanes / (n + ".cmd")).write_text("exit 0\n")
+        self.assertEqual(stop(), 2)
+        self.assertEqual(sorted(p.name for p in lanes.glob("*.cmd")), ["someone-elses-job.cmd"])
+        self.assertEqual(self.posts[-1][0], "failure")
+
+    def test_a_stopped_smoke_kills_its_running_shards_by_recorded_pid_only(self):
+        import subprocess
+        lanes, stop = self.stopped_with_shards({n: "/t/eng" for n in ("smoke7-abc-eng-s1", "smoke7-abc-eng-s2", "smoke7-abc-eng-s3")})
+        run = lanes / "running"
+        procs = {}
+        for n in ("smoke7-abc-eng-s1", "other-job", "xsmoke7-abc-eng-s3"):   # the shard, another job, one whose name ends with s3
+            (run / (n + ".cmd")).write_text("sleep 30\n")
+            procs[n] = subprocess.Popen(["bash", str(run / (n + ".cmd"))])
+            (run / (n + ".pid")).write_text("1 %d" % procs[n].pid)
+        procs["reused"] = subprocess.Popen(["sleep", "30"])   # s2's recorded pid now belongs to another process
+        (run / "smoke7-abc-eng-s2.cmd").write_text("sleep 30\n")
+        (run / "smoke7-abc-eng-s2.pid").write_text("2 %d" % procs["reused"].pid)
+        (run / "smoke7-abc-eng-s3.cmd").write_text("sleep 30\n")   # s3's pid now runs a job whose name ends with its own
+        (run / "smoke7-abc-eng-s3.pid").write_text("3 %d" % procs["xsmoke7-abc-eng-s3"].pid)
+        self.addCleanup(lambda: [p.kill() for p in procs.values()])
+        self.assertEqual(stop(), 2)
+        self.assertEqual(procs["smoke7-abc-eng-s1"].wait(timeout=5), -15)
+        for n in ("other-job", "xsmoke7-abc-eng-s3", "reused"):   # still alive a second later
+            with self.assertRaises(subprocess.TimeoutExpired, msg=n):
+                procs[n].wait(timeout=1 if n == "other-job" else 0.1)
+
+    def test_a_second_sigterm_does_not_cut_the_stop_short(self):
+        import os
+        import signal
+        lanes, stop = self.stopped_with_shards({"smoke7-abc-eng-s1": "/t/eng", "smoke7-abc-eng-s2": "/t/eng"})
+        for n in ("smoke7-abc-eng-s1", "smoke7-abc-eng-s2"):
+            (lanes / (n + ".cmd")).write_text("exit 0\n")
+        real = self.smoke.say
+        self.smoke.say = lambda m: (os.kill(os.getpid(), signal.SIGTERM), real(m))   # a SIGTERM at every step
+        old = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+        try:
+            self.assertEqual(stop(), 2)
+        finally:
+            self.smoke.say = real
+            signal.signal(signal.SIGTERM, old)
+        self.assertEqual(list(lanes.glob("*.cmd")), [])
+        self.assertEqual(self.posts[-1][0], "failure")
+
+    def test_two_smokes_of_one_head_name_their_shards_apart(self):
+        out = self.tmp / "smoke7-abcdef12"
+        a, b = (self.smoke.shard_name(out, r, "rustkit-engine", 1) for r in ("1111aaaa2222", "3333bbbb4444"))
+        self.assertNotEqual(a, b)
+        self.assertEqual(a, "smoke7-abcdef12-1111aaaa-rustkit-engine-s1")
+
+    def test_a_shard_whose_checkout_is_gone_or_moved_fails_fast(self):
+        import subprocess
+        wt, exe = self.tmp / "wt", self.tmp / "bin"
+        wt.mkdir()
+        exe.write_text("#!/bin/bash\necho ran\n")
+        exe.chmod(0o755)
+        g = lambda *a: subprocess.run(["git", "-C", str(wt), *a], capture_output=True, text=True, check=True).stdout.strip()
+        g("init", "-q")
+        g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a")
+        sha = g("rev-parse", "HEAD")
+        script = self.tmp / "s.sh"
+
+        def shard(sha_, exe_):
+            script.write_text(self.smoke.shard_preflight("x-s1", wt, sha_, str(exe_)) + "exec %s\n" % exe_)
+            return subprocess.run(["bash", str(script)], capture_output=True, text=True)
+        self.assertEqual((shard(sha, exe).returncode, shard(sha, exe).stdout), (0, "ran\n"))
+        moved = shard("0" * 40, exe)
+        self.assertEqual(moved.returncode, 4)
+        self.assertIn("smoke shard x-s1: checkout %s is missing or no longer at 00000000; not run" % wt, moved.stdout)
+        self.assertEqual(shard(sha, self.tmp / "nobin").returncode, 4)
+        import shutil
+        shutil.rmtree(wt)
+        gone = shard(sha, exe)
+        self.assertEqual(gone.returncode, 4)
+        self.assertIn("is missing or no longer at", gone.stdout)
 
 
 class TipReportWorkflow(unittest.TestCase):
