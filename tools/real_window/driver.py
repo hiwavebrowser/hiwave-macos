@@ -3848,6 +3848,8 @@ class Driver:
                 try:
                     check()
                 except HidUnsafe as e:
+                    if self.app is not None and not self.app.alive():   # not frontmost because it is gone
+                        self.note(name, "the app is still running", "FAIL", "exit code %s; %s" % (self.app.proc.returncode, e))
                     self.results.append((name, "HID input", "NOT RUN", "stopped: %s" % e, None))
                     print("  STOP (HID safety): %s" % e, flush=True)
                     self.close_page()

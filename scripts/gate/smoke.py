@@ -559,14 +559,24 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
     st["window_wait_s"], st["window_s"], st["total_s"] = round(t0 - t_wait), round(time.time() - t0), round(total)
     save(out, st)
     if checks:
-        if "STOP (HID safety)" in (out / "logs" / "rw.log").read_text(errors="replace"):
-            post(sha, "failure", "held: someone used the machine during the real window; not retried", a.post)
-            return 3
         res = rw / "result.json"
         try:
             d = json.loads(res.read_text()) if res.stat().st_mtime >= t0 else None
         except (OSError, ValueError):
             d = None
+        stop = re.search(r"STOP \(HID safety\): *(.*)", (out / "logs" / "rw.log").read_text(errors="replace"))
+        if stop:   # the driver stopped itself: a person at the machine, or the app not in front (often the app's own fault)
+            red = sorted({x.get("check") for x in (d or {}).get("assertions") or []
+                          if x.get("status") == "FAIL" and x.get("kind") != "timing"})
+            red = failed + (["real window FAIL " + ",".join(red)] if red else [])   # `failed`: window tests, before the driver
+            panics = sorted(f.name for f in rw.glob("*.log") if "panicked at" in f.read_text(errors="replace"))
+            if panics:   # a crashed app is not frontmost either, and an older driver writes no row for it
+                red.append("app panicked: " + ",".join(panics))
+            if red:   # checks failed before the stop: a result, not an interruption (#2116, 2026-12-21)
+                post(sha, "failure", "%s; then stopped: %s" % ("; ".join(red), stop.group(1)[:60]), a.post)
+                return 1
+            post(sha, "failure", "held, no check failed: real window stopped: %s; not retried" % stop.group(1)[:80], a.post)
+            return 3
         if drc is None:
             failed.append("driver timed out after %ds" % DRIVER_S)
         elif d is None:
