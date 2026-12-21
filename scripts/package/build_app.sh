@@ -4,18 +4,24 @@
 #   scripts/package/build_app.sh [--out DIR]       default DIR: $CARGO_TARGET_DIR/package (or target/package)
 #
 # It builds `hiwave-app` in release WITHOUT the `test-hooks` feature, assembles HiWave.app
-# (Info.plist, icon, licences), signs it, checks it (scripts/package/bundle.py check) and makes
-# HiWave-<version>-arm64.dmg. It never uploads or publishes anything.
+# (Info.plist, icon, licences, SOURCE), signs it, checks it (scripts/package/bundle.py check) and
+# makes HiWave-<version>-arm64.dmg. It never uploads or publishes anything. The version is the
+# workspace's Cargo version; the About page also shows the commit (HIWAVE_BUILD_COMMIT).
+# It refuses a checkout with uncommitted changes: SOURCE names the commit the build is from.
 #
 # Signing is ad-hoc unless these are set in the environment (never commit an identity or team id):
 #   HIWAVE_SIGN_IDENTITY   a "Developer ID Application: ..." identity in the keychain: signs the app
 #                          with the hardened runtime and a timestamp, and the DMG
 #   HIWAVE_NOTARY_PROFILE  a `xcrun notarytool store-credentials` profile name: notarizes the DMG and
 #                          staples the ticket (needs HIWAVE_SIGN_IDENTITY)
-# Other knobs: HIWAVE_VERSION (default: the newest release in CHANGELOG.md), HIWAVE_BUNDLE_ID.
+# The hardened runtime has no entitlements today, which is right while nothing JITs. A JIT (the SG
+# engine) will need com.apple.security.cs.allow-jit, or Developer ID builds crash where ad-hoc ones run.
+# Other knob: HIWAVE_BUNDLE_ID.
 set -euo pipefail
 
-REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# The physical path: the compiler records it (getcwd), and a linked checkout's logical path differs.
+REPO=$(cd "$(dirname "$0")/../.." && pwd -P)
+LREPO=$(cd "$(dirname "$0")/../.." && pwd)
 PY=$(command -v python3)
 OUT=""
 while [ $# -gt 0 ]; do
@@ -25,6 +31,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 TARGET_DIR=${CARGO_TARGET_DIR:-$REPO/target}
+mkdir -p "$TARGET_DIR"
+TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 OUT=${OUT:-$TARGET_DIR/package}
 
 [ "$(uname -s)" = Darwin ] || { echo "build_app.sh builds a macOS app: run it on a Mac" >&2; exit 2; }
@@ -33,24 +41,35 @@ if [ -n "${HIWAVE_NOTARY_PROFILE:-}" ] && [ -z "${HIWAVE_SIGN_IDENTITY:-}" ]; th
   echo "HIWAVE_NOTARY_PROFILE needs HIWAVE_SIGN_IDENTITY: an ad-hoc signature cannot be notarized" >&2; exit 2
 fi
 
+if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then
+  echo "the checkout has uncommitted changes: build from a commit" >&2; exit 2
+fi
 VERSION=$("$PY" "$REPO/scripts/package/bundle.py" version)
 BUILD=$(git -C "$REPO" rev-list --count HEAD)
-echo "HiWave $VERSION ($BUILD) from $(git -C "$REPO" rev-parse --short HEAD)"
+COMMIT=$(git -C "$REPO" rev-parse HEAD)
+export HIWAVE_BUILD_COMMIT=${COMMIT:0:9}
+echo "HiWave $VERSION ($BUILD) from $HIWAVE_BUILD_COMMIT"
+(cd "$REPO" && "$PY" scripts/third_party_notices.py --check)
 
 # Release, no test-hooks: the shipped build has no test probe (bundle.py check looks for it).
-# Panic locations name source files: map the checkout and cargo's home so the shipped binary does
-# not carry the builder's paths (user name included). Encoded flags: paths may hold spaces.
+# Panic locations and build-script outputs name files: map home, cargo's home, the checkout and the
+# target dir, each as written and as resolved (the last match wins, so the most specific comes last),
+# so the binary carries none of the builder's paths. Encoded flags: paths may hold spaces.
 CARGO_HOME_DIR=${CARGO_HOME:-$HOME/.cargo}
-export CARGO_ENCODED_RUSTFLAGS
-CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f%s' "--remap-path-prefix=$REPO=/hiwave" "--remap-path-prefix=$CARGO_HOME_DIR=/cargo")
-(cd "$REPO" && cargo build --release --locked -p hiwave-app --bin hiwave)
+CARGO_HOME_P=$(cd "$CARGO_HOME_DIR" && pwd -P)
+HOME_P=$(cd "$HOME" && pwd -P)
+LTARGET=${CARGO_TARGET_DIR:-$LREPO/target}
+export CARGO_ENCODED_RUSTFLAGS=""
+SEP=$'\x1f'
+for map in "$HOME=/home" "$HOME_P=/home" "$CARGO_HOME_DIR=/cargo" "$CARGO_HOME_P=/cargo" \
+           "$LREPO=/hiwave" "$REPO=/hiwave" "$LTARGET=/target" "$TARGET_DIR=/target"; do
+  CARGO_ENCODED_RUSTFLAGS+="${CARGO_ENCODED_RUSTFLAGS:+$SEP}--remap-path-prefix=$map"
+done
+(cd "$REPO" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release --locked -p hiwave-app --bin hiwave)
 BIN="$TARGET_DIR/release/hiwave"
 [ "$(lipo -archs "$BIN")" = arm64 ] || { echo "$BIN is not arm64: $(lipo -archs "$BIN")" >&2; exit 1; }
-if strings "$BIN" | grep -qF -e "$REPO/" -e "$HOME/"; then
-  echo "$BIN still names a local path:" >&2
-  strings "$BIN" | grep -oF -e "$REPO/" -e "$HOME/" | sort | uniq -c >&2
-  exit 1
-fi
+# What the personal-data scans look for, besides user name, host name and home (read at run time).
+SCAN_PATHS=(--path "$LREPO" --path "$REPO" --path "$LTARGET" --path "$TARGET_DIR" --path "$CARGO_HOME_DIR")
 
 APP="$OUT/HiWave.app"
 rm -rf "$APP"
@@ -72,6 +91,8 @@ rm -rf "$ICONSET" "$OUT/icon-1024.png"
 
 for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md COMMERCIAL-LICENSE.md; do cp "$REPO/$f" "$APP/Contents/Resources/"; done
 cp -R "$REPO/LICENSES" "$APP/Contents/Resources/LICENSES"
+"$PY" "$REPO/scripts/package/bundle.py" source "$APP/Contents/Resources/SOURCE" "$VERSION" "$COMMIT"
+"$PY" "$REPO/scripts/package/bundle.py" scan "$APP" "${SCAN_PATHS[@]}"
 
 if [ -n "${HIWAVE_SIGN_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$HIWAVE_SIGN_IDENTITY" "$APP"
@@ -96,5 +117,11 @@ if [ -n "${HIWAVE_NOTARY_PROFILE:-}" ]; then
   xcrun stapler staple "$DMG"
 fi
 hdiutil verify -quiet "$DMG"
+MNT=$(mktemp -d "${TMPDIR:-/tmp}/hiwave-dmg.XXXXXX")
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+scan_rc=0
+"$PY" "$REPO/scripts/package/bundle.py" scan "$DMG" "$MNT" "${SCAN_PATHS[@]}" || scan_rc=$?
+hdiutil detach -quiet "$MNT"; rmdir "$MNT"
+[ "$scan_rc" = 0 ] || exit "$scan_rc"
 echo "app: $APP"
 echo "dmg: $DMG ($(du -h "$DMG" | cut -f1))"

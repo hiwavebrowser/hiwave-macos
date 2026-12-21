@@ -4,9 +4,9 @@
     launch_check.py HiWave.app [--out DIR]
 
 A real-window job: run it from the serial gate queue (it opens a window). It copies the bundle to a
-fresh temporary folder outside any checkout, starts the bundle's binary there with a throwaway HOME
-(the profile), working directory `/`, only the environment LaunchServices would give it (PATH, USER,
-TMPDIR, and Info.plist's LSEnvironment) and no HIWAVE_TEST_HOOKS, then:
+fresh temporary folder outside any checkout, gives the copy its own bundle id (TEST_BUNDLE_ID, signed
+again ad hoc), starts its binary with a throwaway HOME (the profile), working directory `/`, only the
+environment LaunchServices would give it (PATH, USER, TMPDIR) and no HIWAVE_TEST_HOOKS, then:
 
 - the app logs `Chrome: RustKit` and is still running 5 s later;
 - `HIWAVE_RUSTKIT_PANEL_PROBE` is ignored with the release build's warning (no test hooks);
@@ -17,6 +17,11 @@ The profile starts with Settings' "keep cookies" off. With it on, the first laun
 cookie key in the login Keychain, and a throwaway HOME has no login keychain: macOS then shows a dialog
 that blocks startup, which nobody may answer on the gate machine. So the Keychain path is not covered here.
 
+macOS keeps preferences and saved window state per bundle id under the real user's Library, whatever
+HOME says: the copy's own id keeps an installed HiWave's apart, and the check removes the test id's
+files when it ends. A SIGTERM (a serial-runner stop or deadline) stops the app it started, by pid, and
+releases the real-window lock.
+
 It waits until the real-window lock is free and nobody has used the keyboard or mouse for 180 s (at most
 60 min), checks the display is awake and unlocked, and holds the lock while the app runs.
 Python standard library, plus swiftc for tools/real_window/hwdrive.swift. Prints PASS/FAIL lines; rc 1 on a FAIL.
@@ -25,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import contextlib
 import os
 import plistlib
-import re
+import pwd
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,12 +45,74 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "gate"))
 HID_IDLE_S, HID_WAIT_S = 180, 3600
+TEST_BUNDLE_ID = "com.hiwavebrowser.hiwave.launchcheck"
+STARTED: list[subprocess.Popen] = []   # every process this script started; the only ones it stops
 # UserSettings' defaults (crates/hiwave-app/src/state.rs) with persist_cookies off: see the docstring.
 SETTINGS = {"theme": "dark", "default_mode": "balanced", "sidebar_default_open": True, "sidebar_auto_hide_secs": None,
             "sidebar_width": 220, "url_bar_auto_hide_secs": None, "tab_decay_days": 7, "auto_shelf_days": None,
             "new_tab_url": "", "shield_enabled": True, "persist_cookies": False, "focus_duration_minutes": 25,
             "focus_break_minutes": 5, "import_prefix_style": "abbreviation", "devtools_enabled": False,
             "workspace_save_interval_secs": 30}
+
+
+def start(argv, **kw) -> subprocess.Popen:
+    proc = subprocess.Popen(argv, **kw)
+    STARTED.append(proc)
+    return proc
+
+
+def stop_started():
+    for proc in STARTED:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+class LockTaken(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def holding(lock: Path):
+    """Hold the real-window lock (a directory: mkdir is the atomic take, the caller has checked it
+    is free). A SIGTERM becomes SystemExit, so the processes started here are stopped and the lock
+    released: without it Python exits at once and the lock stays for every later window job."""
+    def on_term(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        raise LockTaken() from None
+    old = signal.signal(signal.SIGTERM, on_term)
+    try:
+        yield
+    finally:
+        try:
+            stop_started()
+        finally:
+            lock.rmdir()
+            signal.signal(signal.SIGTERM, old)
+
+
+def retag(app: Path, sign: bool = True):
+    """Give the copied bundle TEST_BUNDLE_ID; the changed plist needs a new (ad-hoc) signature."""
+    info = app / "Contents/Info.plist"
+    pl = plistlib.loads(info.read_bytes())
+    pl["CFBundleIdentifier"] = TEST_BUNDLE_ID
+    info.write_bytes(plistlib.dumps(pl))
+    if sign:
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)
+
+
+def bundle_state_paths(user_home: Path) -> list[Path]:
+    """What macOS writes per bundle id under the real user's Library for an app it runs."""
+    lib = user_home / "Library"
+    return [lib / "Preferences" / (TEST_BUNDLE_ID + ".plist"),
+            lib / "Saved Application State" / (TEST_BUNDLE_ID + ".savedState"),
+            lib / "Caches" / TEST_BUNDLE_ID,
+            lib / "HTTPStorages" / TEST_BUNDLE_ID,
+            lib / "WebKit" / TEST_BUNDLE_ID]
 
 
 def snapshot(root: Path) -> dict:
@@ -67,29 +136,36 @@ def main(argv=None) -> int:
     store = Store()
     end = time.time() + HID_WAIT_S
     while True:
-        try:
-            if hid_idle_s() >= HID_IDLE_S:
-                store.lock.mkdir()   # the real-window lock (a directory): mkdir is the atomic take
-                break
-        except FileExistsError:
-            pass
+        if not store.lock.exists() and hid_idle_s() >= HID_IDLE_S:
+            try:
+                with holding(store.lock):
+                    return checked(a, results, expect, store)
+            except LockTaken:   # taken between the look and the mkdir
+                pass
         if time.time() > end:
             print("FAIL the real-window lock was held or the machine in use for %d min; not launched" % (HID_WAIT_S // 60))
             return 1
         time.sleep(15)
+
+
+def checked(a, results, expect, store) -> int:
     try:
         pf = json.loads(subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True,
                                        timeout=60).stdout.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
         pf = {}
     if pf.get("display_asleep") is not False or pf.get("screen_locked") is not False:
-        store.lock.rmdir()
         print("FAIL display asleep or screen locked (%s); not launched" % pf)
         return 1
+    user_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     try:
         return run(a, results, expect)
     finally:
-        store.lock.rmdir()
+        for p in bundle_state_paths(user_home):   # only the test id's own files
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            elif p.exists():
+                p.unlink()
 
 
 def run(a, results, expect) -> int:
@@ -99,6 +175,7 @@ def run(a, results, expect) -> int:
     out.mkdir(parents=True, exist_ok=True)
     app = work / "Applications" / "HiWave.app"
     shutil.copytree(a.app, app, symlinks=True)
+    retag(app)
     home = work / "home"
     data = home / "Library/Application Support/hiwave"
     data.mkdir(parents=True)
@@ -115,11 +192,10 @@ def run(a, results, expect) -> int:
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "USER": os.environ.get("USER", ""),
            "TMPDIR": str(work / "tmp") + "/", "HIWAVE_RUSTKIT_PANEL_PROBE": "#x"}
     (work / "tmp").mkdir()
-    env.update(pl.get("LSEnvironment", {}))
     log_path = out / "launch.log"
     t0 = time.time()
     with open(log_path, "wb") as log:
-        proc = subprocess.Popen([str(exe)], env=env, cwd="/", stdout=log, stderr=subprocess.STDOUT)
+        proc = start([str(exe)], env=env, cwd="/", stdout=log, stderr=subprocess.STDOUT)
     text = lambda: log_path.read_text(errors="replace")
     try:
         while time.time() - t0 < 60 and proc.poll() is None and "Chrome: RustKit" not in text():

@@ -72,7 +72,7 @@ fn assert_comes_to_rest(name: &str, html: &str, app_owned: bool) {
 
 #[test]
 fn the_start_page_comes_to_rest() {
-    let (mut engine, view) = page(crate::ABOUT_HTML, false);
+    let (mut engine, view) = page(crate::about_html(), false);
     // It does animate on load (the fade-in and the glow): the count below is not of a page whose
     // animations never ran.
     let settling = turns(&mut engine, view, SETTLE_TURNS);

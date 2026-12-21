@@ -2,18 +2,23 @@
 """Pieces of the macOS app bundle that build_app.sh puts together: the version, Info.plist, the
 placeholder icon, the bundle's layout and the checks run on a built bundle.
 
-    bundle.py version                       print the version build_app.sh stamps
+    bundle.py version                       print the version: the workspace's Cargo version
     bundle.py plist OUT VERSION BUILD       write Info.plist
+    bundle.py source OUT VERSION COMMIT     write the SOURCE file (where the source of this build is)
     bundle.py icon OUT.png                  write the 1024 px placeholder icon
     bundle.py check HiWave.app VERSION      check a built bundle (layout, plist, no test hooks); rc 1 on a problem
+    bundle.py scan PATH... [--path P]...    search files, folders and DMGs for the builder's user name, host
+                                            name and paths (P: more build paths); rc 1 on a hit
 
 Python standard library only.
 """
 from __future__ import annotations
 
+import getpass
 import os
 import plistlib
 import re
+import socket
 import struct
 import sys
 import zlib
@@ -25,8 +30,8 @@ BUNDLE_ID = os.environ.get("HIWAVE_BUNDLE_ID", "com.hiwavebrowser.hiwave")
 NAME = "HiWave"
 EXECUTABLE = "hiwave"
 MIN_MACOS = "12.0"
-# What `cargo run` and the tests get from .cargo/config.toml [env]; an app opened from Finder would not.
-LS_ENV = {"RUST_MIN_STACK": "8388608"}
+# Where the source of a build is (AGPL/MPL "how to obtain the source"); SOURCE adds the commit.
+SOURCE_URL = "https://github.com/hiwavebrowser/hiwave-macos"
 # Licences shipped in Contents/Resources (and beside the app in the DMG).
 LICENCE_FILES = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "COMMERCIAL-LICENSE.md")
 LICENCE_DIRS = ("LICENSES",)
@@ -34,16 +39,57 @@ LICENCE_DIRS = ("LICENSES",)
 PROBE_MARKER = b"if (!el) { boxes[sel] = null; return; }"
 
 
-def version(changelog: str | None = None) -> str:
-    """The newest released version in CHANGELOG.md (`## [V1.7.0] - ...` gives 1.7.0); HIWAVE_VERSION overrides.
-    The workspace's Cargo version (0.1.0) was never bumped with releases, so it is not used."""
-    if os.environ.get("HIWAVE_VERSION"):
-        return os.environ["HIWAVE_VERSION"]
-    text = changelog if changelog is not None else (REPO / "CHANGELOG.md").read_text()
+def version() -> str:
+    """The workspace's Cargo version ([workspace.package] in Cargo.toml): the one version the
+    User-Agent, the About page, Info.plist and the DMG name all carry."""
+    text = (REPO / "Cargo.toml").read_text()
+    m = re.search(r'^\[workspace\.package\]\s*\n(?:[^\[].*\n)*?version\s*=\s*"(\d+\.\d+\.\d+)"', text, re.M)
+    if not m:
+        raise SystemExit("no [workspace.package] version in Cargo.toml")
+    return m.group(1)
+
+
+def changelog_release(text: str) -> str:
+    """The newest released version in a CHANGELOG (`## [V1.7.0] - ...` gives 1.7.0)."""
     m = re.search(r"^## \[V?(\d+\.\d+\.\d+)\]", text, re.M)
     if not m:
-        raise SystemExit("no released version in CHANGELOG.md; set HIWAVE_VERSION")
+        raise SystemExit("no released version in the CHANGELOG")
     return m.group(1)
+
+
+def source_text(ver: str, commit: str) -> str:
+    return ("HiWave %s is built from the source at\n  %s\ncommit\n  %s\n"
+            "Licences: LICENSE, NOTICE and THIRD_PARTY_NOTICES.md in this folder.\n" % (ver, SOURCE_URL, commit))
+
+
+def personal_terms(paths: list[str]) -> list[str]:
+    """What a shipped file must not name: the builder's user name, host name, home folder and the
+    given build paths, each as written and as the file system resolves it (a linked folder's real
+    path is what the compiler records). Read here, at build time; never written to the repo."""
+    terms = [getpass.getuser(), socket.gethostname(), socket.gethostname().split(".")[0]]
+    for p in [str(Path.home())] + list(paths):
+        terms += [p.rstrip("/"), os.path.realpath(p)]
+    out = []
+    for t in terms:
+        if len(t) >= 3 and t not in out:   # shorter matches by chance; "/" is never a term
+            out.append(t)
+    return out
+
+
+def scan(paths: list[Path], terms: list[str]) -> list[str]:
+    """Every file under `paths` (bundles, folders, DMG files) that names a term, ignoring case."""
+    needles = [t.lower().encode() for t in terms]
+    hits = []
+    files = []
+    for p in paths:
+        p = Path(p)
+        files += [p] if p.is_file() else sorted(f for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+    for f in files:
+        data = f.read_bytes().lower()
+        found = [t for t, n in zip(terms, needles) if n in data]
+        if found:
+            hits.append("%s names %d personal term(s)" % (f, len(found)))   # the terms themselves stay out of logs
+    return hits
 
 
 def info_plist(ver: str, build: str, bundle_id: str = BUNDLE_ID) -> dict:
@@ -60,7 +106,6 @@ def info_plist(ver: str, build: str, bundle_id: str = BUNDLE_ID) -> dict:
         "CFBundleVersion": build,
         "LSMinimumSystemVersion": MIN_MACOS,
         "LSApplicationCategoryType": "public.app-category.productivity",
-        "LSEnvironment": dict(LS_ENV),
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
         "NSHumanReadableCopyright": "HiWave. See LICENSE and THIRD_PARTY_NOTICES.md in the app's Resources.",
@@ -140,6 +185,12 @@ def check(app: Path, ver: str) -> list[str]:
         bad.append("CFBundleVersion %r is not a build number" % pl.get("CFBundleVersion"))
     if not re.fullmatch(r"[A-Za-z0-9.-]+", str(pl.get("CFBundleIdentifier", ""))):
         bad.append("CFBundleIdentifier %r is not a bundle id" % pl.get("CFBundleIdentifier"))
+    src = c / "Resources" / "SOURCE"
+    if not src.is_file():
+        bad.append("missing Contents/Resources/SOURCE")
+    elif not (SOURCE_URL in src.read_text(errors="replace")
+                              and re.search(r"(?m)^  [0-9a-f]{40}$", src.read_text(errors="replace"))):
+        bad.append("Contents/Resources/SOURCE does not name the source URL and a full commit")
     if exe.is_file() and PROBE_MARKER in exe.read_bytes():
         bad.append("the binary has the test-hooks panel probe (built with test-hooks or as debug)")
     return bad
@@ -151,6 +202,21 @@ def main(argv: list[str]) -> int:
         print(version())
     elif cmd == "plist" and len(argv) == 5:
         Path(argv[2]).write_bytes(plistlib.dumps(info_plist(argv[3], argv[4])))
+    elif cmd == "source" and len(argv) == 5:
+        Path(argv[2]).write_text(source_text(argv[3], argv[4]))
+    elif cmd == "scan" and len(argv) > 2:
+        rest, extra, targets = argv[2:], [], []
+        while rest:
+            a = rest.pop(0)
+            if a == "--path" and rest:
+                extra.append(rest.pop(0))
+            else:
+                targets.append(a)
+        hits = scan([Path(t) for t in targets], personal_terms(extra))
+        for h in hits:
+            print("PERSONAL: " + h)
+        print("personal data scan: %s" % ("FAIL" if hits else "ok"))
+        return 1 if hits else 0
     elif cmd == "icon" and len(argv) == 3:
         Path(argv[2]).write_bytes(icon_png())
     elif cmd == "check" and len(argv) == 4:
