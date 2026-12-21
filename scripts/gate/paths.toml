@@ -1,0 +1,110 @@
+# paths.toml: which checks a changed path can affect (review/gate redesign, 2026-12-21).
+# Read by scripts/gate/paths.py for the pre-merge smoke (scripts/gate/smoke.py) and, later, the scheduled tip gate.
+#
+# A path takes the stages of EVERY rule it matches (the union), except that a path matching an `exclusive` rule takes
+# only the exclusive rules' stages (a test file under src/ is a test, not crate source). A path that matches no rule
+# takes every stage (fail closed). A pattern ending in "/" is a prefix; any other pattern is an fnmatch glob in which
+# "*" also crosses "/".
+#
+# A rule may name `crates` whose suites a matching path runs (for paths outside crates/, e.g. vendored code).
+#
+# Stages:
+#   ci          the GitHub PR checks only (selector-key, script-guards, f1-test-compile, baseline-audit)
+#   suites      the cargo suites of the crates the change touches (per-crate settings in [crate.*] below)
+#   startup     the app starts in a real window (driver check a2_chrome_boots)
+#   realwindow  the real-window SMOKE set (scripts/gate/rw_smoke.txt)
+#   board, campaign, wpt, test262, js_suites, rs_pair_replay
+#               the tip gate's stages; the smoke lists them, it does not run them
+# The smoke runs suites, startup and realwindow. Any crate source change also builds and starts the app.
+
+[[rule]]
+name = "docs"
+match = ["docs/", "*.md", "trench/", "LICENSE*", "THIRD_PARTY_NOTICES*", ".ai/"]
+stages = ["ci"]
+exclusive = true
+
+[[rule]]
+name = "scripts and tools"
+match = ["scripts/", "tools/", ".github/", "baselines/", "goldens/", "parity-baseline/", "chrome_fixtures/"]
+stages = ["ci"]
+
+[[rule]]
+name = "test pages"
+match = ["fixtures/", "websuite/"]
+stages = ["ci"]
+
+[[rule]]
+name = "real-window equipment"
+match = ["tools/real_window/", "scripts/gate/rw_smoke.txt"]
+stages = ["startup", "realwindow"]
+
+[[rule]]
+name = "crate tests"
+match = ["crates/*/tests/*", "crates/*/src/tests/*", "crates/*/src/*_tests.rs", "crates/*/benches/*"]
+stages = ["suites"]
+exclusive = true
+
+[[rule]]
+name = "crate source"
+match = ["crates/*/src/*", "crates/*/Cargo.toml", "crates/*/build.rs"]
+stages = ["suites", "startup"]
+
+[[rule]]
+name = "layout and css"
+match = ["crates/rustkit-layout/src/*", "crates/rustkit-css/src/*", "crates/rustkit-cssparser/src/*",
+         "crates/rustkit-text/src/*", "crates/rustkit-renderer/src/*", "crates/rustkit-svg/src/*",
+         "crates/rustkit-engine/src/style*", "crates/rustkit-engine/src/cascade*", "crates/rustkit-engine/src/lib.rs"]
+stages = ["board", "campaign", "wpt"]
+
+[[rule]]
+name = "vendored js engine"
+match = ["third_party/boa_engine/", "third_party/boa_ast/", "third_party/boa_gc/", "third_party/boa_parser/", "third_party/regress/"]
+stages = ["suites", "startup"]
+crates = ["rustkit-js", "rustkit-bindings"]   # a vendored crate is tested through the crates that use it
+
+[[rule]]
+name = "js engine"
+match = ["crates/rustkit-js/src/*", "crates/rustkit-bindings/src/*", "crates/rustkit-wasm/src/*",
+         "crates/sg-*", "third_party/boa_engine/", "third_party/boa_ast/", "third_party/boa_gc/", "third_party/boa_parser/", "third_party/regress/"]
+stages = ["test262", "js_suites"]
+
+[[rule]]
+name = "app and ui"
+match = ["crates/hiwave-app/", "crates/hiwave-shell/", "crates/rustkit-viewhost/", "crates/rustkit-compositor/",
+         "crates/rustkit-core/src/input.rs", "crates/rustkit-engine/src/content_thread.rs",
+         "crates/rustkit-engine/src/presenter.rs", "crates/rustkit-engine/src/engine_input.rs"]
+stages = ["startup", "realwindow"]
+
+[[rule]]
+name = "http"
+match = ["crates/rustkit-http/", "crates/rustkit-net/", "crates/rustkit-common/src/identity.rs",
+         "crates/rustkit-engine/src/engine_resources.rs", "crates/rustkit-engine/src/script_net.rs",
+         "crates/rustkit-sw/", "crates/rustkit-worker/", "crates/hiwave-shield/", "crates/hiwave-shield-intercept/"]
+stages = ["rs_pair_replay"]
+
+[[rule]]
+name = "workspace"
+match = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/"]
+stages = ["suites", "startup", "realwindow", "board", "campaign", "wpt", "test262", "js_suites", "rs_pair_replay"]
+
+# Per-crate suite settings. A crate not listed runs `cargo test -p <crate>`.
+# filter = "touched": run only the test modules named after the touched files (file stem, e.g. foo_tests), as
+# libtest filters; a touched file with no module name of its own (lib.rs, mod.rs) runs the whole suite.
+[crate.rustkit-engine]
+args = "test -p rustkit-engine --features headless --lib"
+filter = "touched"
+
+[crate.hiwave-app]
+args = "test -p hiwave-app --features rustkit"
+
+[crate.rustkit-svg]
+args = "test -p rustkit-svg --lib"
+
+[crate.rustkit-http]
+args = "test -p rustkit-http --lib"
+
+[crate.rustkit-image]
+args = "test -p rustkit-image --lib"
+
+[crate.rustkit-viewhost]
+args = "test -p rustkit-viewhost --lib"

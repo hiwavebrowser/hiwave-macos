@@ -3,7 +3,11 @@ name: Parity Gate
 on:
   pull_request:
   push:
-    branches: [master, main]
+    # TIP-REPORT (review/gate redesign, 2026-12-21): PRs merge on their reviews and the Aftermath smoke
+    # (`aftermath-smoke` status, scripts/gate/smoke.py), so the heavy jobs below run on develop's tip after each
+    # merge as a report, not on every PR. A PR keeps only the cheap checks: selector-key, script-guards,
+    # f1-test-compile, and baseline-audit (baseline-audit.yml).
+    branches: [master, main, develop]
   # Batch-level CI (owner 2026-11-13): the heavy macOS suites run once per
   # batch PR (head branch batch/NN -> develop), not on every PR push; merging
   # the batch PR lands every member PR at once (GitHub marks each merged).
@@ -24,9 +28,10 @@ on:
 # master/main and the daily schedule get parity-<run_id>, a group of one,
 # and cancel-in-progress is false for them, so they are never cancelled.
 # (T42; syntax per GitHub's workflow-syntax docs, `concurrency` section.)
+# TIP-REPORT: pushes to develop share one group, so a newer tip cancels the report on an older one.
 concurrency:
-  group: parity-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: parity-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/develop') && 'develop-tip' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
 
 env:
   RUST_BACKTRACE: 1
@@ -119,6 +124,8 @@ jobs:
   # conflict markers, and the lib build alone is blind to it. --no-run
   # compiles every test target without executing the suite.
   f1-test-compile:
+    # TIP-REPORT: not on develop pushes, where develop-compile.yml already compiles every landing.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/develop'
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     # 45, not 25: successful runs took 9-22 min over the last 30 (cold caches,
     # loaded runners) and #1554's head was killed at 25 while compiling (2026-12-01).
@@ -238,7 +245,7 @@ jobs:
   # On ubuntu-latest: these are pure-Rust crates with no platform code, and Linux
   # minutes cost a fraction of macOS ones.
   vendored-suites:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
+    if: github.event_name != 'pull_request'  # TIP-REPORT: develop tip, master/main, schedule, dispatch
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -432,7 +439,7 @@ jobs:
   # macOS code; the one host-dependent test (navigator.platform) expects each
   # OS's own value.
   js-suites:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
+    if: github.event_name != 'pull_request'  # TIP-REPORT: develop tip, master/main, schedule, dispatch
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1040,7 +1047,7 @@ jobs:
   # Commit Gate: Quick sanity check on push to main
   # ===========================================================================
   commit-gate:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref != 'refs/heads/develop'  # master/main only (it holds the umbrella token)
     # Stays on GitHub's runners: this job holds the umbrella token (see the
     # routing note above).
     runs-on: macos-15
