@@ -5,6 +5,10 @@
 //! it contains, in uBlock Origin's HTML-filter syntax (`site##^script:has-text(text)`), for that
 //! site and its subdomains only. A matching script is not run at all, as if the page never had
 //! it; no web API is replaced or faked.
+//!
+//! Every rule here is written by HiWave for a breakage we reproduced; none is copied from
+//! uBlock Origin's or any other list. Settings > Shield names each one to the user
+//! (`hiwave-app/src/ui/settings.html`, kept in step by a test below).
 
 use url::Url;
 
@@ -23,16 +27,41 @@ pub struct ScriptFilterRule {
     pub text: String,
 }
 
-/// The rules of a list in [`CURATED_SCRIPT_FILTERS`]'s syntax; a line that is not one is skipped.
-pub fn parse(list: &str) -> Vec<ScriptFilterRule> {
+/// A line of a script-filter list that is not a rule this parser runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptFilterError {
+    pub line: String,
+    pub why: &'static str,
+}
+
+impl std::fmt::Display for ScriptFilterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "script filter `{}`: {}", self.line, self.why)
+    }
+}
+
+/// The rules of a list in [`CURATED_SCRIPT_FILTERS`]'s syntax. A line that is not one is an
+/// error, not skipped: a rule that silently matched nothing would look like it worked.
+pub fn parse(list: &str) -> Result<Vec<ScriptFilterRule>, ScriptFilterError> {
     list.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('!'))
-        .filter_map(|line| {
-            let (site, rest) = line.split_once("##^script:has-text(")?;
-            let text = rest.strip_suffix(')')?;
-            (!site.is_empty() && !site.contains(',') && !text.is_empty())
-                .then(|| ScriptFilterRule { site: site.to_ascii_lowercase(), text: text.to_string() })
+        .map(|line| {
+            let error = |why| ScriptFilterError { line: line.to_string(), why };
+            let (site, rest) = line.split_once("##^script:has-text(").ok_or(error("not site##^script:has-text(text)"))?;
+            let text = rest.strip_suffix(')').ok_or(error("no closing parenthesis"))?;
+            if site.is_empty() || site.contains(',') {
+                return Err(error("one site per rule"));
+            }
+            // uBlock's `/regex/` form: this parser matches plain text only, so it would
+            // look for the slashes literally and never match.
+            if text.len() >= 2 && text.starts_with('/') && text.ends_with('/') {
+                return Err(error("regular expressions are not supported; use plain text"));
+            }
+            if text.is_empty() {
+                return Err(error("empty text"));
+            }
+            Ok(ScriptFilterRule { site: site.to_ascii_lowercase(), text: text.to_string() })
         })
         .collect()
 }
@@ -40,7 +69,12 @@ pub fn parse(list: &str) -> Vec<ScriptFilterRule> {
 /// The texts that keep a script from running on a page at `host`.
 pub fn for_host(host: &str) -> Vec<String> {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    parse(CURATED_SCRIPT_FILTERS)
+    let rules = parse(CURATED_SCRIPT_FILTERS).unwrap_or_else(|error| {
+        // `the_curated_list_parses_whole` keeps this from shipping.
+        log::error!("{error}");
+        Vec::new()
+    });
+    rules
         .into_iter()
         .filter(|rule| host == rule.site || host.strip_suffix(rule.site.as_str()).is_some_and(|sub| sub.ends_with('.')))
         .map(|rule| rule.text)
@@ -58,7 +92,7 @@ mod tests {
 
     #[test]
     fn the_curated_list_parses_whole() {
-        let rules = parse(CURATED_SCRIPT_FILTERS);
+        let rules = parse(CURATED_SCRIPT_FILTERS).expect("the curated list parses");
         let lines = CURATED_SCRIPT_FILTERS.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('!')).count();
         assert_eq!(rules.len(), lines, "a rule line did not parse: {rules:?}");
     }
@@ -75,4 +109,25 @@ mod tests {
         assert_eq!(for_url(&Url::parse("https://www.yahoo.com/news").unwrap()), rule);
         assert!(for_url(&Url::parse("about:blank").unwrap()).is_empty());
     }
+
+    #[test]
+    fn a_regex_or_malformed_rule_is_an_error_not_a_rule_that_matches_nothing() {
+        let error = parse("example.com##^script:has-text(/adshield\\d+/)").unwrap_err();
+        assert!(error.why.contains("regular expressions"), "{error}");
+        for line in ["example.com##^script:has-text(x", "example.com##.ad", "##^script:has-text(x)", "a.com,b.com##^script:has-text(x)"] {
+            assert!(parse(line).is_err(), "{line}");
+        }
+        // A lone slash is text, not a regex.
+        assert_eq!(parse("example.com##^script:has-text(/)").unwrap()[0].text, "/");
+    }
+
+    /// Settings > Shield lists every rule's site and what it stops (the user-facing disclosure).
+    #[test]
+    fn settings_discloses_every_rule() {
+        let settings = include_str!("../../hiwave-app/src/ui/settings.html");
+        for rule in parse(CURATED_SCRIPT_FILTERS).unwrap() {
+            assert!(settings.contains(&format!("<code>{}</code>", rule.site)), "settings.html does not name {}", rule.site);
+        }
+    }
+
 }
