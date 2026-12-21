@@ -2209,10 +2209,13 @@ fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 /// user's per-site exceptions, read from `state` at startup.
 #[cfg(target_os = "macos")]
 pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::ContentShield {
+    // One guard: two `state.lock()` in one expression deadlock (the first guard lives to the end
+    // of the statement).
+    let s = state.lock().unwrap();
     webview_rustkit::ContentShield {
         counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        switch: state.lock().unwrap().shield_switch(),
-        exceptions: state.lock().unwrap().shield_exceptions(),
+        switch: s.shield_switch(),
+        exceptions: s.shield_exceptions(),
     }
 }
 
