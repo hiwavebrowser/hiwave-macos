@@ -3816,11 +3816,11 @@ class Driver:
         missed, wrong = [], []
         for k in range(21):  # from B; Ctrl+Tab wraps to A, so odd counts end on A
             i = 0 if k % 2 == 0 else 1
+            # Marked before the press: the shown field's focus can beat the activate_tab log line.
+            focus_mark = self.fixture.mark()
             if not self.vt_switch(c, pid, ["ctrl"], "switch %d" % k):
                 missed.append(k)
                 continue
-            if k == 20:
-                focus_mark = self.fixture.mark()
             time.sleep(0.05)
             shown = self.vt_shows(c, "s%02d" % k, i)
             if not shown:
