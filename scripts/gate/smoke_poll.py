@@ -31,7 +31,7 @@ CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs 
 DISK_FLOOR_GB = int(os.environ.get("SMOKE_POLL_DISK_GB", "170"))   # a smoke grows its target by ~7 GB; floor 150
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
-WINDOW = re.compile(r"^smoke\d+-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
+WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
