@@ -6704,12 +6704,12 @@ impl Renderer {
     ) {
         let Some(cached) = self.texture_cache.get(url) else { return };
         let natural = (cached.width as f32, cached.height as f32);
-        if repeat == BackgroundRepeat::Space {
+        if let Some((rect, uv, sampling)) = image_repeat::quad(container, size, position, offset, repeat, natural) {
+            self.draw_background_image_tile(url, rect, uv, tint, sampling);
+        } else if repeat == BackgroundRepeat::Space {
             for (rect, uv) in background_tile_quads(container, size, position, offset, repeat, natural.0, natural.1) {
                 self.draw_background_image_tile(url, rect, uv, tint, Sampling::Clamp);
             }
-        } else if let Some((rect, uv, sampling)) = image_repeat::quad(container, size, position, offset, repeat, natural) {
-            self.draw_background_image_tile(url, rect, uv, tint, sampling);
         }
     }
 

@@ -108,12 +108,49 @@ fn a_repeating_background_is_one_quad_not_one_per_tile() {
         assert!(stats.quads <= 2, "{name}: the page and one background quad, not {} (one per tile was {expected_tiles})", stats.quads);
         assert!(stats.draws <= 3, "{name}: {} draws", stats.draws);
     }
-    // The control: `space` has gaps, so it still places each tile, and the counter sees that. Without this the
-    // assertions above would pass for a counter that counted nothing.
-    let list = vec![page(), background(area, BackgroundSize::Auto, (0.0, 0.0), (0.0, 0.0), BackgroundRepeat::Space)];
+    // A real gap on both axes still uses individual placement. Keep the counter honest.
+    let gapped = Rect::new(0.0, 0.0, VIEW_W as f32 - 1.0, VIEW_H as f32 - 1.0);
+    let list = vec![page(), background(gapped, px(3.0, 2.5), (0.0, 0.0), (0.0, 0.0), BackgroundRepeat::Space)];
     let (_, stats) = draw(&gpu, |r| r.upload_image("tile.png", 2, 2, &tile).unwrap(), &list);
     eprintln!("space (control): {} quads, {} draws, {} bytes uploaded", stats.quads, stats.draws, stats.bytes_uploaded);
     assert!(stats.quads > 10_000, "the counter must see a per-tile frame: {} quads", stats.quads);
+}
+
+/// When both axes fit exactly, `space` ignores position and filters across tile boundaries.
+#[test]
+fn space_without_gaps_wraps_the_background_and_its_clipped_mask_once() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIPPED: no GPU adapter");
+        return;
+    };
+    let tile = image(4, 4);
+    let area = Rect::new(0.0, 0.0, VIEW_W as f32, VIEW_H as f32);
+    let list = |repeat, offset| {
+        vec![
+            page(),
+            background(area, px(12.0, 8.0), (0.0, 0.0), offset, repeat),
+            DisplayCommand::PushClip(Rect::new(13.0, 6.0, 65.0, 30.0)),
+            DisplayCommand::MaskedColor {
+                color: Color::new(10, 120, 200, 1.0),
+                url: "mask.png".into(),
+                rect: area,
+                size: px(12.0, 8.0),
+                position: (0.0, 0.0),
+                offset,
+                repeat,
+            },
+            DisplayCommand::PopClip,
+        ]
+    };
+    let mask: Vec<u8> = (0..16).flat_map(|i| [0, 0, 0, if i % 4 == 0 { 255 } else { 0 }]).collect();
+    let upload = |r: &mut Renderer| {
+        r.upload_image("tile.png", 4, 4, &tile).unwrap();
+        r.upload_mask_image("mask.png", 4, 4, &mask).unwrap();
+    };
+    let (expected, _) = draw(&gpu, upload, &list(BackgroundRepeat::Repeat, (0.0, 0.0)));
+    let (got, stats) = draw(&gpu, upload, &list(BackgroundRepeat::Space, (-3.25, 5.5)));
+    assert!(stats.quads <= 3, "{} quads for page, background and mask", stats.quads);
+    assert!(got == expected, "gapless space and zero-offset repeat differ");
 }
 
 /// At natural size and whole-pixel offsets no filtering shows: every pixel is the texel the CSS tiling puts
@@ -256,17 +293,18 @@ fn scaled_and_rounded_tiles_match_a_wrapped_bilinear_model() {
         (BackgroundRepeat::Repeat, (13.0, 7.0), (0.5, 0.5), (0.0, 0.0)),
         (BackgroundRepeat::Round, (17.0, 11.0), (0.0, 0.0), (0.0, 0.0)),
         (BackgroundRepeat::Round, (17.0, 11.0), (0.0, 0.0), (5.0, 3.0)),
+        (BackgroundRepeat::Round, (17.0, 11.0), (0.5, 0.5), (-3.25, 5.5)),
         (BackgroundRepeat::Round, (50.0, 30.0), (0.5, 0.5), (0.0, 0.0)),
     ] {
         let list = vec![page(), background(rect, px(size.0, size.1), position, offset, repeat)];
         let (frame, _) = draw(&gpu, |r| r.upload_image("tile.png", w, h, &tile).unwrap(), &list);
-        // The tile the model uses: `round` rescales it to a whole count.
-        let (tw, th) = if repeat == BackgroundRepeat::Round {
-            (rect.width / (rect.width / size.0).round().max(1.0), rect.height / (rect.height / size.1).round().max(1.0))
-        } else {
-            size
+        // Chrome 159 reference sizes at 120x80, including the fractional periods.
+        let (tw, th) = match (repeat, size) {
+            (BackgroundRepeat::Round, (17.0, 11.0)) => (17.140625, 11.421875),
+            (BackgroundRepeat::Round, (50.0, 30.0)) => (60.0, 26.65625),
+            _ => size,
         };
-        let (sx, sy) = ((rect.width - tw) * position.0 + offset.0, (rect.height - th) * position.1 + offset.1);
+        let (sx, sy) = ((rect.width - size.0) * position.0 + offset.0, (rect.height - size.1) * position.1 + offset.1);
         let mut worst = 0.0f32;
         for y in rect.y as u32..(rect.y + rect.height) as u32 {
             for x in rect.x as u32..(rect.x + rect.width) as u32 {

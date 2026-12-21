@@ -2,6 +2,26 @@ use super::{BackgroundRepeat, BackgroundSize, BorderRadius, DisplayCommand, Disp
 use crate::{LayoutBox, Rect};
 use rustkit_css::Length;
 
+impl BackgroundRepeat {
+    /// The `round` period, in the same 1/64 px layout units Chrome uses when
+    /// dividing the available length. Truncate once before repeating a tile.
+    pub fn round_period(length: f32, tile: f32) -> f32 {
+        let count = (length / tile).round().max(1.0);
+        ((length / count * 64.0).floor() / 64.0).max(1.0 / 64.0)
+    }
+
+    /// Gap between `space` tiles in layout units. None means fewer than two
+    /// tiles fit, so the axis gets one copy at its background position.
+    pub fn space_gap(length: f32, tile: f32) -> Option<f32> {
+        let count = (length / tile).floor();
+        if count < 2.0 {
+            return None;
+        }
+        let gap = (length - count * tile).max(0.0) / (count - 1.0);
+        Some((gap * 64.0).floor() / 64.0)
+    }
+}
+
 /// Where each copy of a background image goes: the tiles intersecting
 /// `container` for an image of `image_width` x `image_height`, sized by
 /// `size`, placed by `position` (0-1 per axis) plus `offset` px and laid
@@ -26,66 +46,45 @@ pub fn background_tiles(
     }
 
     let (bg_width, bg_height) = size.compute_size(container, image_width, image_height);
-    if bg_width == 0.0 || bg_height == 0.0 {
+    if ![container.width, container.height, bg_width, bg_height]
+        .iter()
+        .all(|n| n.is_finite() && *n > 0.0)
+    {
         return tiles;
     }
 
+    // Resolve percentages against the original size, before rounding the period.
     let mut start_x = container.x + (container.width - bg_width) * position.0 + offset.0;
     let mut start_y = container.y + (container.height - bg_height) * position.1 + offset.1;
 
-    // Adjust size and spacing for space/round modes
     let mut adjusted_bg_width = bg_width;
     let mut adjusted_bg_height = bg_height;
     let mut spacing_x = 0.0_f32;
     let mut spacing_y = 0.0_f32;
 
-    match repeat {
+    let (tile_x, tile_y) = match repeat {
         BackgroundRepeat::Space => {
-            // Calculate how many full images fit
-            let fit_count_x = (container.width / bg_width).floor().max(1.0);
-            let fit_count_y = (container.height / bg_height).floor().max(1.0);
-
-            // Calculate spacing to evenly distribute
-            if fit_count_x > 1.0 {
-                let total_image_width = fit_count_x * bg_width;
-                let remaining_space_x = container.width - total_image_width;
-                spacing_x = remaining_space_x / (fit_count_x - 1.0);
+            let gap_x = BackgroundRepeat::space_gap(container.width, bg_width);
+            let gap_y = BackgroundRepeat::space_gap(container.height, bg_height);
+            if let Some(gap) = gap_x {
+                start_x = container.x;
+                spacing_x = gap;
             }
-
-            if fit_count_y > 1.0 {
-                let total_image_height = fit_count_y * bg_height;
-                let remaining_space_y = container.height - total_image_height;
-                spacing_y = remaining_space_y / (fit_count_y - 1.0);
+            if let Some(gap) = gap_y {
+                start_y = container.y;
+                spacing_y = gap;
             }
-
-            // Start at container edge for space mode
-            start_x = container.x;
-            start_y = container.y;
+            (gap_x.is_some(), gap_y.is_some())
         }
         BackgroundRepeat::Round => {
-            // Calculate integer repetitions by rounding
-            let repetitions_x = (container.width / bg_width).round().max(1.0);
-            let repetitions_y = (container.height / bg_height).round().max(1.0);
-
-            // Scale image to fit exactly
-            adjusted_bg_width = container.width / repetitions_x;
-            adjusted_bg_height = container.height / repetitions_y;
-
-            // Start at container edge for round mode
-            start_x = container.x;
-            start_y = container.y;
+            adjusted_bg_width = BackgroundRepeat::round_period(container.width, bg_width);
+            adjusted_bg_height = BackgroundRepeat::round_period(container.height, bg_height);
+            (true, true)
         }
-        _ => {}
-    }
-
-    // Determine tiling based on repeat
-    let (tile_x, tile_y) = match repeat {
         BackgroundRepeat::Repeat => (true, true),
         BackgroundRepeat::RepeatX => (true, false),
         BackgroundRepeat::RepeatY => (false, true),
         BackgroundRepeat::NoRepeat => (false, false),
-        BackgroundRepeat::Space => (true, true),
-        BackgroundRepeat::Round => (true, true),
     };
 
     if !tile_x && !tile_y {
@@ -99,7 +98,7 @@ pub fn background_tiles(
         return tiles;
     }
 
-    let x_start = if tile_x && repeat != BackgroundRepeat::Space && repeat != BackgroundRepeat::Round {
+    let x_start = if tile_x && repeat != BackgroundRepeat::Space {
         // Find the leftmost position that's visible (for repeat mode)
         let tiles_left = ((start_x - container.x) / adjusted_bg_width).ceil() as i32;
         start_x - (tiles_left as f32 * adjusted_bg_width)
@@ -107,7 +106,7 @@ pub fn background_tiles(
         start_x
     };
 
-    let y_start = if tile_y && repeat != BackgroundRepeat::Space && repeat != BackgroundRepeat::Round {
+    let y_start = if tile_y && repeat != BackgroundRepeat::Space {
         let tiles_up = ((start_y - container.y) / adjusted_bg_height).ceil() as i32;
         start_y - (tiles_up as f32 * adjusted_bg_height)
     } else {
@@ -134,18 +133,18 @@ pub fn background_tiles(
                 tiles.push(tile_rect);
             }
 
-            if tile_x {
-                x += adjusted_bg_width + spacing_x;
-            } else {
+            let next_x = x + (adjusted_bg_width + spacing_x);
+            if !tile_x || next_x <= x {
                 break;
             }
+            x = next_x;
         }
 
-        if tile_y {
-            y += adjusted_bg_height + spacing_y;
-        } else {
+        let next_y = y + (adjusted_bg_height + spacing_y);
+        if !tile_y || next_y <= y {
             break;
         }
+        y = next_y;
     }
     tiles
 }

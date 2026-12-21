@@ -1,7 +1,7 @@
 //! Repeating raster backgrounds and masks cover the box with one texture
 //! coordinate range. The sampler wraps only the repeating axes, including
-//! the bilinear footprint across a tile boundary. Spaced tiles have gaps
-//! and keep the individual placement path.
+//! the bilinear footprint across a tile boundary. Only actual gaps in a
+//! spaced pattern require individual tile placement.
 
 use super::{clip_textured_rect, BackgroundRepeat, BackgroundSize, Rect, TextureCache};
 use std::sync::OnceLock;
@@ -98,44 +98,37 @@ pub(super) fn quad(
     {
         return None;
     }
-    let sampling = match repeat {
-        BackgroundRepeat::Repeat | BackgroundRepeat::Round => Sampling::Both,
-        BackgroundRepeat::RepeatX => Sampling::X,
-        BackgroundRepeat::RepeatY => Sampling::Y,
-        BackgroundRepeat::NoRepeat => Sampling::Clamp,
-        BackgroundRepeat::Space => return None,
-    };
-    let axis = |length: f32, tile: f32, fraction: f32, shift: f32, wrap: bool| {
-        // Round: the tile is rescaled to fit a whole number of times, then positioned like any
-        // repeating tile, so `background-position` is a phase (the tiles keep their count).
-        let (tile, count) = if repeat == BackgroundRepeat::Round {
-            let count = (length / tile).round().max(1.0);
-            (length / count, count)
-        } else {
-            (tile, length / tile)
-        };
-        let start = (length - tile) * fraction + shift;
+    let axis = |length: f32, tile: f32, fraction: f32, shift: f32, mut wrap: bool| {
+        // Percentages resolve before `round` changes the period. Only an axis
+        // with at least two `space` tiles ignores background-position.
+        let mut start = (length - tile) * fraction + shift;
+        let mut period = tile;
+        if repeat == BackgroundRepeat::Space {
+            match BackgroundRepeat::space_gap(length, tile) {
+                Some(0.0) => start = 0.0,
+                Some(_) => return None,
+                None => wrap = false,
+            }
+        } else if repeat == BackgroundRepeat::Round {
+            period = BackgroundRepeat::round_period(length, tile);
+        }
         if wrap {
-            let phase = (-start).rem_euclid(tile) / tile;
-            (0.0, length, phase, phase + count)
+            let phase = (-start).rem_euclid(period) / period;
+            // A single unshifted round tile clamps its outer edge texels.
+            let wraps = repeat != BackgroundRepeat::Round || period != length || phase != 0.0;
+            Some((0.0, length, phase, phase + length / period, wraps))
         } else {
-            (start, tile, 0.0, 1.0)
+            Some((start, tile, 0.0, 1.0, false))
         }
     };
-    let (x, width, left, right) = axis(
-        bounds.width,
-        w,
-        position.0,
-        offset.0,
-        matches!(sampling, Sampling::X | Sampling::Both),
-    );
-    let (y, height, top, bottom) = axis(
-        bounds.height,
-        h,
-        position.1,
-        offset.1,
-        matches!(sampling, Sampling::Y | Sampling::Both),
-    );
+    let (x, width, left, right, wrap_x) = axis(bounds.width, w, position.0, offset.0, repeat.repeats_x())?;
+    let (y, height, top, bottom, wrap_y) = axis(bounds.height, h, position.1, offset.1, repeat.repeats_y())?;
+    let sampling = match (wrap_x, wrap_y) {
+        (true, true) => Sampling::Both,
+        (true, false) => Sampling::X,
+        (false, true) => Sampling::Y,
+        (false, false) => Sampling::Clamp,
+    };
     let rect = Rect::new(bounds.x + x, bounds.y + y, width, height);
     let uv = [left, top, right, bottom];
     if !rect.x.is_finite() || !rect.y.is_finite() || !uv.iter().all(|n| n.is_finite()) {
@@ -185,27 +178,64 @@ mod tests {
         assert!((uv[1] - 8.0 / 11.0).abs() < 1e-5, "{uv:?}");
     }
 
-    /// `round` rescales the tile to a whole count (7 across, 7 down here) and then positions it like a
-    /// repeating tile: the position is a phase, the count stays.
+    /// Chrome 159 paints this 17x11 background from a 17.140625x11.421875 tile.
+    /// The percentage position is resolved on the original 17x11 size.
     #[test]
-    fn round_keeps_its_count_and_takes_the_position_as_a_phase() {
-        let tile_w = 120.0 / 7.0;
+    fn round_uses_the_layout_grid_and_preserves_the_original_position() {
+        let (tile_w, tile_h) = (17.140625, 11.421875);
         let (_, uv, sampling) =
             quad(BOX(), &size(17.0, 11.0), (0.0, 0.0), (5.0, 3.0), BackgroundRepeat::Round, (6.0, 4.0)).unwrap();
         assert_eq!(sampling, Sampling::Both);
         let phase = (tile_w - 5.0) / tile_w;
         assert!((uv[0] - phase).abs() < 1e-5, "{uv:?}");
-        assert!((uv[2] - uv[0] - 7.0).abs() < 1e-4, "seven tiles across: {uv:?}");
-        assert!((uv[3] - uv[1] - 7.0).abs() < 1e-4, "seven tiles down: {uv:?}");
-        // With no position the phase is zero, as before.
+        assert!((uv[2] - uv[0] - 120.0 / tile_w).abs() < 1e-5, "{uv:?}");
+        assert!((uv[3] - uv[1] - 80.0 / tile_h).abs() < 1e-5, "{uv:?}");
+        let (_, centered, _) =
+            quad(BOX(), &size(17.0, 11.0), (0.5, 0.5), (0.0, 0.0), BackgroundRepeat::Round, (6.0, 4.0)).unwrap();
+        assert!((centered[0] - (4.0 - 51.5 / tile_w)).abs() < 1e-5, "{centered:?}");
+        assert!((centered[1] - (4.0 - 34.5 / tile_h)).abs() < 1e-5, "{centered:?}");
+        // An integer fit keeps its exact count.
         let (_, uv0, _) =
-            quad(BOX(), &size(17.0, 11.0), (0.0, 0.0), (0.0, 0.0), BackgroundRepeat::Round, (6.0, 4.0)).unwrap();
-        assert_eq!((uv0[0], uv0[1]), (0.0, 0.0));
-        // Centred, an even count puts half a tile at the edge.
+            quad(BOX(), &size(40.0, 20.0), (0.0, 0.0), (0.0, 0.0), BackgroundRepeat::Round, (6.0, 4.0)).unwrap();
+        assert_eq!(uv0, [0.0, 0.0, 3.0, 4.0]);
         let even = Rect::new(0.0, 0.0, 100.0, 100.0);
         let (_, uvc, _) =
             quad(even, &size(50.0, 50.0), (0.5, 0.5), (0.0, 0.0), BackgroundRepeat::Round, (6.0, 4.0)).unwrap();
         assert!((uvc[0] - 0.5).abs() < 1e-5 && (uvc[2] - uvc[0] - 2.0).abs() < 1e-5, "{uvc:?}");
+    }
+
+    #[test]
+    fn space_only_positions_axes_that_cannot_fit_two_tiles() {
+        let tiles = super::super::background_tile_quads(
+            BOX(), &size(95.0, 23.0), (0.5, 1.0), (-3.25, 1.0), BackgroundRepeat::Space, 4.0, 4.0,
+        );
+        assert_eq!(tiles.len(), 3);
+        for (i, (rect, uv)) in tiles.iter().enumerate() {
+            assert_eq!((rect.x, rect.y, rect.width, rect.height), (19.25, 20.0 + 28.5 * i as f32, 95.0, 23.0));
+            assert_eq!(*uv, [0.0, 0.0, 1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn round_clamps_only_axes_covered_by_a_single_unshifted_tile() {
+        let area = Rect::new(0.0, 0.0, 117.0, 77.0);
+        let (rect, uv, mode) = quad(area, &size(64.0, 64.0), (0.0, 0.0), (0.0, 0.0), BackgroundRepeat::Round, (4.0, 4.0)).unwrap();
+        assert_eq!(mode, Sampling::X);
+        assert_eq!((rect.width, rect.height), (117.0, 77.0));
+        assert_eq!(uv, [0.0, 0.0, 2.0, 1.0]);
+        let (_, _, mode) = quad(area, &size(64.0, 64.0), (0.0, 0.0), (0.0, -3.5), BackgroundRepeat::Round, (4.0, 4.0)).unwrap();
+        assert_eq!(mode, Sampling::Both);
+    }
+
+    #[test]
+    fn space_uses_layout_units_for_the_gap() {
+        let area = Rect::new(0.0, 0.0, 117.0, 77.0);
+        let tiles = rustkit_layout::background_tiles(
+            area, &size(14.0, 14.0), (0.5, 0.5), (-3.25, 1.0), BackgroundRepeat::Space, 4.0, 4.0,
+        );
+        assert_eq!(tiles.len(), 40);
+        // Five pixels split between seven gaps give 45/64 px per gap.
+        assert_eq!((tiles[1].x, tiles[8].y), (14.703125, 15.75));
     }
 
     /// repeat-x wraps only x: y is one clamped tile at its position.
