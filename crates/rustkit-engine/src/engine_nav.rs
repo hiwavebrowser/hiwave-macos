@@ -762,11 +762,6 @@ impl Engine {
             return Ok(());
         }
 
-        // The page is this URL's from here on: the shield's per-site exceptions key on it, and a
-        // redirect may have moved it to another site. The outgoing document's last requests are
-        // judged by the new site's rule too.
-        self.loader.top_level_committed(&url);
-
         // A server's error page is a page: the body of a 403 or a 404 is
         // shown like any other document. Only an error response with
         // nothing in it fails the navigation.
@@ -894,6 +889,9 @@ impl Engine {
         view.summarize_relayouts_for_navigation();
         view.url = Some(url.clone());
         view.document = Some(document.clone());
+        // The page is this URL's from here on (after redirects): the shield's per-site exceptions
+        // key on it. Not earlier: a load that fails or is superseded leaves the old page shown.
+        self.loader.top_level_committed(&url);
         console_log::doc(
             "document-replace",
             &format!("url={}", console_log::brief_url(url.as_str())),
