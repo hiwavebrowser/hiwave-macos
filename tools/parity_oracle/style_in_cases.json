@@ -1319,6 +1319,36 @@
    "name": "Object.getOwnPropertyNames inline",
    "kind": "form",
    "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.getOwnPropertyNames(s).join(',')"
+  },
+  {
+   "name": "computed Object.keys has transform and 0",
+   "kind": "form",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.keys(c); [k.indexOf('transform') >= 0, k.indexOf('0') >= 0, k.indexOf('background-color') >= 0, k.length > c.length].join(',')"
+  },
+  {
+   "name": "rule Object.keys has transform, cssText",
+   "kind": "form",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.keys(r); [k.indexOf('transform') >= 0, k.indexOf('cssText') >= 0, k.indexOf('0'), k.indexOf('1'), k.indexOf('2')].join(',')"
+  },
+  {
+   "name": "inline getOwnPropertyDescriptor transform",
+   "kind": "form",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, 'transform'); x ? [typeof x.value, x.writable, x.enumerable, x.configurable, typeof x.get].join(',') : 'none'"
+  },
+  {
+   "name": "inline getOwnPropertyDescriptor background-color",
+   "kind": "form",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, 'background-color'); x ? [typeof x.value, x.writable, x.enumerable, x.configurable].join(',') : 'none'"
+  },
+  {
+   "name": "inline getOwnPropertyDescriptor 0",
+   "kind": "form",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, '0'); x ? [x.value, x.writable, x.enumerable, x.configurable].join(',') : 'none'"
+  },
+  {
+   "name": "inline own names include dashed",
+   "kind": "form",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.getOwnPropertyNames(s); [k.indexOf('background-color') >= 0, k.indexOf('cssFloat') >= 0, k.indexOf('float') >= 0, k.indexOf('webkitTransform') >= 0, k.indexOf('WebkitTransform') >= 0].join(',')"
   }
  ]
 }

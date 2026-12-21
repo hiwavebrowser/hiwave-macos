@@ -2,17 +2,19 @@
 // names on style declarations (style_in_cases.json), in the pinned Chromium.
 // The engine is tested against these answers (crates/rustkit-bindings,
 // style_in_tests). With --write it also stores Chromium's CSS property names
-// (every property accessor on the prototype chain, as its dashed name), which the test
+// (the declaration's own property names, as dashed names), which the test
 // uses to tell a CSS property from any other name.
 //
 //   node style_in_log.mjs            print
 //   node style_in_log.mjs --write    print, and store in the case file
 import { readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { getDeterministicLaunchOptions } from './deterministic.mjs';
 
 const FILE = new URL('./style_in_cases.json', import.meta.url);
 const data = JSON.parse(readFileSync(FILE, 'utf8'));
-const browser = await chromium.launch();
+// The pinned Chrome for Testing (PARITY_CHROME_PATH), not Playwright's bundled build.
+const browser = await chromium.launch(getDeterministicLaunchOptions({ requirePinned: true }));
 console.log('chrome ' + browser.version());
 const page = await browser.newPage();
 for (const c of data.cases) {
@@ -23,17 +25,13 @@ for (const c of data.cases) {
   console.log(c.name + ': ' + c.chrome);
 }
 await page.setContent(data.page);
-// Every CSS property Chromium exposes, as its dashed name: the accessors on
-// the prototype chain, each camel-cased or webkit-cased name turned back.
+// Every CSS property Chromium exposes, as its dashed name. They are own properties of each declaration
+// (camel-cased and webkit-cased; the prototype has only the IDL attributes), each turned back.
 const names = await page.evaluate(() => {
-  const skip = new Set(['cssText', 'length', 'parentRule', 'cssFloat']);
   const out = new Set();
-  for (let p = Object.getPrototypeOf(document.body.style); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    for (const n of Object.getOwnPropertyNames(p)) {
-      const d = Object.getOwnPropertyDescriptor(p, n);
-      if (!d || typeof d.get !== 'function' || skip.has(n)) continue;
-      out.add(n.includes('-') ? n : n.replace(/^webkit(?=[A-Z])/, 'Webkit').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
-    }
+  for (const n of Object.getOwnPropertyNames(document.body.style)) {
+    if (/^\d+$/.test(n) || n === 'cssFloat') continue;
+    out.add(n.includes('-') ? n : n.replace(/^webkit(?=[A-Z])/, 'Webkit').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
   }
   return [...out].sort();
 });
