@@ -226,10 +226,141 @@ impl<W: Word> Heap<W> {
         let slot = self.slot(object, index);
         // SAFETY: `slot` checked the index.
         unsafe { space::write(slot, value.bits()) };
+        let Some(target) = value.addr() else { return };
+        let active = self.active.borrow();
+        if active.contains(target) && !active.contains(object) {
+            let header = self.header_of(object);
+            if header & REMEMBERED == 0 {
+                // SAFETY: `object` is live, and its header is its first word.
+                unsafe { space::write(object, header | REMEMBERED) };
+                self.remembered.borrow_mut().push(object);
+            }
+        }
     }
 
     /// Collects the nursery: copies what the roots and the remembered set reach, promoting second survivors.
     pub fn scavenge(&self) {
-        todo!()
+        let from = self.active.borrow();
+        let mut to = self.idle.borrow_mut();
+        let mut pass = Scavenge {
+            heap: self,
+            from: &from,
+            to: &mut to,
+            promoted: Vec::new(),
+            copied_bytes: 0,
+            promoted_bytes: 0,
+        };
+        for root in self.roots.borrow_mut().iter_mut() {
+            *root = pass.forward(*root);
+        }
+        let mut remembered = self.remembered.take();
+        remembered.retain(|&object| pass.scan_old(object));
+        let mut scan = pass.to.start();
+        loop {
+            if scan < pass.to.top() {
+                scan = pass.scan(scan).0;
+            } else if let Some(object) = pass.promoted.pop() {
+                if pass.scan_old(object) {
+                    remembered.push(object);
+                }
+            } else {
+                break;
+            }
+        }
+        let (copied, promoted) = (pass.copied_bytes, pass.promoted_bytes);
+        self.remembered.replace(remembered);
+
+        let mut counters = self.counters.get();
+        counters.collections_young += 1;
+        counters.bytes_copied += copied;
+        counters.bytes_promoted += promoted;
+        counters.peak_survivor_bytes = counters.peak_survivor_bytes.max(copied + promoted);
+        self.counters.set(counters);
+
+        drop((from, to));
+        self.active.swap(&self.idle);
+        let mut idle = self.idle.borrow_mut();
+        idle.reset();
+        if self.config.stress != 0 {
+            idle.fill(POISON);
+        }
+    }
+}
+
+/// One scavenge.
+struct Scavenge<'a, W: Word> {
+    heap: &'a Heap<W>,
+    from: &'a Space,
+    to: &'a mut Space,
+    /// Promoted objects whose slots are not forwarded yet.
+    promoted: Vec<u64>,
+    copied_bytes: u64,
+    promoted_bytes: u64,
+}
+
+impl<W: Word> Scavenge<'_, W> {
+    /// `value`, pointing at the object's new place if the object was in the nursery. Moves it on first sight.
+    fn forward(&mut self, value: W) -> W {
+        let Some(old) = value.addr() else { return value };
+        if !self.from.contains(old) {
+            return value;
+        }
+        // SAFETY: a pointer in a root or a live object's slot is to an object that was live when this scavenge
+        // began, so `old` is its header or the forwarding word this scavenge wrote over it.
+        let word = unsafe { space::read(old) };
+        if word & FORWARDED != 0 {
+            let new = word & !FORWARDED;
+            // SAFETY: the forwarding word holds the address of the finished copy.
+            return W::pointer(header_kind(unsafe { space::read(new) }), new);
+        }
+        let words = HEADER_WORDS + header_slots(word);
+        let (new, header) = if word & AGED != 0 {
+            let new = self.heap.bump_old(words);
+            self.promoted.push(new);
+            self.promoted_bytes += words as u64 * 8;
+            (new, word & !AGED)
+        } else {
+            let new = self.to.bump(words).expect("survivors fit: both semispaces are the same size");
+            self.copied_bytes += words as u64 * 8;
+            (new, word | AGED)
+        };
+        // SAFETY: `old` is `words` words long, `new` is `words` fresh words in another space.
+        unsafe {
+            space::write(new, header);
+            for i in 1..words as u64 {
+                space::write(new + i * 8, space::read(old + i * 8));
+            }
+            space::write(old, new | FORWARDED);
+        }
+        W::pointer(header_kind(header), new)
+    }
+
+    /// Forwards every slot of a moved or old object. Returns the address after it, and whether it still points
+    /// into the nursery.
+    fn scan(&mut self, object: u64) -> (u64, bool) {
+        // SAFETY: `object` is a copy this scavenge made or a remembered old object, so it starts with a header.
+        let slots = header_slots(unsafe { space::read(object) });
+        let end = object + (HEADER_WORDS + slots) as u64 * 8;
+        let mut young = false;
+        let mut slot = object + HEADER_WORDS as u64 * 8;
+        while slot < end {
+            // SAFETY: `slot` is inside the object, and slots always hold the bits of a `W`.
+            let value = self.forward(W::from_bits(unsafe { space::read(slot) }));
+            unsafe { space::write(slot, value.bits()) };
+            young |= value.addr().is_some_and(|addr| self.to.contains(addr));
+            slot += 8;
+        }
+        (end, young)
+    }
+
+    /// Scans an old object and sets its `REMEMBERED` bit to whether it still points into the nursery.
+    fn scan_old(&mut self, object: u64) -> bool {
+        let young = self.scan(object).1;
+        // SAFETY: as in `scan`.
+        unsafe {
+            let header = space::read(object) & !REMEMBERED;
+            space::write(object, if young { header | REMEMBERED } else { header });
+        }
+        young
     }
 }

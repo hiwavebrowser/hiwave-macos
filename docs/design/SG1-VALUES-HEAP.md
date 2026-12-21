@@ -107,8 +107,9 @@ through `callee`).
 ## 6. Write barriers and the remembered set
 
 Generational: an old-to-young pointer store must be recorded. Barrier = after storing a heap pointer into an object
-field, if the holder is in old space and the stored object is in the nursery, push the slot address into the
-remembered set (deduplicated by a per-page card byte; OPEN: card table vs. slot buffer, measure with the counters).
+field, if the holder is in old space and the stored object is in the nursery, push the holder into the remembered set
+(deduplicated by a header bit; a scavenge scans the whole holder). OPEN: a store into a large old array rescans all of
+it, so compare with a card table or slot buffer once the counters show that cost.
 Rules: every store of a Value into a heap object goes through one `Heap::store` entry (so there is one place to
 audit); the interpreter and later tiers call it, never write fields raw. Stores of immediates skip the barrier.
 Compaction updates remembered slots.

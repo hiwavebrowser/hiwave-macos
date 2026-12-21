@@ -121,7 +121,7 @@ impl WorkCounters {
         let mut out = String::new();
         let _ = write!(
             out,
-            "{{\"bytecode_ops\":{},\"calls\":{},\"opcodes\":{},\"ic_hits\":{},\"ic_misses\":{},\"ic_by_site\":{},\"gc_allocations\":{},\"gc_allocated_bytes\":{},\"gc_collections\":{},\"gc_survivor_bytes\":{},\"gc_peak_survivor_bytes\":{}}}",
+            "{{\"bytecode_ops\":{},\"calls\":{},\"opcodes\":{},\"ic_hits\":{},\"ic_misses\":{},\"ic_by_site\":{},\"gc_allocations\":{},\"gc_allocated_bytes\":{},\"gc_collections\":{},\"gc_survivor_bytes\":{},\"gc_peak_survivor_bytes\":{}",
             self.bytecode_ops,
             self.calls,
             map_to_json(&self.opcodes),
@@ -134,12 +134,22 @@ impl WorkCounters {
             self.gc.survivor_bytes,
             self.gc.peak_survivor_bytes,
         );
+        let _ = write!(
+            out,
+            ",\"gc_collections_young\":{},\"gc_collections_old\":{},\"gc_bytes_copied\":{},\"gc_bytes_promoted\":{},\"gc_bytes_swept\":{},\"gc_bytes_traced\":{}}}",
+            self.gc.collections_young,
+            self.gc.collections_old,
+            self.gc.bytes_copied,
+            self.gc.bytes_promoted,
+            self.gc.bytes_swept,
+            self.gc.bytes_traced,
+        );
         out
     }
 }
 
 /// The `schema` of a [`BenchRecord`]. 2 added the `gc_*` fields from `gc_collections_young` on; none changed.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// One JSONL benchmark result record emitted by an engine harness.
 #[derive(Debug, Clone, PartialEq)]
