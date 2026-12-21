@@ -91,6 +91,15 @@ class LanesYieldToGate(unittest.TestCase):
         p = self.queue / "lanes" / "lanes.log"
         return p.read_text() if p.exists() else ""
 
+    def test_no_lane_job_starts_while_the_smokes_window_holds_gate_smoke(self):
+        share = self.tmp / "share"
+        share.mkdir()
+        (share / "gate.smoke").write_text("smoke-rw #2085 since 2026-12-21 07:46:39 pid %d\n" % self.live_runner())
+        self.start()
+        self.assertFalse(self.started(8), "a lane job started while the smoke's real window held gate.smoke")
+        (share / "gate.smoke").unlink()
+        self.assertTrue(self.started(15), "the lane job did not start after gate.smoke came down")
+
     def test_no_lane_job_starts_while_a_gate_runs_and_one_starts_when_it_ends(self):
         self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate256")
         (self.queue / "done" / "a-gate256.log").write_text("[2026-12-18 11:19:47] START a-gate256\n")

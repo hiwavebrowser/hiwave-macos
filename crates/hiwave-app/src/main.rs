@@ -12,13 +12,6 @@ mod import;
 mod platform;
 
 use std::sync::{Arc, Mutex};
-// Used only by the WRY-content IPC/nav block, which is compiled out of the
-// macOS build (non-macOS only). Deleting this as an "unused import" breaks
-// that build with E0433 at the two should_block call sites: a green macOS
-// build says nothing about a cfg arm your target omits. Gate must match
-// those sites, not the default target.
-#[cfg(not(target_os = "macos"))]
-use hiwave_shield::ResourceType;
 use muda::{Menu, MenuEvent};
 use platform::get_platform_manager;
 #[cfg(target_os = "macos")]
@@ -31,14 +24,11 @@ use tao::{
 };
 use tracing::{error, info, trace, warn};
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
-use wry::{Rect, WebView, WebViewBuilder};
 
 /// Default height of the chrome top bar area (workspace + tabs + toolbar)
 const CHROME_HEIGHT_DEFAULT: u32 = 104;
 /// Small expansion for tab actions panel
 const CHROME_HEIGHT_SMALL: u32 = 148;
-/// Expanded height for chrome UI overlays
-const CHROME_HEIGHT_EXPANDED: u32 = 460;
 /// Default height of the shelf (hidden)
 const SHELF_HEIGHT_DEFAULT: u32 = 0;
 /// Expanded height when command palette/shelf is open
@@ -46,7 +36,7 @@ const SHELF_HEIGHT_EXPANDED: u32 = 280;
 const SIDEBAR_WIDTH: f64 = 220.0;
 /// While a content load is in progress the loop wakes this soon after each
 /// slice, so the load keeps its pace and tao still takes events in between.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 const LOAD_WAKE: std::time::Duration = std::time::Duration::from_millis(1);
 
 mod ipc;
@@ -54,31 +44,26 @@ mod state;
 mod webview;
 mod window_stall;
 
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 mod page_dialog;
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 mod webview_rustkit;
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 use hiwave_shield_intercept as shield_adapter;
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
-mod webview_rustkit_chrome;
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 mod devtools_panel;
 
-/// Run `$body` with the RustKit content view bound to `$view` and give
-/// `true`; give `false` for WebKit content, whose Inspector is the injected
-/// script (`ui/inspector_inject.js`).
+/// Run `$body` with the RustKit content view bound to `$view` and give `true`.
 macro_rules! with_rustkit_content {
     ($content:expr, $view:ident => $body:expr) => {{
-        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+        #[cfg(target_os = "macos")]
         let handled = match *$content {
             UnifiedContentWebView::RustKit(ref $view) => {
                 $body;
                 true
             }
-            _ => false,
         };
-        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+        #[cfg(not(target_os = "macos"))]
         let handled = false;
         handled
     }};
@@ -87,13 +72,12 @@ macro_rules! with_rustkit_content {
 mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
-mod chrome_webview_enum;
 mod chrome_state;
 mod tab_shortcuts;
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 mod tab_views;
 
-use content_webview_trait::ContentWebViewOps;
+use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]
 use content_webview_enum::ContentWebView as UnifiedContentWebView;
 
@@ -369,9 +353,7 @@ enum UserEvent {
     InspectorConsoleEval { code: String },
 }
 
-/// The browser chrome's view: a RustKit view by default on macOS (CH3.A2,
-/// CH3.A5a); the WebKit view with `HIWAVE_RUSTKIT_CHROME=0`. The app only runs script in it and
-/// places it.
+/// The browser chrome's view (RustKit). The app only runs script in it and places it.
 trait ChromeUi {
     /// Run `js` in the chrome's document, without waiting for its value.
     fn eval(&self, js: &str) -> Result<(), String>;
@@ -379,14 +361,13 @@ trait ChromeUi {
     fn place(&self, rect: Rect);
     /// Route the keyboard to the chrome (the window's first responder),
     /// after a shortcut's script focused one of its fields: the address
-    /// bar, find, the command palette. The WebKit view: nothing, as before.
+    /// bar, find, the command palette.
     fn take_keyboard(&self) {}
     /// The page column (x, y, width, height, in points) the chrome must
     /// leave to the page below it, in a `width` x `height` window (CH3.A3).
-    /// The WebKit view: nothing, as before.
     fn compose(&self, _width: f64, _height: f64, _hole: (f64, f64, f64, f64)) {}
     /// Stay the frontmost of the window's views, over panels built after
-    /// it (CH3.A3b). The WebKit view: nothing, as before.
+    /// it (CH3.A3b).
     fn keep_on_top(&self) {}
     /// Tell the chrome one piece of its state (CH3.A10): `key` is what
     /// chrome.html's `__hiwaveApplyState` applies (`tabs`, `url`, ...),
@@ -402,39 +383,24 @@ trait ChromeUi {
     fn flush_state(&self) {}
 }
 
-impl ChromeUi for WebView {
-    fn eval(&self, js: &str) -> Result<(), String> {
-        wry::WebView::evaluate_script(self, js).map_err(|e| e.to_string())
-    }
-
-    fn place(&self, rect: Rect) {
-        let _ = wry::WebView::set_bounds(self, rect);
-    }
-}
-
-/// The chrome's view as built: RustKit by default (macOS, content thread
-/// on; CH3.A2, CH3.A5a), or WebKit with `HIWAVE_RUSTKIT_CHROME=0`.
+/// The chrome's view (RustKit on macOS; WRY fallback retired).
 enum ChromeView {
-    WebKit(WebView),
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     RustKit(webview_rustkit::RustKitView),
 }
 
 /// A panel's view: the shelf, the Inspector and the settings window (CH3.A4).
-/// The same two backends as the chrome, and the app does the same two
-/// things with them: run script in them and place them. Only the chrome
-/// has a composition region (`compose`); a panel has none.
+/// Only the chrome has a composition region (`compose`); a panel has none.
 type PanelView = ChromeView;
 
 /// How many scripts a panel that is not built yet keeps for when it is
 /// (CH3.A4b). Past it the oldest go: a panel shows what it was last told.
 const LAZY_PANEL_HELD_MAX: usize = 256;
 
-/// A panel's view, built when the panel first opens (CH3.A4b): with
-/// the RustKit chrome the shelf and the Inspector were RustKit views
-/// from launch, two engine threads and ~40 MB for panels most sessions never
-/// open. Once built it stays, hidden when the panel closes. With
-/// `HIWAVE_RUSTKIT_CHROME=0` the WebKit view is built at launch (`built`).
+/// A panel's view, built when the panel first opens (CH3.A4b): the shelf
+/// and the Inspector are RustKit views built lazily so sessions that never
+/// open them pay zero engine threads and ~40 MB less memory. Once built it
+/// stays, hidden when the panel closes.
 struct LazyPanel<V = PanelView> {
     view: std::cell::OnceCell<V>,
     /// Scripts run on it before it was built, oldest first.
@@ -445,7 +411,8 @@ struct LazyPanel<V = PanelView> {
 }
 
 impl<V: ChromeUi> LazyPanel<V> {
-    /// A panel whose view is built now (the WebKit panels).
+    /// A panel whose view is already built (used by LazyPanel unit tests).
+    #[cfg(test)]
     fn built(view: V, html: &'static str, name: &'static str) -> Self {
         let panel = Self::deferred(html, name);
         let _ = panel.view.set(view);
@@ -550,12 +517,11 @@ fn log_ipc(what: &str, body: &str) {
 }
 
 /// `HIWAVE_RUSTKIT_CHROME_EVAL`, the script the real-window checks run in
-/// the RustKit chrome once it boots: only with the RustKit chrome and
-/// `HIWAVE_TEST_HOOKS=1` as well (#907 R1 nit 2), so a release build does
-/// not run a script from the environment in the privileged chrome.
-#[cfg_attr(not(all(target_os = "macos", feature = "rustkit")), allow(dead_code))]
-fn chrome_boot_eval(flag_on: bool, test_hooks: Option<&str>, eval: Option<String>) -> Option<String> {
-    (flag_on && test_hooks == Some("1"))
+/// the RustKit chrome once it boots: only with `HIWAVE_TEST_HOOKS=1`
+/// (#907 R1 nit 2), so a release build does not run a script from the
+/// environment in the privileged chrome.
+fn chrome_boot_eval(test_hooks: Option<&str>, eval: Option<String>) -> Option<String> {
+    (test_hooks == Some("1"))
         .then_some(eval)
         .flatten()
         .filter(|js| !js.is_empty())
@@ -564,16 +530,14 @@ fn chrome_boot_eval(flag_on: bool, test_hooks: Option<&str>, eval: Option<String
 impl ChromeUi for ChromeView {
     fn eval(&self, js: &str) -> Result<(), String> {
         match self {
-            ChromeView::WebKit(view) => view.eval(js),
-            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+            #[cfg(target_os = "macos")]
             ChromeView::RustKit(view) => view.wry_evaluate_script(js),
         }
     }
 
     fn place(&self, rect: Rect) {
         match self {
-            ChromeView::WebKit(view) => view.place(rect),
-            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+            #[cfg(target_os = "macos")]
             ChromeView::RustKit(view) => {
                 let _ = view.wry_set_bounds(rect);
             }
@@ -581,15 +545,16 @@ impl ChromeUi for ChromeView {
     }
 
     fn take_keyboard(&self) {
-        #[cfg(all(target_os = "macos", feature = "rustkit"))]
-        if let ChromeView::RustKit(view) = self {
-            view.grab_keyboard();
-        }
+        #[cfg(target_os = "macos")]
+        let ChromeView::RustKit(view) = self;
+        #[cfg(target_os = "macos")]
+        view.grab_keyboard();
     }
 
     fn compose(&self, width: f64, height: f64, hole: (f64, f64, f64, f64)) {
-        #[cfg(all(target_os = "macos", feature = "rustkit"))]
-        if let ChromeView::RustKit(view) = self {
+        #[cfg(target_os = "macos")]
+        {
+            let ChromeView::RustKit(view) = self;
             view.compose_region(width, height, rustkit_viewhost::RegionRect::new(hole.0, hole.1, hole.2, hole.3));
             // CH3.A3c: the transparent chrome document paints the body's colour
             // down to the page column's top (chrome.html, `.rustkit-page-band`);
@@ -608,7 +573,7 @@ impl ChromeUi for ChromeView {
                 }
             }
         }
-        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+        #[cfg(not(target_os = "macos"))]
         let _ = (width, height, hole);
     }
 
@@ -618,8 +583,9 @@ impl ChromeUi for ChromeView {
     /// The panels are inside the chrome's hole, so they still show and
     /// take the pointer wherever the chrome paints nothing.
     fn keep_on_top(&self) {
-        #[cfg(all(target_os = "macos", feature = "rustkit"))]
-        if let ChromeView::RustKit(view) = self {
+        #[cfg(target_os = "macos")]
+        {
+            let ChromeView::RustKit(view) = self;
             if rustkit_viewhost::raise_raw_view_to_front(view.host_view_raw()) {
                 info!("RustKit chrome raised over a panel");
             }
@@ -629,15 +595,12 @@ impl ChromeUi for ChromeView {
 
 impl ChromeView {
     /// Whether the RustKit chrome's frame on screen paints over the page
-    /// column (an open popup; CH3.A3b). Always false for the WebKit chrome.
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    /// column (an open popup; CH3.A3b).
+    #[cfg(target_os = "macos")]
     fn has_overlays(&self) -> bool {
-        match self {
-            ChromeView::RustKit(view) => view.region_has_overlays(),
-            ChromeView::WebKit(_) => false,
-        }
+        let ChromeView::RustKit(view) = self;
+        view.region_has_overlays()
     }
-
 }
 
 /// The chrome document's helper for a click on the page while one of its
@@ -652,70 +615,6 @@ window.__hiwaveOutsideClick = function () {
 };
 "#;
 
-/// The chrome is a RustKit view (CH3.A2), the default on macOS since
-/// CH3.A5a; `HIWAVE_RUSTKIT_CHROME=0` keeps the WebKit chrome. Needs the
-/// content thread, which is where a RustKit view's IPC arrives from, so
-/// `HIWAVE_CONTENT_THREAD=0` also gives the WebKit chrome.
-fn rustkit_chrome_enabled() -> bool {
-    cfg!(all(target_os = "macos", feature = "rustkit"))
-        && rustkit_chrome_flag(std::env::var("HIWAVE_RUSTKIT_CHROME").ok().as_deref())
-        && rustkit_engine::content_thread_enabled()
-}
-
-/// What `HIWAVE_RUSTKIT_CHROME` asks for (`None` when unset): on unless
-/// it is `0`, `false` or `off` (CH3.A5a, the escape hatch).
-fn rustkit_chrome_flag(value: Option<&str>) -> bool {
-    !matches!(
-        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-        Some("0" | "false" | "off")
-    )
-}
-
-/// The startup line naming the chrome backend (CH3.A5a).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn chrome_backend_line(rustkit_build: bool, flag: Option<&str>, content_thread: bool) -> String {
-    if !rustkit_build {
-        "Chrome: WebKit (no RustKit in this build)".to_string()
-    } else if !rustkit_chrome_flag(flag) {
-        "Chrome: WebKit (HIWAVE_RUSTKIT_CHROME=0)".to_string()
-    } else if !content_thread {
-        "Chrome: WebKit (the RustKit chrome needs the content thread; HIWAVE_CONTENT_THREAD is off)".to_string()
-    } else {
-        "Chrome: RustKit (default; HIWAVE_RUSTKIT_CHROME=0 for the WebKit chrome)".to_string()
-    }
-}
-
-#[cfg(test)]
-mod rustkit_chrome_flag_tests {
-    use super::rustkit_chrome_flag;
-
-    /// CH3.A5a: the RustKit chrome is the default; unset or empty is on.
-    #[test]
-    fn the_rustkit_chrome_is_on_when_the_variable_is_unset() {
-        assert!(rustkit_chrome_flag(None));
-        assert!(rustkit_chrome_flag(Some("")));
-        assert!(rustkit_chrome_flag(Some("1")));
-        assert!(rustkit_chrome_flag(Some("on")));
-    }
-
-    /// CH3.A5a: `0`, `false` or `off` keep the WebKit chrome (the escape hatch).
-    #[test]
-    fn zero_false_or_off_keep_the_webkit_chrome() {
-        for v in ["0", "false", "off", "FALSE", "Off", " 0 "] {
-            assert!(!rustkit_chrome_flag(Some(v)), "{v:?} must turn the RustKit chrome off");
-        }
-    }
-
-    #[test]
-    fn the_startup_line_names_the_chrome_backend() {
-        use super::chrome_backend_line;
-        assert!(chrome_backend_line(true, None, true).starts_with("Chrome: RustKit"));
-        assert!(chrome_backend_line(true, Some("0"), true).starts_with("Chrome: WebKit (HIWAVE_RUSTKIT_CHROME=0)"));
-        assert!(chrome_backend_line(true, None, false).contains("content thread"));
-        assert!(chrome_backend_line(false, None, true).starts_with("Chrome: WebKit"));
-    }
-}
-
 /// Whether the main window shows its pages: not while it is minimised or hidden. (A window fully
 /// covered by others still counts as shown: tao 0.31 reports no occlusion.)
 fn window_shows_pages(window_visible: bool, minimized: bool) -> bool {
@@ -724,16 +623,14 @@ fn window_shows_pages(window_visible: bool, minimized: bool) -> bool {
 
 /// Tell the RustKit pages of the main window (the chrome and the content page) whether the window
 /// shows them (`PageCmd::SetVisible`). Each view sends only when its answer changes.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn sync_page_visibility(window: &tao::window::Window, chrome: &ChromeView, content: &UnifiedContentWebView) {
     let shown = window_shows_pages(window.is_visible(), window.is_minimized());
     let mut changed = false;
-    if let ChromeView::RustKit(chrome) = chrome {
-        changed |= chrome.set_page_visible(shown);
-    }
-    if let UnifiedContentWebView::RustKit(content) = content {
-        changed |= content.set_page_visible(shown);
-    }
+    let ChromeView::RustKit(chrome) = chrome;
+    changed |= chrome.set_page_visible(shown);
+    let UnifiedContentWebView::RustKit(content) = content;
+    changed |= content.set_page_visible(shown);
     if changed {
         info!(shown, "Main window pages visibility");
     }
@@ -753,7 +650,7 @@ fn last_content_rect() -> Option<Rect> {
 /// MULTI-VIEW-TABS: a new tab's own content view, placed in the page column
 /// under the RustKit chrome. `None` when it cannot be built (the caller
 /// falls back to the shown view).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn build_tab_view(
     window: &tao::window::Window,
     chrome: &ChromeView,
@@ -765,9 +662,8 @@ fn build_tab_view(
     let bounds = rustkit_viewhost::Bounds::new(at.x as i32, at.y as i32, size.width as u32, size.height as u32);
     match webview_rustkit::RustKitView::content(window, bounds, shield.clone()) {
         Ok(view) => {
-            if let ChromeView::RustKit(ref chrome) = *chrome {
-                rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), view.host_view_raw());
-            }
+            let ChromeView::RustKit(ref chrome) = *chrome;
+            rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), view.host_view_raw());
             Some(Arc::new(UnifiedContentWebView::RustKit(Arc::new(view))))
         }
         Err(e) => {
@@ -780,7 +676,7 @@ fn build_tab_view(
 /// MULTI-VIEW-TABS: the chrome for a tab shown with its live view (no
 /// load): its address, title and back/forward state, as a load would have
 /// left them.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedContentWebView, chrome: &impl ChromeUi) {
     use crate::webview::IWebContent as _;
     let shown = if url == NEW_TAB_URL { "" } else { url };
@@ -790,16 +686,15 @@ fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedConte
     if let Some(title) = title {
         chrome_title(chrome, &title);
     }
-    if let UnifiedContentWebView::RustKit(ref view) = *content {
-        chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
-        chrome_loading(chrome, view.page_loading());
-    }
+    let UnifiedContentWebView::RustKit(ref view) = *content;
+    chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
+    chrome_loading(chrome, view.page_loading());
     sync_shield_to_chrome(state, chrome);
 }
 
 /// MULTI-VIEW-TABS: the find bar's count and query from the shown tab's
 /// answer (`None`: no matches to show).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn chrome_find_state(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>) {
     let json = find_state_json(state);
     let _ = chrome.eval(&format!("if(window.hiwaveChrome) {{ hiwaveChrome.updateFindState({json}); }}"));
@@ -807,7 +702,7 @@ fn chrome_find_state(chrome: &impl ChromeUi, state: Option<&tab_views::FindState
 
 /// MULTI-VIEW-TABS: the find bar as the shown tab left it: open with its
 /// query and count, or closed (section 4.4).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn chrome_find_bar(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>) {
     let json = find_state_json(state);
     let _ = chrome.eval(&format!(
@@ -815,7 +710,7 @@ fn chrome_find_bar(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>)
     ));
 }
 
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn find_state_json(state: Option<&tab_views::FindState>) -> serde_json::Value {
     state.map_or(serde_json::Value::Null, |s| {
         serde_json::json!({ "query": s.query, "count": s.count, "index": s.index, "case_sensitive": s.case_sensitive })
@@ -827,7 +722,7 @@ fn find_state_json(state: Option<&tab_views::FindState>) -> serde_json::Value {
 /// for web URLs only (VT1). Nothing is drawn. An inline page
 /// (`HIWAVE_CONTENT_THREAD=0`) loads a slice per wake and runs its timers
 /// once per `BACKGROUND_TURN`; a content-thread page runs itself.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn pump_background_tab(
     tab: hiwave_core::types::TabId,
     view: &webview_rustkit::RustKitView,
@@ -872,7 +767,7 @@ fn pump_background_tab(
 /// MULTI-VIEW-TABS: bring the shown view in line with the shell's active tab
 /// (a new view for a tab seen first, show and hide, drop the views of closed
 /// tabs) and give the view on screen. With the flag off, the one view.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn reconcile_tab_views(
     views: &std::cell::RefCell<tab_views::TabViews>,
     state: &Arc<Mutex<AppState>>,
@@ -926,7 +821,7 @@ const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElement
 /// [`html_with_bridge`]) into `view`, and make it an app-owned view first (CH3.A7): only
 /// these documents get `window.ipc` / `window.hiwaveChrome`. The content
 /// view is never passed here, so web pages have none of it.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn load_app_document(view: &webview_rustkit::RustKitView, document: &str) -> hiwave_core::HiWaveResult<()> {
     view.set_app_owned();
     view.load_html_internal(document)
@@ -935,7 +830,7 @@ fn load_app_document(view: &webview_rustkit::RustKitView, document: &str) -> hiw
 /// The chrome document for the RustKit chrome: the root element carries
 /// `data-rustkit-alpha`, which chrome.html's CSS uses to leave the body
 /// unpainted so the chrome surface is transparent over the page.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn rustkit_chrome_html() -> String {
     let html = chrome_html_with_bridge();
     match html.find("<html") {
@@ -973,7 +868,7 @@ fn html_with_bridge(html: &str, tail: &str) -> String {
 /// Which view an input event from the viewhost queue is for (CH3.A4): the
 /// RustKit chrome, one of the RustKit panels (by its index in `panels`), or
 /// the page.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InputRoute {
     Chrome,
@@ -981,7 +876,7 @@ enum InputRoute {
     Page,
 }
 
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn route_input(
     view: rustkit_viewhost::ViewId,
     chrome: Option<rustkit_viewhost::ViewId>,
@@ -1037,7 +932,7 @@ const PANEL_PROBE: &str = r#"
 /// or switches. The settings page posts `unlock_vault {password}`,
 /// `save_credential {url, username, password}` and the whole state export;
 /// the Inspector the console's code; the shelf search queries and URLs.
-#[cfg_attr(not(all(target_os = "macos", feature = "rustkit")), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn panel_ipc_log_line(panel: &str, body: &str) -> String {
     format!("panel={panel:?} cmd={} len={}", ipc_cmd(body), body.len())
 }
@@ -1047,7 +942,7 @@ fn panel_ipc_log_line(panel: &str, body: &str) -> String {
 /// level. A dead key's, an IME's, the accent popover's and the emoji
 /// picker's commits are typed text, password fields included; the same
 /// shapes-only rule as the panel IPC lines (#910).
-#[cfg_attr(not(all(target_os = "macos", feature = "rustkit")), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[cfg(target_os = "macos")]
 fn ime_input_log_line(input: &rustkit_viewhost::ImeInput) -> String {
     use rustkit_viewhost::ImeInput;
@@ -1066,7 +961,7 @@ fn ime_input_log_line(input: &rustkit_viewhost::ImeInput) -> String {
 /// and the value length), so nothing else the document put in it is
 /// logged.
 #[cfg_attr(
-    not(all(target_os = "macos", feature = "rustkit", any(debug_assertions, feature = "test-hooks"))),
+    not(all(target_os = "macos", any(debug_assertions, feature = "test-hooks"))),
     allow(dead_code)
 )]
 fn panel_probe_log_line(body: &str, selectors: &[&str]) -> Option<String> {
@@ -1119,18 +1014,12 @@ fn url_for_log(url: &str) -> std::borrow::Cow<'_, str> {
 
 /// Autofill's key for the content view (the active tab) and the view's
 /// current top-level URL as the app reads it from the view, never from the
-/// page. RustKit pages (macOS) have no autofill IPC path: `None`.
+/// page. RustKit pages have no WRY autofill IPC path: `None`.
 fn autofill_view_and_url(
-    state: &Arc<Mutex<AppState>>,
-    content: &UnifiedContentWebView,
+    _state: &Arc<Mutex<AppState>>,
+    _content: &UnifiedContentWebView,
 ) -> Option<(String, String)> {
-    #[allow(unreachable_patterns)]
-    let url = match content {
-        UnifiedContentWebView::Wry(v) => v.url().ok()?,
-        _ => return None,
-    };
-    let view = state.lock().ok()?.shell.get_active_tab()?.id.0.to_string();
-    Some((view, url))
+    None
 }
 
 /// A page URL for an info line (CH3.A6): whole only when IPC bodies are
@@ -1184,13 +1073,12 @@ fn panel_probe_script() -> String {
     String::new()
 }
 
-/// With the RustKit chrome (the default; CH3.A5a), a panel (the shelf, the Inspector, the
-/// settings window's page; CH3.A4) is a RustKit view in `window` at `rect`,
-/// loading `html` with the bridge first, as the WebKit view ran it. `None`
-/// otherwise: the caller builds the WebKit view, as before.
+/// Build a panel (the shelf, the Inspector, or the settings window's page;
+/// CH3.A4) as a RustKit view in `window` at `rect`, loading `html` with the
+/// bridge first.
 fn rustkit_panel(window: &tao::window::Window, rect: Rect, html: &str, name: &str) -> Option<PanelView> {
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
-    if rustkit_chrome_enabled() {
+    #[cfg(target_os = "macos")]
+    {
         let at = rect.position.to_logical::<f64>(1.0);
         let size = rect.size.to_logical::<f64>(1.0);
         // A hidden panel is 0 pt tall. Its surface is made 1 pt at least;
@@ -1210,15 +1098,18 @@ fn rustkit_panel(window: &tao::window::Window, rect: Rect, html: &str, name: &st
         panel.place(rect);
         return Some(panel);
     }
-    let _ = (window, rect, html, name);
-    None
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, rect, html, name);
+        None
+    }
 }
 
 /// One turn of a RustKit panel (CH3.A4), as the chrome's arm does for the
 /// chrome: its clock, its input, its `window.ipc` messages to `handle`
 /// (the WebKit view's handler), and a frame. The panel's input view, if it
 /// is a RustKit view.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn pump_rustkit_panel(
     panel: &PanelView,
     name: &str,
@@ -1228,9 +1119,7 @@ fn pump_rustkit_panel(
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
     dialog_wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<rustkit_viewhost::ViewId> {
-    let PanelView::RustKit(ref view) = *panel else {
-        return None;
-    };
+    let PanelView::RustKit(ref view) = *panel;
     view.process_events();
     // #1838 R2: a panel's alert, confirm or prompt (Settings' "Clear data")
     // as a sheet on the panel's own window.
@@ -1266,7 +1155,7 @@ fn pump_rustkit_panel(
 
 /// A RustKit panel that closed gives the keyboard back to the page (CH3.A4).
 /// A WebKit panel: nothing, as before.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView) {
     if let (Some(PanelView::RustKit(_)), UnifiedContentWebView::RustKit(page)) = (panel.get(), content) {
         page.grab_keyboard();
@@ -1519,9 +1408,9 @@ fn handle_chrome_ipc(
                 info!("Activate workspace response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                #[cfg(target_os = "macos")]
                 let per_tab = tab_views::view_per_tab_enabled();
-                #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                #[cfg(not(target_os = "macos"))]
                 let per_tab = false;
                 if per_tab {
                     // MULTI-VIEW-TABS: the workspace's tab is shown as a
@@ -2231,7 +2120,7 @@ fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 /// `UserEvent::Navigate` as the event loop handles it: the shown tab's view is the one that loads
 /// (MULTI-VIEW-TABS), then the content view navigates. The first one at startup is the restored
 /// session's tab.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn on_navigate(
     views: &std::cell::RefCell<tab_views::TabViews>,
     url: String,
@@ -2252,7 +2141,7 @@ fn on_navigate(
 }
 
 /// `UserEvent::NewTab` as the event loop handles it: the shown tab's view loads the start page.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn on_new_tab(
     views: &std::cell::RefCell<tab_views::TabViews>,
     state: &Arc<Mutex<AppState>>,
@@ -2306,9 +2195,9 @@ pub(crate) fn show_selected_tab_view(
 /// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
 /// (Chrome: a session area ends with its tab).
 pub(crate) fn tab_storage_closed(tab: u64) {
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     rustkit_engine::close_storage_tab(tab);
-    #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+    #[cfg(not(target_os = "macos"))]
     let _ = tab;
 }
 
@@ -2351,7 +2240,7 @@ fn internal_page_read(state: &Arc<Mutex<AppState>>, body: &str) -> String {
 
 /// Answer what the report page in the content view posted since the last
 /// turn ([`internal_page_read`]).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn serve_internal_page_reads(view: &webview_rustkit::RustKitView, state: &Arc<Mutex<AppState>>) {
     for (nav_id, body) in view.take_internal_reads() {
         view.answer_internal_read(nav_id, internal_page_read(state, &body));
@@ -2363,7 +2252,7 @@ fn serve_internal_page_reads(view: &webview_rustkit::RustKitView, state: &Arc<Mu
 /// ~50 events/s; the rest stay trace). One clock for both wheel paths, the
 /// window loop's and the content view's. Restores the diagnosability #100
 /// accidentally removed when the #95 diagnostic line was replaced with wiring.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn wheel_burst_started() -> bool {
     // `None` until the first wheel event: a clock started at that event made
     // the first burst of a session look like the middle of one, and it was
@@ -2383,7 +2272,7 @@ fn wheel_burst_started() -> bool {
 /// page let a right press through: Back, Forward and Reload, the items of
 /// WebKit's default menu on a page (the content view was WebKit before
 /// RustKit). Each item is a main-menu id, so the menu-event arm runs it.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn show_page_context_menu(view: &webview_rustkit::RustKitView, x: f32, y: f32) {
     use crate::webview::IWebContent as _;
     use muda::{ContextMenu as _, MenuItem, PredefinedMenuItem};
@@ -2407,14 +2296,14 @@ fn show_page_context_menu(view: &webview_rustkit::RustKitView, x: f32, y: f32) {
 /// `wheel_burst_started` for a wheel on `target`: the page's only. The
 /// h6 check reads the burst line after its first wheel over the page; a
 /// wheel over the RustKit chrome or a panel must not take it (#907 R1 nit 4).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn wheel_starts_burst(target: InputTarget) -> bool {
     target == InputTarget::Page && wheel_burst_started()
 }
 
 /// Which RustKit view an input event is for: the page, or the browser's
 /// own chrome (the RustKit chrome, CH3.A2; the default since CH3.A5a).
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputTarget {
     Page,
@@ -2429,7 +2318,7 @@ enum InputTarget {
 /// (CH3.A2 step 3b) so the RustKit chrome's input takes the same path.
 /// The chrome is not the page: the Inspector's element picker, a link's or
 /// a form's navigation and the keys that scroll are the page's only.
-#[cfg(all(target_os = "macos", feature = "rustkit"))]
+#[cfg(target_os = "macos")]
 fn dispatch_view_input(
     view: &webview_rustkit::RustKitView,
     target: InputTarget,
@@ -2685,10 +2574,10 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod accessibility_journey_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod inspector_page_tests;
 
 #[cfg(test)]
@@ -2704,30 +2593,30 @@ mod page_visibility_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod idle_page_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod clear_cookies_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod close_tab_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod startup_restore_tests;
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod tab_views_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod report_page_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod internal_nav_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod blank_data_nav_tests;
 
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod panel_tests {
     use super::*;
     use rustkit_viewhost::ViewId;
@@ -2780,7 +2669,7 @@ mod panel_tests {
 
     /// CH3.A3c: the RustKit chrome marks its root element with
     /// `data-rustkit-alpha`; chrome.html's transparent body and page band hang off it.
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_alpha_route_marks_the_chrome_root_element() {
         let alpha = rustkit_chrome_html();
@@ -2888,7 +2777,7 @@ mod panel_log_tests {
 // #918 R1 HOLD must-fix 2: input method text (a dead key's, an IME's, the
 // accent popover's, the emoji picker's; in a password field too) is never
 // logged, at any level: the variant and the size only.
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod ime_log_tests {
     use super::ime_input_log_line;
     use rustkit_viewhost::ImeInput;
@@ -2909,7 +2798,7 @@ mod ime_log_tests {
 
 // The real-window driver's h6 check reads "wheel burst started" from the app
 // log after the first wheel it sends to a freshly launched app.
-#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+#[cfg(all(test, target_os = "macos"))]
 mod wheel_burst_tests {
     use super::wheel_burst_started;
 
@@ -3260,11 +3149,10 @@ mod lazy_panel_tests {
     #[test]
     fn the_chrome_eval_hook_needs_the_test_hooks_switch() {
         let js = || Some("sendIpc('x')".to_string());
-        assert_eq!(chrome_boot_eval(true, None, js()), None, "flag on, no test hooks: not run");
-        assert_eq!(chrome_boot_eval(true, Some("0"), js()), None);
-        assert_eq!(chrome_boot_eval(false, Some("1"), js()), None, "flag off: not run");
-        assert_eq!(chrome_boot_eval(true, Some("1"), Some(String::new())), None);
-        assert_eq!(chrome_boot_eval(true, Some("1"), js()), js());
+        assert_eq!(chrome_boot_eval(None, js()), None, "no test hooks: not run");
+        assert_eq!(chrome_boot_eval(Some("0"), js()), None);
+        assert_eq!(chrome_boot_eval(Some("1"), Some(String::new())), None);
+        assert_eq!(chrome_boot_eval(Some("1"), js()), js());
     }
 }
 
@@ -3438,7 +3326,7 @@ fn main() {
     default_content_thread_on();
     // The window thread runs the page when the content thread is off: half its real stack is the
     // native-recursion budget (the 1 MiB fallback would throw on pages Chrome renders).
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     rustkit_engine::set_thread_native_stack_budget(Some(main_thread_stack_size() / 2));
     // Initialize logging with log compatibility. `RUST_LOG` selects the
     // level when it is set; otherwise info, as before.
@@ -3464,14 +3352,7 @@ fn main() {
         }
     );
     #[cfg(target_os = "macos")]
-    info!(
-        "{}",
-        chrome_backend_line(
-            cfg!(all(target_os = "macos", feature = "rustkit")),
-            std::env::var("HIWAVE_RUSTKIT_CHROME").ok().as_deref(),
-            rustkit_engine::content_thread_enabled(),
-        )
-    );
+    info!("Chrome: RustKit");
 
     // Initialize application state
     let state = match AppState::with_defaults() {
@@ -3483,6 +3364,17 @@ fn main() {
     };
 
     info!("Application state initialized");
+
+    // Attach persistent cookies to the shared content jar before any content
+    // view is built (PROFILE-PERSISTENCE phase 1, #1844).
+    #[cfg(target_os = "macos")]
+    {
+        let (data_dir, persist_cookies) = {
+            let s = state.lock().unwrap();
+            (s.config.data_dir.clone(), s.get_settings().persist_cookies)
+        };
+        webview_rustkit::init_cookie_profile(&data_dir, persist_cookies);
+    }
 
     // Track session start
     {
@@ -3587,32 +3479,11 @@ fn main() {
         size: LogicalSize::new(content_width, content_height).into(),
     };
 
-    let shelf_bounds = Rect {
-        position: LogicalPosition::new(
-            sidebar_width as i32,
-            (height - SHELF_HEIGHT_DEFAULT as f64) as i32,
-        )
-        .into(),
-        size: LogicalSize::new(content_width, SHELF_HEIGHT_DEFAULT as f64).into(),
-    };
-
-    // Inspector starts hidden (0 height)
-    let inspector_bounds = Rect {
-        position: LogicalPosition::new(
-            sidebar_width as i32,
-            (height - SHELF_HEIGHT_DEFAULT as f64 - INSPECTOR_HEIGHT_DEFAULT as f64) as i32,
-        )
-        .into(),
-        size: LogicalSize::new(content_width, INSPECTOR_HEIGHT_DEFAULT as f64).into(),
-    };
-
     // === CHROME WEBVIEW (created first, at top) ===
-    let chrome_state = Arc::clone(&state);
-    let chrome_proxy = proxy.clone();
-    let settings_proxy_for_handler = proxy.clone();
+    let chrome_ipc_proxy = proxy.clone();
+    let chrome_ipc_state = Arc::clone(&state);
 
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
-    let rustkit_chrome = if rustkit_chrome_enabled() {
+    let chrome_webview = {
         info!("RustKit chrome: the chrome is a RustKit view");
         let bounds = rustkit_viewhost::Bounds::new(
             chrome_bounds.position.to_logical::<f64>(1.0).x as i32,
@@ -3624,29 +3495,8 @@ fn main() {
             .expect("Failed to create the RustKit chrome view");
         load_app_document(&view, &rustkit_chrome_html())
             .expect("Failed to load the chrome into RustKit");
-        Some(ChromeView::RustKit(view))
-    } else {
-        None
+        ChromeView::RustKit(view)
     };
-    #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
-    let rustkit_chrome: Option<ChromeView> = None;
-    let chrome_ipc_proxy = proxy.clone();
-    let chrome_ipc_state = Arc::clone(&state);
-
-    let chrome_webview = if let Some(view) = rustkit_chrome { view } else { ChromeView::WebKit(WebViewBuilder::new()
-        .with_html(CHROME_HTML)
-        .with_devtools(cfg!(debug_assertions))
-        .with_clipboard(true)
-        .with_initialization_script(JS_BRIDGE)
-        .with_bounds(chrome_bounds)
-        .with_ipc_handler(move |message| {
-            // Logged here, not in the handler: the RustKit chrome logs its
-            // own (#907 R1 nit 1: once, without the body by default).
-            log_ipc("Chrome IPC", message.body());
-            handle_chrome_ipc(message.body(), &chrome_proxy, &chrome_state)
-        })
-        .build_as_child(&window)
-        .expect("Failed to create HiWave WebView")) };
 
     info!(
         "HiWave WebView created (full window, top bar height {}px)",
@@ -3654,19 +3504,6 @@ fn main() {
     );
 
     // === CONTENT WEBVIEW (created second, below chrome) ===
-    let _content_proxy = proxy.clone();
-    let _content_proxy2 = proxy.clone();
-    let _content_proxy3 = proxy.clone();
-    let _content_proxy4 = proxy.clone();
-    let content_proxy5 = proxy.clone();
-    let _content_proxy_new_window = proxy.clone();
-    let _content_proxy_downloads = proxy.clone();
-    let _content_proxy_downloads_complete = proxy.clone();
-    let _content_proxy_history = proxy.clone();
-    let _content_state = Arc::clone(&state);
-    let _content_state2 = Arc::clone(&state);
-    let _content_state_download_start = Arc::clone(&state);
-    let _content_state_download_complete = Arc::clone(&state);
     let initial_url = {
         let s = state.lock().unwrap();
         s.shell
@@ -3677,13 +3514,13 @@ fn main() {
     // The shield's blocked-request counter and the Settings "shield" switch
     // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
     // with MULTI-VIEW-TABS).
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     let content_shield = (
         Arc::new(std::sync::atomic::AtomicU64::new(0)),
         state.lock().unwrap().shield_switch(),
     );
     // RustKit content webview (macOS with rustkit feature, default)
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     let content_webview = {
         use webview_rustkit::RustKitView;
         use rustkit_viewhost::Bounds;
@@ -3721,279 +3558,8 @@ fn main() {
         UnifiedContentWebView::RustKit(Arc::new(rustkit_view))
     };
     
-    #[cfg(not(target_os = "macos"))]
-    let wry_content_webview = {
-        let content_proxy = _content_proxy;
-        let content_proxy2 = _content_proxy2;
-        let content_proxy3 = _content_proxy3;
-        let content_proxy4 = _content_proxy4;
-        let content_proxy_new_window = _content_proxy_new_window;
-        let content_proxy_downloads = _content_proxy_downloads;
-        let content_proxy_downloads_complete = _content_proxy_downloads_complete;
-        let content_proxy_history = _content_proxy_history;
-        let content_state = _content_state;
-        let content_state2 = _content_state2;
-        let content_state_download_start = _content_state_download_start;
-        let content_state_download_complete = _content_state_download_complete;
 
-        WebViewBuilder::new()
-        .with_html(ABOUT_HTML)
-        // Autofill helper at document start, top frame only, so its frozen
-        // `window.hiwaveAutofill` is in place before page script runs.
-        .with_initialization_script_for_main_only(AUTOFILL_HELPER, true)
-        .with_devtools(cfg!(debug_assertions))
-        .with_clipboard(true)
-        .with_bounds(content_bounds)
-        .with_navigation_handler(move |url| {
-            info!("Content navigating to: {}", crate::page_url_for_log(&url));
-
-            // Check if current tab URL is an internal URL before processing data URLs
-            // This prevents overwriting hiwave://about when loading the about page via load_html()
-            let current_tab_is_internal = content_state
-                .lock()
-                .ok()
-                .and_then(|s| s.shell.get_active_tab().map(|tab| {
-                    let url_str = tab.url.to_string();
-                    is_about_url(&url_str) || url_str == NEW_TAB_URL
-                }))
-                .unwrap_or(false);
-
-            if is_new_tab_url(&url) {
-                // Only update tab URL if current tab isn't already an internal URL
-                // This prevents data:text/html from overwriting hiwave://about
-                if !current_tab_is_internal || url == NEW_TAB_URL {
-                    let _ = content_proxy
-                        .send_event(UserEvent::UpdateActiveTabUrl(NEW_TAB_URL.to_string()));
-                }
-                let _ = content_proxy.send_event(UserEvent::UpdateUrl(String::new()));
-                let _ = content_proxy.send_event(UserEvent::SyncShieldStats);
-                return true;
-            }
-            if is_about_url(&url) {
-                let _ = content_proxy
-                    .send_event(UserEvent::UpdateActiveTabUrl(ABOUT_URL.to_string()));
-                let _ = content_proxy.send_event(UserEvent::UpdateUrl(ABOUT_URL.to_string()));
-                let _ = content_proxy.send_event(UserEvent::LoadAboutPage);
-                return true;
-            }
-            if is_report_url(&url) {
-                let _ = content_proxy
-                    .send_event(UserEvent::UpdateActiveTabUrl(REPORT_URL.to_string()));
-                let _ = content_proxy.send_event(UserEvent::UpdateUrl(REPORT_URL.to_string()));
-                let _ = content_proxy.send_event(UserEvent::LoadReportPage);
-                return true;
-            }
-            if let Ok(s) = content_state.lock() {
-                if s.shield.is_enabled() {
-                    if let Ok(parsed_url) = url::Url::parse(&url) {
-                        if s.shield
-                            .should_block(&parsed_url, &parsed_url, ResourceType::Document)
-                        {
-                            // Track blocked navigation as both tracker and ad
-                            if let Some(domain) = parsed_url.host_str() {
-                                let workspace_id = s.shell.get_active_workspace()
-                                    .map(|w| w.id.0.to_string());
-                                let _ = s.analytics.track_tracker_blocked(
-                                    domain,
-                                    workspace_id.as_deref()
-                                );
-                                let _ = s.analytics.track_ad_blocked(
-                                    domain,
-                                    workspace_id.as_deref()
-                                );
-                            }
-                            let _ = content_proxy.send_event(UserEvent::SyncShieldStats);
-                            return false;
-                        }
-                    }
-                }
-            }
-            let _ = content_proxy.send_event(UserEvent::SetLoading(true));
-            let _ = content_proxy.send_event(UserEvent::UpdateUrl(url.clone()));
-            let _ = content_proxy.send_event(UserEvent::UpdateActiveTabUrl(url));
-            let _ = content_proxy.send_event(UserEvent::SyncShieldStats);
-            true
-        })
-        .with_on_page_load_handler(move |event, url| match event {
-            wry::PageLoadEvent::Started => {
-                let _ = content_proxy2.send_event(UserEvent::SetLoading(true));
-            }
-            wry::PageLoadEvent::Finished => {
-                let _ = content_proxy2.send_event(UserEvent::SetLoading(false));
-                let _ = content_proxy2.send_event(UserEvent::SyncShieldStats);
-                let _ = content_proxy_history.send_event(UserEvent::RecordVisit {
-                    url: url.to_string(),
-                });
-            }
-        })
-        .with_document_title_changed_handler(move |title| {
-            let _ = content_proxy3.send_event(UserEvent::UpdateTitle(title));
-        })
-        .with_download_started_handler(move |url, suggested_path| {
-            if let Ok(mut s) = content_state_download_start.lock() {
-                let target_path = s.prepare_download_path(&url);
-                *suggested_path = target_path.clone();
-                s.register_download(&url, &target_path);
-                if let Err(err) = s.save_workspace_state() {
-                    error!("Failed to persist download state: {}", err);
-                }
-            }
-            let _ = content_proxy_downloads.send_event(UserEvent::SyncDownloads);
-            true
-        })
-        .with_download_completed_handler(move |url, path, success| {
-            if let Ok(mut s) = content_state_download_complete.lock() {
-                s.finalize_download(&url, path, success);
-                if let Err(err) = s.save_workspace_state() {
-                    error!("Failed to persist download state: {}", err);
-                }
-            }
-            let _ = content_proxy_downloads_complete.send_event(UserEvent::SyncDownloads);
-        })
-        .with_new_window_req_handler(move |url| {
-            // A page's new window does not open a browser page (Chrome's
-            // `window.open` returns null for `chrome://`).
-            if is_internal_page_url(&url) {
-                info!(url = %crate::page_url_for_log(&url), "Not opening a page's new window on a browser page");
-                return false;
-            }
-            // Allow Cloudflare challenges to stay as iframes (required for verification)
-            if url.contains("challenges.cloudflare.com") || url.contains("turnstile") {
-                info!("Allowing Cloudflare challenge iframe: {}", crate::page_url_for_log(&url));
-                return true; // Allow the iframe/popup to render in-place
-            }
-
-            // Allow Proton authentication popups/iframes
-            if url.contains("proton.me") || url.contains("protonmail.com") {
-                info!("Allowing Proton auth iframe: {}", crate::page_url_for_log(&url));
-                return true; // Allow the iframe/popup to render in-place
-            }
-
-            // Allow about:srcdoc and about:blank - these are inline documents used by
-            // verification widgets (like Cloudflare Turnstile) and don't navigate away
-            if url == "about:srcdoc" || url == "about:blank" {
-                return true; // Allow inline iframes
-            }
-
-            // Filter out unwanted popup/iframe requests using platform layer
-            if platform::is_definitely_popup(&url) {
-                info!("New window request blocked (filtered): {}", crate::page_url_for_log(&url));
-                return false;
-            }
-
-            // Check Shield for ad/tracker blocking and user blocklist
-            if let Ok(mut s) = content_state2.lock() {
-                // Check user blocklist first (hot-editable)
-                if s.user_blocklist.should_block(&url) {
-                    info!("New window request blocked (user blocklist): {}", crate::page_url_for_log(&url));
-                    // Increment Shield counters so all blocks show in UI
-                    s.shield.increment_block_count();
-                    // Track user blocklist blocks in analytics as popup, tracker, and ad
-                    if let Ok(parsed_url) = url::Url::parse(&url) {
-                        if let Some(domain) = parsed_url.host_str() {
-                            let workspace_id = s.shell.get_active_workspace()
-                                .map(|w| w.id.0.to_string());
-                            let _ = s.analytics.track_popup_blocked(
-                                domain,
-                                workspace_id.as_deref()
-                            );
-                            let _ = s.analytics.track_tracker_blocked(
-                                domain,
-                                workspace_id.as_deref()
-                            );
-                            let _ = s.analytics.track_ad_blocked(
-                                domain,
-                                workspace_id.as_deref()
-                            );
-                        }
-                    }
-                    drop(s);
-                    let _ = content_proxy_new_window.send_event(UserEvent::SyncShieldStats);
-                    return false;
-                }
-
-                // Check popup flood protection (rate limiting + duplicate detection)
-                if !s.should_allow_popup(&url) {
-                    // Warning already logged by should_allow_popup
-                    // Increment Shield counters so all blocks show in UI
-                    s.shield.increment_block_count();
-                    // Track flood protection blocks in analytics as popup, tracker, and ad
-                    if let Ok(parsed_url) = url::Url::parse(&url) {
-                        if let Some(domain) = parsed_url.host_str() {
-                            let workspace_id = s.shell.get_active_workspace()
-                                .map(|w| w.id.0.to_string());
-                            let _ = s.analytics.track_popup_blocked(
-                                domain,
-                                workspace_id.as_deref()
-                            );
-                            let _ = s.analytics.track_tracker_blocked(
-                                domain,
-                                workspace_id.as_deref()
-                            );
-                            let _ = s.analytics.track_ad_blocked(
-                                domain,
-                                workspace_id.as_deref()
-                            );
-                        }
-                    }
-                    drop(s);
-                    let _ = content_proxy_new_window.send_event(UserEvent::SyncShieldStats);
-                    return false;
-                }
-
-                // Check Shield (EasyList)
-                if s.shield.is_enabled() {
-                    if let Ok(parsed_url) = url::Url::parse(&url) {
-                        // Use SubDocument type for popups/iframes
-                        if s.shield
-                            .should_block(&parsed_url, &parsed_url, ResourceType::Other)
-                        {
-                            // Track blocked popup in analytics as popup, tracker, and ad
-                            if let Some(domain) = parsed_url.host_str() {
-                                let workspace_id = s.shell.get_active_workspace()
-                                    .map(|w| w.id.0.to_string());
-                                let _ = s.analytics.track_popup_blocked(
-                                    domain,
-                                    workspace_id.as_deref()
-                                );
-                                let _ = s.analytics.track_tracker_blocked(
-                                    domain,
-                                    workspace_id.as_deref()
-                                );
-                                let _ = s.analytics.track_ad_blocked(
-                                    domain,
-                                    workspace_id.as_deref()
-                                );
-                            }
-                            info!("New window request blocked (Shield): {}", crate::page_url_for_log(&url));
-                            drop(s);
-                            let _ = content_proxy_new_window.send_event(UserEvent::SyncShieldStats);
-                            return false;
-                        }
-                    }
-                }
-            }
-
-            info!("New window request -> new tab: {}", crate::page_url_for_log(&url));
-            let response = ipc::commands::handle_message(
-                &content_state2,
-                IpcMessage::CreateTab {
-                    url: Some(url.clone()),
-                },
-            );
-            info!("New window redirected to tab: {}", ipc_log_shape("", &response));
-            let _ = content_proxy4.send_event(UserEvent::SyncTabs);
-            let _ = content_proxy4.send_event(UserEvent::Navigate(url, NavInitiator::Page));
-            false
-        })
-        .build_as_child(&window)
-        .expect("Failed to create Content WebView")
-    };
-
-    #[cfg(not(target_os = "macos"))]
-    let content_webview = UnifiedContentWebView::Wry(Arc::new(wry_content_webview));
-
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     {
         if !is_new_tab_url(&initial_url) {
             // DEFERRED, not loaded here (2026-08-05). This call used to run
@@ -4017,56 +3583,14 @@ fn main() {
         info!("Content WebView created (RustKit)");
     }
     
-    #[cfg(not(target_os = "macos"))]
-    {
-        if !is_new_tab_url(&initial_url) {
-            if let UnifiedContentWebView::Wry(ref v) = content_webview {
-                if let Err(e) = v.load_url(&initial_url) {
-                    error!("Failed to load initial URL: {}", e);
-                }
-            }
-        }
-        info!("Content WebView created (WRY)");
-    }
-
     // === SHELF WEBVIEW (created third, at bottom) ===
-    let shelf_proxy = proxy.clone();
-    let shelf_state = Arc::clone(&state);
-    // With the RustKit chrome (the default) the shelf and the Inspector are RustKit
-    // views built when they first open (CH3.A4b, `apply_layout`).
-    let shelf_webview = if rustkit_chrome_enabled() { LazyPanel::deferred(SHELF_HTML, "shelf") } else { LazyPanel::built(PanelView::WebKit(WebViewBuilder::new()
-        .with_html(SHELF_HTML)
-        .with_devtools(cfg!(debug_assertions))
-        .with_clipboard(true)
-        .with_initialization_script(JS_BRIDGE)
-        .with_bounds(shelf_bounds)
-        .with_ipc_handler(move |message| {
-            log_ipc("Shelf IPC", message.body());
-            handle_shelf_ipc(message.body(), &shelf_proxy, &shelf_state)
-        })
-        .with_ipc_handler(move |message| {
-            handle_shelf_find_ipc(message.body(), &content_proxy5)
-        })
-        .build_as_child(&window)
-        .expect("Failed to create Shelf WebView")), SHELF_HTML, "shelf") };
+    // The shelf and the Inspector are RustKit views built when they first open (CH3.A4b, `apply_layout`).
+    let shelf_webview = LazyPanel::deferred(SHELF_HTML, "shelf");
 
     info!("Shelf WebView created (bottom, starts hidden)");
 
     // === INSPECTOR WEBVIEW (created fourth, between content and shelf) ===
-    let inspector_proxy = proxy.clone();
-    let _inspector_state = Arc::clone(&state);
-    let inspector_webview = if rustkit_chrome_enabled() { LazyPanel::deferred(INSPECTOR_HTML, "Inspector") } else { LazyPanel::built(PanelView::WebKit(WebViewBuilder::new()
-        .with_html(INSPECTOR_HTML)
-        .with_devtools(cfg!(debug_assertions))
-        .with_clipboard(true)
-        .with_initialization_script(JS_BRIDGE)
-        .with_bounds(inspector_bounds)
-        .with_ipc_handler(move |message| {
-            log_ipc("Inspector IPC", message.body());
-            handle_inspector_ipc(message.body(), &inspector_proxy)
-        })
-        .build_as_child(&window)
-        .expect("Failed to create Inspector WebView")), INSPECTOR_HTML, "Inspector") };
+    let inspector_webview = LazyPanel::deferred(INSPECTOR_HTML, "Inspector");
 
     info!("Inspector WebView created (between content and shelf, starts hidden)");
     info!("Four-WebView architecture initialized");
@@ -4175,7 +3699,7 @@ fn main() {
     // loop flushes them at `MainEventsCleared`.
     let chrome_webview = Arc::new(chrome_state::CoalescedChrome::new(
         chrome_webview,
-        cfg!(all(target_os = "macos", feature = "rustkit")),
+        cfg!(target_os = "macos"),
     ));
     #[cfg(target_os = "macos")]
     let content_webview = Arc::new(content_webview);
@@ -4185,15 +3709,15 @@ fn main() {
     let inspector_webview = Arc::new(inspector_webview);
 
     let chrome_for_events = Arc::clone(&chrome_webview);
-    #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+    #[cfg(not(target_os = "macos"))]
     let content_for_events = Arc::clone(&content_webview);
     // CH3.A3: the RustKit chrome goes over the page, so its popups can
     // overlap it; it leaves the page column to the page (its region) until
     // the first layout sets it again.
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
-    if let (ChromeView::RustKit(ref chrome), UnifiedContentWebView::RustKit(ref page)) =
-        (&**chrome_webview, &*content_webview)
+    #[cfg(target_os = "macos")]
     {
+        let (ChromeView::RustKit(ref chrome), UnifiedContentWebView::RustKit(ref page)) =
+            (&**chrome_webview, &*content_webview);
         rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), page.host_view_raw());
         // CH3.A3c: a transparent surface, so its shadows, rounded corners
         // and the find modal's dimming layer reach the page; the region
@@ -4213,7 +3737,7 @@ fn main() {
     let state_for_events = Arc::clone(&state);
     // MULTI-VIEW-TABS (VT1, `HIWAVE_VIEW_PER_TAB=1`): the content views, one
     // per tab. It owns the startup view, so the view goes when its tab closes.
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     let tab_views = {
         let per_tab = tab_views::view_per_tab_enabled();
         let active = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|tab| tab.id));
@@ -4283,7 +3807,7 @@ fn main() {
     let click_proxy = proxy.clone();
     // DIALOGS: a page dialog's sheet, answered, wakes the loop to hand the
     // answer to the page.
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     let dialog_wake: Arc<dyn Fn() + Send + Sync> = {
         let proxy = Mutex::new(proxy.clone());
         Arc::new(move || {
@@ -4297,12 +3821,11 @@ fn main() {
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
     // The Inspector's native path for RustKit content: picking, the
     // selection and the console's place.
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     let mut devtools = devtools_panel::Devtools::default();
     // A script for the RustKit chrome once it has booted (real-window checks).
-    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    #[cfg(target_os = "macos")]
     let mut chrome_boot_eval = chrome_boot_eval(
-        rustkit_chrome_enabled(),
         std::env::var("HIWAVE_TEST_HOOKS").ok().as_deref(),
         std::env::var("HIWAVE_RUSTKIT_CHROME_EVAL").ok(),
     );
@@ -4315,7 +3838,7 @@ fn main() {
         };
         // The view on screen for this turn: the active tab's (MULTI-VIEW-TABS)
         // or the one shared view.
-        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+        #[cfg(target_os = "macos")]
         let content_for_events = reconcile_tab_views(
             &tab_views,
             &state_for_events,
@@ -4334,8 +3857,9 @@ fn main() {
                 // page content arrive here; flicks over UI chrome do not).
                 // Forward them to the engine; render happens on
                 // MainEventsCleared, which this event wakes.
-                #[cfg(all(target_os = "macos", feature = "rustkit"))]
-                if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                #[cfg(target_os = "macos")]
+                {
+                    let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
                     if wheel_burst_started() {
                         info!(?delta, "wheel burst started (window loop)");
                     }
@@ -4378,8 +3902,9 @@ fn main() {
                 // rule the wheel path established. Translate window logical
                 // coordinates into the content view's viewport space, then
                 // ask the engine what link (if any) sits there.
-                #[cfg(all(target_os = "macos", feature = "rustkit"))]
-                if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                #[cfg(target_os = "macos")]
+                {
+                    let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
                     let (cx, cy) = cursor_position.get();
                     let content_x = cx - *sidebar_width_for_events.lock().unwrap();
                     let content_y = cy - *chrome_height_for_events.lock().unwrap();
@@ -4441,9 +3966,10 @@ fn main() {
                 // (Whether unfocused keys arrive at all on macOS is the
                 // diagnostic half — the wheel needed a live session to
                 // answer the same question.)
-                #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                #[cfg(target_os = "macos")]
                 if key_event.state == tao::event::ElementState::Pressed {
-                    if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                    {
+                        let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
                         use tao::keyboard::Key;
 
                         // A focused form control claims keys first. Win32
@@ -4577,6 +4103,8 @@ fn main() {
                     // The frame log's last lines (a scroll right before closing); waits at
                     // most 200 ms.
                     rustkit_engine::flush_frame_log_on_exit();
+                    #[cfg(target_os = "macos")]
+                    webview_rustkit::flush_cookie_profile_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -4595,12 +4123,12 @@ fn main() {
                 }
             }
             // The RustKit settings page follows its own window (CH3.A4).
-            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+            #[cfg(target_os = "macos")]
             Event::WindowEvent {
                 event: WindowEvent::Resized(size),
                 window_id,
                 ..
-            } if window_id != main_window_id && rustkit_chrome_enabled() => {
+            } if window_id != main_window_id => {
                 if let Ok(guard) = settings_window_for_events.lock() {
                     if let Some((ref settings_win, ref settings)) = *guard {
                         if settings_win.id() == window_id {
@@ -4615,7 +4143,7 @@ fn main() {
             }
             // Minimised, restored, hidden or shown again: the main window's pages hear it. A
             // minimise and a restore each move the focus, and a restore resizes.
-            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+            #[cfg(target_os = "macos")]
             Event::WindowEvent {
                 event: WindowEvent::Focused(_),
                 window_id,
@@ -4627,7 +4155,7 @@ fn main() {
                 event: WindowEvent::Resized(_new_size),
                 ..
             } => {
-                #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                #[cfg(target_os = "macos")]
                 sync_page_visibility(&window, &chrome_for_events, &content_for_events);
                 let ch = *chrome_height_for_events.lock().unwrap();
                 let sh = *shelf_height_for_events.lock().unwrap();
@@ -4647,14 +4175,15 @@ fn main() {
                     right_sidebar_open,
                 );
             }
-            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+            #[cfg(target_os = "macos")]
             Event::MainEventsCleared => {
                 // CH3.A10: the chrome state this turn's events changed goes
                 // as one script, before the chrome's own turn.
                 chrome_for_events.flush_state();
                 // The RustKit chrome (CH3.A2): its page's messages go to the
                 // chrome's command handler, as the WebKit view's do.
-                let chrome_input = if let ChromeView::RustKit(ref chrome) = **chrome_for_events {
+                let chrome_input = {
+                    let ChromeView::RustKit(ref chrome) = **chrome_for_events;
                     chrome.process_events();
                     // Its input (step 3b), through the page's dispatch. Taken
                     // whatever the page is doing: the address bar answers
@@ -4704,8 +4233,6 @@ fn main() {
                         tracing::debug!("RustKit chrome: contextmenu not cancelled, no menu shown");
                     }
                     chrome.input_view()
-                } else {
-                    None
                 };
                 // The RustKit panels (CH3.A4): the same turn as the chrome's,
                 // their messages to the WebKit views' handlers.
@@ -4746,7 +4273,8 @@ fn main() {
                     },
                 ];
                 // Process RustKit events and render
-                if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                {
+                    let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
                     // A load in progress gets one slice, then the loop goes back to
                     // tao, which dispatches the clicks, keys and chrome messages that
                     // came meanwhile (a load used to hold the window to its end). The
@@ -4799,17 +4327,16 @@ fn main() {
                                 continue;
                             }
                             if route == InputRoute::Chrome {
-                                if let ChromeView::RustKit(ref chrome) = **chrome_for_events {
-                                    chrome.note_input(&event);
-                                    dispatch_view_input(
-                                        chrome,
-                                        InputTarget::Chrome,
-                                        event.kind,
-                                        &mut devtools,
-                                        &inspector_for_events,
-                                        &click_proxy,
-                                    );
-                                }
+                                let ChromeView::RustKit(ref chrome) = **chrome_for_events;
+                                chrome.note_input(&event);
+                                dispatch_view_input(
+                                    chrome,
+                                    InputTarget::Chrome,
+                                    event.kind,
+                                    &mut devtools,
+                                    &inspector_for_events,
+                                    &click_proxy,
+                                );
                                 continue;
                             }
                             // MULTI-VIEW-TABS: input queued for a tab's view
@@ -4954,9 +4481,8 @@ fn main() {
                     let now = std::time::Instant::now();
                     let inline = !rustkit_engine::content_thread_enabled();
                     for (tab, content) in background {
-                        if let UnifiedContentWebView::RustKit(ref view) = *content {
-                            pump_background_tab(tab, view, inline, now, &tab_views, &click_proxy);
-                        }
+                        let UnifiedContentWebView::RustKit(ref view) = *content;
+                        pump_background_tab(tab, view, inline, now, &tab_views, &click_proxy);
                     }
                     if inline {
                         // An inline background page gets its turn at least
@@ -4969,15 +4495,15 @@ fn main() {
             Event::UserEvent(user_event) => {
                 match user_event {
                     UserEvent::Navigate(url, initiator) => {
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
-                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
                     UserEvent::ShowSelectedTab(id) => {
                         // MULTI-VIEW-TABS: a tab with a live view of its own is
                         // shown as it was; only a new view loads.
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         if tab_views.borrow().per_tab() {
                             show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
                                 if tab_views.borrow_mut().take_fresh(hiwave_core::types::TabId(id)) {
@@ -4992,11 +4518,11 @@ fn main() {
                         } else {
                             show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                         }
-                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
                     UserEvent::TabPageUpdate { tab, url, title } => {
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         {
                             let tab = hiwave_core::types::TabId(tab);
                             let updates = webview_rustkit::ChromeUpdates { url: url.clone(), title: title.clone(), ..Default::default() };
@@ -5019,7 +4545,7 @@ fn main() {
                             sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
                             sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
                         }
-                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        #[cfg(not(target_os = "macos"))]
                         let _ = (tab, url, title);
                     }
                     UserEvent::PersistTabSelection(id) => {
@@ -5035,17 +4561,9 @@ fn main() {
                         info!("Going back");
                         #[cfg(target_os = "macos")]
                         {
-                            // Real navigation on RustKit; JS only reaches the
-                            // WRY fallback (page JS does not execute in
-                            // RustKit, so the old evaluate_script stub was a
-                            // silent no-op — live finding 2026-08-07).
-                            #[cfg(feature = "rustkit")]
-                            if let UnifiedContentWebView::RustKit(ref v) = *content_for_events {
-                                if !v.nav_back() {
-                                    info!("GoBack: nowhere to go");
-                                }
-                            } else {
-                                let _ = content_for_events.evaluate_script("history.back();");
+                            let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
+                            if !v.nav_back() {
+                                info!("GoBack: nowhere to go");
                             }
                         }
                         #[cfg(not(target_os = "macos"))]
@@ -5057,17 +4575,9 @@ fn main() {
                         info!("Going forward");
                         #[cfg(target_os = "macos")]
                         {
-                            // Real navigation on RustKit; JS only reaches the
-                            // WRY fallback (page JS does not execute in
-                            // RustKit, so the old evaluate_script stub was a
-                            // silent no-op — live finding 2026-08-07).
-                            #[cfg(feature = "rustkit")]
-                            if let UnifiedContentWebView::RustKit(ref v) = *content_for_events {
-                                if !v.nav_forward() {
-                                    info!("GoForward: nowhere to go");
-                                }
-                            } else {
-                                let _ = content_for_events.evaluate_script("history.forward();");
+                            let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
+                            if !v.nav_forward() {
+                                info!("GoForward: nowhere to go");
                             }
                         }
                         #[cfg(not(target_os = "macos"))]
@@ -5079,17 +4589,9 @@ fn main() {
                         info!("Reloading");
                         #[cfg(target_os = "macos")]
                         {
-                            // Real navigation on RustKit; JS only reaches the
-                            // WRY fallback (page JS does not execute in
-                            // RustKit, so the old evaluate_script stub was a
-                            // silent no-op — live finding 2026-08-07).
-                            #[cfg(feature = "rustkit")]
-                            if let UnifiedContentWebView::RustKit(ref v) = *content_for_events {
-                                if !v.nav_reload() {
-                                    info!("Reload: nowhere to go");
-                                }
-                            } else {
-                                let _ = content_for_events.evaluate_script("location.reload();");
+                            let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
+                            if !v.nav_reload() {
+                                info!("Reload: nowhere to go");
                             }
                         }
                         #[cfg(not(target_os = "macos"))]
@@ -5103,16 +4605,10 @@ fn main() {
                         {
                             // The load in progress, cancelled without the
                             // engine it holds (M3b's canceller).
-                            #[cfg(feature = "rustkit")]
-                            if let UnifiedContentWebView::RustKit(ref v) = *content_for_events {
-                                if !v.stop_load() {
-                                    info!("Stop: nothing loading");
-                                }
-                            } else {
-                                let _ = content_for_events.evaluate_script("window.stop();");
+                            let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
+                            if !v.stop_load() {
+                                info!("Stop: nothing loading");
                             }
-                            #[cfg(not(feature = "rustkit"))]
-                            let _ = content_for_events.evaluate_script("window.stop();");
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -5120,9 +4616,9 @@ fn main() {
                         }
                     }
                     UserEvent::NewTab => {
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         on_new_tab(&tab_views, &state_for_events, &*content_for_events, &chrome_for_events);
-                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        #[cfg(not(target_os = "macos"))]
                         open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
@@ -5241,7 +4737,7 @@ fn main() {
                     UserEvent::FindInPage { query, case_sensitive, direction } => {
                         // MULTI-VIEW-TABS: the search is the shown tab's; its
                         // answer comes back through `poll_finds`.
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         if tab_views.borrow().per_tab() {
                             tab_views.borrow_mut().find(&query, case_sensitive, &direction);
                             return;
@@ -5292,31 +4788,10 @@ fn main() {
                         );
                         let _ = shelf_for_events.eval(&script);
                     }
-                    UserEvent::ExpandChrome if rustkit_chrome_enabled() => {
+                    UserEvent::ExpandChrome => {
                         // CH3.A3: the RustKit chrome is over the page; its
                         // panel is drawn over it, and the frame that shows
                         // the panel brings it into the region (CH3.A3b).
-                    }
-                    UserEvent::ExpandChrome => {
-                        // Update chrome height
-                        *chrome_height_for_events.lock().unwrap() = CHROME_HEIGHT_EXPANDED as f64;
-                        let ch = CHROME_HEIGHT_EXPANDED as f64;
-                        let sh = *shelf_height_for_events.lock().unwrap();
-                        let ih = *inspector_height_for_events.lock().unwrap();
-                        let sidebar_open = *sidebar_width_for_events.lock().unwrap();
-                        let right_sidebar_open = *right_sidebar_open_for_events.lock().unwrap();
-                        apply_layout(
-                            &window,
-                            &chrome_for_events,
-                            &content_for_events,
-                            &shelf_for_events,
-                            &inspector_for_events,
-                            ch,
-                            sh,
-                            ih,
-                            sidebar_open,
-                            right_sidebar_open,
-                        );
                     }
                     UserEvent::ExpandChromeSmall => {
                         // Update chrome height (small expansion for tab actions panel)
@@ -5421,7 +4896,7 @@ fn main() {
                             right_sidebar_open,
                         );
                         // The RustKit shelf gives the keyboard back to the page (CH3.A4).
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         panel_closed(&shelf_for_events, &content_for_events);
                     }
                     UserEvent::SetSidebarOpen(open) => {
@@ -5668,7 +5143,6 @@ fn main() {
                                 .build(event_loop_target)
                                 .expect("Failed to create settings window");
 
-                            let settings_proxy = settings_proxy_for_handler.clone();
                             let settings_rect = Rect {
                                 position: LogicalPosition::new(0, 0).into(),
                                 size: {
@@ -5676,16 +5150,8 @@ fn main() {
                                     LogicalSize::new(size.width as f64 / scale, size.height as f64 / scale).into()
                                 },
                             };
-                            let settings_webview = if let Some(view) = rustkit_panel(&settings_win, settings_rect, SETTINGS_HTML, "settings page") { view } else { PanelView::WebKit(WebViewBuilder::new()
-                                .with_html(SETTINGS_HTML)
-                                .with_devtools(cfg!(debug_assertions))
-                                .with_clipboard(true)
-                                .with_initialization_script(JS_BRIDGE)
-                                .with_ipc_handler(move |msg: wry::http::Request<String>| {
-                                    handle_settings_ipc(msg.body(), &settings_proxy)
-                                })
-                                .build(&settings_win)
-                                .expect("Failed to create settings WebView")) };
+                            let settings_webview = rustkit_panel(&settings_win, settings_rect, SETTINGS_HTML, "settings page")
+                                .expect("Failed to create RustKit settings view");
 
                             *settings_guard = Some((settings_win, settings_webview));
                         }
@@ -5892,6 +5358,17 @@ fn main() {
                         // The shield switch may have changed: the toolbar's
                         // shield state follows it (SHIELD-SETTING-UNWIRED).
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        // Cookie persistence toggle (PROFILE-PERSISTENCE):
+                        // turning off detaches the writer and removes saved
+                        // cookies; turning on re-attaches.
+                        #[cfg(target_os = "macos")]
+                        {
+                            let (data_dir, persist_cookies) = {
+                                let s = state_for_events.lock().unwrap();
+                                (s.config.data_dir.clone(), s.get_settings().persist_cookies)
+                            };
+                            webview_rustkit::set_cookie_persistence_enabled(&data_dir, persist_cookies);
+                        }
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -6074,8 +5551,9 @@ fn main() {
                         // CLEAR-DATA-COOKIES: the content engine's jar (every
                         // request and `document.cookie`).
                         if cookies {
-                            #[cfg(all(target_os = "macos", feature = "rustkit"))]
-                            if let UnifiedContentWebView::RustKit(ref view) = *content_for_events {
+                            #[cfg(target_os = "macos")]
+                            {
+                                let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
                                 if view.clear_cookies() {
                                     cleared.push("cookies");
                                 }
@@ -6743,7 +6221,7 @@ fn main() {
                             .unwrap_or(false);
                         drop(s);
                         // MULTI-VIEW-TABS: the toggled tab's own view, shown or not.
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         if tab_views.borrow().per_tab() {
                             if let Ok(tab) = id.parse::<u64>() {
                                 tab_views.borrow().set_muted(hiwave_core::types::TabId(tab), new_muted);
@@ -6870,7 +6348,7 @@ fn main() {
                             right_sidebar_open,
                         );
                         // The RustKit Inspector gives the keyboard back to the page (CH3.A4).
-                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        #[cfg(target_os = "macos")]
                         panel_closed(&inspector_for_events, &content_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.close(view, &inspector_for_events)) {
                             return;
@@ -7072,8 +6550,13 @@ fn main() {
                 }
             }
             // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
-            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG).
-            Event::LoopDestroyed => rustkit_engine::flush_frame_log_on_exit(),
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
+            // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
+            Event::LoopDestroyed => {
+                rustkit_engine::flush_frame_log_on_exit();
+                #[cfg(target_os = "macos")]
+                webview_rustkit::flush_cookie_profile_on_exit();
+            }
             _ => {}
         }
 

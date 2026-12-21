@@ -215,19 +215,18 @@ impl LayoutBox {
                 let specified_width =
                     self.length_to_px(&style.width, containing_block.content.width);
                 // With box-sizing: border-box, the specified width includes padding and border
-                if style.box_sizing == BoxSizing::BorderBox {
-                    (specified_width - padding_left - padding_right - border_left - border_right)
-                        .max(0.0)
-                } else {
-                    specified_width
-                }
+                self.content_size_for_box_sizing(
+                    specified_width,
+                    padding_left + padding_right + border_left + border_right,
+                )
             }
         };
 
         // Apply min-width constraint (also respects box-sizing)
+        let pb_w = padding_left + padding_right + border_left + border_right;
         let min_width_raw = self.length_to_px(&style.min_width, containing_block.content.width);
-        let min_width = if style.box_sizing == BoxSizing::BorderBox && min_width_raw > 0.0 {
-            (min_width_raw - padding_left - padding_right - border_left - border_right).max(0.0)
+        let min_width = if min_width_raw > 0.0 {
+            self.content_size_for_box_sizing(min_width_raw, pb_w)
         } else {
             min_width_raw
         };
@@ -239,12 +238,7 @@ impl LayoutBox {
             _ => {
                 let max_width_raw =
                     self.length_to_px(&style.max_width, containing_block.content.width);
-                if style.box_sizing == BoxSizing::BorderBox {
-                    (max_width_raw - padding_left - padding_right - border_left - border_right)
-                        .max(0.0)
-                } else {
-                    max_width_raw
-                }
+                self.content_size_for_box_sizing(max_width_raw, pb_w)
             }
         };
         let content_width = content_width.min(max_width);
@@ -444,13 +438,7 @@ impl LayoutBox {
                 self.length_to_px(&self.style.height, containing_block_height)
             }
             Length::Vh(vh) if self.viewport.1 > 0.0 => vh / 100.0 * self.viewport.1,
-            Length::Em(em) => {
-                let font_size = match self.style.font_size {
-                    Length::Px(px) => px,
-                    _ => 16.0,
-                };
-                em * font_size
-            }
+            Length::Em(em) => em * self.font_size_px(),
             Length::Rem(rem) => rem * rustkit_css::root_font_px(),
             // `min()`, `max()` and `clamp()` are definite on the same terms
             // as `calc()`: a base is needed only for a percentage inside.
@@ -541,11 +529,8 @@ impl LayoutBox {
             }
             Length::Px(h) => {
                 // With box-sizing: border-box, specified height includes padding and border
-                self.dimensions.content.height = if is_border_box {
-                    (h - padding_border_height).max(0.0)
-                } else {
-                    h
-                };
+                self.dimensions.content.height =
+                    self.content_size_for_box_sizing(h, padding_border_height);
             }
             Length::Percent(pct) => {
                 // A definite base resolves the percentage, zero included; with
@@ -557,11 +542,8 @@ impl LayoutBox {
                 };
                 if let Some(reference_height) = reference_height {
                     let specified = pct / 100.0 * reference_height;
-                    self.dimensions.content.height = if is_border_box {
-                        (specified - padding_border_height).max(0.0)
-                    } else {
-                        specified
-                    };
+                    self.dimensions.content.height =
+                        self.content_size_for_box_sizing(specified, padding_border_height);
                 }
             }
             Length::Calc(_) => {
@@ -580,42 +562,26 @@ impl LayoutBox {
                 };
                 if let Some(reference_height) = reference_height {
                     let specified = self.length_to_px(&self.style.height, reference_height);
-                    self.dimensions.content.height = if is_border_box {
-                        (specified - padding_border_height).max(0.0)
-                    } else {
-                        specified
-                    };
+                    self.dimensions.content.height =
+                        self.content_size_for_box_sizing(specified, padding_border_height);
                 }
             }
             Length::Vh(vh) => {
                 if self.viewport.1 > 0.0 {
                     let specified = vh / 100.0 * self.viewport.1;
-                    self.dimensions.content.height = if is_border_box {
-                        (specified - padding_border_height).max(0.0)
-                    } else {
-                        specified
-                    };
+                    self.dimensions.content.height =
+                        self.content_size_for_box_sizing(specified, padding_border_height);
                 }
             }
             Length::Em(em) => {
-                let font_size = match self.style.font_size {
-                    Length::Px(px) => px,
-                    _ => 16.0,
-                };
-                let specified = em * font_size;
-                self.dimensions.content.height = if is_border_box {
-                    (specified - padding_border_height).max(0.0)
-                } else {
-                    specified
-                };
+                let specified = em * self.font_size_px();
+                self.dimensions.content.height =
+                    self.content_size_for_box_sizing(specified, padding_border_height);
             }
             Length::Rem(rem) => {
                 let specified = rem * rustkit_css::root_font_px();
-                self.dimensions.content.height = if is_border_box {
-                    (specified - padding_border_height).max(0.0)
-                } else {
-                    specified
-                };
+                self.dimensions.content.height =
+                    self.content_size_for_box_sizing(specified, padding_border_height);
             }
             // The comparison functions are lengths too, resolved like
             // `calc()`: a percentage inside takes the base a bare percentage
@@ -636,22 +602,16 @@ impl LayoutBox {
                     let specified = self
                         .length_to_px(&self.style.height, reference_height)
                         .max(0.0);
-                    self.dimensions.content.height = if is_border_box {
-                        (specified - padding_border_height).max(0.0)
-                    } else {
-                        specified
-                    };
+                    self.dimensions.content.height =
+                        self.content_size_for_box_sizing(specified, padding_border_height);
                 }
             }
             // The other viewport units are lengths like `vh`: they fell to
             // the `auto` arm, so `height: 2vw` was content-sized.
             Length::Vw(_) | Length::Vmin(_) | Length::Vmax(_) => {
                 let specified = self.length_to_px(&self.style.height, 0.0);
-                self.dimensions.content.height = if is_border_box {
-                    (specified - padding_border_height).max(0.0)
-                } else {
-                    specified
-                };
+                self.dimensions.content.height =
+                    self.content_size_for_box_sizing(specified, padding_border_height);
             }
             _ => {
                 // Auto or Zero - content.height was set by layout_block_children
@@ -684,34 +644,9 @@ impl LayoutBox {
         }
 
         // Apply min-height constraint (also respects box-sizing)
-        let min_height_raw = match self.style.min_height {
-            Length::Px(px) => px,
-            Length::Vh(vh) => vh / 100.0 * self.viewport.1,
-            Length::Percent(pct) => pct / 100.0 * self.viewport.1,
-            // Same basis as the `Percent` arm above, deliberately: a `calc()`
-            // is a length, so it must not resolve against a different
-            // reference from the bare percentage sitting next to it. (That
-            // basis is `self.viewport.1` rather than `percent_base` here —
-            // a pre-existing inconsistency with the height arm, left as it is
-            // so this change carries one rule and not two.)
-            Length::Calc(_) => self.length_to_px(&self.style.min_height, self.viewport.1),
-            // Font-relative and viewport units, and the comparison functions:
-            // lengths like any other. They fell through to "no minimum", so
-            // `min-height: 2rem` did nothing on any box (GitHub's small
-            // buttons, 22 tall for 32). Same basis as the arms above for a
-            // percentage inside `max()` or `clamp()`.
-            Length::Em(_)
-            | Length::Rem(_)
-            | Length::Vw(_)
-            | Length::Vmin(_)
-            | Length::Vmax(_)
-            | Length::Min(_)
-            | Length::Max(_)
-            | Length::Clamp(_) => self.length_to_px(&self.style.min_height, self.viewport.1),
-            _ => 0.0,
-        };
-        let min_height = if is_border_box && min_height_raw > 0.0 {
-            (min_height_raw - padding_border_height).max(0.0)
+        let min_height_raw = self.resolve_viewport_height_bound(&self.style.min_height, 0.0);
+        let min_height = if min_height_raw > 0.0 {
+            self.content_size_for_box_sizing(min_height_raw, padding_border_height)
         } else {
             min_height_raw
         };
@@ -720,24 +655,10 @@ impl LayoutBox {
         }
 
         // Apply max-height constraint (also respects box-sizing)
-        let max_height_raw = match self.style.max_height {
-            Length::Px(px) => px,
-            Length::Vh(vh) => vh / 100.0 * self.viewport.1,
-            Length::Percent(pct) => pct / 100.0 * self.viewport.1,
-            Length::Calc(_) => self.length_to_px(&self.style.max_height, self.viewport.1),
-            // As for `min-height` above: these were "no maximum".
-            Length::Em(_)
-            | Length::Rem(_)
-            | Length::Vw(_)
-            | Length::Vmin(_)
-            | Length::Vmax(_)
-            | Length::Min(_)
-            | Length::Max(_)
-            | Length::Clamp(_) => self.length_to_px(&self.style.max_height, self.viewport.1),
-            _ => f32::INFINITY,
-        };
-        let max_height = if is_border_box && max_height_raw < f32::INFINITY {
-            (max_height_raw - padding_border_height).max(0.0)
+        let max_height_raw =
+            self.resolve_viewport_height_bound(&self.style.max_height, f32::INFINITY);
+        let max_height = if max_height_raw < f32::INFINITY {
+            self.content_size_for_box_sizing(max_height_raw, padding_border_height)
         } else {
             max_height_raw
         };
@@ -806,14 +727,54 @@ impl LayoutBox {
         (n >= 1 && lines.len() > n as usize).then(|| lines[n as usize - 1].1)
     }
 
+    /// Computed `font-size` in px, defaulting to 16px for non-px lengths.
+    #[inline]
+    pub(crate) fn font_size_px(&self) -> f32 {
+        match self.style.font_size {
+            Length::Px(px) => px,
+            _ => 16.0,
+        }
+    }
+
+    /// Convert a specified length to content size according to `box-sizing`.
+    #[inline]
+    pub(crate) fn content_size_for_box_sizing(&self, specified: f32, padding_border: f32) -> f32 {
+        if self.style.box_sizing == BoxSizing::BorderBox {
+            (specified - padding_border).max(0.0)
+        } else {
+            specified
+        }
+    }
+
+    /// Resolve a `min-height` or `max-height` length against the viewport height.
+    fn resolve_viewport_height_bound(&self, length: &Length, fallback: f32) -> f32 {
+        match *length {
+            Length::Px(px) => px,
+            Length::Vh(vh) => vh / 100.0 * self.viewport.1,
+            Length::Percent(pct) => pct / 100.0 * self.viewport.1,
+            // Same basis as the `Percent` arm above, deliberately: a `calc()`
+            // is a length, so it must not resolve against a different
+            // reference from the bare percentage sitting next to it. (That
+            // basis is `self.viewport.1` rather than `percent_base` here —
+            // a pre-existing inconsistency with the height arm, left as it is
+            // so this change carries one rule and not two.)
+            Length::Calc(_)
+            | Length::Em(_)
+            | Length::Rem(_)
+            | Length::Vw(_)
+            | Length::Vmin(_)
+            | Length::Vmax(_)
+            | Length::Min(_)
+            | Length::Max(_)
+            | Length::Clamp(_) => self.length_to_px(length, self.viewport.1),
+            _ => fallback,
+        }
+    }
+
     /// Convert a Length to pixels.
     pub(crate) fn length_to_px(&self, length: &Length, container_size: f32) -> f32 {
-        let font_size = match &self.style.font_size {
-            Length::Px(px) => *px,
-            _ => 16.0,
-        };
         length.to_px_with_viewport(
-            font_size,
+            self.font_size_px(),
             rustkit_css::root_font_px(),
             container_size,
             self.viewport.0,

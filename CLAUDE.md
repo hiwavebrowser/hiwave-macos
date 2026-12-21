@@ -56,12 +56,11 @@ HiWave is a privacy-first browser for macOS built in Rust. Its engine,
 JavaScript is Boa (vendored and patched in `third_party/boa_engine`, see its
 `PATCHES.md`). Ad and tracker blocking is Brave's adblock-rust.
 
-On macOS, RustKit draws everything by default: page content and the browser's
-own UI (tab bar, address bar, shelf, Inspector, settings). The system WebKit
-view survives only as an escape hatch for the browser UI
-(`HIWAVE_RUSTKIT_CHROME=0`). `tao` still provides the window and event loop
-and `muda` the menu bar. The Windows and Linux ports live in their own
-repositories (`hiwave-windows`, `hiwave-linux`) and sync from this one.
+On macOS, RustKit draws everything: page content and the browser's
+own UI (tab bar, address bar, shelf, Inspector, settings). `tao` still
+provides the window and event loop and `muda` the menu bar. The Windows and
+Linux ports live in their own repositories (`hiwave-windows`, `hiwave-linux`)
+and sync from this one.
 
 ## Build and test
 
@@ -162,8 +161,7 @@ strings. Logs carry shapes (command name, kind, size), never bodies.
 | File | Purpose |
 |---|---|
 | `crates/hiwave-app/src/main.rs` | entry point, event loop, IPC routing |
-| `crates/hiwave-app/src/webview_rustkit.rs` | RustKit content views, content thread |
-| `crates/hiwave-app/src/webview_rustkit_chrome.rs` | RustKit chrome views |
+| `crates/hiwave-app/src/webview_rustkit.rs` | RustKit content, chrome, and panel views, content thread |
 | `crates/hiwave-app/src/ipc/` | IPC message types and handlers |
 | `crates/hiwave-app/src/ui/` | the browser's own pages |
 | `crates/hiwave-app/src/state.rs` | AppState, persistence |
@@ -223,10 +221,12 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
     app startup on every batch, and two full runs only when the batch
     touches app or event-loop code (`rw_set = "auto"`,
     `scripts/gate/stages.py` `RW_FULL_PATHS`); the full set runs nightly
-12. the live real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
+12. the real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py
     need` says so: an A/B mover or candidate-only cut, a request-path change
-    or a member marked `default_flip = true`; the nightly runs it develop
-    vs develop
+    or a member marked `default_flip = true`. It gates on HAR replay
+    (`scripts/gate/rs_pair_replay.py`); the live pair gates only the sites
+    replay cannot judge (`scripts/gate/rs_pair_batch.sh` runs both). The
+    nightly runs the live pair develop vs develop
 
 Rules of the gate:
 

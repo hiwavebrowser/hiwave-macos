@@ -11,28 +11,16 @@ name = "hiwave"
 path = "src/main.rs"
 
 [features]
-# Default to RustKit hybrid mode on macOS (RustKit for content, WRY for Chrome/Shelf)
+# RustKit is always enabled on macOS (WRY fallback retired); keep the feature
+# name as a backwards-compatible no-op for scripts/CI passing `--features rustkit`.
 default = ["rustkit"]
+rustkit = []
 # The real-window checks' panel probe (HIWAVE_RUSTKIT_PANEL_PROBE, CH3.A4):
 # compiled into debug builds, and into a release build only with this
 # feature. Never in a shipped build.
 test-hooks = []
-# RustKit: Pure Rust browser engine for content rendering (hybrid mode)
-# WRY is still used for Chrome UI and Shelf components
-rustkit = [
-  "rustkit-engine",
-  "rustkit-viewhost",
-  "rustkit-text",
-  "rustkit-compositor",
-  "rustkit-net",
-  "hiwave-shield-intercept",
-  "wgpu",
-  "tokio",
-]
 
 [dependencies]
-# WebView (for Chrome UI, Shelf, and secondary windows)
-wry = { workspace = true }
 tao = { workspace = true }
 muda = { workspace = true }
 
@@ -69,14 +57,15 @@ objc = "0.2"
 cocoa = "0.25"
 # DIALOGS: the page dialog sheet's completion handler (already in the tree through cocoa).
 block = "0.1"
-rustkit-engine = { workspace = true, optional = true }
-rustkit-viewhost = { workspace = true, optional = true }
-rustkit-text = { workspace = true, optional = true }
-rustkit-compositor = { workspace = true, optional = true }
-rustkit-net = { workspace = true, optional = true }
-hiwave-shield-intercept = { workspace = true, optional = true }
-wgpu = { version = "24", optional = true }
-tokio = { version = "1.42", features = ["rt", "time"], optional = true }
+rustkit-engine = { workspace = true }
+rustkit-viewhost = { workspace = true }
+rustkit-text = { workspace = true }
+rustkit-compositor = { workspace = true }
+rustkit-net = { workspace = true }
+hiwave-profile = { workspace = true }
+hiwave-shield-intercept = { workspace = true }
+wgpu = "24"
+tokio = { version = "1.42", features = ["rt", "time"] }
 
 # Enable headless mode for integration tests
 [target.'cfg(target_os = "macos")'.dev-dependencies.rustkit-engine]

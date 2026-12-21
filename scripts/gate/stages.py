@@ -27,6 +27,7 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import rulings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
@@ -433,7 +434,8 @@ def camp_movers(H0, R0, H1, R1) -> list[dict]:
             continue
         d = (db - da) if da is not None and db is not None else None
         away = (d is not None and d >= 0.0005) or (a.get("passed") and not b.get("passed"))
-        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away)})
+        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away),
+                    "pass_changed": bool(a.get("passed")) != bool(b.get("passed"))})
     return out
 
 
@@ -451,13 +453,16 @@ def stage_campaign(ctx) -> bool:
     mv = camp_movers(H0, R0, *heads[0])
     ctx.note("campaign: reproducible; movers base -> head %d of %d" % (len(mv), len(R0)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "campaign", set())
         return True
     return attribute(ctx, "campaign", mv, lambda arm, binary: campaign_arm(ctx, arm, binary), lambda x, y: camp_movers(x[0], x[1], y[0], y[1]))
 
 
 def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
     """Capture `what` with every per-merge bin, find the member at which each mover changes, and apply the
-    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers."""
+    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers.
+    A ruling (rulings.py) clears only a pixel / layout mover of its kind at a single member; never a correctness loss."""
+    ruled, used = ctx.rulings(), set()   # first: a malformed file stops the stage before the captures
     bins = [("base", ctx.store.bank(ctx.batch.previous) / "parity-capture")]
     bins += [(str(m.pr), ctx.dir / "bins" / ("pc-after%d" % m.pr)) for m in ctx.batch.members]
     caps = [capture("attr-" + t, p) for t, p in bins]
@@ -467,6 +472,15 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
         at = [bins[i][0] for i in range(1, len(bins)) if any((x.get("case") or x.get("row")) == key for x in diff(caps[i - 1], caps[i]))]
         bad = [p for p in at if int(p) not in allowed]
         line = "%s mover %s changes at %s; %s" % (what, key, at or "no single member (unstable?)", json.dumps({k: v for k, v in mv.items() if k not in ("case", "row")})[:200])
+        r = rulings.find(ruled, what, key)
+        kind = mover_kind(what, mv) if at else None   # "no single member" is instability: never ruled
+        if r and r.kind == kind:
+            used.add(key)
+            ctx.log("RULED %s (ruling %s: %s; %s)" % (line, kind, r.reason, r.by))
+            continue
+        if r:
+            used.add(key)
+            ctx.log("RULING IGNORED (correctness: %s, ruled %s) %s" % (kind or "no single member", r.kind, line))
         if bad or not at:
             ctx.log("RED " + line)
             ok = False
@@ -475,7 +489,23 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
             ok = False
         else:
             ctx.log("NOTE-JUDGE " + line + " (allowed member: judge by hand vs Chrome for Testing 148)")
+    log_unused_rulings(ctx, ruled, what, used)
     return ok
+
+
+def mover_kind(what: str, mv: dict) -> str | None:
+    """The ruling kind a mover may be cleared under, or None for a correctness loss (a missing row or layout,
+    a case that changed pass / fail)."""
+    if what == "board":
+        return {"frame": "frame", "layout beyond 8 ulps": "layout"}.get(mv.get("why"))
+    if what == "campaign":
+        return None if mv.get("pass_changed", True) else "diff"
+    return None
+
+
+def log_unused_rulings(ctx, ruled, what: str, used: set) -> None:
+    for r in rulings.unused(ruled, what, used):
+        ctx.log("RULING UNUSED: %s %s did not move (%s)" % (what, r.key, r.reason))
 
 
 # ------------------------------------------------------------------ chrome board
@@ -524,6 +554,7 @@ def stage_board(ctx) -> bool:
         red = [r for r in rows if not r.get("green", True)]
         ctx.note("board green %d/%d" % (len(rows) - len(red), len(rows)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "board", set())
         return True
     return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff)
 
@@ -820,14 +851,24 @@ def stage_anim(ctx) -> bool:
     final frame is a NOTE-JUDGE; milliseconds are reported, never judged."""
     import anim
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ruled = ctx.rulings()   # read before the leg: a malformed file stops the stage before its captures
     ctx.wait_load("anim")
-    ok = True
+    ok, used = True, set()
     for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
+        r = rulings.find(ruled, "anim", line.split()[0]) if line.split() else None
+        if r and verdict == "judge":   # a failed candidate capture ("red") is a correctness loss: never ruled
+            used.add(r.key)
+            ctx.log("RULED anim %s (ruling judge: %s; %s)" % (line, r.reason, r.by))
+            continue
+        if r and verdict == "red":
+            used.add(r.key)
+            ctx.log("RULING IGNORED (correctness: capture failed) anim " + line)
         if verdict == "red":
             ctx.log("RED anim " + line)
             ok = False
         elif verdict == "judge":
             ctx.log("NOTE-JUDGE anim " + line + ": bisect with bins/pc-after<pr>; an animation change needs its PR to say so")
+    log_unused_rulings(ctx, ruled, "anim", used)
     return ok
 
 
@@ -1072,7 +1113,12 @@ RW_FULL_PATHS = (
     "crates/rustkit-engine/src/page_protocol.rs",
     "crates/rustkit-engine/src/presenter.rs",
     "crates/rustkit-engine/src/text_input.rs",
+    "crates/rustkit-engine/src/engine_input.rs",
+    "crates/rustkit-engine/src/engine_forms.rs",
+    "crates/rustkit-engine/src/engine_render.rs",
+    "crates/rustkit-engine/src/engine_script_flush.rs",
     "crates/rustkit-engine/src/select_popup",      # select_popup*.rs
+    "crates/rustkit-engine/src/tests/select_popup_tests.rs",
     "crates/rustkit-engine/src/tab_focus.rs",
     "crates/rustkit-engine/src/drag_drop.rs",
     "crates/rustkit-engine/src/window_scroll.rs",
@@ -1084,10 +1130,10 @@ RW_FULL_PATHS = (
 )
 # Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
 RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
-# rustkit-engine's lib.rs is mostly not input code: it calls for the full set only when a changed line (git diff -U0,
-# new side) falls inside one of these functions in the candidate's lib.rs. (`git diff -W` is no use: git has no Rust
-# function rule, so it widens a hunk to the whole impl block.)
-RW_ENGINE_LIB = "crates/rustkit-engine/src/lib.rs"
+# rustkit-engine's input entry points live in engine_input.rs (split out of lib.rs). engine_input.rs is in
+# RW_FULL_PATHS so every change to it runs the full real-window set; RW_ENGINE_LIB / rw_lib_hunks remain pinned
+# to it so renames of the input entry points are still caught by the script-guard tests.
+RW_ENGINE_LIB = "crates/rustkit-engine/src/engine_input.rs"
 RW_ENGINE_LIB_FNS = ("scroll_view", "wheel_at", "wheel_phase_at", "focus_at_point", "mouse_down_at_point",
                      "mouse_move_at_point")
 # Input handlers the entry points never call (R2 on #2007); the entry points' own callees are derived (rw_input_fns).
@@ -1340,6 +1386,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
     try:
         flaky.load()
     except flaky.FlakyListError as e:
+        probs.append(str(e))
+    try:
+        ctx.rulings()
+    except rulings.RulingsError as e:
         probs.append(str(e))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):

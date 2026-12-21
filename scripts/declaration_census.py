@@ -73,8 +73,17 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-ENGINE_SOURCE = REPO_ROOT / "crates" / "rustkit-engine" / "src" / "lib.rs"
+ENGINE_SRC_DIR = REPO_ROOT / "crates" / "rustkit-engine" / "src"
+ENGINE_SOURCE = ENGINE_SRC_DIR / "lib.rs"
 LEDGER_PATH = REPO_ROOT / "cases" / "declaration_gaps.json"
+
+
+def read_engine_source() -> str:
+    """Read all top-level rustkit-engine production `.rs` files (ordered with `style_apply.rs` first when present)."""
+    files = sorted(ENGINE_SRC_DIR.glob("*.rs"))
+    # Prefer style_apply.rs first so `extract_fn_body` lands directly on the style dispatcher.
+    files.sort(key=lambda p: (0 if p.name == "style_apply.rs" else 1, p.name))
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
 REGISTRY_PATH = REPO_ROOT / "cases" / "registry.json"
 
 APPLY_FN = "fn apply_style_property"
@@ -496,7 +505,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         report = run_census(
-            ENGINE_SOURCE.read_text(encoding="utf-8"),
+            read_engine_source(),
             load_registry(args.include_holdout),
             load_ledger(),
         )

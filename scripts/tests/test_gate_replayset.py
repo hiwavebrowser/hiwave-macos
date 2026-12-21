@@ -67,9 +67,11 @@ class RequestPaths(unittest.TestCase):
         self.assertEqual(replayset.requests_changed(["crates/rustkit-layout/src/flex.rs"]), [])
 
     def test_fetch_xhr_service_workers_and_workers_are_request_paths(self):
-        got = replayset.requests_changed(["crates/rustkit-engine/src/script_net.rs", "crates/rustkit-sw/src/lib.rs",
+        got = replayset.requests_changed(["crates/rustkit-engine/src/engine_resources.rs",
+                                          "crates/rustkit-engine/src/script_net.rs",
+                                          "crates/rustkit-sw/src/lib.rs",
                                           "crates/rustkit-worker/src/fetch.rs"])
-        self.assertEqual(len(got), 3, got)
+        self.assertEqual(len(got), 4, got)
 
 
 

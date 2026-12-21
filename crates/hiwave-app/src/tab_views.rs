@@ -300,9 +300,8 @@ impl TabViews {
         if waiting != url {
             return;
         }
-        if let UnifiedContentWebView::RustKit(view) = &*self.current {
-            view.arm_open_post(&waiting, post);
-        }
+        let UnifiedContentWebView::RustKit(view) = &*self.current;
+        view.arm_open_post(&waiting, post);
     }
 
     /// POSTs waiting for a tab's view (tests).
@@ -397,9 +396,8 @@ impl TabViews {
 }
 
 fn show(content: &UnifiedContentWebView, shown: bool) {
-    if let UnifiedContentWebView::RustKit(view) = content {
-        view.set_tab_shown(shown);
-    }
+    let UnifiedContentWebView::RustKit(view) = content;
+    view.set_tab_shown(shown);
 }
 
 /// Mute or unmute every media element on the page.

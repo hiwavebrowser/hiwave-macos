@@ -110,21 +110,14 @@ impl FloatContext {
         start_y: f32,
         container_width: f32,
     ) -> (f32, f32) {
-        match float_type {
-            Float::Left => self.find_left_float_position(width, height, start_y, container_width),
-            Float::Right => self.find_right_float_position(width, height, start_y, container_width),
-            Float::None => (0.0, start_y),
-        }
-    }
-
-    /// Find position for a left float.
-    fn find_left_float_position(
-        &self,
-        width: f32,
-        height: f32,
-        start_y: f32,
-        container_width: f32,
-    ) -> (f32, f32) {
+        let is_left = match float_type {
+            Float::Left => true,
+            Float::Right => false,
+            Float::None => return (0.0, start_y),
+        };
+        let place_x = |left_edge: f32, right_edge: f32| {
+            if is_left { left_edge } else { right_edge - width }
+        };
         let mut y = start_y;
         let mut iterations = 0;
         const MAX_ITERATIONS: usize = 1000; // Prevent infinite loops
@@ -154,7 +147,7 @@ impl FloatContext {
                 }
 
                 if fits {
-                    return (left_edge, y);
+                    return (place_x(left_edge, right_edge), y);
                 }
             } else {
                 // Not enough space, move down
@@ -163,65 +156,14 @@ impl FloatContext {
 
             // If we've moved past all floats, we're done
             if y >= self.clear_all() {
-                let (left_edge, _) = self.available_width(y, container_width);
-                return (left_edge, y);
+                let (left_edge, right_edge) = self.available_width(y, container_width);
+                return (place_x(left_edge, right_edge), y);
             }
         }
 
         // Fallback: place at clear position
-        let (left_edge, _) = self.available_width(self.clear_all(), container_width);
-        (left_edge, self.clear_all())
-    }
-
-    /// Find position for a right float.
-    fn find_right_float_position(
-        &self,
-        width: f32,
-        height: f32,
-        start_y: f32,
-        container_width: f32,
-    ) -> (f32, f32) {
-        let mut y = start_y;
-        let mut iterations = 0;
-        const MAX_ITERATIONS: usize = 1000;
-
-        loop {
-            if iterations >= MAX_ITERATIONS {
-                break;
-            }
-            iterations += 1;
-
-            let (left_edge, right_edge) = self.available_width(y, container_width);
-            let available = right_edge - left_edge;
-
-            if available >= width {
-                let mut fits = true;
-                let mut check_y = y;
-                while check_y < y + height {
-                    let (l, r) = self.available_width(check_y, container_width);
-                    if r - l < width {
-                        fits = false;
-                        y = self.next_clear_y_after(check_y);
-                        break;
-                    }
-                    check_y += 1.0;
-                }
-
-                if fits {
-                    return (right_edge - width, y);
-                }
-            } else {
-                y = self.next_clear_y_after(y);
-            }
-
-            if y >= self.clear_all() {
-                let (_, right_edge) = self.available_width(y, container_width);
-                return (right_edge - width, y);
-            }
-        }
-
-        let (_, right_edge) = self.available_width(self.clear_all(), container_width);
-        (right_edge - width, self.clear_all())
+        let (left_edge, right_edge) = self.available_width(self.clear_all(), container_width);
+        (place_x(left_edge, right_edge), self.clear_all())
     }
 
     /// Find the next y position where a float ends.
