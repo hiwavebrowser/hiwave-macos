@@ -47,3 +47,30 @@ fn the_site_is_text_not_markup() {
     crate::show_shield_notice(&app.chrome, "<img src=x onerror=1>");
     assert_eq!(app.chrome.read("document.getElementById('shieldNotice').getElementsByTagName('img').length"), "0");
 }
+
+/// The bar is about the page it was shown on: a navigation hides it, a re-sent same URL does not.
+#[test]
+fn a_navigation_hides_the_notice() {
+    let app = App::with_tabs(1);
+    crate::chrome_url(&app.chrome, "https://www.yahoo.com/");
+    app.end_turn();
+    crate::show_shield_notice(&app.chrome, "yahoo.com");
+    crate::chrome_url(&app.chrome, "https://www.yahoo.com/");
+    app.end_turn();
+    assert!(!app.notice_hidden(), "same page");
+    crate::chrome_url(&app.chrome, "https://news.example/");
+    app.end_turn();
+    assert!(app.notice_hidden());
+}
+
+#[test]
+fn a_tab_switch_hides_the_notice() {
+    let app = App::with_tabs(2);
+    crate::show_shield_notice(&app.chrome, "127.0.0.1");
+    app.end_turn();
+    assert!(!app.notice_hidden());
+    let other = app.background_tab();
+    app.handle(crate::ipc::IpcMessage::ActivateTab { id: other.to_string() });
+    app.end_turn();
+    assert!(app.notice_hidden());
+}

@@ -1921,6 +1921,8 @@ pub const SHIELD_NOTICE_SNOOZE_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// The name the breakage notice gives a page's site: its host without a leading `www.`, for a web
 /// page only.
+// TODO(#2116): once #2116 lands, key by `hiwave_shield::site_of_url` (registrable domain), as
+// "Allow on this site" does, so news.yahoo.com and yahoo.com share one notice and one snooze.
 pub fn notice_site(url: &Url) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https") {
         return None;

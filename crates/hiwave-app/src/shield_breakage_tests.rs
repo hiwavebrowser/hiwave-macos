@@ -108,10 +108,27 @@ fn an_empty_page_with_no_blocks_does_not_fire() {
     assert_eq!(turns(&view, t, 1100, 5000), vec![]);
 }
 
-/// A request to an anti-adblock beacon host is a signal on its own.
+/// An app that swaps its body out and back in place (no URL change): empty for one sample only.
 #[test]
-fn a_beacon_request_fires_the_signal() {
+fn a_body_swapped_out_and_back_does_not_fire() {
     let (view, watch) = loaded(&server(ARTICLE));
+    let t = Instant::now();
+    block(&watch);
+    assert_eq!(turns(&view, t, 0, 1000), vec![]);
+    view.execute_script_sync("window.__b = document.body; window.__b.remove(); 1").expect("swap out");
+    assert_eq!(turns(&view, t, 1100, 1700), vec![], "one sample without a body");
+    view.execute_script_sync("document.documentElement.appendChild(window.__b); 1").expect("swap in");
+    assert_eq!(turns(&view, t, 1800, 4000), vec![], "back");
+}
+
+/// A request to an anti-adblock beacon host is a signal once the shield blocked something on the
+/// page; a site using that host for its own error reports, with nothing blocked, gets no notice.
+#[test]
+fn a_beacon_request_fires_the_signal_after_a_block() {
+    let (view, watch) = loaded(&server(ARTICLE));
+    let t = Instant::now();
     watch.beacons.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(turns(&view, Instant::now(), 0, 500), vec![Signal::Beacon]);
+    assert_eq!(turns(&view, t, 0, 500), vec![], "no block");
+    block(&watch);
+    assert_eq!(turns(&view, t, 600, 1000), vec![Signal::Beacon]);
 }
