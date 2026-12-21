@@ -1219,8 +1219,10 @@ class Driver:
         if log_from is None:
             return
         holds = self.holds(log_from)
-        self.expect(c, "%s: the window thread was never held %d ms or more" % (during, self.LIMIT_MS),
-                    not holds, "holds (ms): %s" % (holds or "none"))
+        # kind "timing": a wall-clock threshold, report-only in the pre-merge smoke; it gates everywhere else
+        self.note(c, "%s: the window thread was never held %d ms or more" % (during, self.LIMIT_MS),
+                  "FAIL" if holds else "PASS", "holds (ms): %s" % (holds or "none"), kind="timing")
+        return not holds
 
     def expect_controls(self, c, during, close=False, new_tab=True, frame="info"):
         """A resize, a new tab and (if asked) closing the tab, each answered

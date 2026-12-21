@@ -186,3 +186,12 @@ def test_i0a_close_still_opens_a_new_tab_while_the_script_runs(tmp_path, monkeyp
     d.i0a_close()
     keys = [argv for argv in d.sent if argv and argv[0] == "key"]
     assert any(argv[2] == 17 for argv in keys), "i0a_close no longer presses Cmd+T: %s" % keys
+
+
+def test_a_window_thread_hold_is_a_timing_row(tmp_path, monkeypatch):
+    # Report-only in the pre-merge smoke (smoke.py reads kind "timing"); still a FAIL row that gates elsewhere.
+    d = driver_at(tmp_path, monkeypatch, "INFO hiwave: Window thread held ms=480\n")
+    d.app = LogApp(None, tmp_path, None).start()
+    d.expect_no_hold("i0a_script", "while the script runs", 0)
+    row = [r for r in d.results if "never held" in r[1]][-1]
+    assert (row[2], row[5]) == ("FAIL", "timing"), row
