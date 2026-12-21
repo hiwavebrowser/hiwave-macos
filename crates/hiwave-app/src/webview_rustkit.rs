@@ -346,6 +346,7 @@ fn cookie_profile_slot() -> &'static std::sync::Mutex<Option<hiwave_profile::Coo
 pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: bool) {
     let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
     let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
+    apply_site_storage(data_dir, persist_cookies);
     if !persist_cookies {
         if test_hooks.is_none() && test_sidebar.is_none() {
             delete_cookie_profile_files(data_dir);
@@ -370,6 +371,7 @@ pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: b
 pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist_cookies: bool) {
     let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
     let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
+    apply_site_storage(data_dir, persist_cookies);
     if persist_cookies {
         if should_attach_cookie_profile(true, test_hooks.as_deref(), test_sidebar.as_deref()) {
             let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
@@ -394,11 +396,45 @@ pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist
     }
 }
 
+/// SITE-STORAGE: where `localStorage` is kept, in the profile directory.
+#[cfg(not(test))]
+const SITE_STORAGE_SUBDIR: &str = "site-storage";
+
+/// SITE-STORAGE: site data follows the cookie setting ("Keep cookies and site data"). On, and not
+/// under an unattended harness: `localStorage` is kept in `<data_dir>/profile/site-storage`.
+/// Off: memory only, and the saved file is deleted (the user asked). A file that cannot be opened
+/// is logged and left alone; storage stays in memory for the run.
+#[cfg(not(test))]
+fn apply_site_storage(data_dir: &std::path::Path, persist: bool) {
+    let harness = std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok();
+    let dir = data_dir.join(PROFILE_SUBDIR).join(SITE_STORAGE_SUBDIR);
+    if persist && !harness {
+        if let Err(error) = rustkit_engine::set_site_storage_dir(Some(&dir)) {
+            warn!(%error, "site storage: localStorage stays in memory this run");
+        }
+        return;
+    }
+    let _ = rustkit_engine::set_site_storage_dir(None);
+    if !persist && !harness {
+        for name in ["local_storage.sqlite", "local_storage.sqlite-wal", "local_storage.sqlite-shm"] {
+            let path = dir.join(name);
+            if path.exists() {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    warn!(%error, "site storage: a saved file could not be deleted");
+                }
+            }
+        }
+    }
+}
+
 /// Flush pending persistent cookie writes before process exit (`Drop` does not
 /// run on `static`s at exit). Bounded to [`COOKIE_FLUSH_TIMEOUT`]. Idempotent
 /// when called on both main-window `CloseRequested` and `Event::LoopDestroyed`.
 #[cfg(not(test))]
 pub(crate) fn flush_cookie_profile_on_exit() {
+    if !rustkit_engine::flush_site_storage() {
+        warn!("site storage: localStorage writes did not finish before exit");
+    }
     let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(profile) = slot.as_ref() {
         if !profile.flush(COOKIE_FLUSH_TIMEOUT) {

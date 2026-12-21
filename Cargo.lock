@@ -5434,6 +5434,7 @@ dependencies = [
  "rustkit-media",
  "rustkit-net",
  "rustkit-renderer",
+ "rustkit-storage",
  "rustkit-svg",
  "rustkit-viewhost",
  "serde",
@@ -5627,6 +5628,17 @@ dependencies = [
  "wgpu 24.0.5",
  "windows 0.61.3",
  "windows-numerics",
+]
+
+[[package]]
+name = "rustkit-storage"
+version = "0.1.0"
+dependencies = [
+ "psl",
+ "rusqlite",
+ "tempfile",
+ "tracing",
+ "url",
 ]
 
 [[package]]

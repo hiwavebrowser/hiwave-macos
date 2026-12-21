@@ -5558,6 +5558,9 @@ fn main() {
                                     cleared.push("cookies");
                                 }
                             }
+                            // SITE-STORAGE: "cookies and site data", as in Chrome.
+                            rustkit_engine::clear_site_data();
+                            cleared.push("site data");
                         }
 
                         let result_json = serde_json::json!({
