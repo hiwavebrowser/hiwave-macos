@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The pre-merge smoke's per-PR trigger (scripts/gate/smoke_poll.py): one poll every 5 min, on the gate machine.
+     Install (replace __HOME__ with the account's home directory; launchd does not expand $HOME), from a clone of its
+     own: the gate's checkout changes branch during a gate. Each queued job runs develop's smoke.py at queue time.
+       git clone -q https://github.com/hiwavebrowser/hiwave-macos.git ~/repos/smoke-poller
+       sed "s|__HOME__|$HOME|g" scripts/gate/smoke_poll.plist > ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
+     Remove: launchctl bootout gui/$(id -u)/com.hiwave.smoke-poll
+     Update it with: git -C ~/repos/smoke-poller pull -q --ff-only -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hiwave.smoke-poll</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.venvs/gate/bin/python</string>
+    <string>__HOME__/repos/smoke-poller/scripts/gate/smoke_poll.py</string>
+    <string>--post</string>
+  </array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>__HOME__/.venvs/gate/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+    <key>GATE_STATE_DIR</key><string>__HOME__/repos/gate-state</string>
+  </dict>
+  <key>StandardOutPath</key><string>__HOME__/repos/gate-state/smoke_poll.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/repos/gate-state/smoke_poll.log</string>
+</dict>
+</plist>
