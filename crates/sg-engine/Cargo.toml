@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 
 [dependencies]
 rustkit-js = { path = "../rustkit-js" }
+sg-engine-api = { path = "../sg-engine-api" }
 
 [[bin]]
 name = "sg-shell"

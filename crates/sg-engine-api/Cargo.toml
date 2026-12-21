@@ -1,0 +1,9 @@
+[package]
+name = "sg-engine-api"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: the engine interface (run a program, get normalized output), a leaf crate with no dependencies"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]

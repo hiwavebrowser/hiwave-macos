@@ -35,3 +35,12 @@ fn sg_engine_reaches_boa_and_the_api_but_the_api_does_not_reach_boa() {
     assert!(shell.iter().any(|d| d == "sg-engine-api"), "sg-engine depends on {shell:?}");
     assert!(shell.iter().any(|d| d == "rustkit-js"), "BoaEngine stays in sg-engine: {shell:?}");
 }
+
+#[test]
+fn the_names_sg_engine_exports_are_the_api_crates_types() {
+    // One trait, not two: a type implementing it through either path is the same engine.
+    fn same<T: sg_engine_api::Engine>() {}
+    same::<sg_engine::BoaEngine>();
+    let outcome: sg_engine_api::Outcome = sg_engine::Outcome { lines: vec![], end: sg_engine::End::Normal };
+    assert_eq!(outcome.render(), "# ok\n");
+}
