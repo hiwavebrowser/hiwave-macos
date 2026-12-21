@@ -1107,6 +1107,7 @@ impl DirtySet {
     }
 
     fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
+        // `rel` is read after the write: a link that stops being a stylesheet is left to `sync_stylesheet_links`.
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;

@@ -1216,10 +1216,9 @@ fn replacing_body_children_that_held_a_stylesheet_is_still_the_full_path() {
     }
 }
 
-/// BODY-CHILDLIST (c), review nit: only a `<link>` that loads a sheet (`rel` has the `stylesheet` token)
-/// is a sheet owner. A body that held `<link rel=icon>` and has its children replaced, or an added
-/// `<link rel=preload>`, changes no rules, so the write stays out of the full path; a `rel=stylesheet`
-/// link (alone or with other tokens) still takes it. Run by the headless engine suite.
+/// BODY-CHILDLIST (c): only a `<link rel=stylesheet>` is a sheet owner. A body that held `<link rel=icon>`
+/// (or preload, dns-prefetch) and is replaced, or gains one, stays off the full path; a stylesheet link
+/// (also `alternate stylesheet`) takes it. Run by the headless engine suite.
 #[test]
 fn only_a_link_that_loads_a_sheet_makes_a_body_write_the_full_path() {
     let held = |rel: &str| {
@@ -1237,6 +1236,30 @@ fn only_a_link_that_loads_a_sheet_makes_a_body_write_the_full_path() {
     for rel in ["stylesheet", "alternate STYLESHEET"] {
         let (set, _) = check(&held(rel), "document.body.textContent = 'x';");
         assert_eq!(set.full, Some("sheet"), "held rel={rel}: {set:?}");
+    }
+}
+
+/// A link's `rel` changing is read after the write: gaining `stylesheet` is the full path; losing it (to `icon`, or
+/// `rel` removed) marks only the link, and the sheet leaving the cascade is `sync_stylesheet_links`' job (it sees the
+/// link list change after layout and relays out). Run by the headless engine suite.
+#[test]
+fn a_link_rel_change_is_the_full_path_only_when_it_gains_stylesheet() {
+    let page = |rel: &str| {
+        format!("<!DOCTYPE html><html><head><link id=\"l\" {rel} href=\"x.css\"></head><body><p>a</p></body></html>")
+    };
+    for write in [
+        "document.getElementById('l').rel = 'icon';",
+        "document.getElementById('l').removeAttribute('rel');",
+    ] {
+        let (set, _) = check(&page("rel=\"stylesheet\""), write);
+        assert_eq!(set.full, None, "{write}: {set:?}");
+    }
+    for (rel, write) in [
+        ("rel=\"icon\"", "document.getElementById('l').rel = 'stylesheet';"),
+        ("", "document.getElementById('l').setAttribute('rel', 'stylesheet');"),
+    ] {
+        let (set, _) = check(&page(rel), write);
+        assert_eq!(set.full, Some("sheet"), "{write}: {set:?}");
     }
 }
 

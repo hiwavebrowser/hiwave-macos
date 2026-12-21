@@ -527,8 +527,8 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
         }
         ("setText", NodeType::Text(_) | NodeType::Comment(_)) => Some(record(MutationKind::Text, None, None)),
         // The element's children are replaced.
-        // A write that replaces every child says in `old` when it takes a `<style>` or `<link>` away: the
-        // old children are gone by flush time, and a sheet leaving body restyles the whole page.
+        // A write that replaces every child says in `old` when it takes a `<style>` or `<link rel=stylesheet>`
+        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page.
         ("setText" | "setHTML" | "setInnerText", _) => {
             let held_sheet = node.children().iter().any(holds_sheet_owner);
             Some(record(MutationKind::ChildList, None, held_sheet.then(|| "sheet".to_string())))
