@@ -20,10 +20,12 @@ use super::*;
 use crate::script_net_tests::serve_routes;
 use std::time::{Duration, Instant};
 
-/// About nine million callbacks, with a host call every 4096: far longer
-/// than the budgets below, and stoppable at a host call.
+/// 27 billion callbacks, with a host call every 4096: hours of work, and stoppable at a host call.
+/// Two levels ended in ~1.55 s on a debug build, too near the stops below for a faster build.
+/// A 20 s wall-clock cap ends it without a stop, so a broken stop fails the tests instead of hanging them.
 const SPIN: &str = "var spun = 0; var row = new Array(3000).fill(0);
-row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); });";
+var t0 = Date.now(), cap = {}; try { row.forEach(function () { row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { if (Date.now() - t0 > 20000) throw cap; document.getElementById('p'); } }); }); }); } catch (e) { if (e !== cap) throw e; }
+window.spinDone = true;";
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
@@ -247,6 +249,7 @@ setTimeout(function () {
         "{}",
         page.log()
     );
+    assert_eq!(page.js("window.spinDone === undefined"), "Boolean(true)", "the spin ended before the stop");
 }
 
 /// The same during the load: the load's own script budget is spent by the
@@ -279,6 +282,7 @@ window.heard = [];
         "{}",
         page.log()
     );
+    assert_eq!(page.js("window.spinDone === undefined"), "Boolean(true)", "the spin ended before the stop");
 }
 
 /// A script that really fails (a 404; a refused connection) still hears

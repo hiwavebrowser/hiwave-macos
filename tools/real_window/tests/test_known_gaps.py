@@ -126,6 +126,6 @@ def test_a_pass_says_the_label_can_go(tmp_path, monkeypatch):
 
 
 def test_every_result_row_has_the_label_field(tmp_path, monkeypatch):
-    # Every row carries the field, labelled or not.
+    # Every row carries the field, labelled or not (and the kind field after it).
     d = b11(tmp_path, monkeypatch)
-    assert all(len(r) == 5 for r in d.results)
+    assert all(len(r) == 6 for r in d.results)

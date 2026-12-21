@@ -3,6 +3,13 @@
 
 use css_census::*;
 use std::collections::BTreeSet;
+use std::path::Path;
+
+/// The engine as the census reads it: every source file, not one.
+fn engine() -> String {
+    engine_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.."))
+        .expect("the engine sources read")
+}
 
 fn prop(name: &str, context: &str, values: &[&str]) -> PropSpec {
     PropSpec {
@@ -689,7 +696,7 @@ fn arms_come_from_the_match_and_the_logical_map_only() {
 
 #[test]
 fn the_real_engine_yields_a_believable_arm_set() {
-    let src = include_str!("../../../../../crates/rustkit-engine/src/lib.rs");
+    let src = &engine();
     let mask = include_str!("../../../../../crates/rustkit-css/src/mask.rs");
     let arms = check_arms(extract_arms(src, mask)).expect("a believable set");
     assert!(arms.contains("margin-inline-start"));
@@ -773,7 +780,7 @@ fn a_named_arm_with_a_guard_counts() {
 #[test]
 fn losing_the_guard_arm_is_a_refusal() {
     let mut arms = check_arms(extract_arms(
-        include_str!("../../../../../crates/rustkit-engine/src/lib.rs"),
+        &engine(),
         include_str!("../../../../../crates/rustkit-css/src/mask.rs"),
     ))
     .expect("a believable set");
@@ -828,7 +835,7 @@ fn a_guard_with_more_arguments_is_read_too() {
 fn the_real_engine_has_no_guard_the_reader_cannot_follow() {
     assert_eq!(
         unread_guards(
-            include_str!("../../../../../crates/rustkit-engine/src/lib.rs"),
+            &engine(),
             include_str!("../../../../../crates/rustkit-css/src/mask.rs"),
         ),
         Vec::<String>::new()
@@ -1049,4 +1056,18 @@ fn a_sentinel_check_catches_a_blind_instrument() {
     assert!(sentinel_sees(&m));
     let blind = measured("rgb(200, 0, 0)", "rgb(200, 0, 0)");
     assert!(!sentinel_sees(&blind));
+}
+
+#[test]
+fn engine_sources_reads_every_module_under_src() {
+    let root = std::env::temp_dir().join(format!("css-census-src-{}", std::process::id()));
+    let src = root.join("crates/rustkit-engine/src");
+    std::fs::create_dir_all(src.join("deep/er")).unwrap();
+    std::fs::write(src.join("lib.rs"), "// top\n").unwrap();
+    std::fs::write(src.join("deep/er/arms.rs"), "// nested\n").unwrap();
+    std::fs::write(src.join("notes.txt"), "// not rust\n").unwrap();
+    let text = engine_sources(&root).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(text.contains("// top") && text.contains("// nested"), "{text}");
+    assert!(!text.contains("not rust"), "{text}");
 }

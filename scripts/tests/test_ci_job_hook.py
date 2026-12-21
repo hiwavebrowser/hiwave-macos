@@ -133,6 +133,13 @@ class Hook(unittest.TestCase):
         self.assertIn("waits for a timed run", self.log())
         self.assertIn("started after waiting", self.log())
 
+    def test_waits_on_the_smokes_real_window_marker(self):
+        smoke = self.mark("gate.smoke")
+        p = self.start()
+        self.assertTrue(self.waits(p), "a CI job must wait while the pre-merge smoke's window holds gate.smoke")
+        smoke.unlink()
+        self.assertTrue(self.finishes(p))
+
     def test_a_dead_gate_busy_holder_does_not_hold_ci(self):
         self.mark("gate.busy", pid=self.dead_pid())
         self.assertTrue(self.finishes(self.start(), 3))

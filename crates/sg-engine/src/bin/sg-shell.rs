@@ -1,4 +1,4 @@
-//! `sg-shell [--engine boa] FILE`: run one program through an engine and print its normalized output (see `sg_engine`).
+//! `sg-shell [--engine boa] FILE`: run one program through an engine and print its normalized output (see `sg_engine_api`).
 //! `FILE` of `-` reads the program from standard input. The exit status is 0 when the shell ran the program, whatever the program
 //! did; 2 for a bad command line. A program that never ends is the caller's to kill.
 
