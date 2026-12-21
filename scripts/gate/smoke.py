@@ -153,6 +153,7 @@ def lane(a) -> int:
     steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
     failed, total = [], 0
+    sharded = [start_sharded(s, wt, out, env, t0) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
         if left <= 0:
@@ -168,15 +169,16 @@ def lane(a) -> int:
         elif crate and crate in pl["touched"] and n == 0:
             failed.append("%s (0 tests ran)" % name)   # a touched crate whose suite ran nothing proves nothing
         total += n or 0
-    for s in pl["suites"]:   # heavy suites: built once, the lib tests split over free lanes (docs/GATES.md)
-        if s["args"] and s.get("shards", 1) >= 2:
-            n, bad = run_sharded(s, wt, out, env, t0)
-            st["results"].append({"step": "test-%s" % s["crate"], "sharded": s["shards"], "tests": n, "failed": bad})
-            save(out, st)
-            failed += bad
-            if s["crate"] in pl["touched"] and n == 0:
-                failed.append("test-%s (0 tests ran)" % s["crate"])
-            total += n
+    for h in sharded:   # heavy suites: their lane shards ran while the steps above did (docs/GATES.md)
+        ts = time.time()
+        n, bad = finish_sharded(h, wt, out, env, t0)
+        st["results"].append({"step": "test-%s" % h["crate"], "sharded": True, "tests": n, "failed": bad,
+                              "wall_s": round(time.time() - ts)})
+        save(out, st)
+        failed += bad
+        if h["crate"] in pl["touched"] and n == 0:
+            failed.append("test-%s (0 tests ran)" % h["crate"])
+        total += n
     if not failed and pl["suites"] and total == 0 and not window_tests:
         failed.append("suites (0 tests ran)")
     if failed:
@@ -216,9 +218,19 @@ def counted(log: Path) -> int:
     return sum(int(a) + int(b) + int(c) for a, b, c in RESULT.findall(log.read_text(errors="replace")))
 
 
-def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
-    """Build the crate's tests once; run its lib tests in s["shards"] parts, shard 0 here and the rest as lane jobs
-    on the same binary (read-only), and its other test targets here. (tests run, failures)."""
+def cargo_env(wt: Path) -> str:
+    """export lines for .cargo/config.toml [env] (RUST_MIN_STACK): cargo sets it only for what it runs itself."""
+    import tomllib
+    try:
+        table = tomllib.loads((wt / ".cargo/config.toml").read_text()).get("env", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return ""
+    vals = {k: (v.get("value") if isinstance(v, dict) else v) for k, v in table.items()}
+    return "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in vals.items() if v is not None)
+
+
+def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> dict:
+    """Build the crate's tests once and queue lib-test shards 1..N-1 as lane jobs on that binary (read-only)."""
     crate, k = s["crate"], s["shards"]
     log = out / "logs" / ("build-%s.log" % crate)
     cmd = shlex.split(s["args"]) + ["--no-run", "--message-format=json-render-diagnostics"]
@@ -226,7 +238,7 @@ def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int
         r = subprocess.run(["nice", "-n", "10", "cargo", *cmd], cwd=str(wt), env=env, stdout=subprocess.PIPE, stderr=f,
                            text=True, timeout=max(60, LANE_DEADLINE_S - (time.time() - t0)))
     if r.returncode:
-        return 0, ["build-%s rc %d" % (crate, r.returncode)]
+        return {"crate": crate, "bad": ["build-%s rc %d" % (crate, r.returncode)]}
     lib_bin, others, pkg_dir = None, [], None
     for line in r.stdout.splitlines():
         try:
@@ -241,12 +253,12 @@ def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int
             else:
                 others.append(m["executable"])
     if not lib_bin:
-        return 0, ["build-%s: no lib test binary" % crate]
+        return {"crate": crate, "bad": ["build-%s: no lib test binary" % crate]}
     names = [l[:-len(": test")] for l in subprocess.run([lib_bin, "--list", "--format", "terse"], cwd=str(pkg_dir),
              capture_output=True, text=True, timeout=120).stdout.splitlines() if l.endswith(": test")]
     parts = partition(names, k)
     q = qdir_of() / "lanes"
-    renv = "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
+    renv = cargo_env(wt) + "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
     jobs = []
     for i, filt in enumerate(parts):
         name = "%s-%s-s%d" % (out.name, crate, i)
@@ -260,12 +272,19 @@ def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int
         jobs.append((name, filt))
     say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
         crate, len(names), len(parts), ", ".join(str(len(f)) for _, f in jobs), len(others)))
+    return {"crate": crate, "bad": [], "jobs": jobs, "others": others, "pkg_dir": pkg_dir, "queued_at": time.time()}
+
+
+def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
+    """Run shard 0 and the other test targets here, take back shards no lane started, collect the rest."""
+    if h["bad"]:
+        return 0, h["bad"]
+    crate, jobs, others, pkg_dir, ts = h["crate"], h["jobs"], h["others"], h["pkg_dir"], h["queued_at"]
+    q = qdir_of() / "lanes"
     bad, n, times = [], 0, {}
     local = [jobs[0][0]]
-    ts = time.time()
-    rc, secs = run(["bash", str(out / (jobs[0][0] + ".sh"))], out / "logs" / (jobs[0][0] + ".log"), wt, env,
-                   int(LANE_DEADLINE_S - (time.time() - t0)))
-    times[jobs[0][0]] = (rc, secs)
+    times[jobs[0][0]] = run(["bash", str(out / (jobs[0][0] + ".sh"))], out / "logs" / (jobs[0][0] + ".log"), wt, env,
+                            int(LANE_DEADLINE_S - (time.time() - t0)))
     for exe in others:   # integration tests: whole, here
         nm = "%s-%s" % (crate, Path(exe).name.rsplit("-", 1)[0])
         rc2, secs2 = run([exe], out / "logs" / (nm + ".log"), pkg_dir, {**env, "CARGO_MANIFEST_DIR": str(pkg_dir)},

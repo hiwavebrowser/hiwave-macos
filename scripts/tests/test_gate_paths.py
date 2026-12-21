@@ -145,6 +145,9 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(sorted(len(p) for p in parts), [2, 3, 3])
         self.assertIn(["a::x", "a::y", "a::z"], parts)   # a module stays together
 
+    def test_shard_scripts_carry_the_cargo_config_env(self):
+        self.assertIn("export RUST_MIN_STACK=8388608", self.smoke.cargo_env(REPO))
+
     def test_a_harnessless_target_counts_as_one_test(self):
         log = self.tmp / "w.log"
         log.write_text("     Running tests/macos_a.rs (x)\n     Running tests/b.rs (y)\ntest result: ok. 2 passed; 0 failed; 0 ignored\n")
