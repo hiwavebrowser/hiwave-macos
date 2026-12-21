@@ -15,6 +15,13 @@ pub struct GcCounters {
     pub survivor_bytes: u64,
     /// Maximum bytes kept alive by any single collection; preserved across [`Self::since`].
     pub peak_survivor_bytes: u64,
+    /// Nursery and old-space collections; for a generational heap their sum is `collections`.
+    pub collections_young: u64,
+    pub collections_old: u64,
+    pub bytes_copied: u64,
+    pub bytes_promoted: u64,
+    pub bytes_swept: u64,
+    pub bytes_traced: u64,
 }
 
 impl GcCounters {
@@ -27,6 +34,12 @@ impl GcCounters {
             collections: self.collections.wrapping_sub(before.collections),
             survivor_bytes: self.survivor_bytes.wrapping_sub(before.survivor_bytes),
             peak_survivor_bytes: self.peak_survivor_bytes,
+            collections_young: self.collections_young.wrapping_sub(before.collections_young),
+            collections_old: self.collections_old.wrapping_sub(before.collections_old),
+            bytes_copied: self.bytes_copied.wrapping_sub(before.bytes_copied),
+            bytes_promoted: self.bytes_promoted.wrapping_sub(before.bytes_promoted),
+            bytes_swept: self.bytes_swept.wrapping_sub(before.bytes_swept),
+            bytes_traced: self.bytes_traced.wrapping_sub(before.bytes_traced),
         }
     }
 }
@@ -124,6 +137,9 @@ impl WorkCounters {
         out
     }
 }
+
+/// The `schema` of a [`BenchRecord`]. 2 added the `gc_*` fields from `gc_collections_young` on; none changed.
+pub const SCHEMA: u32 = 1;
 
 /// One JSONL benchmark result record emitted by an engine harness.
 #[derive(Debug, Clone, PartialEq)]
@@ -247,6 +263,9 @@ mod tests {
                 collections: 1,
                 survivor_bytes: 400,
                 peak_survivor_bytes: 400,
+                collections_young: 1,
+                bytes_copied: 400,
+                ..GcCounters::default()
             },
         };
         let after = WorkCounters {
@@ -264,6 +283,12 @@ mod tests {
                 collections: 2,
                 survivor_bytes: 656,
                 peak_survivor_bytes: 512,
+                collections_young: 1,
+                collections_old: 1,
+                bytes_copied: 500,
+                bytes_promoted: 156,
+                bytes_swept: 64,
+                bytes_traced: 128,
             },
         };
         let delta = after.since(&before);
@@ -280,6 +305,9 @@ mod tests {
         assert_eq!(delta.gc.collections, 1);
         assert_eq!(delta.gc.survivor_bytes, 256);
         assert_eq!(delta.gc.peak_survivor_bytes, 512);
+        assert_eq!((delta.gc.collections_young, delta.gc.collections_old), (0, 1));
+        assert_eq!((delta.gc.bytes_copied, delta.gc.bytes_promoted), (100, 156));
+        assert_eq!((delta.gc.bytes_swept, delta.gc.bytes_traced), (64, 128));
         before.opcodes.clear();
     }
 
@@ -322,10 +350,16 @@ mod tests {
                 collections: 1,
                 survivor_bytes: 256,
                 peak_survivor_bytes: 256,
+                collections_young: 2,
+                collections_old: 3,
+                bytes_copied: 4,
+                bytes_promoted: 5,
+                bytes_swept: 6,
+                bytes_traced: 7,
             },
         };
         let record = BenchRecord {
-            schema: 1,
+            schema: SCHEMA,
             workload: "prop_read_hit".into(),
             engine: "boa".into(),
             iteration_ms: vec![12.0, 4.0, 6.0, 5.0],
@@ -334,7 +368,11 @@ mod tests {
             load_work_counters: None,
         };
         let json = record.to_json_line();
-        assert!(json.contains("\"schema\":1"));
+        assert!(json.contains("\"schema\":2"));
+        assert!(json.contains(concat!(
+            "\"gc_peak_survivor_bytes\":256,\"gc_collections_young\":2,\"gc_collections_old\":3,",
+            "\"gc_bytes_copied\":4,\"gc_bytes_promoted\":5,\"gc_bytes_swept\":6,\"gc_bytes_traced\":7}"
+        )));
         assert!(json.contains("\"steady_ms\":5.000"));
         assert!(json.contains("\"calls\":14"));
         assert!(json.contains("\"opcodes\":{\"Add\":40,\"GetPropertyByName\":20}"));

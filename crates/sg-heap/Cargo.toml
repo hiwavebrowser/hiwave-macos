@@ -7,3 +7,6 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+
+[dev-dependencies]
+sg-bench = { path = "../sg-bench" }

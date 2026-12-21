@@ -1,4 +1,235 @@
-//! sg-heap: the managed heap (allocation, collection, roots).
+//! sg-heap: the managed heap (SG1, see docs/design/SG1-VALUES-HEAP.md sections 4 to 6 and 8).
 //!
-//! Empty until SG1. This crate and the executable-memory module are the only places unsafe code is allowed; each use carries a SAFETY comment and runs under the collector's stress mode.
-// unsafe is allowed here, and only here (SG1); nothing yet.
+//! A copying nursery in front of an old space. Objects move, so nothing outside this crate ever holds an
+//! address: callers hold a [`Local`], an index into a stack of root slots that the collector rewrites. The
+//! old space only grows for now; its mark-sweep is the next slice.
+//!
+//! This crate and the executable-memory module are the only places unsafe code is allowed; each use carries a
+//! SAFETY comment and runs under the collector's stress mode.
+#![deny(unsafe_op_in_unsafe_fn)]
+
+mod handles;
+mod space;
+
+pub use handles::{Escapable, Local, Scope};
+
+use space::Space;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
+
+/// A 64-bit value the heap can store: an immediate, or a pointer to a heap object.
+///
+/// The heap does not know the value encoding; `sg-value` supplies it.
+///
+/// # Safety
+///
+/// The heap dereferences what `addr` returns, so for every `kind` and every `a` that is a multiple of 8 below
+/// 2^48: `from_bits(w.bits())` is `w`; `pointer(kind, a).addr()` is `Some(a)`; and `EMPTY.addr()` is `None`.
+/// None of these may call back into the heap.
+pub unsafe trait Word: Copy {
+    /// What a new object's slots hold (`undefined`).
+    const EMPTY: Self;
+    fn bits(self) -> u64;
+    fn from_bits(bits: u64) -> Self;
+    /// A pointer to the object at `addr`, whose header holds `kind`.
+    fn pointer(kind: u16, addr: u64) -> Self;
+    /// The object's address, or `None` for an immediate.
+    fn addr(self) -> Option<u64>;
+}
+
+/// Heap sizes and the stress mode.
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    /// Bytes in each of the two nursery semispaces.
+    pub nursery_bytes: usize,
+    /// Collect before every Nth allocation and poison the space left behind; 0 is off.
+    pub stress: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { nursery_bytes: 1 << 20, stress: 0 }
+    }
+}
+
+/// Collector work since the heap was made. The names match `sg-bench`'s `GcCounters`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub allocations: u64,
+    pub allocated_bytes: u64,
+    pub collections_young: u64,
+    /// Bytes copied to the other semispace.
+    pub bytes_copied: u64,
+    /// Bytes moved to the old space.
+    pub bytes_promoted: u64,
+    /// The most bytes any one collection kept alive.
+    pub peak_survivor_bytes: u64,
+}
+
+/// Header word, then the shape word SG2 will use, then the slots.
+const HEADER_WORDS: usize = 2;
+/// Objects above this many bytes are allocated in the old space, in a mapping of their own.
+const LARGE_BYTES: usize = 64 << 10;
+const PAGE_BYTES: usize = 256 << 10;
+/// Written over a semispace after a scavenge in stress mode. As a header it has the forwarding bit set.
+const POISON: u64 = 0xDEAD_BEEF_DEAD_BEEF;
+
+/// Header bits: forwarded (the rest is the new address), then "survived one scavenge", then "in the remembered
+/// set". The kind is bits 16 to 31 and the slot count bits 32 to 63.
+const FORWARDED: u64 = 1;
+const AGED: u64 = 1 << 1;
+const REMEMBERED: u64 = 1 << 2;
+
+const fn header(kind: u16, slots: u32) -> u64 {
+    (slots as u64) << 32 | (kind as u64) << 16
+}
+
+const fn header_kind(header: u64) -> u16 {
+    (header >> 16) as u16
+}
+
+const fn header_slots(header: u64) -> usize {
+    (header >> 32) as usize
+}
+
+/// One thread's heap. It is neither `Send` nor `Sync`.
+pub struct Heap<W: Word> {
+    /// The semispace that allocates, and the empty one a scavenge copies into.
+    active: RefCell<Space>,
+    idle: RefCell<Space>,
+    pages: RefCell<Vec<Space>>,
+    large: RefCell<Vec<Space>>,
+    /// Root slots. Every pointer in here is to a live object of this heap.
+    roots: RefCell<Vec<W>>,
+    /// Open scopes; only the innermost may add roots.
+    depth: Cell<usize>,
+    /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
+    remembered: RefCell<Vec<u64>>,
+    counters: Cell<Counters>,
+    config: Config,
+    until_stress: Cell<u32>,
+    not_send: PhantomData<*mut ()>,
+}
+
+impl<W: Word> Heap<W> {
+    pub fn new(config: Config) -> Self {
+        let words = (config.nursery_bytes / 8).max(HEADER_WORDS);
+        Heap {
+            active: RefCell::new(Space::new(words)),
+            idle: RefCell::new(Space::new(words)),
+            pages: RefCell::new(Vec::new()),
+            large: RefCell::new(Vec::new()),
+            roots: RefCell::new(Vec::new()),
+            depth: Cell::new(0),
+            remembered: RefCell::new(Vec::new()),
+            counters: Cell::new(Counters::default()),
+            config,
+            until_stress: Cell::new(config.stress),
+            not_send: PhantomData,
+        }
+    }
+
+    pub fn counters(&self) -> Counters {
+        self.counters.get()
+    }
+
+    /// Bytes in use in every space, garbage included.
+    pub fn used_bytes(&self) -> usize {
+        let old: usize = self.pages.borrow().iter().chain(self.large.borrow().iter()).map(Space::used_bytes).sum();
+        self.active.borrow().used_bytes() + old
+    }
+
+    /// Allocates an object with every slot `EMPTY` and returns its address. May collect.
+    fn alloc_raw(&self, kind: u16, slots: u32) -> u64 {
+        let words = HEADER_WORDS + slots as usize;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        if self.stress_due() {
+            self.scavenge();
+        }
+        let addr = self.bump(words);
+        // SAFETY: `bump` returned `words` unused words at `addr`, inside a space this heap owns.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, 0);
+            for i in HEADER_WORDS..words {
+                space::write(addr + i as u64 * 8, W::EMPTY.bits());
+            }
+        }
+        addr
+    }
+
+    fn stress_due(&self) -> bool {
+        if self.config.stress == 0 {
+            return false;
+        }
+        let left = self.until_stress.get() - 1;
+        self.until_stress.set(if left == 0 { self.config.stress } else { left });
+        left == 0
+    }
+
+    fn bump(&self, words: usize) -> u64 {
+        if words * 8 > LARGE_BYTES || words > self.active.borrow().words() {
+            return self.bump_old(words);
+        }
+        if let Some(addr) = self.active.borrow_mut().bump(words) {
+            return addr;
+        }
+        self.scavenge();
+        // Survivors can fill the new semispace; the object is then old from birth.
+        let addr = self.active.borrow_mut().bump(words);
+        addr.unwrap_or_else(|| self.bump_old(words))
+    }
+
+    fn bump_old(&self, words: usize) -> u64 {
+        if words * 8 > LARGE_BYTES {
+            let mut space = Space::new(words);
+            let addr = space.bump(words).expect("a large object's mapping is its own size");
+            self.large.borrow_mut().push(space);
+            return addr;
+        }
+        let mut pages = self.pages.borrow_mut();
+        if let Some(addr) = pages.last_mut().and_then(|page| page.bump(words)) {
+            return addr;
+        }
+        let mut page = Space::new(PAGE_BYTES / 8);
+        let addr = page.bump(words).expect("an empty page holds any object that is not large");
+        pages.push(page);
+        addr
+    }
+
+    /// The header of a live object.
+    fn header_of(&self, addr: u64) -> u64 {
+        // SAFETY: `addr` comes from a root slot, and the collector keeps every root slot pointing at a live object.
+        let header = unsafe { space::read(addr) };
+        debug_assert_eq!(header & FORWARDED, 0, "a root slot points at an object that has moved");
+        header
+    }
+
+    /// The address of slot `index` of a live object; panics past the end.
+    fn slot(&self, object: u64, index: u32) -> u64 {
+        let slots = header_slots(self.header_of(object));
+        assert!((index as usize) < slots, "slot {index} of an object with {slots}");
+        object + (HEADER_WORDS as u64 + u64::from(index)) * 8
+    }
+
+    fn load_raw(&self, object: u64, index: u32) -> W {
+        let slot = self.slot(object, index);
+        // SAFETY: `slot` checked the index, and slots always hold the bits of a `W`.
+        W::from_bits(unsafe { space::read(slot) })
+    }
+
+    /// The only way a value gets into an object after it is allocated, so the only write barrier.
+    fn store_raw(&self, object: u64, index: u32, value: W) {
+        let slot = self.slot(object, index);
+        // SAFETY: `slot` checked the index.
+        unsafe { space::write(slot, value.bits()) };
+    }
+
+    /// Collects the nursery: copies what the roots and the remembered set reach, promoting second survivors.
+    pub fn scavenge(&self) {
+        todo!()
+    }
+}
