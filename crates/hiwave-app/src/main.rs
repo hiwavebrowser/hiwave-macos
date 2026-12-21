@@ -2205,6 +2205,17 @@ fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 
 /// [`show_selected_tab`], where `live(url)` shows the tab's own live view as
 /// it was and says so (MULTI-VIEW-TABS); otherwise the tab's URL is loaded.
+/// The shield every content view shares: the blocked-request counter, the Settings switch and the
+/// user's per-site exceptions, read from `state` at startup.
+#[cfg(target_os = "macos")]
+pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::ContentShield {
+    webview_rustkit::ContentShield {
+        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        switch: state.lock().unwrap().shield_switch(),
+        exceptions: state.lock().unwrap().shield_exceptions(),
+    }
+}
+
 pub(crate) fn show_selected_tab_view(
     state: &Arc<Mutex<AppState>>,
     content: &impl ContentWebViewOps,
@@ -3553,11 +3564,7 @@ fn main() {
     // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
     // with MULTI-VIEW-TABS).
     #[cfg(target_os = "macos")]
-    let content_shield = webview_rustkit::ContentShield {
-        counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        switch: state.lock().unwrap().shield_switch(),
-        exceptions: state.lock().unwrap().shield_exceptions(),
-    };
+    let content_shield = content_shield_of(&state);
     // RustKit content webview (macOS with rustkit feature, default)
     #[cfg(target_os = "macos")]
     let content_webview = {
