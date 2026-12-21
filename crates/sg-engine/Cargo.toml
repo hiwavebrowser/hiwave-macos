@@ -12,3 +12,6 @@ rustkit-js = { path = "../rustkit-js" }
 [[bin]]
 name = "sg-shell"
 path = "src/bin/sg-shell.rs"
+
+[dev-dependencies]
+serde_json = "1.0"
