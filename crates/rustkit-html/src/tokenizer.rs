@@ -476,7 +476,22 @@ impl Tokenizer {
                 self.emit_current_tag();
                 self.state = State::Data;
             }
-            _ => {
+            // eof-in-tag (HTML §13.2.5.40): the incomplete tag is ignored.
+            // Treating EOF as another character sent it to before-attribute
+            // name, which rewound a character it had not consumed and read
+            // the solidus again forever.
+            None => {
+                self.current_tag_name.clear();
+                self.current_attrs.clear();
+                self.current_attr_name.clear();
+                self.current_attr_value.clear();
+                self.self_closing = false;
+                self.state = State::Data;
+            }
+            // Unexpected solidus: reconsume in before-attribute name so
+            // `<div/id=1>` keeps the attribute name `id`.
+            Some(_) => {
+                self.pos -= 1;
                 self.state = State::BeforeAttributeName;
             }
         }
@@ -485,8 +500,13 @@ impl Tokenizer {
     fn state_before_attribute_name(&mut self) {
         match self.consume() {
             Some(ch) if ch.is_ascii_whitespace() => {}
-            Some('/') | Some('>') | None => {
+            Some('/') | Some('>') => {
                 self.pos -= 1;
+                self.state = State::AfterAttributeName;
+            }
+            // EOF was not consumed, so it is not rewound. After-attribute
+            // name then sees EOF.
+            None => {
                 self.state = State::AfterAttributeName;
             }
             Some('=') => {
