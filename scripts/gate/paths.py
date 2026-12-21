@@ -138,7 +138,7 @@ def suite_cmds(crates: set, m: dict, metadata: dict | None) -> list[dict]:
         win_t = [t for t in tests if t not in lane_t]
         lane = (["--lib"] if kinds & {"lib", "rlib", "cdylib", "staticlib", "proc-macro"} else []) + \
                (["--bins"] if "bin" in kinds else []) + ["--test %s" % t for t in lane_t]
-        out.append({"crate": crate, "args": base + " " + " ".join(lane) if lane else None,
+        out.append({"crate": crate, "args": base + " " + " ".join(lane) if lane else None, "shards": conf.get("shards", 1),
                     "window_args": base + " " + " ".join("--test %s" % t for t in win_t) if win_t else None})
     return [s for s in out if s["args"] or s["window_args"]]
 

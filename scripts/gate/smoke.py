@@ -35,6 +35,8 @@ DRIVER_S = int(os.environ.get("SMOKE_DRIVER_S", "1800"))
 APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
 APP_BUILD = "build --profile %s -p hiwave-app --features rustkit,test-hooks" % APP_PROFILE
 PASSED = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed", re.M)
+RESULT = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", re.M)
+SHARD_START_S = int(os.environ.get("SMOKE_SHARD_START_S", "120"))   # a shard no lane took by then runs here
 
 
 class Deadline(Exception):
@@ -97,8 +99,14 @@ def save(out: Path, st: dict) -> None:
 # ------------------------------------------------------------------ lane phase
 
 def tests_run(log: Path) -> int:
-    """passed + failed over every `test result:` line in a cargo test log."""
-    return sum(int(p) + int(f) for p, f in PASSED.findall(log.read_text(errors="replace")))
+    """passed + failed over every `test result:` line in a cargo test log; a target with no harness (`harness =
+    false`: its own main, no result line) counts as one when cargo carried on past it."""
+    blocks = re.split(r"^\s+Running ", log.read_text(errors="replace"), flags=re.M)
+    n = sum(int(p) + int(f) for p, f in PASSED.findall(blocks[0]))
+    for b in blocks[1:]:
+        found = PASSED.findall(b)
+        n += sum(int(p) + int(f) for p, f in found) if found else 1
+    return n
 
 
 def metadata(wt: Path, env: dict) -> dict:
@@ -142,7 +150,7 @@ def lane(a) -> int:
     window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
     steps = [("app", shlex.split(APP_BUILD), None)] if window else []
-    steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"]]
+    steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) < 2]
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
     failed, total = [], 0
     for name, cmd, crate in steps:
@@ -160,6 +168,15 @@ def lane(a) -> int:
         elif crate and crate in pl["touched"] and n == 0:
             failed.append("%s (0 tests ran)" % name)   # a touched crate whose suite ran nothing proves nothing
         total += n or 0
+    for s in pl["suites"]:   # heavy suites: built once, the lib tests split over free lanes (docs/GATES.md)
+        if s["args"] and s.get("shards", 1) >= 2:
+            n, bad = run_sharded(s, wt, out, env, t0)
+            st["results"].append({"step": "test-%s" % s["crate"], "sharded": s["shards"], "tests": n, "failed": bad})
+            save(out, st)
+            failed += bad
+            if s["crate"] in pl["touched"] and n == 0:
+                failed.append("test-%s (0 tests ran)" % s["crate"])
+            total += n
     if not failed and pl["suites"] and total == 0 and not window_tests:
         failed.append("suites (0 tests ran)")
     if failed:
@@ -180,6 +197,133 @@ def lane(a) -> int:
     save(out, st)
     post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
     return queue_window(a, out)
+
+
+def partition(names: list[str], k: int) -> list[list[str]]:
+    """libtest filters for k shards: one per top-level module ("mod::"), or the test's own name at the root,
+    dealt largest group first to the emptiest shard."""
+    groups = {}
+    for n in names:
+        groups.setdefault(n.split("::", 1)[0] + "::" if "::" in n else n, []).append(n)
+    shards = [[] for _ in range(k)]
+    sizes = [0] * k
+    for f, members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        i = sizes.index(min(sizes))
+        shards[i].append(f)
+        sizes[i] += len(members)
+    return [sh for sh in shards if sh]
+
+
+def expected(names: list[str], filters: list[str]) -> int:
+    """How many tests libtest runs for these substring filters (so a shard that ran fewer is caught)."""
+    return sum(1 for n in names if any(f in n for f in filters))
+
+
+def counted(log: Path) -> int:
+    """passed + failed + ignored over a log's `test result:` lines."""
+    return sum(int(a) + int(b) + int(c) for a, b, c in RESULT.findall(log.read_text(errors="replace")))
+
+
+def run_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float) -> tuple[int, list[str]]:
+    """Build the crate's tests once; run its lib tests in s["shards"] parts, shard 0 here and the rest as lane jobs
+    on the same binary (read-only), and its other test targets here. (tests run, failures)."""
+    crate, k = s["crate"], s["shards"]
+    log = out / "logs" / ("build-%s.log" % crate)
+    cmd = shlex.split(s["args"]) + ["--no-run", "--message-format=json-render-diagnostics"]
+    with open(log, "w") as f:
+        r = subprocess.run(["nice", "-n", "10", "cargo", *cmd], cwd=str(wt), env=env, stdout=subprocess.PIPE, stderr=f,
+                           text=True, timeout=max(60, LANE_DEADLINE_S - (time.time() - t0)))
+    if r.returncode:
+        return 0, ["build-%s rc %d" % (crate, r.returncode)]
+    lib_bin, others, pkg_dir = None, [], None
+    for line in r.stdout.splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        # `cargo test -p <crate>` builds test executables for that crate only
+        if m.get("reason") == "compiler-artifact" and m.get("executable") and (m.get("profile") or {}).get("test"):
+            pkg_dir = Path(m["manifest_path"]).parent
+            if "lib" in m["target"]["kind"]:
+                lib_bin = m["executable"]
+            else:
+                others.append(m["executable"])
+    if not lib_bin:
+        return 0, ["build-%s: no lib test binary" % crate]
+    names = [l[:-len(": test")] for l in subprocess.run([lib_bin, "--list", "--format", "terse"], cwd=str(pkg_dir),
+             capture_output=True, text=True, timeout=120).stdout.splitlines() if l.endswith(": test")]
+    parts = partition(names, k)
+    q = qdir_of() / "lanes"
+    renv = "export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s\n" % (shlex.quote(str(pkg_dir)), shlex.quote(crate))
+    jobs = []
+    for i, filt in enumerate(parts):
+        name = "%s-%s-s%d" % (out.name, crate, i)
+        body = "#!/bin/bash\n# %s: shard %d/%d of %s's lib tests for the pre-merge smoke (smoke.py)\ncd %s || exit 4\n%sexec %s %s\n" % (
+            name, i + 1, len(parts), crate, shlex.quote(str(pkg_dir)), renv, shlex.quote(lib_bin), " ".join(shlex.quote(f) for f in filt))
+        (out / (name + ".sh")).write_text(body)
+        if i:
+            tmp = q / (name + ".cmd.tmp")
+            tmp.write_text(body)
+            tmp.rename(q / (name + ".cmd"))
+        jobs.append((name, filt))
+    say("%s: %d lib tests in %d shards (%s); %d other test targets here" % (
+        crate, len(names), len(parts), ", ".join(str(expected(names, f)) for _, f in jobs), len(others)))
+    bad, n, times = [], 0, {}
+    local = [jobs[0][0]]
+    ts = time.time()
+    rc, secs = run(["bash", str(out / (jobs[0][0] + ".sh"))], out / "logs" / (jobs[0][0] + ".log"), wt, env,
+                   int(LANE_DEADLINE_S - (time.time() - t0)))
+    times[jobs[0][0]] = (rc, secs)
+    for exe in others:   # integration tests: whole, here
+        nm = "%s-%s" % (crate, Path(exe).name.rsplit("-", 1)[0])
+        rc2, secs2 = run([exe], out / "logs" / (nm + ".log"), pkg_dir, {**env, "CARGO_MANIFEST_DIR": str(pkg_dir)},
+                         int(LANE_DEADLINE_S - (time.time() - t0)))
+        n += tests_run(out / "logs" / (nm + ".log"))
+        if rc2:
+            bad.append("%s rc %d" % (nm, rc2))
+    for name, _ in jobs[1:]:   # a shard no lane started within SMOKE_SHARD_START_S: take it back and run it here
+        cmd_f = q / (name + ".cmd")
+        while cmd_f.exists() and time.time() - ts < SHARD_START_S:
+            time.sleep(5)
+        try:
+            cmd_f.rename(out / (name + ".taken"))
+        except OSError:
+            continue
+        local.append(name)
+        times[name] = run(["bash", str(out / (name + ".sh"))], out / "logs" / (name + ".log"), wt, env,
+                          int(LANE_DEADLINE_S - (time.time() - t0)))
+    done = qdir_of() / "done"
+    for name, _ in jobs[1:]:
+        if name in local:
+            continue
+        lg = done / (name + ".log")
+        while not re.search(r"^EXIT ", lg.read_text(errors="replace") if lg.exists() else "", re.M):
+            if time.time() - t0 > LANE_DEADLINE_S:
+                raise Deadline("shard %s did not finish by the lane deadline" % name)
+            time.sleep(10)
+        text = lg.read_text(errors="replace")
+        shutil.copy2(lg, out / "logs" / (name + ".log"))
+        m = re.search(r"^EXIT (\S+)", text, re.M)
+        rc = int(m.group(1)) if m.group(1).isdigit() else 99
+        st_ = re.search(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] START", text, re.M)
+        en_ = re.search(r"^EXIT \S+ (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", text, re.M)
+        secs = (time.mktime(time.strptime(en_.group(1), "%Y-%m-%d %H:%M:%S")) -
+                time.mktime(time.strptime(st_.group(1), "%Y-%m-%d %H:%M:%S"))) if st_ and en_ else -1
+        times[name] = (rc, secs)
+    for name, filt in jobs:
+        rc, secs = times[name]
+        got, want = counted(out / "logs" / (name + ".log")), expected(names, filt)
+        say("%s rc %d in %s, %d of %d tests%s" % (name, rc, mins(max(secs, 0)), got, want, " (here)" if name in local else " (lane)"))
+        n += got
+        if rc:
+            bad.append("%s rc %d" % (name, rc))
+        elif got != want:
+            bad.append("%s ran %d of %d tests" % (name, got, want))
+    return n, bad
+
+
+def qdir_of() -> Path:
+    return Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
 
 
 def rw_smoke_checks() -> list[str]:

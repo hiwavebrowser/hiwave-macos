@@ -138,6 +138,18 @@ class SmokeHelpers(unittest.TestCase):
         log.write_text("test result: ok. 0 passed; 0 failed; 0 ignored\n")
         self.assertEqual(self.smoke.tests_run(log), 0)
 
+    def test_shards_split_by_module_cover_every_test_once(self):
+        names = ["a::x", "a::y", "a::z", "b::x", "b::y", "c::x", "root_test", "d::e::f"]
+        parts = self.smoke.partition(names, 3)
+        self.assertEqual(len(parts), 3)
+        self.assertEqual(sum(self.smoke.expected(names, f) for f in parts), len(names))
+        self.assertEqual(sorted(f for p in parts for f in p), ["a::", "b::", "c::", "d::", "root_test"])
+
+    def test_a_harnessless_target_counts_as_one_test(self):
+        log = self.tmp / "w.log"
+        log.write_text("     Running tests/macos_a.rs (x)\n     Running tests/b.rs (y)\ntest result: ok. 2 passed; 0 failed; 0 ignored\n")
+        self.assertEqual(self.smoke.tests_run(log), 3)
+
     def test_a_command_past_its_limit_is_a_deadline(self):
         real = self.smoke.wallclock
         self.smoke.wallclock = lambda t, argv: argv

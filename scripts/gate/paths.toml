@@ -84,6 +84,7 @@ workspace = true
 # Per-crate cargo settings (features; which integration tests need a window and so run in the serial phase).
 [crate.rustkit-engine]
 features = ["headless"]
+shards = 3   # its lib tests ran 19m47s in one process (smoke trial on #2085)
 window_tests = "macos_*"
 
 [crate.rustkit-viewhost]
