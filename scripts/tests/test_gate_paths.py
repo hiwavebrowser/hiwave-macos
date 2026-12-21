@@ -171,10 +171,11 @@ class SmokeHelpers(unittest.TestCase):
         self.assertIn("timing report-only: i0a_layout", self.posts[-1][1])
 
     def test_a_window_thread_hold_is_report_only_in_the_smoke(self):
-        hold = {"check": "i0a_script", "name": "5 s of the script running: the window thread was never held 200 ms or more",
+        hold = {"check": "i0a_layout", "name": "the load and six layouts: the window thread was never held 200 ms or more",
                 "status": "FAIL", "detail": "holds (ms): [480]", "kind": "timing"}
-        self.assertEqual(self.run_window_with([{"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}, hold]), 0)
-        self.assertIn("timing report-only: i0a_script", self.posts[-1][1])
+        ok = lambda c: {"check": c, "name": "%s works" % c, "status": "PASS"}
+        self.assertEqual(self.run_window_with([ok("a2_chrome_boots"), hold, ok("h3")]), 0)
+        self.assertIn("timing report-only: i0a_layout", self.posts[-1][1])
 
     def test_a_non_timing_smoke_fail_still_fails_beside_a_timing_one(self):
         late = {"check": "i0a_layout", "name": "resize: a resize is answered within 200 ms", "status": "FAIL", "kind": "timing"}
