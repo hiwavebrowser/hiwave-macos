@@ -1,36 +1,22 @@
 #!/usr/bin/env python3
-"""The pre-merge smoke (review/gate redesign, 2026-12-21): the one required per-PR check, target <= 15 min on Aftermath.
+"""The pre-merge smoke: the per-PR check on Aftermath, posted as the commit status `aftermath-smoke`.
 
-It reads paths.toml (paths.py) for what the PR's diff can affect and runs only the smoke's part of it:
-  suites      `cargo test` for each touched crate (rustkit-engine: only the touched test modules, see paths.toml)
-  startup     the app starts in a real window (driver check a2_chrome_boots)
-  realwindow  the real-window SMOKE set (rw_smoke.txt)
-Board, campaign, WPT, test262, JS suites and the replay pair are listed for the scheduled tip gate, not run here.
-The result goes to the PR head as the GitHub commit status `aftermath-smoke` (pending, then success / failure /
-error). A docs, scripts or tests-only PR gets success at once.
-
-Two phases, because the real window must never share the parallel lanes:
-  smoke.py lane   --pr N --wt DIR --out DIR [--target DIR] [--post]
-      a LANE job ($GATE_QUEUE_DIR/lanes): fetch the PR head into its own checkout, build, run the suites; when the
-      plan needs the window, queue `smoke.py window` as a SERIAL job ($GATE_QUEUE_DIR/<name>.cmd) and leave the
-      status pending; otherwise post the result.
-  smoke.py window --out DIR [--post]
-      the SERIAL job: waits until no timed run holds or waits for the machine (gate.busy / gate.handed), the
-      real-window lock is free, the load is under the machine's limit and the HID has been idle 180 s; checks the
-      display is awake and unlocked (hwdrive-pre; never wakes it, never clicks a dialog); takes the lock, runs the
-      driver on the checks, releases the lock, posts the result. A FAIL or NOT RUN is a failure; a hold is `error`.
+paths.py decides what runs: `lane` (a lane job) builds and runs the suites, then queues `window` as a serial job for
+startup and the real-window SMOKE set. Rules and deadlines: docs/GATES.md (Pre-merge smoke).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,9 +28,17 @@ CONTEXT = "aftermath-smoke"
 STARTUP_CHECK = "a2_chrome_boots"
 HID_IDLE_S = 180
 DISK_FLOOR_GB = int(os.environ.get("SMOKE_DISK_FLOOR_GB", "150"))
+LANE_DEADLINE_S = int(os.environ.get("SMOKE_LANE_DEADLINE_S", "5400"))     # the whole lane phase
+WINDOW_WAIT_S = int(os.environ.get("SMOKE_WINDOW_WAIT_S", "5400"))         # every wait in the window phase, together
+DRIVER_S = int(os.environ.get("SMOKE_DRIVER_S", "1800"))
 # The dev profile shares its build with the suites' (deps are opt-level 2); SMOKE_APP_PROFILE=parity for opt 3.
 APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
 APP_BUILD = "build --profile %s -p hiwave-app --features rustkit,test-hooks" % APP_PROFILE
+PASSED = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed", re.M)
+
+
+class Deadline(Exception):
+    pass
 
 
 def say(msg: str) -> None:
@@ -73,9 +67,22 @@ def wallclock(timeout_s: int, argv: list) -> list:
 
 
 def run(cmd: list, log: Path, cwd: Path, env: dict, timeout_s: int) -> tuple[int, float]:
+    """(rc, seconds); Deadline after timeout_s, with the command's own process group stopped."""
     t0 = time.time()
     with open(log, "w") as f:
-        rc = subprocess.run(wallclock(timeout_s, cmd), cwd=str(cwd), env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+        argv = wallclock(timeout_s, cmd)
+        p = subprocess.Popen(argv, cwd=str(cwd), env=env, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        try:   # wallclock stops it first when present; this is the backstop
+            rc = p.wait(timeout=timeout_s + (60 if argv is not cmd else 0))
+        except BaseException as e:   # a timeout, or the job itself being stopped
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            p.wait()
+            if isinstance(e, subprocess.TimeoutExpired):
+                raise Deadline("%s passed its %ds limit" % (" ".join(cmd[:4]), timeout_s)) from None
+            raise
     return rc, time.time() - t0
 
 
@@ -89,6 +96,19 @@ def save(out: Path, st: dict) -> None:
 
 # ------------------------------------------------------------------ lane phase
 
+def tests_run(log: Path) -> int:
+    """passed + failed over every `test result:` line in a cargo test log."""
+    return sum(int(p) + int(f) for p, f in PASSED.findall(log.read_text(errors="replace")))
+
+
+def metadata(wt: Path, env: dict) -> dict:
+    r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=str(wt), env=env,
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode:
+        raise RuntimeError("cargo metadata rc %d: %s" % (r.returncode, r.stderr.strip()[:200]))
+    return json.loads(r.stdout)
+
+
 def lane(a) -> int:
     t0 = time.time()
     wt, out = Path(a.wt), Path(a.out)
@@ -100,53 +120,65 @@ def lane(a) -> int:
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
         return 2
+    a.posted_sha = sha
     git(wt, "checkout", "-q", "--detach", sha)
     base = git(wt, "merge-base", "origin/develop", sha)
-    st = {"pr": a.pr, "sha": sha, "base": base, "start": t0, "results": []}
+    st = {"pr": a.pr, "sha": sha, "base": base, "start": t0, "run_id": uuid.uuid4().hex, "results": []}
     post(sha, "pending", "running: build and suites", a.post)
-    pl = paths.plan(paths.changed(wt, base, sha), wt)
-    st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "suites")}
-    save(out, st)
-    say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
-    if not pl["smoke"]:
-        post(sha, "success", "CI only (docs/scripts/tests paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
-        return 0
-    free = shutil.disk_usage(wt).free // (1 << 30)
-    if free < DISK_FLOOR_GB:
-        post(sha, "error", "not run: %d GB free < %d" % (free, DISK_FLOOR_GB), a.post)
-        return 2
     env = {**os.environ, "CARGO_TARGET_DIR": str(a.target or wt / "target"), "CARGO_INCREMENTAL": "0"}
     if os.environ.get("SMOKE_CARGO_JOBS"):
         env["CARGO_BUILD_JOBS"] = os.environ["SMOKE_CARGO_JOBS"]
+    pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
+    st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "suites")}
+    save(out, st)
+    say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
+    if not pl["smoke"]:
+        post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
+        return 0
+    free = shutil.disk_usage(wt).free // (1 << 30)
+    if free < DISK_FLOOR_GB:
+        post(sha, "failure", "not run: %d GB free < %d" % (free, DISK_FLOOR_GB), a.post)
+        return 2
+    window_tests = [s for s in pl["suites"] if s["window_args"]]
     window = [c for c in ("startup", "realwindow") if c in pl["smoke"]]
-    steps = []
-    if window:
-        steps.append(("app", shlex.split(APP_BUILD), 2400))
-    for s in pl["suites"]:
-        cmd = shlex.split(s["args"]) + (["--"] + s["filters"] if s["filters"] else [])
-        steps.append(("test-%s" % s["crate"], cmd, 2400))
-    failed = []
-    for name, cmd, limit in steps:
-        rc, secs = run(["nice", "-n", "10", "cargo", *cmd], out / "logs" / (name + ".log"), wt, env, limit)
-        st["results"].append({"step": name, "cmd": " ".join(cmd), "rc": rc, "wall_s": round(secs)})
+    steps = [("app", shlex.split(APP_BUILD), None)] if window else []
+    steps += [("test-%s" % s["crate"], shlex.split(s["args"]), s["crate"]) for s in pl["suites"] if s["args"]]
+    steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
+    failed, total = [], 0
+    for name, cmd, crate in steps:
+        left = LANE_DEADLINE_S - (time.time() - t0)
+        if left <= 0:
+            raise Deadline("lane deadline %ds passed before %s" % (LANE_DEADLINE_S, name))
+        log = out / "logs" / (name + ".log")
+        rc, secs = run(["nice", "-n", "10", "cargo", *cmd], log, wt, env, int(left))
+        n = tests_run(log) if crate else None
+        st["results"].append({"step": name, "cmd": " ".join(cmd), "rc": rc, "wall_s": round(secs), "tests": n})
         save(out, st)
-        say("%s rc %d in %s" % (name, rc, mins(secs)))
+        say("%s rc %d in %s%s" % (name, rc, mins(secs), "" if n is None else ", %d tests" % n))
         if rc:
             failed.append(name)
+        elif crate and crate in pl["touched"] and n == 0:
+            failed.append("%s (0 tests ran)" % name)   # a touched crate whose suite ran nothing proves nothing
+        total += n or 0
+    if not failed and pl["suites"] and total == 0 and not window_tests:
+        failed.append("suites (0 tests ran)")
     if failed:
         post(sha, "failure", "FAIL %s (%s)" % (", ".join(failed), mins(time.time() - t0)), a.post)
         return 1
-    if not window:
-        post(sha, "success", "suites %s green in %s; tip gate: %s" % (
-            ",".join(s["crate"] for s in pl["suites"]), mins(time.time() - t0), ", ".join(pl["tip_gate"]) or "none"), a.post)
+    if not window and not window_tests:
+        post(sha, "success", "%d tests green in %s; tip gate: %s" % (
+            total, mins(time.time() - t0), ", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
-    bins = out / "bins"
-    bins.mkdir(exist_ok=True)
-    shutil.copy2(Path(env["CARGO_TARGET_DIR"]) / ("debug" if APP_PROFILE == "dev" else APP_PROFILE) / "hiwave", bins / "hiwave-th")
-    st["window"] = [STARTUP_CHECK] + (rw_smoke_checks() if "realwindow" in window else [])
-    st["lane_s"] = round(time.time() - t0)
+    if window:
+        bins = out / "bins"
+        bins.mkdir(exist_ok=True)
+        shutil.copy2(Path(env["CARGO_TARGET_DIR"]) / ("debug" if APP_PROFILE == "dev" else APP_PROFILE) / "hiwave", bins / "hiwave-th")
+    st["window"] = ([STARTUP_CHECK] + (rw_smoke_checks() if "realwindow" in window else [])) if window else []
+    st["window_tests"] = [s["window_args"] for s in window_tests]
+    st["target"] = env["CARGO_TARGET_DIR"]
+    st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
-    post(sha, "pending", "suites green in %s; real window queued" % mins(st["lane_s"]), a.post)
+    post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
     return queue_window(a, out)
 
 
@@ -172,20 +204,63 @@ def queue_window(a, out: Path) -> int:
 
 # ------------------------------------------------------------------ window phase (serial queue)
 
-def timed_holds(share: Path) -> bool:
-    """A live timed run holds or waits for the machine (gate_busy.sh's gate.busy / gate.handed)."""
-    for m in ("busy", "handed"):
+def holder(share: Path, m: str) -> int | None:
+    """The live pid gate.<m> names (gate_busy.sh's "<what> since <date> pid N"), or None."""
+    try:
+        last = (share / ("gate.%s" % m)).read_text().split()
+    except OSError:
+        return None
+    if len(last) >= 2 and last[-2] == "pid" and last[-1].isdigit():
         try:
-            last = (share / ("gate.%s" % m)).read_text().split()
+            os.kill(int(last[-1]), 0)
+            return int(last[-1])
         except OSError:
-            continue
-        if len(last) >= 2 and last[-2] == "pid" and last[-1].isdigit():
-            try:
-                os.kill(int(last[-1]), 0)
-                return True
-            except OSError:
-                pass
-    return False
+            pass
+    return None
+
+
+def timed_holds(share: Path, me: int | None = None) -> bool:
+    """A live timed run other than `me` holds or waits for the machine (gate.busy / gate.handed)."""
+    return any(holder(share, m) not in (None, me) for m in ("busy", "handed"))
+
+
+def lanes_running(qdir: Path) -> list[str]:
+    """Lane jobs still alive (lanes/running/<name>.pid: "<slot> <pid>")."""
+    out = []
+    for f in (qdir / "lanes" / "running").glob("*.pid"):
+        try:
+            os.kill(int(f.read_text().split()[-1]), 0)
+            out.append(f.stem)
+        except (OSError, ValueError, IndexError):
+            pass
+    return out
+
+
+def mark(share: Path, m: str, what: str) -> None:
+    f = share / ("gate.%s" % m)
+    tmp = f.with_name(f.name + ".tmp.%d" % os.getpid())
+    tmp.write_text("%s since %s pid %d\n" % (what, time.strftime("%F %T"), os.getpid()))
+    tmp.rename(f)
+
+
+def unmark(share: Path, m: str) -> None:
+    if holder(share, m) == os.getpid():
+        (share / ("gate.%s" % m)).unlink(missing_ok=True)
+
+
+def wait_for(cond, what: str, until: float, every: int = 30) -> None:
+    """Poll cond() (a reason to wait, or "") until it clears; Deadline at `until`."""
+    said = None
+    while True:
+        why = cond()
+        if not why:
+            return
+        if time.time() >= until:
+            raise Deadline("%s: still %s after the %ds window wait" % (what, why, WINDOW_WAIT_S))
+        if why != said:
+            say("waiting: %s" % why)
+            said = why
+        time.sleep(every)
 
 
 def window(a) -> int:
@@ -193,69 +268,113 @@ def window(a) -> int:
     from store import Store
     out, store = Path(a.out), Store()
     st = json.loads((out / "smoke.json").read_text())
-    sha, checks = st["sha"], st["window"]
+    sha, checks, run_id = st["sha"], st["window"], st["run_id"]
+    a.posted_sha = sha
     share = Path(os.environ.get("GATE_BUSY_DIR", "/Users/Shared/hiwave-ci"))
+    qdir = Path(os.environ.get("GATE_QUEUE_DIR") or Path(os.environ.get("GATE_STATE_DIR", Path.home() / "repos/gate-state")) / "queue")
+    me, what = os.getpid(), "smoke-rw #%d" % st["pr"]
     t_wait = time.time()
-    while True:
-        why = ("a timed run holds the machine" if timed_holds(share) else
-               "the real-window lock is held" if store.lock.exists() else
-               "load %.1f >= %g" % (load1(), store.load_max) if load1() >= store.load_max else
-               "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "")
-        if not why:
-            break
-        say("waiting: %s" % why)
-        time.sleep(30)
-    pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
+    until = t_wait + WINDOW_WAIT_S
     try:
-        pfj = json.loads(pf)
-    except ValueError:
-        pfj = {}
-    if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
-        post(sha, "error", "held: display asleep or screen locked; real window not run", a.post)
-        return 3
-    try:
-        store.lock.mkdir()
-    except FileExistsError:
-        return window(a)
-    t0 = time.time()
-    rw = out / "rw"
-    try:
+        while True:   # stand in line: gate.handed stops new lane jobs; re-check it names us (another may race)
+            wait_for(lambda: "a timed run holds the machine" if timed_holds(share, me) else "", "handed", until)
+            mark(share, "handed", what)
+            if holder(share, "handed") == me and not timed_holds(share, me):
+                break
+            unmark(share, "handed")
+        wait_for(lambda: ("lane jobs running: %s" % ",".join(lanes_running(qdir))) if lanes_running(qdir) else
+                 "the real-window lock is held" if store.lock.exists() else
+                 "load %.1f >= %g" % (load1(), store.load_max) if load1() >= store.load_max else
+                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "", "drain", until)
+        mark(share, "busy", what)
+        unmark(share, "handed")
+        pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True, timeout=60).stdout
+        try:
+            pfj = json.loads(pf)
+        except ValueError:
+            pfj = {}
+        if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
+            post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
+            return 3
+        store.lock.mkdir()   # free a moment ago, and gate.busy keeps the other takers out
+        t0 = time.time()
+        try:
+            return run_window(a, out, st, store, checks, run_id, t_wait, t0)
+        finally:
+            store.lock.rmdir()
+    finally:
+        unmark(share, "busy")
+        unmark(share, "handed")
+
+
+def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait: float, t0: float) -> int:
+    sha, failed = st["sha"], []
+    env = {**os.environ, "CARGO_TARGET_DIR": st["target"], "CARGO_INCREMENTAL": "0"}
+    for i, args in enumerate(st.get("window_tests", [])):   # integration tests that open a window, built in the lane
+        rc, secs = run(["cargo", *shlex.split(args)], out / "logs" / ("window-test-%d.log" % i), Path(a.wt), env, DRIVER_S)
+        n = tests_run(out / "logs" / ("window-test-%d.log" % i))
+        say("window tests `%s` rc %d, %d tests in %s" % (args, rc, n, mins(secs)))
+        if rc or n == 0:
+            failed.append("window tests %s" % args.split(" --test ", 1)[-1])
+    rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
+    if checks:
+        shutil.rmtree(rw, ignore_errors=True)
         with open(out / "logs" / "rw.log", "w") as f:
             p = subprocess.Popen([sys.executable, "tools/real_window/driver.py", "--app", str(out / "bins/hiwave-th"),
                                   "--out", str(rw), "--checks", ",".join(checks)],
                                  cwd=str(a.wt), env={**os.environ, "HIWAVE_TEST_HOOKS": "1"}, stdout=f,
                                  stderr=subprocess.STDOUT, start_new_session=True)
             try:
-                p.wait(timeout=1800)
+                drc = p.wait(timeout=DRIVER_S)
+            except subprocess.TimeoutExpired:
+                drc = None
             finally:
                 try:   # our own process group only: the driver and what it started
                     os.killpg(p.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-    finally:
-        store.lock.rmdir()
     total = time.time() - st["start"]
     st["window_wait_s"], st["window_s"], st["total_s"] = round(t0 - t_wait), round(time.time() - t0), round(total)
     save(out, st)
-    if "STOP (HID safety)" in (out / "logs" / "rw.log").read_text(errors="replace"):
-        post(sha, "error", "held: someone used the machine during the real window; not retried", a.post)
-        return 3
-    try:
-        d = json.loads((rw / "result.json").read_text())
-    except (OSError, ValueError):
-        post(sha, "failure", "real window: no result.json (%s)" % mins(total), a.post)
+    if checks:
+        if "STOP (HID safety)" in (out / "logs" / "rw.log").read_text(errors="replace"):
+            post(sha, "failure", "held: someone used the machine during the real window; not retried", a.post)
+            return 3
+        res = rw / "result.json"
+        try:
+            d = json.loads(res.read_text()) if res.stat().st_mtime >= t0 else None
+        except (OSError, ValueError):
+            d = None
+        if drc is None:
+            failed.append("driver timed out after %ds" % DRIVER_S)
+        elif d is None:
+            failed.append("no result.json from this run (driver rc %s)" % drc)
+        else:
+            ran = {x.get("check") for x in d.get("assertions") or []}
+            missing = [c for c in checks if c not in ran]
+            fails = sorted({x.get("check") for x in d.get("assertions") or [] if x.get("status") == "FAIL"})
+            if fails or missing or (d.get("tally") or {}).get("NOT RUN") or drc:
+                failed.append("real window FAIL %s%s%s" % (",".join(fails) or "-", "; missing %s" % ",".join(missing) if missing else "",
+                                                          "; driver rc %d" % drc if drc else ""))
+    if failed:
+        post(sha, "failure", "%s (%s)" % ("; ".join(failed), mins(total)), a.post)
         return 1
-    tally = d.get("tally") or {}
-    ran = {x.get("check") for x in d.get("assertions") or []}
-    missing = [c for c in checks if c not in ran]
-    fails = sorted({x.get("check") for x in d.get("assertions") or [] if x.get("status") == "FAIL"})
-    if fails or missing or tally.get("NOT RUN"):
-        post(sha, "failure", "real window FAIL %s%s (%s)" % (",".join(fails) or "-",
-             "; missing %s" % ",".join(missing) if missing else "", mins(total)), a.post)
-        return 1
-    post(sha, "success", "suites + startup%s green in %s; tip gate: %s" % (
-        " + RW smoke" if len(checks) > 1 else "", mins(total), ", ".join(st["plan"]["tip_gate"]) or "none"), a.post)
+    post(sha, "success", "%d tests + startup%s green in %s; tip gate: %s" % (
+        st.get("lane_tests", 0), " + RW smoke" if len(checks) > 1 else "", mins(total),
+        ", ".join(st["plan"]["tip_gate"]) or "none"), a.post)
     return 0
+
+
+def guarded(fn, a) -> int:
+    """Any exception or deadline posts failure: the status never stays pending."""
+    a.posted_sha = None
+    try:
+        return fn(a)
+    except BaseException as e:   # noqa: BLE001  (KeyboardInterrupt / SIGTERM too)
+        say("%s: %s" % (type(e).__name__, e))
+        if a.posted_sha:
+            post(a.posted_sha, "failure", "smoke %s stopped: %s: %s" % (a.cmd, type(e).__name__, str(e)[:80]), a.post)
+        return 2
 
 
 def main(argv=None) -> int:
@@ -276,11 +395,14 @@ def main(argv=None) -> int:
     pl.add_argument("--wt", required=True)
     pl.add_argument("--base", required=True)
     pl.add_argument("--head", default="HEAD")
+    pl.add_argument("--metadata", help="cargo metadata --format-version 1 --no-deps output")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
-        print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt)), indent=1))
+        md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
+        print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md), indent=1))
         return 0
-    return lane(a) if a.cmd == "lane" else window(a)
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM")))
+    return guarded(lane if a.cmd == "lane" else window, a)
 
 
 if __name__ == "__main__":

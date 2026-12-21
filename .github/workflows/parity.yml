@@ -3,17 +3,9 @@ name: Parity Gate
 on:
   pull_request:
   push:
-    # TIP-REPORT (review/gate redesign, 2026-12-21): PRs merge on their reviews and the Aftermath smoke
-    # (`aftermath-smoke` status, scripts/gate/smoke.py), so the heavy jobs below run on develop's tip after each
-    # merge as a report, not on every PR. A PR keeps only the cheap checks: selector-key, script-guards,
-    # f1-test-compile, and baseline-audit (baseline-audit.yml).
+    # TIP-REPORT (2026-12-21): PRs take only the cheap checks plus the Aftermath smoke (`aftermath-smoke`);
+    # the heavy jobs below report on develop's tip after each landing (docs/GATES.md, Tip report).
     branches: [master, main, develop]
-  # Batch-level CI (owner 2026-11-13): the heavy macOS suites run once per
-  # batch PR (head branch batch/NN -> develop), not on every PR push; merging
-  # the batch PR lands every member PR at once (GitHub marks each merged).
-  # workflow_dispatch on a batch branch still works as a manual fallback. PRs keep the cheap checks (selector-key, script-guards,
-  # f1-test-compile) plus baseline-audit. Since TEST-CADENCE (2026-12-17) a batch PR runs only js-suites and
-  # vendored-suites (Linux) on top of those; the macOS suites and the swarm run in the batch gate and the nightly.
   workflow_dispatch:
   schedule:
     # 11:00 UTC (06:00 EST), not 09:00: the scheduled jobs run on the
@@ -22,16 +14,12 @@ on:
     # gate job). CI must not share the machine with a timed run.
     - cron: "0 11 * * *"
 
-# A new push to a PR supersedes the run for its previous head, so cancel it
-# instead of finishing the macOS jobs for a commit nobody will merge.
-# Only pull_request runs share a group (parity-pr-<number>); push to
-# master/main and the daily schedule get parity-<run_id>, a group of one,
-# and cancel-in-progress is false for them, so they are never cancelled.
-# (T42; syntax per GitHub's workflow-syntax docs, `concurrency` section.)
-# TIP-REPORT: pushes to develop share one group, so a newer tip cancels the report on an older one.
+# A new push to a PR cancels the run for its previous head (T42). Develop tips share one group with
+# cancel-in-progress false: a running tip report finishes, and GitHub keeps only the newest pending one,
+# so every period gets a report and superseded queued tips are skipped. Everything else is a group of one.
 concurrency:
   group: parity-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/develop') && 'develop-tip' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   RUST_BACKTRACE: 1
@@ -177,7 +165,7 @@ jobs:
   # summary, including did-not-run.
   unit-suites:
     # TEST-CADENCE (2026-12-17): off batch PRs; the batch gate runs these crates' suites on the same tree.
-    if: github.event_name != 'pull_request'  # push to master/main, schedule, dispatch
+    if: github.event_name != 'pull_request'  # develop tip, master/main, schedule, dispatch
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
@@ -309,7 +297,7 @@ jobs:
   # was compiled on PRs but never executed. Same did-not-run guard as F2.
   render-suites:
     # TEST-CADENCE (2026-12-17): off batch PRs; the batch gate runs these crates' suites on the same tree.
-    if: github.event_name != 'pull_request'  # push to master/main, schedule, dispatch
+    if: github.event_name != 'pull_request'  # develop tip, master/main, schedule, dispatch
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
@@ -372,7 +360,7 @@ jobs:
   # Binary crate: `cargo test -p parity-capture` (no --lib).
   capture-suites:
     # TEST-CADENCE (2026-12-17): off batch PRs; the batch gate runs these crates' suites on the same tree.
-    if: github.event_name != 'pull_request'  # push to master/main, schedule, dispatch
+    if: github.event_name != 'pull_request'  # develop tip, master/main, schedule, dispatch
     runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
