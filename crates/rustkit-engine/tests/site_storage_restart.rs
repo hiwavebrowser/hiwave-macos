@@ -103,7 +103,7 @@ fn phase_child() {
             out.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
         }
         "clear" => {
-            rustkit_engine::clear_site_data();
+            rustkit_engine::clear_site_data().expect("cleared");
             opened
         }
         "damaged" => {

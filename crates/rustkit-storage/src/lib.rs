@@ -5,7 +5,7 @@
 //! gets none. Values are not encrypted at rest: the files are the user's own (0700 directory,
 //! 0600 files), as Chrome's are. See `docs/design/SITE_STORAGE.md`.
 
-mod local;
+pub mod local;
 mod partition;
 
 pub use local::{LocalStore, StorageError};

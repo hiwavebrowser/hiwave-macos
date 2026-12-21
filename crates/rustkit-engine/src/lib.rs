@@ -229,9 +229,9 @@ pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String>
     web_storage::set_dir(dir)
 }
 /// SITE-STORAGE: "clear browsing data" for site data: every `localStorage` area, in memory and
-/// on disk.
-pub fn clear_site_data() {
-    web_storage::clear_all_local();
+/// on disk. `Err` when the file could not be cleared; the caller must not report it cleared.
+pub fn clear_site_data() -> Result<(), String> {
+    web_storage::clear_all_local()
 }
 /// SITE-STORAGE: wait (bounded) for queued `localStorage` writes to reach disk, before exit.
 pub fn flush_site_storage() -> bool {

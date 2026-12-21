@@ -4,6 +4,11 @@
 //! is where an area is read from the first time and where every change goes after. One thread
 //! owns the connection, so a read is ordered after every write queued before it (a read after
 //! "clear site data" never sees what was cleared).
+//!
+//! The connection holds SQLite's exclusive lock for as long as it is open, so a second app
+//! instance on the same profile cannot open the file: it gets [`StorageError::Unavailable`] and
+//! runs memory-only. Deleted rows are overwritten (`secure_delete`) and a clear truncates the
+//! write-ahead log, so cleared values do not linger in the files.
 
 use crate::Partition;
 use rusqlite::{params, Connection};
@@ -53,8 +58,9 @@ enum Op {
     Set(Partition, String, String),
     Remove(Partition, String),
     Clear(Partition),
-    ClearAll,
+    ClearAll(mpsc::Sender<Result<(), StorageError>>),
     Flush(mpsc::Sender<()>),
+    Close(mpsc::Sender<()>),
 }
 
 /// The `localStorage` file of one profile.
@@ -120,9 +126,26 @@ impl LocalStore {
         self.send(Op::Clear(partition.clone()));
     }
 
-    /// Empty every area ("clear browsing data").
-    pub fn clear_all(&self) {
-        self.send(Op::ClearAll);
+    /// Empty every area ("clear browsing data") and wait up to `timeout` for the values to be gone
+    /// from the files. `Err` when they may not be.
+    pub fn clear_all(&self, timeout: Duration) -> Result<(), StorageError> {
+        let (reply, done) = mpsc::channel();
+        if !self.send(Op::ClearAll(reply)) {
+            return Err(StorageError::Unavailable("the storage thread is gone".into()));
+        }
+        done.recv_timeout(timeout)
+            .unwrap_or_else(|_| Err(StorageError::Unavailable("the clear timed out".into())))
+    }
+
+    /// Write what is queued, close the file and stop the writer, waiting up to `timeout`. True
+    /// when the file is closed; only then may it be deleted. Later calls do nothing.
+    pub fn close(&self, timeout: Duration) -> bool {
+        let (reply, done) = mpsc::channel();
+        if !self.send(Op::Close(reply)) {
+            return true;
+        }
+        // Disconnected: the writer is gone, and its connection with it.
+        !matches!(done.recv_timeout(timeout), Err(mpsc::RecvTimeoutError::Timeout))
     }
 
     /// Wait up to `timeout` for every queued write to reach the file. True when they did.
@@ -132,13 +155,23 @@ impl LocalStore {
     }
 }
 
+impl Drop for LocalStore {
+    /// Release the file's lock before returning, so the profile can be opened again at once.
+    fn drop(&mut self) {
+        self.close(Duration::from_secs(2));
+    }
+}
+
 fn connect(path: &Path) -> Result<Connection, StorageError> {
     let conn = Connection::open(path).map_err(classify)?;
-    conn.busy_timeout(Duration::from_secs(2)).map_err(classify)?;
-    let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(classify)?;
-    if check != "ok" {
-        return Err(StorageError::Corrupt(format!("quick_check: {check}")));
-    }
+    // No wait for the lock: another instance holding it means this one runs memory-only.
+    conn.busy_timeout(Duration::ZERO).map_err(classify)?;
+    conn.pragma_update(None, "locking_mode", "EXCLUSIVE").map_err(classify)?;
+    conn.pragma_update(None, "secure_delete", "ON").map_err(classify)?;
+    // Reading the schema checks the header and first page only, so startup does not scale with
+    // the file; damage deeper in shows up as a failed read or write later, and the run goes
+    // memory-only then.
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).map_err(classify)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(classify)?;
     if version > SCHEMA_VERSION {
         return Err(StorageError::Unavailable(format!("schema {version} is newer than this build's {SCHEMA_VERSION}")));
@@ -152,6 +185,7 @@ fn connect(path: &Path) -> Result<Connection, StorageError> {
          PRAGMA user_version = 1;",
     )
     .map_err(classify)?;
+    conn.busy_timeout(Duration::from_secs(2)).map_err(classify)?;
     Ok(conn)
 }
 
@@ -166,6 +200,8 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
             }
         }
         let mut replies = Vec::new();
+        let mut cleared = false;
+        let mut closing = None;
         let result = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;
             for op in batch {
@@ -195,19 +231,36 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
                         )?;
                     }
                     Op::Clear(partition) => {
+                        cleared = true;
                         tx.execute(
                             "DELETE FROM items WHERE top_site = ?1 AND origin = ?2",
                             params![partition.top_site, partition.origin],
                         )?;
                     }
-                    Op::ClearAll => {
+                    Op::ClearAll(reply) => {
+                        cleared = true;
                         tx.execute("DELETE FROM items", [])?;
+                        replies.push(Reply::Cleared(reply));
                     }
                     Op::Flush(reply) => replies.push(Reply::Flush(reply)),
+                    Op::Close(reply) => closing = Some(reply),
                 }
             }
-            tx.commit()
+            tx.commit()?;
+            if cleared {
+                // Move the cleared pages into the main file (where secure_delete zeroed the rows)
+                // and cut the log to nothing, so no old copy of a value is left in it.
+                let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+                if busy != 0 {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                        Some("the write-ahead log could not be truncated".into()),
+                    ));
+                }
+            }
+            Ok(())
         })();
+        let failed = result.as_ref().err().map(|e| StorageError::Unavailable(e.to_string()));
         if let Err(error) = result {
             if healthy.swap(false, Ordering::Relaxed) {
                 tracing::error!(error = %error, "site storage: a localStorage write failed; changes stay in memory for this run");
@@ -221,7 +274,17 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
                 Reply::Flush(reply) => {
                     let _ = reply.send(());
                 }
+                Reply::Cleared(reply) => {
+                    let _ = reply.send(failed.clone().map_or(Ok(()), Err));
+                }
             }
+        }
+        if let Some(reply) = closing {
+            if let Err((_, error)) = conn.close() {
+                tracing::error!(%error, "site storage: the localStorage file did not close cleanly");
+            }
+            let _ = reply.send(());
+            return;
         }
     }
 }
@@ -229,6 +292,7 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
 enum Reply {
     Load(mpsc::Sender<Result<Vec<(String, String)>, StorageError>>, Result<Vec<(String, String)>, StorageError>),
     Flush(mpsc::Sender<()>),
+    Cleared(mpsc::Sender<Result<(), StorageError>>),
 }
 
 #[cfg(test)]
@@ -276,7 +340,7 @@ mod tests {
         store.clear(&a);
         assert!(store.load(&a).unwrap().is_empty());
         assert_eq!(store.load(&b).unwrap().len(), 1);
-        store.clear_all();
+        store.clear_all(FLUSH).unwrap();
         assert!(store.load(&b).unwrap().is_empty());
     }
 
@@ -292,6 +356,78 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join(FILE)), 0o600);
+        // SQLite gives its side files the main file's mode.
+        assert!(dir.join(format!("{FILE}-wal")).exists(), "WAL mode");
+        for side in ["-wal", "-shm", "-journal"] {
+            let path = dir.join(format!("{FILE}{side}"));
+            if path.exists() {
+                assert_eq!(mode(&path), 0o600, "{side}");
+            }
+        }
+    }
+
+    /// Every byte of the profile's storage files, open or not.
+    fn raw_bytes(dir: &Path) -> Vec<u8> {
+        let mut all = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            all.extend(std::fs::read(entry.unwrap().path()).unwrap());
+        }
+        all
+    }
+
+    fn contains(haystack: &[u8], needle: &str) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
+    }
+
+    #[test]
+    fn cleared_values_are_gone_from_every_file() {
+        const KEY: &str = "known-key-7f3a91";
+        const VALUE: &str = "known-secret-value-5c2e88d0";
+        let dir = tempfile::tempdir().unwrap();
+        let a = partition("https://a.test", "https://a.test");
+        let b = partition("https://b.test", "https://b.test");
+        let store = LocalStore::open(dir.path()).unwrap();
+        for n in 0..50 {
+            store.set(&a, &format!("{KEY}{n}"), &format!("{VALUE}{n}"));
+        }
+        store.set(&b, "other", "kept");
+        assert!(store.flush(FLUSH));
+        assert!(contains(&raw_bytes(dir.path()), VALUE), "the value reached the files before the clear");
+
+        store.clear(&a);
+        assert!(store.flush(FLUSH));
+        let bytes = raw_bytes(dir.path());
+        assert!(!contains(&bytes, VALUE) && !contains(&bytes, KEY), "a cleared area left its values in the files");
+        assert!(contains(&bytes, "kept"), "another partition's items stay");
+
+        store.set(&b, KEY, VALUE);
+        assert!(store.flush(FLUSH));
+        store.clear_all(FLUSH).expect("clear_all reports success");
+        assert!(!contains(&raw_bytes(dir.path()), VALUE), "open: clear_all left values in the files");
+        assert!(store.close(FLUSH));
+        assert!(!contains(&raw_bytes(dir.path()), VALUE), "closed: clear_all left values in the files");
+    }
+
+    #[test]
+    fn a_clear_that_cannot_run_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        assert!(store.close(FLUSH));
+        assert!(store.clear_all(FLUSH).is_err(), "the writer is gone: the clear must not claim success");
+    }
+
+    #[test]
+    fn a_second_instance_on_the_profile_cannot_open_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = LocalStore::open(dir.path()).unwrap();
+        let p = partition("https://a.test", "https://a.test");
+        first.set(&p, "k", "v");
+        assert!(first.flush(FLUSH));
+        let error = LocalStore::open(dir.path()).err().expect("the first instance holds the file");
+        assert!(matches!(error, StorageError::Unavailable(_)), "{error}");
+        assert!(first.close(FLUSH));
+        let again = LocalStore::open(dir.path()).expect("free once the first closed it");
+        assert_eq!(again.load(&p).unwrap().len(), 1);
     }
 
     #[test]

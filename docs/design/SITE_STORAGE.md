@@ -14,18 +14,23 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - The in-memory area in `web_storage.rs` is still what script reads and writes.
   - The first time a document of a partition asks for its area, it is read from `local_storage.sqlite`, in the order the items were first set (`key(n)`).
   - Every change (set, remove, clear) goes to one writer thread, which batches it into a transaction. Reads go through the same thread, so a read never sees data that a queued clear has removed.
+  - The read runs with the process-wide storage lock released, so a slow disk holds up only the document that asked, not every tab.
+  - Keys and values are JS strings. A lone surrogate crosses into Rust escaped (U+10FFFF and four hex digits; U+10FFFF itself is doubled) and is restored on the way back, so it round-trips in memory, on disk and in `storage` events. An escaped lone surrogate counts 3 code units toward the quota instead of 1.
   - The 10 MiB per-area quota is unchanged.
 - **sessionStorage** stays in memory, per tab.
-- **Where the data lives.** The file is `<data dir>/profile/site-storage/local_storage.sqlite`, in WAL mode. The directory is 0700 and the file is 0600, created with that mode before SQLite opens it.
+- **Where the data lives.** The file is `<data dir>/profile/site-storage/local_storage.sqlite`, in WAL mode. The directory is 0700 and the file is 0600, created with that mode before SQLite opens it; SQLite gives `-wal` the same mode.
+- **One instance per profile.** HiWave has no single-instance guard, so the store holds SQLite's exclusive lock while it is open. A second instance on the same profile cannot open the file: it logs the error and runs with `localStorage` in memory for that run. It never waits on the first instance.
+- **Startup cost.** Opening reads only the header and schema, so it does not grow with the file. Damage deeper in the file shows up as a failed read or write, handled below.
 - **App.**
-  - Site data follows the existing "Keep cookies and site data across restarts" setting. Turning it off deletes the saved file, at the user's request, as it does for cookies.
-  - "Clear browsing data" > "Cookies and site data" also clears every `localStorage` area, in memory and on disk.
+  - Site data follows the existing "Keep cookies and site data across restarts" setting. Turning it off closes the file, then deletes it, at the user's request, as it does for cookies. If the writer does not stop within 2 s, the files are left until the next start rather than deleted under it.
+  - "Clear browsing data" > "Cookies and site data" also clears every `localStorage` area, in memory and on disk, and waits for the result. A failed clear is shown as "Could not clear: site data", never as cleared.
+- **Clearing removes the bytes.** `secure_delete` is on, so deleted rows are overwritten in the file. After a clear, a `wal_checkpoint(TRUNCATE)` moves the result into the main file and empties the log, so no old copy of a value stays in `-wal`. A checkpoint that cannot finish counts as a failed clear.
   - Exit waits for pending writes, with a bounded flush.
   - Unattended harnesses (`HIWAVE_TEST_HOOKS`, `HIWAVE_TEST_SIDEBAR`) keep storage in memory only.
 - **Failures.** A damaged, unwritable or newer-schema file is never deleted, moved or rewritten, and never panics or hangs:
   - Opening it fails with a clear error, which the app logs. `localStorage` then works in memory for that run.
   - A failed write is logged once, and the changes stay in memory.
-  - A read that cannot finish within 5 s gives an empty area rather than a hang.
+  - A read that fails or cannot finish within 5 s gives an empty area rather than a hang. From then on, no more reads are made for that run. That partition, and any partition first used after it, is memory-only: nothing it does reaches the disk, `clear()` included. So a page that never saw its saved data cannot overwrite or delete it.
   - `localStorage` is synchronous and has no error to report besides `QuotaExceededError`, so the page sees working storage that will not persist. IndexedDB will report such failures to the page as `UnknownError` on the request.
 - **Privacy.**
   - Values are **not encrypted at rest**. Cookies are encrypted, but site data, like Chrome's, relies on the user-only file mode.
@@ -48,10 +53,16 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
 - `rustkit-storage`:
   - Items and their order survive a reopen.
   - Partitions are separate, and clearing works per partition and for all.
-  - The directory is 0700 and the file 0600.
+  - The directory is 0700, and the file and its `-wal` are 0600.
+  - After a clear of one area and of all areas, the cleared keys and values appear nowhere in the raw bytes of the files, open or closed. A clear that cannot run reports an error.
+  - A second store on an open profile cannot open it, and can once the first closes.
   - A damaged file gives an error and is left byte-for-byte untouched.
   - An unwritable directory or a newer schema gives an error.
   - Site and partition rules: the registrable domain, IP and localhost, scheme, opaque origins.
 - `rustkit-engine`:
   - One origin under two top-level sites has two areas.
+  - A disk read stuck for one partition does not hold up storage calls for others.
+  - A partition whose read failed never writes to or clears the disk, and neither does one first used after the failure.
+  - A failed clear of all site data is reported.
+  - Lone surrogates round-trip in keys, values, `key()`, `Object.keys` and `storage` events.
   - `tests/site_storage_restart.rs` restarts for real by running each phase as a new process against one throwaway profile: write, read back after the restart, clear site data, read empty. A damaged file leaves the page with working in-memory storage and the file untouched.

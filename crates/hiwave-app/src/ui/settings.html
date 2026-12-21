@@ -1660,9 +1660,16 @@
                     updateClearButton();
 
                     const cleared = data.cleared || [];
-                    showStatus(elements.clearStatus, 'success',
-                        `Cleared: ${cleared.join(', ') || 'nothing'}`
-                    );
+                    const failed = data.failed || [];
+                    if (failed.length) {
+                        showStatus(elements.clearStatus, 'error',
+                            `Could not clear: ${failed.join(', ')}` + (cleared.length ? `. Cleared: ${cleared.join(', ')}` : '')
+                        );
+                    } else {
+                        showStatus(elements.clearStatus, 'success',
+                            `Cleared: ${cleared.join(', ') || 'nothing'}`
+                        );
+                    }
                     break;
 
                 case 'cellar_result':

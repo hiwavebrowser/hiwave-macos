@@ -5530,6 +5530,7 @@ fn main() {
                     UserEvent::ClearBrowsingData { history, downloads, shelf, cookies } => {
                         let mut state = state_for_events.lock().unwrap();
                         let mut cleared = Vec::new();
+                        let mut failed = Vec::new();
 
                         if history {
                             if state.clear_visit_history().is_ok() {
@@ -5559,13 +5560,19 @@ fn main() {
                                 }
                             }
                             // SITE-STORAGE: "cookies and site data", as in Chrome.
-                            rustkit_engine::clear_site_data();
-                            cleared.push("site data");
+                            match rustkit_engine::clear_site_data() {
+                                Ok(()) => cleared.push("site data"),
+                                Err(error) => {
+                                    warn!(%error, "site storage: clearing site data failed");
+                                    failed.push("site data");
+                                }
+                            }
                         }
 
                         let result_json = serde_json::json!({
                             "type": "clear_data_result",
-                            "cleared": cleared
+                            "cleared": cleared,
+                            "failed": failed
                         }).to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {

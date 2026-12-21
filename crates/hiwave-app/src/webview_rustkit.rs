@@ -402,8 +402,9 @@ const SITE_STORAGE_SUBDIR: &str = "site-storage";
 
 /// SITE-STORAGE: site data follows the cookie setting ("Keep cookies and site data"). On, and not
 /// under an unattended harness: `localStorage` is kept in `<data_dir>/profile/site-storage`.
-/// Off: memory only, and the saved file is deleted (the user asked). A file that cannot be opened
-/// is logged and left alone; storage stays in memory for the run.
+/// Off: memory only, and the saved file is deleted (the user asked) once it is closed. A file that
+/// cannot be opened (damaged, or held by another HiWave instance) is logged and left alone;
+/// storage stays in memory for the run.
 #[cfg(not(test))]
 fn apply_site_storage(data_dir: &std::path::Path, persist: bool) {
     let harness = std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok();
@@ -414,7 +415,11 @@ fn apply_site_storage(data_dir: &std::path::Path, persist: bool) {
         }
         return;
     }
-    let _ = rustkit_engine::set_site_storage_dir(None);
+    if let Err(error) = rustkit_engine::set_site_storage_dir(None) {
+        // Still open: deleting the files under the writer could leave a damaged copy behind.
+        warn!(%error, "site storage: the saved file stays until the next start");
+        return;
+    }
     if !persist && !harness {
         for name in ["local_storage.sqlite", "local_storage.sqlite-wal", "local_storage.sqlite-shm"] {
             let path = dir.join(name);
