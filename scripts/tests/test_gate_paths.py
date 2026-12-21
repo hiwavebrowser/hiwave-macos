@@ -170,17 +170,28 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual([len(p) for p in parts], [20, 40, 40])
         self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
 
-    def run_window_with(self, assertions):
+    def run_window_with(self, assertions, stop=None):
         import json
         a, out = self.window_args(checks=("a2_chrome_boots", "i0a_layout", "h3"))
         driver = Path(a.wt) / "tools/real_window/driver.py"
         driver.write_text("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nimport os\nos.makedirs(out)\n"
-                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\nsys.exit(1)\n" % (
-                              {"tally": {}, "assertions": assertions},))
+                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\nprint(%r)\nsys.exit(1)\n" % (
+                              {"tally": {}, "assertions": assertions}, "  STOP (HID safety): %s" % stop if stop else ""))
         share, queue = self.tmp / "share", self.tmp / "q"
         share.mkdir()
         self.fake_machine(share, queue)
         return self.smoke.guarded(self.smoke.window, a)
+
+    def test_failures_before_a_hid_stop_are_a_result_not_an_interruption(self):
+        boots = {"check": "a2_chrome_boots", "name": "the app fetched the page it was restored on", "status": "FAIL"}
+        self.assertEqual(self.run_window_with([boots], stop="pid 7 is not frontmost (frontmost 683)"), 1)
+        self.assertIn("real window FAIL a2_chrome_boots; then stopped: pid 7 is not frontmost", self.posts[-1][1])
+
+    def test_a_hid_stop_with_no_failure_says_why_it_stopped(self):
+        late = {"check": "i0a_layout", "name": "laid out within 200 ms", "status": "FAIL", "kind": "timing"}
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        self.assertEqual(self.run_window_with([ok, late], stop="someone is using this Mac (HID idle 1.0 s)"), 3)
+        self.assertIn("no check failed: real window stopped: someone is using this Mac", self.posts[-1][1])
 
     def test_a_timing_threshold_fail_is_report_only_in_the_smoke(self):
         ok = lambda c: {"check": c, "name": "%s works" % c, "status": "PASS"}
