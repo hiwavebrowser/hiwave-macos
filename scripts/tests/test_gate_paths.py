@@ -97,6 +97,12 @@ class PathMap(unittest.TestCase):
         self.assertEqual(own["edited"], ["hiwave-core"])
         self.assertTrue(smoke.ran_nothing("hiwave-core", 0, own))
         self.assertFalse(smoke.ran_nothing("hiwave-core", 3, own))
+        boa = plan("third_party/boa_engine/src/builtins/promise/mod.rs")   # tested through its users
+        self.assertTrue({"rustkit-js", "rustkit-bindings"} <= set(boa["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-js", 0, boa))
+        fx = plan("fixtures/anim_gate/fade.html")
+        self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
 
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
