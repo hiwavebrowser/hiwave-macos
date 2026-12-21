@@ -4846,6 +4846,14 @@ impl DomBindings {
         Ok(())
     }
 
+    /// The focused element hears its tab hidden or shown again (`__rk.pageFocus`).
+    pub fn fire_page_focus(&self, shown: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageFocus && __rk.pageFocus({shown});"))?;
+        Ok(())
+    }
+
     /// Whether script has registered a `wheel` listener: only then does
     /// the engine dispatch `wheel` before a scroll (`fire_wheel_event`).
     pub fn wants_wheel(&self) -> bool {
