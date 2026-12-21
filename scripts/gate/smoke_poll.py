@@ -2,7 +2,7 @@
 """The pre-merge smoke's per-PR trigger: one poll, run by launchd every few minutes (docs/GATES.md, Pre-merge smoke).
 
 Each run queues a smoke lane job (smoke.py lane) for every new head of an open, non-draft, same-repository PR on
-develop that has no `aftermath-smoke` status yet, newest first, up to the cap; a PR whose newer head arrives while
+develop that has no `aftermath-smoke` status yet, reviewed PRs first, then the oldest, up to the cap; a PR whose newer head arrives while
 its older job still waits in the queue gets the old job replaced. It exits at once when another poll holds its lock.
 
     smoke_poll.py [--post] [--dry-run]
@@ -54,8 +54,14 @@ def gh_json(*args):
     return json.loads(r.stdout)
 
 
+def slot_order(p: dict) -> tuple:
+    """Closest to landing first (r2-pass and r1-clear, then either), then the oldest PR. Newest-update-first let every
+    push to a PR still in review go ahead of finished ones: on 2026-12-21 two waited over an hour that way."""
+    return (-len({"r2-pass", "r1-clear"} & set(p["labels"])), p["number"])
+
+
 def open_prs(gh=gh_json) -> list[dict]:
-    """Open PRs on develop, newest update first: {number, sha, draft, fork, labels, updated}."""
+    """Open PRs on develop, in the order they get a slot (`slot_order`): {number, sha, draft, fork, labels, updated}."""
     out, page = [], 1
     while True:
         rows = gh("repos/%s/pulls?state=open&base=develop&per_page=100&page=%d" % (REPO_SLUG, page))
@@ -64,7 +70,7 @@ def open_prs(gh=gh_json) -> list[dict]:
                         "fork": (p["head"].get("repo") or {}).get("full_name") != REPO_SLUG,
                         "labels": [l["name"] for l in p.get("labels", [])], "updated": p.get("updated_at", "")})
         if len(rows) < 100:
-            return sorted(out, key=lambda p: p["updated"], reverse=True)
+            return sorted(out, key=slot_order)
         page += 1
 
 

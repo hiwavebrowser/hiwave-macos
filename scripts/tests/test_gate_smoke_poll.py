@@ -2,7 +2,7 @@
 """scripts/gate/smoke_poll.py: the pre-merge smoke's per-PR trigger (one poll per launchd run).
 
 It queues one smoke lane job per new head of an open, non-draft, same-repository PR with no `aftermath-smoke`
-status, newest first, up to the cap; a newer head replaces its PR's job still waiting in the queue. Also: smoke.py
+status, reviewed PRs first, then the oldest, up to the cap; a newer head replaces its PR's job still waiting in the queue. Also: smoke.py
 --remove-after deletes a run's own checkout, target and tool copy after its last phase.
 
 Pure Python standard library plus bash (script-guards CI lane).
@@ -50,6 +50,14 @@ class Plan(unittest.TestCase):
         queue, drop = sp.plan(prs, lambda sha: sha == A, {}, set(), cap=5)
         self.assertEqual([p["number"] for p in queue], [5])
         self.assertEqual(drop, [])
+
+    def test_reviewed_prs_get_a_slot_first_then_the_oldest(self):
+        def row(n, sha, labels, updated):
+            return {"number": n, "draft": False, "labels": [{"name": l} for l in labels], "updated_at": updated,
+                    "head": {"sha": sha, "repo": {"full_name": sp.REPO_SLUG}}, "base": {"repo": {"full_name": sp.REPO_SLUG}}}
+        rows = [row(9, A, [], "2026-12-21T22:00:00Z"), row(8, B, ["r2-pass"], "2026-12-21T21:00:00Z"),
+                row(3, C, [], "2026-12-21T20:00:00Z"), row(7, A, ["r1-clear", "r2-pass"], "2026-12-21T01:00:00Z")]
+        self.assertEqual([p["number"] for p in sp.open_prs(lambda *a: rows)], [7, 8, 3, 9])
 
     def test_the_cap_counts_jobs_queued_and_running(self):
         (self.tmp / "lanes" / "running" / (sp.job_name(9, C) + ".cmd")).write_text("")
