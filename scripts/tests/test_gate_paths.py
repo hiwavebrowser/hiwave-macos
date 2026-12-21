@@ -323,6 +323,73 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(seen[0], ["gate.smoke"])   # its own marker while it waits: never gate.busy / gate.handed
         self.assertEqual(list(share.iterdir()), [])
 
+    def stopped_with_shards(self, shards):
+        import argparse
+        import os
+        q = self.tmp / "q"
+        (q / "lanes/running").mkdir(parents=True)
+        os.environ["GATE_QUEUE_DIR"] = str(q)
+        self.addCleanup(lambda: os.environ.pop("GATE_QUEUE_DIR", None))
+        self.smoke.SHARDS.clear()
+        self.smoke.SHARDS.update(shards)
+
+        def stopped(a):
+            a.posted_sha = "abc"
+            raise SystemExit("SIGTERM")
+        return q / "lanes", lambda: self.smoke.guarded(stopped, argparse.Namespace(cmd="lane", post=False))
+
+    def test_a_stopped_smoke_takes_its_queued_shards_off_the_lane_queue(self):
+        lanes, stop = self.stopped_with_shards({"smoke7-abc-eng-s1": "/t/eng", "smoke7-abc-eng-s2": "/t/eng"})
+        for n in ("smoke7-abc-eng-s1", "smoke7-abc-eng-s2", "someone-elses-job"):
+            (lanes / (n + ".cmd")).write_text("exit 0\n")
+        self.assertEqual(stop(), 2)
+        self.assertEqual(sorted(p.name for p in lanes.glob("*.cmd")), ["someone-elses-job.cmd"])
+        self.assertEqual(self.posts[-1][0], "failure")
+
+    def test_a_stopped_smoke_kills_its_running_shards_by_recorded_pid_only(self):
+        import subprocess
+        lanes, stop = self.stopped_with_shards({"smoke7-abc-eng-s1": "/t/eng", "smoke7-abc-eng-s2": "/t/eng"})
+        run = lanes / "running"
+        procs = {}
+        for n in ("smoke7-abc-eng-s1", "other-job"):   # the shard and another seat's job, each bash on its .cmd
+            (run / (n + ".cmd")).write_text("sleep 30\n")
+            procs[n] = subprocess.Popen(["bash", str(run / (n + ".cmd"))])
+            (run / (n + ".pid")).write_text("1 %d" % procs[n].pid)
+        procs["reused"] = subprocess.Popen(["sleep", "30"])   # s2's recorded pid now belongs to another process
+        (run / "smoke7-abc-eng-s2.cmd").write_text("sleep 30\n")
+        (run / "smoke7-abc-eng-s2.pid").write_text("2 %d" % procs["reused"].pid)
+        self.addCleanup(lambda: [p.kill() for p in procs.values()])
+        self.assertEqual(stop(), 2)
+        self.assertEqual(procs["smoke7-abc-eng-s1"].wait(timeout=5), -15)
+        self.assertIsNone(procs["other-job"].poll())
+        self.assertIsNone(procs["reused"].poll())
+
+    def test_a_shard_whose_checkout_is_gone_or_moved_fails_fast(self):
+        import subprocess
+        wt, exe = self.tmp / "wt", self.tmp / "bin"
+        wt.mkdir()
+        exe.write_text("#!/bin/bash\necho ran\n")
+        exe.chmod(0o755)
+        g = lambda *a: subprocess.run(["git", "-C", str(wt), *a], capture_output=True, text=True, check=True).stdout.strip()
+        g("init", "-q")
+        g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a")
+        sha = g("rev-parse", "HEAD")
+        script = self.tmp / "s.sh"
+
+        def shard(sha_, exe_):
+            script.write_text(self.smoke.shard_preflight("x-s1", wt, sha_, str(exe_)) + "exec %s\n" % exe_)
+            return subprocess.run(["bash", str(script)], capture_output=True, text=True)
+        self.assertEqual((shard(sha, exe).returncode, shard(sha, exe).stdout), (0, "ran\n"))
+        moved = shard("0" * 40, exe)
+        self.assertEqual(moved.returncode, 4)
+        self.assertIn("smoke shard x-s1: checkout %s is missing or no longer at 00000000; not run" % wt, moved.stdout)
+        self.assertEqual(shard(sha, self.tmp / "nobin").returncode, 4)
+        import shutil
+        shutil.rmtree(wt)
+        gone = shard(sha, exe)
+        self.assertEqual(gone.returncode, 4)
+        self.assertIn("is missing or no longer at", gone.stdout)
+
 
 class TipReportWorkflow(unittest.TestCase):
     def test_a_develop_tip_report_is_never_cancelled_by_a_newer_tip(self):
