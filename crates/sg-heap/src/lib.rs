@@ -158,7 +158,7 @@ impl<W: Word> Heap<W> {
     fn alloc_raw(&self, kind: u16, slots: u32) -> Result<u64, OutOfMemory> {
         let words = HEADER_WORDS + slots as usize;
         let mapping = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
-        if false && mapping > 0 {
+        if slots > MAX_SLOTS || self.old_bytes.get() + mapping > self.config.max_old_bytes {
             return Err(OutOfMemory);
         }
         if self.stress_due() {
@@ -266,6 +266,7 @@ impl<W: Word> Heap<W> {
     /// Collects the nursery: copies what the roots and the remembered set reach, promoting second survivors.
     /// Aborts the process if there is no memory to promote into: half the objects have moved by then.
     pub fn scavenge(&self) {
+        let guard = AbortOnUnwind;
         let from = self.active.borrow();
         let mut to = self.idle.borrow_mut();
         let mut pass = Scavenge {
@@ -310,6 +311,7 @@ impl<W: Word> Heap<W> {
         if self.config.stress != 0 {
             idle.fill(POISON);
         }
+        std::mem::forget(guard);
     }
 }
 
