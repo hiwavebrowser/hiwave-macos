@@ -34,6 +34,11 @@ document.addEventListener('visibilitychange', () => {
     setTimeout(() => fetch('/rec', { method: 'POST', body: JSON.stringify(rec) }), 2000);
 });
 ['focus', 'blur'].forEach((t) => addEventListener(t, (e) => { if (e.target === window) rec.order.push([now(), t]); }));
+// A focused field: whether it hears focus/blur with its tab (#2126), and keeps the focus.
+const f = document.createElement('input'); document.body.appendChild(f);
+['focus', 'blur', 'focusin', 'focusout'].forEach((t) => f.addEventListener(t, () =>
+  rec.order.push([now(), t + ':field:' + (document.activeElement === f)])));
+f.focus();
 if (%(main)s) {
   setInterval(() => rec.interval.push(now()), 10);
   (function chain() { rec.chain.push(now()); setTimeout(chain, 0); })();
