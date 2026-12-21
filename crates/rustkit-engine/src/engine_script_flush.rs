@@ -1107,7 +1107,7 @@ impl Engine {
 /// One Storage operation from a document's script (`DomBindings::set_web_storage`).
 pub(crate) fn storage_call(
     tab: u64,
-    origin: &str,
+    origin: &rustkit_storage::Partition,
     url: &str,
     area: &str,
     op: &str,

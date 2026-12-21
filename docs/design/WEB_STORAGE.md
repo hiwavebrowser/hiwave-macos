@@ -40,7 +40,7 @@ Measured with Chrome for Testing 148.0.7778.216 (`tools/parity_oracle/web_storag
 
 ## Left out (rows)
 
-- **Disk persistence.** `localStorage` lasts for the app's lifetime. No profile directory is plumbed into the engine today (the cookie jar is memory-only too), so persistence is its own row.
+- **Disk persistence.** Done in SITE-STORAGE (`docs/design/SITE_STORAGE.md`): `localStorage` is kept on disk, keyed by (top-level site, origin).
 - **`window.open` copying `sessionStorage`.** The opener's session area is not yet copied into the new tab.
 - **Iframes.** Same-origin frames' realms (`nested_contexts`) still have their own Maps.
 - **Delivery timing across engines.** An idle content view of another engine hears an event at its next live turn, not at once. Same-engine views hear it right after the writing script.
