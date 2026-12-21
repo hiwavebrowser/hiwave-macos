@@ -6,11 +6,13 @@
 // once playing a WebAudio tone (Chrome exempts audible pages from timer throttling).
 // Playwright turns background throttling off by default; those switches are dropped here so the
 // page is throttled as in a user's Chrome.
-// Usage: PARITY_CHROME_PATH=<Chrome for Testing 148.0.7778.216> node hidden_tab_timers_log.mjs [--headed]
+// Usage: PARITY_CHROME_PATH=<Chrome for Testing 148.0.7778.216> [HIDE=tab|minimize] node hidden_tab_timers_log.mjs [--headed]
+// --headed opens real windows: run it only under the real-window lock (serial queue).
 import { chromium } from 'playwright';
 
 const WANT = '148.0.7778.216';
 const HIDE_S = Number(process.env.HIDE_S || 8);
+const HIDE = process.env.HIDE || 'tab';
 if (!process.env.PARITY_CHROME_PATH) {
   console.error('PARITY_CHROME_PATH must name Chrome for Testing ' + WANT);
   process.exit(2);
@@ -60,11 +62,21 @@ async function run(audible) {
   await a.goto('http://oracle.test/a');
   const toneState = audible ? await a.evaluate(() => window.tone()) : null;
   await a.waitForTimeout(3000);
+  // Hidden: tab B in front (headless Chrome gives each page its own window, so A stays visible
+  // there), or with HIDE=minimize A's window minimised through CDP.
   const b = await context.newPage();
   await b.goto('http://oracle.test/b');
-  await b.bringToFront();
+  let cdp = null, windowId = null;
+  if (HIDE === 'minimize') {
+    cdp = await context.newCDPSession(a);
+    ({ windowId } = await cdp.send('Browser.getWindowForTarget'));
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+  } else {
+    await b.bringToFront();
+  }
   const hiddenState = await a.evaluate(() => document.visibilityState);
   await b.waitForTimeout(HIDE_S * 1000);
+  if (cdp) await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
   await a.bringToFront();
   await a.waitForTimeout(2000);
   const rec = await a.evaluate(() => ({ rec: window.rec }));
@@ -89,6 +101,6 @@ async function run(audible) {
   return out;
 }
 
-console.log(JSON.stringify({ chrome: browser.version(), headed, hide_s: HIDE_S,
+console.log(JSON.stringify({ chrome: browser.version(), headed, hide: HIDE, hide_s: HIDE_S,
                              silent: await run(false), audible: await run(true) }, null, 1));
 await browser.close();
