@@ -128,6 +128,8 @@ def lane(a) -> int:
     sha = git(wt, "rev-parse", "FETCH_HEAD")
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
+        if len(a.sha) == 40:   # a push landed after the poller queued this head: its `pending` must not stay
+            post(a.sha, "error", "superseded by %s before the smoke started; not run" % sha[:8], a.post)
         return 2
     a.posted_sha = sha
     git(wt, "checkout", "-q", "--detach", sha)
@@ -406,12 +408,14 @@ def queue_window(a, out: Path) -> int:
     name = "%s-w" % out.name
     body = "#!/bin/bash\n# %s: the pre-merge smoke's real-window phase for #%d (scripts/gate/smoke.py)\n" % (name, a.pr)
     body += "export PATH=%s\n" % shlex.quote(os.environ.get("PATH", ""))
-    body += "cd %s && %s %s window --out %s --wt %s%s\n" % (
+    body += "cd %s && %s %s window --out %s --wt %s%s%s\n" % (
         shlex.quote(str(a.wt)), shlex.quote(sys.executable), shlex.quote(str(HERE / "smoke.py")),
-        shlex.quote(str(out)), shlex.quote(str(a.wt)), " --post" if a.post else "")
+        shlex.quote(str(out)), shlex.quote(str(a.wt)), " --post" if a.post else "",
+        "".join(" --remove-after %s" % shlex.quote(r) for r in (getattr(a, "remove_after", None) or [])))
     tmp = q / (name + ".cmd.tmp")
     tmp.write_text(body)
     tmp.rename(q / (name + ".cmd"))
+    a.window_queued = True   # the window job removes the --remove-after paths, not this phase
     say("queued the window phase as serial job %s" % name)
     return 0
 
@@ -588,7 +592,7 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
 
 def guarded(fn, a) -> int:
     """Any exception or deadline posts failure: the status never stays pending."""
-    a.posted_sha = None
+    a.posted_sha, a.window_queued = None, False
     try:
         return fn(a)
     except BaseException as e:   # noqa: BLE001  (KeyboardInterrupt / SIGTERM too)
@@ -602,6 +606,11 @@ def guarded(fn, a) -> int:
         finally:
             signal.signal(signal.SIGTERM, old)
         return 2
+    finally:
+        if not a.window_queued:   # the last phase of this run: its own checkout, target and binaries go
+            for r in getattr(a, "remove_after", None) or []:
+                shutil.rmtree(r, ignore_errors=True)
+                say("removed %s" % r)
 
 
 def main(argv=None) -> int:
@@ -615,10 +624,12 @@ def main(argv=None) -> int:
     ln.add_argument("--target", help="CARGO_TARGET_DIR (default <wt>/target)")
     ln.add_argument("--post", action="store_true", help="post the commit status (else print it only)")
     ln.add_argument("--lane-only", action="store_true", help="trial: stop after the lane phase, queue no window job")
+    ln.add_argument("--remove-after", action="append", help="a path of this run's own to delete after its last phase")
     w = sub.add_parser("window")
     w.add_argument("--out", required=True)
     w.add_argument("--wt", required=True)
     w.add_argument("--post", action="store_true")
+    w.add_argument("--remove-after", action="append", help="a path of this run's own to delete when it ends")
     pl = sub.add_parser("plan", help="print the plan for a PR's checkout without running anything")
     pl.add_argument("--wt", required=True)
     pl.add_argument("--base", required=True)
