@@ -1023,6 +1023,9 @@ mod web_animations_tests;
 #[path = "tests/web_storage_tests.rs"]
 mod web_storage_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/indexed_db_tests.rs"]
+mod indexed_db_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/css_transitions_tests.rs"]
 mod css_transitions_tests;
 #[cfg(all(test, feature = "headless"))]
