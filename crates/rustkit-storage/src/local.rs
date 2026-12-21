@@ -32,6 +32,8 @@ pub enum StorageError {
     Corrupt(String),
     /// The file or directory cannot be used now (permissions, disk, a newer schema, a timeout).
     Unavailable(String),
+    /// Another process (a second HiWave instance on the profile) has the file open.
+    Locked(String),
 }
 
 impl std::fmt::Display for StorageError {
@@ -39,6 +41,7 @@ impl std::fmt::Display for StorageError {
         match self {
             StorageError::Corrupt(why) => write!(f, "site storage is damaged: {why}"),
             StorageError::Unavailable(why) => write!(f, "site storage is unavailable: {why}"),
+            StorageError::Locked(why) => write!(f, "site storage is in use by another HiWave window: {why}"),
         }
     }
 }
@@ -49,6 +52,7 @@ fn classify(error: rusqlite::Error) -> StorageError {
     use rusqlite::ErrorCode;
     match error.sqlite_error_code() {
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => StorageError::Corrupt(error.to_string()),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => StorageError::Locked(error.to_string()),
         _ => StorageError::Unavailable(error.to_string()),
     }
 }
@@ -68,6 +72,8 @@ pub struct LocalStore {
     tx: Mutex<mpsc::Sender<Op>>,
     path: PathBuf,
     healthy: Arc<AtomicBool>,
+    /// A close was asked for (so `Drop` does not wait for it a second time).
+    close_sent: AtomicBool,
 }
 
 impl LocalStore {
@@ -84,7 +90,7 @@ impl LocalStore {
             .name("site-storage-local".into())
             .spawn(move || run(conn, rx, writer_health))
             .map_err(|e| StorageError::Unavailable(e.to_string()))?;
-        Ok(LocalStore { tx: Mutex::new(tx), path, healthy })
+        Ok(LocalStore { tx: Mutex::new(tx), path, healthy, close_sent: AtomicBool::new(false) })
     }
 
     /// The file's path.
@@ -141,6 +147,7 @@ impl LocalStore {
     /// when the file is closed; only then may it be deleted. Later calls do nothing.
     pub fn close(&self, timeout: Duration) -> bool {
         let (reply, done) = mpsc::channel();
+        self.close_sent.store(true, Ordering::Relaxed);
         if !self.send(Op::Close(reply)) {
             return true;
         }
@@ -158,8 +165,41 @@ impl LocalStore {
 impl Drop for LocalStore {
     /// Release the file's lock before returning, so the profile can be opened again at once.
     fn drop(&mut self) {
-        self.close(Duration::from_secs(2));
+        // After a close that timed out, the writer ends on its own; do not wait for it again.
+        if !self.close_sent.load(Ordering::Relaxed) {
+            self.close(Duration::from_secs(2));
+        }
     }
+}
+
+/// Delete the profile's `localStorage` files (the user turned keeping site data off). Refused
+/// with [`StorageError::Locked`] while another process has them open, so a second instance never
+/// unlinks a file under the first; the caller retries at the next start. A damaged file is
+/// deleted: the user asked for it to go.
+pub fn delete_files(dir: &Path) -> Result<(), StorageError> {
+    let names = [FILE.to_string(), format!("{FILE}-wal"), format!("{FILE}-shm"), format!("{FILE}-journal")];
+    if !names.iter().any(|name| dir.join(name).exists()) {
+        return Ok(());
+    }
+    if dir.join(FILE).exists() {
+        match LocalStore::open(dir) {
+            Err(error @ StorageError::Locked(_)) => return Err(error),
+            Ok(store) => {
+                if !store.close(Duration::from_secs(2)) {
+                    return Err(StorageError::Unavailable("the file did not close in time".into()));
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    for name in &names {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(StorageError::Unavailable(error.to_string())),
+        }
+    }
+    Ok(())
 }
 
 fn connect(path: &Path) -> Result<Connection, StorageError> {
@@ -424,7 +464,7 @@ mod tests {
         first.set(&p, "k", "v");
         assert!(first.flush(FLUSH));
         let error = LocalStore::open(dir.path()).err().expect("the first instance holds the file");
-        assert!(matches!(error, StorageError::Unavailable(_)), "{error}");
+        assert!(matches!(error, StorageError::Locked(_)), "{error}");
         assert!(first.close(FLUSH));
         let again = LocalStore::open(dir.path()).expect("free once the first closed it");
         assert_eq!(again.load(&p).unwrap().len(), 1);
@@ -462,5 +502,19 @@ mod tests {
         Connection::open(dir.path().join(FILE)).unwrap().execute_batch("PRAGMA user_version = 99").unwrap();
         let error = LocalStore::open(dir.path()).err().expect("newer schema");
         assert!(matches!(error, StorageError::Unavailable(ref why) if why.contains("newer")), "{error}");
+    }
+
+    #[test]
+    fn files_another_instance_has_open_are_not_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = LocalStore::open(dir.path()).unwrap();
+        first.set(&partition("https://a.test", "https://a.test"), "k", "v");
+        assert!(first.flush(FLUSH));
+        let error = delete_files(dir.path()).err().expect("the first instance has the file open");
+        assert!(matches!(error, StorageError::Locked(_)), "{error}");
+        assert!(dir.path().join(FILE).exists(), "not deleted under the first instance");
+        drop(first);
+        delete_files(dir.path()).expect("free once the first closed it");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "every file is gone");
     }
 }

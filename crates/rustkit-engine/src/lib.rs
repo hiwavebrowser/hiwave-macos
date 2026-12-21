@@ -233,6 +233,11 @@ pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String>
 pub fn clear_site_data() -> Result<(), String> {
     web_storage::clear_all_local()
 }
+/// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
+/// off). `Err` when they are in use, by this process or another HiWave instance: they stay.
+pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
+    web_storage::delete_dir_files(dir)
+}
 /// SITE-STORAGE: wait (bounded) for queued `localStorage` writes to reach disk, before exit.
 pub fn flush_site_storage() -> bool {
     web_storage::flush()

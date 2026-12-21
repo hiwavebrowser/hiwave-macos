@@ -305,17 +305,20 @@ fn should_attach_cookie_profile(
 }
 
 /// Remove the on-disk cookie database and its SQLite sidecar files (`-wal`,
-/// `-shm`) when cookie persistence is turned off.
-fn delete_cookie_profile_files(data_dir: &std::path::Path) {
+/// `-shm`) when cookie persistence is turned off. False when one stayed.
+fn delete_cookie_profile_files(data_dir: &std::path::Path) -> bool {
     let profile_dir = data_dir.join(PROFILE_SUBDIR);
+    let mut all = true;
     for name in ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"] {
         let path = profile_dir.join(name);
         if path.exists() {
             if let Err(e) = std::fs::remove_file(&path) {
                 warn!(error = %e, file = name, "profile: could not remove cookie file");
+                all = false;
             }
         }
     }
+    all
 }
 
 /// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
@@ -346,7 +349,7 @@ fn cookie_profile_slot() -> &'static std::sync::Mutex<Option<hiwave_profile::Coo
 pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: bool) {
     let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
     let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
-    apply_site_storage(data_dir, persist_cookies);
+    let _ = apply_site_storage(data_dir, persist_cookies);
     if !persist_cookies {
         if test_hooks.is_none() && test_sidebar.is_none() {
             delete_cookie_profile_files(data_dir);
@@ -367,11 +370,12 @@ pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: b
 /// Apply a runtime change to the Settings `persist_cookies` toggle: turning it
 /// off detaches the writer and removes stored cookie files from disk; turning
 /// it back on re-attaches the profile (when not in an unattended harness).
+/// Answers what Settings must tell the user when that did not fully happen.
 #[cfg(not(test))]
-pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist_cookies: bool) {
+pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist_cookies: bool) -> Option<String> {
     let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
     let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
-    apply_site_storage(data_dir, persist_cookies);
+    let notice = apply_site_storage(data_dir, persist_cookies);
     if persist_cookies {
         if should_attach_cookie_profile(true, test_hooks.as_deref(), test_sidebar.as_deref()) {
             let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
@@ -381,7 +385,7 @@ pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist
                 *slot = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &hiwave_profile::KeychainKey);
             }
         }
-        return;
+        return notice;
     }
     {
         let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
@@ -391,9 +395,11 @@ pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist
             let _ = profile.flush(COOKIE_FLUSH_TIMEOUT);
         }
     }
-    if test_hooks.is_none() && test_sidebar.is_none() {
-        delete_cookie_profile_files(data_dir);
+    if test_hooks.is_none() && test_sidebar.is_none() && !delete_cookie_profile_files(data_dir) {
+        let cookies = "Saved cookies could not all be deleted.";
+        return Some(notice.map_or(cookies.to_string(), |n| format!("{n} {cookies}")));
     }
+    notice
 }
 
 /// SITE-STORAGE: where `localStorage` is kept, in the profile directory.
@@ -402,33 +408,47 @@ const SITE_STORAGE_SUBDIR: &str = "site-storage";
 
 /// SITE-STORAGE: site data follows the cookie setting ("Keep cookies and site data"). On, and not
 /// under an unattended harness: `localStorage` is kept in `<data_dir>/profile/site-storage`.
-/// Off: memory only, and the saved file is deleted (the user asked) once it is closed. A file that
-/// cannot be opened (damaged, or held by another HiWave instance) is logged and left alone;
-/// storage stays in memory for the run.
+/// Off: memory only, and the saved files are deleted (the user asked) once nothing has them open.
+/// Answers what the user must be told when that did not happen as asked: storage kept in memory
+/// only, or a delete put off to the next start (each start with the setting off tries again).
 #[cfg(not(test))]
-fn apply_site_storage(data_dir: &std::path::Path, persist: bool) {
+fn apply_site_storage(data_dir: &std::path::Path, persist: bool) -> Option<String> {
     let harness = std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok();
     let dir = data_dir.join(PROFILE_SUBDIR).join(SITE_STORAGE_SUBDIR);
     if persist && !harness {
         if let Err(error) = rustkit_engine::set_site_storage_dir(Some(&dir)) {
             warn!(%error, "site storage: localStorage stays in memory this run");
+            return Some(format!("Site data is kept in memory only until HiWave restarts ({error})."));
         }
-        return;
+        return None;
     }
+    let deferred = "Saved site data will be deleted the next time HiWave starts";
     if let Err(error) = rustkit_engine::set_site_storage_dir(None) {
         // Still open: deleting the files under the writer could leave a damaged copy behind.
         warn!(%error, "site storage: the saved file stays until the next start");
-        return;
+        return Some(format!("{deferred} ({error})."));
     }
-    if !persist && !harness {
-        for name in ["local_storage.sqlite", "local_storage.sqlite-wal", "local_storage.sqlite-shm"] {
-            let path = dir.join(name);
-            if path.exists() {
-                if let Err(error) = std::fs::remove_file(&path) {
-                    warn!(%error, "site storage: a saved file could not be deleted");
-                }
-            }
+    if persist || harness {
+        return None;
+    }
+    match rustkit_engine::delete_site_storage(&dir) {
+        Ok(()) => None,
+        Err(error) => {
+            warn!(%error, "site storage: the saved files stay until the next start");
+            Some(format!("{deferred} ({error})."))
         }
+    }
+}
+
+/// "Clear browsing data" for cookies: empty the jar every tab shares, then wait (bounded) for the
+/// saved copies to be deleted. `Err` when that may not have happened.
+#[cfg(not(test))]
+pub(crate) fn clear_saved_cookies() -> Result<(), String> {
+    content_cookie_jar().clear();
+    let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+    match slot.as_ref() {
+        Some(profile) if !profile.flush(COOKIE_FLUSH_TIMEOUT) => Err("saved cookies could not be deleted".into()),
+        _ => Ok(()),
     }
 }
 
@@ -460,7 +480,14 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
 pub(crate) fn init_cookie_profile(_data_dir: &std::path::Path, _persist_cookies: bool) {}
 
 #[cfg(test)]
-pub(crate) fn set_cookie_persistence_enabled(_data_dir: &std::path::Path, _persist_cookies: bool) {}
+pub(crate) fn set_cookie_persistence_enabled(_data_dir: &std::path::Path, _persist_cookies: bool) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+pub(crate) fn clear_saved_cookies() -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(test)]
 pub(crate) fn flush_cookie_profile_on_exit() {}

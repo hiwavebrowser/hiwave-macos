@@ -100,6 +100,11 @@ struct Store {
     memory_only: HashSet<Partition>,
     /// A read failed: no more reads this run.
     reads_off: bool,
+    /// Why saved site data exists that this process cannot reach (the file would not open, or
+    /// did not close): a clear cannot remove it, so it must not report success.
+    unreachable: Option<String>,
+    /// Bumped by every clear of all areas: a disk read begun before it is stale.
+    clear_generation: u64,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -244,13 +249,13 @@ fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
     if area != Area::Local {
         return;
     }
-    let disk = {
+    let (disk, generation) = {
         let mut s = lock(shared);
         if s.local.contains_key(partition) {
             return;
         }
         match s.disk.clone() {
-            Some(disk) if !s.reads_off => disk,
+            Some(disk) if !s.reads_off => (disk, s.clear_generation),
             disk => {
                 if disk.is_some() {
                     s.memory_only.insert(partition.clone());
@@ -267,6 +272,8 @@ fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
     }
     let mut loaded = Items::default();
     match read {
+        // Site data was cleared while this read ran: what it found is gone from the file too.
+        Ok(_) if s.clear_generation != generation => {}
         Ok(rows) => {
             for (key, value) in rows {
                 // The file holds no more than one quota's worth; a hand-edited one is cut there.
@@ -396,38 +403,81 @@ fn call_in(
 /// this run and the file untouched. The file in use is closed first: `Err` when its writer did
 /// not stop in time, and then its files must not be deleted.
 pub(crate) fn set_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
+    set_dir_in(store(), dir)
+}
+
+fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<(), String> {
     if let Some(dir) = dir {
         let file = dir.join(rustkit_storage::local::FILE);
-        if with(|s| s.open.as_ref().is_some_and(|open| open.path() == file)) {
+        if lock(shared).open.as_ref().is_some_and(|open| open.path() == file) {
             return Ok(());
         }
     }
     // Close the current file before opening one: the new store needs its lock.
-    let old = with(|s| {
+    let old = {
+        let mut s = lock(shared);
         s.disk = None;
         s.memory_only.clear();
         s.reads_off = false;
         s.open.take()
-    });
+    };
     if let Some(old) = old {
         if !old.close(FLUSH_TIMEOUT) {
+            lock(shared).unreachable = Some("the saved site data file is still being written".into());
             return Err("the localStorage writer did not stop in time".into());
         }
     }
     let Some(dir) = dir else { return Ok(()) };
-    let opened = Arc::new(LocalStore::open(dir).map_err(|e| e.to_string())?);
-    with(|s| {
-        for (partition, area) in &s.local {
-            for key in &area.order {
-                if let Some(value) = area.values.get(key) {
-                    opened.set(partition, key, value);
-                }
+    let opened = match LocalStore::open(dir) {
+        Ok(opened) => Arc::new(opened),
+        Err(error) => {
+            lock(shared).unreachable = Some(match error {
+                rustkit_storage::StorageError::Locked(_) => "another HiWave window is using the saved site data".into(),
+                _ => "the saved site data file could not be opened".into(),
+            });
+            return Err(error.to_string());
+        }
+    };
+    let mut s = lock(shared);
+    for (partition, area) in &s.local {
+        for key in &area.order {
+            if let Some(value) = area.values.get(key) {
+                opened.set(partition, key, value);
             }
         }
-        s.disk = Some(opened.clone() as Arc<dyn Disk>);
-        s.open = Some(opened);
-    });
+    }
+    s.unreachable = None;
+    s.disk = Some(opened.clone() as Arc<dyn Disk>);
+    s.open = Some(opened);
     Ok(())
+}
+
+/// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
+/// off; call after `set_dir(None)`). `Err` when they are still in use, by this process or another
+/// instance: they stay, and the next start that can open them deletes them.
+pub(crate) fn delete_dir_files(dir: &std::path::Path) -> Result<(), String> {
+    delete_dir_files_in(store(), dir)
+}
+
+fn delete_dir_files_in(shared: &Mutex<Store>, dir: &std::path::Path) -> Result<(), String> {
+    if lock(shared).open.is_some() {
+        return Err("the saved site data file is open".into());
+    }
+    match rustkit_storage::local::delete_files(dir) {
+        Ok(()) => {
+            lock(shared).unreachable = None;
+            Ok(())
+        }
+        Err(rustkit_storage::StorageError::Locked(_)) => {
+            let why = "another HiWave window is using the saved site data";
+            lock(shared).unreachable = Some(why.into());
+            Err(why.into())
+        }
+        Err(error) => {
+            lock(shared).unreachable = Some("the saved site data file could not be deleted".into());
+            Err(error.to_string())
+        }
+    }
 }
 
 /// How long a flush, a clear and a close wait for the writer.
@@ -441,12 +491,17 @@ pub(crate) fn clear_all_local() -> Result<(), String> {
 }
 
 fn clear_all_in(shared: &Mutex<Store>) -> Result<(), String> {
-    let disk = {
+    let (disk, unreachable) = {
         let mut s = lock(shared);
         s.local.clear();
-        s.disk.clone()
+        s.clear_generation += 1;
+        (s.disk.clone(), s.unreachable.clone())
     };
-    disk.map_or(Ok(()), |disk| disk.clear_all())
+    match (disk, unreachable) {
+        (Some(disk), _) => disk.clear_all(),
+        (None, Some(why)) => Err(why),
+        (None, None) => Ok(()),
+    }
 }
 
 /// Wait for queued `localStorage` writes to reach the file (app exit). True when they did, or
@@ -600,6 +655,56 @@ mod tests {
         let result = clear_all_in(&store_on(disk.clone()));
         assert!(result.is_err(), "the clear failed on disk, so it must not be reported as done");
         assert_eq!(*disk.changes.lock().unwrap(), ["clear_all"]);
+    }
+
+    #[test]
+    fn clearing_while_another_instance_holds_the_file_is_reported_with_the_reason() {
+        // A throwaway profile directory, never a real one.
+        let dir = std::env::temp_dir().join(format!("rk-ws-locked-{}-{}", std::process::id(), Tab::new().id()));
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Gone(dir);
+        let first = LocalStore::open(&dir.0).unwrap();
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first instance holds the file");
+        let error = clear_all_in(&second).err().expect("the saved data is still on disk");
+        assert!(error.contains("another HiWave window"), "{error}");
+        // Turning the setting off here must not delete the first instance's files either.
+        set_dir_in(&second, None).unwrap();
+        assert!(delete_dir_files_in(&second, &dir.0).is_err());
+        assert!(dir.0.join(rustkit_storage::local::FILE).exists());
+        assert!(clear_all_in(&second).is_err(), "still unreachable, still not cleared");
+        drop(first);
+        delete_dir_files_in(&second, &dir.0).expect("deleted once free");
+        assert!(clear_all_in(&second).is_ok(), "nothing left on disk");
+    }
+
+    #[test]
+        #[test]
+    fn a_read_begun_before_a_clear_of_all_site_data_does_not_bring_values_back() {
+        let disk = Arc::new(FakeDisk { saved: vec![("token".into(), "old".into())], ..Default::default() });
+        let shared = store_on(disk.clone());
+        let held = disk.gate.lock().unwrap();
+        let page = p("https://a.test", "https://a.test");
+        let reader = {
+            let shared = shared.clone();
+            let page = page.clone();
+            std::thread::spawn(move || match op(&shared, Area::Local, &page, "get", Some("token"), None) {
+                Answer::Value(v) => v,
+                _ => None,
+            })
+        };
+        while !disk.reading.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        clear_all_in(&shared).unwrap();
+        drop(held);
+        assert_eq!(reader.join().unwrap(), None, "the in-flight read saw the cleared value");
+        assert!(matches!(op(&shared, Area::Local, &page, "get", Some("token"), None), Answer::Value(None)));
     }
 }
 

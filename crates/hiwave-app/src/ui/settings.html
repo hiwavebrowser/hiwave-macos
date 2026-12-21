@@ -1539,6 +1539,9 @@
                     elements.saveBtn.disabled = false;
                     if (data.ok === false || data.error) {
                         showStatus(elements.backupStatus, 'error', 'Settings not saved: ' + (data.error || 'unknown error'));
+                    } else if (data.notice) {
+                        // Saved, but a delete was put off or site data stays in memory: say so.
+                        showStatus(elements.backupStatus, 'error', 'Settings saved. ' + data.notice);
                     } else {
                         showStatus(elements.backupStatus, 'success', 'Settings saved!');
                         setTimeout(() => hideStatus(elements.backupStatus), 2000);
@@ -1690,6 +1693,11 @@
                 case 'cellar_cleared':
                     elements.clearCellarBtn.disabled = true;
                     elements.clearCellarBtn.textContent = 'Clear Cellar';
+                    if (data.success === false) {
+                        elements.clearCellarBtn.disabled = false;
+                        showStatus(elements.cellarStatus, 'error', 'Could not clear the cellar: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     cellarItems = [];
                     renderCellar();
                     showStatus(elements.cellarStatus, 'success', 'Cellar cleared');
@@ -1711,6 +1719,10 @@
                 case 'analytics_data_cleared':
                     elements.clearAnalyticsBtn.disabled = false;
                     elements.clearAnalyticsBtn.textContent = 'Clear All Data';
+                    if (data.success === false) {
+                        showStatus(elements.analyticsStatus, 'error', 'Could not clear analytics data: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     showStatus(elements.analyticsStatus, 'success', 'All analytics data cleared');
                     setTimeout(() => hideStatus(elements.analyticsStatus), 3000);
                     break;

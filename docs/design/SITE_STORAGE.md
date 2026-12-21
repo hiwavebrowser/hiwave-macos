@@ -19,11 +19,16 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - The 10 MiB per-area quota is unchanged.
 - **sessionStorage** stays in memory, per tab.
 - **Where the data lives.** The file is `<data dir>/profile/site-storage/local_storage.sqlite`, in WAL mode. The directory is 0700 and the file is 0600, created with that mode before SQLite opens it; SQLite gives `-wal` the same mode.
-- **One instance per profile.** HiWave has no single-instance guard, so the store holds SQLite's exclusive lock while it is open. A second instance on the same profile cannot open the file: it logs the error and runs with `localStorage` in memory for that run. It never waits on the first instance.
+- **One instance per profile.** HiWave has no single-instance guard, so the store holds SQLite's exclusive lock while it is open. A second instance on the same profile cannot open the file: it logs the error and runs with `localStorage` in memory for that run. It never waits on the first instance. Turning the setting on there says in Settings that site data stays in memory until a restart.
 - **Startup cost.** Opening reads only the header and schema, so it does not grow with the file. Damage deeper in the file shows up as a failed read or write, handled below.
 - **App.**
-  - Site data follows the existing "Keep cookies and site data across restarts" setting. Turning it off closes the file, then deletes it, at the user's request, as it does for cookies. If the writer does not stop within 2 s, the files are left until the next start rather than deleted under it.
-  - "Clear browsing data" > "Cookies and site data" also clears every `localStorage` area, in memory and on disk, and waits for the result. A failed clear is shown as "Could not clear: site data", never as cleared.
+  - Site data follows the existing "Keep cookies and site data across restarts" setting. Turning it off closes the file, then deletes it, at the user's request, as it does for cookies. The files are not deleted while anything has them open: not when this instance's writer does not stop within 2 s, and not when another instance holds them (checked by trying the lock). The delete is then put off, Settings says "Saved site data will be deleted the next time HiWave starts" with the reason, and every start with the setting off tries again.
+  - "Clear browsing data" > "Cookies and site data" also clears every `localStorage` area, in memory and on disk, and waits for the result. A failed clear is shown as "Could not clear: site data (reason)", never as cleared. That includes an instance that never opened the file (another window holds it, or it is damaged) and one whose put-off delete has not happened: the saved data is still on disk, so the clear reports it.
+  - A disk read that was already running when site data was cleared is thrown away, so cleared values cannot come back into memory (a clear generation counter).
+- **What the UI reports.** Every "Cleared" and every delete in Settings is true:
+  - History, downloads and shelf are reported cleared only once their files are saved.
+  - Cookies are reported cleared only once the shared jar is empty and the saved cookies are deleted (the cookie writer's flush succeeded).
+  - Site data as above. Turning the setting off reports a put-off or failed delete of site data or cookies.
 - **Clearing removes the bytes.** `secure_delete` is on, so deleted rows are overwritten in the file. After a clear, a `wal_checkpoint(TRUNCATE)` moves the result into the main file and empties the log, so no old copy of a value stays in `-wal`. A checkpoint that cannot finish counts as a failed clear.
   - Exit waits for pending writes, with a bounded flush.
   - Unattended harnesses (`HIWAVE_TEST_HOOKS`, `HIWAVE_TEST_SIDEBAR`) keep storage in memory only.
@@ -55,7 +60,7 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - Partitions are separate, and clearing works per partition and for all.
   - The directory is 0700, and the file and its `-wal` are 0600.
   - After a clear of one area and of all areas, the cleared keys and values appear nowhere in the raw bytes of the files, open or closed. A clear that cannot run reports an error.
-  - A second store on an open profile cannot open it, and can once the first closes.
+  - A second store on an open profile cannot open it, and can once the first closes. Deleting the files while another store has them open is refused and leaves them; it works once the first closes.
   - A damaged file gives an error and is left byte-for-byte untouched.
   - An unwritable directory or a newer schema gives an error.
   - Site and partition rules: the registrable domain, IP and localhost, scheme, opaque origins.
@@ -64,5 +69,7 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - A disk read stuck for one partition does not hold up storage calls for others.
   - A partition whose read failed never writes to or clears the disk, and neither does one first used after the failure.
   - A failed clear of all site data is reported.
+  - An instance that could not open the file (another holds it) reports its clear as failed, with "another HiWave window" as the reason. It does not delete the files, and still reports clears as failed until the delete has happened.
+  - A disk read in flight when site data is cleared does not bring the old values back.
   - Lone surrogates round-trip in keys, values, `key()`, `Object.keys` and `storage` events.
   - `tests/site_storage_restart.rs` restarts for real by running each phase as a new process against one throwaway profile: write, read back after the restart, clear site data, read empty. A damaged file leaves the page with working in-memory storage and the file untouched.
