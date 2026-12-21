@@ -54,6 +54,8 @@ pub(crate) struct LayoutCtx {
     /// `drawImage` of an SVG `<img>` rasterizes its path list (STR-7
     /// slice 3).
     pub(crate) canvas_svgs: crate::canvas_paint::CanvasSvgs,
+    /// Share one bounded raster slot across all canvas image loaders.
+    pub(crate) canvas_raster: Rc<crate::canvas_paint::CanvasRasterCache>,
     /// Moves whenever an SVG image (fetched or a `data:` URL) enters `svg_cache`: an `<img>`'s
     /// natural size can come from there, so a kept box tree built before it is stale
     /// ([`Self::image_generation`]).
@@ -84,6 +86,7 @@ impl Default for LayoutCtx {
             building: RefCell::default(),
             svg_cache: RefCell::default(),
             canvas_svgs: Default::default(),
+            canvas_raster: Default::default(),
             svg_images: std::cell::Cell::new(0),
             svg_paint_styles: RefCell::default(),
             svg_prepass: RefCell::default(),

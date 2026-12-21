@@ -995,7 +995,7 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(&self.lctx)));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
@@ -1551,7 +1551,7 @@ impl Engine {
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(&self.lctx)));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");

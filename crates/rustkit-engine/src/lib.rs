@@ -4960,6 +4960,7 @@ impl Engine {
     /// Clear the image cache.
     pub fn clear_image_cache(&self) {
         self.lctx.image_manager.clear_cache();
+        self.lctx.canvas_raster.clear();
     }
 }
 

@@ -14,8 +14,12 @@
 //! modes, pixel reads. A partial `clearRect` is painted as clips: what was
 //! drawn before it paints only outside the rects cleared after it.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use rustkit_bindings::canvas::{
-    command_extent, CanvasFont, CanvasStyle, DrawCommand, LineDash, LinearGradient, TextAlign, TextBaseline,
+    command_extent, CanvasBitmap, CanvasFont, CanvasStyle, DrawCommand, LineDash, LinearGradient, TextAlign, TextBaseline,
     Transform2D,
 };
 use rustkit_bindings::{CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
@@ -66,21 +70,72 @@ pub(crate) fn text_measurer() -> CanvasTextMeasurer {
 pub(crate) type CanvasSvgs =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<rustkit_svg::SvgDocument>>>>;
 
+// A single premultiplied 2048x2048 sprite sheet per engine, even with many
+// frames. The document's loader owns the slot, so dropping it releases
+// the pixels. This weak link lets a different loader evict the old slot.
+const RASTER_CACHE_BYTES: usize = 16 * 1024 * 1024;
+type RasterSlot = Cell<Option<(std::sync::Weak<rustkit_image::LoadedImage>, CanvasBitmap)>>;
+
+#[derive(Default)]
+pub(crate) struct CanvasRasterCache {
+    active: Cell<std::rc::Weak<RasterSlot>>,
+}
+
+impl CanvasRasterCache {
+    fn admit(&self, slot: &Rc<RasterSlot>, image: &Arc<rustkit_image::LoadedImage>, bitmap: &CanvasBitmap, rgba_bytes: usize) {
+        if image.is_animated() || rgba_bytes > RASTER_CACHE_BYTES {
+            return;
+        }
+        self.clear();
+        slot.set(Some((Arc::downgrade(image), bitmap.clone())));
+        self.active.set(Rc::downgrade(slot));
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Some(slot) = self.active.take().upgrade() {
+            slot.set(None);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RASTER_CONVERSIONS: Cell<usize> = const { Cell::new(0) };
+}
+
 /// The image cache as canvas `drawImage`/`createPattern` reads it: an
 /// `<img>`'s decoded pixels by URL (its first frame), `None` when the
 /// image is not decoded. An SVG image is rasterized at `size` (its natural
 /// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn.
-pub(crate) fn image_loader(images: std::sync::Arc<rustkit_image::ImageManager>, svgs: CanvasSvgs) -> rustkit_bindings::CanvasImageLoader {
+pub(crate) fn image_loader(ctx: &crate::layout_ctx::LayoutCtx) -> rustkit_bindings::CanvasImageLoader {
+    let images = ctx.image_manager.clone();
+    let svgs = ctx.canvas_svgs.clone();
+    let cache = ctx.canvas_raster.clone();
+    let slot = Rc::<RasterSlot>::default();
     Box::new(move |url: &str, size: (u32, u32)| {
         let doc = svgs.lock().ok().and_then(|m| m.get(url).cloned());
         let url = url::Url::parse(url).ok()?;
+        // Redirects affect origin cleanliness even when the pixels are reused.
         let hops = images.response_urls(&url);
         if let Some(doc) = doc {
             return svg_bitmap(&doc, size).map(|b| (b, hops));
         }
+        // Look up the current decode on every draw. A URL can be evicted
+        // or replaced while previous draws still hold the old bitmap.
+        let previous = slot.take();
         let image = images.get_cached(&url)?;
+        if let Some((source, bitmap)) = previous {
+            if source.upgrade().is_some_and(|old| Arc::ptr_eq(&old, &image)) {
+                slot.set(Some((source, bitmap.clone())));
+                return Some((bitmap, hops));
+            }
+        }
         let frame = image.current_frame(std::time::Duration::ZERO);
-        rustkit_bindings::canvas::CanvasBitmap::from_rgba(frame.width(), frame.height(), frame.data()).map(|b| (b, hops))
+        #[cfg(test)]
+        RASTER_CONVERSIONS.set(RASTER_CONVERSIONS.get() + 1);
+        let bitmap = CanvasBitmap::from_rgba(frame.width(), frame.height(), frame.data())?;
+        cache.admit(&slot, &image, &bitmap, frame.data().len());
+        Some((bitmap, hops))
     })
 }
 
@@ -985,6 +1040,85 @@ fn draw_text(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    const HALF_RED: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn repeated_raster_draws_convert_once_and_observe_replacement() {
+        use rustkit_bindings::canvas::CanvasRenderingContext2D;
+
+        fn pixel(bitmap: CanvasBitmap) -> Vec<u8> {
+            let mut canvas = CanvasRenderingContext2D::new(1, 1);
+            let rect = [0.0, 0.0, 1.0, 1.0];
+            canvas.draw_bitmap(bitmap, rect, rect);
+            canvas.get_image_data(0, 0, 1, 1).data
+        }
+
+        let red = STANDARD.decode(HALF_RED).unwrap();
+        let blue = STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/5ncLrgAAAABJRU5ErkJggg==")
+            .unwrap();
+        let ctx = crate::layout_ctx::LayoutCtx::default();
+        let images = &ctx.image_manager;
+        let url = url::Url::parse("https://example.org/sprite.png").unwrap();
+        let original = images.insert_fetched(&url, Some("image/png"), &red).unwrap();
+        let load = image_loader(&ctx);
+        let before = RASTER_CONVERSIONS.get();
+        let (first, hops) = load(url.as_str(), (0, 0)).unwrap();
+        assert!(hops.is_empty());
+        let redirect = url::Url::parse("https://other.example.org/sprite.png").unwrap();
+        images.record_response_urls(&url, [redirect.clone()]);
+        for edge in 1..48 {
+            let (bitmap, hops) = load(url.as_str(), (edge, edge)).unwrap();
+            assert_eq!(hops, std::slice::from_ref(&redirect));
+            assert_eq!(pixel(bitmap), [255, 0, 0, 128]);
+        }
+        assert_eq!(RASTER_CONVERSIONS.get() - before, 1);
+
+        // The old decoded resource and an earlier draw can both still be live.
+        images.insert_fetched(&url, Some("image/png"), &blue).unwrap();
+        let (next, _) = load(url.as_str(), (0, 0)).unwrap();
+        assert_eq!(pixel(next), [0, 0, 255, 255]);
+        assert_eq!(pixel(first), [255, 0, 0, 128]);
+        assert_eq!(RASTER_CONVERSIONS.get() - before, 2);
+        drop(original);
+        images.clear_cache();
+        assert!(load(url.as_str(), (0, 0)).is_none());
+    }
+
+    #[test]
+    fn raster_cache_has_one_bounded_slot_across_documents() {
+        let ctx = crate::layout_ctx::LayoutCtx::default();
+        let url = url::Url::parse("https://example.org/sprite").unwrap();
+        let red = STANDARD.decode(HALF_RED).unwrap();
+        let image = ctx.image_manager.insert_fetched(&url, None, &red).unwrap();
+        let parent = image_loader(&ctx);
+        let child = image_loader(&ctx);
+        let (bitmap, _) = parent(url.as_str(), (1, 1)).unwrap();
+        assert_eq!(Arc::weak_count(&image), 1);
+        child(url.as_str(), (1, 1)).unwrap();
+        assert_eq!(Arc::weak_count(&image), 1, "child evicts the parent's slot");
+        drop(child);
+        assert_eq!(Arc::weak_count(&image), 0, "a dropped document releases its slot");
+
+        // Exercise the budget boundary without making a 16 MiB test fixture.
+        let slot = Rc::<RasterSlot>::default();
+        ctx.canvas_raster.admit(&slot, &image, &bitmap, RASTER_CACHE_BYTES + 4);
+        assert!(slot.take().is_none());
+        ctx.canvas_raster.admit(&slot, &image, &bitmap, RASTER_CACHE_BYTES);
+        assert_eq!(Arc::weak_count(&image), 1);
+        ctx.canvas_raster.clear();
+        assert!(slot.take().is_none());
+
+        let gif = STANDARD
+            .decode("R0lGODlhAQABAIEAAP8AAAAAAAAAAAAAACH5BAAKAAAALAAAAAABAAEAAAgEAAEEBAAh+QQBCgABACwAAAAAAQABAIEAAP8AAAAAAAAAAAAIBAABBAQAOw==")
+            .unwrap();
+        let animation = ctx.image_manager.insert_fetched(&url, None, &gif).unwrap();
+        assert!(animation.is_animated());
+        parent(url.as_str(), (1, 1)).unwrap();
+        assert_eq!(Arc::weak_count(&animation), 0);
+    }
 
     #[test]
     fn dashes_split_a_line_into_on_runs() {
