@@ -782,8 +782,16 @@ impl EndpointSide {
                 self.report_ipc(engine);
             }
             PageCmd::SetVisible { visible } => {
+                let shown = visible && !self.visible;
                 self.visible = visible;
                 engine.set_page_hidden(self.view, !visible);
+                if shown {
+                    // VT2: nothing was painted while hidden; the first shown frame is current.
+                    if let Err(e) = engine.render_view(self.view) {
+                        tracing::debug!(error = %e, "the frame on showing the page failed");
+                    }
+                    self.publish_commit(engine);
+                }
             }
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
@@ -805,6 +813,8 @@ impl EndpointSide {
                 let _ = reply.send(turn);
                 self.after_page_change(engine);
             }
+            // VT2: a hidden page paints nothing (its tab is behind another, its window minimised).
+            PageCmd::Render { .. } if !self.visible => {}
             PageCmd::Render { every } => {
                 if let Err(e) = engine.flush_pending_resize(self.view) {
                     tracing::debug!(error = %e, "layout after a resize failed");
@@ -1451,6 +1461,11 @@ impl EndpointSide {
     }
 
     fn publish_commit(&mut self, engine: &mut Engine) {
+        // VT2: a hidden page presents nothing; showing it publishes its frame (`SetVisible`).
+        if !self.visible {
+            self.report_accessibility(engine);
+            return;
+        }
         let Some(commit) = engine.latest_commit(self.view).cloned() else {
             return;
         };

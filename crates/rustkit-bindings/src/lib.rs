@@ -727,6 +727,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // records nothing and only moves the recorder's copy of the page clock).
     var FR = __rk.fr;
     var Q = SHARED.timerQueue;
+    // VT2: a hidden page's timers wake once per this many ms of its clock (Chrome's hidden-page
+    // alignment; the bound is checked against hidden_tab_timers_log.mjs on Chrome 148).
+    var HIDDEN_WAKE_MS = 1000;
     // The tree's first document makes the record; its time origin is the
     // page clock's zero.
     var first = !Q;
@@ -750,6 +753,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.frameTl = 0; Q.taskFrom = 0; Q.turnAt = 0; Q.turnReal = -1; Q.realTurn = false;
         // The animation clock's high-water mark (`__rk.animationNow`, TIMELINE2 R1).
         Q.animHigh = 0;
+        // VT2: a hidden page's last wake (its number on the HIDDEN_WAKE_MS grid), and the first
+        // timer id set during the wake running now (-1 outside one).
+        Q.hiddenWake = -1; Q.hiddenFrom = -1;
         // The last animation frame run, as its number on the tree's frame grid (below), and
         // whether a frame's callbacks are running now.
         Q.frameK = 0; Q.inFrame = false;
@@ -1123,6 +1129,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             for (var i = 0; i < Q.count; i++) {
                 var t = timers[i];
                 if (timersOnly && t.frame) continue;
+                // VT2: a hidden page's wake runs the timers set before it; one set or rescheduled
+                // in it (a chain's next link, an interval's next run) waits for the next wake.
+                if (Q.hiddenFrom >= 0 && t.seq >= Q.hiddenFrom) continue;
                 // A timeout held for the page clock (`setPage`) is skipped, not waited on: the
                 // timers due behind it still run (LINKS-SLOW R1).
                 if (typeof t.setPage === 'number' && !Q.det) {
@@ -1351,6 +1360,20 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.realTurn = !!real;
         turnBegins();
         var target = Q.now + delta;
+        // VT2: a hidden page (its tab behind another, its window minimised) wakes once per
+        // HIDDEN_WAKE_MS of its clock, on aligned boundaries, as Chrome's hidden pages do; between
+        // wakes a turn runs nothing and the clock moves on. No animation frame runs while hidden:
+        // the callbacks wait for the first turn after the page is shown.
+        var hidden = __rk.pageHidden === true;
+        if (hidden) {
+            var wakeAt = floorOf(target / HIDDEN_WAKE_MS);
+            if (wakeAt === Q.hiddenWake) {
+                if (Q.now < target) Q.now = target;
+                return 0;
+            }
+            Q.hiddenWake = wakeAt;
+            Q.hiddenFrom = Q.nextId;
+        }
         var start = realNow();
         var ran = 0;
         var yielded = false;
@@ -1372,10 +1395,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
                     break;
                 }
             }
-        } finally { Q.liveAt = -1; }
+        } finally { Q.liveAt = -1; Q.hiddenFrom = -1; }
         if (Q.now < target) Q.now = target;
         if (FR) FR(65535, 0, 0, Q.now);
-        if (ran >= max) return yielded ? -ran : ran;
+        if (ran >= max || hidden) return yielded ? -ran : ran;
         ran = frameRound(ran, max);
         return yielded ? -ran : ran;
     };
@@ -1458,6 +1481,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // its time with timers still due (`Engine::pump_live`): the frame
     // callbacks due now run once, as a turn's round does.
     __rk.animationRound = function (max) {
+        if (__rk.pageHidden === true) return 0;
         return frameRound(0, max);
     };
     // A frame tree's turn opens (`true`: it has run no round yet) and closes (`false`), around
@@ -1534,7 +1558,12 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             if (due < 0 || at < due) due = at;
         }
         if (due < 0) return -1;
-        return due > Q.now ? due - Q.now : 0;
+        var wait = due > Q.now ? due - Q.now : 0;
+        if (__rk.pageHidden === true) {
+            var next = (floorOf(Q.now / HIDDEN_WAKE_MS) + 1) * HIDDEN_WAKE_MS - Q.now;
+            if (wait < next) wait = next;
+        }
+        return wait;
     };
 })();
 "#;
