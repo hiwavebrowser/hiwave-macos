@@ -26,6 +26,12 @@
 //!                     └── IDBRequest
 //! ```
 
+// IndexedDB slice 1 (docs/design/SITE_STORAGE.md): the on-disk layer the new bindings use. The
+// in-memory API below is the old one; it goes once the bindings move over.
+pub mod backend;
+pub mod key;
+pub mod schedule;
+
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
