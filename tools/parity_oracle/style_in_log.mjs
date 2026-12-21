@@ -2,7 +2,7 @@
 // names on style declarations (style_in_cases.json), in the pinned Chromium.
 // The engine is tested against these answers (crates/rustkit-bindings,
 // style_in_tests). With --write it also stores Chromium's CSS property names
-// (the dashed names on CSSStyleDeclaration's prototype chain), which the test
+// (every property accessor on the prototype chain, as its dashed name), which the test
 // uses to tell a CSS property from any other name.
 //
 //   node style_in_log.mjs            print
@@ -23,10 +23,17 @@ for (const c of data.cases) {
   console.log(c.name + ': ' + c.chrome);
 }
 await page.setContent(data.page);
+// Every CSS property Chromium exposes, as its dashed name: the accessors on
+// the prototype chain, each camel-cased or webkit-cased name turned back.
 const names = await page.evaluate(() => {
+  const skip = new Set(['cssText', 'length', 'parentRule', 'cssFloat']);
   const out = new Set();
   for (let p = Object.getPrototypeOf(document.body.style); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    for (const n of Object.getOwnPropertyNames(p)) if (n.includes('-') && !n.startsWith('--')) out.add(n);
+    for (const n of Object.getOwnPropertyNames(p)) {
+      const d = Object.getOwnPropertyDescriptor(p, n);
+      if (!d || typeof d.get !== 'function' || skip.has(n)) continue;
+      out.add(n.includes('-') ? n : n.replace(/^webkit(?=[A-Z])/, 'Webkit').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
+    }
   }
   return [...out].sort();
 });
