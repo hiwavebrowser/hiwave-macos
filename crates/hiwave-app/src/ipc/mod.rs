@@ -102,6 +102,10 @@ pub enum IpcMessage {
     ToggleShield {
         enabled: bool,
     },
+    /// "Keep blocking" on the shield breakage notice for `site`: no notice for it for 30 days.
+    ShieldNoticeKeepBlocking {
+        site: String,
+    },
     /// Block the domain of a tab and close it
     BlockAndClose {
         id: String,

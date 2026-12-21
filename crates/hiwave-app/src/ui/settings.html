@@ -1178,6 +1178,8 @@
                 auto_shelf_days: parseInt(elements.autoShelfDays.value) || null,
                 new_tab_url: elements.newTabUrl.value,
                 shield_enabled: elements.shieldEnabled.checked,
+                // "Keep blocking" answers to the breakage notice; the app keeps its own copy.
+                shield_notice_snoozed: currentSettings.shield_notice_snoozed || {},
                 persist_cookies: elements.persistCookies.checked,
                 focus_duration_minutes: currentSettings.focus_duration_minutes || 25,
                 focus_break_minutes: currentSettings.focus_break_minutes || 5,

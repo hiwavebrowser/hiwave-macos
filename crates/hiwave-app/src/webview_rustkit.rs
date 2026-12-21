@@ -4,7 +4,7 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
-use super::shield_adapter::create_shield_interceptor_with_switch;
+use super::shield_adapter::{create_shield_interceptor_watched, PageWatch};
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
@@ -144,6 +144,11 @@ pub struct RustKitView {
     /// Counter for blocked requests (shared with shield).
     #[allow(dead_code)]
     blocked_counter: Option<Arc<AtomicU64>>,
+    /// This view's own shield counts (blocks, anti-adblock beacon requests), for the breakage
+    /// detector. `None` on a view with no shield.
+    page_watch: Option<Arc<PageWatch>>,
+    /// The breakage detector and its probe in flight (`breakage_signal`).
+    breakage: RefCell<BreakageProbe>,
     /// Navigation history stack.
     history: RefCell<Vec<Url>>,
     /// Current position in navigation history.
@@ -190,6 +195,14 @@ pub struct RustKitView {
     /// Events the flag-off page published, kept for the tests.
     #[cfg(test)]
     seen_events: RefCell<Vec<PageEvent>>,
+}
+
+/// One view's breakage detector and the probe it has in flight.
+#[derive(Default)]
+struct BreakageProbe {
+    watch: crate::shield_breakage::BreakageWatch,
+    pending: Option<oneshot::Receiver<Result<String, String>>>,
+    next_at: Option<Instant>,
 }
 
 /// A content load the event loop drives: `Engine::load_url` as a future on
@@ -559,9 +572,12 @@ impl RustKitView {
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
+        let mut page_watch = None;
         if let Some((counter, switch)) = shield {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_with_switch(counter, switch);
+            let watch = Arc::new(PageWatch::default());
+            page_watch = Some(watch.clone());
+            let interceptor = create_shield_interceptor_watched(counter, switch, watch);
             builder = builder.request_interceptor(interceptor);
         }
 
@@ -605,15 +621,49 @@ impl RustKitView {
             )
         };
 
-        Ok(Self::from_parts(
-            handle,
-            endpoint,
-            content,
-            surface,
-            view_id,
-            counter_clone,
-            host_view,
-        ))
+        let mut view = Self::from_parts(handle, endpoint, content, surface, view_id, counter_clone, host_view);
+        view.page_watch = page_watch;
+        Ok(view)
+    }
+
+    /// The breakage detector's turn (`shield_breakage`): read this view's shield counts, take a
+    /// finished probe, and send the next one while a block is recent. A signal at most once per
+    /// page; it only ever leads to a suggestion.
+    pub fn breakage_signal(&self, now: Instant) -> Option<crate::shield_breakage::Signal> {
+        use crate::shield_breakage::{PageSample, PROBE, PROBE_EVERY};
+        use std::sync::atomic::Ordering::Relaxed;
+        let watch = self.page_watch.as_ref()?;
+        let mut probe = self.breakage.borrow_mut();
+        let probe = &mut *probe;
+        if let Some(signal) = probe.watch.counts(watch.blocked.load(Relaxed), watch.beacons.load(Relaxed), now) {
+            return Some(signal);
+        }
+        if let Some(pending) = probe.pending.as_mut() {
+            match pending.try_recv() {
+                Err(oneshot::error::TryRecvError::Empty) => return None,
+                Ok(Ok(answer)) => {
+                    probe.pending = None;
+                    if let Some(signal) = PageSample::parse(&answer).and_then(|s| probe.watch.sample(s, now)) {
+                        return Some(signal);
+                    }
+                }
+                Ok(Err(_)) | Err(oneshot::error::TryRecvError::Closed) => probe.pending = None,
+            }
+        }
+        if probe.watch.wants_sample(now) && probe.next_at.is_none_or(|at| now >= at) {
+            probe.next_at = Some(now + PROBE_EVERY);
+            probe.pending = Some(self.eval_answer(PROBE));
+        }
+        None
+    }
+
+    /// Tests: count this view's shield events into a watch the test holds (a headless view has no
+    /// shield of its own).
+    #[cfg(test)]
+    pub(crate) fn watch_shield_for_test(&mut self) -> Arc<PageWatch> {
+        let watch = Arc::new(PageWatch::default());
+        self.page_watch = Some(watch.clone());
+        watch
     }
 
     /// A flag-off content view with no window (tests).
@@ -707,6 +757,8 @@ impl RustKitView {
             page_focused: std::cell::Cell::new(false),
             page_text_focused: std::cell::Cell::new(false),
             blocked_counter: counter_clone,
+            page_watch: None,
+            breakage: RefCell::new(BreakageProbe::default()),
             history: RefCell::new(Vec::new()),
             history_index: RefCell::new(0),
             replace_next: Cell::new(false),

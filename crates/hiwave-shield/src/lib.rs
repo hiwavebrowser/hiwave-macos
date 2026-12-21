@@ -2,6 +2,7 @@
 //!
 //! Uses Brave's adblock-rust engine for high-performance ad and tracker blocking.
 
+pub mod anti_adblock;
 pub mod filter_lists;
 
 use adblock::lists::ParseOptions;
@@ -11,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 use hiwave_core::HiWaveResult;
 
+pub use anti_adblock::is_anti_adblock_beacon;
 pub use filter_lists::{FilterListManager, FilterListSource, FILTER_LISTS};
 
 /// Which list, and which of its rules, blocked a request (dev-tools T2).

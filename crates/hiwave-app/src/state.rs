@@ -754,6 +754,9 @@ pub struct AppState {
     /// Session start time (for analytics)
     pub session_start_time: Instant,
 
+    /// Sites the shield breakage notice was shown for this session (at most once each). Runtime.
+    shield_notices_shown: HashSet<String>,
+
     /// Autofill: the pending user-requested fill, if any. Runtime only.
     pub autofill: crate::ipc::autofill::AutofillGate,
 }
@@ -836,6 +839,7 @@ impl AppState {
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
             session_start_time: Instant::now(),
+            shield_notices_shown: HashSet::new(),
             autofill: Default::default(),
         };
         state.apply_shield_setting();
@@ -920,8 +924,33 @@ impl AppState {
         }
     }
 
-    /// Update user settings and save to disk
-    pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
+    /// The breakage detector fired on the shown page (`shield_breakage`): the page's site, and
+    /// whether to show the notice. At most once per site a session, and not while the user's "Keep
+    /// blocking" holds. `None` when the shown page is not a web site.
+    pub fn shield_breakage_notice(&mut self, now_secs: u64) -> Option<(String, bool)> {
+        let site = self.shell.get_active_tab().and_then(|tab| notice_site(&tab.url))?;
+        let snoozed = self.user_settings.shield_notice_snoozed.get(&site).is_some_and(|until| now_secs < *until);
+        let show = !snoozed && self.shield_notices_shown.insert(site.clone());
+        Some((site, show))
+    }
+
+    /// "Keep blocking" on the notice for `site`: no notice for it for [`SHIELD_NOTICE_SNOOZE_SECS`].
+    /// Saved; lapsed entries are dropped on the way.
+    pub fn snooze_shield_notice(&mut self, site: &str, now_secs: u64) -> HiWaveResult<()> {
+        let site = url::Url::parse(&format!("http://{}/", site.trim()))
+            .ok()
+            .and_then(|u| notice_site(&u))
+            .ok_or_else(|| hiwave_core::HiWaveError::Config("not a web site".to_string()))?;
+        let snoozed = &mut self.user_settings.shield_notice_snoozed;
+        snoozed.retain(|_, until| *until > now_secs);
+        snoozed.insert(site, now_secs + SHIELD_NOTICE_SNOOZE_SECS);
+        self.save_settings()
+    }
+
+    /// Update user settings and save to disk. The notice snoozes are not the Settings form's: a
+    /// save keeps them.
+    pub fn update_settings(&mut self, mut settings: UserSettings) -> HiWaveResult<()> {
+        settings.shield_notice_snoozed = std::mem::take(&mut self.user_settings.shield_notice_snoozed);
         self.user_settings = settings;
         self.apply_shield_setting();
         self.save_settings()
@@ -1887,6 +1916,20 @@ pub struct RestoredShelfItem {
     pub workspace_id: WorkspaceId,
 }
 
+/// How long "Keep blocking" holds back the breakage notice for a site: 30 days.
+pub const SHIELD_NOTICE_SNOOZE_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// The name the breakage notice gives a page's site: its host without a leading `www.`, for a web
+/// page only.
+pub fn notice_site(url: &Url) -> Option<String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.strip_prefix("www.").map(str::to_string).unwrap_or(host);
+    (!host.is_empty()).then_some(host)
+}
+
 /// Application configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -1988,6 +2031,11 @@ pub struct UserSettings {
     // Shield
     /// Shield (ad/tracker blocking) enabled by default
     pub shield_enabled: bool,
+    /// Sites whose "may not work with ad blocking" notice the user answered "Keep blocking", each
+    /// with the time (Unix seconds) the notice may show again. Not the Settings form's: a save
+    /// keeps it.
+    #[serde(default)]
+    pub shield_notice_snoozed: std::collections::BTreeMap<String, u64>,
 
     // Privacy / Cookies
     /// Persist cookies across restarts (PROFILE-PERSISTENCE, default: true)
@@ -2039,6 +2087,7 @@ impl Default for UserSettings {
 
             // Shield
             shield_enabled: true,
+            shield_notice_snoozed: Default::default(),
 
             // Privacy / Cookies
             persist_cookies: true,

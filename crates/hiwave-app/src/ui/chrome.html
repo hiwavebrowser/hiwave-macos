@@ -3098,6 +3098,41 @@
             font-weight: 600;
         }
 
+        /* The breakage notice: a bar under the toolbar, never modal. */
+        .shield-notice {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            max-width: 640px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border: 1px solid #f59e0b;
+            border-radius: 10px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 13px;
+            z-index: 230;
+        }
+
+        .shield-notice button {
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .shield-notice button:hover {
+            border-color: var(--accent);
+        }
+
         /* Address Bar */
         .address-bar {
             flex: 1;
@@ -3823,6 +3858,12 @@
                 </button>
             </div>
             <button type="button" class="tab-actions-close" id="tabActionsPanelClose" title="Close panel">&times;</button>
+        </div>
+
+        <div class="shield-notice hidden" id="shieldNotice" role="status">
+            <span id="shieldNoticeText"></span>
+            <button type="button" id="shieldNoticeAllow">Allow on this site</button>
+            <button type="button" id="shieldNoticeKeep">Keep blocking</button>
         </div>
 
         <div class="downloads-panel hidden" id="downloadsPanel">
@@ -6146,6 +6187,28 @@
                 }
             },
 
+            // The breakage detector's suggestion for the shown page. Text only: the site comes
+            // from a page's URL.
+            showShieldNotice: function(site) {
+                if (typeof site !== 'string' || !site) return;
+                const bar = document.getElementById('shieldNotice');
+                const text = document.getElementById('shieldNoticeText');
+                if (!bar || !text) return;
+                text.textContent = `${site} may not work with ad blocking.`;
+                bar.dataset.site = site;
+                if (bar.classList.contains('hidden')) {
+                    bar.classList.remove('hidden');
+                    expandChromePanel();
+                }
+            },
+
+            hideShieldNotice: function() {
+                const bar = document.getElementById('shieldNotice');
+                if (!bar || bar.classList.contains('hidden')) return;
+                bar.classList.add('hidden');
+                collapseChromePanel();
+            },
+
             updateShieldStats: function(stats) {
                 if (!stats) return;
                 shieldEnabled = stats.enabled !== false;
@@ -6605,6 +6668,21 @@
 
         document.getElementById('refreshBtn').addEventListener('click', () => {
             sendIpc('reload');
+        });
+
+        // The breakage notice's answers. "Allow" asks for the per-site exception (the app saves it
+        // and reloads); "Keep blocking" holds the notice back for this site for 30 days.
+        document.getElementById('shieldNoticeAllow').addEventListener('click', (event) => {
+            event.stopPropagation();
+            const site = document.getElementById('shieldNotice').dataset.site;
+            if (site) sendIpc('set_shield_site_exception', { site, allowed: true });
+            hiwaveChrome.hideShieldNotice();
+        });
+        document.getElementById('shieldNoticeKeep').addEventListener('click', (event) => {
+            event.stopPropagation();
+            const site = document.getElementById('shieldNotice').dataset.site;
+            if (site) sendIpc('shield_notice_keep_blocking', { site });
+            hiwaveChrome.hideShieldNotice();
         });
 
         // Shield button

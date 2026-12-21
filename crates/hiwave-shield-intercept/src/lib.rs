@@ -30,6 +30,17 @@ pub struct ShieldInterceptHandler {
     census: Arc<ShieldCensus>,
     /// Callback to notify when a request is blocked (for UI updates).
     on_blocked: Option<Box<dyn Fn(&str) + Send + Sync>>,
+    /// This view's own block and beacon counts, for the breakage detector.
+    page_watch: Option<Arc<PageWatch>>,
+}
+
+/// What one view's shield saw, for the breakage detector: requests it blocked, and requests to an
+/// anti-adblock beacon host (`hiwave_shield::is_anti_adblock_beacon`) while it was on. Counts only,
+/// since the view was made; the detector keeps its own marks.
+#[derive(Debug, Default)]
+pub struct PageWatch {
+    pub blocked: AtomicU64,
+    pub beacons: AtomicU64,
 }
 
 impl ShieldInterceptHandler {
@@ -44,6 +55,7 @@ impl ShieldInterceptHandler {
             blocked_count: Arc::new(AtomicU64::new(0)),
             census: Arc::new(ShieldCensus::default()),
             on_blocked: None,
+            page_watch: None,
         }
     }
 
@@ -57,6 +69,7 @@ impl ShieldInterceptHandler {
             blocked_count,
             census: Arc::new(ShieldCensus::default()),
             on_blocked: None,
+            page_watch: None,
         }
     }
 
@@ -67,6 +80,12 @@ impl ShieldInterceptHandler {
             enabled,
             ..Self::with_counter(blocked_count)
         }
+    }
+
+    /// Count this view's blocks and beacon requests into `watch`.
+    pub fn with_page_watch(mut self, watch: Arc<PageWatch>) -> Self {
+        self.page_watch = Some(watch);
+        self
     }
 
     /// Set whether blocking is enabled.
@@ -214,6 +233,12 @@ impl InterceptHandler for ShieldInterceptHandler {
             return InterceptAction::Allow;
         }
 
+        if let Some(watch) = &self.page_watch {
+            if request.url.host_str().is_some_and(hiwave_shield::is_anti_adblock_beacon) {
+                watch.beacons.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
         // First party = the document that made the request (see `first_party`).
         let source = first_party(request);
 
@@ -237,6 +262,9 @@ impl InterceptHandler for ShieldInterceptHandler {
         if let Some(reason) = blocked {
             self.census.blocked(dest);
             self.blocked_count.fetch_add(1, Ordering::Relaxed);
+            if let Some(watch) = &self.page_watch {
+                watch.blocked.fetch_add(1, Ordering::Relaxed);
+            }
             debug!(host = %rustkit_net::origin_for_log(&request.url), ?dest, list = %reason.list, "Shield blocked request");
             if let Some(ref callback) = self.on_blocked {
                 callback(request.url.as_str());
@@ -454,6 +482,18 @@ pub fn create_shield_interceptor_with_switch(
     enabled: Arc<AtomicBool>,
 ) -> rustkit_net::RequestInterceptor {
     let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled);
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(handler));
+    interceptor
+}
+
+/// The content view's interceptor: the shared counter and switch, and the view's own [`PageWatch`].
+pub fn create_shield_interceptor_watched(
+    counter: Arc<AtomicU64>,
+    enabled: Arc<AtomicBool>,
+    watch: Arc<PageWatch>,
+) -> rustkit_net::RequestInterceptor {
+    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled).with_page_watch(watch);
     let mut interceptor = rustkit_net::RequestInterceptor::new();
     interceptor.add_handler(Arc::new(handler));
     interceptor
@@ -778,5 +818,25 @@ mod tests {
         }
         let own = test_request_with("https://mixpanel.com/lib.js", RequestDestination::Script, Some("https://mixpanel.com/"));
         assert!(handler.pending_floor(&own).is_none(), "a site's own script was blocked");
+    }
+
+    /// The breakage detector's counts: this view's blocks, and requests to an anti-adblock beacon
+    /// host while the shield is on (blocked or not). Off, nothing is counted.
+    #[test]
+    fn a_page_watch_counts_this_views_blocks_and_beacon_requests() {
+        let switch = Arc::new(AtomicBool::new(true));
+        let watch = Arc::new(PageWatch::default());
+        let handler = ShieldInterceptHandler::with_counter_and_switch(Arc::new(AtomicU64::new(0)), switch.clone())
+            .with_page_watch(watch.clone());
+        let page = Some("https://news.example/");
+        let _ = handler.intercept(&test_request_with("https://doubleclick.net/a.js", RequestDestination::Script, page));
+        let _ = handler.intercept(&test_request_with("https://news.example/app.js", RequestDestination::Script, page));
+        let _ = handler.intercept(&test_request_with("https://x.error-report.com/r?e=1", RequestDestination::Xhr, page));
+        assert_eq!(watch.blocked.load(Ordering::Relaxed), 1);
+        assert_eq!(watch.beacons.load(Ordering::Relaxed), 1);
+        switch.store(false, Ordering::Relaxed);
+        let _ = handler.intercept(&test_request_with("https://error-report.com/r", RequestDestination::Xhr, page));
+        let _ = handler.intercept(&test_request_with("https://doubleclick.net/a.js", RequestDestination::Script, page));
+        assert_eq!((watch.blocked.load(Ordering::Relaxed), watch.beacons.load(Ordering::Relaxed)), (1, 1), "shield off");
     }
 }

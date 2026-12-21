@@ -73,6 +73,7 @@ mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
 mod chrome_state;
+mod shield_breakage;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
@@ -290,6 +291,8 @@ enum UserEvent {
     SaveFocusModeConfigFromSettings(serde_json::Value),
     AddToFocusBlocklistFromSettings(String),
     RemoveFromFocusBlocklistFromSettings(String),
+    // The shown page may be broken by the shield (`shield_breakage`): maybe suggest an exception.
+    ShieldBreakage(shield_breakage::Signal),
     // Script evaluation (for IPC responses that need to send data back to chrome)
     EvaluateScript(String),
     // Script evaluation on content webview
@@ -2042,6 +2045,12 @@ fn sync_workspaces_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeU
     }
 }
 
+/// The chrome's "<site> may not work with ad blocking" bar. The site goes in as JSON data.
+fn show_shield_notice(chrome: &impl ChromeUi, site: &str) {
+    let site = serde_json::to_string(site).unwrap_or_else(|_| "\"\"".to_string());
+    let _ = chrome.eval(&format!("if(window.hiwaveChrome && hiwaveChrome.showShieldNotice) {{ hiwaveChrome.showShieldNotice({site}); }}"));
+}
+
 fn sync_shield_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
     if let Ok(s) = state.lock() {
         let stats = s.shield.get_stats();
@@ -2609,6 +2618,9 @@ mod tab_views_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod report_page_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod shield_breakage_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod internal_nav_tests;
@@ -4453,6 +4465,9 @@ fn main() {
                                 let _ = click_proxy.send_event(UserEvent::RecordVisit { url });
                             }
                         }
+                        if let Some(signal) = view.breakage_signal(std::time::Instant::now()) {
+                            let _ = click_proxy.send_event(UserEvent::ShieldBreakage(signal));
+                        }
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
                         // window when the open panel's view records (T6b).
@@ -5708,6 +5723,24 @@ fn main() {
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
                             let _ = settings_wv.eval(&script);
+                        }
+                    }
+                    UserEvent::ShieldBreakage(signal) => {
+                        let now = AppState::current_timestamp_secs();
+                        let found = state_for_events.lock().ok().and_then(|mut s| {
+                            let url = s.shell.get_active_tab().map(|t| t.url.to_string()).unwrap_or_default();
+                            s.shield_breakage_notice(now).map(|(site, show)| (site, show, url))
+                        });
+                        if let Some((site, show, url)) = found {
+                            info!(site = %site, signal = signal.name(), notice = show, "Shield breakage suspected");
+                            rustkit_engine::console_file::browser_note(
+                                &url,
+                                "shield_breakage",
+                                &format!("signal={} site={} notice={}", signal.name(), site, show),
+                            );
+                            if show {
+                                show_shield_notice(&*chrome_for_events, &site);
+                            }
                         }
                     }
                     UserEvent::RemoveFromFocusBlocklistFromSettings(domain) => {

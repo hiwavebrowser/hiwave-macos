@@ -332,6 +332,16 @@ fn source(view: u64, path: &str) -> String {
     crate::console_log::resolve(view, path)
 }
 
+/// A line the browser writes about a page (not the page's own console), so a hand test reading
+/// the file finds it beside the page's lines: `kind` names it (`shield_breakage`), `url` is the
+/// page's (cut like every URL here), `message` the browser's own text.
+pub fn browser_note(url: &str, kind: &str, message: &str) {
+    if !enabled() {
+        return;
+    }
+    write(&Page::new(0, url), kind, "info", message, None);
+}
+
 /// One console call, with the text the page logged.
 pub(crate) fn console(page: &Page, level: LogLevel, message: &str, at: Option<At<'_>>) {
     if !enabled() {

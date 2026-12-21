@@ -1,0 +1,9 @@
+# Anti-adblock beacon hosts (disclosed in docs/design/SHIELD_BREAKAGE.md).
+#
+# A request from a page to one of these hosts, or a subdomain of one, while the shield is on is a
+# hint that the page's anti-adblock script noticed the shield. HiWave uses it only to suggest a
+# per-site exception in a notice bar: nothing is added by itself, nothing is sent anywhere, and the
+# request is blocked or allowed exactly as the filter lists say.
+#
+# One registrable domain per line. Lines starting with # are comments.
+error-report.com

@@ -82,6 +82,13 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         // Shield commands
         IpcMessage::GetShieldStats => handle_get_shield_stats(state),
         IpcMessage::ToggleShield { enabled } => handle_toggle_shield(state, enabled),
+        IpcMessage::ShieldNoticeKeepBlocking { site } => {
+            let now = AppState::current_timestamp_secs();
+            match state.lock().unwrap().snooze_shield_notice(&site, now) {
+                Ok(()) => IpcResponse::success(serde_json::json!({ "snoozed": true })),
+                Err(e) => IpcResponse::error(format!("Notice not snoozed: {}", e)),
+            }
+        }
         IpcMessage::BlockAndClose { id } => handle_block_and_close(state, &id),
         IpcMessage::GetBlocklist => handle_get_blocklist(state),
         IpcMessage::UnblockDomain { domain } => handle_unblock_domain(state, &domain),
@@ -2148,5 +2155,68 @@ mod shield_toggle_tests {
         assert_eq!(shield(&state, &config), (true, true, true, true), "palette on");
         let _ = handle_execute_command(&state, "toggle_shield");
         assert_eq!(shield(&state, &config), (false, false, false, false), "palette off");
+    }
+}
+
+/// The shield breakage notice: at most once per site a session, and "Keep blocking" holds it back
+/// for 30 days, across a restart and a Settings save.
+#[cfg(test)]
+mod shield_notice_tests {
+    use super::*;
+    use crate::state::SHIELD_NOTICE_SNOOZE_SECS;
+
+    fn state_with_tab(dir: &std::path::Path, url: &str) -> Arc<Mutex<AppState>> {
+        let config = crate::state::AppConfig {
+            data_dir: dir.to_path_buf(),
+            download_dir: dir.join("downloads"),
+            ..Default::default()
+        };
+        let state = Arc::new(Mutex::new(AppState::new(config).unwrap()));
+        let _ = handle_message(&state, IpcMessage::CreateTab { url: Some(url.to_string()) });
+        state
+    }
+
+    #[test]
+    fn the_notice_shows_at_most_once_per_site_a_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with_tab(dir.path(), "https://www.yahoo.com/");
+        let now = 1_800_000_000;
+        let mut s = state.lock().unwrap();
+        assert_eq!(s.shield_breakage_notice(now), Some(("yahoo.com".into(), true)));
+        assert_eq!(s.shield_breakage_notice(now + 5), Some(("yahoo.com".into(), false)), "once a session");
+        drop(s);
+        let _ = handle_message(&state, IpcMessage::CreateTab { url: Some("https://news.example/".into()) });
+        assert_eq!(state.lock().unwrap().shield_breakage_notice(now), Some(("news.example".into(), true)), "another site");
+        let _ = handle_message(&state, IpcMessage::CreateTab { url: Some("hiwave://newtab".into()) });
+        assert_eq!(state.lock().unwrap().shield_breakage_notice(now), None, "not a web page");
+    }
+
+    #[test]
+    fn keep_blocking_holds_the_notice_back_for_30_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with_tab(dir.path(), "https://www.yahoo.com/");
+        let reply = handle_message(
+            &state,
+            serde_json::from_str(r#"{"cmd":"shield_notice_keep_blocking","site":"yahoo.com"}"#).unwrap(),
+        );
+        assert!(matches!(reply, IpcResponse::Success { .. }), "{reply:?}");
+        let set = *state.lock().unwrap().user_settings.shield_notice_snoozed.get("yahoo.com").expect("snoozed");
+        let now = set - SHIELD_NOTICE_SNOOZE_SECS;
+
+        // A Settings save (its form has no such field) keeps it; so does a restart.
+        let mut form = state.lock().unwrap().get_settings();
+        form.shield_notice_snoozed.clear();
+        state.lock().unwrap().update_settings(form).unwrap();
+        drop(state);
+        let state = state_with_tab(dir.path(), "https://news.yahoo.com/");
+        let mut s = state.lock().unwrap();
+        assert_eq!(s.user_settings.shield_notice_snoozed.get("yahoo.com"), Some(&set));
+        assert_eq!(s.shield_breakage_notice(now + SHIELD_NOTICE_SNOOZE_SECS - 1), Some(("news.yahoo.com".into(), true)), "a different host");
+        drop(s);
+        let _ = handle_message(&state, IpcMessage::CreateTab { url: Some("https://yahoo.com/".into()) });
+        let mut s = state.lock().unwrap();
+        assert_eq!(s.shield_breakage_notice(now + SHIELD_NOTICE_SNOOZE_SECS - 1), Some(("yahoo.com".into(), false)), "29 days on");
+        assert_eq!(s.shield_breakage_notice(now + SHIELD_NOTICE_SNOOZE_SECS), Some(("yahoo.com".into(), true)), "30 days on");
+        assert!(s.snooze_shield_notice("", now).is_err());
     }
 }
