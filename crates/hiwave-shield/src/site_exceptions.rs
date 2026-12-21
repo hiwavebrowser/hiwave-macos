@@ -152,6 +152,10 @@ mod tests {
         assert_eq!(site_of_input("localhost"), Some("localhost".into()));
         // An internationalized name is kept as the URL writes it (punycode).
         assert_eq!(site_of_input("www.bücher.de"), Some("xn--bcher-kva.de".into()));
+        // An IDN public suffix (.рф): psl matches it in punycode.
+        assert_eq!(site_of_input("https://www.example.xn--p1ai/"), Some("example.xn--p1ai".into()));
+        assert_eq!(site_of_input("www.пример.рф"), Some("xn--e1afmkfd.xn--p1ai".into()));
+        assert_ne!(site_of_input("a.example.xn--p1ai"), site_of_input("b.other.xn--p1ai"), ".рф is not one site");
         assert_eq!(site_of_input(""), None);
         assert_eq!(site_of_input("not a host"), None);
         assert_eq!(site_of_input("about:blank"), None);

@@ -875,6 +875,18 @@ mod tests {
         assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "https://news.example/"));
     }
 
+    /// The engine commits about:blank for an internal page (new tab, error page): the excepted
+    /// site before it must not carry over.
+    #[test]
+    fn an_internal_page_after_an_excepted_site_is_blocked_again() {
+        let (handler, _) = excepting(&["yahoo.com"]);
+        handler.top_level_committed(&Url::parse("https://www.yahoo.com/").unwrap());
+        assert!(!blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "https://www.yahoo.com/"));
+        handler.top_level_committed(&Url::parse("about:blank").unwrap());
+        assert_eq!(handler.top_site(), None);
+        assert!(blocked(&handler, "https://doubleclick.net/a.js", RequestDestination::Script, "about:blank"));
+    }
+
     /// The list is the app's: adding or removing a site reaches a view that is already open.
     #[test]
     fn a_live_view_follows_edits_to_the_shared_list() {
