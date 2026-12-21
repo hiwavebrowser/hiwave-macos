@@ -12,6 +12,7 @@ Install (not installed by default): scripts/gate/smoke_poll.plist and docs/GATES
 from __future__ import annotations
 
 import argparse
+import calendar
 import fcntl
 import json
 import os
@@ -30,6 +31,9 @@ CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs 
 DISK_FLOOR_GB = int(os.environ.get("SMOKE_POLL_DISK_GB", "170"))   # a smoke grows its target by ~7 GB; floor 150
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
+WINDOW = re.compile(r"^smoke\d+-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
+WINDOW_LIVE_S = 3 * 3600   # a window log without EXIT, untouched this long, is a runner lost mid-job
+LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
 def state_dir() -> Path:
@@ -65,26 +69,73 @@ def open_prs(gh=gh_json) -> list[dict]:
         page += 1
 
 
-def has_status(sha: str, gh=gh_json) -> bool:
-    st = gh("repos/%s/commits/%s/statuses?per_page=100" % (REPO_SLUG, sha))
-    return any(s.get("context") == CONTEXT for s in st)
+def status_of(sha: str, gh=gh_json) -> dict | None:
+    """The head's `aftermath-smoke` status ({state, updated_at, ...}) or None: the combined status has one row per
+    context, every page read, so a busy commit cannot hide it."""
+    page = 1
+    while True:
+        rows = gh("repos/%s/commits/%s/status?per_page=100&page=%d" % (REPO_SLUG, sha, page)).get("statuses", [])
+        for r in rows:
+            if r.get("context") == CONTEXT:
+                return r
+        if len(rows) < 100:
+            return None
+        page += 1
 
 
 def job_name(pr: int, sha: str) -> str:
     return "%s%d-%s" % (PREFIX, pr, sha[:8])
 
 
+def alive(pid_file: Path) -> bool:
+    """A running lane job is live unless its pid file names a dead pid (no pid file yet: just started)."""
+    try:
+        pid = int(pid_file.read_text().split()[1])
+    except FileNotFoundError:
+        return True
+    except (OSError, IndexError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def exited(log: Path) -> bool:
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 300))
+            return re.search(rb"^EXIT ", f.read(), re.M) is not None
+    except OSError:
+        return False
+
+
 def ours(q: Path) -> tuple[dict, set]:
-    """This poller's lane jobs: {pr: queued job path} not yet started, and the names of those running."""
+    """{pr: queued job paths} of this poller's lane jobs not yet started, and the names of every smoke that holds
+    a slot: this poller's live lane jobs plus any smoke's window phase, queued or running (it keeps its target)."""
     waiting, running = {}, set()
     for f in sorted((q / "lanes").glob(PREFIX + "*.cmd")):
         m = JOB.match(f.name[:-4])
         if m:
             waiting.setdefault(int(m.group(1)), []).append(f)
     for f in (q / "lanes" / "running").glob(PREFIX + "*.cmd"):
-        if JOB.match(f.name[:-4]):
+        if JOB.match(f.name[:-4]) and alive(f.with_suffix(".pid")):
+            running.add(f.name[:-4])
+    for f in q.glob("smoke*-w.cmd"):
+        if WINDOW.match(f.name[:-4]):
+            running.add(f.name[:-4])
+    for f in (q / "done").glob("smoke*-w.cmd"):   # the serial runner moves a job to done/ when it starts it
+        lg = f.with_suffix(".log")
+        if WINDOW.match(f.name[:-4]) and lg.exists() and not exited(lg) and time.time() - lg.stat().st_mtime < WINDOW_LIVE_S:
             running.add(f.name[:-4])
     return waiting, running
+
+
+def window_name(pr: int, sha: str) -> str:
+    return "smoke%d-%s-w" % (pr, sha[:8])
 
 
 def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> tuple[list[dict], list[Path]]:
@@ -102,12 +153,11 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
         if status_of(p["sha"]):
             continue
         stale = [f for f in old if f.name != name + ".cmd"]
-        room += len(stale)
-        if room <= 0:
+        if room + len(stale) <= 0:   # the slots of its stale jobs count only if they are dropped
             continue
         drop += stale
         queue.append(p)
-        room -= 1
+        room += len(stale) - 1
     return queue, drop
 
 
@@ -119,19 +169,28 @@ def job_body(pr: int, sha: str, develop: str, post: bool) -> str:
 # {name}: pre-merge smoke for #{pr} at {sha8} (queued by scripts/gate/smoke_poll.py)
 export PATH=$HOME/.venvs/gate/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:$PATH GIT_TERMINAL_PROMPT=0
 A=$GATE_ARTIFACT_DIR; J="$A/{name}"; URL=https://github.com/{slug}.git
+fail() {{   # the poller posted pending: a job that cannot start says so, or the head stays pending for good
+  echo "smoke job could not start: $1"
+  {fail_post}
+  rm -rf "$J-tool" "$J-wt" "$J-target"
+  exit 4
+}}
 rm -rf "$J-tool" "$J-wt"
 # local clones (hard links) of the gate's checkout, pointed at the https remote (ssh has no key here)
 for d in "$J-tool" "$J-wt"; do
-  git clone -q --no-checkout ~/repos/hiwave-macos "$d" && git -C "$d" remote set-url origin "$URL" || exit 4
+  git clone -q --no-checkout ~/repos/hiwave-macos "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
 done
-git -C "$J-tool" fetch -q origin develop && git -C "$J-tool" checkout -q --detach {develop} || exit 4
-cp -cR "$A/lane-target-$LANE_SLOT" "$J-target" 2>/dev/null || mkdir -p "$J-target"
-cd "$J-wt" || exit 4
+git -C "$J-tool" fetch -q origin develop && git -C "$J-tool" checkout -q --detach {develop} || fail "tool checkout"
+cp -cR "$A/lane-target-$LANE_SLOT" "$J-target" 2>/dev/null || mkdir -p "$J-target" || fail target
+cd "$J-wt" || fail cd
 exec python "$J-tool/scripts/gate/smoke.py" lane --pr {pr} --sha {sha} --wt "$J-wt" --out "$A/smoke{pr}-{sha8}" \\
   --target "$J-target"{post} --remove-after "$J-wt" --remove-after "$J-target" --remove-after "$J-tool" \\
   --remove-after "$A/smoke{pr}-{sha8}/bins"
 """.format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG,
-           post=" --post" if post else "")
+           post=" --post" if post else "",
+           fail_post=('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
+                      '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT))
+           if post else ":")
 
 
 def post_status(sha: str, state: str, desc: str, enabled: bool) -> None:
@@ -141,26 +200,59 @@ def post_status(sha: str, state: str, desc: str, enabled: bool) -> None:
                         "-f", "context=" + CONTEXT, "-f", "description=" + desc[:140]], capture_output=True, timeout=60)
 
 
-def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None) -> int:
+def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, post: bool, dry: bool, now: float) -> None:
+    """A head left `pending` by a job lost to a reboot or a kill: no lane job or window phase behind it, this
+    poller's job did start (done/ has it), and nothing changed for LOST_S. It gets `error`."""
+    for p in prs:
+        st = status.get(p["sha"])
+        if not st or st.get("state") != "pending":
+            continue
+        name, w = job_name(p["number"], p["sha"]), window_name(p["number"], p["sha"])
+        if name in running or w in running or any(f.name == name + ".cmd" for f in waiting.get(p["number"], [])):
+            continue
+        if not (q / "done" / (name + ".log")).exists():
+            continue   # not this poller's job
+        try:
+            age = now - calendar.timegm(time.strptime(st.get("updated_at", ""), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            continue
+        if age < LOST_S:
+            continue
+        say("%s: pending %d min with no live job behind it" % (name, age // 60))
+        if not dry:
+            post_status(p["sha"], "error", "smoke job lost (no live job behind this pending); remove the status to rerun", post)
+
+
+def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: float | None = None) -> int:
     q = qdir()
+    prs = [p for p in open_prs(gh) if not (p["draft"] or p["fork"] or "no-check" in p["labels"])]
+    status = {p["sha"]: status_of(p["sha"], gh) for p in prs}
+    waiting, running = ours(q)
+    sweep(prs, status, q, running, waiting, post, dry, now or time.time())
     free = shutil.disk_usage(q).free // (1 << 30)
     if free < DISK_FLOOR_GB:
         say("disk %d GB free < %d: nothing queued" % (free, DISK_FLOOR_GB))
         return 0
     develop = develop or gh("repos/%s/commits/develop" % REPO_SLUG)["sha"]
-    waiting, running = ours(q)
-    queue, drop = plan(open_prs(gh), lambda sha: has_status(sha, gh), waiting, running, CAP)
+    queue, drop = plan(prs, lambda sha: status[sha] is not None, waiting, running, CAP)
+    started = set()   # PRs whose old job a lane started before the drop: that job holds the slot instead
     for f in ([] if dry else drop):
+        held = f.with_name(f.name + ".dropped")
         try:
-            m = re.search(r"--sha ([0-9a-f]{40})", f.read_text())
-            f.unlink()   # still waiting: no lane took it (a started job moved to running/ and is left alone)
+            f.rename(held)   # atomic against the lane runner's mv of the same file: exactly one of them wins
         except FileNotFoundError:
+            started.add(int(JOB.match(f.name[:-4]).group(1)))
             continue
+        m = re.search(r"--sha ([0-9a-f]{40})", held.read_text())
+        held.unlink()
         say("dropped %s: a newer head replaces it" % f.name)
-        if m and not dry:   # its `pending` would otherwise stay on the old head
+        if m:   # its `pending` would otherwise stay on the old head
             post_status(m.group(1), "error", "superseded by a newer head; not run", post)
     for p in queue:
         name = job_name(p["number"], p["sha"])
+        if p["number"] in started:
+            say("not queuing %s: a lane started its old job first" % name)
+            continue
         if dry:
             say("would queue %s" % name)
             continue

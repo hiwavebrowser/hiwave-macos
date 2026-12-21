@@ -128,6 +128,8 @@ def lane(a) -> int:
     sha = git(wt, "rev-parse", "FETCH_HEAD")
     if a.sha and a.sha != sha:
         say("pull/%d/head is %s, not the asked %s: stopping" % (a.pr, sha[:8], a.sha[:8]))
+        if len(a.sha) == 40:   # a push landed after the poller queued this head: its `pending` must not stay
+            post(a.sha, "error", "superseded by %s before the smoke started; not run" % sha[:8], a.post)
         return 2
     a.posted_sha = sha
     git(wt, "checkout", "-q", "--detach", sha)

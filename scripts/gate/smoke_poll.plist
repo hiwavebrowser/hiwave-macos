@@ -2,8 +2,9 @@
 <!-- The pre-merge smoke's per-PR trigger (scripts/gate/smoke_poll.py): one poll every 5 min, on the gate machine.
      Install (replace __HOME__ with the account's home directory; launchd does not expand $HOME), from a clone of its
      own: the gate's checkout changes branch during a gate. Each queued job runs develop's smoke.py at queue time.
+       mkdir -p ~/repos/gate-state
        git clone -q https://github.com/hiwavebrowser/hiwave-macos.git ~/repos/smoke-poller
-       sed "s|__HOME__|$HOME|g" scripts/gate/smoke_poll.plist > ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
+       sed "s|__HOME__|$HOME|g" ~/repos/smoke-poller/scripts/gate/smoke_poll.plist > ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
      Remove: launchctl bootout gui/$(id -u)/com.hiwave.smoke-poll
      Update it with: git -C ~/repos/smoke-poller pull -q --ff-only -->
