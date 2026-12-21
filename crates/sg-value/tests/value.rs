@@ -94,6 +94,7 @@ fn an_overflowing_integer_becomes_a_double() {
 }
 
 #[test]
+#[allow(clippy::neg_multiply)]
 fn negative_zero_is_always_a_double() {
     let nz = Value::number(-0.0);
     assert_eq!(nz.kind(), Kind::Double);
@@ -152,7 +153,7 @@ fn heap_pointers_keep_a_48_bit_address_and_their_kind() {
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "48 bits")]
 fn an_address_above_48_bits_is_refused() {
     let _ = Value::object(1 << 48);
 }
