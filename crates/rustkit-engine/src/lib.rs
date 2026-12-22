@@ -451,6 +451,9 @@ mod script_net_engine_tests;
 #[path = "tests/worker_url_e2e_tests.rs"]
 mod worker_url_e2e_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/mixed_content_tests.rs"]
+mod mixed_content_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_module_tests.rs"]
 mod script_module_tests;
 #[cfg(all(test, feature = "headless"))]
