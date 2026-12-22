@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""The lanes runner's cleanup after a job (scripts/gate/cleanup.py), on fake trees: what it deletes, what it trims, and
+above all what it never touches. Run: python3 scripts/tests/test_gate_cleanup.py"""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock as mock
+from datetime import datetime, timedelta
+from pathlib import Path
+
+GATE = Path(__file__).resolve().parents[1] / "gate"
+sys.path.insert(0, str(GATE))
+import cleanup  # noqa: E402
+import test_lanes_yield_to_gate as lanes_bed  # noqa: E402
+
+
+class Bed(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name).resolve()
+        self.a, self.q = self.d / "artifacts", self.d / "queue"
+        for p in (self.a, self.q / "done", self.q / "lanes" / "running"):
+            p.mkdir(parents=True)
+        self.env = mock.patch.dict(os.environ, {"GATE_STATE_DIR": str(self.d), "GATE_ARTIFACT_DIR": str(self.a), "GATE_QUEUE_DIR": str(self.q)})
+        self.env.start()
+        self.t0 = time.time() - 60
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def target(self, rel, age=0):
+        t = self.a / rel
+        deps = t / "debug" / "deps"
+        deps.mkdir(parents=True)
+        (t / "CACHEDIR.TAG").write_text("x")
+        for i in range(5):
+            f = deps / ("engine-%016x" % i)
+            f.write_text("bin")
+            os.utime(f, (1000 + i, 1000 + i))
+        (deps / "engine-0000000000000000.o").write_text("o")
+        (deps / "libengine-0000000000000000.rlib").write_text("lib")
+        (t / ".rustc_info.json").write_text("{}")
+        if age:
+            for p in [*t.rglob("*"), t]:
+                os.utime(p, (time.time() - age, time.time() - age))
+        return t
+
+    def job(self, where, name, body):
+        d = {"done": self.q / "done", "queued": self.q / "lanes", "running": self.q / "lanes/running", "serial": self.q}[where]
+        (d / (name + ".cmd")).write_text("#!/bin/bash\n" + body)
+
+    def end(self, name="mine"):
+        with mock.patch.object(cleanup, "in_use", self.in_use):
+            cleanup.after_job(name, self.t0)
+
+    in_use = staticmethod(lambda t: None)
+
+    def log(self):
+        p = self.d / "cleanup.log"
+        return p.read_text() if p.exists() else ""
+
+
+VAR = "A=$GATE_ARTIFACT_DIR; T=$A/x-target\nexport CARGO_TARGET_DIR=$T CARGO_INCREMENTAL=0\ncargo test\n"
+
+
+class AfterAJob(Bed):
+    def test_a_target_no_job_names_is_deleted_and_logged_with_its_size(self):
+        t = self.target("x-target")
+        self.job("done", "mine", VAR)
+        self.end()
+        self.assertFalse(t.exists())
+        self.assertRegex(self.log(), r"DELETED \d+ MB .*x-target \(after mine; no job names it\)")
+        self.assertEqual(list(self.a.iterdir()), [])
+
+    def test_never_deletes_or_trims_a_running_jobs_target(self):
+        t = self.target("x-target")
+        self.job("done", "mine", VAR)
+        self.job("running", "other", 'D="$GATE_ARTIFACT_DIR"\ncargo test --target-dir "$D/x-target"\n')
+        self.end()
+        self.assertTrue((t / "debug/deps/engine-0000000000000000.o").exists())
+        self.assertIn("other.cmd is running on it", self.log())
+
+    def test_a_target_the_next_job_names_is_trimmed_not_deleted(self):
+        for where in ("queued", "serial"):
+            t = self.target(where + "/x-target")
+            body = VAR.replace("$A/x-target", "$A/%s/x-target" % where)
+            self.job("done", "mine", body)
+            self.job(where, "next", body)
+            self.end()
+            left = sorted(p.name for p in (t / "debug/deps").iterdir())
+            self.assertEqual(left, ["engine-%016x" % i for i in (2, 3, 4)] + ["libengine-0000000000000000.rlib"], where)
+            (self.q / "lanes/next.cmd").unlink(missing_ok=True)
+
+    def test_a_target_in_use_is_left_alone(self):
+        t = self.target("x-target")
+        self.job("done", "mine", VAR)
+        self.in_use = lambda t: "open in process 7"
+        self.end()
+        self.assertTrue((t / "debug/deps/engine-0000000000000000.o").exists())
+
+    def test_another_jobs_target_and_one_this_job_did_not_build_in_are_not_its_business(self):
+        other, old = self.target("other-target"), self.target("x-target", age=3600)
+        self.job("done", "mine", VAR)
+        self.end()
+        self.assertTrue(other.exists() and old.exists())
+
+    def test_a_keep_file_holds_a_target_at_most_twelve_hours(self):
+        self.job("done", "mine", VAR)
+        t = self.target("x-target")
+        keep = t / "KEEP"
+        keep.write_text("%s next job after review\n" % (datetime.now() + timedelta(days=9)).isoformat(timespec="minutes"))
+        self.end()
+        self.assertTrue(t.exists())
+        self.assertIn("next job after review", self.log())
+        os.utime(keep, (time.time() - 13 * 3600,) * 2)   # asked for nine days, written 13 h ago
+        self.end()
+        self.assertFalse(t.exists())
+
+    def test_a_standing_checkout_is_never_deleted(self):
+        t = self.target("tipgate-wt/target")
+        self.job("done", "mine", "cd $GATE_ARTIFACT_DIR/tipgate-wt && cargo test\n")
+        self.end()
+        self.assertTrue(t.exists())
+
+    def test_a_job_queued_while_the_folder_is_being_deleted_gets_it_back(self):
+        t = self.target("x-target")
+        self.job("done", "mine", VAR)
+        real = cleanup.scripts
+
+        def scripts(but=""):
+            got = real(but)
+            if not t.exists():   # after the rename
+                got["late.cmd"] = "cargo test --target-dir %s" % t
+            return got
+        with mock.patch.object(cleanup, "scripts", scripts):
+            self.end()
+        self.assertTrue(is_whole(t))
+        self.assertIn("named it just now", self.log())
+
+    def test_nothing_outside_artifacts_and_nothing_through_a_symlink(self):
+        out = self.d / "elsewhere"
+        self.target("../elsewhere/target")
+        (self.a / "x-target").symlink_to(out / "target")
+        self.job("done", "mine", VAR + "cd %s\n" % out)
+        self.end()
+        self.assertTrue((out / "target/debug/deps").exists())
+        self.assertFalse(cleanup.delete(out / "target", "x"))
+        self.assertFalse(cleanup.delete(self.a / "x-target", "x"))
+        self.assertTrue((out / "target/debug/deps").exists())
+
+
+def is_whole(t):
+    return len(list((t / "debug/deps").iterdir())) == 7
+
+
+class Budget(Bed):
+    def setUp(self):
+        super().setUp()
+        self.more = mock.patch.dict(os.environ, {"CLEANUP_ROOTS": str(self.d / "wts"), "HIWAVE_GATE_STORE": str(self.d / "store")})
+        self.more.start()
+        self.free = 1000
+
+    def tearDown(self):
+        self.more.stop()
+        super().tearDown()
+
+    def sweep(self, most=2, want=0, dry=False, mb=1024):
+        with mock.patch.object(cleanup, "size_mb", lambda p: mb), mock.patch.object(cleanup, "in_use", self.in_use), \
+                mock.patch.object(cleanup, "free_gb", lambda: self.free):
+            return cleanup.sweep_targets(most, want, dry)
+
+    def test_the_least_recently_used_idle_folders_go_until_the_rest_fits(self):
+        a, b, c, d = (self.target(n + "-target", age=h * 3600) for n, h in (("a", 9), ("b", 4), ("c", 2), ("d", 7)))
+        self.assertEqual(self.sweep(most=2), 2048)
+        self.assertEqual([t.exists() for t in (a, b, c, d)], [False, True, True, False])
+        self.assertIn("budget: build folders hold 4 of 2 GB", self.log())
+
+    def test_low_free_space_counts_even_within_the_budget(self):
+        t = self.target("a-target", age=7200)
+        self.free = 150
+        self.sweep(most=99, want=200)
+        self.assertFalse(t.exists())
+        self.assertIn("OVER BUDGET", self.log())   # nothing more to free, and it says so
+
+    def test_never_deletes_a_running_queued_kept_fresh_or_busy_folder_however_far_over(self):
+        ts = {n: self.target(n + "-target", age=9 * 3600) for n in ("run", "queued", "keep", "busy")}
+        ts["fresh"] = self.target("fresh-target")
+        ts["standing"] = self.target("periodic-wt/target", age=9 * 3600)
+        ts["owner"] = self.target("../wts/hiwave-macos/target", age=9 * 3600)
+        gone = self.target("../wts/old/target", age=9 * 3600)
+        self.job("running", "r", "cargo t --target-dir $GATE_ARTIFACT_DIR/run-target\n")
+        self.job("queued", "q", "T=$GATE_ARTIFACT_DIR/queued-target\n")
+        (ts["keep"] / "KEEP").write_text((datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes") + " x")
+        self.in_use = lambda t: "process 7" if t.name == "busy-target" else None
+        self.sweep(most=0)
+        self.assertEqual([n for n, t in ts.items() if not t.exists()], [])
+        self.assertFalse(gone.exists())
+
+    def test_a_dry_run_deletes_nothing(self):
+        t = self.target("a-target", age=7200)
+        self.assertEqual(self.sweep(most=0, dry=True), 1024)
+        self.assertTrue(t.exists())
+        self.assertEqual(self.log(), "")
+
+    def test_old_gate_runs_keep_their_records_and_only_baselines_nothing_refers_to_go(self):
+        s, old = self.d / "store", time.time() - 20 * 86400
+        for d in ("runs", "bank", "batches"):
+            (s / d).mkdir(parents=True)
+        (s / "tip.json").write_text('{"good": 1}')
+        (s / "batches/batch99.toml").write_text("number = 99\nprevious = 2\n")
+        for n in range(1, 12):
+            for f in (s / "runs" / ("batch%d" % n) / "times.txt", s / "runs" / ("batch%d" % n) / "bins" / "pc", s / "bank" / ("batch%d" % n) / "pc"):
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text("x")
+            for d in ("runs", "bank"):
+                os.utime(s / d / ("batch%d" % n), (old + n, old + n))
+        os.utime(s / "runs/batch11", None)
+        self.job("queued", "g", "gate.py run batch3\n")
+        (s / "bank/eval1").mkdir()
+        cleanup.sweep_store(False)
+        self.assertEqual([n for n in range(1, 12) if (s / ("runs/batch%d/bins" % n)).exists()], [1, 2, 3, 11])   # base, previous, named, new
+        self.assertTrue(all((s / ("runs/batch%d/times.txt" % n)).exists() for n in range(1, 12)))
+        self.assertEqual([n for n in range(1, 12) if (s / ("bank/batch%d" % n)).exists()], [1, 2, 3, 7, 8, 9, 10, 11])
+        self.assertTrue((s / "bank/eval1").exists())
+
+    def test_without_the_tip_gates_base_no_baseline_is_judged(self):
+        (self.d / "store/bank/batch5").mkdir(parents=True)
+        os.utime(self.d / "store/bank/batch5", (1000, 1000))
+        self.assertEqual(cleanup.sweep_store(False), 0)
+        self.assertTrue((self.d / "store/bank/batch5").exists())
+
+    def test_old_job_logs_go_and_the_daily_line_adds_it_up(self):
+        for n, a in (("old.log", 15), ("old.cmd", 15), ("new.log", 1)):
+            f = self.q / "done" / n
+            f.write_text("x")
+            os.utime(f, (time.time() - a * 86400,) * 2)
+        cleanup.sweep_logs(False)
+        self.assertEqual([p.name for p in (self.q / "done").iterdir()], ["new.log"])
+        cleanup.log("DELETED 3072 MB /x (y)")
+        cleanup.log("j: trimmed 1024 MB (3 files) from /x; kept for z")
+        (self.d / "cleanup.log").write_text("[2020-01-01 00:00:00] DELETED 99999 MB /old (y)\n" + self.log())
+        self.assertRegex(cleanup.daily_line(), r"^Disk: 4 GB cleaned up in 3 steps in the last day, \d+ GB free\.$")
+
+
+class Names(unittest.TestCase):
+    T = Path("/s/artifacts/idb-target")
+
+    def n(self, body, target=None, **k):
+        with mock.patch.dict(os.environ, {"GATE_ARTIFACT_DIR": "/s/artifacts", "GATE_STATE_DIR": "/s", "HOME": "/h"}):
+            return cleanup.names(cleanup.expand(body), target or self.T, **k)
+
+    def test_the_ways_a_job_script_writes_its_target(self):
+        for body in ("A=$GATE_ARTIFACT_DIR; T=$A/idb-target\nCARGO_TARGET_DIR=$T cargo test", 'J="$GATE_ARTIFACT_DIR/idb"\nx --target "$J-target"',
+                     "A=${GATE_ARTIFACT_DIR}\nT=${A}/idb-target; cargo t", "T=/S/Artifacts/idb-target", "A=${NOPE:-/s/artifacts}\ncd $A/idb-target"):
+            self.assertTrue(self.n(body, sure=True), body)
+        self.assertTrue(self.n("A=$GATE_ARTIFACT_DIR\ncd $A/x-wt && cargo test", Path("/s/artifacts/x-wt/target"), sure=True))
+        self.assertTrue(self.n("T=/s/artifacts/a-target\nT=/s/artifacts/idb-target\nuse $T", sure=True))
+
+    def test_another_folder_that_starts_the_same_is_not_it(self):
+        self.assertFalse(self.n("T=/s/artifacts/idb-target2; T2=/s/artifacts/idb"))
+        self.assertFalse(self.n("echo nothing"))
+
+    def test_a_script_that_cannot_be_read_for_sure_names_it_but_is_not_blamed_for_it(self):
+        for body in ("T=$(mktemp -d)$X\nexport CARGO_TARGET_DIR=$UNKNOWN\n", 'cargo t --target-dir "$1/idb-target"', "ls idb-target"):
+            self.assertTrue(self.n(body), body)
+            self.assertFalse(self.n(body, sure=True), body)
+
+
+class InUse(Bed):
+    def test_a_live_process_or_an_open_file_protects_a_target(self):
+        t = self.target("x-target")
+        self.assertIsNone(cleanup.in_use(t))
+        for cmd, env in (([sys.executable, "-c", "import time;print(1,flush=True);time.sleep(30)"], {"CARGO_TARGET_DIR": str(t)}),   # macOS hides the environment of its own binaries (sleep, bash)
+                         ([sys.executable, "-c", "import sys,time;f=open(sys.stdin.readline().strip());print(1,flush=True);time.sleep(30)"], {})):
+            p = subprocess.Popen(cmd, env={**os.environ, **env}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                if not env:
+                    p.stdin.write(str(t / "CACHEDIR.TAG") + "\n")
+                    p.stdin.flush()
+                p.stdout.readline()
+                self.assertIn(str(p.pid), cleanup.in_use(t) or "")
+            finally:
+                p.kill()
+                p.communicate()
+
+
+@unittest.skipUnless(lanes_bed.has_loadavg(), "aftermath_lanes.sh reads vm.loadavg (macOS)")
+class Runner(lanes_bed.LanesYieldToGate):
+    def run_job(self, extra):
+        self.env.update(extra)
+        body = ('T=$GATE_ARTIFACT_DIR/r-target; mkdir -p $T/debug/deps; echo x > $T/CACHEDIR.TAG; echo {} > $T/.rustc_info.json\n'
+                'echo o > $T/debug/deps/a.o; exit 3\n')
+        (self.queue / "lanes" / "r.cmd").write_text(body)
+        self.start()
+        self.assertTrue(self.started(30), self.lanes_log())
+        t, end = self.tmp / "state/artifacts/r-target", time.time() + 20
+        while t.exists() and time.time() < end:
+            time.sleep(0.3)
+        return t.exists()
+
+    def test_a_failed_job_is_cleaned_up_after_by_the_runner(self):
+        self.assertFalse(self.run_job({}), self.lanes_log())
+        self.assertIn("after r; no job names it", (self.tmp / "state/cleanup.log").read_text())
+
+
+for _n in [n for n in dir(lanes_bed.LanesYieldToGate) if n.startswith("test_")]:
+    setattr(Runner, _n, None)   # only the bed is reused, not its tests
+
+if __name__ == "__main__":
+    unittest.main()

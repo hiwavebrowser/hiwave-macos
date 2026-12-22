@@ -355,6 +355,15 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
   done
 fi
 
+# --- the budget: build folders together, old gate runs, saved baselines, job logs (scripts/gate/cleanup.py) -----------
+CLEANUP="$HERE/cleanup.py"; [ -f "$CLEANUP" ] || CLEANUP="$HERE/../gate/cleanup.py"
+if [ -n "${DISK_SWEEP_NO_BUDGET:-}" ] || [ ! -f "$CLEANUP" ] || [ "$QROOTS_NL" = "
+" ]; then log "budget sweep skipped (no cleanup.py, or no job queue on this machine)"
+else
+  DRY_ARG=""; [ $DRY = 1 ] && DRY_ARG=--dry-run
+  python3 "$CLEANUP" sweep $DRY_ARG 2>&1 | while IFS= read -r l; do log "budget: $l"; done
+fi
+
 # --- 4. free space ------------------------------------------------------------------------------
 FREE_GB=$(( $(free_kb) / 1048576 ))
 log "sweep end: $([ $DRY = 1 ] && echo 'would free' || echo 'freed') $((FREED_KB / 1048576)) GB; free ${FREE_GB} GB (floor ${FLOOR_GB} GB)"
