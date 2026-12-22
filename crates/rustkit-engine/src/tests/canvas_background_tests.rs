@@ -114,7 +114,8 @@ fn the_canvas_matches_chromium() {
         let ours = serde_json::json!(pixels(&mut engine, view));
         // `color-scheme` is not read: with no background the canvas is white
         // here whatever Chromium does. This fails when it starts to be read.
-        let want = if name.starts_with("color-scheme:") { serde_json::json!([WHITE; 3]) } else { case["chrome"].clone() };
+        let blank = [WHITE; 3];
+        let want = if name.starts_with("color-scheme:") { serde_json::json!(blank) } else { case["chrome"].clone() };
         if ours != want {
             wrong.push(format!("{name}: want {want}, ours {ours}"));
         }
