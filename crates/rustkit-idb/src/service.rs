@@ -394,6 +394,25 @@ fn text<'a>(args: &'a Value, name: &str) -> &'a str {
 
 impl Host {
     fn call(&mut self, realm: u64, partition: &str, op: &str, args: &Value) -> Value {
+        // An id answers only the realm that made it; any other gets what an unknown id gets.
+        let mine = |conn: u64| self.conns.get(&conn).is_some_and(|c| c.realm == realm);
+        let foreign = match op {
+            "open" | "deleteDatabase" | "databases" => false,
+            "close" | "schema" | "txn" => !mine(id(args, "conn")),
+            _ => {
+                let txn = id(args, "txn");
+                let conn = self.txns.get(&txn).map(|t| t.conn).or_else(|| self.failed.get(&txn).map(|(c, _)| *c));
+                !conn.is_some_and(mine)
+            }
+        };
+        if foreign {
+            return match op {
+                "close" | "commit" | "abort" => json!({}),
+                "schema" | "txn" => err("InvalidStateError", "closed"),
+                "start" => err("InvalidStateError", "finished"),
+                _ => err("TransactionInactiveError", "The transaction has finished."),
+            };
+        }
         match op {
             "open" => self.open(realm, partition, args),
             "deleteDatabase" => self.delete_database(partition, args),
@@ -1061,8 +1080,8 @@ impl Host {
         let (answer, now_lost) = if lost || (writer && !db.in_transaction()) {
             (lost_err(), true)
         } else {
-            let answer = request(db, op, args, mode, &scope, &budget);
-            (answer, writer && !db.in_transaction())
+            let (answer, undo_failed) = request(db, op, args, mode, &scope, &budget);
+            (answer, undo_failed || (writer && !db.in_transaction()))
         };
         if now_lost {
             if let Some(t) = self.txns.get_mut(&txn) {
@@ -1083,12 +1102,21 @@ const NAMED_OPS: &[&str] = &["createStore", "renameStore", "createIndex", "renam
 
 /// One data or schema request in a running transaction. A request that writes runs in a
 /// savepoint: if it fails, or leaves the site past its quota, it is undone whole.
-fn request(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<String>, budget: &Budget) -> Value {
+fn request(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<String>, budget: &Budget) -> (Value, bool) {
+    match request_inner(db, op, args, mode, scope, budget) {
+        Ok(answer) => (answer, false),
+        // The request could not be undone: the transaction takes nothing more.
+        Err(answer) => (answer, true),
+    }
+}
+
+/// `Err`: a request that had to be undone could not be.
+fn request_inner(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<String>, budget: &Budget) -> Result<Value, Value> {
     let store = int(args, "store");
     let index = int(args, "index");
     if op != "createStore" {
         let owner = match db.stores() {
-            Err(e) => return storage_err(e),
+            Err(e) => return Ok(storage_err(e)),
             Ok(stores) => {
                 if INDEX_OPS.contains(&op) {
                     stores.into_iter().find(|s| db.indexes(s.id).map(|ix| ix.iter().any(|i| i.id == index)).unwrap_or(false))
@@ -1098,9 +1126,9 @@ fn request(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<S
             }
         };
         match owner {
-            None => return err("NotFoundError", "The object store or index was not found."),
+            None => return Ok(err("NotFoundError", "The object store or index was not found.")),
             Some(s) if mode != Mode::VersionChange && !scope.contains(&s.name) => {
-                return err("NotFoundError", "The object store is not in the transaction's scope.");
+                return Ok(err("NotFoundError", "The object store is not in the transaction's scope."));
             }
             Some(_) => {}
         }
@@ -1109,25 +1137,25 @@ fn request(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<S
         // Every index the put writes must be one of the store's own.
         let own: Vec<i64> = match db.indexes(store) {
             Ok(ix) => ix.into_iter().map(|i| i.id).collect(),
-            Err(e) => return storage_err(e),
+            Err(e) => return Ok(storage_err(e)),
         };
         let named = args.get("indexKeys").and_then(Value::as_array).into_iter().flatten();
         if named.map(|e| e.get(0).and_then(Value::as_i64)).any(|id| !id.is_some_and(|id| own.contains(&id))) {
-            return err("NotFoundError", "An index is not the object store's.");
+            return Ok(err("NotFoundError", "An index is not the object store's."));
         }
         if text(args, "value").len() > MAX_VALUE_BYTES {
-            return err("QuotaExceededError", "The value is too large.");
+            return Ok(err("QuotaExceededError", "The value is too large."));
         }
     }
     let Some(range) = range_from(args.get("range").unwrap_or(&Value::Null)) else {
-        return err("DataError", "bad range");
+        return Ok(err("DataError", "bad range"));
     };
     let count = args.get("count").and_then(Value::as_u64).map(|c| c.min(u32::MAX as u64) as u32);
     let dir = direction(args.get("dir").unwrap_or(&Value::Null));
     let grows = SCHEMA_OPS.contains(&op) || WRITE_OPS.contains(&op);
     if grows {
         if let Err(e) = db.savepoint() {
-            return storage_err(e);
+            return Ok(storage_err(e));
         }
     }
     let run = || -> backend::Result<Value> {
@@ -1258,24 +1286,24 @@ fn request(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<S
     };
     let done = run();
     if !grows {
-        return done.unwrap_or_else(storage_err);
+        return Ok(done.unwrap_or_else(storage_err));
     }
     match done {
         Err(e) => {
-            if db.in_transaction() {
-                let _ = db.undo();
+            if db.in_transaction() && db.undo().is_err() {
+                return Err(storage_err(e));
             }
-            storage_err(e)
+            Ok(storage_err(e))
         }
         Ok(answer) => {
             let now = db.in_use_bytes();
             if now > budget.before && budget.used.saturating_sub(budget.before) + now > budget.quota {
-                let _ = db.undo();
-                return err("QuotaExceededError", "The site's storage quota is used up.");
+                let refused = err("QuotaExceededError", "The site's storage quota is used up.");
+                return if db.undo().is_ok() { Ok(refused) } else { Err(refused) };
             }
             match db.release() {
-                Ok(()) => answer,
-                Err(e) => storage_err(e),
+                Ok(()) => Ok(answer),
+                Err(e) => Ok(storage_err(e)),
             }
         }
     }
