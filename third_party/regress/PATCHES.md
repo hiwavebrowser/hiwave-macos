@@ -47,7 +47,7 @@ end it.
 
 **What.** `src/classicalbacktrack.rs`: `MatchAttempter` counts steps down and calls the caller's `poll` when 4,096 have
 passed. A step is a backtrack (every failed start position is one) or a loop turn; 32 characters of a single-character
-run or of a backreference are also one. No clock is read. When `poll` returns true every attempt fails at once and
+run or of a backreference are also one, whether or not the run reaches its minimum. No clock is read. When `poll` returns true every attempt fails at once and
 `interrupted` is set, which a negative lookaround must not turn into a success. `src/api.rs`: `Regex::find_polled` is
 `find_from_utf16`, `find_from_ucs2`, `find_at_utf16` or `find_at_ucs2` with a `poll`, and returns `Err(Interrupted)`
 apart from "no match". The older entry points never poll. One single-character run is not cut short: it is linear in

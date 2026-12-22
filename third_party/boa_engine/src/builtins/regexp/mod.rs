@@ -1322,6 +1322,9 @@ impl RegExp {
                 .into());
         };
 
+        // HIWAVE PATCH (regex-steps): no call has asked, and `split` or `replace` may come here once per character.
+        context.check_interrupt_uncounted()?;
+
         // 6. Return ? RegExpBuiltinExec(R, S).
         Self::abstract_builtin_exec(this, &input, context)
     }

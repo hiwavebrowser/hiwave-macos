@@ -424,6 +424,18 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         Some(result)
     }
 
+    /// HIWAVE PATCH (regex-steps): counts a run that ended below its minimum, as the most characters it can have read.
+    #[inline]
+    fn short_run<Dir: Direction>(&mut self, input: &Input, pos: Input::Position, min: usize) -> Option<IP> {
+        let left = if Dir::FORWARD { input.right_end() - pos } else { pos - input.left_end() };
+        let read = min.min(left);
+        if read >= UNITS_PER_STEP {
+            // The caller backtracks, and its next step sees whether the match should end.
+            self.step(read / UNITS_PER_STEP);
+        }
+        None
+    }
+
     // Given that ip points at a loop whose body matches exactly one character, run
     // a "single character loop". The big idea here is that we don't need to save
     // our position every iteration: we know that our loop body matches a single
@@ -444,10 +456,15 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // We'll only compute it when we need to set up backtracking.
         let (min_pos, max_pos) = if greedy {
             // For greedy loops, compute both min and max positions
-            Self::with_scm_loop_impl(self.re, input, *pos, min, max, dir, ip)?
+            match Self::with_scm_loop_impl(self.re, input, *pos, min, max, dir, ip) {
+                Some(found) => found,
+                None => return self.short_run::<Dir>(input, *pos, min),
+            }
         } else {
             // For non-greedy loops, initially only compute the minimum position
-            let (min_pos, _) = Self::with_scm_loop_impl(self.re, input, *pos, min, min, dir, ip)?;
+            let Some((min_pos, _)) = Self::with_scm_loop_impl(self.re, input, *pos, min, min, dir, ip) else {
+                return self.short_run::<Dir>(input, *pos, min);
+            };
 
             // For non-greedy loops, we only compute the max position if we need to set up backtracking
             let max_pos = if min < max {
