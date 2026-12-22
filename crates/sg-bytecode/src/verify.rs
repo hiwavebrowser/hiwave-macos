@@ -19,6 +19,8 @@ pub enum Fault {
     Feedback,
     /// An empty range, or a target that is not after it in the code.
     Handler,
+    /// Positions out of the code's order, or after its end.
+    Position,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

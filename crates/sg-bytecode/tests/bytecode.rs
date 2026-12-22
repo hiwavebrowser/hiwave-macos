@@ -1,5 +1,5 @@
 //! The text form, the assembler and the verifier. Run by `cargo test -p sg-bytecode`.
-use sg_bytecode::{assemble, verify, AsmError, Assembler, Const, Fault, Function, Imm, Op};
+use sg_bytecode::{assemble, verify, AsmError, Assembler, Const, Fault, Function, Imm, Op, Position};
 use std::rc::Rc;
 
 const SUM: &str = r#"function sum params 1 length 1 near 6 far 1 feedback 3 strict
@@ -58,7 +58,9 @@ fn every_instruction_reads_back_as_written() {
 
 #[test]
 fn text_that_is_not_an_instruction_is_refused_with_its_line() {
-    for bad in ["0: Nope r1", "0: Move r1", "0: Move r1, r2, r3", "0: Move r1, k2", "0: Move r256, r1", "1: Move r1, r2", "k1: 2.0", "junk"] {
+    let bad = ["0: Nope r1", "0: Move r1", "0: Move r1, r2, r3", "0: Move r1, k2", "0: Move r256, r1", "1: Move r1, r2", "k1: 2.0", "junk"];
+    // A code unit is four hex digits: a sign is not one.
+    for bad in bad.into_iter().chain(["k0: \"\\u+fff\"", "k0: \"\\u12\""]) {
         assert_eq!(assemble(&format!("function f\n{bad}\n")).map_err(|e| e.line), Err(2), "{bad}");
     }
 }
@@ -93,6 +95,89 @@ fn the_verifier_names_the_fault_and_where_it_is() {
         assert_eq!(fault(0, bad), Some((0, Fault::Shape)), "{bad}");
     }
     assert_eq!(verify(&Function { near: 2, ..Function::default() }).unwrap_err().fault, Fault::Shape);
+}
+
+/// `SUM` with these handlers in place of its own.
+fn nesting(handlers: &[&str]) -> Option<(usize, Fault)> {
+    let mut lines: Vec<String> = SUM.lines().take(15).map(str::to_owned).collect();
+    lines.extend(handlers.iter().map(|h| format!("handler {h} -> 9 r5")));
+    verify(&assemble(&lines.join("\n")).expect("parses")).err().map(|e| (e.at, e.fault))
+}
+
+/// `Function::handler` takes the first range that holds the instruction, so the table has to say the same thing
+/// whichever way it is read.
+#[test]
+fn two_handler_ranges_are_apart_or_the_one_listed_first_is_inside_the_other() {
+    for good in [
+        &["2..4", "0..6"][..],
+        &["4..6", "0..2"],
+        &["0..3", "3..6"],
+        &["0..3", "0..6"],
+        &["3..6", "0..6"],
+        &["2..3", "1..5", "0..6"],
+        &["0..2", "3..5", "0..6", "7..8"],
+        &["4..5", "0..1", "3..6", "0..2", "0..7"],
+    ] {
+        assert_eq!(nesting(good), None, "{good:?}");
+    }
+    assert_eq!(nesting(&["0..6", "2..4"]), Some((1, Fault::Handler)), "the outer range is first, so the inner one never runs");
+    assert_eq!(nesting(&["0..4", "2..6"]), Some((1, Fault::Handler)), "they overlap in part");
+    assert_eq!(nesting(&["2..6", "0..4"]), Some((1, Fault::Handler)), "they overlap in part");
+    assert_eq!(nesting(&["0..6", "0..6"]), Some((1, Fault::Handler)), "the second one never runs");
+    assert_eq!(nesting(&["0..6", "0..3"]), Some((1, Fault::Handler)), "outer first, from the same instruction");
+    assert_eq!(nesting(&["0..6", "3..6"]), Some((1, Fault::Handler)), "outer first, to the same instruction");
+    assert_eq!(nesting(&["0..2", "0..6", "3..5"]), Some((2, Fault::Handler)), "outer before the second of two inside it");
+    assert_eq!(nesting(&["2..3", "0..6", "1..5"]), Some((2, Fault::Handler)), "the middle one of three is last");
+    assert_eq!(nesting(&["0..2", "4..6", "1..5"]), Some((2, Fault::Handler)), "one range across two that are apart");
+}
+
+#[test]
+fn positions_are_in_the_order_of_the_code_and_inside_it() {
+    let at = |pcs: &[u32]| {
+        let mut f = assemble(SUM).expect("parses");
+        f.positions = pcs.iter().map(|&pc| Position { pc, line: 1, column: pc + 1 }).collect();
+        (verify(&f).err().map(|e| (e.at, e.fault)), f.position(10).map(|p| p.pc))
+    };
+    assert_eq!(at(&[]), (None, None));
+    assert_eq!(at(&[0, 3, 10]), (None, Some(10)));
+    assert_eq!(at(&[2, 9]), (None, Some(9)));
+    assert_eq!(at(&[3, 0]).0, Some((1, Fault::Position)), "the search in `Function::position` needs them sorted");
+    assert_eq!(at(&[0, 3, 3]).0, Some((2, Fault::Position)), "two for one instruction");
+    assert_eq!(at(&[0, 11]).0, Some((1, Fault::Position)), "after the last instruction");
+}
+
+/// A function holding `f` and nothing else.
+fn around(f: Function) -> Function {
+    let mut outer = assemble("function f near 2\n0: ReturnUndefined").unwrap();
+    outer.functions.push(Rc::new(f));
+    outer
+}
+
+#[test]
+fn functions_nested_as_deep_as_source_can_nest_them_are_checked_without_recursion() {
+    let mut f = assemble("function g near 2\n0: Return r2").unwrap();
+    for _ in 0..200_000 {
+        f = around(f);
+    }
+    let got = verify(&f).map_err(|e| e.fault);
+    // Taken apart from the outside in: dropping it whole recurses as deep as it nests.
+    while let Some(inner) = f.functions.pop() {
+        f = Rc::try_unwrap(inner).expect("held once");
+    }
+    assert_eq!(got, Err(Fault::Register), "the fault is in the innermost function");
+}
+
+#[test]
+fn a_function_many_others_hold_is_checked_once() {
+    // Each level holds the one below twice: 2^64 visits if every reference were followed, and with nothing wrong
+    // anywhere there is no fault to stop at.
+    let mut f = assemble("function g near 2\n0: ReturnUndefined").unwrap();
+    for _ in 0..64 {
+        f = around(f);
+        let again = f.functions[0].clone();
+        f.functions.push(again);
+    }
+    assert_eq!(verify(&f), Ok(()));
 }
 
 #[test]
@@ -156,7 +241,10 @@ fn the_inner_handler_wins_and_positions_cover_what_follows_them() {
     a.handler(l[1], l[2], l[3], 0);
     a.handler(l[0], l[3], l[3], 1);
     a.handler(l[1], l[1], l[3], 2);
-    let f = a.finish().unwrap();
+    a.position(3, 1);
+    let f = Function { near: 2, ..a.finish().unwrap() };
+    assert_eq!(f.positions.len(), 2, "a position with no instruction after it is dropped");
+    assert_eq!(verify(&f), Ok(()));
     assert_eq!(f.handlers.len(), 2, "an empty range is dropped");
     assert_eq!([0, 1, 2, 3].map(|pc| f.handler(pc).map(|h| h.value)), [Some(1), Some(0), Some(1), None]);
     assert_eq!([0, 1, 2, 3].map(|pc| f.position(pc).map(|p| (p.line, p.column))), [Some((1, 1)), Some((1, 1)), Some((2, 7)), Some((2, 7))]);
