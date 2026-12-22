@@ -1151,7 +1151,13 @@ impl ResourceLoader {
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let cache_key = if use_cache && !cors && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);
-            if let Some(cached) = self.cache.get(&key) {
+            // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
+            // gets the redirect, and one that vets addresses connects.
+            let hit = self.cache.get(&key).filter(|hit| {
+                (hit.redirect_chain.is_empty() || client.follows_redirects())
+                    && (!hit.any_address || client.reaches_any_address())
+            });
+            if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
                 
                 // Parse content type
@@ -1162,15 +1168,15 @@ impl ResourceLoader {
                 
                 return Ok(Response {
                     request_id: request.id,
-                    url: request.url.clone(),
+                    url: cached.url.unwrap_or_else(|| request.url.clone()),
                     status: cached.status,
                     headers: cached.headers,
                     content_type,
                     content_length: Some(cached.body.len() as u64),
                     from_cache: true,
                     encoded_body_size: None,
-                    redirect_chain: Vec::new(),
-                    redirect_headers: Vec::new(),
+                    redirect_chain: cached.redirect_chain,
+                    redirect_headers: cached.redirect_headers,
                     body: ResponseBody::Full(cached.body),
                 });
             }
@@ -1309,6 +1315,10 @@ impl ResourceLoader {
                                 cached_at: Instant::now(),
                                 expires_at: Instant::now() + ttl,
                                 size: http_response.body.len(),
+                                url: Some(url.clone()),
+                                redirect_chain: http_response.redirect_chain.clone(),
+                                redirect_headers: http_response.redirect_headers.clone(),
+                                any_address: client.reaches_any_address(),
                             };
                             self.cache.put(key, cached);
                         }
@@ -2433,6 +2443,70 @@ mod cors_request_cache_tests {
             let response = loader.fetch_with(cors, &client, true).await.expect("cors");
             assert!(!response.from_cache, "a CORS request was answered from the cache");
             assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
+        });
+    }
+}
+
+/// A cache hit says whose response it is, and a client with checks of its own is not given one it has not checked.
+#[cfg(test)]
+mod cache_hit_checks_tests {
+    use super::*;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn server() -> (MockServer, ResourceLoader) {
+        let server = MockServer::start().await;
+        let to = ResponseTemplate::new(302).insert_header("location", "/end.css");
+        Mock::given(path("/start.css")).respond_with(to).mount(&server).await;
+        let end = ResponseTemplate::new(200).insert_header("cache-control", "max-age=600").set_body_string("end");
+        Mock::given(path("/end.css")).respond_with(end).mount(&server).await;
+        (server, ResourceLoader::new(LoaderConfig::default()).unwrap())
+    }
+
+    fn run(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+    }
+
+    #[test]
+    fn a_hit_keeps_the_final_url_and_the_redirects() {
+        run(async {
+            let (server, loader) = server().await;
+            let url = |p: &str| Url::parse(&format!("{}{p}", server.uri())).unwrap();
+            for from_cache in [false, true] {
+                let r = loader.fetch(Request::get(url("/start.css"))).await.unwrap();
+                assert_eq!((r.from_cache, &r.url), (from_cache, &url("/end.css")));
+                assert_eq!(r.redirect_chain, vec![(url("/start.css"), StatusCode::FOUND)]);
+                assert_eq!(r.redirect_headers.len(), 1);
+            }
+        });
+    }
+
+    #[test]
+    fn a_client_that_follows_no_redirects_gets_the_redirect() {
+        run(async {
+            let (server, loader) = server().await;
+            let url = Url::parse(&format!("{}/start.css", server.uri())).unwrap();
+            loader.fetch(Request::get(url.clone())).await.unwrap();
+            let client = loader.client.clone().with_follow_redirects(false);
+            let r = loader.fetch_with(Request::get(url), &client, true).await.unwrap();
+            assert_eq!((r.status, r.from_cache), (StatusCode::FOUND, false));
+        });
+    }
+
+    #[test]
+    fn a_client_that_vets_addresses_connects_for_itself() {
+        run(async {
+            let (server, loader) = server().await;
+            let url = Url::parse(&format!("{}/end.css", server.uri())).unwrap();
+            loader.fetch(Request::get(url.clone())).await.unwrap();
+            let allows = |yes: bool| rustkit_http::AddressPolicy::Custom(Arc::new(move |_: &std::net::SocketAddr| yes));
+            let refused = loader.client.clone().with_address_policy(allows(false));
+            assert!(loader.fetch_with(Request::get(url.clone()), &refused, true).await.is_err());
+            // Its own answer is kept for the next one.
+            let vetted = loader.client.clone().with_address_policy(allows(true));
+            for from_cache in [false, true] {
+                assert_eq!(loader.fetch_with(Request::get(url.clone()), &vetted, true).await.unwrap().from_cache, from_cache);
+            }
         });
     }
 }

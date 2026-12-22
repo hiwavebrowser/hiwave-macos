@@ -729,7 +729,7 @@ impl Engine {
                     referrer.get_as(url.clone(), RequestDestination::Style, element),
                     url.clone(),
                     deadline,
-                    base_url.cloned(),
+                    view.url.clone(),
                 ));
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {
