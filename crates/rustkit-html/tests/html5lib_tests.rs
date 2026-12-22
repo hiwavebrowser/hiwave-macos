@@ -220,8 +220,8 @@ fn tokenizer() {
     judge("tokenizer", results);
 }
 
-/// Write the tree of every `.html` file in the folder `HTML_PAGES` to the
-/// folder `HTML_TREES`, to compare with another browser's.
+/// Write the trees of every `.html` file in the folder `HTML_PAGES`, as a
+/// document and as `innerHTML`, to the folder `HTML_TREES`, to compare with another browser's.
 #[test]
 #[ignore = "a tool: needs HTML_PAGES and HTML_TREES"]
 fn dump_pages() {
@@ -229,8 +229,13 @@ fn dump_pages() {
     for path in std::fs::read_dir(pages).unwrap().map(|f| f.unwrap().path()) {
         if path.extension().is_some_and(|e| e == "html") {
             let html = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
-            let out = Path::new(&trees).join(path.file_stem().unwrap()).with_extension("tree");
-            std::fs::write(out, tree_of(html.strip_prefix('\u{feff}').unwrap_or(&html), None, false)).unwrap();
+            let html = html.strip_prefix('\u{feff}').unwrap_or(&html);
+            let page = path.file_stem().unwrap().to_str().unwrap();
+            let write = |name: String, tree| std::fs::write(Path::new(&trees).join(name), tree).unwrap();
+            write(format!("{page}.tree"), tree_of(html, None, false));
+            for context in ["div", "template", "select", "tr"] {
+                write(format!("{page}.{context}.tree"), tree_of(html, Some(context), false));
+            }
         }
     }
 }
