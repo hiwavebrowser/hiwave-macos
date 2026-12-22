@@ -87,14 +87,12 @@ fn an_svg_foster_parented_out_of_a_table_is_still_svg() {
 fn a_fragment_in_an_svg_context_is_svg_and_foreign_object_context_is_html() {
     let doc = Document::parse_html("<body></body>").unwrap();
     let in_g = doc
-        .parse_fragment_in("<clippath clippathunits=x></clippath>", FragmentContext::in_namespace("g", Namespace::Svg), false)
-        .unwrap();
+        .parse_fragment_in("<clippath clippathunits=x></clippath>", FragmentContext::in_namespace("g", Namespace::Svg), ParseOptions::default());
     assert_eq!(in_g[0].tag_name(), Some("clipPath"));
     assert_eq!(in_g[0].get_attribute("clipPathUnits"), Some("x"));
 
     let in_fo = doc
-        .parse_fragment_in("<p viewbox=1></p>", FragmentContext::in_namespace("foreignObject", Namespace::Svg), false)
-        .unwrap();
+        .parse_fragment_in("<p viewbox=1></p>", FragmentContext::in_namespace("foreignObject", Namespace::Svg), ParseOptions::default());
     assert_eq!(in_fo[0].tag_name(), Some("p"));
     assert_eq!(in_fo[0].get_attribute("viewbox"), Some("1"));
 

@@ -1,7 +1,7 @@
 //! The html5lib tree-construction tests, read back from a `Document`: the
 //! parser itself is tested in rustkit-html, this is its DOM sink.
 
-use rustkit_dom::{Document, FragmentContext, Namespace, Node, NodeType};
+use rustkit_dom::{Document, FragmentContext, Namespace, Node, NodeType, ParseOptions};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -54,7 +54,8 @@ fn parsed(html: &str, context: Option<&str>, scripting: bool) -> String {
                 Some((_, name)) => FragmentContext::in_namespace(name, Namespace::MathMl),
                 None => FragmentContext::new(context),
             };
-            dump(&Document::new().parse_fragment_in(html, context, scripting).unwrap(), 0, &mut out);
+            let options = ParseOptions { scripting, declarative_shadow_roots: false };
+            dump(&Document::new().parse_fragment_in(html, context, options), 0, &mut out);
         }
     }
     out.join("\n")
