@@ -1,0 +1,80 @@
+{"input":"<h a=\"&noti;\">","output":[["StartTag","h",{"a":"&noti;"}]]}
+{"input":"<h a=\"&lang=\">","output":[["StartTag","h",{"a":"&lang="}]]}
+{"input":"<h a=\"&not=\">","output":[["StartTag","h",{"a":"&not="}]]}
+{"input":"<h a='&noti;'>","output":[["StartTag","h",{"a":"&noti;"}]]}
+{"input":"<h a='&lang='>","output":[["StartTag","h",{"a":"&lang="}]]}
+{"input":"<h a='&not='>","output":[["StartTag","h",{"a":"&not="}]]}
+{"input":"<h a=&noti;>","output":[["StartTag","h",{"a":"&noti;"}]]}
+{"input":"<h a=&lang=>","output":[["StartTag","h",{"a":"&lang="}]]}
+{"input":"<h a=&not=>","output":[["StartTag","h",{"a":"&not="}]]}
+{"input":"&rrrraannddom;","output":[["Character","&rrrraannddom;"]]}
+{"input":"&noti;","output":[["Character","\u00aci;"]]}
+{"input":"&ammmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmp;","output":[["Character","&ammmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmp;"]]}
+{"input":"&#013;","output":[["Character","\r"]]}
+{"input":"&#x00D;","output":[["Character","\r"]]}
+{"input":"&#0128;","output":[["Character","\u20ac"]]}
+{"input":"&#0129;","output":[["Character","\u0081"]]}
+{"input":"&#0130;","output":[["Character","\u201a"]]}
+{"input":"&#0131;","output":[["Character","\u0192"]]}
+{"input":"&#0132;","output":[["Character","\u201e"]]}
+{"input":"&#0133;","output":[["Character","\u2026"]]}
+{"input":"&#0134;","output":[["Character","\u2020"]]}
+{"input":"&#0135;","output":[["Character","\u2021"]]}
+{"input":"&#0136;","output":[["Character","\u02c6"]]}
+{"input":"&#0137;","output":[["Character","\u2030"]]}
+{"input":"&#0138;","output":[["Character","\u0160"]]}
+{"input":"&#0139;","output":[["Character","\u2039"]]}
+{"input":"&#0140;","output":[["Character","\u0152"]]}
+{"input":"&#0141;","output":[["Character","\u008d"]]}
+{"input":"&#0142;","output":[["Character","\u017d"]]}
+{"input":"&#0143;","output":[["Character","\u008f"]]}
+{"input":"&#0144;","output":[["Character","\u0090"]]}
+{"input":"&#0145;","output":[["Character","\u2018"]]}
+{"input":"&#0146;","output":[["Character","\u2019"]]}
+{"input":"&#0147;","output":[["Character","\u201c"]]}
+{"input":"&#0148;","output":[["Character","\u201d"]]}
+{"input":"&#0149;","output":[["Character","\u2022"]]}
+{"input":"&#0150;","output":[["Character","\u2013"]]}
+{"input":"&#0151;","output":[["Character","\u2014"]]}
+{"input":"&#0152;","output":[["Character","\u02dc"]]}
+{"input":"&#0153;","output":[["Character","\u2122"]]}
+{"input":"&#0154;","output":[["Character","\u0161"]]}
+{"input":"&#0155;","output":[["Character","\u203a"]]}
+{"input":"&#0156;","output":[["Character","\u0153"]]}
+{"input":"&#0157;","output":[["Character","\u009d"]]}
+{"input":"&#x080;","output":[["Character","\u20ac"]]}
+{"input":"&#x081;","output":[["Character","\u0081"]]}
+{"input":"&#x082;","output":[["Character","\u201a"]]}
+{"input":"&#x083;","output":[["Character","\u0192"]]}
+{"input":"&#x084;","output":[["Character","\u201e"]]}
+{"input":"&#x085;","output":[["Character","\u2026"]]}
+{"input":"&#x086;","output":[["Character","\u2020"]]}
+{"input":"&#x087;","output":[["Character","\u2021"]]}
+{"input":"&#x088;","output":[["Character","\u02c6"]]}
+{"input":"&#x089;","output":[["Character","\u2030"]]}
+{"input":"&#x08A;","output":[["Character","\u0160"]]}
+{"input":"&#x08B;","output":[["Character","\u2039"]]}
+{"input":"&#x08C;","output":[["Character","\u0152"]]}
+{"input":"&#x08D;","output":[["Character","\u008d"]]}
+{"input":"&#x08E;","output":[["Character","\u017d"]]}
+{"input":"&#x08F;","output":[["Character","\u008f"]]}
+{"input":"&#x090;","output":[["Character","\u0090"]]}
+{"input":"&#x091;","output":[["Character","\u2018"]]}
+{"input":"&#x092;","output":[["Character","\u2019"]]}
+{"input":"&#x093;","output":[["Character","\u201c"]]}
+{"input":"&#x094;","output":[["Character","\u201d"]]}
+{"input":"&#x095;","output":[["Character","\u2022"]]}
+{"input":"&#x096;","output":[["Character","\u2013"]]}
+{"input":"&#x097;","output":[["Character","\u2014"]]}
+{"input":"&#x098;","output":[["Character","\u02dc"]]}
+{"input":"&#x099;","output":[["Character","\u2122"]]}
+{"input":"&#x09A;","output":[["Character","\u0161"]]}
+{"input":"&#x09B;","output":[["Character","\u203a"]]}
+{"input":"&#x09C;","output":[["Character","\u0153"]]}
+{"input":"&#x09D;","output":[["Character","\u009d"]]}
+{"input":"&#x09E;","output":[["Character","\u017e"]]}
+{"input":"&#x09F;","output":[["Character","\u0178"]]}
+{"input":"&#97a","output":[["Character","aa"]]}
+{"input":"&#97A","output":[["Character","aA"]]}
+{"input":"&#97f","output":[["Character","af"]]}
+{"input":"&#97F","output":[["Character","aF"]]}

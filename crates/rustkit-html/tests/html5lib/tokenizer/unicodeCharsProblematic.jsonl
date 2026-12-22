@@ -1,0 +1,5 @@
+{"doubleEscaped":true,"input":"\\uDFFF","output":[["Character","\\uDFFF"]]}
+{"doubleEscaped":true,"input":"\\uD800","output":[["Character","\\uD800"]]}
+{"doubleEscaped":true,"input":"a\\uDFFF","output":[["Character","a\\uDFFF"]]}
+{"doubleEscaped":true,"input":"\\uD800a","output":[["Character","\\uD800a"]]}
+{"input":"\r\u0000","output":[["Character","\n\u0000"]]}
