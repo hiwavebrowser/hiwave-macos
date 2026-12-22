@@ -1,0 +1,459 @@
+"""The window and the address bar agree: at every moment of a navigation the picture is the page the address bar names.
+
+    agree.py --app <hiwave | Chrome binary> --out DIR [--cases link,back,...]
+
+The same keys and clicks (hwdrive), the same local pages and the same judge for HiWave and Chrome 148. The window is
+captured without a pause (two overlapping `screencapture -l` loops, about 15-20 pictures a second) from before the input
+until the new page has settled. In each picture the address is READ from the address bar's pixels (ocr.swift) and the
+page is known by its flat colour. A picture where one page is under another page's address is a mismatch; its length is
+the time from the first such capture to the first one after it that agrees.
+
+A typed address may stand over the old page until the new document arrives (Chrome shows it at once): measured, no
+failure. Every page says which one it is in its own colour, so a blank window is neither page: measured too.
+"""
+from __future__ import annotations
+
+import argparse
+import http.server
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import driver  # noqa: E402
+
+PAGES = {"alpha": (200, 40, 40), "bravo": (30, 140, 60), "gamma": (40, 70, 200)}
+SHOT_LOOPS = 2
+LIMIT_MS = 150      # longest mismatch that is not a failure: two captures; set from Chrome 148's own numbers
+BLANK_NOTE_MS = 300
+
+
+def page_html(name: str, q: dict) -> str:
+    """One flat-coloured page: its whole area is a link to `to`; `busy` keeps its script working in 200 ms slices."""
+    rgb = "rgb(%d,%d,%d)" % PAGES[name]
+    to = q.get("to", "")
+    go = "location.href=%s" % json.dumps(to) if q.get("how") == "location" else (
+        "window.open(%s)" % json.dumps(to) if q.get("how") == "open" else "")
+    link = "<a id=a %s style='position:fixed;inset:0;color:#fff;text-decoration:none'>%s</a>" % (
+        "href=%s" % json.dumps(to) if to and not go else "href='javascript:void 0'", name.upper())
+    script = ""
+    if go:
+        script += "document.getElementById('a').onclick=function(e){e.preventDefault();%s};" % go
+    if q.get("busy"):
+        script += "setInterval(function(){var t=Date.now();while(Date.now()-t<200);},220);"
+    return ("<!doctype html><html><head><title>-</title>%s<style>html,body{margin:0;height:100%%;background:%s;"
+            "font:bold 90px Arial}</style></head><body>%s<script>%s</script></body></html>"
+            % ("<link rel=stylesheet href='/slow.css?ms=%s'>" % q["css"] if q.get("css") else "", rgb, link, script))
+
+
+class Pages:
+    """/alpha.html?wait=ms (before the headers) &stall=ms (headers and half the body, then a pause) &css=ms (a slow
+    stylesheet) &busy=1 &to=<url> &how=location|open."""
+
+    def __init__(self):
+        srv = self
+        self.log = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                srv.log.append((time.time(), self.path))
+                name = u.path.strip("/").removesuffix(".html")
+                try:
+                    if name in PAGES:
+                        time.sleep(int(q.get("wait", 0)) / 1000)
+                        body, ctype = page_html(name, q).encode(), "text/html"
+                    elif name == "slow.css":
+                        time.sleep(int(q.get("ms", 0)) / 1000)
+                        body, ctype = b"a{letter-spacing:1px}", "text/css"
+                    else:
+                        self.send_response(404)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    half = len(body) // 3 if q.get("stall") else len(body)
+                    self.wfile.write(body[:half])
+                    self.wfile.flush()
+                    if half < len(body):
+                        time.sleep(int(q["stall"]) / 1000)
+                        self.wfile.write(body[half:])
+                    srv.log.append((time.time(), "sent " + self.path))
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.port = self.httpd.server_address[1]
+
+    def url(self, name, host="127.0.0.1", **q):
+        return "http://%s:%d/%s.html%s" % (host, self.port, name, "?" + urllib.parse.urlencode(q) if q else "")
+
+
+class Camera:
+    """Pictures of one window, one after another, from `loops` overlapping screencapture loops."""
+
+    def __init__(self, win_id, out: pathlib.Path, loops=SHOT_LOOPS):
+        self.id, self.out, self.shots, self.stop_, self.lock = win_id, out, [], False, threading.Lock()
+        out.mkdir(parents=True, exist_ok=True)
+        self.threads = [threading.Thread(target=self.loop, args=(i,), daemon=True) for i in range(loops)]
+        for i, t in enumerate(self.threads):
+            t.start()
+            time.sleep(0.04)
+
+    def loop(self, i):
+        n = 0
+        while not self.stop_:
+            p = self.out / ("s%d-%04d.png" % (i, n))
+            t0 = time.time()
+            r = subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(self.id), str(p)], capture_output=True)
+            if r.returncode == 0 and p.is_file():
+                with self.lock:
+                    self.shots.append(((t0 + time.time()) / 2, p))
+            else:
+                time.sleep(0.05)
+            n += 1
+
+    def stop(self):
+        self.stop_ = True
+        for t in self.threads:
+            t.join(10)
+        return sorted(self.shots)
+
+
+def which_page(img) -> tuple[str, float]:
+    """(page, its share of the picture), "blank" when no page's colour covers a tenth of it."""
+    small = img.resize((160, 104), 0)
+    px = list(small.getdata())
+    best = max(((sum(1 for p in px if all(abs(p[i] - c[i]) <= 24 for i in range(3))), n) for n, c in PAGES.items()))
+    return (best[1], best[0] / len(px)) if best[0] > len(px) / 10 else ("blank", best[0] / len(px))
+
+
+def address_in(words: list) -> str:
+    """The page named by the small text of the address bar ("127.0.0.1:51234/bravo.html"), or ""."""
+    for w in sorted(words, key=lambda w: w["y"]):
+        m = re.search(r"\b(%s)\s*\.\s*h" % "|".join(PAGES), w["t"].lower())
+        if m and w["h"] < 40:
+            return m.group(1)
+    return ""
+
+
+def spans(rows: list, bad) -> list:
+    """[(start, end, index of the first)] for runs of rows where bad(row); the end is the next good row's time."""
+    out, start = [], None
+    for i, r in enumerate(rows):
+        if bad(r) and start is None:
+            start = i
+        elif not bad(r) and start is not None:
+            out.append((rows[start]["t"], r["t"], start))
+            start = None
+    if start is not None:
+        out.append((rows[start]["t"], rows[-1]["t"], start))
+    return out
+
+
+def mismatch(r) -> bool:
+    return r["page"] in PAGES and r["addr"] in PAGES and r["page"] != r["addr"]
+
+
+def judge(rows: list, typed: bool, limit_ms: float = LIMIT_MS) -> dict:
+    """What a person saw. rows: [{t, addr, page}] in time order."""
+    ms = lambda ss: max([round((b - a) * 1000) for a, b, _ in ss] or [0])  # noqa: E731
+    bad = spans(rows, mismatch)
+    blank = spans(rows, lambda r: r["page"] == "blank")
+    worst = max(bad, key=lambda s: s[1] - s[0]) if bad else None
+    gaps = [round((b["t"] - a["t"]) * 1000) for a, b in zip(rows, rows[1:])]
+    out = {"pictures": len(rows), "longest_gap_ms": max(gaps or [0]), "mismatch_ms": ms(bad), "blank_ms": ms(blank),
+           "read_address": sum(1 for r in rows if r["addr"]), "ok": True, "says": ""}
+    if not rows or out["read_address"] < len(rows) * 0.6:
+        out.update(ok=None, says="the address was read in only %d of %d pictures" % (out["read_address"], len(rows)))
+    elif worst and not typed and out["mismatch_ms"] > limit_ms:
+        r = rows[worst[2]]
+        out.update(ok=False, first=worst[2], says="for %d ms the window showed the page %s under the address of %s"
+                   % (out["mismatch_ms"], r["page"].upper(), r["addr"].upper()))
+    elif worst:
+        out["first"] = worst[2]
+    return out
+
+
+class Chrome(driver.App):
+    """The pinned Chrome in a real window, on a profile of its own; no keychain, no first-run or sign-in window."""
+
+    def start(self):
+        self.dir = tempfile.mkdtemp(prefix="agree-chrome-")
+        self.log = open(self.log_path, "wb")
+        argv = [str(self.binary), "--user-data-dir=" + self.dir, "--no-first-run", "--no-default-browser-check",
+                "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
+                "--disable-extensions", "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--no-pings",
+                "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication",
+                "--window-size=1280,832", "--window-position=200,80"]
+        argv += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors",
+                 "--proxy-bypass-list=<-loopback>"] if self.env.get("PROXY") else []
+        self.proc = subprocess.Popen(argv + [self.env["URL"]], stdout=self.log, stderr=subprocess.STDOUT)
+        return self
+
+    def stop(self):
+        super().stop()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+class Agree(driver.Driver):
+    def __init__(self, args):
+        super().__init__(args)
+        self.pages = Pages()
+        self.is_chrome = "Chrome" in str(self.binary)
+        self.ocr = self.out / "ocr"
+        r = subprocess.run(["swiftc", "-O", "-o", str(self.ocr), str(HERE / "ocr.swift")], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("ocr did not compile:\n" + r.stderr[-2000:])
+        self.table = {}
+
+    def open_url(self, c, url, env=None):
+        """The browser on `url`, in front, settled."""
+        if self.is_chrome:
+            self.app = Chrome(self.binary, self.out, self.out / (c + ".app.log"), dict(env or {}, URL=url)).start()
+        else:
+            profile, seed = self.out / "profile", self.out / "profile-seed"
+            if self.template is None:
+                shutil.rmtree(profile, ignore_errors=True)
+                profile.mkdir(parents=True)
+                self.seed_profile(profile)
+                shutil.rmtree(seed, ignore_errors=True)
+                shutil.copytree(profile, seed, symlinks=True)
+            shutil.rmtree(profile, ignore_errors=True)
+            shutil.copytree(seed, profile, symlinks=True)
+            state = json.loads(self.template)
+            driver.set_tab_urls(state, url)
+            app = driver.App(self.binary, profile, self.out / (c + ".app.log"), env)
+            app.state_file.write_text(json.dumps(state))
+            self.app = app.start()
+        end = time.time() + 25
+        while time.time() < end:
+            code, self.window = self.hw("window", self.app.proc.pid)
+            if code == 0 and self.now_shows(c) != "blank":
+                time.sleep(1.5)
+                self.hw("activate", self.app.proc.pid)
+                return True
+            time.sleep(0.3)
+        return self.expect(c, "the first page is on screen", False, url)
+
+    def now_shows(self, c):
+        shot = self.capture(c, "now")
+        return which_page(shot[0].convert("RGB"))[0] if shot else "blank"
+
+    # what a person does
+    def click_page(self):
+        w = self.window
+        self.hw("click", self.app.proc.pid, int(w["w"] * 0.6), int(w["h"] * 0.6))
+
+    def type_address(self, url):
+        pid = self.app.proc.pid
+        self.hw("key", pid, 37, "cmd")
+        time.sleep(0.4)
+        self.hw("key", pid, 0, "cmd")
+        self.hw("type", pid, url)
+        self.t_input = time.time()
+        self.hw("key", pid, 36)
+
+    def back(self):
+        self.hw("key", self.app.proc.pid, 33, "cmd")    # Cmd+[
+
+    def forward(self):
+        self.hw("key", self.app.proc.pid, 30, "cmd")    # Cmd+]
+
+    def reload(self):
+        self.hw("key", self.app.proc.pid, 15, "cmd")
+
+    def new_tab(self, url):
+        self.hw("key", self.app.proc.pid, 17, "cmd")
+        time.sleep(0.8)
+        self.type_address(url)
+
+    def next_tab(self):
+        self.hw("key", self.app.proc.pid, 48, "ctrl")
+
+    def wait_page(self, c, name, secs=12):
+        end = time.time() + secs
+        while time.time() < end:
+            if self.now_shows(c) == name:
+                time.sleep(0.6)
+                return True
+            time.sleep(0.2)
+        return False
+
+    def watch(self, c, step, do, want, typed=False, settle=1.0, limit=12.0):
+        """Capture while `do()` runs and until page `want` has been up for `settle` s (or `limit` s passed)."""
+        shots_dir = self.out / ("%s-%s" % (c, step))
+        shutil.rmtree(shots_dir, ignore_errors=True)
+        cam = Camera(self.window["id"], shots_dir)
+        time.sleep(0.4)
+        self.t_input = time.time()
+        do()
+        from PIL import Image
+        seen_at, end, k = None, time.time() + limit, 0
+        while time.time() < end and (seen_at is None or time.time() - seen_at < settle):
+            time.sleep(0.05)
+            with cam.lock:
+                last = max(cam.shots)[1] if cam.shots else None
+            if last is not None and seen_at is None and which_page(driver.open_srgb(last).convert("RGB"))[0] == want:
+                seen_at = time.time()
+        shots = cam.stop()
+        # Only pictures that differ from the one before are read again.
+        rows, prev, todo = [], None, []
+        for t, p in shots:
+            img = Image.open(p).convert("RGB")
+            key = img.tobytes()
+            if key != prev:
+                todo.append(p)
+                prev = key
+                page, share = which_page(driver.open_srgb(p).convert("RGB"))
+            rows.append({"t": t, "file": p.name, "same_as": todo[-1].name, "page": page})
+        words = {}
+        for i in range(0, len(todo), 40):
+            r = subprocess.run([str(self.ocr), *map(str, todo[i:i + 40])], capture_output=True, text=True)
+            for line in r.stdout.splitlines():
+                d = json.loads(line)
+                words[pathlib.Path(d["file"]).name] = d["words"]
+        for r in rows:
+            r["addr"] = address_in(words.get(r["same_as"], []))
+        out = judge(rows, typed)
+        out["new_page_ms"] = next((round((r["t"] - self.t_input) * 1000) for r in rows
+                                   if r["page"] == want and r["t"] >= self.t_input), None)
+        keep = {rows[out["first"]]["file"]} if "first" in out else set()
+        for t, p in shots:
+            if p.name not in keep:
+                p.unlink()
+        if keep:
+            out["picture"] = str(shots_dir / keep.pop())
+        t0 = self.t_input
+        out["timeline"] = self.timeline(rows, t0)
+        name = "%s: the picture is the page the address bar names" % step
+        if out["ok"] is None:
+            self.not_run(c, name, out["says"])
+        else:
+            self.expect(c, name, out["ok"], "%s; %s" % (out["says"] or "longest mismatch %d ms" % out["mismatch_ms"],
+                                                        " ".join(out["timeline"])))
+        self.expect(c, "%s: the new page came" % step, out["new_page_ms"] is not None, "after %s ms" % out["new_page_ms"])
+        self.table["%s/%s" % (c, step)] = {k: v for k, v in out.items()}
+        return out
+
+    @staticmethod
+    def timeline(rows, t0):
+        """["+0 ALPHA@alpha", "+140 ALPHA@bravo", ...]: picture@address, each change once."""
+        out, last = [], None
+        for r in rows:
+            now = "%s@%s" % (r["page"].upper(), r["addr"] or "?")
+            if now != last:
+                out.append("%+d %s" % ((r["t"] - t0) * 1000, now))
+                last = now
+        return out
+
+    # ── cases ───────────────────────────────────────────────────────────────
+    def link_case(self, c, how="", busy=0, host="127.0.0.1", **q):
+        u = self.pages.url
+        to = u("bravo", host=host, **q)
+        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": 1} if busy else {}))):
+            self.watch(c, "go", self.click_page, "bravo")
+
+    def link(self):
+        """A link to a page the server answers after 1.5 s."""
+        self.link_case("link", wait=1500)
+
+    def link_cross(self):
+        """The same to another origin (localhost)."""
+        self.link_case("link_cross", host="localhost", wait=1500)
+
+    def location(self):
+        """The page itself sets location to a page the server answers after 3 s."""
+        self.link_case("location", how="location", wait=3000)
+
+    def half_body(self):
+        """The server sends the headers and a third of the page, then stalls 3 s."""
+        self.link_case("half_body", stall=3000)
+
+    def slow_css(self):
+        """The new page answers at once; its stylesheet takes 2 s."""
+        self.link_case("slow_css", css=2000)
+
+    def busy_link(self):
+        """A link on a page whose script never rests (200 ms of every 220)."""
+        self.link_case("busy_link", busy=1, wait=500)
+
+    def typed(self):
+        """An address typed over a page, answered after 1.5 s."""
+        c, u = "typed", self.pages.url
+        if self.open_url(c, u("alpha")):
+            self.watch(c, "go", lambda: self.type_address(u("bravo", wait=1500)), "bravo", typed=True)
+
+    def history(self):
+        """Back, forward and reload between two pages the server answers after 0.8 s."""
+        c, u = "history", self.pages.url
+        if not self.open_url(c, u("alpha", wait=800, to=u("bravo", wait=800))):
+            return
+        self.click_page()
+        self.expect(c, "the second page is on screen", self.wait_page(c, "bravo"))
+        self.watch(c, "back", self.back, "alpha")
+        self.watch(c, "forward", self.forward, "bravo")
+        self.watch(c, "reload", self.reload, "bravo", settle=1.5)
+
+    def tabs(self):
+        """A new tab typed to a page answered after 1.5 s, then three switches between the two."""
+        c, u = "tabs", self.pages.url
+        if not self.open_url(c, u("alpha")):
+            return
+        self.watch(c, "new", lambda: self.new_tab(u("gamma", wait=1500)), "gamma", typed=True)
+        for i, want in enumerate(("alpha", "gamma", "alpha")):
+            self.watch(c, "switch%d" % i, self.next_tab, want)
+
+    def opened(self):
+        """window.open to a page the server answers after 2 s."""
+        self.link_case("opened", how="open", wait=2000)
+
+    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "busy_link", "typed", "history", "tabs", "opened"]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--app", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--cases", default=",".join(Agree.CASES))
+    ap.add_argument("--hwdrive")
+    a = ap.parse_args()
+    names = [n for n in a.cases.split(",") if n]
+    if [n for n in names if n not in Agree.CASES]:
+        ap.error("cases are %s" % ", ".join(Agree.CASES))
+    driver.install_stop_signals()
+    d = Agree(a)
+    try:
+        rc = d.run(names)
+    finally:
+        driver.ignore_stop_signals()
+        d.close_page()
+    (d.out / "agree.json").write_text(json.dumps(d.table, indent=1))
+    for k, v in d.table.items():
+        print("%-18s ok=%-5s mismatch %5d ms  blank %5d ms  new page %s ms  (%d pictures, longest gap %d ms)  %s" % (
+            k, v["ok"], v["mismatch_ms"], v["blank_ms"], v["new_page_ms"], v["pictures"], v["longest_gap_ms"], v["says"]))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

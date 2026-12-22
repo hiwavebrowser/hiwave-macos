@@ -1,0 +1,305 @@
+"""A person's tour of recorded pages in the real app window, each step held against Chrome 148's picture of the same step.
+
+    tour.py take --app <hiwave | Chrome binary> --hars DIR --out DIR [--pages wikipedia,...]
+    tour.py judge --ours DIR --chrome DIR --accepted tour_accepted.json [--accept]
+
+`take` replays a recording offline (tools/replay/server.py; a request it does not hold is answered 404, never sent on),
+drives the window with hwdrive as a person does and keeps one picture of the page area per step, plus the pictures taken
+while it scrolls. Targets are found by the words on screen, so a step only works when its text can be read. `judge`
+compares (pictures.py) and writes, for each step that got worse: ours, Chrome's, a marked diff, and a sentence. Chrome's
+pictures change only when the recording, the steps or Chrome change, so a merge check takes ours alone.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import agree  # noqa: E402
+import driver  # noqa: E402
+import pictures  # noqa: E402
+
+VIEW = (1200, 700)      # the page area both browsers get, in points
+SERVER = HERE.parent / "replay" / "server.py"
+
+# (recording, start page, [(step name, action, argument)])
+PAGES = {
+    "wikipedia": ("wikipedia-scroll/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("wheel", "wheel", 900), ("bottom", "bottom", 0), ("top", "top", 0),
+        ("zoom", "zoom", 2), ("unzoom", "zoom", 0), ("select", "select", 0)]),
+    "github": ("github-products/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("menu", "click", "Platform"), ("closed", "escape", 0), ("wheel", "wheel", 1400),
+        ("bottom", "bottom", 0)]),
+    "shopify": ("shopify-menu/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("hover", "hover", "Solutions"), ("wheel", "wheel", 1200), ("resize", "resize", (1000, 640))]),
+    "apple": ("apple-flyout/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("hover", "hover", "Mac"), ("wheel", "wheel", 1200), ("bottom", "bottom", 0)]),
+    "google": ("google-suggest/chrome.har.gz", None, [
+        ("rest", "wait", 0), ("typed", "type", "weather")]),
+}
+
+
+class Replay:
+    def __init__(self, har_gz: pathlib.Path, work: pathlib.Path, scale="0"):
+        self.har = work / "site.har"
+        with gzip.open(har_gz, "rt", encoding="utf-8") as f:
+            text = f.read()
+        self.har.write_text(text)
+        entries = json.loads(text)["log"]["entries"]
+        self.home = next(e["request"]["url"] for e in entries if e["response"]["status"] == 200
+                         and "html" in (e["response"].get("content", {}).get("mimeType") or ""))
+        self.misses = work / "misses.txt"
+        self.misses.unlink(missing_ok=True)
+        self.proc = subprocess.Popen([sys.executable, str(SERVER), str(self.har), "--port", "0", "--time-scale", scale,
+                                      "--miss-log", str(self.misses)], stdout=subprocess.PIPE,
+                                     stderr=open(work / "server.log", "w"), text=True, cwd=str(SERVER.parent))
+        m = re.search(r"(http://127\.0\.0\.1:\d+)", self.proc.stdout.readline())
+        if not m:       # without the proxy the page would load live
+            self.close()
+            raise RuntimeError("the replay server did not start; see %s" % (work / "server.log"))
+        self.proxy = m.group(1)
+
+    def close(self):
+        self.proc.terminate()
+        self.proc.wait(10)
+        self.har.unlink(missing_ok=True)    # recorded cookies do not outlive the page
+
+
+class Tour(agree.Agree):
+    CHECKS = list(PAGES)
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.hars = pathlib.Path(args.hars).expanduser()
+        self.area = None
+        self.taken = {}
+
+    def picture(self, c):
+        """The page area now (PIL, one pixel per point) from a capture of the window."""
+        img, scale, win = self.capture(c, "win")
+        x, y, w, h = self.area
+        return img.convert("RGB").crop(tuple(int(v * scale) for v in (x, y, x + w, y + h))).resize((w, h))
+
+    def fit(self, c):
+        """Size the window so the page area is VIEW, measured on a page of one flat colour."""
+        if not self.open_url(c, self.pages.url("alpha")):
+            return False
+        for _ in range(3):
+            img, scale, win = self.capture(c, "fit")
+            import numpy as np
+            a = np.asarray(img.convert("RGB")).astype(int)
+            on = (abs(a - np.array(agree.PAGES["alpha"])).max(axis=2) <= 24)
+            ys, xs = np.nonzero(on.mean(axis=1) > 0.5)[0], np.nonzero(on.mean(axis=0) > 0.5)[0]
+            box = [int(round(v / scale)) for v in (xs[0], ys[0], xs[-1] + 1 - xs[0], ys[-1] + 1 - ys[0])]
+            self.area = tuple(box)
+            if (box[2], box[3]) == VIEW:
+                break
+            self.size = (win["w"] + VIEW[0] - box[2], win["h"] + VIEW[1] - box[3])
+            self.hw("resize", self.app.proc.pid, *self.size)
+            time.sleep(1.2)
+        ok = self.expect(c, "the page area is %dx%d" % VIEW, (box[2], box[3]) == VIEW, str(box))
+        self.close_page()
+        return ok
+
+    def start(self, c, url, proxy):
+        env = {"PROXY": proxy} if self.is_chrome else {"HIWAVE_REPLAY_PROXY": proxy, "HIWAVE_TEST_SIDEBAR": "closed"}
+        self.settled = lambda: True
+        if not self.open_url(c, url, env):
+            return False
+        self.hw("resize", self.app.proc.pid, *self.size)
+        self.hw("move", self.app.proc.pid, self.area[0] + 3, self.area[1] + VIEW[1] - 3)
+        self.settle(c, 20)
+        return True
+
+    def now_shows(self, c):
+        """open_url's wait: a page is there (on the fit page its colour, on a recorded page anything drawn)."""
+        if self.area is None or getattr(self, "settled", None) is None:
+            return super().now_shows(c)
+        return "page" if pictures.flat_share(self.picture(c)) < 0.97 else "blank"
+
+    def settle(self, c, limit=6.0, still=1.2):
+        """Until the page's picture stops changing for `still` seconds (a moving page: `limit`)."""
+        last, since, end = None, time.time(), time.time() + limit
+        while time.time() < end:
+            now = self.picture(c).tobytes()
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= still:
+                return True
+            time.sleep(0.15)
+        return False
+
+    def words(self, path):
+        r = subprocess.run([str(self.ocr), str(path)], capture_output=True, text=True)
+        return json.loads(r.stdout.splitlines()[0])["words"]
+
+    def find(self, c, text):
+        """The middle, in window points, of `text` on the page; None when it cannot be read."""
+        p = self.out / "find.png"
+        self.picture(c).save(p)
+        hits = [(abs(len(w["t"]) - len(text)), w) for w in self.words(p) if text.lower() in w["t"].lower()]
+        if not hits:
+            return None
+        w = min(hits, key=lambda h: (h[0], h[1]["y"]))[1]
+        at = w["t"].lower().index(text.lower()) + len(text) / 2
+        return self.area[0] + w["x"] + w["w"] * at / len(w["t"]), self.area[1] + w["y"] + w["h"] / 2
+
+    def act(self, c, step, action, arg):
+        """One step; pictures taken while it scrolls are judged for blank flashes. False: the step could not be done."""
+        pid = self.app.proc.pid
+        mid = (self.area[0] + VIEW[0] / 2, self.area[1] + VIEW[1] / 2)
+        if action in ("click", "hover"):
+            at = self.find(c, arg)
+            if not self.expect(c, "%s: \"%s\" can be read on the page" % (step, arg), at is not None):
+                return False
+            self.hw("move" if action == "hover" else "click", pid, int(at[0]), int(at[1]))
+        elif action in ("wheel", "bottom", "top"):
+            cam = agree.Camera(self.window["id"], self.out / ("%s-%s-scroll" % (c, step)))
+            if action == "wheel":
+                self.hw("wheel", pid, int(mid[0]), int(mid[1]), -arg / 60.0, 60, 16)
+            else:
+                last = None
+                for _ in range(60):
+                    self.hw("wheel", pid, int(mid[0]), int(mid[1]), -60 if action == "bottom" else 60, 30, 16)
+                    now = self.picture(c).tobytes()
+                    if now == last:
+                        break
+                    last = now
+            time.sleep(0.4)
+            self.motion(c, step, cam.stop())
+        elif action == "type":
+            self.hw("click", pid, int(mid[0]), int(self.area[1] + VIEW[1] * 0.42)) if arg.startswith("@") else None
+            self.hw("type", pid, arg.lstrip("@"))
+        elif action == "zoom":
+            for _ in range(arg):
+                self.hw("key", pid, 24, "cmd")
+                time.sleep(0.3)
+            if not arg:
+                self.hw("key", pid, 29, "cmd")
+        elif action == "select":
+            self.hw("drag", pid, int(self.area[0] + 330), int(self.area[1] + 260), int(self.area[0] + 900), int(self.area[1] + 400))
+        elif action == "escape":
+            self.hw("key", pid, 53)
+        elif action == "resize":
+            self.hw("resize", pid, self.size[0] + arg[0] - VIEW[0], self.size[1] + arg[1] - VIEW[1])
+        return True
+
+    def motion(self, c, step, shots):
+        """Blank flashes among the pictures taken while the page moved. Report the count; keep the worst picture."""
+        from PIL import Image
+        x, y, w, h = self.area
+        shares = []
+        for _, p in shots:
+            img = Image.open(p).convert("RGB")
+            k = img.width / float(self.window["w"]) if self.window else 1
+            shares.append(pictures.flat_share(img.crop(tuple(int(v * k) for v in (x, y, x + w, y + h)))))
+        bad = pictures.flashes(shares)
+        for i, (_, p) in enumerate(shots):
+            if i not in bad[:3]:
+                p.unlink()
+        self.expect(c, "%s: no blank flash while it scrolls" % step, not bad,
+                    "%d of %d pictures were blank between two that were not%s" % (
+                        len(bad), len(shots), "; first: %s" % shots[bad[0]][1] if bad else ""))
+
+    def page(self, name):
+        c = name
+        if self.area is None and not self.fit("fit"):
+            return
+        har, url, steps = PAGES[name]
+        work = self.out / ("replay-" + name)
+        work.mkdir(exist_ok=True)
+        rep = Replay(self.hars / har, work)
+        try:
+            if not self.start(c, url or rep.home, rep.proxy):
+                return
+            for step, action, arg in steps:
+                done = self.act(c, step, action, arg)
+                still = self.settle(c)
+                p = self.out / ("%s.%s.png" % (name, step))
+                self.picture(c).save(p)
+                self.taken["%s/%s" % (name, step)] = {"done": bool(done), "still": still, "picture": p.name,
+                                                      "words": self.words(p)}
+            self.expect(c, "the app is still running", self.app.alive())
+        finally:
+            self.close_page()
+            rep.close()
+
+
+def take(a) -> int:
+    t = Tour(a)
+    names = [n for n in a.pages.split(",") if n]
+
+    class Check:        # driver.run reads the docstring of each check
+        def __init__(self, n):
+            self.n, self.__doc__ = n, "a tour of %s" % n
+
+        def __call__(self):
+            t.page(self.n)
+    for n in names:
+        object.__setattr__(t, n, Check(n))
+    driver.install_stop_signals()
+    try:
+        rc = driver.Driver.run(t, names)
+    finally:
+        driver.ignore_stop_signals()
+        t.close_page()
+    (t.out / "tour.json").write_text(json.dumps(t.taken))
+    return rc
+
+
+def judge(a) -> int:
+    from PIL import Image
+    ours, chrome, acc = pathlib.Path(a.ours), pathlib.Path(a.chrome), pathlib.Path(a.accepted)
+    mine, theirs = (json.loads((d / "tour.json").read_text()) for d in (ours, chrome))
+    accepted, table, red = json.loads(acc.read_text()) if acc.exists() else {}, {}, 0
+    for k, c in theirs.items():
+        m = mine.get(k)
+        if m is None or not m["done"]:
+            if c["done"]:
+                red += 1
+                print("FAIL %s: the step could not be done in ours (Chrome did it)" % k)
+            continue
+        po, pc = Image.open(ours / m["picture"]), Image.open(chrome / c["picture"])
+        r = pictures.compare(po, pc, m["words"], c["words"])
+        table[k] = {x: r[x] for x in pictures.MARGIN}
+        bad = pictures.worse(r, accepted.get(k))
+        print("%s %-20s %s" % ("FAIL" if bad else "ok  ", k, "  ".join("%s %.1f" % (x, r[x]) for x in pictures.MARGIN)))
+        for b in bad:
+            print("       %s" % b)
+        if bad:
+            red += 1
+        pictures.diff_picture(po, pc, r["marks"], ours / ("%s.diff.png" % k.replace("/", ".")))
+    if a.accept:
+        acc.write_text(json.dumps(table, indent=1, sort_keys=True) + "\n")
+    print("%d of %d steps worse than accepted" % (red, len(theirs)))
+    return 1 if red else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("take")
+    t.add_argument("--app", required=True)
+    t.add_argument("--hars", required=True)
+    t.add_argument("--out", required=True)
+    t.add_argument("--pages", default=",".join(PAGES))
+    t.add_argument("--hwdrive")
+    j = sub.add_parser("judge")
+    j.add_argument("--ours", required=True)
+    j.add_argument("--chrome", required=True)
+    j.add_argument("--accepted", default=str(HERE / "tour_accepted.json"))
+    j.add_argument("--accept", action="store_true")
+    a = ap.parse_args()
+    return take(a) if a.cmd == "take" else judge(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
