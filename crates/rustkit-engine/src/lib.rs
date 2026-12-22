@@ -1903,6 +1903,7 @@ impl SubresourceReferrer {
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
+            .initiator(rustkit_net::Initiator::Document(self.url.clone()))
             .destination(destination);
         if destination == RequestDestination::Image {
             request = request.header(

@@ -886,62 +886,6 @@ impl SandboxFlags {
     }
 }
 
-// ==================== Mixed Content ====================
-
-/// Mixed content check result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MixedContentResult {
-    /// Content is safe to load.
-    Allowed,
-    /// Content is optionally blockable (images, video, audio).
-    OptionallyBlockable,
-    /// Content is blockable (scripts, styles, iframes).
-    Blockable,
-}
-
-/// Check mixed content for a resource.
-pub fn check_mixed_content(page_url: &Url, resource_url: &Url, resource_type: MixedContentType) -> MixedContentResult {
-    // Not a mixed content situation if page is not HTTPS
-    if page_url.scheme() != "https" {
-        return MixedContentResult::Allowed;
-    }
-
-    // Resource is HTTPS - allowed
-    if resource_url.scheme() == "https" || resource_url.scheme() == "wss" {
-        return MixedContentResult::Allowed;
-    }
-
-    // Data URLs and blob URLs are allowed
-    if resource_url.scheme() == "data" || resource_url.scheme() == "blob" {
-        return MixedContentResult::Allowed;
-    }
-
-    // Check resource type
-    match resource_type {
-        MixedContentType::Image | MixedContentType::Video | MixedContentType::Audio => {
-            MixedContentResult::OptionallyBlockable
-        }
-        MixedContentType::Script | MixedContentType::Style | MixedContentType::Frame |
-        MixedContentType::Font | MixedContentType::Fetch | MixedContentType::Other => {
-            MixedContentResult::Blockable
-        }
-    }
-}
-
-/// Mixed content resource types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MixedContentType {
-    Script,
-    Style,
-    Image,
-    Video,
-    Audio,
-    Frame,
-    Font,
-    Fetch,
-    Other,
-}
-
 // ==================== Errors ====================
 
 /// Security-related errors.
@@ -1179,31 +1123,6 @@ mod tests {
 
         // Cross-site - denied
         assert!(!cookie.should_send(&url, false, false));
-    }
-
-    #[test]
-    fn test_mixed_content() {
-        let https_page = Url::parse("https://example.com/").unwrap();
-        let http_resource = Url::parse("http://example.com/image.png").unwrap();
-        let https_resource = Url::parse("https://example.com/script.js").unwrap();
-
-        // HTTPS resource on HTTPS page - allowed
-        assert_eq!(
-            check_mixed_content(&https_page, &https_resource, MixedContentType::Script),
-            MixedContentResult::Allowed
-        );
-
-        // HTTP image on HTTPS page - optionally blockable
-        assert_eq!(
-            check_mixed_content(&https_page, &http_resource, MixedContentType::Image),
-            MixedContentResult::OptionallyBlockable
-        );
-
-        // HTTP script on HTTPS page - blockable
-        assert_eq!(
-            check_mixed_content(&https_page, &http_resource, MixedContentType::Script),
-            MixedContentResult::Blockable
-        );
     }
 
     #[test]
