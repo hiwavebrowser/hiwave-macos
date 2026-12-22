@@ -54,13 +54,16 @@ pub struct Config {
     pub nursery_bytes: usize,
     /// Allocation fails while the old space holds more than this. A scavenge may pass it by what it promotes.
     pub max_old_bytes: usize,
+    /// The old space is first collected when it holds this much. After that, at twice what the last collection
+    /// kept, and never below this.
+    pub first_old_collection_bytes: usize,
     /// Collect before every Nth allocation and poison the space left behind; 0 is off.
     pub stress: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nursery_bytes: 1 << 20, max_old_bytes: 4 << 30, stress: 0 }
+        Config { nursery_bytes: 1 << 20, max_old_bytes: 4 << 30, first_old_collection_bytes: 16 << 20, stress: 0 }
     }
 }
 
@@ -70,10 +73,15 @@ pub struct Counters {
     pub allocations: u64,
     pub allocated_bytes: u64,
     pub collections_young: u64,
+    pub collections_old: u64,
     /// Bytes copied to the other semispace.
     pub bytes_copied: u64,
     /// Bytes moved to the old space.
     pub bytes_promoted: u64,
+    /// Bytes marked live by old collections, young objects included.
+    pub bytes_traced: u64,
+    /// Bytes of dead objects in the old space that its collections freed.
+    pub bytes_swept: u64,
     /// The most bytes any one collection kept alive.
     pub peak_survivor_bytes: u64,
 }
@@ -263,6 +271,11 @@ impl<W: Word> Heap<W> {
                 self.remembered.borrow_mut().push(object);
             }
         }
+    }
+
+    /// Collects everything: a scavenge, then a mark-sweep of the old space.
+    pub fn collect(&self) {
+        self.scavenge();
     }
 
     /// Collects the nursery: copies what the roots and the remembered set reach, promoting second survivors.
