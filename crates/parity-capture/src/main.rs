@@ -4493,6 +4493,10 @@ p { height: 300px; margin: 0 } #bar { position: fixed; left: 0; right: 0; bottom
         assert_eq!(result.status, "ok", "{:?}", result.error);
         let dumped = fs::read_to_string(&layout).unwrap();
         assert!(dumped.contains("revealed-by-timer"), "the timer never ran: {}", &dumped[..dumped.len().min(400)]);
+        // The real settle too waited for nothing, and ran its whole span unless the machine was too slow for it.
+        let stats = result.settle_stats.expect("a stepped capture reports its settle");
+        assert_eq!(stats.wait_ms, 0, "{stats:?}");
+        assert!(stats.cut_short || stats.virtual_ms == STEPPED_SETTLE_MS, "{stats:?}");
     }
 
     /// A settle on a clock that moves only when a turn costs time (`turn_ms`) or the settle sleeps, each

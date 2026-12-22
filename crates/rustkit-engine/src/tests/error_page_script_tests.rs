@@ -1764,11 +1764,13 @@ window.addEventListener('load', function () {
     let started = std::time::Instant::now();
     let mut turns = 0;
     let mut turns_with_both_open = 0;
+    let mut shortest = std::time::Duration::MAX;
     loop {
         let turn = std::time::Instant::now();
         rt.block_on(engine.pump_live(view, if turns == 0 { 6_000 } else { 16 }));
+        let took = turn.elapsed();
         // The turn that waited on the network waited 2 s; one that does not is far under it, loaded or not.
-        assert!(turn.elapsed().as_secs() < 2, "a live turn waited on the network: {:?}", turn.elapsed());
+        assert!(took.as_secs() < 2, "a live turn waited on the network: {took:?}");
         turns += 1;
         let log = page_log(&mut engine, view);
         if log.contains("fetch ok") && log.contains("import ") {
@@ -1780,6 +1782,7 @@ window.addEventListener('load', function () {
         if ASKED.load(Ordering::SeqCst) == 2 && !ANSWER.load(Ordering::SeqCst) {
             assert!(!log.contains("fetch") && !log.contains("import"), "answered while the server held it: {log}");
             turns_with_both_open += 1;
+            shortest = shortest.min(took);
             ANSWER.store(turns_with_both_open == 3, Ordering::SeqCst);
         }
         assert!(
@@ -1789,6 +1792,8 @@ window.addEventListener('load', function () {
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
     assert_eq!(turns_with_both_open, 3, "both answers came before the test let the server send them");
+    // A turn that waits for less than 2 s waits every time; a loaded machine does not slow all three this much.
+    assert!(shortest < std::time::Duration::from_millis(100), "every turn with both open took {shortest:?} or more");
 }
 
 /// Navigating away while the chain is still fetching drops it. `load` does
