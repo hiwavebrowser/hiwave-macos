@@ -209,7 +209,7 @@ document.head.appendChild(s);
     assert!(!log.contains("SECRET"), "{log}");
     let lines = lifecycle_lines(&records, server.port);
     assert!(
-        lines.contains(&"script parser unparseable#1 skipped (unparseable src) held=DOMContentLoaded event=-".to_string()),
+        lines.contains(&"script parser unparseable#1 skipped (unparseable src) held=DOMContentLoaded event=error".to_string()),
         "{lines:#?}"
     );
 }

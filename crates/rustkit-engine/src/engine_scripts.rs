@@ -1,5 +1,9 @@
 use super::*;
 
+/// Why a script with an `src` that names nothing to fetch is not run. Its element hears `error`.
+const EMPTY_SRC: &str = "empty src";
+const UNPARSEABLE_SRC: &str = "unparseable src";
+
 impl Engine {
     /// Collect the document's `<script>`s in document order and start
     /// fetching the external ones. The returned feed borrows nothing from
@@ -70,10 +74,12 @@ impl Engine {
                 None => format!("inline#{index}"),
             };
             let entry = timing.and_then(|timing| match src {
+                // Not the document's own URL: nothing is fetched (HTML, "prepare the script element").
+                Some("") => Err(ScriptOutcome::Skipped(EMPTY_SRC)),
                 Some(s) => script_base
                     .join(s)
                     .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
-                    .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
+                    .map_err(|_| ScriptOutcome::Skipped(UNPARSEABLE_SRC)),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
             entries.push((label, node.id.raw(), entry, is_module_script(node), kind));
@@ -856,14 +862,19 @@ impl Engine {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
-                    // A classic script that will not run: logged in its place. One the CORS check refused
-                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
-                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
+                    // A classic script that will not run: logged in its place. One that could not be fetched fires
+                    // `error` at its element, as in Chrome 148.
+                    let failed = matches!(
+                        outcome,
+                        ScriptOutcome::FetchFailed(_) | ScriptOutcome::Skipped(EMPTY_SRC | UNPARSEABLE_SRC)
+                    );
+                    let source = label.clone();
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
-                    facts.ended(&inspector, &record, None, cors.then_some("error"));
+                    facts.ended(&inspector, &record, None, failed.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
-                    if let (true, Some(bindings)) = (cors, slot.as_ref()) {
-                        let _ = bindings.fire_script_event(node_id, "error");
+                    if let (true, Some(bindings)) = (failed, slot.as_ref()) {
+                        let _ = with_script_js(bindings, || bindings.fire_script_event(node_id, "error"));
+                        inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
                     }
                     continue;
                 }
@@ -1139,13 +1150,19 @@ impl Engine {
                 let _ = bindings.set_current_script(None);
                 result
             });
-            facts.ended(&inspector, &record, Some(began), None);
+            // An external script that ran, whether or not it threw, fires `load`. An inline one has no event.
+            let loaded = external.is_some() && matches!(record.outcome, ScriptOutcome::Ran | ScriptOutcome::Threw(_));
+            facts.ended(&inspector, &record, Some(began), loaded.then_some("load"));
             let source = record.source.clone();
             inspector_glue::log_script(log, &inspector, record);
             // What its listeners threw (a synchronous `click()`, an `on*`
             // attribute) is this script's in the Inspector; the script log
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+            if loaded {
+                let _ = with_script_js(bindings, || bindings.fire_script_event(node_id, "load"));
+                inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+            }
             // `window.stop()` in this script: the parser stops where it is. What follows the
             // script in the document was never parsed (Chrome 148), no later parser script runs.
             // The page itself goes on: this script, its timers and its handlers are not stopped.
