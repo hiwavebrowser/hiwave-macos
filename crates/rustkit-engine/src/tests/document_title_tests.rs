@@ -176,23 +176,32 @@ fn an_untitled_inline_page_reports_an_empty_title() {
 /// Only the top document names the tab: a frame's own `<title>` and its script's `document.title` never do.
 #[test]
 fn a_frames_title_is_not_the_tabs() {
-    let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
+    let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+    let server = crate::script_net_tests::serve_routes(vec![
+        ("/", "text/html", "<title>top</title><iframe src=/frame.html></iframe>".to_string()),
+        (
+            "/frame.html",
+            "text/html",
+            "<title>frame</title><script>document.title = 'frame script'; \
+             setTimeout(function () { document.title = 'frame timer'; }, 10);</script>"
+                .to_string(),
+        ),
+    ]);
     let (mut engine, id, mut titles) = reporting(config);
-    engine
-        .load_html(
-            id,
-            r#"<title>top</title><iframe srcdoc="<title>frame</title><script>document.title = 'frame script';
-               setTimeout(function () { document.title = 'frame timer'; }, 10);</script>"></iframe>"#,
-        )
-        .expect("load_html");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(id, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
     let mut seen = titles();
-    for _ in 0..20 {
-        rt.block_on(engine.pump_live(id, 25));
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let started = std::time::Instant::now();
+    let title = "document.querySelector('iframe').contentDocument.title";
+    while !engine.execute_script(id, title).unwrap().contains("frame timer") && started.elapsed().as_secs() < 8 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.block_on(engine.pump_live(id, 20));
         seen.extend(titles());
     }
-    let ran = engine.execute_script(id, "document.querySelector('iframe').contentDocument.title").expect("script");
+    // One more turn, for a title sent late.
+    rt.block_on(engine.pump_live(id, 20));
+    seen.extend(titles());
+    let ran = engine.execute_script(id, title).expect("script");
     assert!(ran.contains("frame timer"), "the frame ran: {ran}");
     assert!(!seen.is_empty() && seen.iter().all(|title| title == "top"), "{seen:?}");
 }
