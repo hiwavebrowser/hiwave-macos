@@ -755,7 +755,7 @@ mod tests {
 
     #[test]
     fn test_entity_in_attribute() {
-        let tokens = tokenize("<a href=\"?foo=1&amp;bar=2\"></a>").unwrap();
+        let tokens = tokenize("<a href=\"?foo=1&amp;bar=2\"></a>");
         if let Token::StartTag { attrs, .. } = &tokens[0] {
             assert_eq!(attrs.get("href"), Some(&"?foo=1&bar=2".to_string()));
         } else {
