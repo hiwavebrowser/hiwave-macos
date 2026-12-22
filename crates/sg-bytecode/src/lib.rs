@@ -1,8 +1,9 @@
-//! sg-bytecode: the instruction set, its text form and its verifier (SG3, see docs/design/SG3-INTERPRETER.md).
+//! sg-bytecode: the instruction set, its text form and its verifier.
 //!
 //! An [`Op`] is a Rust enum of 8 bytes, so a slice of them is the code: every index is an instruction boundary, an
 //! unknown opcode cannot exist, and the interpreter's `match` is exhaustive. [`verify`] checks what the type cannot:
-//! registers, jump targets, table indices and that control never runs off the end.
+//! registers, jump targets, table indices, how handlers nest and that control never runs off the end. What it
+//! leaves to run time is listed with it.
 #![forbid(unsafe_code)]
 
 mod asm;

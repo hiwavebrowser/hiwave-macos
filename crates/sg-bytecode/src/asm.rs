@@ -134,6 +134,9 @@ impl Assembler {
                 self.function.handlers.push(handler);
             }
         }
+        // A position with no instruction after it describes nothing.
+        let len = self.function.code.len();
+        self.function.positions.retain(|p| (p.pc as usize) < len);
         Ok(self.function)
     }
 }
