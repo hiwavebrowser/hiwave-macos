@@ -1,7 +1,6 @@
 //! HIWAVE PATCH (concat-work): what joining strings copies, counted per thread while
 //! [`count_concat_work`] is on. The same script copies the same bytes on any machine.
 
-use crate::JsStr;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -40,12 +39,11 @@ pub fn concat_work() -> ConcatWork {
     WORK.with(Cell::get)
 }
 
-/// A join that copied every piece into a new string of `total` code units, `unit` bytes each.
+/// A join whose result has `total` code units: the bytes it wrote, and of those the longest piece's.
 #[inline]
-pub(crate) fn joined(strings: &[JsStr<'_>], total: usize, unit: usize) {
+pub(crate) fn joined(total: usize, copied: usize, recopied: impl FnOnce() -> usize) {
     if ON.load(Ordering::Relaxed) {
-        let longest = strings.iter().map(JsStr::len).max().unwrap_or(0);
-        add(total, total * unit, longest * unit);
+        add(total, copied, recopied());
     }
 }
 

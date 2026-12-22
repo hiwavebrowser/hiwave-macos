@@ -19,6 +19,7 @@ on a stale index or a `## Patch` section here.
 ## The patches
 
 <!-- patch index: written by scripts/boa_patches_index.py, sorted by file name; do not edit by hand -->
+- [append-buffer](patches/append-buffer.md): string building in a loop is linear (`append-buffer`)
 - [array-length-ic](patches/array-length-ic.md): a write to an array's `length` is never inline-cached (`array-length-ic`)
 - [array-like-length](patches/array-like-length.md): an array-like's length does not size a reservation (`array-like-length`)
 - [arraybuffer-detach-key](patches/arraybuffer-detach-key.md): an ArrayBuffer made by the host can carry a detach key (`arraybuffer-detach-key`)

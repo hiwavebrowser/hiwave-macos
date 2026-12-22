@@ -596,3 +596,150 @@ fn a_join_counts_the_bytes_it_writes() {
     assert_eq!(after.long_joins - before.long_joins, 2);
     assert_eq!(after.recopied_bytes - before.recopied_bytes, 300 + 600);
 }
+
+// HIWAVE PATCH (append-buffer), from here on.
+
+/// The bytes joins wrote on this thread while `f` ran.
+fn bytes_joined(f: impl FnOnce()) -> u64 {
+    crate::count_concat_work();
+    let before = crate::concat_work().copied_bytes;
+    f();
+    crate::concat_work().copied_bytes - before
+}
+
+#[test]
+fn building_a_string_copies_a_few_times_its_length() {
+    let n = if cfg!(miri) { 2_000 } else { 1_000_000 };
+    let x = JsString::from("x");
+    let alpha = JsString::from(&[0x3b1_u16][..]);
+    type Step<'a> = &'a dyn Fn(&JsString, usize) -> JsString;
+    let cases: [(&str, u64, Step<'_>); 6] = [
+        ("append", 1, &|s, _| JsString::concat_strings(&[s, &x])),
+        ("prepend", 1, &|s, _| JsString::concat_strings(&[&x, s])),
+        ("wrap at once", 2, &|s, _| {
+            JsString::concat_strings(&[&x, s, &x])
+        }),
+        ("wrap in two steps", 2, &|s, _| {
+            JsString::concat_strings(&[&JsString::concat_strings(&[&x, s]), &x])
+        }),
+        ("append to UTF-16", 2, &|s, i| {
+            JsString::concat_strings(&[s, if i == 0 { &alpha } else { &x }])
+        }),
+        ("turn UTF-16 halfway", 2, &|s, i| {
+            JsString::concat_strings(&[s, if i == n / 2 { &alpha } else { &x }])
+        }),
+    ];
+    for (name, bytes_per_step, step) in cases {
+        let mut s = JsString::default();
+        let bytes = bytes_joined(|| {
+            for i in 0..n {
+                s = step(&s, i);
+            }
+        });
+        // Below 256 units a string is copied whole: at most 2 * 256 * 257 / 2 bytes.
+        let budget = 6 * bytes_per_step * n as u64 + 66_000;
+        assert!(
+            bytes <= budget,
+            "{name}: {bytes} bytes copied, over {budget}"
+        );
+        assert!(s.len() >= n);
+    }
+}
+
+/// Many strings alive at once, joined at random, against a plain vector of units for each.
+#[test]
+fn random_joins_match_a_model() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % below
+    };
+    let piece = |len: usize, wide: bool, tag: usize| -> (JsString, Vec<u16>) {
+        let units: Vec<u16> = (0..len)
+            .map(|i| (if wide { 0x400 } else { 0x41 }) + ((i + tag) % 23) as u16)
+            .collect();
+        if wide {
+            (JsString::from(&units[..]), units)
+        } else {
+            let bytes: Vec<u8> = units.iter().map(|&u| u as u8).collect();
+            (JsString::from(JsStr::latin1(&bytes)), units)
+        }
+    };
+    let mut live: Vec<(JsString, Vec<u16>)> =
+        (0..8).map(|i| piece(200 + i * 20, i == 7, i)).collect();
+    for step in 0..if cfg!(miri) { 300 } else { 20_000 } {
+        let base = random(live.len());
+        let mut parts = vec![live[base].clone()];
+        for _ in 0..random(3) {
+            let len = random(40);
+            parts.insert(random(parts.len() + 1), piece(len, random(40) == 0, step));
+        }
+        if random(20) == 0 {
+            parts.push(live[random(live.len())].clone());
+        }
+        // Borrowed across the join: it must read the same after it.
+        let borrowed = live[base].0.as_str();
+        let joined = JsString::concat_strings(&parts.iter().map(|p| &p.0).collect::<Vec<_>>());
+        assert_eq!(borrowed, JsStr::utf16(&live[base].1));
+        let model: Vec<u16> = parts.iter().flat_map(|p| p.1.iter().copied()).collect();
+        assert_eq!(joined, model[..], "step {step}");
+        assert_eq!(hash_value(&joined), hash_value(&JsString::from(&model[..])));
+        if let Some(capacity) = crate::vtable::growable::capacity(&joined) {
+            assert!(
+                capacity <= 2 * joined.len(),
+                "{capacity} units held for {}",
+                joined.len()
+            );
+        }
+        let result = match random(8) {
+            0 if model.len() > 300 => {
+                let (from, to) = (random(20), model.len() - random(20));
+                (joined.slice(from, to), model[from..to].to_vec())
+            }
+            _ if model.len() > 3_000 => piece(random(400), random(9) == 0, step),
+            _ => (joined, model),
+        };
+        let at = random(live.len());
+        live[at] = result;
+        for (string, model) in &live {
+            assert_eq!(string.len(), model.len());
+        }
+        let check = random(live.len());
+        assert_eq!(
+            live[check].0,
+            live[check].1[..],
+            "step {step}: a string kept while others grew"
+        );
+    }
+}
+
+#[test]
+fn a_string_keeps_its_text_when_two_others_extend_it() {
+    let base = JsString::concat_strings(&[&JsString::from("a".repeat(400)), &JsString::from("b")]);
+    let one = JsString::concat_strings(&[&base, &JsString::from("1")]);
+    let two = JsString::concat_strings(&[&base, &JsString::from("2")]);
+    let three = JsString::concat_strings(&[&one, &JsString::from("3")]);
+    let text = |s: &JsString| {
+        s.to_std_string()
+            .unwrap()
+            .trim_start_matches('a')
+            .to_owned()
+    };
+    assert_eq!(
+        [&base, &one, &two, &three].map(text),
+        ["b", "b1", "b2", "b13"]
+    );
+    drop((base, one, two));
+    assert_eq!(text(&three), "b13");
+}
+
+#[test]
+fn joining_nothing_to_a_long_string_shares_it() {
+    let long = JsString::from("a".repeat(400));
+    let empty = JsString::default();
+    let same = JsString::concat_strings(&[&empty, &long, &empty]);
+    assert_eq!(long.refcount(), Some(2));
+    assert_eq!(same, long);
+}

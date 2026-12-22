@@ -214,7 +214,7 @@ impl StaticJsStrings {
     }
 }
 
-const MAX_STATIC_LENGTH: usize = {
+pub(crate) const MAX_STATIC_LENGTH: usize = {
     let mut max = 0;
     let mut i = 0;
     while i < RAW_STATICS.len() {

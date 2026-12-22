@@ -32,3 +32,31 @@ on with its work counters (`RUSTKIT_WORK_COUNTERS=1`), adds a line to the vm-sta
 `rustkit_js::string_join_bytes()` reads it.
 
 **Tests.** `a_join_counts_the_bytes_it_writes` in `src/tests.rs`.
+
+## Patch: adding to a long string copies the piece, not the string (`append-buffer`)
+
+**Why.** Every `s += c` copied all of `s`, so building a string in a loop took time in the square of its
+length.
+
+**What.** `JsString::concat_strings` (used by `+`, `+=`, template literals and
+`String.prototype.concat`) joins whole strings rather than borrowed text. A result under 256 code units
+is made as before. From there, when the added pieces are small beside the longest one, the result is a
+`GrowableString`: a range of a shared buffer with room at its ends (`src/vtable/growable.rs`). A later
+join that adds at an end the string still reaches writes only the new pieces and returns a longer range;
+the shorter string keeps its own. Two strings that extend the same one: the first takes the room, the
+second copies. A full buffer is replaced by one half as long again (an eighth the first time, since most
+long joins are never extended), so the copies add up to a few times the final length, at either end and
+at both. Pieces of a quarter or more are joined by an exact copy, which that growth pays for.
+
+Not a rope: every string is always flat. Reads, slices, equality, hashing, property keys and `JsStr`
+borrows are what they were, there is nothing to flatten and no depth to recurse into. A buffer is at most
+twice as long as any string in it, so a kept string never holds more than its own length again. A Latin-1
+buffer that meets a UTF-16 piece is copied once, widened. The maximum string length is checked by the
+callers, before the join, as before.
+
+What stays a copy per step: many results each made from the same long prefix, and inserting in the
+middle.
+
+**Tests.** `src/tests.rs`: byte budgets for each shape at a million steps, 20,000 random joins against a
+model with many strings alive and borrows held across joins (shorter under Miri), and the bound on what a
+buffer holds. `crates/rustkit-js/tests/string_building.rs`: byte budgets for thirteen loops in JavaScript.

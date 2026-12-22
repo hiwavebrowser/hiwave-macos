@@ -23,7 +23,7 @@ impl ConcatToString {
         }
         // HIWAVE PATCH (string-length): a template result over the limit is refused, as in Chrome.
         crate::builtins::string::String::check_length(strings.iter().map(|s| s.len() as u64).sum())?;
-        let s = JsString::concat_array(&strings.iter().map(JsString::as_str).collect::<Vec<_>>());
+        let s = JsString::concat_strings(&strings); // HIWAVE PATCH (append-buffer)
         context.vm.set_register(string.into(), s.into());
         Ok(())
     }

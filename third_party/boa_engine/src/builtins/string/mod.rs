@@ -685,7 +685,7 @@ impl String {
             // b. Set R to the string-concatenation of R and nextString.
             let next = arg.to_string(context)?;
             Self::check_length(string.len() as u64 + next.len() as u64)?; // HIWAVE PATCH (string-length)
-            string = js_string!(&string, &next);
+            string = JsString::concat_strings(&[&string, &next]); // HIWAVE PATCH (append-buffer)
         }
 
         // 5. Return R.

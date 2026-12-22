@@ -5,7 +5,6 @@ use crate::{
         number::{f64_to_int32, f64_to_uint32},
     },
     error::JsNativeError,
-    js_string,
     value::{JsSymbol, Numeric, PreferredType},
 };
 
@@ -931,5 +930,5 @@ impl From<bool> for AbstractRelation {
 /// `RangeError: Invalid string length` if it would pass the maximum string length.
 fn concat_checked(x: &JsString, y: &JsString) -> JsResult<JsString> {
     crate::builtins::string::String::check_length(x.len() as u64 + y.len() as u64)?;
-    Ok(js_string!(x, y))
+    Ok(JsString::concat_strings(&[x, y])) // HIWAVE PATCH (append-buffer)
 }

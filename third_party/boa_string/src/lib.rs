@@ -116,6 +116,10 @@ pub(crate) enum JsStringKind {
 
     /// A static string that is valid for `'static` lifetime.
     Static = 3,
+
+    /// HIWAVE PATCH (append-buffer): a range of a shared buffer with room at its ends. See
+    /// [`vtable::growable`].
+    Growable = 4,
 }
 
 /// A Latin1 or UTF-16–encoded, reference counted, immutable string.
@@ -647,7 +651,10 @@ impl JsString {
             }
             full_count = sum;
         }
-        work::joined(strings, full_count, if latin1_encoding { 1 } else { 2 });
+        let unit = if latin1_encoding { 1 } else { 2 };
+        work::joined(full_count, full_count * unit, || {
+            strings.iter().map(JsStr::len).max().unwrap_or(0) * unit
+        });
 
         let (ptr, data_offset) = if latin1_encoding {
             let p = SequenceString::<Latin1>::allocate(full_count);
@@ -706,6 +713,35 @@ impl JsString {
         };
 
         StaticJsStrings::get_string(&string.as_str()).unwrap_or(string)
+    }
+
+    /// HIWAVE PATCH (append-buffer): creates a new [`JsString`] from the concatenation of every element
+    /// of `strings`. Unlike [`JsString::concat_array`] it is given the strings themselves, so a long
+    /// one can be extended without copying it again.
+    #[inline]
+    #[must_use]
+    pub fn concat_strings<S: std::borrow::Borrow<JsString>>(strings: &[S]) -> Self {
+        // A static string is found only among short ones (`concat_array` looks).
+        static_assertions::const_assert!(LONG_RESULT > common::MAX_STATIC_LENGTH);
+        let mut total = 0usize;
+        for string in strings {
+            let Some(sum) = total.checked_add(string.borrow().len()) else {
+                alloc_overflow()
+            };
+            total = sum;
+        }
+        if total >= LONG_RESULT {
+            return vtable::growable::concat(strings, total);
+        }
+        match strings {
+            [x, y] => Self::concat(x.borrow().as_str(), y.borrow().as_str()),
+            _ => Self::concat_array(
+                &strings
+                    .iter()
+                    .map(|s| s.borrow().as_str())
+                    .collect::<Vec<_>>(),
+            ),
+        }
     }
 
     /// Creates a new [`JsString`] from `data`, without checking if the string is in the interner.
