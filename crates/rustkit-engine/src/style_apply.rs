@@ -746,6 +746,21 @@ impl layout_ctx::LayoutCtx {
                     style.flex_basis = basis;
                 }
             }
+            // One of each at most, in any order; an omitted half is its initial value.
+            "flex-flow" => {
+                let (mut direction, mut wrap) = (None, None);
+                for token in value.to_ascii_lowercase().split_whitespace() {
+                    match token {
+                        "row" | "row-reverse" | "column" | "column-reverse" if direction.is_none() => {
+                            direction = Some(token.to_string());
+                        }
+                        "nowrap" | "wrap" | "wrap-reverse" if wrap.is_none() => wrap = Some(token.to_string()),
+                        _ => return,
+                    }
+                }
+                self.apply_style_property(style, "flex-direction", direction.as_deref().unwrap_or("row"));
+                self.apply_style_property(style, "flex-wrap", wrap.as_deref().unwrap_or("nowrap"));
+            }
             "flex-direction" => {
                 style.flex_direction = match value.trim() {
                     "row" => rustkit_css::FlexDirection::Row,
@@ -1920,6 +1935,10 @@ impl layout_ctx::LayoutCtx {
             "-webkit-box-flex" => style.webkit_box_flex = 0.0,
             "-webkit-box-ordinal-group" => style.webkit_box_ordinal = 0,
             "-webkit-line-clamp" => style.webkit_line_clamp = None,
+            "flex-flow" => {
+                style.flex_direction = Default::default();
+                style.flex_wrap = Default::default();
+            }
             "opacity" => style.opacity = 1.0,
             "clip-path" | "-webkit-clip-path" => style.clip_path.clear(),
             "clip" => style.clip = None,

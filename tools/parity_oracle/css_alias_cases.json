@@ -637,6 +637,36 @@
    "html": "<!doctype html><style>@-webkit-keyframes k{from{-webkit-transform:scale(1)}to{-webkit-transform:scale(3)}}#a{width:9px;height:9px;-webkit-animation:k 1s linear -500ms paused}</style><div id=a></div>",
    "js": "getComputedStyle(document.getElementById('a')).transform",
    "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "sheet flex-flow:wrap column",
+   "html": "<!doctype html><style>#a{flex-flow:wrap column}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return s.flexDirection+' '+s.flexWrap})()",
+   "chrome": "column wrap"
+  },
+  {
+   "name": "sheet flex-flow:column-reverse",
+   "html": "<!doctype html><style>#a{flex-flow:column-reverse}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return s.flexDirection+' '+s.flexWrap})()",
+   "chrome": "column-reverse nowrap"
+  },
+  {
+   "name": "sheet flex-flow:wrap wrap",
+   "html": "<!doctype html><style>#a{flex-flow:wrap wrap}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return s.flexDirection+' '+s.flexWrap})()",
+   "chrome": "row nowrap"
+  },
+  {
+   "name": "sheet -webkit-flex-flow:row-reverse wrap-reverse",
+   "html": "<!doctype html><style>#a{-webkit-flex-flow:row-reverse wrap-reverse}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return s.flexDirection+' '+s.flexWrap})()",
+   "chrome": "row-reverse wrap-reverse"
+  },
+  {
+   "name": "sheet flex-flow:column wrap;flex-flow:initial",
+   "html": "<!doctype html><style>#a{flex-flow:column wrap;flex-flow:initial}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return s.flexDirection+' '+s.flexWrap})()",
+   "chrome": "row nowrap"
   }
  ]
 }
