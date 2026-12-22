@@ -1,0 +1,173 @@
+{
+ "div_100": {
+  "elements": 100,
+  "depth": 100,
+  "at_depth": 1,
+  "text_parent_depth": 100,
+  "text_parent_children": 2,
+  "comment_parent_depth": 100,
+  "after_depth": 1
+ },
+ "div_509": {
+  "elements": 509,
+  "depth": 509,
+  "at_depth": 1,
+  "text_parent_depth": 509,
+  "text_parent_children": 2,
+  "comment_parent_depth": 509,
+  "after_depth": 1
+ },
+ "div_510": {
+  "elements": 510,
+  "depth": 510,
+  "at_depth": 1,
+  "text_parent_depth": 510,
+  "text_parent_children": 2,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "div_511": {
+  "elements": 511,
+  "depth": 511,
+  "at_depth": 1,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "div_512": {
+  "elements": 512,
+  "depth": 511,
+  "at_depth": 2,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "div_513": {
+  "elements": 513,
+  "depth": 511,
+  "at_depth": 3,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "div_600": {
+  "elements": 600,
+  "depth": 511,
+  "at_depth": 90,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "div_5000": {
+  "elements": 5000,
+  "depth": 511,
+  "at_depth": 4490,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "span_600": {
+  "elements": 600,
+  "depth": 511,
+  "at_depth": 90,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "bold_600": {
+  "elements": 600,
+  "depth": 511,
+  "at_depth": 90,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "list_300": {
+  "elements": 600,
+  "depth": 511,
+  "at_depth": 90,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "table_200": {
+  "elements": 800,
+  "depth": 511,
+  "at_depth": 290,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "mixed_250": {
+  "elements": 750,
+  "depth": 511,
+  "at_depth": 240,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 1
+ },
+ "unclosed_600": {
+  "elements": 600,
+  "depth": 511,
+  "at_depth": 90,
+  "text_parent_depth": 511,
+  "text_parent_children": 1,
+  "comment_parent_depth": 510,
+  "after_depth": 511
+ },
+ "inner_div_511": {
+  "elements": 511,
+  "depth": 511,
+  "at_depth": 1,
+  "text_parent_depth": 511,
+  "text_parent_children": 2,
+  "comment_parent_depth": 511,
+  "after_depth": 1
+ },
+ "inner_div_512": {
+  "elements": 512,
+  "depth": 512,
+  "at_depth": 1,
+  "text_parent_depth": 512,
+  "text_parent_children": 1,
+  "comment_parent_depth": 511,
+  "after_depth": 1
+ },
+ "inner_div_513": {
+  "elements": 513,
+  "depth": 512,
+  "at_depth": 2,
+  "text_parent_depth": 512,
+  "text_parent_children": 1,
+  "comment_parent_depth": 511,
+  "after_depth": 1
+ },
+ "inner_div_514": {
+  "elements": 514,
+  "depth": 512,
+  "at_depth": 3,
+  "text_parent_depth": 512,
+  "text_parent_children": 1,
+  "comment_parent_depth": 511,
+  "after_depth": 1
+ },
+ "inner_div_600": {
+  "elements": 600,
+  "depth": 512,
+  "at_depth": 89,
+  "text_parent_depth": 512,
+  "text_parent_children": 1,
+  "comment_parent_depth": 511,
+  "after_depth": 1
+ }
+}

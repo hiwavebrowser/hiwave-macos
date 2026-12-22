@@ -39,6 +39,7 @@ fn dump(nodes: &[Rc<Node>], depth: usize, out: &mut Vec<String>) {
                 }
                 dump(&node.children(), depth + 1 + inside, out);
             }
+            NodeType::ProcessingInstruction { target, data } => out.push(format!("{indent}<?{target} {data}>")),
             other => panic!("unexpected {other:?}"),
         }
     }

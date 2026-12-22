@@ -56,6 +56,10 @@ impl TreeSink for WriteSink {
         self.inner.create_comment(data).id
     }
 
+    fn create_processing_instruction(&mut self, target: String, data: String) -> NodeId {
+        self.inner.create_processing_instruction(target, data).id
+    }
+
     fn append(&mut self, parent: &NodeId, child: NodeId) {
         let (Some(to), Some(child)) = (self.node(parent), self.node(&child)) else { return };
         match self.edge(parent) {
