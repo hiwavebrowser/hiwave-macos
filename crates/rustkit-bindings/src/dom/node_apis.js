@@ -340,12 +340,21 @@
     var rectsOf = Element.prototype.getClientRects, styleOf = g.getComputedStyle;
     // HTML "being rendered", and visible.
     function isShown(el) {
+        // A canvas's fallback content is rendered, unseen, and its elements take the focus for the drawing. The
+        // engine gives it neither boxes nor styles: its own `hidden` and `style` say, and the canvas.
+        var canvas = el.parentElement && el.parentElement.closest('canvas');
+        if (canvas) {
+            for (var n = el; n !== canvas; n = n.parentElement) {
+                if (n.hasAttribute('hidden') || n.style && n.style.display === 'none') return false;
+            }
+            return isShown(canvas);
+        }
         if (!rectsOf.call(el).length && !isRendered(el)) return false;
         var visibility = styleOf.call(g, el).visibility;
         return visibility !== 'hidden' && visibility !== 'collapse';
     }
     // For an element without a box, which the engine also has for some that are rendered (an empty inline, a table
-    // column, an SVG shape, a canvas's fallback content): the styles at and above it say.
+    // column, an SVG shape): the styles at and above it say.
     var NEVER_RENDERED = 'defs, symbol, clipPath, mask, marker, pattern, linearGradient, radialGradient, datalist';
     var CONTENTS_NOT_RENDERED = 'select, video, audio, iframe, object';
     function isRendered(el) {

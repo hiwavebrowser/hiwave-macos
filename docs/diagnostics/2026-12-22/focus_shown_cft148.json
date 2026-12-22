@@ -42,6 +42,8 @@
   "area": "focused blur+focus",
   "area_unused": "plain ",
   "in_canvas": "focused blur+focus",
+  "hidden_in_canvas": "plain ",
+  "none_in_canvas": "plain ",
   "col": "focused blur+focus",
   "tr": "focused blur+focus",
   "g": "focused blur+focus",

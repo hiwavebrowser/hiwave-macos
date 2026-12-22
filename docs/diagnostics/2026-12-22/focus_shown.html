@@ -15,7 +15,7 @@
 <button id=disabled disabled>b</button><fieldset disabled><legend><button id=in_legend>b</button></legend><button id=in_fieldset>b</button><div id=tab_in_fieldset tabindex=0>t</div></fieldset>
 <select id=sel><option id=option tabindex=0>o</option></select><input id=file type=file><input id=hid type=hidden>
 <img id=mapimg usemap=#m width=20 height=20 src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="><map name=m><area id=area href=#a shape=rect coords=0,0,9,9></map><map name=unused><area id=area_unused href=#a></map>
-<canvas width=5 height=5><button id=in_canvas>b</button></canvas><table><colgroup><col id=col tabindex=0></colgroup><tr id=tr tabindex=0><td>t</table>
+<canvas width=5 height=5><button id=in_canvas>b</button><div hidden><button id=hidden_in_canvas>b</button></div><button id=none_in_canvas style="display:none">b</button></canvas><table><colgroup><col id=col tabindex=0></colgroup><tr id=tr tabindex=0><td>t</table>
 <svg width=10 height=10><g id=g tabindex=0></g><rect id=rect tabindex=0 width=5 height=5 /><defs><rect id=defs tabindex=0 width=5 height=5 /></defs></svg>
 <select id=zero_select class=zero></select><video id=zero_video class=zero controls></video><select id=none_select class=none></select><video id=none_video class=none controls></video><video controls><button id=in_video>b</button></video>
 <iframe id=frame></iframe><iframe id=zero_frame class=zero></iframe><iframe id=zero_attr_frame width=0 height=0 frameborder=0></iframe><iframe id=none_frame class=none></iframe><div class=vh><iframe id=vh_frame></iframe></div>
@@ -26,7 +26,7 @@ function run() {
   var out = {}, log = [];
   addEventListener('focus', function (e) { log.push('focus'); }, true); addEventListener('blur', function (e) { log.push('blur'); }, true);
   function ask(id, name) { var e = typeof id === 'string' ? document.getElementById(id) : id; document.getElementById('plain').focus(); log = []; e.focus(); out[name || id] = (document.activeElement === e ? 'focused' : document.activeElement.id || document.activeElement.localName) + ' ' + log.join('+'); }
-  'in_none tab_in_none tabneg_in_none self_none hidden_attr in_vh tab_in_vh vv_in_vh self_vh self_vc in_inert tab_in_inert self_inert closed_summary in_closed tab_in_closed open_summary in_open zero zero_div empty_div empty_span empty_link contents contents_button in_contents op off clip in_cv disabled in_legend in_fieldset tab_in_fieldset sel option file hid area area_unused in_canvas col tr g rect defs zero_select zero_video none_select none_video in_video frame zero_frame zero_attr_frame none_frame vh_frame para edit edit_none'.split(' ').forEach(function (id) { ask(id); });
+  'in_none tab_in_none tabneg_in_none self_none hidden_attr in_vh tab_in_vh vv_in_vh self_vh self_vc in_inert tab_in_inert self_inert closed_summary in_closed tab_in_closed open_summary in_open zero zero_div empty_div empty_span empty_link contents contents_button in_contents op off clip in_cv disabled in_legend in_fieldset tab_in_fieldset sel option file hid area area_unused in_canvas hidden_in_canvas none_in_canvas col tr g rect defs zero_select zero_video none_select none_video in_video frame zero_frame zero_attr_frame none_frame vh_frame para edit edit_none'.split(' ').forEach(function (id) { ask(id); });
   var $ = function (id) { return document.getElementById(id); };
   $('turn').style.display = 'block'; ask('in_turn', 'shown just before');
   $('turn_class').className = ''; ask('turn_class', 'class removed just before');
