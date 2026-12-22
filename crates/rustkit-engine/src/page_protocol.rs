@@ -786,7 +786,11 @@ impl EndpointSide {
                 self.visible = visible;
                 engine.set_page_hidden(self.view, !visible);
                 if shown {
-                    // VT2: nothing was painted while hidden; the first shown frame is current.
+                    // VT2: nothing was painted while hidden; the first shown frame is current, at
+                    // the size the window gave it meanwhile (a resize queued just before the show).
+                    if let Err(e) = engine.flush_pending_resize(self.view) {
+                        tracing::debug!(error = %e, "layout after a resize failed");
+                    }
                     if let Err(e) = engine.render_view(self.view) {
                         tracing::debug!(error = %e, "the frame on showing the page failed");
                     }
