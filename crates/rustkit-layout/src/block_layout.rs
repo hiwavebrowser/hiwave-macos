@@ -1194,6 +1194,7 @@ impl LayoutBox {
 
         // PRE-WRAP-NEWLINE-AT-INLINE-END: the inline before this child ended with a preserved
         // newline, so this child starts the next line box (`inline_ends_with_preserved_newline`).
+        let holds_absolute = self.is_abspos_containing_block();
         let mut break_after_inline = false;
         for (i, child) in self.children.iter_mut().enumerate() {
             if std::mem::take(&mut break_after_inline) {
@@ -1252,7 +1253,7 @@ impl LayoutBox {
                 let mut cb = self.dimensions.clone();
                 // A containing block hands down the width of its padding box, so the re-anchor
                 // need not lay the child out again.
-                if child.position == Position::Absolute && self.is_abspos_containing_block() {
+                if child.position == Position::Absolute && holds_absolute {
                     cb.content.width = self.dimensions.padding_box().width;
                 }
                 cb.content.height = cursor_y
