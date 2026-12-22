@@ -61,6 +61,7 @@ impl Engine {
         view.scrollbar_drag = None;
         view.scrollbar_pressed = None;
         view.pointer_capture = None;
+        view.pointer_captured = false;
         // A Space a focused button took clicks nothing: its keyup below is
         // not the user's.
         view.space_armed = None;

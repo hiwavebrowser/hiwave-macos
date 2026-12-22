@@ -329,7 +329,8 @@
       "C:pointermove:HTML@448,298",
       "C:mousemove:HTML@448,298"
      ],
-     "state": "f true BODY true  0 595"
+     "state": "f true BODY true  0 595",
+     "ours_state": "f true BODY true  0 0"
     },
     {
      "do": [
@@ -340,7 +341,8 @@
       "C:mouseup:HTML@448,298",
       "C:click:HTML@448,298"
      ],
-     "state": "f true BODY true  0 595"
+     "state": "f true BODY true  0 595",
+     "ours_state": "f true BODY true  0 0"
     },
     {
      "do": [
@@ -358,9 +360,11 @@
       "P:pointermove:BODY@501,400",
       "P:mousemove:BODY@501,400"
      ],
-     "state": "f true BODY true  0 595"
+     "state": "f true BODY true  0 595",
+     "ours_state": "f true BODY true  0 0"
     }
-   ]
+   ],
+   "note": "ours_state: Chrome scrolls the frame while a press is dragged past its edge; this engine does not, in a page or a frame."
   },
   {
    "name": "tab",

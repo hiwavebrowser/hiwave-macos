@@ -2346,6 +2346,8 @@ struct ViewState {
     pointer_capture: Option<(usize, f32, f32)>,
     /// The frame the pointer is in, likewise.
     pointer_frame: Option<(usize, f32, f32)>,
+    /// This view, a frame's, has the pointer from a press in it: a point outside it is its root element's.
+    pointer_captured: bool,
     /// A listener cancelled the wheel being routed.
     wheel_cancelled: bool,
     /// What the last wheel moved, while a run of wheels holds to it.
@@ -4347,6 +4349,7 @@ impl Engine {
             frame_load: None,
             pointer_capture: None,
             pointer_frame: None,
+            pointer_captured: false,
             wheel_cancelled: false,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
