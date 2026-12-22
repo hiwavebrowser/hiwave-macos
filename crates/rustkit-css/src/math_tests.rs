@@ -190,4 +190,14 @@ fn a_range_refuses_what_is_written_and_clamps_what_is_worked_out() {
     assert_eq!(parse_integer_value("calc(-2.5)"), Some(-2));
     assert_eq!(parse_integer_value("2.5"), None);
     assert_eq!(parse_integer_value("calc(infinity)"), Some(i32::MAX));
+
+/// Dividing is one rounding, not a multiplication by a rounded third: a grid of
+/// three columns must not come out a hair wider than its container.
+#[test]
+fn a_third_is_divided_once() {
+    for n in [3.0f32, 6.0, 7.0, 9.0, 11.0, 13.0] {
+        assert_eq!(parse_length(&format!("calc(100% / {n})")), Some(Length::Percent(100.0 / n)), "{n}");
+        let mixed = parse_length(&format!("calc((100% - 20px) / {n})")).and_then(|l| l.to_calc_sum()).expect("a sum");
+        assert_eq!((mixed.percent, mixed.px), (100.0 / n, -20.0 / n), "{n}");
+    }
 }
