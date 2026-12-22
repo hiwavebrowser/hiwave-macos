@@ -970,6 +970,9 @@ mod accessibility_tests;
 #[path = "tests/flex_abspos_static_position_tests.rs"]
 mod flex_abspos_static_position_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_cross_align_tests.rs"]
+mod flex_cross_align_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/mm_count_change_tests.rs"]
 mod mm_count_change_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1559,9 +1562,6 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/flex_cross_align_tests.rs"]
-mod flex_cross_align_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
