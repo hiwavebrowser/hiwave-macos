@@ -184,6 +184,25 @@ class LaunchProfile(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(app_pid, 0)
 
+    def test_a_sigterm_as_the_lock_is_taken_still_frees_it(self):
+        # R2: the SIGTERM handler goes in before the lock. A signal that lands just after the mkdir
+        # must still release the lock, not kill the job with the lock left behind.
+        import signal
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            lock = Path(t) / "realwindow.lock"
+            child = subprocess.run([sys.executable, "-c", (
+                "import os, signal, sys; sys.path.insert(0, %r); import launch_check as lc\n"
+                "from pathlib import Path\n"
+                "class P(type(Path())):\n"
+                "    def mkdir(self, *a, **k):\n"
+                "        super().mkdir(*a, **k)\n"
+                "        os.kill(os.getpid(), signal.SIGTERM)\n"
+                "with lc.holding(P(%r)):\n"
+                "    pass\n") % (str(REPO / "scripts/package"), str(lock))], capture_output=True, timeout=30)
+            self.assertFalse(lock.exists(), "the lock was released")
+            self.assertEqual(child.returncode, 128 + signal.SIGTERM, child.stderr)
+
     def test_the_launched_copy_has_its_own_bundle_id(self):
         # macOS keeps preferences and saved window state per bundle id in the real user's Library,
         # whatever HOME says: the check must not share an installed HiWave's.
