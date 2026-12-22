@@ -7,8 +7,9 @@ behind another or a minimised window: a Playwright probe read `visible` througho
 drives a plain Chrome for Testing: tab A opens, tab B is opened in front of it by a second
 launch, and A is brought back through the DevTools HTTP endpoint (`/json/activate`; AppleScript
 waits on an Automation prompt). Nothing is emulated: no DevTools session is attached to the page. A's page counts a 10 ms interval, a setTimeout(0)
-chain and rAF per second, logs visibilitychange against the window's focus and blur, and posts
-its record here once it has been shown again for 2 s. Once silent, once playing a WebAudio tone.
+chain, rAF, a MessageChannel chain and a postMessage chain per second, logs visibilitychange against the window's focus and blur, and posts
+its record here once it has been shown again for 2 s. Once silent, once playing a WebAudio tone, and once with A's window covered by another app's
+window instead of a tab.
 
 It opens real windows: run it only under the real-window lock (the serial queue), with the
 machine idle. It kills only the Chrome it started.
@@ -29,7 +30,8 @@ import time
 
 PAGE = """<!doctype html><title>%(name)s</title><body style="background:%(bg)s"><script>
 const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
-const rec = { vis: [], order: [], interval: [], chain: [], raf: [] };
+const rec = { vis: [], order: [], interval: [], chain: [], raf: [], mc: {}, pm: {} };
+const bump = (o) => { const b = Math.floor(now() / 100); o[b] = (o[b] || 0) + 1; };
 document.addEventListener('visibilitychange', () => {
   rec.vis.push([now(), document.visibilityState]);
   rec.order.push([now(), 'visibilitychange:' + document.visibilityState]);
@@ -46,6 +48,12 @@ if (%(main)s) {
   setInterval(() => rec.interval.push(now()), 10);
   (function chain() { rec.chain.push(now()); setTimeout(chain, 0); })();
   (function frame() { rec.raf.push(now()); requestAnimationFrame(frame); })();
+  // Message tasks: a MessageChannel chain (React's scheduler) and a window.postMessage chain.
+  const ch = new MessageChannel();
+  ch.port1.onmessage = () => { bump(rec.mc); ch.port2.postMessage(0); };
+  ch.port2.postMessage(0);
+  addEventListener('message', (e) => { if (e.data === 'pm') { bump(rec.pm); postMessage('pm', '*'); } });
+  postMessage('pm', '*');
   if (location.search.includes('tone')) {
     const ac = new AudioContext(), osc = ac.createOscillator(), gain = ac.createGain();
     gain.gain.value = 0.02; osc.connect(gain).connect(ac.destination); osc.start();
@@ -101,7 +109,58 @@ def summarise(rec):
                   "hidden_per_s": per_second(rec[k], hide, show),
                   "shown_after_per_s": per_second(rec[k], show, show + 2000),
                   "first_after_show_ms": next((x - show for x in rec[k] if x >= show), None)}
+    for k in ("mc", "pm"):
+        # Counted in 100 ms buckets in the page (a message chain runs too often to log each run).
+        buckets = {int(b): n for b, n in rec[k].items()}
+
+        def per_s(start, end):
+            out_s, t = [], start
+            while t + 1000 <= end:
+                out_s.append(sum(n for b, n in buckets.items() if t <= b * 100 < t + 1000))
+                t += 1000
+            return out_s
+        out[k] = {"shown_before_per_s": per_s(max(0, hide - 2000), hide), "hidden_per_s": per_s(hide, show),
+                  "shown_after_per_s": per_s(show, show + 2000)}
     return out
+
+
+def run_covered(chrome, port, hide_s):
+    """Tab A's window covered by another app's window (a second Chrome with its own profile) for
+    `hide_s`, then uncovered: whether Chrome counts an occluded window as hidden."""
+    RECORDS.clear()
+    profiles = [tempfile.mkdtemp(prefix="hidden-tab-oracle-"), tempfile.mkdtemp(prefix="hidden-tab-cover-")]
+    base = "http://127.0.0.1:%d" % port
+    common = ["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"]
+    a = subprocess.Popen([chrome, "--user-data-dir=" + profiles[0], "--window-position=200,200",
+                          "--window-size=800,600"] + common + [base + "/a?covered"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cover = None
+    try:
+        time.sleep(5)
+        cover = subprocess.Popen([chrome, "--user-data-dir=" + profiles[1], "--window-position=0,0",
+                                  "--window-size=1400,1100"] + common + [base + "/b"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(hide_s)
+        cover.terminate()
+        cover.wait(10)
+        cover = None
+        end = time.time() + 10
+        while not RECORDS and time.time() < end:
+            time.sleep(0.2)
+        if RECORDS:
+            return summarise(RECORDS[0])
+        return {"error": "A posted nothing: Chrome never reported the covered window hidden"}
+    finally:
+        for proc in (cover, a):
+            if proc is None:
+                continue
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        for profile in profiles:
+            shutil.rmtree(profile, ignore_errors=True)
 
 
 def run(chrome, port, hide_s, tone):
@@ -150,7 +209,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     out = {"chrome": version, "hide_s": a.hide_s, "silent": run(a.chrome, port, a.hide_s, False),
-           "audible": run(a.chrome, port, a.hide_s, True)}
+           "audible": run(a.chrome, port, a.hide_s, True), "covered": run_covered(a.chrome, port, a.hide_s)}
     print(json.dumps(out, indent=1))
     server.shutdown()
     return 0
