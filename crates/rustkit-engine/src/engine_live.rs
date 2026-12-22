@@ -580,6 +580,20 @@ impl Engine {
         out
     }
 
+    /// Deliver the generated image's result before the child window and
+    /// parent iframe load handlers can read its dimensions.
+    fn finish_frame_load(&mut self, fid: EngineViewId, is_image: bool) {
+        let events = is_image.then(|| self.image_events_due(fid, false).1);
+        if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.live_bindings()) {
+            let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded");
+            let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded");
+            if let Some(events) = events {
+                Self::fire_image_events(child, &events);
+            }
+            let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
+        }
+    }
+
     pub(crate) async fn drive_frames(&mut self, id: EngineViewId) {
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);
@@ -598,7 +612,7 @@ impl Engine {
             let requests = parent.take_frame_requests();
             let out = (requests, view.doc.url.clone(), view.doc.script_policy.clone());
             for fid in stale {
-                self.views.remove(&fid);
+                self.remove_view_tree(fid);
             }
             out
         };
@@ -665,6 +679,7 @@ impl Engine {
             // it is the blank document plus what script wrote into it since
             // the insertion, and `document.write` already ran those scripts.
             let was_adopted = adopted.is_some();
+            let mut image = None;
             let (child, document, target, width, height) = if let Some((child, (width, height))) = adopted {
                 let document = child.document();
                 let held = parent_of(self, id).is_some_and(|parent| parent.frame_holds_window(request.node));
@@ -679,6 +694,7 @@ impl Engine {
             // The document's URL is the response's, after redirects; it is
             // same-origin only when every URL of the chain is the page's
             // origin (one that left and came back is not).
+            let mut image_response = None;
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
@@ -705,6 +721,10 @@ impl Engine {
                             continue;
                         }
                         let text = if kind.needs_text() { kind.text(&headers, &body) } else { String::new() };
+                        if kind == DocumentType::Image {
+                            // All hops have already been checked against the page origin.
+                            image_response = Some((headers, body));
+                        }
                         (kind.markup(text, &url), url)
                     }
                     Ok(response) => (String::new(), response.url.clone()),
@@ -727,6 +747,15 @@ impl Engine {
                 continue;
             };
             let document = Rc::new(document);
+            if let Some((headers, body)) = image_response {
+                match self.decode_image_document(id, &document, &target, &headers, body, Vec::new()).await {
+                    Ok(decoded) => image = Some(decoded),
+                    Err(error) => {
+                        debug!(?error, "frames: could not set up the image document");
+                        continue;
+                    }
+                }
+            }
             let Some((child, (width, height))) = parent_of(self, id).and_then(|parent| {
                 let child = parent.new_child().ok()?;
                 Some((child, parent.frame_size(request.node)))
@@ -779,19 +808,14 @@ impl Engine {
             // look inside a shadow tree), the microtask cap, and the view's
             // interrupt word, so a stop reaches a script running in a frame.
             child.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            let lay = self.views.get(&fid).map(|view| view.lay.clone());
-            child.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
+            self.install_selector_matcher(fid, &child);
             if let Some(control) = self.views.get(&id).map(|view| view.control.clone()) {
                 child.set_view_control(Some(control));
             }
             self.attach_editing(fid, &child);
+            let is_image = image.is_some();
             if let Some(frame) = self.views.get_mut(&fid) {
+                if let Some(image) = image { frame.lay.install_image_document(image); }
                 frame.canvases = Some(child.canvas_source());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
@@ -928,11 +952,7 @@ impl Engine {
             if let Err(e) = self.relayout_for(fid, RelayoutCause::InitialLoad) {
                 debug!(error = %e, "frames: the frame's first layout failed");
             }
-            if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.live_bindings()) {
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded");
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded");
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
-            }
+            self.finish_frame_load(fid, is_image);
             if let Some(view) = self.views.get_mut(&id) {
                 view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
             }
@@ -1045,7 +1065,7 @@ impl Engine {
     /// offscreen view goes, and its realm with it.
     pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
-        let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
+        let child = self.remove_view_tree(frame.view).and_then(|mut v| v.doc.bindings.take());
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }

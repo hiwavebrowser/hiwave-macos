@@ -933,6 +933,9 @@ impl Engine {
                 }
             }
             match &mut cmd {
+                // A broken image has no pixels. Joining "" against the base
+                // URL can accidentally paint a cached copy of the page itself.
+                rustkit_layout::DisplayCommand::Image { url, .. } if url.is_empty() => continue,
                 rustkit_layout::DisplayCommand::Image { url, .. }
                 | rustkit_layout::DisplayCommand::BackgroundImage { url, .. }
                 | rustkit_layout::DisplayCommand::MaskedColor { url, .. } => {

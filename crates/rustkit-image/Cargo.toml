@@ -21,6 +21,7 @@ url = "2"
 
 # Caching
 lru = "0.12"
+rand.workspace = true
 
 # Logging
 tracing = "0.1"

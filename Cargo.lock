@@ -5508,6 +5508,7 @@ dependencies = [
  "base64",
  "futures",
  "lru",
+ "rand 0.8.5",
  "rustkit-codecs",
  "rustkit-image",
  "serde",

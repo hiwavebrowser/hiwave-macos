@@ -1254,6 +1254,7 @@ mod engine_script_flush;
 use engine_script_flush::*;
 mod engine_nav;
 mod engine_resources;
+mod image_document;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
@@ -2629,6 +2630,7 @@ impl ViewState {
         self.lay.tree_styles.borrow_mut().clear();
         self.lay.checked_states.borrow_mut().clear();
         self.lay.shown_images.borrow_mut().clear();
+        self.lay.image_document.borrow_mut().take();
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
         self.lay.select_popup.borrow_mut().take();
@@ -4469,12 +4471,31 @@ impl Engine {
         Ok(id)
     }
 
-    /// Destroy a view.
-    pub fn destroy_view(&mut self, id: EngineViewId) -> Result<(), EngineError> {
-        let view = self
-            .views
-            .remove(&id)
-            .ok_or(EngineError::ViewNotFound(id))?;
+    /// Release nested offscreen views before their parent, including an
+    /// old document's frames that have yet to reach the next live turn.
+    fn remove_view_tree(&mut self, id: EngineViewId) -> Option<ViewState> {
+        let root = self.views.get(&id)?;
+        let mut children: Vec<_> = root.frames.values().map(|f| (id, f.view)).collect();
+        let mut visited = 0;
+        while let Some(&(_, child)) = children.get(visited) {
+            if let Some(view) = self.views.get(&child) {
+                children.extend(view.frames.values().map(|f| (child, f.view)));
+            }
+            visited += 1;
+        }
+        for (parent, child) in children.into_iter().rev() {
+            let child = self.remove_view_state(child).and_then(|mut v| v.doc.bindings.take());
+            let parent = self.views.get(&parent).filter(|v| v.frames_nav == v.nav_id);
+            if let (Some(child), Some(parent)) = (child, parent.and_then(|v| v.doc.live_bindings())) {
+                parent.drop_child(child);
+            }
+        }
+        self.remove_view_state(id)
+    }
+
+    fn remove_view_state(&mut self, id: EngineViewId) -> Option<ViewState> {
+        let view = self.views.remove(&id)?;
+        view.lay.image_document.borrow_mut().take();
         self.lctx.image_manager.forget_view(id.0);
         self.page_commits.remove(&id);
         forget_load_stop(id);
@@ -4483,7 +4504,12 @@ impl Engine {
         let mut svgs = self.lctx.svg_cache.borrow_mut();
         view.lay.svg_transient_keys.take().iter().for_each(|key| drop(svgs.remove(key)));
         drop(svgs);
+        Some(view)
+    }
 
+    /// Destroy a view.
+    pub fn destroy_view(&mut self, id: EngineViewId) -> Result<(), EngineError> {
+        let view = self.remove_view_tree(id).ok_or(EngineError::ViewNotFound(id))?;
         if let Some(presenter) = self.presenter.as_mut() {
             presenter.destroy_view(id, view.viewhost_id);
         }

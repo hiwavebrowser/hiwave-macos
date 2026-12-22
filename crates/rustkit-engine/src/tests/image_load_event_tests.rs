@@ -28,6 +28,9 @@ const B: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
 const A_DATA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAKElEQVR4nO3NMQEAAAwCINPaP4IxtgMKkB6JWCwWi8VisVgsFov/xgPgw5qsBw4nKgAAAABJRU5ErkJggg==";
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12"><rect width="24" height="12"/></svg>"#;
 
+#[path = "image_document_tests.rs"]
+mod image_document_tests;
+
 const HARNESS: &str = "<script>var L=[];\
     function st(i){return '{'+[i.complete,i.naturalWidth,i.naturalHeight,(i.currentSrc||'').replace(location.origin,'').slice(0,24)].join(',')+'}';}\
     function ev(t,i){L.push(t+(i?st(i):''));}\

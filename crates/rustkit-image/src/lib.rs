@@ -23,6 +23,8 @@ use url::Url;
 pub mod cache;
 pub mod decode;
 pub mod decode_pool;
+mod document;
+pub use document::{is_document_key, DocumentImage};
 pub mod loader;
 
 pub use cache::*;
@@ -317,6 +319,8 @@ impl ImageRequest {
 
 /// The main image manager that handles loading and caching
 pub struct ImageManager {
+    /// Live image documents have their own lifetime, independent of the URL cache.
+    documents: RwLock<HashMap<Url, Arc<LoadedImage>>>,
     /// Memory cache for decoded images
     cache: Arc<RwLock<ImageCache>>,
 
@@ -349,6 +353,7 @@ impl ImageManager {
         let (request_tx, _request_rx) = mpsc::channel::<ImageRequest>(100);
 
         Self {
+            documents: RwLock::new(HashMap::new()),
             cache: Arc::new(RwLock::new(ImageCache::new(100))),
             pending: Arc::new(RwLock::new(HashMap::new())),
             request_tx,
@@ -481,6 +486,17 @@ impl ImageManager {
         body: Vec<u8>,
         nav: DecodeNav,
     ) -> ImageResult<Arc<LoadedImage>> {
+        let decoded = self.decode_response(url, content_type, body, nav).await?;
+        Ok(self.keep_decoded(url, content_type, decoded))
+    }
+
+    async fn decode_response(
+        &self,
+        url: &Url,
+        content_type: Option<&str>,
+        body: Vec<u8>,
+        nav: DecodeNav,
+    ) -> ImageResult<DecodedPixels> {
         if content_type.is_some_and(is_svg_content_type) {
             return Err(ImageError::Svg(String::from_utf8_lossy(&body).into_owned()));
         }
@@ -501,7 +517,7 @@ impl ImageManager {
             self.decode_pool.note_superseded();
             return Err(ImageError::Superseded);
         }
-        Ok(self.keep_decoded(url, content_type, decoded?))
+        decoded
     }
 
     fn keep_decoded(
@@ -675,11 +691,17 @@ impl ImageManager {
 
     /// Check if an image is cached
     pub fn is_cached(&self, url: &Url) -> bool {
+        if is_document_key(url.as_str()) {
+            return self.documents.read().is_ok_and(|docs| docs.contains_key(url));
+        }
         self.cache.read().unwrap().contains(url)
     }
 
     /// Get a cached image if available
     pub fn get_cached(&self, url: &Url) -> Option<Arc<LoadedImage>> {
+        if is_document_key(url.as_str()) {
+            return self.documents.read().ok()?.get(url).cloned();
+        }
         self.cache.read().unwrap().get(url)
     }
 

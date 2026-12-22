@@ -75,7 +75,14 @@ pub(crate) struct CanvasStore {
     /// element. Nothing script can write reaches this.
     pub(crate) loaded: HashMap<usize, LoadedImage>,
     /// The images patterns were made from, by the index script holds.
-    pattern_sources: Vec<LoadedImage>,
+    pattern_sources: Vec<PatternSource>,
+}
+
+struct PatternSource {
+    image: LoadedImage,
+    /// A document-owned source goes away on a source write. A pattern
+    /// keeps its pixels and the redirects used to check origin cleanliness.
+    snapshot: Option<(CanvasBitmap, Vec<url::Url>)>,
 }
 
 /// An `<img>`'s loaded resource: the response's URL and the image's own
@@ -86,6 +93,8 @@ pub(crate) struct LoadedImage {
     pub(crate) src: Option<String>,
     pub(crate) srcset: Option<String>,
     pub(crate) url: String,
+    /// Optional document-owned pixel key. Origin checks always use the public URL.
+    pub(crate) source: Option<Box<str>>,
     pub(crate) width: u32,
     pub(crate) height: u32,
 }
@@ -155,6 +164,18 @@ impl CanvasSource {
 }
 
 impl CanvasStore {
+    fn keep_pattern(&mut self, image: LoadedImage) -> usize {
+        if let Some(i) = self.pattern_sources.iter().position(|kept| kept.image == image) {
+            return i;
+        }
+        let snapshot = image.source.as_deref().and_then(|key| {
+            self.images.as_ref().and_then(|load| load(key, (0, 0)))
+        });
+        let index = self.pattern_sources.len();
+        self.pattern_sources.push(PatternSource { image, snapshot });
+        index
+    }
+
     /// A new document: its canvases start with no context. Not a paint:
     /// the new document gets a full layout and display list of its own, and
     /// a mark left here would list and present that same frame again at the
@@ -175,7 +196,9 @@ impl CanvasStore {
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.contexts.values().map(|c| c.recorded_bytes() + c.bitmap_bytes()).sum()
+        let snapshots = self.pattern_sources.iter().filter_map(|p| p.snapshot.as_ref())
+            .map(|(bitmap, _)| bitmap.width() as usize * bitmap.height() as usize * 4);
+        self.contexts.values().map(|c| c.recorded_bytes() + c.bitmap_bytes()).chain(snapshots).sum()
     }
 
     pub(crate) fn take_painted(&mut self) -> bool {
@@ -473,13 +496,7 @@ pub(crate) fn install(
                 if op == "imageSource" {
                     return JsValue::String(size);
                 }
-                let index = match store.pattern_sources.iter().position(|kept| *kept == image) {
-                    Some(index) => index,
-                    None => {
-                        store.pattern_sources.push(image);
-                        store.pattern_sources.len() - 1
-                    }
-                };
+                let index = store.keep_pattern(image);
                 return JsValue::String(format!("{size},{index}"));
             }
             if op == "create" {
@@ -551,13 +568,19 @@ pub(crate) fn install(
                 // An image source is ("image", the element's NodeId) for a
                 // draw and ("pattern", the index `imagePattern` gave) for a
                 // pattern: its URL is the engine's record, never an argument.
-                let image: Option<LoadedImage> = match (text(args, 3), args.get(4)) {
+                let mut snapshot = None;
+                let image = match (text(args, 3), args.get(4)) {
                     (Some("image"), Some(JsValue::Number(n))) if *n >= 0.0 && n.fract() == 0.0 => {
                         let element = *n as usize;
                         let now = h.borrow().img_sources(element);
-                        store.loaded.get(&element).filter(|image| now.as_ref().is_some_and(|(src, srcset)| image.src == *src && image.srcset == *srcset)).cloned()
+                        store.loaded.get(&element).filter(|image| now.as_ref().is_some_and(|(src, srcset)| image.src == *src && image.srcset == *srcset))
                     }
-                    (Some("pattern"), Some(JsValue::Number(n))) if *n >= 0.0 && n.fract() == 0.0 => store.pattern_sources.get(*n as usize).cloned(),
+                    (Some("pattern"), Some(JsValue::Number(n))) if *n >= 0.0 && n.fract() == 0.0 => {
+                        store.pattern_sources.get(*n as usize).map(|pattern| {
+                            snapshot = pattern.snapshot.as_ref();
+                            &pattern.image
+                        })
+                    }
                     _ => None,
                 };
                 let is_image = matches!(text(args, 3), Some("image" | "pattern"));
@@ -577,7 +600,7 @@ pub(crate) fn install(
                     },
                     _ => false,
                 };
-                let url = image.as_ref().map(|image| image.url.clone());
+                let url = image.map(|image| image.source.as_deref().unwrap_or(&image.url));
                 let found = match (text(args, 3), args.get(4)) {
                     (Some("canvas"), Some(JsValue::Number(n))) => {
                         let (w, hh) = store.contexts.get(&(*n as usize)).map(|c| (c.width, c.height)).unwrap_or((0, 0));
@@ -587,7 +610,7 @@ pub(crate) fn install(
                         })
                     }
                     (Some("image" | "pattern"), _) => {
-                        let url = url.as_deref().unwrap_or_default();
+                        let url = url.unwrap_or_default();
                         // drawImage: the size the whole image is drawn at, from
                         // the dest/source ratio and the transform's scale.
                         let size = match (op, number_list::<8>(text(args, 5)), number_list::<2>(text(args, 6))) {
@@ -601,7 +624,7 @@ pub(crate) fn install(
                             }
                             _ => (0, 0),
                         };
-                        let loaded = store.images.as_ref().and_then(|load| load(url, size));
+                        let loaded = snapshot.cloned().or_else(|| store.images.as_ref().and_then(|load| load(url, size)));
                         // Any response URL of another origin than the
                         // document's (a redirect through one) taints too.
                         if let Some((_, hops)) = &loaded {

@@ -2200,6 +2200,11 @@ impl layout_ctx::LayoutCtx {
             entry.wanted = src.to_string();
         }
         entry.wanted_density = density;
+        // Keep the public selection for tree reuse. An explicit rewrite
+        // of the same URL may now select an ordinary cached subresource.
+        if let Some(doc) = lay.image_document.borrow().as_deref().filter(|doc| doc.matches(node, src)) {
+            return (doc.paint_key().to_owned(), density);
+        }
         if ready(src) {
             // Another element may have retried this URL successfully. A
             // broken element stays broken until its own source changes.

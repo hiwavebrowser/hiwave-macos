@@ -191,7 +191,7 @@ pub(crate) struct ImageSettlement {
 pub(crate) enum ImageEvent {
     /// The image is in: its own size, and the URL it came from (empty for
     /// a `data:` URL, which is the element's own `src`).
-    Load { node: usize, width: u32, height: u32, url: String },
+    Load { node: usize, width: u32, height: u32, url: String, source: Option<Box<str>> },
     /// Its load failed.
     Error { node: usize },
     /// The engine gave up on it: no event, a pending `decode()` resolves.
@@ -1109,6 +1109,7 @@ impl Engine {
         let mut offscreen: std::collections::HashSet<Url> =
             detached.iter().map(|(_, _, url)| url.clone()).filter(|url| !shown.contains(url)).collect();
         elements.extend(detached);
+        view.lay.skip_document_image(&mut elements);
         if !view.stopped_images.is_empty() {
             elements.retain(|(node, _, _)| !view.stopped_images.contains(node));
         }
@@ -1937,10 +1938,11 @@ impl Engine {
         let mut loaded = view.lay.loaded_images.borrow_mut();
         let mut failed = view.lay.failed_images.borrow_mut();
         for raw in writes {
+            let released = view.lay.release_image_document(raw);
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
             failed.deferred.remove(&raw);
-            if failed.heard.remove(&raw).is_some() || !failed.urls.is_empty() {
+            if failed.heard.remove(&raw).is_some() || released || !failed.urls.is_empty() {
                 failed.retries.insert(raw);
             }
             failed.nothing_heard.remove(&raw);
@@ -2036,7 +2038,10 @@ impl Engine {
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
-        for (node, _, url) in elements {
+        let image_document = view.lay.image_document.borrow();
+        for (node, _, original) in elements {
+            let doc = image_document.as_deref().filter(|doc| doc.matches(node, original.as_str()));
+            let url = doc.map_or(&original, |doc| doc.key());
             let name = url.to_string();
             // A different element retrying a shared URL must not revive
             // this element's broken request. A source write clears its mark.
@@ -2060,13 +2065,13 @@ impl Engine {
                 }
                 continue;
             }
-            if failed.urls.contains(&name) {
+            if doc.is_some_and(|doc| !doc.valid) || failed.urls.contains(&name) {
                 still_failed.insert(node);
                 failed.heard.insert(node, name);
                 events.push(ImageEvent::Error { node });
             } else if loaded.heard.get(&node) == Some(&layout_ctx::LoadedImages::key(&name)) {
                 still_loaded.insert(node);
-            } else if let Some((width, height)) = self.loaded_image_size(&url) {
+            } else if let Some((width, height)) = self.loaded_image_size(url) {
                 // IMG1: `naturalWidth`/`naturalHeight` are the density-
                 // corrected size (HTML §4.8.4.4): a 400px image picked for
                 // a 150px slot is 150 wide, a `2x` one half its pixels.
@@ -2086,8 +2091,9 @@ impl Engine {
                 loaded.heard.insert(node, layout_ctx::LoadedImages::key(&name));
                 // A `data:` URL is the element's own `src`: script reads
                 // it from there, and it is not sent a second time.
-                let url = if url.scheme() == "data" { String::new() } else { name };
-                events.push(ImageEvent::Load { node, width, height, url });
+                let source = doc.map(|doc| doc.key().as_str().into());
+                let url = if original.scheme() == "data" { String::new() } else { original.into() };
+                events.push(ImageEvent::Load { node, width, height, url, source });
             }
         }
         // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
@@ -2133,7 +2139,8 @@ impl Engine {
                 continue;
             }
             let _ = match event {
-                ImageEvent::Load { node, width, height, url } => bindings.fire_image_load(*node, *width, *height, url),
+                ImageEvent::Load { node, width, height, url, source } =>
+                    bindings.fire_image_load_with_source(*node, *width, *height, url, source.as_deref()),
                 ImageEvent::Error { node } => bindings.fire_image_error(*node),
                 ImageEvent::GaveUp { node } => bindings.fire_image_gave_up(*node),
             };

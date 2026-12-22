@@ -897,6 +897,8 @@ pub(crate) struct ViewLayout {
     /// ([`Self::failed_images`]) the old image goes, as in Chrome. Per view
     /// and cleared with the document, like the other NodeId tables.
     pub(crate) shown_images: RefCell<HashMap<usize, ImgSource>>,
+    /// Ownership of the generated image element's navigation response.
+    pub(crate) image_document: RefCell<Option<Box<crate::image_document::ImageDocument>>>,
     /// LAT9-r1: the image URLs of this document whose load has settled as
     /// failed, and which `<img>` elements have heard `error` for theirs.
     pub(crate) failed_images: RefCell<FailedImages>,

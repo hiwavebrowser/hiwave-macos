@@ -4707,13 +4707,23 @@ impl DomBindings {
     /// `load` fires at it (it does not bubble). Listener exceptions are
     /// queued, see [`Self::take_reported_errors`].
     pub fn fire_image_load(&self, node: usize, width: u32, height: u32, url: &str) -> Result<(), BindingError> {
+        self.fire_image_load_with_source(node, width, height, url, None)
+    }
+
+    /// A generated image document reads pixels by its private response key.
+    /// Scripts and origin checks still see the final navigation URL.
+    pub fn fire_image_load_with_source(
+        &self, node: usize, width: u32, height: u32, url: &str, source: Option<&str>,
+    ) -> Result<(), BindingError> {
         self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         // The engine's own record of the element's image, which a canvas
         // draws from (web_canvas.rs): kept before any listener runs.
         if let Some((src, srcset)) = self.dom_host.borrow().img_sources(node) {
             // No URL: a `data:` image, which is its own `src`.
             let url = if url.is_empty() { src.clone().unwrap_or_default() } else { url.to_string() };
-            self.canvases.borrow_mut().loaded.insert(node, web_canvas::LoadedImage { src, srcset, url, width, height });
+            self.canvases.borrow_mut().loaded.insert(node, web_canvas::LoadedImage {
+                src, srcset, url, width, height, source: source.map(Into::into),
+            });
         }
         // The URL is an argument, never script source (`fire_key_event`).
         self.runtime

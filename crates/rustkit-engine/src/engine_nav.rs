@@ -1,6 +1,21 @@
 use super::*;
 
 impl Engine {
+    pub(crate) fn install_selector_matcher(&self, id: EngineViewId, bindings: &DomBindings) {
+        // Script's `matches(':focus')` reads the view's focus as the
+        // cascade does (CH2.E22).
+        let lay = self.views.get(&id).map(|view| view.lay.clone());
+        bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
+            // Only a selector that names a focus pseudo-class reads it:
+            // a `querySelectorAll` of anything else clones nothing.
+            let _focus = lay
+                .as_ref()
+                .filter(|_| selector.contains(":focus"))
+                .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
+            SelectorMatcher.node_matches(node, selector, checked)
+        }));
+    }
+
     /// The default action of a click on a link: the URL to load, or `None`
     /// when there is nothing to load because the link was handled here. A
     /// URL that differs from the document's only in its fragment scrolls
@@ -766,6 +781,9 @@ impl Engine {
         let headers = response.headers.clone();
         let mut received = received;
         let mut shown = DocumentType::from_headers(&headers, |t| self.plays(t));
+        let hops = if matches!(shown, None | Some(DocumentType::Image)) {
+            response.redirect_chain.iter().map(|(from, _)| from.clone()).collect()
+        } else { Vec::new() };
         let mut response = Some(response);
         let mut body = None;
         if shown.is_none() || !status.is_success() {
@@ -896,6 +914,11 @@ impl Engine {
         drop(parsing);
         let document = Rc::new(document);
         load_phase("parse");
+        let image = if shown == DocumentType::Image {
+            let decode = self.decode_image_document(id, &document, &url, &headers, body, hops);
+            let Some(decoded) = watch.unless_cancelled(decode).await else { return Ok(()) };
+            Some(decoded?)
+        } else { None };
         // A cancel that arrived during the parse: the parsed document never
         // replaces the one the view shows.
         if self.nav_superseded(id, generation) {
@@ -925,6 +948,7 @@ impl Engine {
         view.header_referrer_policy = header_referrer_policy;
         view.http_status = Some(status.as_u16());
         view.reset_for_new_document();
+        if let Some(image) = image { view.lay.install_image_document(image); }
         // The commit: the interrupt word is this document's from here, and
         // a cancel now stops its script (M3b). Until this, a cancel ends
         // the load at its next await and leaves the shown page's script.
@@ -979,18 +1003,7 @@ impl Engine {
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
             bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            // Script's `matches(':focus')` reads the view's focus as the
-            // cascade does (CH2.E22).
-            let lay = self.views.get(&id).map(|view| view.lay.clone());
-            bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                // Only a selector that names a focus pseudo-class reads it:
-                // a `querySelectorAll` of anything else clones nothing.
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
+            self.install_selector_matcher(id, &bindings);
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
@@ -1540,18 +1553,7 @@ impl Engine {
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
             bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            // Script's `matches(':focus')` reads the view's focus as the
-            // cascade does (CH2.E22).
-            let lay = self.views.get(&id).map(|view| view.lay.clone());
-            bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                // Only a selector that names a focus pseudo-class reads it:
-                // a `querySelectorAll` of anything else clones nothing.
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
+            self.install_selector_matcher(id, &bindings);
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());

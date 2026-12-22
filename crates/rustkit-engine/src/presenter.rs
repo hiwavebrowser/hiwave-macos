@@ -917,7 +917,8 @@ impl Presenter {
         // positions relative to the original buffer.
         let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
         for (url, mask) in self.image_commands.sources(list) {
-            if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
+            if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)
+                || rustkit_image::is_document_key(url)) {
                 urls_seen.insert(url.as_str());
             }
 
@@ -985,7 +986,8 @@ impl Presenter {
         // every new bitmap has a key of its own.
         // So does a video's texture (its element or its player went).
         renderer.retain_images(|key| {
-            !(crate::canvas_paint::is_bitmap_key(key) || crate::media::is_video_key(key))
+            !(crate::canvas_paint::is_bitmap_key(key) || crate::media::is_video_key(key)
+                || rustkit_image::is_document_key(key))
                 || urls_seen.contains(key)
         });
 

@@ -71,7 +71,7 @@ impl DocumentType {
         }
     }
 
-    /// Whether the page shows the response's text; the others ask for the URL again themselves.
+    /// Whether rendering needs the response as text. Image documents use its original bytes.
     pub fn needs_text(self) -> bool {
         matches!(self, Self::Html | Self::Text | Self::Json)
     }
@@ -171,7 +171,7 @@ fn is_token(text: &str) -> bool {
 
 /// The response's type (Fetch "extract a MIME type"): the last one named, of several headers or of a list.
 /// `None` for no type, and for the ones that mean none.
-fn declared_type(headers: &HeaderMap) -> Option<String> {
+pub fn declared_type(headers: &HeaderMap) -> Option<String> {
     let named: Vec<String> = headers
         .get_all(header::CONTENT_TYPE)
         .iter()
