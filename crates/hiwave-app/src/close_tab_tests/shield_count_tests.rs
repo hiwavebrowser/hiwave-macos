@@ -36,10 +36,13 @@ fn server() -> String {
 }
 
 fn load(view: &RustKitView, url: &str) {
+    let _ = view.take_chrome_updates();
     view.wry_load_url(url).expect("load");
     let deadline = Instant::now() + Duration::from_secs(30);
-    while view.step_load() {
+    // The page is on the content thread: its load ends when the view reports so.
+    while view.take_chrome_updates().loading != Some(false) {
         assert!(Instant::now() < deadline, "the page did not load");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
