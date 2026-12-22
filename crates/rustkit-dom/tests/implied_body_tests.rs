@@ -39,3 +39,11 @@ fn a_fragment_in_a_head_makes_no_body() {
     let nodes = doc.parse_fragment("x<meta name=a>y", "head").unwrap();
     assert_eq!(nodes.iter().map(dump).collect::<Vec<_>>(), ["\"x\"", "meta", "\"y\""]);
 }
+
+/// `getElementById` answers the first element in tree order.
+#[test]
+fn the_first_of_two_elements_with_one_id_has_it() {
+    let doc = Document::parse_html("<p id=a></p><b id=a></b><b id=''></b>").unwrap();
+    assert_eq!(doc.get_element_by_id("a").unwrap().tag_name(), Some("p"));
+    assert!(doc.get_element_by_id("").is_none());
+}
