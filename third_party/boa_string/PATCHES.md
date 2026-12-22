@@ -18,15 +18,3 @@ never holds a slice.
 
 **Tests.** `crates/rustkit-js/tests/slice_chain.rs` (a string cut many times) and
 `a_slice_of_a_slice_holds_the_original` in `src/tests.rs`.
-
-## Patch: the bytes that joining strings copies are counted (`concat-work`)
-
-**Why.** Whether building a string is linear is a count of bytes, not a time.
-
-**What.** `src/work.rs`: `concat_work()`, this thread's joins, the bytes they wrote, and for results of
-256 code units or more the bytes of the longest piece, which an appending loop copies again each time.
-Off until `count_concat_work()`; while off, a join pays one relaxed load. The engine turns it
-on with its work counters (`RUSTKIT_WORK_COUNTERS=1`), adds a line to the vm-stats report, and
-`rustkit_js::string_join_bytes()` reads it.
-
-**Tests.** `a_join_counts_the_bytes_it_writes` in `src/tests.rs`.

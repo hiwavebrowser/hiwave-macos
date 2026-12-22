@@ -579,20 +579,3 @@ fn a_slice_of_a_slice_holds_the_original() {
     drop((base, first, second));
     assert_eq!(third, JsString::from("lo W"));
 }
-
-// HIWAVE PATCH (concat-work). Counts are per thread, and each test has its own.
-#[test]
-fn a_join_counts_the_bytes_it_writes() {
-    crate::count_concat_work();
-    let long = JsString::from("a".repeat(300));
-    let wide = JsString::from(&[0x3b1_u16, 0x3b2][..]);
-    let before = crate::concat_work();
-    let _ = JsString::concat(JsStr::latin1(b"ab"), JsStr::latin1(b"cde"));
-    let _ = JsString::concat(long.as_str(), JsStr::latin1(b"b"));
-    let _ = JsString::concat(long.as_str(), wide.as_str());
-    let after = crate::concat_work();
-    assert_eq!(after.joins - before.joins, 3);
-    assert_eq!(after.copied_bytes - before.copied_bytes, 5 + 301 + 604);
-    assert_eq!(after.long_joins - before.long_joins, 2);
-    assert_eq!(after.recopied_bytes - before.recopied_bytes, 300 + 600);
-}

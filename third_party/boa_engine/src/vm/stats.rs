@@ -151,19 +151,8 @@ pub(crate) fn counting() -> bool {
     // One cached read, as `enabled()` is: `Context::run` asks on every entry.
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = enabled() || std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| !v.is_empty() && v != "0");
-        if on {
-            boa_string::count_concat_work(); // HIWAVE PATCH (concat-work)
-        }
-        on
+        enabled() || std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| !v.is_empty() && v != "0")
     })
-}
-
-/// HIWAVE PATCH (concat-work): what joining strings has copied on this thread; `None` when the run
-/// loop does not count (`counting`).
-#[must_use]
-pub fn concat_work() -> Option<boa_string::ConcatWork> {
-    counting().then(boa_string::concat_work)
 }
 
 /// HIWAVE PATCH (work counters, P4): the opcodes this thread has run, wrapping; `None` when the
@@ -310,12 +299,6 @@ fn render(s: &Stats) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     let _ = writeln!(out, "vm stats: {} opcodes executed", s.total);
-    let c = boa_string::concat_work();
-    let _ = writeln!(
-        out,
-        "string joins: {}, {} bytes copied; {} with a result of {} units or more, {} bytes of their longest piece",
-        c.joins, c.copied_bytes, c.long_joins, boa_string::LONG_RESULT, c.recopied_bytes
-    );
     let mut ops: Vec<(u8, u64)> = s.ops.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (i as u8, *n)).collect();
     ops.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let _ = writeln!(out, "opcodes (top 40):");
