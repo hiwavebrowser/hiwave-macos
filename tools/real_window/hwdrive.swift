@@ -677,6 +677,30 @@ case "menu":
     usleep(200_000)
     emit(["menu": args[2], "item": args[3], "ax_error": Int(err.rawValue)], code: err == .success ? 0 : 2)
 
+case "minimize":
+    // `minimize <pid> 1|0`: minimise or restore the app's first window through Accessibility (the
+    // grant input already needs; no Apple Event, so no new permission prompt). Waits up to 2 s for
+    // the window server to show the window off or on screen.
+    guard args.count >= 3 else { emit(["error": "minimize needs 1 or 0"], code: 2) }
+    if !AXIsProcessTrusted() {
+        emit(["error": "no Accessibility grant (System Settings > Privacy & Security > Accessibility)"], code: 3)
+    }
+    let want = args[2] == "1"
+    let app = AXUIElementCreateApplication(pid)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+          let wins = value as? [AXUIElement], let win = wins.first
+    else { emit(["error": "no accessibility window for pid \(pid)"], code: 2) }
+    let err = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, (want ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    var onScreen = mainWindow(pid)?.onScreen
+    while err == .success, onScreen != !want, DispatchTime.now().uptimeNanoseconds < t0 + 2_000_000_000 {
+        usleep(5_000)
+        onScreen = mainWindow(pid)?.onScreen
+    }
+    let done = err == .success && onScreen == !want
+    emit(["minimized": want, "on_screen": onScreen.map { $0 as Any } ?? NSNull(), "ax_error": Int(err.rawValue)], code: done ? 0 : 2)
+
 case "resize":
     guard args.count >= 4 else { emit(["error": "resize needs w h"], code: 2) }
     if !AXIsProcessTrusted() {

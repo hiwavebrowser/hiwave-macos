@@ -26,13 +26,14 @@ use hiwave_core::types::TabId;
 use crate::webview_rustkit::ChromeUpdates;
 use crate::UnifiedContentWebView;
 
-/// `HIWAVE_VIEW_PER_TAB=1` (or true/on/yes). Off by default until VT7.
+/// HAND-TEST BUILD ONLY (branch handtest/real-tabs, never merged): on unless
+/// `HIWAVE_VIEW_PER_TAB=0` (or false/off/no).
 pub(crate) fn view_per_tab_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
-        matches!(
+        !matches!(
             std::env::var("HIWAVE_VIEW_PER_TAB").ok().as_deref(),
-            Some("1" | "true" | "on" | "yes")
+            Some("0" | "false" | "off" | "no")
         )
     })
 }

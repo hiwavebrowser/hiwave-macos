@@ -917,11 +917,17 @@ impl Engine {
                     child.set_module_base(page.as_str());
                 }
             }
+            // VT2: a frame made while its page is hidden starts hidden, with no event.
+            let hidden = self.views.get(&id).is_some_and(|v| v.page_hidden);
+            if hidden {
+                let _ = child.set_page_hidden(true, false);
+            }
             if let Some(frame) = self.views.get_mut(&fid) {
                 // The frame's first layout starts its animations: at the timeline's time now,
                 // not at the tree clock's zero, before the frame was made (TIMELINE2).
                 frame.doc.lay.animations.borrow_mut().clock_ms = child.animation_clock_ms();
                 frame.doc.bindings = Some(child);
+                frame.page_hidden = hidden;
             }
             if let Err(e) = self.relayout_for(fid, RelayoutCause::InitialLoad) {
                 debug!(error = %e, "frames: the frame's first layout failed");

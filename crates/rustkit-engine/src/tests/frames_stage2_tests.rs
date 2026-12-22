@@ -426,6 +426,39 @@ f.addEventListener('load', function () { loaded = true; });
     assert_eq!(page.js("[String(f.contentWindow), String(f.contentDocument), held.document.title].join()"), r#"String("null,null,child-title")"#);
 }
 
+/// VT2 (R2 on #2128): a page's frames are hidden and shown with it, each document hearing its
+/// own `visibilitychange`, and a frame made while the page is hidden starts hidden (HTML: a
+/// document's visibility is its top-level traversable's).
+#[test]
+fn a_pages_frames_are_hidden_and_shown_with_it() {
+    let page = "<!doctype html><body><iframe id=f src=/child.html></iframe><script>
+window.loaded = false; window.heard = 0;
+var f = document.getElementById('f');
+f.addEventListener('load', function () {
+  f.contentDocument.addEventListener('visibilitychange', function () { heard++; });
+  loaded = true;
+});
+</script></body>";
+    let mut page = Page::load(true, page);
+    page.turns_until("window.loaded", Duration::from_secs(5));
+    assert_eq!(page.js("[f.contentDocument.hidden, heard].join()"), r#"String("false,0")"#);
+    page.engine.set_page_hidden(page.view, true);
+    page.turns_until("false", Duration::from_millis(200));
+    assert_eq!(
+        page.js("[document.hidden, f.contentDocument.hidden, f.contentDocument.visibilityState, heard].join()"),
+        r#"String("true,true,hidden,1")"#
+    );
+    page.js("window.gl = false; window.g = document.createElement('iframe'); g.onload = function () { gl = true; }; g.src = '/other.html'; document.body.appendChild(g);");
+    page.turns_until("window.gl", Duration::from_secs(5));
+    assert_eq!(page.js("[gl, g.contentDocument.hidden].join()"), r#"String("true,true")"#, "made while hidden");
+    page.engine.set_page_hidden(page.view, false);
+    page.turns_until("false", Duration::from_millis(200));
+    assert_eq!(
+        page.js("[document.hidden, f.contentDocument.hidden, g.contentDocument.hidden, heard].join()"),
+        r#"String("false,false,false,2")"#
+    );
+}
+
 /// Off (the default), nothing changes: no request for the frame's
 /// document, `contentWindow` null, no `load`.
 #[test]

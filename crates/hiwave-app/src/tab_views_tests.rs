@@ -394,6 +394,256 @@ fn a_focused_field_keeps_the_focus_across_a_switch() {
     }
 }
 
+
+/// VT2 (section 5): a tab hidden behind another reads `document.hidden` and hears
+/// `visibilitychange`, once per change; shown again, the same back. A document loaded while its
+/// tab is hidden starts hidden, with no event.
+#[test]
+fn visibilitychange_fires() {
+    const VIS: &str = "<title>A</title><script>window.log = [];\
+         document.addEventListener('visibilitychange', function (e) {\
+           log.push(document.visibilityState + ':' + document.hidden + ':' + e.isTrusted);\
+         });</script>";
+    for mode in MODES {
+        let (a, b) = (TabId(9181), TabId(9182));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), VIS);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(read(&page_a, "document.visibilityState"), "visible", "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| !l.is_empty());
+        assert_eq!(log, "hidden:true:true", "{mode:?}: hidden tab A");
+        assert_eq!(read(&views.active_content(), "document.hidden"), "false", "{mode:?}: the shown tab");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("visible"));
+        assert_eq!(log, "hidden:true:true visible:false:true", "{mode:?}: shown again");
+
+        // A load in the hidden tab: the new document is hidden from its first script.
+        assert_eq!(views.activate(b, || None), Activation::Shown { load: false }, "{mode:?}");
+        load(&page_a, "<title>A2</title><script>window.first = document.visibilityState; window.log = [];\
+                       document.addEventListener('visibilitychange', function () { log.push('x'); });</script>");
+        assert_eq!(read(&page_a, "window.first"), "hidden", "{mode:?}");
+        assert_eq!(read(&page_a, "log.length"), "0", "{mode:?}: no event for the new document");
+    }
+}
+
+/// VT2: the events of a hide and a show come in Chrome 148's order
+/// (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`): hidden, the window's `blur` then
+/// `visibilitychange`; shown, `visibilitychange` then the window's `focus`.
+#[test]
+fn hide_and_show_events_come_in_chromes_order() {
+    const ORDER: &str = "<title>A</title><script>window.log = [];\
+         document.addEventListener('visibilitychange', function () { log.push('vis:' + document.visibilityState); });\
+         ['focus', 'blur'].forEach(function (t) {\
+           addEventListener(t, function (e) { if (e.target === window) log.push(t); });\
+         });</script>";
+    for mode in MODES {
+        let (a, b) = (TabId(9185), TabId(9186));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), ORDER);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("vis:hidden"));
+        assert_eq!(log, "blur vis:hidden", "{mode:?}: hidden");
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("focus"));
+        assert_eq!(log, "blur vis:hidden vis:visible focus", "{mode:?}: shown");
+    }
+}
+
+/// A page that counts its timers and animation frames, and changes its text on each interval.
+const COUNTS: &str = "<title>A</title><p id=t>0</p><script>\
+     window.ticks = 0; window.links = 0; window.frames = 0;\
+     setInterval(function () { ticks++; document.getElementById('t').textContent = ticks; }, 10);\
+     (function chain() { links++; setTimeout(chain, 0); })();\
+     (function frame() { frames++; requestAnimationFrame(frame); })();\
+     </script>";
+
+fn count(content: &UnifiedContentWebView, name: &str) -> u64 {
+    read(content, name).parse().unwrap_or(0)
+}
+
+/// VT2 (section 5): a hidden tab's timers wake about once a second (Chrome 148 on a real window:
+/// 1-3 runs a second, `docs/diagnostics/2026-12-21/hidden_tab_cft148.json`): a 10 ms interval and a `setTimeout(0)` chain each run at
+/// most once per wake while hidden, and at full rate again once shown. Content thread only: inline
+/// background pages get their turns from the window loop (section 5, inline mode).
+#[test]
+fn background_timers_throttled() {
+    let (a, b) = (TabId(9191), TabId(9192));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), COUNTS);
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    read_until(&page_a, "ticks", |t| t.parse::<u64>().unwrap_or(0) > 20);
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    // Let the hide land, then measure 3 s hidden.
+    std::thread::sleep(Duration::from_millis(300));
+    let (ticks, links) = (count(&page_a, "ticks"), count(&page_a, "links"));
+    std::thread::sleep(Duration::from_millis(3000));
+    let (ticks2, links2) = (count(&page_a, "ticks"), count(&page_a, "links"));
+    assert!(ticks2 - ticks <= 5, "a 10 ms interval ran {} times in 3 s hidden", ticks2 - ticks);
+    assert!(links2 - links <= 5, "a setTimeout(0) chain ran {} links in 3 s hidden", links2 - links);
+
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
+    std::thread::sleep(Duration::from_millis(300));
+    let ticks3 = count(&page_a, "ticks");
+    std::thread::sleep(Duration::from_millis(1000));
+    let shown = count(&page_a, "ticks") - ticks3;
+    assert!(shown >= 30, "shown again, the 10 ms interval ran only {shown} times in 1 s");
+}
+
+/// VT2 (section 5): a hidden tab runs no animation frame callbacks and publishes no frame, though
+/// its timers still change the page; shown again, the held callbacks run and a frame comes.
+#[test]
+fn background_no_raf_no_paint() {
+    let (a, b) = (TabId(9193), TabId(9194));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), COUNTS);
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    read_until(&page_a, "frames", |f| f.parse::<u64>().unwrap_or(0) > 5);
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    std::thread::sleep(Duration::from_millis(300));
+    let frames = count(&page_a, "frames");
+    let published = rk(&page_a).published_frame_for_test();
+    let ticks = count(&page_a, "ticks");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(count(&page_a, "ticks") > ticks, "the hidden page's timers still run");
+    assert_eq!(count(&page_a, "frames"), frames, "no animation frame ran while hidden");
+    assert_eq!(rk(&page_a).published_frame_for_test(), published, "no frame was published while hidden");
+
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
+    let after = read_until(&page_a, "frames", |f| f.parse::<u64>().unwrap_or(0) > frames);
+    assert!(after.parse::<u64>().unwrap_or(0) > frames, "shown again, the held frame callbacks ran");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rk(&page_a).published_frame_for_test() == published && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_ne!(rk(&page_a).published_frame_for_test(), published, "shown again, a frame was published");
+}
+
+/// VT2 (R2 on #2128): a message is a task, not a timer. A hidden tab's `MessageChannel` and
+/// `postMessage` chains keep running (React's scheduler drives its work through
+/// `MessageChannel`); Chrome 148 in `docs/diagnostics/2026-12-21/hidden_tab_cft148.json`
+/// ("mc", "pm").
+#[test]
+fn a_hidden_page_still_gets_its_messages() {
+    const MESSAGES: &str = "<title>A</title><script>window.mc = 0; window.pm = 0;\
+         var ch = new MessageChannel();\
+         ch.port1.onmessage = function () { mc++; ch.port2.postMessage(0); };\
+         ch.port2.postMessage(0);\
+         addEventListener('message', function (e) { if (e.data === 'pm') { pm++; postMessage('pm', '*'); } });\
+         postMessage('pm', '*');</script>";
+    let (a, b) = (TabId(9195), TabId(9196));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), MESSAGES);
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    read_until(&page_a, "mc", |n| n.parse::<u64>().unwrap_or(0) > 10);
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    read_until(&page_a, "document.hidden", |h| h == "true");
+    std::thread::sleep(Duration::from_millis(300));
+    let (mc, pm) = (count(&page_a, "mc"), count(&page_a, "pm"));
+    std::thread::sleep(Duration::from_millis(1000));
+    let (mc2, pm2) = (count(&page_a, "mc") - mc, count(&page_a, "pm") - pm);
+    assert!(mc2 >= 100, "hidden, a MessageChannel chain ran only {mc2} links in 1 s");
+    assert!(pm2 >= 100, "hidden, a postMessage chain ran only {pm2} links in 1 s");
+}
+
+/// VT2 (R2 on #2128): a hidden page's wake that runs out of time in one turn goes on in the
+/// next ones; its timers are not left for a later wake, a second apart each.
+#[test]
+fn a_busy_wake_finishes_its_timers() {
+    const BUSY: &str = "<title>A</title><script>window.done = 0;\
+         document.addEventListener('visibilitychange', function () {\
+           if (!document.hidden) return;\
+           for (var i = 0; i < 30; i++) setTimeout(function () {\
+             var end = performance.now() + 20; while (performance.now() < end) {} done++;\
+           }, 0);\
+         });</script>";
+    let (a, b) = (TabId(9197), TabId(9198));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), BUSY);
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(3000);
+    while count(&page_a, "done") < 30 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let done = count(&page_a, "done");
+    assert_eq!(done, 30, "a hidden page's wake ran {done} of 30 busy timers in 3 s");
+}
+
+/// VT2 (R2 on #2128): with view per tab off, a minimised window's page is hidden as in Chrome:
+/// `document.hidden`, timers on 1 s wakes, no animation frame or paint. Restored, it paints at
+/// once and its timers run at full rate again. Sound is not paused by hiding
+/// (`a_hidden_page_playing_sound_keeps_its_timers`), and downloads are not the page's.
+#[test]
+fn with_the_flag_off_a_minimised_window_hides_its_page() {
+    let content = make(Mode::ContentThread);
+    let views = TabViews::new(false, Some(TabId(9199)), Arc::clone(&content));
+    assert!(!views.per_tab());
+    load(&content, COUNTS);
+    read_until(&content, "frames", |f| f.parse::<u64>().unwrap_or(0) > 5);
+    assert!(rk(&content).set_page_visible(false), "minimised");
+    assert_eq!(read_until(&content, "document.hidden", |h| h == "true"), "true");
+    std::thread::sleep(Duration::from_millis(300));
+    let (ticks, frames) = (count(&content, "ticks"), count(&content, "frames"));
+    let published = rk(&content).published_frame_for_test();
+    std::thread::sleep(Duration::from_millis(2000));
+    let hidden_ticks = count(&content, "ticks") - ticks;
+    assert!(hidden_ticks <= 4, "minimised, a 10 ms interval ran {hidden_ticks} times in 2 s");
+    assert_eq!(count(&content, "frames"), frames, "no animation frame while minimised");
+    assert_eq!(rk(&content).published_frame_for_test(), published, "no frame published while minimised");
+
+    assert!(rk(&content).set_page_visible(true), "restored");
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while rk(&content).published_frame_for_test() == published && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(rk(&content).published_frame_for_test(), published, "restored, a frame within 500 ms");
+    std::thread::sleep(Duration::from_millis(200));
+    let ticks = count(&content, "ticks");
+    std::thread::sleep(Duration::from_millis(1000));
+    let shown = count(&content, "ticks") - ticks;
+    assert!(shown >= 30, "restored, the 10 ms interval ran only {shown} times in 1 s");
+}
+
+/// VT2 (R2 on #2128): a page whose window was resized while it was hidden is shown at the new
+/// size: the first frame after showing is laid out for it, not for the old one.
+#[test]
+fn a_page_resized_while_hidden_shows_at_its_new_size() {
+    let (a, b) = (TabId(9200), TabId(9201));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), &page("A"));
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    let deadline = Instant::now() + WAIT;
+    while rk(&page_a).published_size_for_test() != Some((800, 600)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(rk(&page_a).published_size_for_test(), Some((800, 600)));
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    read_until(&page_a, "document.hidden", |h| h == "true");
+    rk(&page_a).set_bounds_internal(Bounds::new(0, 0, 1000, 700)).expect("resize");
+    std::thread::sleep(Duration::from_millis(300));
+    let published = rk(&page_a).published_frame_for_test();
+
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while rk(&page_a).published_frame_for_test() == published && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(rk(&page_a).published_frame_for_test(), published, "shown, a frame within 500 ms");
+    assert_eq!(rk(&page_a).published_size_for_test(), Some((1000, 700)), "the first shown frame is at the new size");
+}
+
 fn page_a_compose(page_a: &UnifiedContentWebView) {
     let view = rk(page_a);
     view.read_for_test("document.getElementById('f').focus()");

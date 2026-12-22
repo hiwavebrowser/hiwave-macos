@@ -1451,6 +1451,15 @@ impl Engine {
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }
+        // VT2: a page playing sound keeps full-rate timers while hidden.
+        let audible = view.media.audible();
+        if audible != view.page_audible {
+            if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
+                if bindings.set_page_audible(audible).is_ok() {
+                    view.page_audible = audible;
+                }
+            }
+        }
         // A playing element's position moved with no event: pushed so its getters read
         // it (taken before the events, which carry their own state).
         let quiet = view.media.take_quiet_states();
