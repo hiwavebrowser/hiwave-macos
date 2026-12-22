@@ -86,6 +86,49 @@ fn property_names_read_and_write_through_every_declaration() {
     );
 }
 
+/// R2: a frozen declaration, or one holding a non-configurable property of its own, answers as its target
+/// does instead of breaking a Proxy invariant (a TypeError from hasOwnProperty, Object.keys or
+/// Object.freeze). Develop did not throw, and frameworks freeze objects.
+#[test]
+fn frozen_or_pinned_declarations_do_not_throw() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var a = document.getElementById('d').style, b = document.body.style, r = []; \
+              function t(f) { try { r.push(String(f())); } catch (e) { r.push('THREW ' + e.name); } } \
+              t(function () { Object.defineProperty(a, 'x', { value: 1, enumerable: true }); \
+                              Object.defineProperty(a, 'transform', { value: 2, enumerable: true }); return 'ok'; }); \
+              t(function () { return [a.hasOwnProperty('transform'), a.hasOwnProperty('x'), a.hasOwnProperty('color'), a.transform].join('/'); }); \
+              t(function () { var k = Object.keys(a); \
+                              return [k.indexOf('x') >= 0, k.filter(function (n) { return n === 'transform'; }).length, k.indexOf('color') >= 0].join('/'); }); \
+              t(function () { Object.freeze(b); return Object.isFrozen(b); }); \
+              t(function () { return [Object.keys(b).length, b.hasOwnProperty('color'), 'color' in b, '0' in b].join('/'); }); \
+              r.join('|')";
+    assert_eq!(answer(&page, js), "ok|true/true/true/2|true/1/true|true|0/false/true/false");
+}
+
+/// R2: `cssFloat` is an attribute of the prototype, not an own property of a declaration (Chromium's
+/// own names leave it out, style_in_cases.json `inline own names include dashed`).
+#[test]
+fn css_float_is_the_prototypes() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), \
+              r = document.getElementById('st').sheet.cssRules[0].style; \
+              [s.hasOwnProperty('cssFloat'), 'cssFloat' in s, c.hasOwnProperty('cssFloat'), 'cssFloat' in c, \
+               r.hasOwnProperty('cssFloat'), 'cssFloat' in r, Object.keys(s).indexOf('cssFloat'), \
+               CSSStyleDeclaration.prototype.hasOwnProperty('cssFloat')].join()";
+    assert_eq!(answer(&page, js), "false,true,false,true,false,true,-1,true");
+}
+
+/// R2: listing a computed declaration's keys reads no value: a name's descriptor there is an accessor,
+/// so `Object.keys(getComputedStyle(el))` does not compute every property (see READS for its cost).
+#[test]
+fn listing_computed_keys_reads_no_value() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var c = getComputedStyle(document.getElementById('d')), k = Object.keys(c), \
+              d = Object.getOwnPropertyDescriptor(c, 'color'); \
+              [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get(), c.color].join()";
+    assert_eq!(answer(&page, js), "true,function,false,true,rgb(0, 0, 255),rgb(0, 0, 255)");
+}
+
 /// Opcodes one execution of `op` costs, net of the empty loop.
 fn per_op(op: &str) -> f64 {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
@@ -125,6 +168,8 @@ const READS: &[(&str, &str, f64)] = &[
     ("x = c.backgroundColor", "x = c.backgroundColor", 105.0),
     ("x = c.getPropertyValue('color')", "x = c.getPropertyValue('color')", 295.0),
     ("x = 'transform' in s", "x = 'transform' in s", 50.0),
+    // A fresh computed declaration each time, so nothing is cached between runs.
+    ("x = Object.keys(getComputedStyle(el)).length", "x = Object.keys(getComputedStyle(el)).length", 40000.0),
 ];
 
 /// The measuring half, run in a child process (the VM's counter switch is read once per process).

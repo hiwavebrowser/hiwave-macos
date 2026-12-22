@@ -522,7 +522,7 @@
                 return read(n);
             },
             set: function (t, p) { if (typeof p === 'string' && (styleNameOf(p) !== null || !(p in t))) ro(); return false; }
-        }, function () { return names().length; }, function (t, i) { return names()[i]; }));
+        }, function () { return names().length; }, function (t, i) { return names()[i]; }, true));
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {
         if (!el || el.nodeType !== 1) {

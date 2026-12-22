@@ -563,30 +563,38 @@
         return c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p) ? +p : -1;
     }
     // `in`, hasOwnProperty, Object.keys and for...in on a declaration's Proxy: its indexes below
-    // `length`, then the property names, then the target's own keys. `len(t)` and `item(t, i)` read it.
-    function styleTraps(handler, len, item) {
+    // `length`, then the property names (`cssFloat` is the prototype's), then the target's own keys.
+    // `len(t)` and `item(t, i)` read it. A name the target holds itself, or a target that is frozen or
+    // not extensible, answers as the target does: the Proxy invariants allow nothing else.
+    // `lazy` (getComputedStyle): a name's descriptor is an accessor, so listing keys reads no value.
+    var isExtensible = Object.isExtensible, ownDesc = Reflect.getOwnPropertyDescriptor, ownKeysOf = Reflect.ownKeys;
+    function styleTraps(handler, len, item, lazy) {
         handler.has = function (t, p) {
             if (typeof p === 'string') {
                 if (styleNameOf(p) !== null) return true;
                 var i = styleIndex(p);
-                if (i >= 0) return i < len(t);
+                if (i >= 0 && i < len(t)) return true;
             }
             return p in t;
         };
         handler.getOwnPropertyDescriptor = function (t, p) {
-            if (typeof p === 'string') {
-                if (styleNameOf(p) !== null) {
-                    return { value: handler.get(t, p, t), writable: true, enumerable: true, configurable: true };
-                }
-                var i = styleIndex(p);
-                if (i >= 0 && i < len(t)) return { value: item(t, i), writable: false, enumerable: true, configurable: true };
+            var own = ownDesc(t, p);
+            if (own !== undefined || typeof p !== 'string' || !isExtensible(t)) return own;
+            if (p !== 'cssFloat' && styleNameOf(p) !== null) {
+                if (lazy) return { get: function () { return handler.get(t, p, t); }, set: undefined, enumerable: true, configurable: true };
+                return { value: handler.get(t, p, t), writable: true, enumerable: true, configurable: true };
             }
-            return Reflect.getOwnPropertyDescriptor(t, p);
+            var i = styleIndex(p);
+            if (i >= 0 && i < len(t)) return { value: item(t, i), writable: false, enumerable: true, configurable: true };
+            return undefined;
         };
         handler.ownKeys = function (t) {
-            var keys = [], n = len(t), i;
-            for (i = 0; i < n; i++) keys.push(String(i));
-            return keys.concat(STYLE_OWN, Reflect.ownKeys(t));
+            var mine = ownKeysOf(t);
+            if (!isExtensible(t)) return mine;
+            var keys = [], n = len(t), i, k;
+            for (i = 0; i < n; i++) if (!ownKey(t, k = String(i))) keys.push(k);
+            for (i = 0; i < STYLE_OWN.length; i++) if (!ownKey(t, k = STYLE_OWN[i])) keys.push(k);
+            return keys.concat(mine);
         };
         return handler;
     }
