@@ -29,5 +29,7 @@ fn a_slice_of_a_slice_holds_the_original_string() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{step}: {}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("1 passed"), "{step}: the child ran no test\n{stdout}");
     }
 }
