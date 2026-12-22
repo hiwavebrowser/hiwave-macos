@@ -62,6 +62,7 @@ where
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
         cursor.set_goal(InputElement::RegExp);
 
         let token = cursor.peek(0, interner).or_abrupt()?;
@@ -231,17 +232,13 @@ where
         };
 
         let FormalParameterListOrExpression::Expression(mut lhs) = lhs else {
+            cursor.end_chain(before);
             return Ok(lhs);
         };
 
         cursor.set_goal(InputElement::TemplateTail);
 
-        let mut chain = 0usize;
         while let Some(tok) = cursor.peek(0, interner)? {
-            chain += 1; // HIWAVE PATCH (native recursion): a left-nested chain this long
-            if chain > crate::parser::MAX_CHAIN {
-                return Err(Error::stack_overflow());
-            }
             match tok.kind() {
                 TokenKind::Punctuator(Punctuator::Dot) => {
                     cursor
@@ -291,31 +288,38 @@ where
                     };
 
                     lhs = ast::Expression::PropertyAccess(access);
+                    cursor.link(0)?;
                 }
                 TokenKind::Punctuator(Punctuator::OpenBracket) => {
                     cursor
                         .next(interner)?
                         .expect("open bracket punctuator token disappeared"); // We move the parser forward.
+                    let left = cursor.begin_chain();
                     let idx = Expression::new(true, self.allow_yield, self.allow_await)
                         .parse(cursor, interner)?;
                     cursor.expect(Punctuator::CloseBracket, "member expression", interner)?;
                     lhs =
                         ast::Expression::PropertyAccess(SimplePropertyAccess::new(lhs, idx).into());
+                    cursor.link(left)?;
                 }
                 TokenKind::TemplateNoSubstitution { .. } | TokenKind::TemplateMiddle { .. } => {
+                    let start_group = tok.start_group();
+                    let left = cursor.begin_chain();
                     lhs = TaggedTemplateLiteral::new(
                         self.allow_yield,
                         self.allow_await,
-                        tok.start_group(),
+                        start_group,
                         lhs,
                     )
                     .parse(cursor, interner)?
                     .into();
+                    cursor.link(left)?;
                 }
                 _ => break,
             }
         }
 
+        cursor.end_chain(before);
         Ok(lhs.into())
     }
 }

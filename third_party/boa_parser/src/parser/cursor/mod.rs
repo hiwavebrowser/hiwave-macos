@@ -40,6 +40,9 @@ pub(super) struct Cursor<R> {
 
     /// Where the native stack stood when this cursor was made (HIWAVE PATCH, native recursion).
     stack_origin: usize,
+
+    /// HIWAVE PATCH (expression-depth): see [`Self::begin_chain`].
+    links: usize,
 }
 
 impl<R> Cursor<R>
@@ -55,6 +58,7 @@ where
             identifier: 0,
             tagged_templates_count: 0,
             stack_origin: crate::stack_addr(),
+            links: 0,
         }
     }
 
@@ -63,6 +67,31 @@ where
     #[inline]
     pub(super) fn check_depth(&self) -> ParseResult<()> {
         if crate::over_stack_budget(self.stack_origin) {
+            return Err(Error::stack_overflow());
+        }
+        Ok(())
+    }
+
+    /// HIWAVE PATCH (expression-depth): one bound for total expression depth. `links` is the most links of left-nested
+    /// chains (`1+1+...`, `a.b...`, `f()()...`) on one path of any tree finished so far. A production that builds such a
+    /// chain starts from none, and puts back what stood before it with [`Self::end_chain`], so expressions side by side
+    /// do not add up. Every other way to nest recurses in the parser, where [`Self::check_depth`] bounds it.
+    #[inline]
+    pub(super) fn begin_chain(&mut self) -> usize {
+        std::mem::take(&mut self.links)
+    }
+
+    /// Ends the production that [`Self::begin_chain`] began and that returned `before`.
+    #[inline]
+    pub(super) fn end_chain(&mut self, before: usize) {
+        self.links = self.links.max(before);
+    }
+
+    /// Adds a link on top of a chain with `left` links on its longest path and of what was parsed since `left` was taken.
+    #[inline]
+    pub(super) fn link(&mut self, left: usize) -> ParseResult<()> {
+        self.links = self.links.max(left) + 1;
+        if self.links > crate::parser::MAX_CHAIN {
             return Err(Error::stack_overflow());
         }
         Ok(())

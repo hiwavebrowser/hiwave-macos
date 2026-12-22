@@ -69,8 +69,11 @@ where
         let token = cursor.peek(0, interner).or_abrupt()?;
 
         let lhs = if token.kind() == &TokenKind::Punctuator(Punctuator::OpenParen) {
+            // HIWAVE PATCH (expression-depth): the caller began the chain that `first_member_expr` starts.
+            let left = cursor.begin_chain();
             let (args, args_span) =
                 Arguments::new(self.allow_yield, self.allow_await).parse(cursor, interner)?;
+            cursor.link(left)?;
 
             Call::new(self.first_member_expr, args, args_span).into()
         } else {
@@ -119,18 +122,15 @@ where
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         let mut lhs = self.call;
 
-        let mut chain = 0usize;
         while let Some(token) = cursor.peek(0, interner)?.cloned() {
-            chain += 1; // HIWAVE PATCH (native recursion): a left-nested chain this long
-            if chain > crate::parser::MAX_CHAIN {
-                return Err(Error::stack_overflow());
-            }
             let lhs_span_start = lhs.span().start();
             match token.kind() {
                 TokenKind::Punctuator(Punctuator::OpenParen) => {
+                    let left = cursor.begin_chain();
                     let (args, args_span) = Arguments::new(self.allow_yield, self.allow_await)
                         .parse(cursor, interner)?;
                     lhs = Call::new(lhs, args, args_span).into();
+                    cursor.link(left)?;
                 }
                 TokenKind::Punctuator(Punctuator::Dot) => {
                     cursor.advance(interner);
@@ -176,16 +176,20 @@ where
                     };
 
                     lhs = ast::Expression::PropertyAccess(access);
+                    cursor.link(0)?;
                 }
                 TokenKind::Punctuator(Punctuator::OpenBracket) => {
                     cursor.advance(interner);
+                    let left = cursor.begin_chain();
                     let idx = Expression::new(true, self.allow_yield, self.allow_await)
                         .parse(cursor, interner)?;
                     cursor.expect(Punctuator::CloseBracket, "call expression", interner)?;
                     lhs =
                         ast::Expression::PropertyAccess(SimplePropertyAccess::new(lhs, idx).into());
+                    cursor.link(left)?;
                 }
                 TokenKind::TemplateNoSubstitution { .. } | TokenKind::TemplateMiddle { .. } => {
+                    let left = cursor.begin_chain();
                     lhs = TaggedTemplateLiteral::new(
                         self.allow_yield,
                         self.allow_await,
@@ -194,6 +198,7 @@ where
                     )
                     .parse(cursor, interner)?
                     .into();
+                    cursor.link(left)?;
                 }
                 _ => break,
             }

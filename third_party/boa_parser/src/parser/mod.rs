@@ -125,10 +125,9 @@ pub struct Parser<'a, R> {
     cursor: Cursor<R>,
 }
 
-/// HIWAVE PATCH (native recursion): the longest left-nested chain (`1+1+1+...`, `a.b.c...`, `f()()()...`)
-/// the parser builds. The tree is dropped, scope-analysed and compiled recursively, which a 30 000-link
-/// chain overflowed a 2 MiB thread with; 10 000 did not (debug build). V8 answers at 200 000 links, so a
-/// page that long gets a RangeError here, not a crash.
+/// HIWAVE PATCH (native recursion, expression-depth): the most links of left-nested chains (`1+1+1+...`, `a.b.c...`,
+/// `f()()()...`) on any one path of the tree the parser builds; `Cursor::begin_chain` counts them. The tree is dropped,
+/// scope-analysed and compiled recursively. V8 answers at 200 000 links in one chain; a page that long gets a RangeError.
 pub(crate) const MAX_CHAIN: usize = 8192;
 
 impl<'a, R: ReadChar> Parser<'a, R> {
