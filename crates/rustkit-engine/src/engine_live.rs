@@ -519,6 +519,7 @@ impl Engine {
             url,
             title: view.title.clone(),
         });
+        self.release_last_page(id);
         Ok(())
     }
 

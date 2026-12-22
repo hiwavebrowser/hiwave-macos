@@ -7,6 +7,31 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SelectorMatcher;
 
+thread_local! {
+    /// `SelectorMatcher::prepared_selector`'s answers, by selector.
+    // HASHER-SWAP: keyed by a page's selector text, so seeded.
+    static PREPARED: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<PreparedSelector>>> =
+        std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
+}
+
+/// Drop the prepared selectors nothing but the cache holds; how many are left.
+pub(crate) fn release_unused_selectors() -> usize {
+    PREPARED.with(|c| {
+        let mut c = c.borrow_mut();
+        // Twice: a dropped list lets go of its members.
+        for _ in 0..2 {
+            c.retain(|_, p| Rc::strong_count(p) > 1);
+        }
+        c.shrink_to_fit();
+        c.len()
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn prepared_selectors_for_test() -> usize {
+    PREPARED.with(|c| c.borrow().len())
+}
+
 impl SelectorMatcher {
     /// Does the element `node` match `selector`, read from the live DOM?
     /// `None` when the selector list is invalid (script throws
@@ -361,12 +386,6 @@ impl SelectorMatcher {
     /// ancestor walked) is what kept github's cascade at 11 s after the rule
     /// index (#256, #257).
     pub(crate) fn prepared_selector(&self, selector: &str) -> Rc<PreparedSelector> {
-        thread_local! {
-            // HASHER-SWAP: keyed by a page's selector text, so seeded.
-            static PREPARED: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<PreparedSelector>>> =
-                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
-        }
-
         let prepare = || {
             // Selectors 4 §3.9: a selector list containing an invalid selector is
             // invalid as a whole and the rule is dropped — `.a:frobnicate, .b {}`

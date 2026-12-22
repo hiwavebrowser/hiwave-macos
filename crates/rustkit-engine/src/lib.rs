@@ -602,6 +602,9 @@ mod root_rem_cross_view_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/rule_index_part_tests.rs"]
 mod rule_index_part_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/sheet_cache_release_tests.rs"]
+mod sheet_cache_release_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/svg2_svg_geometry_events_tests.rs"]
 mod svg2_svg_geometry_events_tests;
@@ -2299,6 +2302,8 @@ struct ArmedPost {
 const ARMED_POST_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
 struct ViewState {
+    /// Where the thread's sheet caches were when this document began.
+    sheet_caches_from: rule_index::SheetCacheMark,
     /// The top-level document's state (see [`DocState`]).
     doc: DocState,
     /// The view's frames by the parent document's iframe node id
@@ -2611,6 +2616,7 @@ impl ViewState {
     /// Drops what belonged to the last document. Both load paths call
     /// this where they store the new one, before anything is laid out.
     fn reset_for_new_document(&mut self) {
+        self.sheet_caches_from = rule_index::SheetCacheMark::now();
         // A new document invalidates every per-node side table. NodeId is
         // PER-DOCUMENT (each Document restarts its counter at 1), so a
         // surviving entry keyed by raw id 4 would be read as the NEW page's
@@ -4295,6 +4301,7 @@ impl Engine {
         let (nav_tx, nav_rx) = mpsc::unbounded_channel();
         let navigation = NavigationStateMachine::new(nav_tx);
         ViewState {
+            sheet_caches_from: Default::default(),
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
@@ -4517,6 +4524,15 @@ impl Engine {
         let view_state = self.new_view_state(viewhost_id, Some(bounds));
         self.views.insert(id, view_state);
         Ok(id)
+    }
+
+    /// View `id`'s page has loaded: what the page before it left in the sheet caches goes. A
+    /// frame's load leaves them alone, for its page's sheets are in use.
+    pub(crate) fn release_last_page(&self, id: EngineViewId) {
+        let is_frame = self.views.values().any(|v| v.frames.values().any(|f| f.view == id));
+        if let Some(view) = self.views.get(&id).filter(|_| !is_frame) {
+            rule_index::release_unused_sheet_caches(view.sheet_caches_from);
+        }
     }
 
     /// Destroy a view.

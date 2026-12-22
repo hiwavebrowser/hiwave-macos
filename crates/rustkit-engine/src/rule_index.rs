@@ -326,14 +326,20 @@ impl VarUsesParts {
 
     pub(crate) fn end_build(&mut self) {
         if self.inputs > Self::MAX_INPUTS {
-            let build = self.build;
-            self.entries.retain(|_, parts| {
-                parts.retain(|(_, used)| *used == build);
-                !parts.is_empty()
-            });
-            self.inputs = self.entries.values().flatten().map(|(part, _)| part.inputs.len()).sum();
+            self.keep_used_since(self.build);
         }
         self.build += 1;
+    }
+
+    /// Drop the parts no build from `since` on used. Whether any was dropped.
+    pub(crate) fn keep_used_since(&mut self, since: u64) -> bool {
+        let before = self.inputs;
+        self.entries.retain(|_, parts| {
+            parts.retain(|(_, used)| *used >= since);
+            !parts.is_empty()
+        });
+        self.inputs = self.entries.values().flatten().map(|(part, _)| part.inputs.len()).sum();
+        self.inputs != before
     }
 }
 
@@ -543,18 +549,73 @@ impl Engine {
 
 }
 
+thread_local! {
+    /// `subject_keys`'s answers, by selector.
+    // HASHER-SWAP: keyed by a page's selector text, so seeded.
+    static KEYS: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<Vec<SubjectKey>>>> =
+        std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
+}
+
+/// Where this thread's sheet caches are ([`release_unused_sheet_caches`]): the builds of
+/// [`RULE_INDEX_PARTS`] and [`VAR_USES_PARTS`] so far.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SheetCacheMark {
+    index_build: u64,
+    var_uses_build: u64,
+}
+
+impl SheetCacheMark {
+    pub(crate) fn now() -> Self {
+        Self {
+            index_build: RULE_INDEX_PARTS.with(|c| c.borrow().build),
+            var_uses_build: VAR_USES_PARTS.with(|c| c.borrow().build),
+        }
+    }
+}
+
+/// Drop what this thread keeps of sheets no build since `mark` used, nor the last build before it:
+/// the per-sheet indexes, and the keys and prepared forms of selectors no index left holds. Run
+/// when a page has loaded, with the mark of its start, so what the last page's sheets share with
+/// this one's is kept.
+pub(crate) fn release_unused_sheet_caches(mark: SheetCacheMark) {
+    let start = std::time::Instant::now();
+    let parts = RULE_INDEX_PARTS.with(|c| {
+        let mut c = c.borrow_mut();
+        // The last index may be reused without a build that touches its parts.
+        let since = mark.index_build.min(c.build.saturating_sub(1));
+        c.keep_used_since(since)
+    });
+    VAR_USES_PARTS.with(|c| {
+        let mut c = c.borrow_mut();
+        let since = mark.var_uses_build.min(c.build.saturating_sub(1));
+        c.keep_used_since(since);
+    });
+    if !parts {
+        return;
+    }
+    KEYS.with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|_, keys| Rc::strong_count(keys) > 1);
+        c.shrink_to_fit();
+    });
+    let selectors = crate::selector_match::release_unused_selectors();
+    debug!(selectors, us = start.elapsed().as_micros() as u64, "Released the last page's sheet caches");
+}
+
+/// The rules of the per-sheet indexes this thread keeps, and the selectors it keeps the keys and
+/// the prepared forms of.
+#[cfg(test)]
+pub(crate) fn sheet_caches_for_test() -> (usize, usize, usize) {
+    let rules = RULE_INDEX_PARTS.with(|c| c.borrow().rules);
+    (rules, KEYS.with(|c| c.borrow().len()), crate::selector_match::prepared_selectors_for_test())
+}
+
 impl layout_ctx::LayoutCtx {
     /// The subject requirements of each member of a selector list, cached
     /// per selector string. `rule_may_match` is true for an element only if
     /// some key's id/tag/class all hold, and the rule index buckets rules by
     /// the same keys, so the two can never disagree about a candidate.
     pub(crate) fn subject_keys(&self, selector: &str) -> Rc<Vec<SubjectKey>> {
-        thread_local! {
-            // HASHER-SWAP: keyed by a page's selector text, so seeded.
-            static KEYS: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<Vec<SubjectKey>>>> =
-                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
-        }
-
         // Mirrors the per-branch requirements of
         // simple_selector_matches_with_pseudo for the subject compound. The
         // compound matches an element only if one of the keys pushed holds;
@@ -1179,14 +1240,20 @@ impl RuleIndexParts {
 
     pub(crate) fn end_build(&mut self) {
         if self.rules > Self::MAX_RULES {
-            let build = self.build;
-            self.entries.retain(|_, parts| {
-                parts.retain(|(_, used)| *used == build);
-                !parts.is_empty()
-            });
-            self.rules = self.entries.values().flatten().map(|(part, _)| part.selectors.len()).sum();
+            self.keep_used_since(self.build);
         }
         self.build += 1;
+    }
+
+    /// Drop the parts no build from `since` on used. Whether any was dropped.
+    pub(crate) fn keep_used_since(&mut self, since: u64) -> bool {
+        let before = self.rules;
+        self.entries.retain(|_, parts| {
+            parts.retain(|(_, used)| *used >= since);
+            !parts.is_empty()
+        });
+        self.rules = self.entries.values().flatten().map(|(part, _)| part.selectors.len()).sum();
+        self.rules != before
     }
 }
 
