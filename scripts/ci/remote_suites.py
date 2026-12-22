@@ -26,8 +26,9 @@ ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features
         "rustkit-flight": "--features enabled"}
 MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
        "rustkit-media", "parity-capture"}
-# Tests that fail on ubuntu for its fonts, on a develop that is green on macOS (measured 2026-12-21). Reported apart
-# and not counted: ubuntu cannot judge them. Tests under cfg(macos) do not exist there at all. Use <crate>@mac.
+# Tests that fail on ubuntu, on a develop that is green on macOS (measured 2026-12-21). Reported apart
+# and not counted: ubuntu cannot judge them. By their names it is the fonts; a_system_face_is_probed_off_the_layout_thread
+# fails only in some runs, cause unknown. Tests under cfg(macos) do not exist there at all. Use <crate>@mac.
 UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
     "inline_float_tests::a_long_first_run_keeps_its_last_line_open_for_the_next_sibling",
     "inline_float_tests::a_selects_baseline_is_its_centred_text_line_not_its_bottom_less_the_descent",
@@ -138,7 +139,7 @@ def report(name, text, run, want, show):
         for n in r["names"]:
             print("    FAILED " + n)
         if r["unjudged"]:
-            print("    NOT JUDGED: %d tests fail on ubuntu's fonts even on a green develop; use @mac for them" %
+            print("    NOT JUDGED: %d tests that also fail on ubuntu on a green develop; use @mac for them" %
                   len(r["unjudged"]))
         for d in r["detail"][:show]:
             print("    | " + d.replace("\n", "\n    | "))

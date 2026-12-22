@@ -63,6 +63,10 @@ class RemoteSuites(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         out = io.StringIO()
+        folder = tempfile.TemporaryDirectory()  # the logs would otherwise stay in the system's temp folder
+        self.addCleanup(folder.cleanup)
+        if "--out" not in argv:
+            argv = [*argv, "--out", folder.name]
         with mock.patch.object(rs, "gh", gh), mock.patch.object(rs.subprocess, "run", download), \
                 mock.patch.object(rs.time, "sleep", lambda s: None), \
                 mock.patch.object(sys, "argv", ["remote_suites.py", *argv]), contextlib.redirect_stdout(out):

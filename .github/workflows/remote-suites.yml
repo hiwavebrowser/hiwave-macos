@@ -18,7 +18,7 @@ on:
       tag: { description: "label in the run name", default: "manual" }
   push:
     # Fills the build cache; it also registers the workflow while the default branch does not have the file.
-    branches: [develop, remote-suites]
+    branches: [develop]
     paths: [.github/workflows/remote-suites.yml, Cargo.lock, rust-toolchain.toml]
 
 # The script reads the commits back from this name when it attaches to a run.
