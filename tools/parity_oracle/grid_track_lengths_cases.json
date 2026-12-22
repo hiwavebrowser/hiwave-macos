@@ -1,0 +1,173 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": "xywh",
+ "cases": [
+  {
+   "name": "fit-min",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:10px}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "fill-min",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:repeat(auto-fill,minmax(min(100%,120px),1fr));gap:10px}</style></head><body><div id=c><div id=k0 class=k></div></div></body></html>"
+  },
+  {
+   "name": "fit-min-narrow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));width:100px}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "fit-min-rem",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "fit-clamp",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:repeat(auto-fit,minmax(clamp(80px,30%,200px),1fr));}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "calc",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:calc(100% - 100px) 100px;}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "calc-half",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:calc(50% - 5px) calc(50% - 5px);gap:10px}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "calc-repeat",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:repeat(3,calc((100% - 20px) / 3));gap:10px}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "vw",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:10vw 1fr;}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:5em 1fr;font-size:20px}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "max-fn",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max(50px,10%) 1fr;}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "minmax-calc",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:minmax(calc(50px + 10%),1fr) 3fr;}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "minmax-em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:minmax(5em,1fr) 3fr;}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "rows-calc",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{height:200px;grid-template-rows:calc(100% - 50px) 50px}.k{height:auto}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "rows-calc-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-rows:calc(100% - 50px) 50px}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "rows-vh",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-rows:5vh 2em}.k{height:auto}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div></div></body></html>"
+  },
+  {
+   "name": "rows-auto-em",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-auto-rows:2em}.k{height:auto}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "rows-auto-minmax",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-auto-rows:minmax(3em,auto)}.k{height:auto}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "cols-auto-calc",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-auto-flow:column;grid-auto-columns:calc(20px + 10%)}</style></head><body><div id=c><div id=k0 class=k></div><div id=k1 class=k></div><div id=k2 class=k></div></div></body></html>"
+  },
+  {
+   "name": "named-pair",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:[full-start] 20px [main-start] 1fr [main-end] 20px [full-end];}</style></head><body><div id=c><div id=a class=k style='grid-column:main'></div><div id=b class=k style='grid-column:full'></div></div></body></html>"
+  },
+  {
+   "name": "named-mix",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:[full-start] 20px [main-start] 1fr [main-end] 20px [full-end];}</style></head><body><div id=c><div id=a class=k style='grid-column:main / full-end'></div><div id=b class=k style='grid-column:full-start / main'></div></div></body></html>"
+  },
+  {
+   "name": "named-single",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:20px [main] 1fr 20px;}</style></head><body><div id=c><div id=a class=k style='grid-column:main'></div></div></body></html>"
+  },
+  {
+   "name": "named-start-only",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:[main-start] 50px 1fr 20px;}</style></head><body><div id=c><div id=a class=k style='grid-column:main'></div></div></body></html>"
+  },
+  {
+   "name": "named-rows",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-rows:[head-start] 10px [head-end body-start] 30px [body-end]}.k{height:auto}</style></head><body><div id=c><div id=a class=k style='grid-row:body'></div><div id=b class=k style='grid-row:head'></div></div></body></html>"
+  },
+  {
+   "name": "auto-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "1fr-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:1fr auto;}</style></head><body><div id=c><b id=a>b</b><b id=b>some longish text</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr-narrow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;width:100px}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr-both-long",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;width:200px}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>another text that is long</b></div></body></html>"
+  },
+  {
+   "name": "auto-auto-narrow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;width:200px}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>another text that is long</b></div></body></html>"
+  },
+  {
+   "name": "max-min",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max-content min-content;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b two words</b></div></body></html>"
+  },
+  {
+   "name": "max-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:max-content auto;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "minmax0auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:minmax(0,auto) 1fr;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;justify-content:center}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;justify-content:start}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 100px;}</style></head><body><div id=c><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-auto-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto auto;}</style></head><body><div id=c><b id=h style='grid-column:1/-1'>a header that spans both of them</b><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr-span",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><b id=h style='grid-column:1/-1'>a header that spans both of them</b><b id=a>some longish text</b><b id=b>b</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr-img",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><img id=a style='width:100%' src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"20\"/>'><b id=b>x</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr-hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><b id=a style='overflow:hidden'>some longish text</b><b id=b>x</b></div></body></html>"
+  },
+  {
+   "name": "auto-1fr-nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:grid;width:300px;margin:10px}.k{height:20px}b{font-weight:400}#c{grid-template-columns:auto 1fr;}</style></head><body><div id=c><div id=a style='display:flex;gap:5px'><b>one two</b><b>three</b></div><b id=b>x</b></div></body></html>"
+  }
+ ]
+}

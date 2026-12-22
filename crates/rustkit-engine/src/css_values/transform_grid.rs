@@ -910,7 +910,11 @@ pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
         rustkit_css::Length::Px(px) => Some(rustkit_css::TrackSize::Px(px)),
         rustkit_css::Length::Zero => Some(rustkit_css::TrackSize::Px(0.0)),
         rustkit_css::Length::Rem(rem) => Some(rustkit_css::TrackSize::Px(rem * rustkit_css::root_font_px())),
-        _ => None,
+        rustkit_css::Length::Percent(p) => Some(rustkit_css::TrackSize::Percent(p)),
+        rustkit_css::Length::Auto | rustkit_css::Length::FitContent => None,
+        // `minmax(min(100%, 300px), 1fr)`, `calc(100% - 20rem)`, `20vw`: these were dropped, and
+        // the whole template with them. They need the container: layout resolves them.
+        length => Some(rustkit_css::TrackSize::Length(Box::new(length))),
     }
 }
 

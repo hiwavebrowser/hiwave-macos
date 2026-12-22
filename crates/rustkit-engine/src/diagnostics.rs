@@ -1036,6 +1036,7 @@ fn track(t: &TrackSize) -> String {
         TrackSize::Auto => "auto".into(),
         TrackSize::MinMax(a, b) => format!("minmax({}, {})", track(a), track(b)),
         TrackSize::FitContent(p) => format!("fit-content({})", css_px(*p)),
+        TrackSize::Length(l) => length(l, false, 16.0, (0.0, 0.0)),
     }
 }
 
