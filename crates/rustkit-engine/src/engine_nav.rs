@@ -1599,7 +1599,7 @@ impl Engine {
 
         // Emit events
         // The document's title now, as its scripts left it. Empty: it has none, and the tab drops the last page's.
-        view.title = document.title();
+        view.title = view.document.as_ref().and_then(|document| document.title());
         let title = view.title.clone().unwrap_or_default();
         let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
 
