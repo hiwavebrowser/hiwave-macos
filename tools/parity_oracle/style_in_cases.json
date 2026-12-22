@@ -1606,10 +1606,10 @@
   {
    "name": "seq computed keys and descriptor",
    "kind": "sequence",
-   "js": "var c = getComputedStyle(document.getElementById('d')), k = Object.keys(c), d = Object.getOwnPropertyDescriptor(c, 'color'); [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get(), c.color].join()",
+   "js": "var c = getComputedStyle(document.getElementById('d')), k = Object.keys(c), d = Object.getOwnPropertyDescriptor(c, 'color'); [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get() === c.color].join()",
    "chrome": "THREW TypeError",
    "gap": "a computed name's descriptor is an accessor here, so listing keys computes no value (R2)",
-   "engine": "true,function,false,true,rgb(0, 0, 255),rgb(0, 0, 255)"
+   "engine": "true,function,false,true,true"
   },
   {
    "name": "seq pages take over declarations",

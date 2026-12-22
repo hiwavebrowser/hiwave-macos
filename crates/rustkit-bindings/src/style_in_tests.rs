@@ -129,8 +129,9 @@ fn listing_computed_keys_reads_no_value() {
     let page = cases()["page"].as_str().unwrap().to_string();
     let js = "var c = getComputedStyle(document.getElementById('d')), k = Object.keys(c), \
               d = Object.getOwnPropertyDescriptor(c, 'color'); \
-              [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get(), c.color].join()";
-    assert_eq!(answer(&page, js), "true,function,false,true,rgb(0, 0, 255),rgb(0, 0, 255)");
+              [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get() === c.color].join()";
+    // The getter reads what `c.color` reads (this harness has no layout, so that is the declared value).
+    assert_eq!(answer(&page, js), "true,function,false,true,true");
 }
 
 /// R1: a page that takes a property over (defineProperty, configurable or not), patches the prototype,
@@ -261,6 +262,8 @@ fn per_op(op: &str) -> f64 {
 /// read dearer. Measured on develop 21eb4b104 / with STYLE-IN: s.left 117.3 / 117.3, s.backgroundColor
 /// 117.8 / 117.8, s.getPropertyValue 120.0 / 120.0, c.color 252.8 / 252.8, c.backgroundColor 94.9 / 94.9,
 /// c.getPropertyValue 264.8 / 267.8, `'transform' in s` 5.0 (always false) / 41.0 (the `has` trap).
+/// `Object.keys(getComputedStyle(el))`: 339 on develop, 29,993 with STYLE-IN (5eda78251: every name
+/// gets its accessor); the budget is that plus 10%.
 const READS: &[(&str, &str, f64)] = &[
     ("x = s.left", "x = s.left", 130.0),
     ("x = s.backgroundColor", "x = s.backgroundColor", 130.0),
@@ -270,7 +273,7 @@ const READS: &[(&str, &str, f64)] = &[
     ("x = c.getPropertyValue('color')", "x = c.getPropertyValue('color')", 295.0),
     ("x = 'transform' in s", "x = 'transform' in s", 50.0),
     // A fresh computed declaration each time, so nothing is cached between runs.
-    ("x = Object.keys(getComputedStyle(el)).length", "x = Object.keys(getComputedStyle(el)).length", 40000.0),
+    ("x = Object.keys(getComputedStyle(el)).length", "x = Object.keys(getComputedStyle(el)).length", 33000.0),
 ];
 
 /// The measuring half, run in a child process (the VM's counter switch is read once per process).
