@@ -80,18 +80,26 @@ def holding(lock: Path):
     def on_term(signum, frame):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise SystemExit(128 + signum)
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        raise LockTaken() from None
+    # The handler goes in first, and SIGTERM waits while the lock is taken: one that lands between
+    # the mkdir and the try would otherwise leave the lock behind.
     old = signal.signal(signal.SIGTERM, on_term)
+    taken = False
     try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        try:
+            lock.mkdir()
+            taken = True
+        except FileExistsError:
+            raise LockTaken() from None
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
         yield
     finally:
         try:
             stop_started()
         finally:
-            lock.rmdir()
+            if taken:
+                lock.rmdir()
             signal.signal(signal.SIGTERM, old)
 
 

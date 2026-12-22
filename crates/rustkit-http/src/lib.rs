@@ -683,6 +683,11 @@ impl Client {
         self
     }
 
+    /// Whether this client connects to any address ([`AddressPolicy::Any`]).
+    pub fn reaches_any_address(&self) -> bool {
+        matches!(self.address_policy, AddressPolicy::Any)
+    }
+
     /// The same client with a different name resolver (tests, DoH later).
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
         self.resolver = resolver;
