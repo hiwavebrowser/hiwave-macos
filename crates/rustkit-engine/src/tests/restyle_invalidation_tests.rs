@@ -1216,6 +1216,53 @@ fn replacing_body_children_that_held_a_stylesheet_is_still_the_full_path() {
     }
 }
 
+/// BODY-CHILDLIST (c): only a `<link rel=stylesheet>` is a sheet owner. A body that held `<link rel=icon>`
+/// (or preload, dns-prefetch) and is replaced, or gains one, stays off the full path; a stylesheet link
+/// (also `alternate stylesheet`) takes it. Run by the headless engine suite.
+#[test]
+fn only_a_link_that_loads_a_sheet_makes_a_body_write_the_full_path() {
+    let held = |rel: &str| {
+        format!(
+            "<!DOCTYPE html><html><body><link rel=\"{rel}\" href=\"x.css\"><p id=\"p1\">old</p></body></html>"
+        )
+    };
+    for rel in ["icon", "preload", "dns-prefetch"] {
+        let (set, _) = check(&held(rel), "document.body.innerHTML = '<p id=\"n\">new</p>';");
+        assert_eq!(set.full, None, "held rel={rel}: {set:?}");
+    }
+    let plain = "<!DOCTYPE html><html><body><p id=\"p1\">old</p></body></html>";
+    let (set, _) = check(plain, "document.body.innerHTML = '<link rel=\"icon\" href=\"x.ico\"><p id=\"n\">new</p>';");
+    assert_eq!(set.full, None, "added rel=icon: {set:?}");
+    for rel in ["stylesheet", "alternate STYLESHEET"] {
+        let (set, _) = check(&held(rel), "document.body.textContent = 'x';");
+        assert_eq!(set.full, Some("sheet"), "held rel={rel}: {set:?}");
+    }
+}
+
+/// A link's `rel` changing is read after the write: gaining `stylesheet` is the full path; losing it (to `icon`, or
+/// `rel` removed) marks only the link, and the sheet leaving the cascade is `sync_stylesheet_links`' job (it sees the
+/// link list change after layout and relays out). Run by the headless engine suite.
+#[test]
+fn a_link_rel_change_is_the_full_path_only_when_it_gains_stylesheet() {
+    let page = |rel: &str| {
+        format!("<!DOCTYPE html><html><head><link id=\"l\" {rel} href=\"x.css\"></head><body><p>a</p></body></html>")
+    };
+    for write in [
+        "document.getElementById('l').rel = 'icon';",
+        "document.getElementById('l').removeAttribute('rel');",
+    ] {
+        let (set, _) = check(&page("rel=\"stylesheet\""), write);
+        assert_eq!(set.full, None, "{write}: {set:?}");
+    }
+    for (rel, write) in [
+        ("rel=\"icon\"", "document.getElementById('l').rel = 'stylesheet';"),
+        ("", "document.getElementById('l').setAttribute('rel', 'stylesheet');"),
+    ] {
+        let (set, _) = check(&page(rel), write);
+        assert_eq!(set.full, Some("sheet"), "{write}: {set:?}");
+    }
+}
+
 /// BODY-CHILDLIST (b): a rule that reads `:empty` on any element (`:empty{display:none}`) does not
 /// make an append to body the full path when body keeps a child this flush did not touch: it was
 /// not empty before and is not now. A body that was empty and gets its first child still restyles.
@@ -1249,4 +1296,56 @@ fn a_child_list_full_names_the_path_that_caused_it() {
     // No child-list cause, no path.
     let (set, _) = check(PAGE, "document.body.classList.add('dark');");
     assert_eq!(set.full_path, None, "{set:?}");
+}
+
+// SHADOW-UNMET-TREES (microsoft: 51 of 66 forced builds that went full=shadow wrote inside shadow
+// trees no build had met: Lit components in inactive tab panels, whose hosts were never styled).
+// A tree no build since the document's load has met belongs to a host that was never styled, so
+// nothing in it, or slotted through it, has a style or a box: a write there changes nothing laid
+// out until a write the set does place (on a styled ancestor) builds the host.
+
+const UNMET_PAGE: &str = "<!DOCTYPE html><html><head><style>body{margin:0} #hid{display:none} x-panel,x-item{display:block}</style></head><body>\
+    <div id=hid><x-item id=deep><i id=dl class=a>light</i></x-item></div>\
+    <x-panel id=panel><x-item id=tab><b id=tl>tab</b></x-item></x-panel><p id=after>after</p>\
+    <script>function attach(id, html) { var r = document.getElementById(id).attachShadow({mode: 'open'}); r.innerHTML = html; return r; }\
+    var deep = attach('deep', '<style>.t{color:blue} .t.on{color:red} :host(.big) .t{font-size:30px} ::slotted(.hot){color:green}</style><div class=t id=dt><slot></slot></div>');\
+    attach('panel', '<style>.off{display:none}</style><div class=off id=pv><slot></slot></div>');\
+    var tab = attach('tab', '<style>.t{color:blue} .t.on{color:red} :host([icon]) .t{color:green}</style><div class=t id=tt><slot></slot></div>');\
+    function $(r, id) { return r.getElementById(id); }</script></body></html>";
+
+#[test]
+fn writes_in_a_shadow_tree_no_build_met_change_nothing_laid_out() {
+    for script in [
+        // Inside a tree under a display: none ancestor.
+        "$(deep, 'dt').classList.add('on');",
+        "$(deep, 'dt').appendChild(document.createElement('span'));",
+        "$(deep, 'dt').style.color = 'red';",
+        // On its host, and on an element slotted into it (the host side's rules).
+        "document.getElementById('deep').classList.add('big');",
+        "document.getElementById('dl').classList.add('hot');",
+        // A host slotted into a slot its panel's tree hides: its own tree, and the host.
+        "$(tab, 'tt').classList.add('on');",
+    ] {
+        let (set, _) = check_shadow(UNMET_PAGE, script);
+        assert!(set.full.is_none(), "`{script}`: {set:?}");
+        assert_eq!(style_bits(&set), 0, "`{script}`: {set:?}");
+    }
+    // A host in the document: the document's rules still place the write on it; its unmet tree's
+    // `:host([icon])` adds nothing.
+    let (set, _) = check_shadow(UNMET_PAGE, "document.getElementById('tab').setAttribute('icon', 'x');");
+    assert!(set.full.is_none(), "{set:?}");
+}
+
+/// What builds an unmet tree's host is placed as before, and the check holds across it.
+#[test]
+fn a_write_that_shows_an_unmet_tree_still_restyles_it() {
+    for script in [
+        "document.getElementById('hid').style.display = 'block';",
+        "document.getElementById('hid').id = 'shown';",
+        "document.getElementById('panel').shadowRoot.getElementById('pv').className = '';",
+        "document.body.appendChild(document.getElementById('deep'));",
+    ] {
+        let (set, _) = check_shadow(UNMET_PAGE, script);
+        assert!(set.full.is_some() || style_bits(&set) > 0, "`{script}`: {set:?}");
+    }
 }

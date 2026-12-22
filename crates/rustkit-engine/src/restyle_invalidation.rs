@@ -1016,6 +1016,13 @@ impl DirtySet {
             if !is_connected(document, &node) {
                 continue;
             }
+            // SHADOW-UNMET-TREES: a write inside a tree no build has met (or inside one it is in)
+            // reaches nothing styled: its host, never styled, has no style or box to change, and
+            // `:has()` outside it cannot see into it. What later styles the host is a write on a
+            // styled element (or an insert), which the set places, and that build meets the tree.
+            if trees.is_some_and(|trees| in_unmet_tree(trees, &node)) {
+                continue;
+            }
             // SHADOW-SCOPED-DIRTYSET: in a shadow scope, the tree's own rules place the write,
             // and the host side's rules are asked for a write on a host or a slotted element.
             let inner = match in_shadow_scope(document, &node) {
@@ -1107,6 +1114,7 @@ impl DirtySet {
     }
 
     fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
+        // `rel` is read after the write: a link that stops being a stylesheet is left to `sync_stylesheet_links`.
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;
@@ -1341,9 +1349,9 @@ impl Placed {
 /// A `:has()` subject to look for: its compound, where it sits, and its argument's lead.
 type Subject = (super::AncestorCompound, u8, Option<char>);
 
-/// A `<style>` or `<link>`: a write to it changes the sheets themselves.
+/// A `<style>` or a `<link rel=stylesheet>`: a write to it changes the sheets themselves.
 fn is_sheet_owner(node: &Rc<Node>) -> bool {
-    matches!(node.tag_name().map(str::to_ascii_lowercase).as_deref(), Some("style" | "link"))
+    node.is_sheet_owner()
 }
 
 fn contains_sheet_owner(node: &Rc<Node>) -> bool {
@@ -1383,6 +1391,12 @@ pub(crate) trait TreeIndexes {
     /// The tokens the tree's host-side rules read: `:host(x)` and `:host-context(x)` arguments
     /// (on the host), `::slotted(x)` arguments (on slotted elements) and the slots they name.
     fn reach(&self, root: &Rc<Node>) -> Option<Rc<InvalidationIndex>>;
+    /// SHADOW-UNMET-TREES: no build since the document loaded has met the tree. Styling a host
+    /// reads its tree's `:host` rules (`OwnRules::install`), so its host has never been styled,
+    /// and nothing in the tree, or slotted through it, has a style or a box.
+    fn unmet(&self, _root: &Rc<Node>) -> bool {
+        false
+    }
 }
 
 /// Whether `ix` reads what an attribute write of `name` (from `old`) on `node` changed: the
@@ -1408,6 +1422,19 @@ fn reads_write(ix: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<
         _ => flags |= ix.attribute_state_flags(Some(name.as_str())),
     }
     flags
+}
+
+/// SHADOW-UNMET-TREES: whether `node` is inside a shadow tree no build has met, or inside one
+/// whose host is (any number of trees up).
+fn in_unmet_tree(trees: &dyn TreeIndexes, node: &Rc<Node>) -> bool {
+    let mut at = node.containing_shadow_root();
+    while let Some(root) = at {
+        if trees.unmet(&root) {
+            return true;
+        }
+        at = root.shadow_host().and_then(|host| host.containing_shadow_root());
+    }
+    false
 }
 
 /// Whether `node` is inside the shadow tree of a host in `rebuilt` (any number of trees up).
@@ -1472,6 +1499,11 @@ impl DirtySet {
         if let (MutationKind::Attribute | MutationKind::FormValue, Some(name)) = (record.kind, attr.as_deref()) {
             let reached = [node.shadow_root(), node.parent().and_then(|p| p.shadow_root())];
             for root in reached.into_iter().flatten() {
+                // SHADOW-UNMET-TREES: a tree no build has met styles nothing: its host was never
+                // styled, and what is slotted into it is drawn only through it.
+                if trees.unmet(&root) {
+                    continue;
+                }
                 let reach = trees.reach(&root).ok_or(FULL)?;
                 let flags = reads_write(&reach, node, name, record.old.as_deref());
                 if flags & ANYWHERE != 0 || reach.has {

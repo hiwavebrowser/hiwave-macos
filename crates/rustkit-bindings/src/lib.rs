@@ -89,6 +89,8 @@ mod web_dialogs_tests;
 #[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
+mod storage_value_cost_tests;
+#[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
 mod proto_name_registry_tests;
@@ -640,7 +642,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "now", "observersTick", "pageFocus", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -2182,8 +2184,48 @@ pub(crate) fn frame_prebuild_accepted(r: &FrameRequest) -> bool {
 /// prototype has (`localStorage.getItem = ...`) makes an own expando, as in
 /// Chrome, not an item.
 const WEB_STORAGE_JS: &str = r#"(function (g) {
-    var host = g.__rustkit_storage;
+    var raw = g.__rustkit_storage;
     delete g.__rustkit_storage;
+    // Rust strings cannot hold a lone surrogate, so one crosses as MARK + 4 hex digits (and MARK
+    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back. Both copy whole pieces:
+    // a page's value can be a megabyte, and `out += c` copies all of `out` each time.
+    var MARK = '\uDBFF\uDFFF', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
+    var indexOf = uncurry(P.indexOf), slice = uncurry(P.slice), codeAt = uncurry(P.charCodeAt), wellFormed = uncurry(P.isWellFormed);
+    var join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
+    function enc(s) {
+        if (typeof s !== 'string' || (indexOf(s, MARK) < 0 && wellFormed(s))) return s;
+        var out = [], from = 0, n = s.length;
+        for (var i = 0; i < n; i++) {
+            var c = codeAt(s, i);
+            if (c < 0xD800 || c > 0xDFFF) continue;
+            var d = c <= 0xDBFF && i + 1 < n ? codeAt(s, i + 1) : 0, pair = d >= 0xDC00 && d <= 0xDFFF;
+            if (!pair || (c === 0xDBFF && d === 0xDFFF)) {
+                out[out.length] = slice(s, from, i);
+                out[out.length] = MARK + (pair ? MARK : hex(c, 16));
+                from = i + (pair ? 2 : 1);
+            }
+            if (pair) i++;
+        }
+        out[out.length] = slice(s, from);
+        return join(out, '');
+    }
+    function dec(s) {
+        if (typeof s !== 'string') return s;
+        var out = [], from = 0, i;
+        while ((i = indexOf(s, MARK, from)) >= 0) {
+            var mark = slice(s, i + 2, i + 4) === MARK;
+            out[out.length] = slice(s, from, i);
+            out[out.length] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
+            from = i + (mark ? 4 : 6);
+        }
+        if (!from) return s;
+        out[out.length] = slice(s, from);
+        return join(out, '');
+    }
+    function host(area, op, key, value) {
+        var answer = raw(area, op, enc(key), enc(value));
+        return op === 'get' || op === 'key' ? dec(answer) : answer;
+    }
     var Storage = g.Storage;
     var proto = Storage ? Storage.prototype : Object.prototype;
     var areas = [];
@@ -2228,7 +2270,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     function make(area) {
         var expando = Object.create(null);
         var target = Object.create(proto);
-        function keys() { try { return JSON.parse(host(area, 'keys')); } catch (e) { return []; } }
+        function keys() { try { return JSON.parse(host(area, 'keys')).map(dec); } catch (e) { return []; } }
         function item(p) {
             if (typeof p !== 'string' || p in expando || p in proto) return null;
             var v = host(area, 'get', p);
@@ -2283,6 +2325,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     // The engine's hand-off for another tab's write: on the host object,
     // which page script cannot reach (internal_names_tests).
     __rk.storageEvent = function (key, oldValue, newValue, url) {
+        key = dec(key); oldValue = dec(oldValue); newValue = dec(newValue);
         var ev;
         try {
             ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
@@ -4853,6 +4896,14 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_with_host(&format!("__rk.viewFocused = {focused};"))?;
+        Ok(())
+    }
+
+    /// The focused element hears its tab hidden or shown again (`__rk.pageFocus`).
+    pub fn fire_page_focus(&self, shown: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageFocus && __rk.pageFocus({shown});"))?;
         Ok(())
     }
 

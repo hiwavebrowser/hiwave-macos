@@ -118,8 +118,10 @@ document.head.appendChild(s);
 
 #[test]
 fn a_script_the_budget_stops_is_stopped_and_the_next_is_over_budget() {
+    // Three levels: two (~0.4 s debug) were within 2x of the 200 ms budget. A 20 s cap ends it
+    // without a stop, so a broken stop fails the test instead of hanging it.
     let page = "<html><head><script>var spun = 0; var row = new Array(1500).fill(0);
-row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { document.getElementById('p'); } }); });</script>
+var t0 = Date.now(), cap = {}; try { row.forEach(function () { row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 0) { if (Date.now() - t0 > 20000) throw cap; document.getElementById('p'); } }); }); }); } catch (e) { if (e !== cap) throw e; }</script>
 <script>var after = true;</script></head><body><p id=\"p\">alive</p></body></html>";
     let config = EngineConfig {
         script_budget_ms: 200,

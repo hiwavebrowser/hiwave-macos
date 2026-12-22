@@ -2,7 +2,7 @@
 """scripts/gate/smoke_poll.py: the pre-merge smoke's per-PR trigger (one poll per launchd run).
 
 It queues one smoke lane job per new head of an open, non-draft, same-repository PR with no `aftermath-smoke`
-status, newest first, up to the cap; a newer head replaces its PR's job still waiting in the queue. Also: smoke.py
+status, reviewed PRs first, then the longest since a smoke, up to the cap; a newer head replaces its PR's job still waiting in the queue. Also: smoke.py
 --remove-after deletes a run's own checkout, target and tool copy after its last phase.
 
 Pure Python standard library plus bash (script-guards CI lane).
@@ -50,6 +50,19 @@ class Plan(unittest.TestCase):
         queue, drop = sp.plan(prs, lambda sha: sha == A, {}, set(), cap=5)
         self.assertEqual([p["number"] for p in queue], [5])
         self.assertEqual(drop, [])
+
+    def test_reviewed_prs_first_then_the_longest_since_a_smoke(self):
+        prs = [pr(3, A), pr(4, A), pr(5, A, labels=["r2-pass", "r1-clear", "r2-fail"]), pr(7, A, labels=["r1-clear", "r2-pass"]),
+               pr(8, A, labels=["r2-pass"])]
+        (self.tmp / "done").mkdir()
+        (self.tmp / "done" / (sp.job_name(3, B) + ".log")).write_text("")
+        last = sp.last_smokes(self.tmp)
+        self.assertEqual([p["number"] for p in sorted(prs, key=lambda p: sp.slot_order(p, last))], [7, 8, 4, 5, 3])
+
+    def test_a_pr_with_a_running_job_does_not_take_a_second_slot(self):
+        for live in (sp.job_name(1, A), sp.window_name(1, A)):
+            queue, drop = sp.plan([pr(1, B), pr(2, C)], lambda sha: False, {}, {live}, cap=3)
+            self.assertEqual(([p["number"] for p in queue], drop), ([2], []), live)
 
     def test_the_cap_counts_jobs_queued_and_running(self):
         (self.tmp / "lanes" / "running" / (sp.job_name(9, C) + ".cmd")).write_text("")
@@ -113,14 +126,15 @@ class Plan(unittest.TestCase):
         self.assertIsNone(sp.status_of(A, lambda path: {"statuses": other if path.endswith("page=1") else []}))
 
     def test_a_job_that_cannot_start_posts_error_before_it_exits(self):
-        home = self.tmp / "home"   # no ~/repos/hiwave-macos: the clone fails
+        home = self.tmp / "home"   # the clone source does not exist: the clone fails
         gh = home / ".venvs/gate/bin/gh"
         gh.parent.mkdir(parents=True)
         gh.write_text('#!/bin/bash\necho "$@" >> %s\n' % (self.tmp / "gh.log"))
         gh.chmod(0o755)
         (self.tmp / "art").mkdir()
         env = dict(os.environ, HOME=str(home), GATE_ARTIFACT_DIR=str(self.tmp / "art"), LANE_SLOT="1")
-        r = subprocess.run(["bash", "-c", sp.job_body(2107, A, B, post=True)], env=env, capture_output=True, text=True)
+        body = sp.job_body(2107, A, B, post=True, source=str(self.tmp / "no-such-checkout"))
+        r = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertIn("smoke job could not start: clone", r.stdout)
         posted = (self.tmp / "gh.log").read_text()
@@ -128,6 +142,41 @@ class Plan(unittest.TestCase):
         self.assertIn("state=error", posted)
         self.assertIn("description=smoke job could not start: clone", posted)
         self.assertEqual(sorted(p.name for p in (self.tmp / "art").iterdir()), [])
+
+    def test_jobs_clone_from_the_pollers_own_checkout_only(self):
+        os.environ.pop("SMOKE_POLL_SOURCE", None)
+        body = sp.job_body(2107, A, B, post=False)
+        self.assertIn("git clone -q --no-checkout %s " % REPO, body)
+        self.assertNotIn("repos/hiwave-macos", body)
+        other = self.tmp / "gate-tools"
+        (other / ".git").mkdir(parents=True)
+        os.environ["SMOKE_POLL_SOURCE"] = str(other)
+        try:
+            self.assertIn("git clone -q --no-checkout %s " % other, sp.job_body(2107, A, B, post=False))
+        finally:
+            os.environ.pop("SMOKE_POLL_SOURCE")
+
+    def test_a_relative_bare_or_gate_checkout_source_is_refused(self):
+        gate = self.tmp / "gate"
+        (gate / ".git").mkdir(parents=True)
+        (self.tmp / "x").mkdir()
+        keep = {k: os.environ.get(k) for k in ("SMOKE_POLL_SOURCE", "GATE_CHECKOUT")}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in keep.items()])
+        os.environ["GATE_CHECKOUT"] = str(gate)
+        for src, why in (("repos/gate-tools", "not an absolute path"), (str(self.tmp), "holds no git repo"),
+                         (str(gate), "is the gate's checkout"), (str(self.tmp / "x" / ".." / "gate"), "is the gate's checkout")):
+            os.environ["SMOKE_POLL_SOURCE"] = src
+            with self.assertRaises(ValueError, msg=src) as e:
+                sp.clone_source()
+            self.assertIn(why, str(e.exception))
+        os.environ["SMOKE_POLL_SOURCE"] = str(gate)   # a poll then queues nothing
+        q = self.tmp / "q"
+        (q / "lanes").mkdir(parents=True)
+        os.environ["GATE_QUEUE_DIR"] = str(q)
+        self.addCleanup(lambda: os.environ.pop("GATE_QUEUE_DIR", None))
+        self.assertEqual(sp.poll(post=False, dry=False, gh=lambda p: self.fail("polled GitHub")), 2)
+        self.assertEqual(list((q / "lanes").iterdir()), [])
 
     def test_the_job_is_valid_bash_and_cleans_up_after_itself(self):
         body = sp.job_body(2107, A, B, post=True)
@@ -141,14 +190,15 @@ class Poll(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="smoke_poll_"))
         (self.tmp / "q" / "lanes" / "running").mkdir(parents=True)
-        self.env = {k: os.environ.get(k) for k in ("GATE_QUEUE_DIR", "GATE_STATE_DIR")}
-        os.environ.update(GATE_QUEUE_DIR=str(self.tmp / "q"), GATE_STATE_DIR=str(self.tmp))
+        self.env = {k: os.environ.get(k) for k in ("GATE_QUEUE_DIR", "GATE_STATE_DIR", "GATE_CHECKOUT")}
+        os.environ.update(GATE_QUEUE_DIR=str(self.tmp / "q"), GATE_STATE_DIR=str(self.tmp),
+                          GATE_CHECKOUT=str(self.tmp / "gate"))   # whatever checkout runs the tests is not the gate's
         self.statuses = {}
 
     def tearDown(self):
         for k, v in self.env.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-        sp.DISK_FLOOR_GB = 170
+        sp.limits.get = lambda key: 170
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def gh(self, path):
@@ -162,19 +212,19 @@ class Poll(unittest.TestCase):
         raise AssertionError(path)
 
     def test_a_poll_queues_the_new_same_repo_head_only(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         sp.poll(post=False, dry=False, gh=self.gh, develop=C)
         self.assertEqual(sorted(f.name for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()),
                          [sp.job_name(11, A) + ".cmd"])
 
     def test_a_head_with_a_status_is_left_alone(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         self.statuses[A] = [{"context": sp.CONTEXT, "state": "success"}]
         sp.poll(post=False, dry=False, gh=self.gh, develop=C)
         self.assertEqual([f for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()], [])
 
     def test_under_the_disk_floor_nothing_is_queued(self):
-        sp.DISK_FLOOR_GB = 10 ** 9
+        sp.limits.get = lambda key: 10 ** 9
         sp.poll(post=False, dry=False, gh=self.gh, develop=C)
         self.assertEqual([f for f in (self.tmp / "q" / "lanes").iterdir() if f.is_file()], [])
 
@@ -186,7 +236,7 @@ class Poll(unittest.TestCase):
         return got
 
     def test_a_pending_with_no_live_job_behind_it_is_swept_to_error(self):
-        sp.DISK_FLOOR_GB = 10 ** 9   # the sweep runs even when nothing can be queued
+        sp.limits.get = lambda key: 10 ** 9   # the sweep runs even when nothing can be queued
         got = self.posted()
         q = self.tmp / "q"
         (q / "done").mkdir()
@@ -205,7 +255,7 @@ class Poll(unittest.TestCase):
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
 
     def test_a_job_that_finishes_during_the_poll_keeps_its_result(self):
-        sp.DISK_FLOOR_GB = 10 ** 9
+        sp.limits.get = lambda key: 10 ** 9
         got = self.posted()
         q = self.tmp / "q"
         (q / "done").mkdir()
@@ -231,7 +281,7 @@ class Poll(unittest.TestCase):
         self.assertEqual(got, [])
 
     def test_a_pending_on_a_pr_turned_draft_is_swept_too(self):
-        sp.DISK_FLOOR_GB = 10 ** 9
+        sp.limits.get = lambda key: 10 ** 9
         got = self.posted()
         q = self.tmp / "q"
         (q / "done").mkdir()
@@ -243,7 +293,7 @@ class Poll(unittest.TestCase):
         self.assertEqual([(sha, state) for sha, state, _ in got], [(A, "error")])
 
     def test_an_old_job_a_lane_started_first_is_not_replaced(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         got = self.posted()
         gone = self.tmp / "q" / "lanes" / (sp.job_name(11, C) + ".cmd")   # listed, then moved to running/ by a lane
         real = sp.ours
@@ -256,7 +306,7 @@ class Poll(unittest.TestCase):
         self.assertEqual(got, [])
 
     def test_a_dropped_job_is_renamed_away_and_its_head_gets_error(self):
-        sp.DISK_FLOOR_GB = 0
+        sp.limits.get = lambda key: 0
         got = self.posted()
         old = self.tmp / "q" / "lanes" / (sp.job_name(11, C) + ".cmd")
         old.write_text("x --sha %s\n" % C)

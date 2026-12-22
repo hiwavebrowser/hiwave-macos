@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The pre-merge smoke's per-PR trigger (scripts/gate/smoke_poll.py): one poll every 5 min, on the gate machine.
      Install (replace __HOME__ with the account's home directory; launchd does not expand $HOME), from a clone of its
-     own: the gate's checkout changes branch during a gate. Each queued job runs develop's smoke.py at queue time.
+     own: the gate's checkout changes branch during a gate. Jobs clone from this checkout too. Each queued job runs develop's smoke.py at queue time.
        mkdir -p ~/repos/gate-state
        git clone -q https://github.com/hiwavebrowser/hiwave-macos.git ~/repos/smoke-poller
+       git -C ~/repos/smoke-poller config gc.auto 0   # no gc under a job's hard-link clone
        sed "s|__HOME__|$HOME|g" ~/repos/smoke-poller/scripts/gate/smoke_poll.plist > ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hiwave.smoke-poll.plist
      Remove: launchctl bootout gui/$(id -u)/com.hiwave.smoke-poll
-     Update it with: git -C ~/repos/smoke-poller pull -q --ff-only -->
+     Update it by hand after merges only (never per poll): git -C ~/repos/smoke-poller pull -q --ff-only -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
