@@ -3576,8 +3576,8 @@ impl TextShaper {
         // A face the document registered via @font-face outranks every
         // platform lookup — the family may exist nowhere else. The engine
         // installs the current view's faces before each layout.
-        if let Some(cg) = rustkit_text::webfonts::lookup(family, weight, italic) {
-            return Ok(ct_font::new_from_CGFont(&cg, size as f64));
+        if let Some(font) = rustkit_text::webfonts::lookup(family, weight, italic, size) {
+            return Ok(font);
         }
 
         // The macOS system font has no by-name trait variants
@@ -4673,6 +4673,8 @@ pub struct FontFaceRule {
     pub style: FontStyle,
     /// Font stretch (defaults to normal).
     pub stretch: FontStretch,
+    /// The ranges a variable face declares.
+    pub range: rustkit_text::webfonts::FaceRange,
     /// Unicode range to support.
     pub unicode_range: Option<String>,
     /// Font display strategy.
@@ -4755,6 +4757,7 @@ pub struct FontCacheKey {
     /// one struct's derive is the wrong direction of change.
     pub style: String,
     pub stretch: String,
+    pub range: rustkit_text::webfonts::FaceRange,
     pub src: String,
     /// The rule's `unicode-range` as written: two rules for one file with
     /// different ranges are two faces (WEBFONT-UNICODE-RANGE).
@@ -4769,6 +4772,7 @@ impl FontCacheKey {
             weight: rule.weight.0,
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
+            range: rule.range,
             src: rule.src.clone(),
             unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
@@ -4791,6 +4795,7 @@ struct LoadedFont {
     family: String,
     weight: u16,
     italic: bool,
+    range: rustkit_text::webfonts::FaceRange,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
     /// When it was filed: the engine files faces in declaration order, and where two faces of a
@@ -4841,6 +4846,7 @@ impl FontLoader {
             family: key.family.clone(),
             weight: key.weight,
             italic: key.style != "Normal",
+            range: key.range,
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
             order: {
@@ -4884,6 +4890,7 @@ impl FontLoader {
                 family: f.family.clone(),
                 weight: f.weight,
                 italic: f.italic,
+                range: f.range,
                 data: f.data.clone(),
                 unicode_range: f.unicode_range.clone(),
             })
@@ -5603,6 +5610,7 @@ mod tests {
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
             stretch: FontStretch::Normal,
+            range: Default::default(),
             unicode_range: None,
             display: FontDisplay::Swap,
         }
@@ -6721,6 +6729,7 @@ mod font_resolve_tests {
                 family: "ShapeMemoTestFace".into(),
                 weight: 400,
                 italic: false,
+                range: Default::default(),
                 data: std::sync::Arc::new(vec![0u8; 64]),
                 unicode_range: Vec::new(),
             }],
@@ -6799,6 +6808,7 @@ mod font_resolve_tests {
                 family: "FontResolveCacheTestFace".into(),
                 weight: 400,
                 italic: false,
+                range: Default::default(),
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.
                 data: std::sync::Arc::new(vec![0u8; 64]),

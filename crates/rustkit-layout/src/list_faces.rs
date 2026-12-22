@@ -159,7 +159,7 @@ impl<'a> ListFaces<'a> {
 
     fn web_glyph(&mut self, face: &Matched, ch: char) -> Option<ListedGlyph> {
         let index = self.index_of(Source::Web(face.id), |lists| {
-            Some(core_text::font::new_from_CGFont(&face.cgfont, lists.size as f64))
+            Some(face.font(lists.size))
         });
         self.glyph_in(index, ch)
     }

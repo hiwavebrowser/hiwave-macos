@@ -17,6 +17,7 @@ fn face(family: &str, data: &[u8], ranges: &[(u32, u32)]) -> WebFontFace {
         family: family.into(),
         weight: 400,
         italic: false,
+        range: Default::default(),
         data: Arc::new(data.to_vec()),
         unicode_range: ranges.to_vec(),
     }
@@ -105,4 +106,49 @@ fn a_generic_familys_stand_ins_supply_no_single_characters() {
     assert_eq!(listed, ["Georgia", "Helvetica", "Times"]);
     let chain = FontFamilyChain::from_css_value("sans-serif");
     assert_eq!(chain.listed_families().map(|(_, f)| f).collect::<Vec<_>>(), ["Helvetica"]);
+}
+
+/// `VarProbe.ttf`: one glyph per axis, 1em wide at the default. `w` gains 0.5em from wght 400 to 900
+/// and loses 0.3em to 100; `d` gains 1em from wdth 100 to 200 and loses 0.5em to 50; `s` gains 0.4em
+/// at slnt -20; `o` gains 1.3em from opsz 14 to 144.
+const VAR: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/VarProbe.ttf");
+
+/// The advances of `text` in em, in `faces` (weights, italic, stretch, oblique).
+fn var_em(tag: &str, weights: (u16, u16), stretch: (f32, f32), text: &str, weight: u16, style: FontStyle, size: f32) -> Vec<f32> {
+    let face = WebFontFace {
+        weight: weights.0,
+        range: webfonts::FaceRange::new(weights.1, stretch, None),
+        ..face("Var", VAR, &[])
+    };
+    assert_eq!(webfonts::install(tag, &[face]), 1);
+    let run = TextShaper::new()
+        .shape(text, &FontFamilyChain::from_css_value("Var"), FontWeight(weight), style, FontStretch::Normal, size)
+        .expect("shapes");
+    webfonts::clear();
+    run.glyphs.iter().map(|g| (g.advance / size * 1000.0).round() / 1000.0).collect()
+}
+
+/// A variable face is drawn at the weight asked for, held to the range its rule declares; a rule
+/// with one weight holds it there.
+#[test]
+fn a_variable_face_is_drawn_at_the_weight_asked_for() {
+    let normal = (100.0, 100.0);
+    let at = |weight, tag: &str| var_em(tag, (200, 800), normal, "wx", weight, FontStyle::Normal, 20.0);
+    assert_eq!(at(400, "var-400"), [1.0, 1.0]);
+    assert_eq!(at(700, "var-700"), [1.3, 1.0]);
+    assert_eq!(at(650, "var-650"), [1.25, 1.0]);
+    assert_eq!(at(900, "var-900"), [1.4, 1.0], "800 is as far as the rule goes");
+    assert_eq!(at(100, "var-100"), [0.8, 1.0]);
+    assert_eq!(var_em("var-one", (400, 400), normal, "w", 700, FontStyle::Normal, 20.0), [1.0]);
+    assert_eq!(var_em("var-bold", (700, 700), normal, "w", 700, FontStyle::Normal, 20.0), [1.3], "the rule's own weight");
+}
+
+/// The optical size axis follows the font size (`font-optical-sizing: auto`), and a rule's width
+/// range sets the width axis.
+#[test]
+fn the_other_axes_follow_the_size_and_the_rule() {
+    let em = |tag: &str, stretch, text: &str, size| var_em(tag, (400, 400), stretch, text, 400, FontStyle::Normal, size);
+    assert_eq!(em("opsz-14", (100.0, 100.0), "o", 14.0), [1.0]);
+    assert_eq!(em("opsz-40", (100.0, 100.0), "o", 40.0), [1.26]);
+    assert_eq!(em("wdth-75", (75.0, 75.0), "d", 20.0), [0.75]);
 }

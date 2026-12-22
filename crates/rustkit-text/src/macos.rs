@@ -1059,8 +1059,8 @@ pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
         }
         // A face the document itself registered (@font-face) outranks every
         // platform lookup: the family name may exist nowhere else.
-        if let Some(cg) = crate::webfonts::lookup(fam, 400, false) {
-            return Ok(font::new_from_CGFont(&cg, size));
+        if let Some(font) = crate::webfonts::lookup(fam, 400, false, size as f32) {
+            return Ok(font);
         }
         let lower = fam.to_ascii_lowercase();
         // Not a family Chrome knows (CB7b): skipped, as an uninstalled font is.
@@ -1104,8 +1104,8 @@ fn create_font_with_traits(
         }
         // Document-registered face first (see create_font); the registry
         // picks the nearest declared weight/style itself.
-        if let Some(cg) = crate::webfonts::lookup(fam, weight, italic) {
-            return Ok(font::new_from_CGFont(&cg, size));
+        if let Some(font) = crate::webfonts::lookup(fam, weight, italic, size as f32) {
+            return Ok(font);
         }
         let lower = fam.to_ascii_lowercase();
         // Not a family Chrome knows (CB7b): skipped, as an uninstalled font is.
