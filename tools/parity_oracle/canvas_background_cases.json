@@ -1,5 +1,5 @@
 {
- "oracle": "",
+ "oracle": "148.0.7778.216",
  "source": "What the canvas is painted with: pixels at three points of a 400x300 page, in a light system. chrome is written by canvas_background_log.mjs --write.",
  "cases": [
   {
@@ -20,7 +20,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "html's colour, long page",
@@ -40,7 +56,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "html's colour, scrolled to the end",
@@ -60,7 +92,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "html's colour under color-scheme dark",
@@ -80,7 +128,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "html's colour, body with margins",
@@ -100,7 +164,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "body's colour",
@@ -120,7 +200,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "body's colour over html's",
@@ -140,7 +236,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "html's gradient",
@@ -160,7 +272,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "html's gradient over a body colour",
@@ -180,7 +308,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     32,
+     64,
+     96
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "body's gradient",
@@ -200,7 +344,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "neither",
@@ -220,7 +380,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ]
+   ]
   },
   {
    "name": "a transparent body over a white html",
@@ -240,7 +416,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ]
+   ]
   },
   {
    "name": "a variable on the root",
@@ -260,7 +452,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "a dark class on html",
@@ -280,7 +488,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "body shorter than the page",
@@ -300,7 +524,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ],
+    [
+     16,
+     20,
+     24
+    ]
+   ]
   },
   {
    "name": "color-scheme: dark and no background",
@@ -320,7 +560,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     18,
+     18,
+     18
+    ],
+    [
+     18,
+     18,
+     18
+    ],
+    [
+     18,
+     18,
+     18
+    ]
+   ]
   },
   {
    "name": "color-scheme: light dark and no background",
@@ -340,7 +596,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ]
+   ]
   },
   {
    "name": "color-scheme: dark light and no background",
@@ -360,7 +632,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ],
+    [
+     255,
+     255,
+     255
+    ]
+   ]
   },
   {
    "name": "color-scheme: only dark and no background",
@@ -380,7 +668,23 @@
      295
     ]
    ],
-   "chrome": []
+   "chrome": [
+    [
+     18,
+     18,
+     18
+    ],
+    [
+     18,
+     18,
+     18
+    ],
+    [
+     18,
+     18,
+     18
+    ]
+   ]
   }
  ]
 }
