@@ -441,7 +441,7 @@ fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     cx.call(f, args.this(), &[])
 }
 
-/// `Object.prototype.toString`. No object has a `Symbol.toStringTag` until there are symbols.
+/// `Object.prototype.toString`. Until there are symbols only the library can give an object a `Symbol.toStringTag`.
 fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let this = args.this();
     let tag = match cx.kind(this) {
@@ -449,7 +449,14 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         Kind::Null => "Null",
         _ => {
             let object = cx.to_object(this)?;
-            if cx.is_callable(object) {
+            let own = cx.get(object, Key::TO_STRING_TAG)?;
+            if cx.is_string(own) {
+                // Whatever the string holds, unpaired surrogates too.
+                let mut text: Vec<u16> = "[object ".encode_utf16().collect();
+                text.extend(cx.units(own));
+                text.push(u16::from(b']'));
+                return cx.string_units(&text);
+            } else if cx.is_callable(object) {
                 "Function"
             } else {
                 match cx.class(object) {

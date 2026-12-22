@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod boolean;
 mod error;
 mod function;
+mod math;
 mod object;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
@@ -40,7 +42,6 @@ const ABSENT_GLOBALS: &[&str] = &[
     "BigInt",
     "BigInt64Array",
     "BigUint64Array",
-    "Boolean",
     "DataView",
     "Date",
     "DisposableStack",
@@ -55,7 +56,6 @@ const ABSENT_GLOBALS: &[&str] = &[
     "Iterator",
     "JSON",
     "Map",
-    "Math",
     "Number",
     "Promise",
     "Proxy",
@@ -100,7 +100,6 @@ const ABSENT_ON_STRINGS: &[&str] = &[
     "trimRight", "trimStart", "valueOf",
 ];
 const ABSENT_ON_NUMBERS: &[&str] = &["constructor", "toExponential", "toFixed", "toLocaleString", "toPrecision", "toString", "valueOf"];
-const ABSENT_ON_BOOLEANS: &[&str] = &["constructor", "toString", "valueOf"];
 const ABSENT_ON_SYMBOLS: &[&str] = &["constructor", "description", "toString", "valueOf"];
 const ABSENT_ON_BIGINTS: &[&str] = &["constructor", "toLocaleString", "toString", "valueOf"];
 
@@ -113,9 +112,10 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     function::install(&cx)?;
     error::install(&cx)?;
     array::install(&cx)?;
+    boolean::install(&cx)?;
+    math::install(&cx)?;
     absent(&cx, cx.at(intrinsic::STRING_PROTO), ABSENT_ON_STRINGS)?;
     absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
-    absent(&cx, cx.at(intrinsic::BOOLEAN_PROTO), ABSENT_ON_BOOLEANS)?;
     absent(&cx, cx.at(intrinsic::SYMBOL_PROTO), ABSENT_ON_SYMBOLS)?;
     absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
     absent(&cx, cx.at(intrinsic::GLOBAL), ABSENT_GLOBALS)
