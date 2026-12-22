@@ -211,3 +211,27 @@ fn the_native_id_and_class_setters_update_what_depends_on_them() {
         r.join('|')"#);
     assert_eq!(got, "true|true|true|true|true|1|true|true|true|true|0|false");
 }
+
+/// Throwaway: ns a call, one line per operation. RUN with --ignored --nocapture.
+#[test]
+#[ignore]
+fn slot_bench() {
+    const OPS: &[(&str, &str)] = &[
+        ("id", "x = r.id"), ("className=", "r.className = 'row'"), ("getAttribute", "x = r.getAttribute('data-i')"),
+        ("nodeType", "x = r.nodeType"), ("parentNode", "x = r.parentNode"), ("firstChild", "x = root.firstChild"),
+        ("children", "x = root.children"), ("createElement", "x = document.createElement('div')"),
+        ("create+append+remove", "x = document.createElement('div'); root.appendChild(x); root.removeChild(x)"),
+        ("Object.keys 5", "x = Object.keys(o5)"), ("Object.keys 50", "x = Object.keys(o50)"), ("spread 5", "x = { ...o5 }"),
+        ("for in 5", "for (var k in o5) x = k"), ("proxy get", "x = p.a"), ("proxy get, trap", "x = q.a"),
+        ("proxy set", "p.a = i"), ("proxy has", "x = 'a' in p"), ("symbol get", "x = o5[S]"),
+    ];
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body><div id=root><p id=a class=row data-i=5>hello</p><p>two</p></div></body></html>").unwrap())).unwrap();
+    b.evaluate("var root = document.getElementById('root'), r = document.getElementById('a'), x = 0, S = Symbol('s'), o5 = { a: 1, b: 2, c: 3, d: 4, e: 5 }, o50 = {}; \
+        o5[S] = 1; for (var i = 0; i < 50; i++) o50['k' + i] = i; var p = new Proxy({ a: 1 }, {}), q = new Proxy({ a: 1 }, { get: function (t, k) { return t[k]; } }); 1").unwrap();
+    for (name, op) in OPS {
+        let script = format!("(function(){{ for (var i = 0; i < 20000; i++) {{ {op} }} return 'ok' }})()");
+        let best = (0..7).map(|_| { b.sweep_nodes(); let t = std::time::Instant::now(); b.evaluate(&script).unwrap(); t.elapsed().as_nanos() as f64 / 20000.0 }).fold(f64::MAX, f64::min);
+        println!("BENCH|{name}|{best:.1}");
+    }
+}
