@@ -631,6 +631,53 @@ fn for_in_answers_as_the_fork_does() {
     same(FOR_IN.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
+/// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
+/// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
+/// `length` and `name` first where the fork has them last.
+const NAMES: &[&str] = &[
+    "print(Object.getOwnPropertyNames(Object).join(' '));",
+    "print(Object.getOwnPropertyNames(Object.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(Function).join(' '));",
+    "print(Object.getOwnPropertyNames(Function.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(Array).join(' '));",
+    "print(Object.getOwnPropertyNames(Array.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(Error).join(' '));",
+    "print(Object.getOwnPropertyNames(Error.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(TypeError).join(' '));",
+    "print(Object.getOwnPropertyNames(TypeError.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(RangeError.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(Math).join(' '));",
+    "print(Object.getOwnPropertyNames(Boolean).join(' '));",
+    "print(Object.getOwnPropertyNames(Boolean.prototype).join(' '));",
+    "print(Object.getOwnPropertyNames(Object.getPrototypeOf('')).join(' '));",
+    "print(Object.getOwnPropertyNames(Object.getPrototypeOf(0)).join(' '));",
+    "print(Object.getOwnPropertyNames((function(){return arguments})(1,2)).join(' '));",
+    "print(Object.getOwnPropertyNames((function(a){})).join(' '));",
+    "print(Object.getOwnPropertyNames((function(a){'use strict'})).join(' '));",
+    "print(Object.getOwnPropertyNames((() => 1)).join(' '));",
+    "print(Object.getOwnPropertyNames([1,2]).join(' '));",
+    "print(Object.getOwnPropertyNames(new Error('x')).join(' '));",
+    "print(Object.getOwnPropertyNames(Object.keys).join(' '));",
+    "print(Object.getOwnPropertyNames(Math.max).join(' '));",
+    "print(Object.getOwnPropertyNames(Object.getOwnPropertyDescriptor(Object.prototype, '__proto__').get).join(' '));",
+    "print(Object.getOwnPropertyNames(Function.prototype.bind.call(function f(a, b) {}, 1)).join(' '));",
+    "print(Object.getOwnPropertyNames(Object('ab')).join(' '));",
+    "print(Object.getOwnPropertyNames(Object(1)).join(' '));",
+    "print(Object.getOwnPropertyNames(Object(true)).join(' '));",
+    "var r = []; for (var k in globalThis) r.push(k); print(r.join(' ')); print(Object.keys(globalThis).join(' ')); var d = Object.getOwnPropertyDescriptor(globalThis, 'print'); print(d.writable, d.enumerable, d.configurable, typeof d.value);",
+    "var names = ['URIError', 'Boolean', 'TypeError', 'Array', 'Error', 'Math', 'Object', 'globalThis', 'EvalError', 'Function', 'RangeError', 'SyntaxError', 'ReferenceError']; for (var i = 0; i < names.length; i++) Object.defineProperty(globalThis, names[i], {enumerable: true}); var r = []; for (var k in globalThis) r.push(k); print(r.join(' ')); print(Object.keys(globalThis).join(' '));",
+    "var A = Array; delete globalThis.Array; delete globalThis.Math; globalThis.Array = A; Object.defineProperty(globalThis, 'Object', {enumerable: true}); var x = 1; Math = 2; print(Object.keys(globalThis).join(' '));",
+    "var seen = []; Object.defineProperty(Array.prototype, 'toString', {enumerable: true}); Object.defineProperty(Array.prototype, 'unshift', {enumerable: true}); Object.defineProperty(Array.prototype, 'at', {enumerable: true}); Object.defineProperty(Object.prototype, 'isPrototypeOf', {enumerable: true}); Object.defineProperty(Object.prototype, 'toString', {enumerable: true}); Object.defineProperty(Object.prototype, 'constructor', {enumerable: true}); Object.defineProperty(Object.prototype, 'hasOwnProperty', {enumerable: true}); for (var k in []) seen.push(k); print(seen.join(' ')); Object.defineProperty(Function.prototype, 'name', {enumerable: true}); Object.defineProperty(Function.prototype, 'call', {enumerable: true}); Object.defineProperty(Object, 'keys', {enumerable: true}); Object.defineProperty(Object, 'name', {enumerable: true}); Object.defineProperty(Object, 'assign', {enumerable: true}); seen = []; for (var k in Object) seen.push(k); print(seen.join(' '));",
+    "var b = 1; function g() {} var a; function e() {} var g; if (a) { var z; } for (var i = 0, j; i < 1; i++) { var y; } try { var t; } catch (x) { var c; } function e() { return 2; } var a, b; print(Object.keys(globalThis).join(' '));",
+    "c2 = 1; var c1; this.c0 = 2; var c3 = 3; function c4() {} print(Object.keys(globalThis).join(' ')); delete globalThis.c2; c2 = 1; print(Object.keys(globalThis).join(' '));",
+];
+
+#[test]
+fn names_come_in_the_order_the_fork_gives_them() {
+    same(NAMES.iter().map(|p| (*p).to_owned()).collect());
+}
+
 /// `Math` and `Boolean`. The numbers are the fork's: where a function is approximated (`sin`, `pow`, `atan2`, ...)
 /// Chrome for Testing 148.0.7778.216 gives a different last digit for 32 of the values here, and it lists the names
 /// of `Math` and of `Boolean.prototype` in another order.
@@ -685,6 +732,9 @@ fn for_in_into_a_name_that_does_not_exist_throws_in_strict_code() {
 /// never print an answer, because any answer would be the wrong one.
 const NOT_BUILT: &[&str] = &[
     "print(typeof Map);",
+    // The fork's list has the entry points of its own shell in it, which are not the program's business.
+    "print(Object.getOwnPropertyNames(globalThis).length);",
+    "print(typeof Object.getOwnPropertyDescriptors(globalThis));",
     "print(typeof Symbol === 'function');",
     "var s = new Set();",
     "print(Math.sumPrecise([1, 2]));",
