@@ -845,7 +845,7 @@ impl DisplayList {
         }
     }
 
-    fn push_clip(&mut self, rect: Rect, radius: BorderRadius) {
+    pub(crate) fn push_clip(&mut self, rect: Rect, radius: BorderRadius) {
         if radius.is_zero() {
             self.commands.push(DisplayCommand::PushClip(rect));
         } else {

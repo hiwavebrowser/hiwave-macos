@@ -8,7 +8,7 @@ use rustkit_css::Length;
 
 impl DisplayList {
     /// Render text with decorations.
-    pub(super) fn render_text(&mut self, layout_box: &LayoutBox) {
+    pub(crate) fn render_text(&mut self, layout_box: &LayoutBox) {
         if let BoxType::Text(ref raw_text) = layout_box.box_type {
             let style = &layout_box.style;
 
