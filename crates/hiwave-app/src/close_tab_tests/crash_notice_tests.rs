@@ -60,3 +60,13 @@ fn delete_deletes_the_report() {
 fn a_page_cannot_open_the_report() {
     assert!(crate::is_internal_page_url(crate::CRASH_REPORT_URL));
 }
+
+/// The view is as large as the window, so "below" is below the toolbar, not below the view.
+#[test]
+fn the_notice_is_right_under_the_toolbar() {
+    let (app, _reports) = after_a_crash();
+    let gap = app.chrome.read(
+        "Math.round(document.getElementById('crashNotice').getBoundingClientRect().top - document.querySelector('.toolbar').getBoundingClientRect().bottom)",
+    );
+    assert!((0..=12).contains(&gap.parse::<i32>().unwrap_or(-1)), "{gap} px under the toolbar");
+}

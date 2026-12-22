@@ -3851,6 +3851,12 @@
             </div>
 
             <div class="loading-indicator" id="loadingIndicator"></div>
+            <div class="crash-notice hidden" id="crashNotice" role="status">
+                <span id="crashNoticeText"></span>
+                <button type="button" id="crashNoticeShow">Show report</button>
+                <button type="button" id="crashNoticeDelete">Delete</button>
+                <button type="button" id="crashNoticeClose" aria-label="Close">&times;</button>
+            </div>
         </div>
 
         <!-- Tab Actions Panel - horizontal bar for tab context actions -->
@@ -3890,13 +3896,6 @@
                 </button>
             </div>
             <button type="button" class="tab-actions-close" id="tabActionsPanelClose" title="Close panel">&times;</button>
-        </div>
-
-        <div class="crash-notice hidden" id="crashNotice" role="status">
-            <span id="crashNoticeText"></span>
-            <button type="button" id="crashNoticeShow">Show report</button>
-            <button type="button" id="crashNoticeDelete">Delete</button>
-            <button type="button" id="crashNoticeClose" aria-label="Close">&times;</button>
         </div>
 
         <div class="downloads-panel shield-panel hidden" id="shieldPanel">
