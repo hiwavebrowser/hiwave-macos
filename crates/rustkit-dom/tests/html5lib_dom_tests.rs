@@ -79,8 +79,8 @@ fn documents_hold_the_trees_of_the_html5lib_tests() {
                 (_, Some(head)) => (head, false),
                 _ => (head, false),
             };
-            let (html, context) = match head.rsplit_once("\n#document-fragment\n") {
-                Some((html, context)) => (html, Some(context)),
+            let (html, context) = match head.rsplit_once("#document-fragment\n") {
+                Some((html, context)) => (html.strip_suffix('\n').unwrap_or(html), Some(context)),
                 None => (head, None),
             };
             let got = parsed(html, context, scripting);

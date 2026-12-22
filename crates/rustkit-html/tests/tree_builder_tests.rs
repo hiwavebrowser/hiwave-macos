@@ -55,7 +55,7 @@ fn a_second_body_start_tag_creates_no_element() {
     let events = events_of("<body class=a><body class=b id=x>hello</body>");
     assert_eq!(count(&events, "start:body"), 1, "{:?}", events);
     let body = events.iter().position(|e| e.starts_with("start:body")).unwrap();
-    assert_eq!(events[body], "start:body[class=a]", "{:?}", events);
+    assert_eq!(events[body], "start:body[class=a id=x]", "{:?}", events);
     // The text after the second tag lands in the one body.
     assert_eq!(events.get(body + 1).map(String::as_str), Some("text:hello"), "{:?}", events);
 }

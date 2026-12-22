@@ -3353,6 +3353,8 @@ is compiled into `hiwave` or copied into an app bundle.
 
 - **Ahem test font** (`crates/rustkit-text/tests/fixtures/Ahem.{ttf,woff,woff2}`),
   from web-platform-tests; used by tests only.
+- **html5lib parser tests** (`crates/rustkit-html/tests/html5lib/`, MIT, with their
+  `LICENSE`); used by tests only.
 - **Noto Sans** (`baselines/common/fonts/NotoSans-*.ttf`, SIL Open Font License
   1.1); used by the parity baselines only. HiWave bundles no fonts: text is
   drawn with the fonts installed on the system.
