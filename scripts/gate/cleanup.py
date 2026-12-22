@@ -336,6 +336,10 @@ def free_gb() -> int:
     return shutil.disk_usage(artifacts()).free >> 30
 
 
+class SweepTooLong(BaseException):
+    """The sweep's own time limit. Not an Exception: the code it interrupts ignores OSError in places, and must not ignore this."""
+
+
 FAILED: list[str] = []   # what went wrong in this sweep; each is logged where it happens
 
 
@@ -343,8 +347,6 @@ def guarded(what: str, fn, *args) -> int:
     """fn(*args), where a failure is logged and counted and the sweep goes on with the next folder or step."""
     try:
         return fn(*args) or 0
-    except TimeoutError:   # the sweep's own time limit
-        raise
     except Exception as e:  # noqa: BLE001
         FAILED.append(what)
         log("FAILED %s: %s: %s" % (what, type(e).__name__, str(e)[:200]))
@@ -405,8 +407,9 @@ def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
 def sweep_leftovers(dry: bool) -> int:
     """Folders a deletion renamed and could not finish, once the process that did it is gone."""
     freed = 0
-    for r in build_roots():
-        for p in [q for n in range(1, DEPTH + 1) for q in r.glob("/".join(["*"] * n)) if LEFT.search(q.name) and q.is_dir() and not q.is_symlink()]:
+    for r in [r.resolve() for r in build_roots()]:
+        for p in [q for n in range(1, DEPTH + 1) for q in r.glob("/".join(["*"] * n)) if LEFT.search(q.name) and q.is_dir() and not q.is_symlink()
+                  and q.resolve() == q]:   # reached through no link: inside this root
             try:
                 os.kill(int(LEFT.search(p.name).group(1)), 0)
                 continue
@@ -475,7 +478,7 @@ def daily_line(now: float | None = None) -> str:
     """The cleanup's one line for the daily report: what went in the last 24 h, and first of all whether it still works."""
     now = now or time.time()
     n = mb = 0
-    over = bad = ""
+    over = seen = bad = ""
     ok = 0.0
     try:
         lines = (state_dir() / "cleanup.log").read_text(errors="replace").splitlines()
@@ -487,11 +490,11 @@ def daily_line(now: float | None = None) -> str:
             continue
         at, msg = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")), m.group(2)
         if msg.startswith("SWEEP OK"):
-            ok, bad, over = at, "", ""
+            ok, bad, over, seen = at, "", seen, ""
         elif msg.startswith("SWEEP FAILED"):
-            bad = msg
+            bad, over, seen = msg, seen, ""
         elif msg.startswith("OVER BUDGET"):
-            over = msg
+            seen = msg   # said before its sweep's last line: it counts for that sweep
         d = re.match(r"DELETED (\d+) MB|.*: trimmed (\d+) MB", msg)
         if d and at >= now - 86400:
             n, mb = n + 1, mb + int(d.group(1) or d.group(2))
@@ -505,7 +508,7 @@ def daily_line(now: float | None = None) -> str:
 def sweep(dry: bool = False) -> int:
     """Every step, each on its own: one that fails is logged and the rest still run. Exit code 1 when anything failed."""
     def too_long(*_):
-        raise TimeoutError("the sweep took over %d min" % (SWEEP_LIMIT_S // 60))
+        raise SweepTooLong("the sweep took over %d min" % (SWEEP_LIMIT_S // 60))
     FAILED.clear()
     signal.signal(signal.SIGALRM, too_long)
     signal.alarm(SWEEP_LIMIT_S)
@@ -516,7 +519,7 @@ def sweep(dry: bool = False) -> int:
             for what, fn, args in (("build folders", sweep_targets, (limits.get("DISK_TARGETS_MAX_GB"), limits.get("DISK_SWEEP_FREE_GB"), dry)),
                                    ("leftovers", sweep_leftovers, (dry,)), ("gate store", sweep_store, (dry,)), ("job logs", sweep_logs, (dry,))):
                 freed += guarded(what, fn, *args)
-    except TimeoutError as e:
+    except SweepTooLong as e:
         FAILED.append("time limit")
         log("FAILED sweep: %s" % e)
     finally:

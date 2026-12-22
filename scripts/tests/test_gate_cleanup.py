@@ -268,10 +268,44 @@ class Budget(Bed):
             self.assertEqual(cleanup.sweep(), 1)
         self.assertTrue(is_whole(t))
 
-    def test_a_sweep_that_hangs_ends_itself_and_says_so(self):
-        with mock.patch.object(cleanup, "SWEEP_LIMIT_S", 1), mock.patch.object(cleanup, "sweep_targets", lambda *a: time.sleep(20)):
-            self.assertEqual(cleanup.sweep(), 1)
-        self.assertIn("time limit", self.log())
+    def test_the_time_limit_ends_a_sweep_inside_a_step_a_check_and_a_deletion(self):
+        def slow_rmtree(p, **k):   # as the real one with ignore_errors: it swallows OSError
+            try:
+                time.sleep(20)
+            except OSError:
+                pass
+
+        def slow_check(t):
+            try:
+                time.sleep(20)
+            except OSError:
+                return None
+        for what in (mock.patch.object(cleanup, "sweep_targets", lambda *a: time.sleep(20)), mock.patch.object(cleanup, "in_use", slow_check),
+                     mock.patch.multiple(cleanup, in_use=lambda t: None, shutil=mock.Mock(wraps=cleanup.shutil, rmtree=slow_rmtree))):
+            (self.d / "cleanup.log").unlink(missing_ok=True)
+            for n in "ab":
+                self.target("%s%d-target" % (n, time.time_ns()), age=7200)
+            t0 = time.time()
+            with mock.patch.object(cleanup, "SWEEP_LIMIT_S", 1), what:
+                self.assertEqual(cleanup.sweep(), 1)
+            self.assertLess(time.time() - t0, 5)
+            self.assertIn("SWEEP FAILED in 1 places (time limit)", self.log())
+
+    def test_the_daily_line_shows_over_budget_from_the_last_sweep_only(self):
+        cleanup.log("OVER BUDGET: x")
+        cleanup.log("SWEEP OK: 0 MB")
+        self.assertIn("OVER BUDGET: x", cleanup.daily_line())
+        cleanup.log("SWEEP OK: 0 MB")
+        self.assertNotIn("OVER BUDGET", cleanup.daily_line())
+
+    def test_a_leftover_reached_through_a_link_is_not_ours(self):
+        out = self.d / "elsewhere" / "x.deleting-999999"
+        out.mkdir(parents=True)
+        (self.a / "link").symlink_to(out.parent)
+        mine = self.a / "y.deleting-999999"
+        mine.mkdir()
+        cleanup.sweep_leftovers(False)
+        self.assertEqual((out.exists(), mine.exists()), (True, False))
 
     def test_the_daily_line_says_when_the_cleanup_has_stopped_working(self):
         self.assertIn("no sweep has ever finished", cleanup.daily_line())
