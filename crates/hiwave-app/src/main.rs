@@ -653,7 +653,7 @@ fn sync_page_visibility(
 /// watch is asked only while it is covered).
 #[cfg(target_os = "macos")]
 fn occlusion_shows(occlusion: &window_occlusion::Occlusion) -> bool {
-    let watched = if occlusion.covered() { window_occlusion::screen_watched() } else { Some(false) };
+    let watched = if occlusion.covered() { None } else { Some(false) };
     occlusion.shows(std::time::Instant::now(), watched)
 }
 
@@ -4578,8 +4578,7 @@ fn main() {
                         #[cfg(target_os = "macos")]
                         {
                             let on_screen = window_occlusion::window_on_screen(&window);
-                            let watched = window_occlusion::screen_watched();
-                            info!(on_screen, ?watched, "Main window occlusion");
+                            info!(on_screen, "Main window occlusion");
                             occlusion.note(on_screen, std::time::Instant::now());
                             occlusion_shown = occlusion_shows(&occlusion);
                             sync_page_visibility(&window, &occlusion, &chrome_for_events, &content_for_events);

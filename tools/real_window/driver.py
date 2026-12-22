@@ -2201,22 +2201,6 @@ class Driver:
         log = self.app.log_text()
         self.note(c, "occlusion reports", "INFO", "; ".join(re.findall(r"Main window occlusion.*", log))[-400:])
 
-    def covered_mission_control(self):
-        """COVERED-WINDOW: while Mission Control shows the windows, the page stays shown (measurement: what macOS reports then)."""
-        c = "covered_mission_control"
-        pid = self.covered_open(c)
-        if pid is None:
-            return
-        self.hid_guard(("activate", pid))
-        mark, log_from = self.fixture.mark(), len(self.app.log_text())
-        subprocess.run(["/usr/bin/open", "-b", "com.apple.exposelauncher"], capture_output=True)
-        time.sleep(4.0)
-        subprocess.run(["/usr/bin/open", "-b", "com.apple.exposelauncher"], capture_output=True)
-        time.sleep(1.5)
-        self.expect(c, "in Mission Control, the page stays shown", not self.fixture.seen("beacon?cov-hidden", mark))
-        self.note(c, "occlusion reports", "INFO",
-                  "; ".join(re.findall(r"Main window occlusion.*", self.app.log_text()[log_from:]))[-400:])
-
     def n1_cmd_t_typed_url(self):
         """NEWTAB-URL-NO-LOAD: with the keyboard on the page, Cmd+T opens a tab whose address bar has the keyboard (Chrome 148: the omnibox is focused), so a URL typed with no click loads."""
         c = "n1_cmd_t_typed_url"
@@ -3979,7 +3963,7 @@ class Driver:
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
-              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "covered_window", "covered_mission_control", "a3_resize", "e12_input_select_all", "e4_contextmenu",
+              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "covered_window", "a3_resize", "e12_input_select_all", "e4_contextmenu",
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",

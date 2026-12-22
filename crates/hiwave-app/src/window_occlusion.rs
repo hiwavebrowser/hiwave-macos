@@ -69,27 +69,6 @@ pub(crate) fn window_on_screen(window: &tao::window::Window) -> bool {
     state & OCCLUSION_VISIBLE != 0
 }
 
-/// Whether the screen is being recorded or shared, from WindowServer's screen-watcher flag, the
-/// check Chrome's occlusion tracker on macOS uses; `None` when this macOS does not have it.
-#[cfg(target_os = "macos")]
-pub(crate) fn screen_watched() -> Option<bool> {
-    use std::ffi::c_void;
-    unsafe extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
-    }
-    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
-    // SAFETY: dlsym with a NUL-terminated name; the symbol, when present, is a C function with
-    // no arguments returning a bool (CoreGraphics' private SPI, as Chrome declares it).
-    unsafe {
-        let f = dlsym(RTLD_DEFAULT, c"CGSIsScreenWatcherPresent".as_ptr());
-        if f.is_null() {
-            return None;
-        }
-        let f: extern "C" fn() -> bool = std::mem::transmute(f);
-        Some(f())
-    }
-}
-
 /// Call `changed` on the main thread whenever macOS reports a change in `window`'s occlusion.
 /// The observer lives as long as the app: the main window is not closed before it exits.
 #[cfg(target_os = "macos")]
