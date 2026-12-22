@@ -49,6 +49,10 @@ class Bed(unittest.TestCase):
                 os.utime(p, (time.time() - age, time.time() - age))
         return t
 
+    def age(self, t, minutes):
+        for p in [*t.rglob("*"), t]:
+            os.utime(p, (time.time() - minutes * 60,) * 2)
+
     def job(self, where, name, body):
         d = {"done": self.q / "done", "queued": self.q / "lanes", "running": self.q / "lanes/running", "serial": self.q}[where]
         (d / (name + ".cmd")).write_text("#!/bin/bash\n" + body)
@@ -56,6 +60,10 @@ class Bed(unittest.TestCase):
     def end(self, name="mine"):
         with mock.patch.object(cleanup, "in_use", self.in_use):
             cleanup.after_job(name, self.t0)
+
+    def sweep(self):
+        with mock.patch.object(cleanup, "in_use", self.in_use), mock.patch.object(cleanup.limits, "get", lambda k: 60):
+            cleanup.sweep()
 
     in_use = staticmethod(lambda t: None)
 
@@ -68,13 +76,39 @@ VAR = "A=$GATE_ARTIFACT_DIR; T=$A/x-target\nexport CARGO_TARGET_DIR=$T CARGO_INC
 
 
 class AfterAJob(Bed):
-    def test_a_target_no_job_names_is_deleted_and_logged_with_its_size(self):
+    def test_a_job_that_ends_leaves_its_target_trimmed_for_an_hour_then_the_sweep_deletes_it(self):
         t = self.target("x-target")
         self.job("done", "mine", VAR)
         self.end()
-        self.assertFalse(t.exists())
-        self.assertRegex(self.log(), r"DELETED \d+ MB .*x-target \(after mine; no job names it\)")
+        self.sweep()
+        self.assertEqual(sorted(p.name for p in (t / "debug/deps").iterdir()),
+                         ["engine-%016x" % i for i in (2, 3, 4)] + ["libengine-0000000000000000.rlib"])
+        self.age(t, 61)
+        self.sweep()
+        self.assertRegex(self.log(), r"DELETED \d+ MB .*x-target \(idle 61 min, no job names it\)")
         self.assertEqual(list(self.a.iterdir()), [])
+
+    def test_a_job_that_only_ran_a_built_test_still_counts_as_use(self):
+        t = self.target("x-target", age=7200)
+        self.job("done", "mine", VAR)
+        self.end()
+        self.sweep()
+        self.assertTrue(t.exists())
+
+    def test_the_sweep_never_deletes_what_a_queued_running_or_parked_job_names(self):
+        t = self.target("x-target", age=7200)
+        for where, name in (("running", "r"), ("queued", "q"), ("serial", "s")):
+            self.job(where, name, VAR)
+            self.sweep()
+            self.assertTrue(is_whole(t), where)
+            for f in (*self.q.glob("*.cmd"), *self.q.glob("lanes/*.cmd"), *self.q.glob("lanes/running/*.cmd")):
+                f.unlink()
+        (self.q / "lanes/p.cmd.parked").write_text(VAR)
+        self.sweep()
+        self.assertTrue(is_whole(t))
+        (self.q / "lanes/p.cmd.parked").unlink()
+        self.sweep()
+        self.assertFalse(t.exists())
 
     def test_never_deletes_or_trims_a_running_jobs_target(self):
         t = self.target("x-target")
@@ -84,51 +118,40 @@ class AfterAJob(Bed):
         self.assertTrue((t / "debug/deps/engine-0000000000000000.o").exists())
         self.assertIn("other.cmd is running on it", self.log())
 
-    def test_a_target_the_next_job_names_is_trimmed_not_deleted(self):
-        for where in ("queued", "serial"):
-            t = self.target(where + "/x-target")
-            body = VAR.replace("$A/x-target", "$A/%s/x-target" % where)
-            self.job("done", "mine", body)
-            self.job(where, "next", body)
-            self.end()
-            left = sorted(p.name for p in (t / "debug/deps").iterdir())
-            self.assertEqual(left, ["engine-%016x" % i for i in (2, 3, 4)] + ["libengine-0000000000000000.rlib"], where)
-            (self.q / "lanes/next.cmd").unlink(missing_ok=True)
-
     def test_a_target_in_use_is_left_alone(self):
         t = self.target("x-target")
         self.job("done", "mine", VAR)
         self.in_use = lambda t: "open in process 7"
         self.end()
+        self.age(t, 90)
+        self.sweep()
         self.assertTrue((t / "debug/deps/engine-0000000000000000.o").exists())
 
-    def test_another_jobs_target_and_one_this_job_did_not_build_in_are_not_its_business(self):
+    def test_another_jobs_target_and_one_this_job_did_not_build_in_are_not_trimmed(self):
         other, old = self.target("other-target"), self.target("x-target", age=3600)
         self.job("done", "mine", VAR)
         self.end()
-        self.assertTrue(other.exists() and old.exists())
+        self.assertTrue(all((t / "debug/deps/engine-0000000000000000.o").exists() for t in (other, old)))
 
     def test_a_keep_file_holds_a_target_at_most_twelve_hours(self):
-        self.job("done", "mine", VAR)
         t = self.target("x-target")
         keep = t / "KEEP"
         keep.write_text("%s next job after review\n" % (datetime.now() + timedelta(days=9)).isoformat(timespec="minutes"))
-        self.end()
+        self.age(t, 90)
+        os.utime(keep)
+        self.sweep()
         self.assertTrue(t.exists())
-        self.assertIn("next job after review", self.log())
-        os.utime(keep, (time.time() - 13 * 3600,) * 2)   # asked for nine days, written 13 h ago
-        self.end()
+        self.age(t, 13 * 60)   # asked for nine days, written 13 h ago
+        self.sweep()
         self.assertFalse(t.exists())
 
     def test_a_standing_checkout_is_never_deleted(self):
-        t = self.target("tipgate-wt/target")
-        self.job("done", "mine", "cd $GATE_ARTIFACT_DIR/tipgate-wt && cargo test\n")
-        self.end()
+        t = self.target("tipgate-wt/target", age=9999)
+        self.sweep()
         self.assertTrue(t.exists())
 
     def test_a_job_queued_while_the_folder_is_being_deleted_gets_it_back(self):
-        t = self.target("x-target")
-        self.job("done", "mine", VAR)
+        t = self.target("x-target", age=7200)
         real = cleanup.scripts
 
         def scripts(but=""):
@@ -137,7 +160,7 @@ class AfterAJob(Bed):
                 got["late.cmd"] = "cargo test --target-dir %s" % t
             return got
         with mock.patch.object(cleanup, "scripts", scripts):
-            self.end()
+            self.sweep()
         self.assertTrue(is_whole(t))
         self.assertIn("named it just now", self.log())
 
@@ -209,13 +232,13 @@ class Runner(lanes_bed.LanesYieldToGate):
         self.start()
         self.assertTrue(self.started(30), self.lanes_log())
         t, end = self.tmp / "state/artifacts/r-target", time.time() + 20
-        while t.exists() and time.time() < end:
+        while (t / "debug/deps/a.o").exists() and time.time() < end:
             time.sleep(0.3)
-        return t.exists()
+        return (t / "debug/deps/a.o").exists(), t.exists()
 
-    def test_a_failed_job_is_cleaned_up_after_by_the_runner(self):
-        self.assertFalse(self.run_job({}), self.lanes_log())
-        self.assertIn("after r; no job names it", (self.tmp / "state/cleanup.log").read_text())
+    def test_a_failed_jobs_target_is_trimmed_by_the_runner_and_kept(self):
+        self.assertEqual(self.run_job({}), (False, True), self.lanes_log())
+        self.assertIn("r: trimmed", (self.tmp / "state/cleanup.log").read_text())
 
 
 for _n in [n for n in dir(lanes_bed.LanesYieldToGate) if n.startswith("test_")]:
