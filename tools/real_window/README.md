@@ -137,6 +137,7 @@ of a run (about a minute for all checks).
 |---|---|---|---|
 | `h1` | H1 late content | `h1_late.html`: a tick a second for 8 s, a fetch and an image started after the load | no |
 | `h1_slow` | H1 | `h1_slow.html`: a 200 ms tick, then one request held for 3 s | no |
+| `dt1_types` | direct links | `dt1_link.html`: a text file, an image, and a zip in this tab and a new one | yes |
 | `h2` | H2 resize | `h2_resize.html`: a 200x100 px box and a 50% box | resize |
 | `h3` | H3 hover and press | `h3_hover.html`: one viewport-sized target with `:hover` and `:active` | yes |
 | `h4` | H4 images | `h4_images.html`: five flat-colour images | no |
