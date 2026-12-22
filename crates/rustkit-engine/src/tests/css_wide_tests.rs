@@ -238,3 +238,21 @@ fn all_reaches_every_property() {
         assert!(copy(&mut initial.clone(), &initial, property, false), "{property} is no property");
     }
 }
+
+/// A control keeps the UA's padding on a side nobody declared, so `revert`
+/// takes the declaration back, not only the value.
+#[test]
+fn revert_undeclares_a_buttons_padding_and_border() {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let sheet = Stylesheet::parse("button{padding:20px;border:9px solid red} #t{padding:revert;border:revert}").expect("css");
+    let declared = |id: &str| {
+        let mut attributes = rustkit_dom::AttrMap::new();
+        attributes.insert("id".into(), id.into());
+        let style = engine.lctx.compute_style_for_element(
+            "button", &attributes, std::slice::from_ref(&sheet), &HashMap::new(), &[], &[], SiblingContext::SOLE, None,
+        );
+        (style.padding_declared, style.border_declared)
+    };
+    assert_eq!(declared("u"), ([true; 4], [true; 4]));
+    assert_eq!(declared("t"), ([false; 4], [false; 4]));
+}

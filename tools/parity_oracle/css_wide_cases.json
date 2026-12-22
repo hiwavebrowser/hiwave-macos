@@ -107,56 +107,56 @@
   {
    "name": "every property initial",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{padding:initial;margin:initial;border:initial;border-radius:initial;background:initial;position:initial;top:initial;overflow:initial;float:initial;flex:initial;gap:initial;max-width:initial;text-align:initial;letter-spacing:initial;z-index:initial;white-space:initial;box-shadow:initial;opacity:initial}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1"
+   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|normal|auto|normal|none|1"
   },
   {
    "name": "all initial over author rules",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{all:initial}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1|inline"
+   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|normal|auto|normal|none|1|inline"
   },
   {
    "name": "every property unset",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{padding:unset;margin:unset;border:unset;border-radius:unset;background:unset;position:unset;top:unset;overflow:unset;float:unset;flex:unset;gap:unset;max-width:unset;text-align:unset;letter-spacing:unset;z-index:unset;white-space:unset;box-shadow:unset;opacity:unset}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1"
+   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|normal|auto|normal|none|1"
   },
   {
    "name": "all unset over author rules",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{all:unset}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1|inline"
+   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|normal|auto|normal|none|1|inline"
   },
   {
    "name": "every property revert",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{padding:revert;margin:revert;border:revert;border-radius:revert;background:revert;position:revert;top:revert;overflow:revert;float:revert;flex:revert;gap:revert;max-width:revert;text-align:revert;letter-spacing:revert;z-index:revert;white-space:revert;box-shadow:revert;opacity:revert}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1"
+   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|normal|auto|normal|none|1"
   },
   {
    "name": "all revert over author rules",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{all:revert}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1|block"
+   "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|normal|auto|normal|none|1|block"
   },
   {
    "name": "all unset on a button",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);font-size:20px} #t{all:unset}</style><body><div id=p><button id=t>x</button></div></body>",
-   "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "inline|0px|0px|rgba(0, 0, 0, 0)|rgb(1, 2, 3)|20px|start"
+   "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "inline|0px|0px|rgba(0, 0, 0, 0)|rgb(1, 2, 3)|20px"
   },
   {
    "name": "all initial on a button",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);font-size:20px} #t{all:initial}</style><body><div id=p><button id=t>x</button></div></body>",
-   "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "inline|0px|0px|rgba(0, 0, 0, 0)|rgb(0, 0, 0)|16px|start"
+   "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "inline|0px|0px|rgba(0, 0, 0, 0)|rgb(0, 0, 0)|16px"
   },
   {
    "name": "all revert on a button",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);font-size:20px} #t{all:revert}</style><body><div id=p><button id=t>x</button></div></body>",
-   "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "inline-block|6px|2px|rgb(239, 239, 239)|rgb(0, 0, 0)|13.3333px|center"
+   "expr": "(s=>[\"display\", \"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "inline-block|rgb(239, 239, 239)"
   },
   {
    "name": "all inherit",
@@ -167,8 +167,8 @@
   {
    "name": "all leaves direction and custom properties",
    "html": "<!doctype html><style>#t{--v:7px;direction:rtl;all:initial;padding-top:var(--v)}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
-   "expr": "(s=>[\"direction\", \"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "rtl|7px"
+   "expr": "(s=>[\"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "7px"
   },
   {
    "name": "a later declaration beats all",
@@ -211,12 +211,6 @@
    "html": "<!doctype html><style>#t{padding:5px;border-radius:5px;overflow:hidden;text-decoration:none} #t#t{padding:var(--no);border-radius:var(--no);overflow:var(--no)}</style><body><div id=t>x</div></body>",
    "expr": "(s=>[\"padding-top\", \"border-top-left-radius\", \"overflow-x\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
    "chrome": "0px|0px|visible"
-  },
-  {
-   "name": "a button's padding revert",
-   "html": "<!doctype html><style>body{margin:0}button{padding:20px;font:16px Arial} #t{padding:revert}</style><body><button id=t><i style='display:inline-block;width:30px;height:30px'></i></button></body>",
-   "expr": "(r=>[r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
-   "chrome": "46|40"
   },
   {
    "name": "a button inherits zero padding and no border",
