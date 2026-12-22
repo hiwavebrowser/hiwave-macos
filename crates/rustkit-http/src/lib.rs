@@ -1138,15 +1138,16 @@ image/avif,image/webp,*/*;q=0.8",
         // Continue, 103 Early Hints) come ahead of the final one on the same
         // connection and are discarded with their headers (RFC 9110 §15.2);
         // 101 Switching Protocols is final.
+        let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
             let mut status_line = String::new();
-            reader.read_line(&mut status_line).await?;
+            read_head_line(&mut reader, &mut status_line, &mut room).await?;
             let (version, status) = parse_status_line(&status_line)?;
 
             let mut response_headers = HeaderMap::new();
             loop {
                 let mut line = String::new();
-                reader.read_line(&mut line).await?;
+                read_head_line(&mut reader, &mut line, &mut room).await?;
                 let line = line.trim();
                 if line.is_empty() {
                     break;
@@ -1656,6 +1657,27 @@ fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
         || status == StatusCode::NOT_MODIFIED
 }
 
+/// The most a response's status line and headers may take, interim 1xx responses included: Chrome's
+/// limit (256 KiB, net::ERR_RESPONSE_HEADERS_TOO_BIG).
+const HEAD_MAX: usize = 256 * 1024;
+/// The most one chunk-size line, with its extensions, may take.
+const CHUNK_LINE_MAX: usize = 16 * 1024;
+
+/// `read_line`, taking its bytes from `room`: a server that never ends a line, or never ends its
+/// headers, gets an error and not all of memory.
+async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    line: &mut String,
+    room: &mut usize,
+) -> Result<usize, HttpError> {
+    let read = (&mut *reader).take(*room as u64).read_line(line).await?;
+    *room -= read;
+    if *room == 0 && !line.ends_with('\n') {
+        return Err(HttpError::InvalidResponse("the response's headers are too large".into()));
+    }
+    Ok(read)
+}
+
 /// Read response body based on headers.
 async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -1708,7 +1730,8 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
 
     loop {
         let mut size_line = String::new();
-        if reader.read_line(&mut size_line).await? == 0 {
+        let mut room = CHUNK_LINE_MAX;
+        if read_head_line(reader, &mut size_line, &mut room).await? == 0 {
             // The peer closed before the terminating 0-size chunk. Keep what
             // arrived, as Chrome does for a document: netflix.com's edge
             // intermittently closes at exactly 512 KiB of a ~660 KiB page,
@@ -1725,7 +1748,8 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
         if size == 0 {
             // Read trailing CRLF
             let mut _trailer = String::new();
-            let _ = reader.read_line(&mut _trailer).await;
+            let mut room = CHUNK_LINE_MAX;
+            let _ = read_head_line(reader, &mut _trailer, &mut room).await;
             break;
         }
 
@@ -1882,14 +1906,15 @@ impl Client {
         // Read status and headers
         let mut reader = BufReader::new(stream);
 
+        let mut room = HEAD_MAX;
         let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
+        read_head_line(&mut reader, &mut status_line, &mut room).await?;
         let (_, status) = parse_status_line(&status_line)?;
 
         let mut headers = HeaderMap::new();
         loop {
             let mut line = String::new();
-            reader.read_line(&mut line).await?;
+            read_head_line(&mut reader, &mut line, &mut room).await?;
             let line = line.trim();
             if line.is_empty() {
                 break;
@@ -1977,6 +2002,43 @@ pub mod blocking {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::io::Read as _;
+
+    /// A server that never ends its headers, or one header, fails at the limit.
+    #[test]
+    fn a_response_head_without_an_end_is_refused_at_the_limit() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for unit in ["X-A: b\r\n", "b"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nX-Long: ");
+                // 8 MiB, or until the client hangs up.
+                let block = unit.repeat(65_536 / unit.len());
+                (0..128).take_while(|_| stream.write_all(block.as_bytes()).is_ok()).count()
+            });
+            let client = Client::new().unwrap();
+            let got = rt.block_on(client.get(&format!("http://127.0.0.1:{port}/")));
+            assert!(got.err().expect("refused").to_string().contains("headers are too large"));
+            assert!(server.join().unwrap() < 128, "the client stopped reading");
+        }
+    }
+
+    /// The limit is on all of the head: just under it is fine.
+    #[test]
+    fn a_large_response_head_under_the_limit_is_read() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut line = String::new();
+        let head = "x".repeat(HEAD_MAX - 1) + "\n";
+        let mut room = HEAD_MAX;
+        rt.block_on(read_head_line(&mut head.as_bytes(), &mut line, &mut room)).unwrap();
+        assert_eq!((line.len(), room), (HEAD_MAX, 0));
+        let mut end = String::new();
+        assert!(rt.block_on(read_head_line(&mut "more\n".as_bytes(), &mut end, &mut room)).is_err());
+    }
 
     /// The profile's UA travels with its client hints, right after it, and a
     /// caller's own copies of either never reach the wire: the header and
