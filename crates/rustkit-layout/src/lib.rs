@@ -1512,6 +1512,10 @@ impl LayoutBox {
         incremental::count_visit();
         count_layout_visit();
         self.children_laid_at = None;
+        let fixed_cb = self.fixed_containing_block();
+        let definite_height = fixed_cb.as_ref().map_or(definite_height, |cb| Some(cb.content.height));
+        let stand_in = fixed_cb.map(|cb| self.stand_in_for(&cb, containing_block));
+        let containing_block = stand_in.as_ref().unwrap_or(containing_block);
         match &self.box_type {
             BoxType::Block | BoxType::AnonymousBlock => {
                 // Check for flex or grid container

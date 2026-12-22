@@ -124,11 +124,21 @@ impl LayoutBox {
         let total_margin_border_padding =
             margin_left + margin_right + border_left + border_right + padding_left + padding_right;
 
+        // The room for the content: the containing block, less the insets an out-of-flow box
+        // specifies (CSS 2.1 §10.3.7), less this box's own edges.
+        let out_of_flow = matches!(self.position, Position::Absolute | Position::Fixed);
+        let insets = if out_of_flow {
+            let offsets = self.resolved_offsets(containing_block);
+            offsets.left.unwrap_or(0.0) + offsets.right.unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let available =
+            (containing_block.content.width - insets - total_margin_border_padding).max(0.0);
+
         // Calculate content width
         let content_width = match style.width {
             Length::Auto => {
-                let available =
-                    (containing_block.content.width - total_margin_border_padding).max(0.0);
                 if style.width_max_content {
                     // css-sizing-3 §3.1: `width: max-content` is the box's own max-content size, not
                     // the container's and not clamped to it (CB3c). The estimator returns a
@@ -174,11 +184,6 @@ impl LayoutBox {
                     // uses to decide the very same stretch-vs-solve question —
                     // so the two cannot disagree about whether an offset was
                     // specified.
-                    //
-                    // Known limit, stated rather than hidden: for `position:
-                    // fixed` the containing block is the viewport, and this
-                    // function is handed the flow parent. That only matters
-                    // when it clamps, i.e. when max-content exceeds `available`.
                     shrink_to_fit_content_width(self, available)
                 } else if self.float != Float::None || self.style.display.is_table() {
                     // CSS 2.1 §10.3.5: a float with width:auto shrinks to
@@ -206,11 +211,7 @@ impl LayoutBox {
             // max(min-content, available)), the shrink-to-fit width, in
             // every context; unlike `auto` it never fills a block. The
             // `_` arm below read it as 0 (`Length::to_px`).
-            Length::FitContent => {
-                let available =
-                    (containing_block.content.width - total_margin_border_padding).max(0.0);
-                shrink_to_fit_content_width(self, available)
-            }
+            Length::FitContent => shrink_to_fit_content_width(self, available),
             _ => {
                 let specified_width =
                     self.length_to_px(&style.width, containing_block.content.width);
@@ -250,11 +251,11 @@ impl LayoutBox {
         // width or a min/max-width clamp — `margin: 0 auto` centers them.
         // Auto margins resolved to 0.0 above, so free space is computed
         // against the non-auto sides only.
-        // Floats are excluded: their auto margins are used as 0 (§10.3.5).
-        let margin_left_auto =
-            matches!(style.margin_left, Length::Auto) && self.float == Float::None;
-        let margin_right_auto =
-            matches!(style.margin_right, Length::Auto) && self.float == Float::None;
+        // Floats are excluded: their auto margins are used as 0 (§10.3.5). So are out-of-flow
+        // boxes: `apply_position_offsets_absolute` solves theirs between the insets.
+        let centred = self.float == Float::None && !out_of_flow;
+        let margin_left_auto = matches!(style.margin_left, Length::Auto) && centred;
+        let margin_right_auto = matches!(style.margin_right, Length::Auto) && centred;
         let (margin_left, margin_right) = if margin_left_auto || margin_right_auto {
             let free_space = containing_block.content.width
                 - content_width

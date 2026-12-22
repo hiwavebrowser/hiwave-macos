@@ -3322,7 +3322,7 @@ fn layout_grid_pass(
                             // re-justifies an inset-stretched flex line in the
                             // used height instead of in the flow cursor
                             // (image-gallery's `.aspect-box > .content`).
-                            grandchild.reanchor_absolute(&item_cb);
+                            grandchild.reanchor_absolute(&item_cb, true);
                         } else {
                             trace!("Phase 9: abs/fixed grandchild, static grid item — skip");
                         }

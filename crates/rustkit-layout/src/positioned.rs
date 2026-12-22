@@ -1,5 +1,5 @@
 use crate::{
-    grid, is_scroll_container, BoxType, Dimensions, LayoutBox, Position, PositionOffsets, Rect,
+    is_scroll_container, BoxType, Dimensions, FloatContext, LayoutBox, MarginCollapseContext, Position, PositionOffsets, Rect,
     StickyOffsets, StickyState, FIXED_BOXES_PLACED,
 };
 use rustkit_css::Length;
@@ -18,6 +18,19 @@ struct StickyPorts {
 struct StickyScrollport {
     port: rustkit_css::StickyPort,
     rect: Rect,
+}
+
+/// The margins of an out-of-flow box between two insets (CSS 2.1 §10.3.7, §10.6.4): `free` is
+/// what its size and its other margins leave. Two auto margins share it (a negative one goes to
+/// the end side), a single one takes it all.
+fn solve_auto_margins(start: f32, end: f32, auto_start: bool, auto_end: bool, free: f32) -> (f32, f32) {
+    match (auto_start, auto_end) {
+        (true, true) if free > 0.0 => (free / 2.0, free / 2.0),
+        (true, true) => (0.0, free),
+        (true, false) => (free, end),
+        (false, true) => (start, free),
+        (false, false) => (start, end),
+    }
 }
 
 impl LayoutBox {
@@ -303,6 +316,15 @@ impl LayoutBox {
                     }),
                 };
                 if let Some(containing_block) = containing_block {
+                    // Laid out against the viewport; a holder may be narrower or wider.
+                    let relaid = holder.is_some() && child.relayout_in_containing_block(&containing_block);
+                    if relaid {
+                        let inner = child.dimensions.clone();
+                        child.reanchor_absolute_children();
+                        for below in &mut child.children {
+                            Self::shift_relative_subtree(below, &inner);
+                        }
+                    }
                     let (x, y) = (child.dimensions.content.x, child.dimensions.content.y);
                     child.apply_position_offsets_absolute(&containing_block);
                     let (dx, dy) = (child.dimensions.content.x - x, child.dimensions.content.y - y);
@@ -507,15 +529,10 @@ impl LayoutBox {
                 // in a 600px viewport whose content ended at 320). Falls
                 // back to the passed block only when no viewport has been
                 // set (bare unit trees).
-                if self.viewport.0 > 0.0 && self.viewport.1 > 0.0 {
-                    let viewport_cb = Dimensions {
-                        content: Rect::new(0.0, 0.0, self.viewport.0, self.viewport.1),
-                        ..Default::default()
-                    };
-                    self.apply_position_offsets_absolute(&viewport_cb);
-                } else {
-                    self.apply_position_offsets_absolute(containing_block);
-                }
+                // Read by a block only; it must not outlive this layout.
+                self.abspos_cb_hint = None;
+                let viewport = self.fixed_containing_block();
+                self.apply_position_offsets_absolute(viewport.as_ref().unwrap_or(containing_block));
             }
             Position::Sticky => {
                 // Sticky positioning: element stays in normal flow but can "stick"
@@ -552,6 +569,96 @@ impl LayoutBox {
         }
     }
 
+    /// The containing block of a `position: fixed` box, the viewport; `None` for any other box
+    /// and with no viewport set (bare unit trees). A holder (`holds_fixed_boxes`) takes its
+    /// place in `reanchor_fixed_boxes`.
+    pub(crate) fn fixed_containing_block(&self) -> Option<Dimensions> {
+        let (width, height) = self.viewport;
+        (self.position == Position::Fixed && width > 0.0 && height > 0.0).then(|| Dimensions {
+            content: Rect::new(0.0, 0.0, width, height),
+            ..Default::default()
+        })
+    }
+
+    /// What an out-of-flow box is laid out in: its static position in `flow` with the width of
+    /// `containing_block`, whose height it is given beside it (`abspos_cb_hint`).
+    pub(crate) fn stand_in_for(&mut self, containing_block: &Dimensions, flow: &Dimensions) -> Dimensions {
+        self.abspos_cb_hint = Some(containing_block.content);
+        let mut stand_in = flow.clone();
+        stand_in.content.width = containing_block.content.width;
+        stand_in
+    }
+
+    /// Lay this out-of-flow box out again, at its static position, when `containing_block`
+    /// gives it another width or other edges than it was laid out with. Its flow layout knew
+    /// only its parent: a `width: 100%` menu in a static list item was as wide as the item,
+    /// its columns with it. The caller applies the insets and re-anchors the children.
+    fn relayout_in_containing_block(&mut self, containing_block: &Dimensions) -> bool {
+        let style = self.style.clone();
+        let edges = [
+            &style.margin_left, &style.margin_right, &style.margin_top, &style.margin_bottom,
+            &style.padding_left, &style.padding_right, &style.padding_top, &style.padding_bottom,
+            &style.min_width, &style.max_width,
+        ];
+        let percent = edges.into_iter().any(crate::flex::has_percentage) || crate::flex::has_percentage(&style.width);
+        let base = Some(containing_block.content.height);
+        let before = self.dimensions.clone();
+        let origin = before.margin_box();
+        let stand_in = Dimensions {
+            content: Rect::new(origin.x, origin.y, containing_block.content.width, 0.0),
+            ..Default::default()
+        };
+        match &self.box_type {
+            BoxType::Block | BoxType::AnonymousBlock => {
+                if !percent && !matches!(style.width, Length::Auto | Length::FitContent) {
+                    return false;
+                }
+                // The containing block's height is definite here.
+                self.percent_height_is_auto = false;
+                self.calculate_block_width_based(containing_block, base);
+                self.calculate_block_vertical_box_model(containing_block);
+                let same = |a: f32, b: f32| (a - b).abs() <= 0.01;
+                let after = std::mem::replace(&mut self.dimensions, before.clone());
+                let (a, b) = (&after, &before);
+                // An auto margin holds what `apply_position_offsets_absolute` solved for it.
+                let margin = |l: &Length, a: f32, b: f32| matches!(l, Length::Auto) || same(a, b);
+                if same(a.content.width, b.content.width)
+                    && same(a.padding.left, b.padding.left)
+                    && same(a.padding.right, b.padding.right)
+                    && same(a.padding.top, b.padding.top)
+                    && same(a.padding.bottom, b.padding.bottom)
+                    && margin(&style.margin_left, a.margin.left, b.margin.left)
+                    && margin(&style.margin_right, a.margin.right, b.margin.right)
+                    && margin(&style.margin_top, a.margin.top, b.margin.top)
+                    && margin(&style.margin_bottom, a.margin.bottom, b.margin.bottom)
+                {
+                    return false;
+                }
+                self.abspos_cb_hint = Some(containing_block.content);
+                self.layout_flow_content(
+                    &stand_in,
+                    &mut MarginCollapseContext::new(),
+                    &mut FloatContext::new(),
+                    base,
+                    true,
+                );
+                self.abspos_cb_hint = None;
+                true
+            }
+            BoxType::FormControl(control) => {
+                let heights = [&style.height, &style.min_height, &style.max_height];
+                if !percent && !heights.into_iter().any(crate::flex::has_percentage) {
+                    return false;
+                }
+                let control = control.clone();
+                self.percent_height_is_auto = false;
+                self.layout_form_control(control, &stand_in, base);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// This box's inner (content-box) height when `height: auto` is made
     /// DEFINITE by opposite insets on an out-of-flow box, else `None`.
     ///
@@ -574,23 +681,32 @@ impl LayoutBox {
         if !matches!(self.position, Position::Absolute | Position::Fixed) {
             return None;
         }
-        if !matches!(self.style.height, Length::Auto) {
+        // A preferred aspect-ratio gives an auto height from the width instead (Chrome 148).
+        if !matches!(self.style.height, Length::Auto) || self.style.aspect_ratio.is_some_and(|r| r > 0.0 && r.is_finite()) {
             return None;
         }
         let offsets = self.resolved_offsets(containing_block);
         let (top, bottom) = (offsets.top?, offsets.bottom?);
-        Some(
-            (containing_block.content.height
+        // An auto margin takes no part; `dimensions` may hold what it was last solved to.
+        let margin = |l: &Length, used: f32| if matches!(l, Length::Auto) { 0.0 } else { used };
+        let stretched = (containing_block.content.height
                 - top
                 - bottom
-                - self.dimensions.margin.top
-                - self.dimensions.margin.bottom
+                - margin(&self.style.margin_top, self.dimensions.margin.top)
+                - margin(&self.style.margin_bottom, self.dimensions.margin.bottom)
                 - self.dimensions.border.top
                 - self.dimensions.border_with_gutter().bottom
                 - self.dimensions.padding.top
                 - self.dimensions.padding.bottom)
-                .max(0.0),
-        )
+                .max(0.0);
+        // Its own limits hold (CSS 2.1 §10.7), percentages of the containing block.
+        let edges = self.dimensions.padding.vertical() + self.dimensions.border_with_gutter().vertical();
+        let limit = |l: &Length| match l {
+            Length::Auto | Length::FitContent => None,
+            l => Some(self.content_size_for_box_sizing(self.length_to_px(l, containing_block.content.height), edges)),
+        };
+        let height = limit(&self.style.max_height).map_or(stretched, |max| stretched.min(max));
+        Some(limit(&self.style.min_height).map_or(height, |min| height.max(min)))
     }
 
     /// Re-resolve an absolutely positioned box's offsets against its REAL
@@ -599,10 +715,14 @@ impl LayoutBox {
     /// parent's flow cursor (static position); only `bottom`-anchored and
     /// `inset`-stretched boxes move here. `position: fixed` is untouched —
     /// its containing block is the viewport, not this parent.
-    pub(crate) fn reanchor_absolute(&mut self, containing_block: &Dimensions) {
+    ///
+    /// `final_width`: `containing_block` is the real one, not a static parent standing in until
+    /// the real one's own walk comes; the box is laid out again where that changes its width.
+    pub(crate) fn reanchor_absolute(&mut self, containing_block: &Dimensions, final_width: bool) {
         if self.position != Position::Absolute {
             return;
         }
+        let relaid_at_width = final_width && self.relayout_in_containing_block(containing_block);
         let (origin_x, origin_y) = (self.dimensions.content.x, self.dimensions.content.y);
         let (origin_w, origin_h) = (
             self.dimensions.content.width,
@@ -619,19 +739,7 @@ impl LayoutBox {
         //
         // Only the lengths that actually depend on the base are recomputed:
         // a `Px` height is already right, and an `auto` one is its content.
-        // Set when the ratio below gives this box another width than the one
-        // its children were laid out at: they are laid out again at it.
-        let mut ratio_rewidth = false;
         if matches!(self.style.height, Length::Percent(_) | Length::Calc(_)) {
-            // With an aspect-ratio the width follows that height: the flow
-            // pass had no base and shrank it to its content (Chrome 148:
-            // `height:50%; aspect-ratio:2` in a 200px positioned parent is
-            // 200x100). The width goes first; the height is resolved after.
-            if self.style.aspect_ratio.is_some() && matches!(self.box_type, BoxType::Block) {
-                self.percent_height_is_auto = false;
-                self.calculate_block_width_based(containing_block, Some(containing_block.content.height));
-                ratio_rewidth = (self.dimensions.content.width - origin_w).abs() > 0.01;
-            }
             self.calculate_block_height(Some(containing_block.content.height));
         }
         // A replaced box is sized by `layout_image_in`, not by
@@ -690,26 +798,14 @@ impl LayoutBox {
         // free space at all, and every item stays packed against the start
         // edge. Passing the containing block as well keeps step 11d's
         // re-derivation on the same number.
-        let mut relaid = false;
-        // A flex or grid container whose width the ratio re-derived is laid
-        // out again as itself (#1443 delta R1: through the block path its
-        // flex row stacked); a plain block below.
-        let plain_block = matches!(self.box_type, BoxType::Block | BoxType::AnonymousBlock)
-            && !(self.style.display.is_flex() || self.style.display.is_grid() || self.style.display.is_table());
-        if self.style.display.is_flex()
-            && (ratio_rewidth || self.inset_definite_content_height(containing_block).is_some())
-        {
+        let mut relaid = relaid_at_width;
+        if self.style.display.is_flex() && self.inset_definite_content_height(containing_block).is_some() {
             crate::flex::layout_flex_container_in(
                 self,
                 &self.dimensions.clone(),
                 Some(containing_block),
             );
-        } else if self.style.display.is_grid() && ratio_rewidth {
-            grid::layout_grid_container(self, self.dimensions.content.width, self.dimensions.content.height);
-        } else if (ratio_rewidth && plain_block) || self.needs_percent_relayout_after_reanchor(containing_block) {
-            // (Also when the ratio re-derived a plain block's width: the
-            // children were laid out at the flow pass's width, so a centred
-            // line stayed at x=0 and text did not wrap; #1443 R1 nit 1.)
+        } else if self.needs_percent_relayout_after_reanchor(containing_block) {
             // The block path has the same hole for percentages: the children
             // resolved `height: 100%` before this box had a height, so they
             // took the no-base fallback. `inset: 0` > `h-full` > `h-full`
@@ -754,7 +850,7 @@ impl LayoutBox {
     /// an `aspect-ratio` height, whose width is stretched only at the
     /// re-anchor).
     pub(crate) fn abspos_used_content_height(&self, containing_block: &Dimensions) -> Option<f32> {
-        if self.position != Position::Absolute {
+        if !matches!(self.position, Position::Absolute | Position::Fixed) {
             return None;
         }
         match &self.style.height {
@@ -832,13 +928,31 @@ impl LayoutBox {
         // walk, which runs after it, places what is under its static blocks.
         let deep = self.is_abspos_containing_block();
         for child in &mut self.children {
-            child.reanchor_absolute(&cb);
+            child.reanchor_absolute(&cb, deep);
             if deep {
                 child.reanchor_absolute_in_flow(&cb);
             } else {
                 child.reanchor_absolute_in_inline(&cb);
             }
         }
+        self.place_static_flex_children(&cb);
+    }
+
+    /// Place an absolute box with no positioned ancestor against the initial containing block:
+    /// `flow`'s width by the viewport's height, at the page's origin (CSS 2.1 §10.1). Run on the
+    /// tree's root once it is laid out.
+    pub(crate) fn reanchor_to_initial_containing_block(&mut self, flow: &Dimensions) {
+        if self.is_abspos_containing_block() || self.viewport.1 <= 0.0 {
+            return;
+        }
+        let cb = Dimensions {
+            content: Rect::new(flow.content.x, flow.content.y, flow.content.width, self.viewport.1),
+            ..Default::default()
+        };
+        self.reanchor_absolute_in_flow(&cb);
+    }
+
+    fn place_static_flex_children(&mut self, cb: &Dimensions) {
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
         // them with their pre-pass size, or never ran (only out-of-flow
@@ -858,7 +972,7 @@ impl LayoutBox {
             } else {
                 (content.height, content.width)
             };
-            crate::flex::place_static_position_children(self, &cb, content, main, cross);
+            crate::flex::place_static_position_children(self, cb, content, main, cross);
         }
     }
 
@@ -877,9 +991,10 @@ impl LayoutBox {
             return;
         }
         for child in &mut self.children {
-            child.reanchor_absolute(cb);
+            child.reanchor_absolute(cb, true);
             child.reanchor_absolute_in_flow(cb);
         }
+        self.place_static_flex_children(cb);
     }
 
     /// An abspos box inside a non-positioned inline (`<a><img style="position:
@@ -892,7 +1007,7 @@ impl LayoutBox {
             return;
         }
         for child in &mut self.children {
-            child.reanchor_absolute(cb);
+            child.reanchor_absolute(cb, false);
             child.reanchor_absolute_in_inline(cb);
         }
     }
@@ -922,35 +1037,47 @@ impl LayoutBox {
         // Only a non-replaced box stretches between its two offsets.
         let replaced_image = matches!(self.box_type, BoxType::Image { .. });
 
+        // An auto margin is 0 unless both insets and the size are given (below).
+        let auto = |l: &Length| matches!(l, Length::Auto);
+        let (auto_left, auto_right) = (auto(&self.style.margin_left), auto(&self.style.margin_right));
+        let (auto_top, auto_bottom) = (auto(&self.style.margin_top), auto(&self.style.margin_bottom));
+        let margin = &mut self.dimensions.margin;
+        for (is_auto, side) in [
+            (auto_left, &mut margin.left),
+            (auto_right, &mut margin.right),
+            (auto_top, &mut margin.top),
+            (auto_bottom, &mut margin.bottom),
+        ] {
+            if is_auto {
+                *side = 0.0;
+            }
+        }
+
         // Handle horizontal positioning
         if has_left && has_right {
             // When both left and right are set with width: auto, stretch to fill
             let left = offsets.left.unwrap();
             let right = offsets.right.unwrap();
 
-            // Calculate stretched width if width is auto. A definite height
-            // and an aspect-ratio give the width instead (Chrome 148:
-            // `left:0; right:0; height:100px; aspect-ratio:2` is 200 wide, not
-            // the 600 between the insets); that width was set with the box.
-            let pb_w = self.dimensions.border.left
-                + self.dimensions.border_with_gutter().right
-                + self.dimensions.padding.left
-                + self.dimensions.padding.right;
-            let ratio_width = self
-                .aspect_ratio_width_from_height(containing_block, Some(containing_block.content.height), pb_w)
-                .is_some();
-            if matches!(self.style.width, Length::Auto) && !replaced_image && !ratio_width {
-                let available_width = containing_block.content.width
-                    - left
-                    - right
-                    - self.dimensions.margin.left
-                    - self.dimensions.margin.right
-                    - self.dimensions.border.left
-                    - self.dimensions.border_with_gutter().right
-                    - self.dimensions.padding.left
-                    - self.dimensions.padding.right;
-                self.dimensions.content.width = available_width.max(0.0);
+            // An auto width stretches between the insets, within its own limits; a definite
+            // height and an aspect-ratio give it instead (Chrome 148: `left:0; right:0;
+            // height:100px; aspect-ratio:2` is 200 wide, not the 600 between the insets).
+            if matches!(self.style.width, Length::Auto) {
+                match self.box_type {
+                    BoxType::Image { .. } => {}
+                    BoxType::Block | BoxType::AnonymousBlock => {
+                        self.calculate_block_width_based(containing_block, Some(containing_block.content.height));
+                    }
+                    _ => {
+                        let edges = self.dimensions.margin_box().width - self.dimensions.content.width;
+                        self.dimensions.content.width =
+                            (containing_block.content.width - left - right - edges).max(0.0);
+                    }
+                }
             }
+            let free = containing_block.content.width - left - right - self.dimensions.margin_box().width;
+            (self.dimensions.margin.left, self.dimensions.margin.right) =
+                solve_auto_margins(self.dimensions.margin.left, self.dimensions.margin.right, auto_left, auto_right, free);
 
             // Position from left
             self.dimensions.content.x = containing_block.content.x
@@ -976,7 +1103,7 @@ impl LayoutBox {
         // Handle vertical positioning
         if has_top && has_bottom {
             // When both top and bottom are set with height: auto, stretch to fill
-            let top = offsets.top.unwrap();
+            let (top, bottom) = (offsets.top.unwrap_or(0.0), offsets.bottom.unwrap_or(0.0));
 
             // Calculate stretched height if height is auto. The subtraction
             // lives in `inset_definite_content_height` so the flex container
@@ -988,6 +1115,10 @@ impl LayoutBox {
                     self.dimensions.content.height = available_height;
                 }
             }
+
+            let free = containing_block.content.height - top - bottom - self.dimensions.margin_box().height;
+            (self.dimensions.margin.top, self.dimensions.margin.bottom) =
+                solve_auto_margins(self.dimensions.margin.top, self.dimensions.margin.bottom, auto_top, auto_bottom, free);
 
             // Position from top
             self.dimensions.content.y = containing_block.content.y
