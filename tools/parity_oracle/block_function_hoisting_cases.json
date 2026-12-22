@@ -180,5 +180,6 @@
    "js": "String((function (a = 1) { var v = 2; var v; { var v; } return v + typeof w; var w; })())",
    "chrome": "2undefined"
   }
- ]
+ ],
+ "chrome_version": "148.0.7778.216"
 }

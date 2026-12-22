@@ -7,6 +7,6 @@ stayed `undefined`.
 
 **What.** `third_party/boa_ast/src/operations/mod.rs`: a scope removes only the names declared inside it
 (`AnnexBFunctionDeclarationNamesVisitor::shadow`). `src/bytecompiler/function.rs`: the variable scope is the body's own
-when the parameters contain an expression.
+when the parameters contain an expression, and `src/bytecompiler/mod.rs` writes the function there.
 
 **Tests.** `crates/rustkit-js/tests/block_function_hoisting.rs`.
