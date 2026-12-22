@@ -359,11 +359,33 @@ impl<S: TreeSink> TreeBuilder<S> {
         builder
     }
 
-        // No start tag was seen, so no end tag closes a raw text context.
-        if let Some(state) = self.next_state.take() {
-            self.tokenizer.set_state(state);
-        }
-        while self.step() {}
+    /// A tree builder that goes on in a document already built, inside
+    /// `open` (the `html` element first): what `document.write` parses with.
+    /// `body` is the document's body when it is not among them.
+    pub fn resume(
+        sink: S,
+        open: Vec<OpenElement<S::NodeId>>,
+        head: Option<S::NodeId>,
+        body: Option<S::NodeId>,
+        quirks: QuirksMode,
+        options: ParseOptions,
+    ) -> Self {
+        let mut builder = Self::new(sink, options);
+        builder.head = head;
+        builder.body = body;
+        builder.quirks_mode = quirks;
+        builder.frameset_ok = false;
+        for OpenElement { node, name, namespace, attrs } in open {
+            if namespace == Namespace::Html {
+                match name.as_str() {
+                    "a" | "b" | "big" | "code" | "em" | "font" | "i" | "nobr" | "s" | "small" | "strike" | "strong"
+                    | "tt" | "u" => {
+                        builder.active.push(Formatting::Element { node: node.clone(), name: name.clone(), attrs });
+                    }
+                    "applet" | "marquee" | "object" | "td" | "th" | "caption" => builder.active.push(Formatting::Marker),
+                    "form" => builder.form = Some(node.clone()),
+                    _ => {}
+                }
             }
             let class = classify(&name, namespace, false);
             builder.open.push(Open { node, name, namespace, class });
@@ -439,9 +461,9 @@ impl<S: TreeSink> TreeBuilder<S> {
     pub fn parse(mut self, html: &str) -> S {
         self.tokenizer.feed(html);
         self.tokenizer.end();
-        if let (Some(state), Some(context)) = (self.next_state.take(), &self.fragment) {
+        // No start tag was seen, so no end tag closes a raw text context.
+        if let Some(state) = self.next_state.take() {
             self.tokenizer.set_state(state);
-            self.tokenizer.set_last_start_tag(&context.name);
         }
         while self.step() {}
         self.flush_text();
