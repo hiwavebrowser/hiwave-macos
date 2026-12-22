@@ -1,0 +1,100 @@
+//! Every hop of a redirect is put to the interceptor (the shield) before it is asked for, as an extension's
+//! `webRequest.onBeforeRequest` hears of each: the hop's URL, the request's own type and document.
+
+use crate::{
+    BlockReason, Container, InterceptAction, InterceptHandler, LoaderConfig, NetError, Request, RequestDestination,
+    RequestInterceptor, ResourceLoader,
+};
+use std::sync::{Arc, Mutex};
+use url::Url;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+type Heard = Arc<Mutex<Vec<(String, RequestDestination, Option<String>)>>>;
+
+/// Blocks a path that holds `/ads/`, and writes down what it is asked.
+struct Shield(Heard);
+
+impl InterceptHandler for Shield {
+    fn intercept(&self, request: &Request) -> InterceptAction {
+        let page = request.referrer.as_ref().map(Url::to_string);
+        self.0.lock().unwrap().push((request.url.path().to_string(), request.destination, page));
+        match request.url.path().contains("/ads/") {
+            true => InterceptAction::BlockedBy(BlockReason { list: "Test".into(), rule: Some("/ads/".into()) }),
+            false => InterceptAction::Allow,
+        }
+    }
+}
+
+struct Site {
+    server: MockServer,
+    loader: ResourceLoader,
+    heard: Heard,
+    page: Url,
+}
+
+/// `/a` leads to `/b`, `/b` to `/ads/pixel`; `/c` leads to `/fine`. `replayed`: through a replay proxy.
+async fn site(replayed: bool) -> Site {
+    let server = MockServer::start().await;
+    for (from, to) in [("/a", "/b"), ("/b", "/ads/pixel"), ("/c", "/fine")] {
+        Mock::given(path(from)).respond_with(ResponseTemplate::new(302).insert_header("location", to)).mount(&server).await;
+    }
+    for end in ["/ads/pixel", "/fine"] {
+        Mock::given(path(end)).respond_with(ResponseTemplate::new(200).set_body_string("x")).mount(&server).await;
+    }
+    let heard = Heard::default();
+    let mut interceptor = RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(Shield(heard.clone())));
+    let here = Url::parse(&server.uri()).unwrap();
+    let (page, config) = match replayed {
+        true => (Url::parse("http://page.test/").unwrap(), LoaderConfig { replay_proxy: Some(here), ..LoaderConfig::default() }),
+        false => (here, LoaderConfig::default()),
+    };
+    let loader = ResourceLoader::with_interceptor(config, Some(interceptor)).unwrap();
+    Site { server, loader, heard, page }
+}
+
+impl Site {
+    async fn load(&self, from: &str, destination: RequestDestination) -> Result<crate::Response, NetError> {
+        let request = Request::get(self.page.join(from).unwrap()).destination(destination);
+        self.loader.fetch(request.referrer(self.page.clone()).container(Container::Document(Some(self.page.clone())))).await
+    }
+
+    async fn asked(&self) -> Vec<String> {
+        self.server.received_requests().await.unwrap().iter().map(|r| r.url.path().to_string()).collect()
+    }
+}
+
+const SUBRESOURCES: [RequestDestination; 6] = [
+    RequestDestination::Image,
+    RequestDestination::Script,
+    RequestDestination::Style,
+    RequestDestination::Font,
+    RequestDestination::Video,
+    RequestDestination::Iframe,
+];
+
+#[tokio::test]
+async fn a_blocked_hop_is_never_asked_for() {
+    for replayed in [false, true] {
+        for destination in SUBRESOURCES {
+            let site = site(replayed).await;
+            match site.load("/a", destination).await {
+                Err(NetError::Blocked(Some(reason))) => assert_eq!(reason.list, "Test"),
+                other => panic!("{destination:?}, replayed {replayed}: {:?}", other.map(|r| r.url)),
+            }
+            assert_eq!(site.asked().await, ["/a", "/b"], "{destination:?}, replayed {replayed}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_hop_is_heard_once_with_the_requests_type_and_page() {
+    for replayed in [false, true] {
+        let site = site(replayed).await;
+        site.load("/c", RequestDestination::Script).await.expect("nothing on the way is blocked");
+        let page = Some(site.page.to_string());
+        let hop = |path: &str| (path.to_string(), RequestDestination::Script, page.clone());
+        assert_eq!(*site.heard.lock().unwrap(), [hop("/c"), hop("/fine")], "replayed {replayed}");
+    }
+}

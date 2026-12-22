@@ -31,6 +31,8 @@ pub mod fetch_metadata;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
+#[cfg(test)]
+mod redirect_intercept_tests;
 pub mod policy;
 pub mod security;
 
