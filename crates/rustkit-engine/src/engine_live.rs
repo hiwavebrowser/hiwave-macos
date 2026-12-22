@@ -765,6 +765,8 @@ impl Engine {
             return;
         }
         child.inherit_origin_from(parent);
+        // Script reads the spare's storage inside the insertion: the page's, as in Chrome.
+        self.share_site_data(id, None, &child, &blank);
         match parent.offer_spare(child) {
             Ok(true) => {
                 debug!(target: "frames_spare", outcome = "built");

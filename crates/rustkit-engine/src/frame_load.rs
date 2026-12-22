@@ -211,7 +211,7 @@ impl Engine {
             return dropped;
         };
         self.furnish_frame(id, fid, &child);
-        self.share_site_data(id, fid, &child, &target);
+        self.share_site_data(id, Some(fid), &child, &target);
         if !blank {
             let _ = child.set_ready_state("loading");
         }
@@ -292,8 +292,10 @@ impl Engine {
         self.attach_editing(fid, child);
     }
 
-    /// The frame's cookies and site data. `about:blank` has its page's, whose origin it has.
-    fn share_site_data(&self, id: EngineViewId, fid: EngineViewId, child: &DomBindings, target: &Url) {
+    /// The frame's cookies and site data. `about:blank` has its page's, whose origin it has. `fid`: the
+    /// frame's view; `None` for a spare, which script can use before it has one (its writes are then the
+    /// page's own, until the frame is adopted and gets its own part in the events).
+    pub(crate) fn share_site_data(&self, id: EngineViewId, fid: Option<EngineViewId>, child: &DomBindings, target: &Url) {
         let ancestry = self.frame_ancestry_urls(id);
         let Some(top) = ancestry.last().cloned().flatten() else { return };
         let url = match target.scheme() {
@@ -318,9 +320,12 @@ impl Engine {
         while let Some(up) = self.views.iter().find(|(_, v)| v.frames.values().any(|f| f.view == root)).map(|(up, _)| *up) {
             root = up;
         }
-        let keys = self.views.get(&root).map(|v| v.storage_key()).zip(self.views.get(&fid).map(|v| v.storage_key()));
+        let key = |view: EngineViewId| self.views.get(&view).map(|v| v.storage_key());
+        let keys = key(root).zip(key(fid.unwrap_or(id)));
         if let (Some((tab, own)), Some(partition)) = (keys, rustkit_storage::Partition::new(&top, &url)) {
-            web_storage::show_in(own, tab, &partition);
+            if fid.is_some() {
+                web_storage::show_in(own, tab, &partition);
+            }
             let page_url = target.to_string();
             let set = child.set_web_storage(Box::new(move |area, op, key, value| {
                 storage_call((tab, own), &partition, &page_url, area, op, key, value)
