@@ -86,8 +86,11 @@ impl layout_ctx::LayoutCtx {
                 );
 
                 if is_hidden {
-                    // Return an empty block for hidden elements
-                    return LayoutBox::new(BoxType::Block, ComputedStyle::new());
+                    // An empty box that says `none`: a flex or grid container keeps an empty block
+                    // as an item, with its own cell and `gap` (as for `display: none` below).
+                    let mut none = ComputedStyle::new();
+                    none.display = rustkit_css::Display::None;
+                    return LayoutBox::new(BoxType::Block, none);
                 }
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
