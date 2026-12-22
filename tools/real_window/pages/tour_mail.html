@@ -1,0 +1,29 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Mail</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:14px/1.4 Helvetica,Arial,sans-serif;color:#202124}
+body{display:grid;grid-template:56px 1fr/200px 380px 1fr}
+header{grid-column:1/4;display:flex;align-items:center;gap:16px;padding:0 16px;border-bottom:1px solid #dadce0;background:#f6f8fc}
+header input{width:360px;padding:8px 12px;border:1px solid #c4c7cc;border-radius:18px;font:inherit}
+nav{padding:12px;background:#f6f8fc}nav a{display:block;padding:7px 12px;border-radius:14px;color:inherit;text-decoration:none}
+nav a:hover{background:#e3e7ee}nav a.on{background:#c9dcfb;font-weight:700}
+#list{overflow-y:auto;border-right:1px solid #dadce0}#list div{padding:10px 14px;border-bottom:1px solid #eceff1;cursor:pointer}
+#list div:hover{background:#f1f5fd}#list div.on{background:#dfeafd}#list b{display:block}
+main{padding:22px;overflow-y:auto}#menu{position:absolute;right:24px;top:48px;width:190px;padding:6px 0;background:#fff;
+border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.28);display:none;z-index:5}#menu p{margin:0;padding:8px 16px}#menu.open{display:block}
+button{font:inherit;padding:7px 14px;border-radius:16px;border:1px solid #c4c7cc;background:#fff}.face{width:40px;height:40px;border-radius:50%;
+background:linear-gradient(135deg,#f6a04d,#d2456b);float:left;margin-right:12px}
+</style>
+<header><b>Harbour Mail</b><input placeholder="Search messages"><span style="flex:1"></span><button id=more>Options</button></header>
+<div id=menu><p>Mark as unread</p><p>Move to archive</p><p>Print message</p></div>
+<nav><a class=on href="#">Inbox</a><a href="#">Starred</a><a href="#">Drafts</a><a href="#">Archive</a></nav>
+<div id=list></div><main id=body></main>
+<script>
+var who=['Garden club','Ferry office','Library desk','Bicycle repair','Village choir','Print shop'],
+what=['Seedlings are ready on Saturday','Winter timetable for the island line','Two books are waiting for you','Your wheel has been trued','Rehearsal moves to the small hall','Proof of the spring leaflet'];
+var list=document.getElementById('list'),body=document.getElementById('body');
+function show(i){[].forEach.call(list.children,function(d,n){d.className=n===i?'on':''});var k=i%6;
+body.innerHTML='<h2>'+what[k]+'</h2><div class=face></div><p><b>'+who[k]+'</b><br>message number '+(i+1)+'</p>'+
+new Array(5).join('<p>Thank you for writing. The notice below explains what changes, when it starts and who to ask if the new arrangement does not suit you.</p>')}
+for(var i=0;i<60;i++){var d=document.createElement('div');d.innerHTML='<b>'+who[i%6]+' '+(i+1)+'</b>'+what[i%6];d.onclick=show.bind(null,i);list.appendChild(d)}
+document.getElementById('more').onclick=function(){document.getElementById('menu').classList.toggle('open')};show(0);
+</script></html>

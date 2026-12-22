@@ -42,6 +42,14 @@ PAGES = {
         ("rest", "wait", 0), ("hover", "hover", "Solutions"), ("wheel", "wheel", 1200), ("resize", "resize", (1000, 640))]),
     "apple": ("apple-flyout/chrome.har.gz", None, [
         ("rest", "wait", 0), ("hover", "hover", "Mac"), ("wheel", "wheel", 1200), ("bottom", "bottom", 0)]),
+    # Our own pages, for the kinds of page we hold no recording of.
+    "mail": (None, "tour_mail.html", [
+        ("rest", "wait", 0), ("message", "click", "Library desk 3"), ("menu", "click", "Options"),
+        ("search", "click", "Search messages"), ("typed", "type", "ferry")]),
+    "map": (None, "tour_map.html", [
+        ("rest", "wait", 0), ("drag", "select", 0), ("wheel", "wheel", 300), ("resize", "resize", (1000, 640))]),
+    "feed": (None, "tour_feed.html", [
+        ("rest", "wait", 0), ("wheel", "wheel", 1500), ("bottom", "bottom", 0), ("top", "top", 0)]),
     "google": ("google-suggest/chrome.har.gz", None, [
         ("rest", "wait", 0), ("typed", "type", "weather")]),
 }
@@ -90,7 +98,7 @@ class Tour(agree.Agree):
 
     def fit(self, c):
         """Size the window so the page area is VIEW, measured on a page of one flat colour."""
-        if not self.open_url(c, self.pages.url("alpha")):
+        if not self.open_url(c, self.pages.url("alpha"), {"HIWAVE_TEST_SIDEBAR": "closed"}):   # as start() opens it
             return False
         for _ in range(3):
             img, scale, win = self.capture(c, "fit")
@@ -110,7 +118,8 @@ class Tour(agree.Agree):
         return ok
 
     def start(self, c, url, proxy):
-        env = {"PROXY": proxy} if self.is_chrome else {"HIWAVE_REPLAY_PROXY": proxy, "HIWAVE_TEST_SIDEBAR": "closed"}
+        env = {"PROXY" if self.is_chrome else "HIWAVE_REPLAY_PROXY": proxy} if proxy else {}
+        env["HIWAVE_TEST_SIDEBAR"] = "closed"
         self.settled = lambda: True
         if not self.open_url(c, url, env):
             return False
@@ -216,9 +225,9 @@ class Tour(agree.Agree):
         har, url, steps = PAGES[name]
         work = self.out / ("replay-" + name)
         work.mkdir(exist_ok=True)
-        rep = Replay(self.hars / har, work)
+        rep = Replay(self.hars / har, work) if har else None
         try:
-            if not self.start(c, url or rep.home, rep.proxy):
+            if not self.start(c, rep.home if rep else self.pages.url(url[:-5]), rep and rep.proxy):
                 return
             for step, action, arg in steps:
                 done = self.act(c, step, action, arg)
@@ -230,7 +239,8 @@ class Tour(agree.Agree):
             self.expect(c, "the app is still running", self.app.alive())
         finally:
             self.close_page()
-            rep.close()
+            if rep:
+                rep.close()
 
 
 def take(a) -> int:

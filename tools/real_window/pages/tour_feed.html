@@ -1,0 +1,13 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Feed</title>
+<style>:root{color-scheme:dark}html{background:#101418}body{margin:0;color:#e6e9ec;font:15px/1.5 Helvetica,Arial,sans-serif}
+header{position:sticky;top:0;z-index:2;padding:14px 24px;background:rgba(16,20,24,.92);border-bottom:1px solid #2b333b;font-weight:700}
+main{width:620px;margin:0 auto}article{padding:18px;border-bottom:1px solid #2b333b}h3{margin:0 0 6px}a{color:#7cb7ff}
+.pic{height:220px;border-radius:12px;margin-top:10px}small{color:#93a0ac}</style>
+<header>Evening feed</header><main id=m></main>
+<script>
+var n=0,m=document.getElementById('m'),t=['Low tide walk this evening','Bakery opens a second oven','Night bus returns in January','Lighthouse gets a new lamp','Old cinema shows silent films'];
+function add(){for(var i=0;i<10;i++,n++){var a=document.createElement('article'),h=(n*47)%360;
+a.innerHTML='<h3>'+t[n%5]+'</h3><small>post '+(n+1)+' from the harbour</small><div>People who came last week asked for longer hours and <a href="#">a printed guide</a>, and both are now planned.</div>'+
+'<div class=pic style="background:radial-gradient(circle at 30% 40%,hsl('+h+',80%,65%),transparent 45%),linear-gradient(160deg,hsl('+(h+60)+',55%,35%),hsl('+(h+140)+',60%,20%))"></div>';m.appendChild(a)}}
+add();addEventListener('scroll',function(){if(n<80&&scrollY+innerHeight>document.documentElement.scrollHeight-900)add()});
+</script></html>

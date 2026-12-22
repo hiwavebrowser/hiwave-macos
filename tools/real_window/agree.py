@@ -97,6 +97,8 @@ class Pages:
                     if name in PAGES:
                         time.sleep(int(q.get("wait", 0)) / 1000)
                         body, ctype = page_html(name, q).encode(), "text/html"
+                    elif re.fullmatch(r"tour_[a-z]+", name):
+                        body, ctype = (HERE / "pages" / (name + ".html")).read_bytes(), "text/html; charset=utf-8"
                     elif name in ("tick", "started"):
                         body, ctype = b"ok", "text/plain"
                     elif name == "no-answer":

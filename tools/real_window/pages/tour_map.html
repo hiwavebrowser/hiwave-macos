@@ -1,0 +1,19 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Map</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;font:14px Helvetica,Arial,sans-serif}canvas{display:block;cursor:grab}
+#card{position:absolute;left:16px;top:16px;width:270px;padding:14px;background:#fff;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.35)}
+#zoom{position:absolute;right:16px;bottom:24px}#zoom button{display:block;width:40px;height:40px;font-size:20px;margin-top:4px}</style>
+<canvas id=c></canvas><div id=card><b>Harbour district</b><p>Drag the map or use the wheel to look around.</p></div>
+<div id=zoom><button>+</button><button>-</button></div>
+<script>
+var c=document.getElementById('c'),g=c.getContext('2d'),x=0,y=0,z=1,from=null;
+var names=['Mill Lane','Station Road','Orchard Street','Quay Walk','Chapel Hill','Market Square'];
+function draw(){c.width=innerWidth;c.height=innerHeight;g.fillStyle='#e8eddc';g.fillRect(0,0,c.width,c.height);g.save();g.translate(x,y);g.scale(z,z);
+g.fillStyle='#9ccbe8';g.beginPath();g.moveTo(-2000,620);g.bezierCurveTo(200,420,700,900,3000,560);g.lineTo(3000,3000);g.lineTo(-2000,3000);g.fill();
+g.fillStyle='#b9d8a3';g.fillRect(620,90,260,180);
+for(var i=-6;i<18;i++){g.strokeStyle='#fff';g.lineWidth=i%3?8:18;g.beginPath();g.moveTo(i*130,-900);g.lineTo(i*130+90,520);g.stroke();g.beginPath();g.moveTo(-900,i*110-300);g.lineTo(2400,i*110-340);g.stroke()}
+g.fillStyle='#4a4a4a';g.font='bold 15px Helvetica,Arial';for(i=0;i<24;i++)g.fillText(names[i%6],(i%6)*230-60,Math.floor(i/6)*150+70);
+g.fillStyle='#d93025';g.beginPath();g.arc(600,330,13,0,7);g.fill();g.restore()}
+c.onmousedown=function(e){from=[e.clientX-x,e.clientY-y]};onmousemove=function(e){if(from){x=e.clientX-from[0];y=e.clientY-from[1];draw()}};onmouseup=function(){from=null};
+c.addEventListener('wheel',function(e){e.preventDefault();y-=e.deltaY;x-=e.deltaX;draw()},{passive:false});
+var b=document.querySelectorAll('button');b[0].onclick=function(){z*=1.25;draw()};b[1].onclick=function(){z/=1.25;draw()};onresize=draw;draw();
+</script></html>
