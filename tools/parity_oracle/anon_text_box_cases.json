@@ -6,104 +6,130 @@
  "cases": [
   {
    "name": "col-center",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[105:10:91]"
   },
   {
    "name": "col-right",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[199:10:91]"
   },
   {
    "name": "col-left",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:left}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:left}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[10:10:91]"
   },
   {
    "name": "col-justify",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:justify}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:justify}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[10:10:91]"
   },
   {
    "name": "col-span-text",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c><span id=s>A website</span> makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c><span id=s>A website</span> makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:36[105:28:91] s:10:10:280:18[116:10:68]"
   },
   {
    "name": "col-wrap",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center;width:120px}</style></head><body><div id=c>several words that wrap on more lines</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center;width:120px}</style></head><body><div id=c>several words that wrap on more lines</div></body></html>",
+   "chrome_boxes": "c:10:10:120:54[21:10:99][26:28:88][33:46:74]"
   },
   {
    "name": "col-wrap-right",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right;width:120px}</style></head><body><div id=c>several words that wrap on more lines</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right;width:120px}</style></head><body><div id=c>several words that wrap on more lines</div></body></html>",
+   "chrome_boxes": "c:10:10:120:54[31:10:99][42:28:88][56:46:74]"
   },
   {
    "name": "col-center-items",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right;align-items:center}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right;align-items:center}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[105:10:91]"
   },
   {
    "name": "col-grow-tall",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center;height:80px;justify-content:center}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center;height:80px;justify-content:center}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:80[105:41:91]"
   },
   {
    "name": "col-link",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c>before <a id=l href=x>link</a> after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c>before <a id=l href=x>link</a> after</div></body></html>",
+   "chrome_boxes": "c:10:10:280:54[127:10:45][134:46:32] l:10:28:280:18[138:28:24]"
   },
   {
    "name": "row",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[10:10:91]"
   },
   {
    "name": "row-justify",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:right;justify-content:center}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:right;justify-content:center}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[105:10:91]"
   },
   {
    "name": "row-shrunk",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:center;width:120px}#s{flex:none;width:50px;height:10px}</style></head><body><div id=c>several words here<div id=s></div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:center;width:120px}#s{flex:none;width:50px;height:10px}</style></head><body><div id=c>several words here<div id=s></div></div></body></html>",
+   "chrome_boxes": "c:10:10:120:54[19:10:52][24:28:43][29:46:32] s:80:10:50:10"
   },
   {
    "name": "grid-text",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:grid;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:grid;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>",
+   "chrome_boxes": "c:10:10:280:18[105:10:91]"
   },
   {
    "name": "nested-col",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}#d{display:flex;flex-direction:column}</style></head><body><div id=c><div id=d>makes it real</div></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}#d{display:flex;flex-direction:column}</style></head><body><div id=c><div id=d>makes it real</div></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 d:10:10:280:18[105:10:91]"
   },
   {
    "name": "pm-inline-flex",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:96:18 b:10:10:96:18[26:10:80]"
   },
   {
    "name": "pm-inline-block",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:96:18 b:10:10:96:17[26:10:80]"
   },
   {
    "name": "pm-flex",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:flex;width:fit-content}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:flex;width:fit-content}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:96:18 b:10:10:96:18[26:10:80]"
   },
   {
    "name": "pm-float",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{float:left}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{float:left}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:0 a:10:10:96:18 b:10:10:96:17[26:10:80]"
   },
   {
    "name": "pm-ib-pseudo",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#b::before{content:'/';margin:0 6px;display:inline-block}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#b::before{content:'/';margin:0 6px;display:inline-block}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:96:18 b:10:10:96:17[26:10:80]"
   },
   {
    "name": "pm-flex-pseudo",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#b::before{content:'/';margin:0 6px;display:inline-flex}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#b::before{content:'/';margin:0 6px;display:inline-flex}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:96:18 b:10:10:96:18[26:10:80]"
   },
   {
    "name": "pm-self",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#a::before{content:'/';margin-right:8px}</style></head><body><div id=c><a id=a>2 min read</a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#a::before{content:'/';margin-right:8px}</style></head><body><div id=c><a id=a>2 min read</a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:88:18[22:10:76]"
   },
   {
    "name": "pm-neighbour",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex}#a{flex:none}#a::before{content:'/';margin:0 9px}</style></head><body><div id=c><span id=a>source</span><span id=b>text beside</span></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex}#a{flex:none}#a::before{content:'/';margin:0 9px}</style></head><body><div id=c><span id=a>source</span><span id=b>text beside</span></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:70:18[32:10:48] b:80:10:77:18[80:10:77]"
   },
   {
    "name": "pp-self",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#a::before{content:'/';padding:0 9px;border:1px solid}</style></head><body><div id=c><a id=a>2 min read</a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#a::before{content:'/';padding:0 9px;border:1px solid}</style></head><body><div id=c><a id=a>2 min read</a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:18 a:10:10:100:18[34:10:76]"
   },
   {
    "name": "pw-badge",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#a::before{content:'1';display:flex;width:24px;height:24px;align-items:center;justify-content:center}</style></head><body><div id=c><a id=a>text</a></div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#a::before{content:'1';display:flex;width:24px;height:24px;align-items:center;justify-content:center}</style></head><body><div id=c><a id=a>text</a></div></body></html>",
+   "chrome_boxes": "c:10:10:280:24 a:10:10:50:24[34:10:26]"
   }
  ],
- "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var f = function (r) { return [r.left, r.top, r.width, r.height].map(Math.round).join(':'); }; var out = e.id + ':' + f(e.getBoundingClientRect()); for (var n = e.firstChild; n; n = n.nextSibling) { if (n.nodeType !== 3) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + Math.round(r.left) + ':' + Math.round(r.top) + ':' + Math.round(r.width) + ']'; }).join(''); } return out; }).join(' ')"
+ "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var f = function (r) { return [r.left, r.top, r.width, r.height].map(Math.round).join(':'); }; var out = e.id + ':' + f(e.getBoundingClientRect()); for (var n = e.firstChild; n; n = n.nextSibling) { if (n.nodeType !== 3) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + Math.round(r.left) + ':' + Math.round(r.top) + ':' + Math.round(r.width) + ']'; }).join(''); } return out; }).join(' ')",
+ "chrome": "148.0.7778.216"
 }
