@@ -1123,6 +1123,8 @@ impl Engine {
 
     pub(crate) async fn pump_live_turn(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         debug_assert!(!serving(), "a live turn ran at a load's safe point");
+        #[cfg(test)]
+        LIVE_SUBTURNS.with(|n| n.set(n.get() + 1));
         // The turn's instant: on the real clock its timers count from here, not from when the
         // timer slice begins after the turn's own work (CLOCK3 R1).
         let turn_began = std::time::Instant::now();
@@ -1257,18 +1259,32 @@ impl Engine {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     #[cfg(test)]
                     timer_turn_tests_hook::before_timers();
-                    let (ran, yielded) = if real_clock {
-                        bindings.advance_real_timers_for_frame_since(
-                            elapsed_ms,
-                            live_timer_cap,
-                            LIVE_FRAME_MS,
-                            turn_began.elapsed().as_secs_f64() * 1000.0 + LIVE_FRACTION_MS.with(|f| f.get()),
-                        )?
-                    } else {
-                        bindings.advance_timers_for_frame(elapsed_ms, live_timer_cap, LIVE_FRAME_MS)?
-                    };
-                    frame_yield.set(yielded);
-                    Ok::<_, rustkit_bindings::BindingError>(ran)
+                    let (mut all, mut elapsed_ms) = (0, elapsed_ms);
+                    loop {
+                        let (ran, yielded) = if real_clock {
+                            bindings.advance_real_timers_for_frame_since(
+                                elapsed_ms,
+                                live_timer_cap,
+                                LIVE_FRAME_MS,
+                                turn_began.elapsed().as_secs_f64() * 1000.0 + LIVE_FRACTION_MS.with(|f| f.get()),
+                            )?
+                        } else {
+                            bindings.advance_timers_for_frame(elapsed_ms, live_timer_cap, LIVE_FRAME_MS)?
+                        };
+                        frame_yield.set(yielded);
+                        all += ran;
+                        // A frame tree's timers come one an evaluation (the cap is 1), so that each one's
+                        // microtasks run before the next. The due ones run here, not a whole live turn each.
+                        if live_timer_cap != 1 || ran == 0 || yielded {
+                            break;
+                        }
+                        if turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS) {
+                            frame_yield.set(true);
+                            break;
+                        }
+                        elapsed_ms = 0;
+                    }
+                    Ok::<_, rustkit_bindings::BindingError>(all)
                 }))
             });
             match timers {
@@ -1789,4 +1805,10 @@ fn frame_box_size(layout: &LayoutBox, node: usize) -> (u32, u32) {
         let content = b.dimensions.content;
         (content.width.round().max(0.0) as u32, content.height.round().max(0.0) as u32)
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread ran `pump_live_turn`: a turn's fixed work, once each.
+    pub(crate) static LIVE_SUBTURNS: Cell<u32> = const { Cell::new(0) };
 }

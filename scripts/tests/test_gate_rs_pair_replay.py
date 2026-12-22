@@ -103,5 +103,24 @@ class LiveReportOnly(unittest.TestCase):
                 self.assertEqual(rs_pair.main(["compare", t]), 1)   # without the flag the verdict still gates
 
 
+class Blocking(unittest.TestCase):
+    """docs/CHECKS.md: only a site that stops loading on replay, or a broken instrument, stops a batch."""
+
+    def out(self, lost, judged=("a", "b"), live=()):
+        r = {"sites": ["a", "b"], "judged": list(judged), "unjudged": {s: "x" for s in ("a", "b") if s not in judged}, "lost": lost}
+        return rr.blocking(r, *rr.final(r, {"compared": ["a", "b"], "lost": list(live)}))
+
+    def test_a_loads_loss_on_replay_blocks_and_the_rest_reports(self):
+        self.assertEqual(self.out(["a:loads"])[0], 1)
+        self.assertEqual(self.out(["a:readable"])[0], 0)
+        self.assertIn("REPORT", self.out(["a:readable"])[1])
+        self.assertEqual(self.out([], judged=("a",), live=["b:loads"])[0], 0)   # live variance
+        self.assertEqual(self.out([])[0], 0)
+
+    def test_a_broken_instrument_is_not_a_quiet_one(self):
+        r = {"sites": ["a", "b"], "judged": [], "unjudged": {"a": "x", "b": "x"}, "lost": []}
+        self.assertEqual(rr.blocking(r, *rr.final(r, None))[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
