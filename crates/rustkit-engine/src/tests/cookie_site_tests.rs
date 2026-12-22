@@ -21,6 +21,9 @@ fn body(path: &str, target: &str, cookies: &str) -> String {
         "/get" => format!(r#"<form action="{target}"><button style="{BLOCK}">s</button></form>"#),
         "/post" => format!(r#"<form method=post action="{target}"><button style="{BLOCK}">s</button></form>"#),
         "/script" => format!("<script>location.href = '{target}';</script>"),
+        "/field" => format!(r#"<form action="{target}"><input name=q autofocus style="{BLOCK}"></form>"#),
+        // An identity provider's page that posts the answer back by itself (OAuth's `response_mode=form_post`).
+        "/idp" => format!(r#"<form method=post action="{target}"><input type=hidden name=code value=1></form><script>document.forms[0].submit();</script>"#),
         "/refresh" => format!(r#"<meta http-equiv=refresh content="0;url={target}">"#),
         _ => format!("<pre id=r>{cookies}</pre>"),
     };
@@ -164,4 +167,104 @@ fn another_sites_form_post_sends_none_and_a_new_plain_cookie() {
     assert_eq!(p.follow(from), "none plain", "307");
     let from = p.other("/post", get.as_str());
     assert_eq!(p.follow(from), "lax none plain", "302");
+}
+
+/// A redirect does not make another site of a load the user started, nor ours of another site's.
+#[test]
+fn a_redirect_keeps_who_started_the_load() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    p.load(p.other("/302", echo.as_str()));
+    assert_eq!(p.sent(), ALL, "typed, through another site");
+    let through = p.ours("/302", echo.as_str());
+    let from = p.other("/link", through.as_str());
+    assert_eq!(p.follow(from), "lax none plain", "another site's link, through ours");
+}
+
+#[test]
+fn a_reload_and_back_keep_who_started_the_load() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    let from = p.other("/link", echo.as_str());
+    p.follow(from);
+    p.rt.block_on(p.engine.reload(p.view)).unwrap();
+    assert_eq!(p.sent(), "lax none plain", "reload after another site's link");
+    p.load(p.other("/x", ""));
+    p.rt.block_on(p.engine.go_back(p.view)).unwrap();
+    assert_eq!(p.sent(), "lax none plain", "back to it");
+    p.load(echo);
+    p.rt.block_on(p.engine.reload(p.view)).unwrap();
+    assert_eq!(p.sent(), ALL, "reload after a typed address");
+}
+
+/// A tab opened by a page is that page's, in the view that asked and in one of its own.
+#[test]
+fn a_new_tab_is_the_page_that_opened_it() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    for (from, sent) in [(p.other("/tab", echo.as_str()), "lax none plain"), (p.ours("/tab", echo.as_str()), ALL)] {
+        p.load(from);
+        p.engine.click_at_point(p.view, 50.0, 50.0);
+        let open = p.engine.take_open_requests(p.view).pop().expect("a tab");
+        let own = p.engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+        p.engine.arm_opener(own, &open.url, open.from.clone());
+        let asked = std::mem::replace(&mut p.view, own);
+        p.engine.next_load_by(p.view, LoadBy::Page);
+        p.load(echo.clone());
+        assert_eq!(p.sent(), sent, "its own view");
+        p.view = asked;
+        p.engine.next_load_by(p.view, LoadBy::Page);
+        p.load(echo.clone());
+        assert_eq!(p.sent(), sent, "the view that asked");
+    }
+}
+
+/// A page's load that nothing armed is an unknown page's; the user's own load is not the page's that armed the
+/// same URL before it.
+#[test]
+fn the_embedder_says_who_asks() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    p.engine.next_load_by(p.view, LoadBy::Page);
+    p.load(echo.clone());
+    assert_eq!(p.sent(), "lax none plain");
+    let from = p.other("/link", echo.as_str());
+    let url = p.asked(from);
+    p.engine.next_load_by(p.view, LoadBy::User);
+    p.load(url);
+    assert_eq!(p.sent(), ALL);
+}
+
+/// Script on our page reads and writes every kind, however the page was reached.
+#[test]
+fn document_cookie_is_the_pages_own() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    let from = p.other("/link", echo.as_str());
+    p.follow(from);
+    let read = p.engine.execute_script(p.view, "document.cookie = 'mine=1; SameSite=Strict; Path=/'; document.cookie.split('; ').map(function (c) { return c.split('=')[0]; }).sort().join(' ')").unwrap();
+    assert_eq!(read.trim_matches('"'), "lax mine none plain strict");
+}
+
+/// Signing in through another site: our page goes to the provider, which answers with a GET or a form POST.
+#[test]
+fn a_sign_in_round_trip_carries_its_cookie() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    // The provider answers with a redirect: the state cookie may be Lax.
+    let answer = p.other("/302", echo.as_str());
+    let from = p.ours("/link", answer.as_str());
+    let sent = p.follow(from);
+    assert!(["lax", "none", "plain"].iter().all(|c| sent.contains(c)), "redirect: {sent}");
+    // It answers with a form POST: the state cookie must be None, or new without the attribute.
+    let provider = p.other("/idp", echo.as_str());
+    let from = p.ours("/link", provider.as_str());
+    let url = p.asked(from);
+    let answer = p.asked(url);
+    p.load(answer);
+    assert_eq!(p.sent(), "none plain", "form POST");
+    // And our answer to that POST is a redirect to the signed-in page.
+    let home = p.ours("/302", echo.as_str());
+    let from = p.other("/idp", home.as_str());
+    assert_eq!(p.follow(from), "lax none plain", "form POST, then our redirect");
 }
