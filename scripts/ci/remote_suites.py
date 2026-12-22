@@ -162,13 +162,16 @@ def cancel_replaced(label, key, new):
             print("cancelled your older queued run %s of the same suites" % run, flush=True)
 
 
+def listed(text):
+    """The not-judged tests of this log's crate, {test: fails on every run?}; none for a macOS log."""
+    crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
+    return not_judged().get(crate.group(1), {}) if crate else {}
+
+
 def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
-    skip = {}
-    if "##RS os Linux" in text:
-        crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
-        skip = not_judged().get(crate.group(1), {})
+    skip = listed(text)
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -178,12 +181,15 @@ def parse(text):
         sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
         r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
-        # Only when every failure is a named test: a crash or an abort beside them is still RED.
+        # Only when every failure is a named test (101 is cargo's code for that) and every test program that started
+        # reported its result: a crash, an abort, a kill or a doctest that does not build beside them is still RED.
         r["unjudged"] = [n for n in r["names"] if n in skip]
         r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if skip.get(n))
         r["names"] = [n for n in r["names"] if n not in skip]
-        complete = r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
-        if r["test_rc"] and r["unjudged"] and not r["names"] and complete:
+        started = len(re.findall(r"(?m)^ +(?:Running (?:unittests |tests/|benches/|examples/)|Doc-tests )", body))
+        complete = (r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
+                    and started == len(sums))
+        if r["test_rc"] == 101 and r["unjudged"] and not r["names"] and complete:
             r["test_rc"] = 0
         blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
         blocks = [b for b in blocks if b.split()[1] not in skip]
@@ -209,10 +215,13 @@ def verdict(r):
 
 
 def unmatched(text, commit):
-    """The filters of this log that ran no test at `commit`: one filter's tests must not stand in for another's."""
+    """The filters of this log that ran no test at `commit`, or none that ubuntu can judge: one filter's tests must
+    not stand in for another's."""
     filters = re.search(r"(?m)^##RS filter (.*)$", text)
     body = text.partition("##RS commit " + commit)[2].partition("##RS commit ")[0]
-    ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body) if not rest.endswith("ignored") and "... ignored," not in rest]
+    skip = listed(text)
+    ran = [n for n, rest in re.findall(r"(?m)^test (?!result:)(\S+)(.*)$", body)
+           if not rest.endswith("ignored") and "... ignored," not in rest and not (n in skip and rest.endswith("FAILED"))]
     return [f for f in (filters.group(1).split() if filters else []) if not any(f in n for n in ran)]
 
 
@@ -248,7 +257,7 @@ def report(name, text, run, want, show):
             name, sum(verdict(r)[:3] not in ("DID", "TIM") for r in runs), len(want)))
         return 2
     if not runs[-1]["build_rc"] and unmatched(text, want[-1]):
-        print("%-34s NO RESULT: no test ran for %s" % (name, ", ".join(unmatched(text, want[-1]))))
+        print("%-34s NO RESULT: no test ran, or none ubuntu can judge, for %s" % (name, ", ".join(unmatched(text, want[-1]))))
         return 2
     if red:
         filters = re.search(r"(?m)^##RS filter (.*)$", text)

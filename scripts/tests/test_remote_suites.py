@@ -26,7 +26,8 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
     """A job's log; each commit is (sha, failing test names)."""
     out = ["##RS run %s job %s" % (run, job), "##RS os %s crate %s" % (system, crate), "##RS filter " + filters]
     for sha, failing in commits:
-        out += ["##RS commit %s seed none" % sha, "##RS build rc=0 s=1"]
+        out += ["##RS commit %s seed none" % sha, "##RS build rc=0 s=1",
+                "     Running unittests src/lib.rs (target/debug/deps/x-1)"]
         out += ["test %s ... FAILED" % n for n in failing] + ["test %s ... ok" % n for n in ran if n not in failing]
         out += ["", "failures:", ""] + ["---- %s stdout ----\nboom\n" % n for n in failing] + ["failures:"] if failing else []
         out += ["test result: x. %d passed; %d failed; 0 ignored; 0 measured" % (3, len(failing)),
@@ -236,6 +237,31 @@ class RemoteSuites(unittest.TestCase):
         # Another crate's test of the same name is not excused.
         code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, known))})
         self.assertEqual(code, 1, text)
+
+    def test_a_crash_beside_listed_failures_is_never_green(self):
+        # R2 on #2252. A listed failure excuses only a run where every test program reported its result.
+        job = "rustkit-layout"
+        listed = log((HEAD, sorted(rs.not_judged()[job])[:2]), job=job, crate=job)
+        self.assertEqual(self.run_main(["b", job], {job: listed})[0], 0)
+        end, second = "##RS test rc=101", "     Running tests/b.rs (target/debug/deps/b-1)\n"
+        for what, body in (
+                ("a second program that ends without a result", listed.replace(end, second + "running 3 tests\n" + end)),
+                ("cargo killed after the first program", listed.replace(end, "##RS test rc=137")),
+                ("a doctest that does not build", listed.replace(end, "   Doc-tests rustkit_layout\nerror: x\n" + end)),
+                ("a signal", listed.replace(end, second + "process didn't exit successfully: `b` (signal: 6)\n" + end)),
+                ("a failure nobody named", listed.replace("; 2 failed;", "; 3 failed;"))):
+            self.assertNotEqual(body, listed, what)
+            code, text = self.run_main(["b", job], {job: body})
+            self.assertEqual(code, 1, (what, text))
+
+    def test_a_filter_whose_tests_were_not_judged_is_no_result(self):
+        crate, test = "rustkit-layout", sorted(rs.not_judged()["rustkit-layout"])[0]
+        for filters, ran in ((test, ()), (test + " mine", ("mine",))):
+            argv = ["b", *("%s:%s" % (crate, f) for f in filters.split())]
+            job = rs.plan(argv[1:])["linux"][0]["suites"][0]["id"]
+            code, text = self.run_main(argv, {job: log((HEAD, [test]), job=job, crate=crate, filters=filters, ran=ran)})
+            self.assertEqual(code, 2, text)
+            self.assertIn("NO RESULT: no test ran, or none ubuntu can judge, for " + test, text)
 
     def test_a_listed_test_that_passes_is_named_so_the_list_shrinks(self):
         job, tests = "rustkit-layout", rs.not_judged()["rustkit-layout"]
