@@ -71,13 +71,20 @@ impl Attributes {
     }
 
     /// These attributes on a sealed object, or with `frozen` on a frozen one: not configurable, and a frozen
-    /// value is not writable either. An accessor has nothing to write, so its setter still runs.
+    /// value is not writable either. An accessor never was (`check`), and its setter still runs.
     pub(crate) const fn restricted(self, frozen: bool) -> Attributes {
         let fixed = self.without(Attributes::CONFIGURABLE);
-        if frozen && !self.contains(Attributes::ACCESSOR) {
+        if frozen {
             return fixed.without(Attributes::WRITABLE);
         }
         fixed
+    }
+
+    /// Panics for attributes no property has: `WRITABLE` says whether a value can be written, and an accessor
+    /// has none, so the two never go together and `WRITABLE` alone tells a store what it needs to know.
+    pub(crate) fn check(self) {
+        let both = Attributes::ACCESSOR.with(Attributes::WRITABLE);
+        assert!(!self.contains(both), "an accessor is not writable");
     }
 
     pub const fn without(self, other: Attributes) -> Attributes {
@@ -298,6 +305,8 @@ struct Shape {
     extensible: bool,
     count: u32,
     keys: Rc<RefCell<Keys>>,
+    /// How many steps that are not additions lead here from the root; at most `MAX_CHANGES`.
+    changes: u32,
     /// `None` for a root shape and for a dictionary.
     made: Option<(ShapeId, Step)>,
     children: Map<Step, ShapeId>,
@@ -349,6 +358,7 @@ impl ShapeTable {
             extensible: true,
             count: 0,
             keys: Rc::default(),
+            changes: 0,
             made: None,
             children: Map::default(),
             dictionary: None,
@@ -362,7 +372,10 @@ impl ShapeTable {
         if let Some(&id) = self.get(from).children.get(&step) {
             return id;
         }
-        let shape = Shape { made: Some((from, step)), children: Map::default(), ..make(self.get(from)) };
+        let parent = self.get(from);
+        let changes = parent.changes + u32::from(!matches!(step, Step::Add(..)));
+        debug_assert!(changes <= MAX_CHANGES, "a spent shape takes no more changes");
+        let shape = Shape { made: Some((from, step)), changes, children: Map::default(), ..make(parent) };
         let id = self.insert(shape);
         self.shapes[from.at()].as_mut().expect("just read").children.insert(step, id);
         id
@@ -407,7 +420,8 @@ impl ShapeTable {
         Some(Property { slot: shape.root.slot(place), attributes: keys.list[place as usize].1 })
     }
 
-    /// The properties in the order they were added.
+    /// The properties in the order they were added, names and symbols together. Script wants the names first
+    /// and then the symbols: `Objects::own_property_keys` splits them.
     pub fn properties(&self, id: ShapeId) -> impl Iterator<Item = (PropertyKey, Property)> + '_ {
         let shape = self.get(id);
         let keys = shape.keys.borrow();
@@ -422,6 +436,14 @@ impl ShapeTable {
         listed.into_iter().map(move |(key, attributes, slot)| (key, Property { slot: root.slot(slot), attributes }))
     }
 
+    /// A dictionary of the shape's own if the shape has had all the changes a shape may have: the change the
+    /// caller is about to make is then made there, in place. Without this, one object that changes an attribute
+    /// or its prototype back and forth gets a new shape each time, and a sweep frees none of them, because each
+    /// is an ancestor of the one that is live.
+    fn spent(&mut self, id: ShapeId) -> Option<ShapeId> {
+        (self.get(id).changes == MAX_CHANGES).then(|| self.to_dictionary(id))
+    }
+
     /// The shape and its dictionary, to change in place; `None` if it is not one.
     fn dictionary(&mut self, id: ShapeId) -> Option<(&mut Shape, Dictionary)> {
         let shape = self.shapes[id.at()].as_mut().expect("a shape that was swept");
@@ -434,6 +456,7 @@ impl ShapeTable {
     /// an array index.
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         assert!(key.as_index().is_none(), "an array index is an element");
+        attributes.check();
         let shape = self.get(id);
         assert!(shape.extensible, "the shape is not extensible");
         let (root, count) = (shape.root, shape.count);
@@ -461,6 +484,7 @@ impl ShapeTable {
 
     /// The shape after changing the attributes of `key`, which keeps its slot. Panics if the shape lacks it.
     pub fn reconfigure(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> ShapeId {
+        attributes.check();
         if let Some((shape, mut dictionary)) = self.dictionary(id) {
             let place = *dictionary.places.get(&key).expect("the shape has this key") as usize;
             dictionary.list[place].as_mut().expect("a key that is listed").1 = attributes;
@@ -471,6 +495,9 @@ impl ShapeTable {
         let place = shape.keys.borrow().find(key, shape.count).expect("the shape has this key") as usize;
         if shape.keys.borrow().list[place].1 == attributes {
             return id;
+        }
+        if let Some(own) = self.spent(id) {
+            return self.reconfigure(own, key, attributes);
         }
         self.child(id, Step::Reconfigure(key, attributes), |parent| {
             let mut keys = parent.keys.borrow().first(parent.count);
@@ -487,6 +514,9 @@ impl ShapeTable {
             (shape.root.proto, shape.dictionary) = (proto, Some(dictionary));
             return id;
         }
+        if let Some(own) = self.spent(id) {
+            return self.set_proto(own, proto);
+        }
         self.child(id, Step::SetProto(proto), |parent| Shape {
             root: Root { proto, ..parent.root },
             ..parent.copy()
@@ -500,6 +530,9 @@ impl ShapeTable {
         if let Some((shape, dictionary)) = self.dictionary(id) {
             (shape.extensible, shape.dictionary) = (false, Some(dictionary));
             return id;
+        }
+        if let Some(own) = self.spent(id) {
+            return self.prevent_extensions(own);
         }
         self.child(id, Step::PreventExtensions, |parent| Shape { extensible: false, ..parent.copy() })
     }
@@ -531,6 +564,9 @@ impl ShapeTable {
         if self.has_integrity(id, frozen) {
             return id;
         }
+        if let Some(own) = self.spent(id) {
+            return self.set_integrity(own, frozen);
+        }
         let step = if frozen { Step::Freeze } else { Step::Seal };
         self.child(id, step, |parent| {
             let mut keys = parent.keys.borrow().first(parent.count);
@@ -539,7 +575,9 @@ impl ShapeTable {
         })
     }
 
-    /// A dictionary with this shape's properties, for one object alone. A dictionary changes in place: `add`,
+    /// A dictionary with this shape's properties, for one object alone. The four steps that are not additions
+    /// make one themselves when the shape has had `MAX_CHANGES` of them, so the shape any of them answers with
+    /// goes to the one object the caller is changing and to no other. A dictionary changes in place: `add`,
     /// `reconfigure`, `set_proto`, `prevent_extensions`, `set_integrity` and `remove` all answer with the id they were
     /// given. So its
     /// id says nothing about its keys, and a cache must never remember one. Deleting a key leaves the other keys'
@@ -654,6 +692,7 @@ impl Shape {
             root: self.root,
             extensible: self.extensible,
             count: self.count,
+            changes: self.changes,
             keys: Rc::clone(&self.keys),
             made: None,
             children: Map::default(),

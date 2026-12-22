@@ -31,9 +31,9 @@ impl Objects {
         let mut shapes = self.shapes.borrow_mut();
         // A store through a prototype was cached on the word that no value above is read-only. Nothing a lookup
         // can find depends on whether a property is configurable, or on whether a prototype takes keys.
-        let writable = |attributes: Attributes| attributes.restricted(true) != attributes.restricted(false);
+        let fixed = |attributes: Attributes| !attributes.contains(Attributes::WRITABLE);
         let is_prototype = shapes.prototype_record(shape).is_some();
-        let changed = frozen && is_prototype && !shapes.all_attributes(shape, |attributes| !writable(attributes));
+        let changed = frozen && is_prototype && !shapes.all_attributes(shape, fixed);
         let to = shapes.set_integrity(shape, frozen);
         self.touched(&shapes, to, changed);
         self.globals_changed(&shapes, to);

@@ -22,7 +22,16 @@ forbids unsafe code; everything that touches memory goes through `sg-heap`'s han
   and the own keys in the order they were added, each with its attributes. A key's place in that order is its slot:
   the first `inline_slots` are in the object, the rest in its overflow array, which grows 4, 8, 16, ...
 - Shapes are interned by how they were made: the same steps from the same root give the same `ShapeId`. A step adds
-  a key, changes a key's attributes, changes the prototype, or forbids new keys. A shape never changes in place.
+  a key, changes a key's attributes, changes the prototype, forbids new keys, or seals. A shape never changes in
+  place.
+- `WRITABLE` says whether a value can be written, and an accessor has no value: no property is both, and the
+  table panics if it is given one. So a store asks `WRITABLE` alone.
+- `properties` lists names and symbols together in the order they were added. Script wants the names first and
+  then the symbols; `Objects::own_property_keys` splits them.
+- The key hash is `key * constant`, folded, with no seed for the process. `places` holds at most 1,024 keys. A
+  shape's `children` and the root map have no bound, and a page chooses its keys only by the order it interns
+  strings in: to put n keys in one bucket of a table of m it has to intern about n * m strings. OPEN, to settle
+  before this is in a shipped build: a seeded hasher for those two maps, if that cost is too low a bar.
 - Shapes on one line of additions share one key list (each sees a prefix), so building an object with n keys costs
   O(n) memory, not O(n^2). A branch copies the prefix it needs. Lookup is a scan up to 8 keys and a hash map above.
 - Deleting the newest key steps back to the parent shape. Any other delete, or more than 1,024 keys, makes the object
@@ -49,17 +58,27 @@ caller's question (the ordinary-object methods of a later slice).
 
 ## 4. Dictionary mode
 
-Built. An object becomes a dictionary when a key other than its newest is deleted, or when it gets key 1,025. It
-never goes back. A dictionary is a shape id that one object owns, with a hash table from key to (slot, attributes)
-kept in the shape table, so every reader (`lookup`, `properties`, `proto`) works on it unchanged. It changes in
-place: adding, deleting, new attributes, a new prototype all keep the id. So **the rule "one id, one layout" holds
-for every id except a dictionary's**, and a cache must ask `is_dictionary` before it remembers an id: a dictionary
-receiver answers `Uncacheable` for its own keys.
+Built. An object becomes a dictionary when a key other than its newest is deleted, when it gets key 1,025, or when
+its shape has had 32 steps that are not additions (below). It never goes back. A dictionary is a shape id that one
+object owns, with a hash table from key to (slot, attributes) kept in the shape table, so every reader (`lookup`,
+`properties`, `proto`) works on it unchanged. It changes in place: adding, deleting, new attributes, a new prototype
+all keep the id. So **the rule "one id, one layout" holds for every id except a dictionary's**, and a cache must ask
+`is_dictionary` before it remembers an id: a dictionary receiver answers `Uncacheable` for its own keys.
 
 Its values still live in numbered slots, and a key keeps its slot until it is deleted; the slot then goes to the
 next key added. So a prototype in dictionary mode can still answer a lookup with a slot the caller may cache while
 the validity cell lives. Keys are listed in the order they were added. Deleting never allocates. Turning into a
 dictionary moves no value. A dead object's dictionary is freed by `sweep_shapes` like any shape.
+
+**Steps that are not additions are bounded** (`MAX_CHANGES`, 32). New attributes, another prototype, a ban on
+new keys and sealing each make a shape, and unlike additions nothing limits how many an object can ask for:
+one object changing an attribute back and forth made 10,101 shapes from 101 in the reviewer's measurement,
+each a copy of the key list, and a sweep freed none, because each is an ancestor of the live one. A shape
+counts such steps from its root, and at the limit the next one is made in a fresh dictionary instead: the
+four functions answer with it, and `Objects` gives it to the one object being changed. Steps up to the limit
+are shared as before, additions do not count, and a change that changes nothing is no step. The same test
+now ends with at most 134 shapes, and 1 after a sweep. This also keeps the table from ever reaching 2^32 ids
+by this road.
 
 ## 5. Prototypes and validity cells
 
@@ -215,6 +234,7 @@ check nothing. None of them calls a function: a getter or a setter is handed bac
 Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
 records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds; 6. accessor pairs and the
 operations that check attributes; 7. global cells, the fixed shapes of primitives, and reserved slots; 8. the
-array class and its `length`; 9. sealing, freezing, and a store with another receiver.
+array class and its `length`; 9. sealing, freezing, and a store with another receiver; 10. a bound on the steps
+that are not additions.
 
-Next: 10. a bound on the steps that are not additions, and what else the review of the shape table asked for.
+Next: strings (ropes or an append buffer from the start), when the interpreter's measurements are in.

@@ -295,6 +295,7 @@ impl Objects {
     ) -> Result<(), DefineError> {
         assert!(index != u32::MAX, "2^32 - 1 is not an array index");
         assert!(scope.get(value) != HOLE, "the hole is not a value");
+        attributes.check();
         let oom = |_| DefineError::OutOfMemory;
         if self.elements_kind(scope, object) != ElementsKind::Dictionary {
             if attributes == Attributes::DATA && self.put_index(scope, object, index, value, true).map_err(oom)? {

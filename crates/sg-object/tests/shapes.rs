@@ -201,7 +201,8 @@ fn misuse_panics() {
 /// time, each with its own copy of the keys, and a sweep frees none of them: each is an ancestor of the live one.
 #[test]
 fn steps_that_are_not_additions_end_in_a_dictionary() {
-    let turns: [(&str, fn(&mut ShapeTable, ShapeId, u32) -> ShapeId); 4] = [
+    type Turn = fn(&mut ShapeTable, ShapeId, u32) -> ShapeId;
+    let turns: [(&str, Turn); 4] = [
         ("attributes", |t, shape, turn| t.reconfigure(shape, key(5), [READ_ONLY, DATA][turn as usize % 2])),
         ("prototypes", |t, shape, turn| t.set_proto(shape, Some(ProtoId(1 + turn % 2)))),
         ("both", |t, shape, turn| match turn % 3 {
@@ -261,6 +262,15 @@ fn up_to_the_limit_changes_are_shared_and_additions_do_not_count() {
     let (own, other) = (table.set_proto(longer, Some(ProtoId(9))), table.set_proto(again, Some(ProtoId(9))));
     assert!(own != other && table.is_dictionary(own) && table.is_dictionary(other));
     assert_eq!((table.proto(own), table.proto(longer)), (Some(ProtoId(9)), None));
+    // Whichever change it is, and the change is made there.
+    let read_only = table.reconfigure(longer, key(500), READ_ONLY);
+    assert!(table.is_dictionary(read_only) && table.lookup(read_only, key(500)).unwrap().attributes == READ_ONLY);
+    let closed = table.prevent_extensions(longer);
+    assert!(table.is_dictionary(closed) && !table.is_extensible(closed) && !table.has_integrity(closed, false));
+    let (sealed, frozen) = (table.set_integrity(longer, false), table.set_integrity(longer, true));
+    assert!(table.is_dictionary(sealed) && table.has_integrity(sealed, false) && !table.has_integrity(sealed, true));
+    assert!(table.is_dictionary(frozen) && table.has_integrity(frozen, true));
+    assert!(table.is_extensible(longer) && table.lookup(longer, key(500)).unwrap().attributes == DATA);
     // A change that changes nothing is no step, at the limit as before it.
     assert_eq!(table.set_proto(longer, None), longer);
     assert_eq!(table.reconfigure(longer, key(500), DATA), longer);
