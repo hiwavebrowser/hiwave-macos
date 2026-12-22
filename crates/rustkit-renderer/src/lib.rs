@@ -5447,8 +5447,14 @@ impl Renderer {
             return stops[stops.len() - 1].1;
         }
 
-        // Find the two stops surrounding t
-        for i in 0..stops.len() - 1 {
+        // Find the two stops surrounding t. This runs for every texel, and a
+        // gradient in another colour space has 32 stops or more for each pair
+        // the page wrote: those are in order, so skip to the pair at once.
+        let first = match stops.len() {
+            0..=8 => 0,
+            _ => stops.partition_point(|(pos, _)| *pos < t).saturating_sub(1),
+        };
+        for i in first..stops.len() - 1 {
             let (pos0, color0) = &stops[i];
             let (pos1, color1) = &stops[i + 1];
             if t >= *pos0 && t <= *pos1 {

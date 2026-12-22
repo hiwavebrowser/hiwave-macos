@@ -134,10 +134,19 @@ impl Interpolation {
         self.space == Space::Srgb
     }
 
-    /// The colour at `t` between two.
-    pub fn mix(&self, a: Color, b: Color, t: f64) -> Color {
-        mix(*self, Wide::from(a), Wide::from(b), t, 1.0).to_color()
+    /// The colours between two, by how far along (0 to 1).
+    pub fn between(&self, a: Color, b: Color) -> impl Fn(f64) -> Color {
+        let pair = Pair::new(*self, Wide::from(a), Wide::from(b));
+        move |t| pair.at(t).to_color()
     }
+}
+
+/// Two colours in the space they are mixed in, converted once.
+struct Pair {
+    space: Space,
+    from: [f64; 3],
+    to: [f64; 3],
+    alphas: (f64, f64),
 }
 
 /// Whether a colour's text is in one of the forms that are not legacy sRGB
@@ -322,7 +331,9 @@ fn parse_color_mix(inner: &str) -> Option<Wide> {
         return None;
     }
     // Below 100% the result is that much more transparent.
-    Some(mix(interpolation, c1, c2, p2 / sum, sum.min(1.0)))
+    let mut mixed = Pair::new(interpolation, c1, c2).at(p2 / sum);
+    mixed.alpha = (mixed.alpha * sum.min(1.0)).clamp(0.0, 1.0);
+    Some(mixed)
 }
 
 /// `<color> <percentage>?` or `<percentage> <color>`.
@@ -350,38 +361,44 @@ fn color_and_percentage(arg: &str) -> Option<(Wide, Option<f64>)> {
     Some((Wide::parse(arg)?, None))
 }
 
-/// `c1` and `c2` mixed at `t`, premultiplied (css-color-4 §12.3).
-fn mix(how: Interpolation, c1: Wide, c2: Wide, t: f64, multiplier: f64) -> Wide {
-    let Interpolation { space, method } = how;
-    let (a1, a2) = (c1.alpha, c2.alpha);
-    let mut x = c1.to_space(space);
-    let mut y = c2.to_space(space);
-    let hue = space.hue_index();
-
-    // A missing component takes the other colour's (css-color-4 §12.2).
-    for i in 0..3 {
-        match (x[i], y[i]) {
-            (None, Some(v)) => x[i] = Some(v),
-            (Some(v), None) => y[i] = Some(v),
-            _ => {}
+impl Pair {
+    fn new(how: Interpolation, c1: Wide, c2: Wide) -> Pair {
+        let Interpolation { space, method } = how;
+        let mut x = c1.to_space(space);
+        let mut y = c2.to_space(space);
+        // A missing component takes the other colour's (css-color-4 §12.2).
+        for i in 0..3 {
+            match (x[i], y[i]) {
+                (None, Some(v)) => x[i] = Some(v),
+                (Some(v), None) => y[i] = Some(v),
+                _ => {}
+            }
         }
-    }
-    let x = x.map(|v| v.unwrap_or(0.0));
-    let y = y.map(|v| v.unwrap_or(0.0));
-
-    let alpha = a1 + (a2 - a1) * t;
-    let mut out = [0.0; 3];
-    for i in 0..3 {
-        if Some(i) == hue {
-            let (h1, h2) = fix_hues(x[i], y[i], method);
-            out[i] = (h1 + (h2 - h1) * t).rem_euclid(360.0);
-        } else if alpha > 0.0 {
-            out[i] = (x[i] * a1 + (y[i] * a2 - x[i] * a1) * t) / alpha;
-        } else {
-            out[i] = x[i] + (y[i] - x[i]) * t;
+        let mut from = x.map(|v| v.unwrap_or(0.0));
+        let mut to = y.map(|v| v.unwrap_or(0.0));
+        if let Some(hue) = space.hue_index() {
+            (from[hue], to[hue]) = fix_hues(from[hue], to[hue], method);
         }
+        Pair { space, from, to, alphas: (c1.alpha, c2.alpha) }
     }
-    Wide { space, components: out.map(Some), alpha: (alpha * multiplier).clamp(0.0, 1.0) }
+
+    /// The colour at `t`, premultiplied (css-color-4 §12.3).
+    fn at(&self, t: f64) -> Wide {
+        let (a1, a2) = self.alphas;
+        let alpha = a1 + (a2 - a1) * t;
+        let hue = self.space.hue_index();
+        let components = [0, 1, 2].map(|i| {
+            let (x, y) = (self.from[i], self.to[i]);
+            Some(if Some(i) == hue {
+                (x + (y - x) * t).rem_euclid(360.0)
+            } else if alpha > 0.0 {
+                (x * a1 + (y * a2 - x * a1) * t) / alpha
+            } else {
+                x + (y - x) * t
+            })
+        });
+        Wide { space: self.space, components, alpha }
+    }
 }
 
 fn fix_hues(h1: f64, h2: f64, method: HueMethod) -> (f64, f64) {
@@ -443,7 +460,7 @@ fn to_space(space: Space, from: Space, v: [f64; 3]) -> Components {
         Space::SrgbLinear => v,
         Space::Hsl => hsl_to_srgb(v).map(to_linear),
         Space::Hwb => hwb_to_srgb(v).map(to_linear),
-        _ => apply(&invert(&SRGB_XYZ), to_xyz(from, v)),
+        _ => apply(&XYZ_SRGB, to_xyz(from, v)),
     };
     let polar = |[l, a, b]: [f64; 3], floor: f64| {
         let chroma = a.hypot(b);
@@ -457,14 +474,14 @@ fn to_space(space: Space, from: Space, v: [f64; 3]) -> Components {
     match space {
         Space::Srgb => lin.map(from_linear).map(Some),
         Space::SrgbLinear => lin.map(Some),
-        Space::DisplayP3 => apply(&invert(&P3_XYZ), xyz()).map(from_linear).map(Some),
-        Space::A98 => apply(&invert(&A98_XYZ), xyz())
+        Space::DisplayP3 => apply(&XYZ_P3, xyz()).map(from_linear).map(Some),
+        Space::A98 => apply(&XYZ_A98, xyz())
             .map(|c| c.signum() * c.abs().powf(256.0 / 563.0))
             .map(Some),
-        Space::ProPhoto => apply(&invert(&PROPHOTO_XYZ50), apply(&D65_TO_D50, xyz()))
+        Space::ProPhoto => apply(&XYZ50_PROPHOTO, apply(&D65_TO_D50, xyz()))
             .map(|c| if c.abs() >= 1.0 / 512.0 { c.signum() * c.abs().powf(1.0 / 1.8) } else { 16.0 * c })
             .map(Some),
-        Space::Rec2020 => apply(&invert(&REC2020_XYZ), xyz())
+        Space::Rec2020 => apply(&XYZ_REC2020, xyz())
             .map(|c| {
                 let (a, b) = REC2020_CURVE;
                 if c.abs() > b { c.signum() * (a * c.abs().powf(0.45) - (a - 1.0)) } else { 4.5 * c }
@@ -493,7 +510,7 @@ fn from_space(space: Space, v: [f64; 3]) -> [f64; 3] {
         Space::SrgbLinear => v.map(from_linear),
         Space::Hsl => hsl_to_srgb(v),
         Space::Hwb => hwb_to_srgb(v),
-        _ => apply(&invert(&SRGB_XYZ), to_xyz(space, v)).map(from_linear),
+        _ => apply(&XYZ_SRGB, to_xyz(space, v)).map(from_linear),
     }
 }
 
@@ -574,14 +591,26 @@ fn apply(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
 }
 
-fn invert(m: &Matrix) -> Matrix {
-    let minor = |r: usize, c: usize| {
+const XYZ_SRGB: Matrix = invert(&SRGB_XYZ);
+const XYZ_P3: Matrix = invert(&P3_XYZ);
+const XYZ_A98: Matrix = invert(&A98_XYZ);
+const XYZ50_PROPHOTO: Matrix = invert(&PROPHOTO_XYZ50);
+const XYZ_REC2020: Matrix = invert(&REC2020_XYZ);
+
+const fn invert(m: &Matrix) -> Matrix {
+    const fn minor(m: &Matrix, r: usize, c: usize) -> f64 {
         let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
         let (c1, c2) = ((c + 1) % 3, (c + 2) % 3);
         m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]
-    };
-    let det = m[0][0] * minor(0, 0) + m[0][1] * minor(0, 1) + m[0][2] * minor(0, 2);
-    [0, 1, 2].map(|r| [0, 1, 2].map(|c| minor(c, r) / det))
+    }
+    let det = m[0][0] * minor(m, 0, 0) + m[0][1] * minor(m, 0, 1) + m[0][2] * minor(m, 0, 2);
+    let mut out = [[0.0; 3]; 3];
+    let mut i = 0;
+    while i < 9 {
+        out[i / 3][i % 3] = minor(m, i % 3, i / 3) / det;
+        i += 1;
+    }
+    out
 }
 
 const WHITE_D50: [f64; 3] = [0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585];

@@ -97,12 +97,13 @@ fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interp
             // pair stays joined in sRGB.
             _ => None,
         };
+        let color_at = how.between(a.color, b.color);
         for i in 1..pieces {
             // Closer together at the ends, where a dark channel leaves zero
             // steeply.
             let t = (1.0 - (std::f32::consts::PI * i as f32 / pieces as f32).cos()) / 2.0;
             if let Some(position) = between(t) {
-                out.push(ColorStop { color: how.mix(a.color, b.color, t as f64), position: Some(position) });
+                out.push(ColorStop { color: color_at(t as f64), position: Some(position) });
             }
         }
     }
