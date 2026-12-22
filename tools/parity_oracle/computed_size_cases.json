@@ -1,0 +1,310 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "content-box-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:274px:18px"
+  },
+  {
+   "name": "content-box-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:50%;height:50%}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:150px:100px"
+  },
+  {
+   "name": "content-box-calc",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:calc(50% + 10px);height:calc(50% - 10px)}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:160px:90px"
+  },
+  {
+   "name": "content-box-smaller-than-edges",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:10px;height:6px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:10px:6px"
+  },
+  {
+   "name": "content-box-limits",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px;min-width:150px;max-height:40px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:150px:40px"
+  },
+  {
+   "name": "content-box-ib",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:inline-block;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-ib-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:inline-block;height:auto;line-height:20px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:8px:20px"
+  },
+  {
+   "name": "content-box-abs",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;position:absolute;left:10px;right:20px;top:5px;height:50px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:744px:50px"
+  },
+  {
+   "name": "content-box-float",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;float:left;width:80px;height:30px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:80px:30px"
+  },
+  {
+   "name": "content-box-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:flex;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-none",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:none;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-none-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:none}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:auto:auto"
+  },
+  {
+   "name": "content-box-none-pct",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:none;width:50%;height:50%}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:50%:50%"
+  },
+  {
+   "name": "content-box-inline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:inline;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-transform",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px;transform:scale(2)}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-scroll",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px;overflow:scroll}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-contents",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:contents;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-contents-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;display:contents}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:auto:auto"
+  },
+  {
+   "name": "content-box-ratio",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;aspect-ratio:2}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:50px"
+  },
+  {
+   "name": "content-box-border-only",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px;padding:0}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-pct-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px;padding:10%}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-flex-item",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#c{display:flex;height:auto}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;flex:1}#b{width:50px;height:80px}</style></head><body><div id=c><div id=a>x</div><div id=b></div></div></body></html>",
+   "chrome_boxes": "c:300px:80px a:224px:64px b:50px:80px"
+  },
+  {
+   "name": "content-box-grid-item",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#c{display:grid;grid-template-columns:100px 1fr;grid-template-rows:70px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:74px:54px"
+  },
+  {
+   "name": "content-box-img",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px}</style></head><body><div id=c><img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"30\"/>'></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-input",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:40px}</style></head><body><div id=c><input id=a></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:40px"
+  },
+  {
+   "name": "content-box-textarea",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px}</style></head><body><div id=c><textarea id=a></textarea></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "content-box-hidden-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#p{display:none}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px}</style></head><body><div id=c><div id=p><div id=a>x</div></div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:auto"
+  },
+  {
+   "name": "content-box-empty-inline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{box-sizing:content-box;width:100px}</style></head><body><div id=c><span id=a></span></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:auto"
+  },
+  {
+   "name": "content-box-sheet-write",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:content-box;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div><script>document.getElementById('a').style.width='140px'</script></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:140px:60px"
+  },
+  {
+   "name": "border-box-px",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:300px:34px"
+  },
+  {
+   "name": "border-box-percent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:50%;height:50%}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:150px:100px"
+  },
+  {
+   "name": "border-box-calc",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:calc(50% + 10px);height:calc(50% - 10px)}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:160px:90px"
+  },
+  {
+   "name": "border-box-smaller-than-edges",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:10px;height:6px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:26px:16px"
+  },
+  {
+   "name": "border-box-limits",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px;min-width:150px;max-height:40px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:150px:40px"
+  },
+  {
+   "name": "border-box-ib",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:inline-block;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-ib-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:inline-block;height:auto;line-height:20px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:34px:36px"
+  },
+  {
+   "name": "border-box-abs",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;position:absolute;left:10px;right:20px;top:5px;height:50px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:770px:50px"
+  },
+  {
+   "name": "border-box-float",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;float:left;width:80px;height:30px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:80px:30px"
+  },
+  {
+   "name": "border-box-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:flex;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-none",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:none;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-none-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:none}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:auto:auto"
+  },
+  {
+   "name": "border-box-none-pct",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:none;width:50%;height:50%}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:50%:50%"
+  },
+  {
+   "name": "border-box-inline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:inline;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-transform",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px;transform:scale(2)}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-scroll",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px;overflow:scroll}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-contents",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:contents;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-contents-auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;display:contents}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:auto:auto"
+  },
+  {
+   "name": "border-box-ratio",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;aspect-ratio:2}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:50px"
+  },
+  {
+   "name": "border-box-border-only",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px;padding:0}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-pct-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px;padding:10%}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:66px"
+  },
+  {
+   "name": "border-box-flex-item",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#c{display:flex;height:auto}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;flex:1}#b{width:50px;height:80px}</style></head><body><div id=c><div id=a>x</div><div id=b></div></div></body></html>",
+   "chrome_boxes": "c:300px:80px a:250px:80px b:50px:80px"
+  },
+  {
+   "name": "border-box-grid-item",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#c{display:grid;grid-template-columns:100px 1fr;grid-template-rows:70px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box}</style></head><body><div id=c><div id=a>x</div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:70px"
+  },
+  {
+   "name": "border-box-img",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px}</style></head><body><div id=c><img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"30\"/>'></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-input",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:40px}</style></head><body><div id=c><input id=a></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:40px"
+  },
+  {
+   "name": "border-box-textarea",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px}</style></head><body><div id=c><textarea id=a></textarea></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:60px"
+  },
+  {
+   "name": "border-box-hidden-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#p{display:none}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px}</style></head><body><div id=c><div id=p><div id=a>x</div></div></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:auto"
+  },
+  {
+   "name": "border-box-empty-inline",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{box-sizing:border-box;width:100px}</style></head><body><div id=c><span id=a></span></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:100px:auto"
+  },
+  {
+   "name": "border-box-sheet-write",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;height:200px}#a{padding:5px 10px;border:3px solid;box-sizing:border-box;width:100px;height:60px}</style></head><body><div id=c><div id=a>x</div><script>document.getElementById('a').style.width='140px'</script></div></body></html>",
+   "chrome_boxes": "c:300px:200px a:140px:60px"
+  }
+ ],
+ "expr": "Array.prototype.map.call(document.querySelectorAll('#c, #a, #b'), function (e) { var s = getComputedStyle(e); return e.id + ':' + s.width + ':' + s.height; }).join(' ')",
+ "chrome": "148.0.7778.216"
+}

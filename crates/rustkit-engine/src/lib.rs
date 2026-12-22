@@ -459,6 +459,9 @@ mod css_display_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/computed_display_tests.rs"]
 mod computed_display_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/computed_size_tests.rs"]
+mod computed_size_tests;
 #[cfg(test)]
 #[path = "tests/empty_block_box_tests.rs"]
 mod empty_block_box_tests;
