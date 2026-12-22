@@ -7,6 +7,7 @@
 //!   before the first number; after it, an unknown word is an error.
 //! - A date without a month's name is month, day, year, or year, month, day when the first number is no day. A year
 //!   below 50 is 20xx, below 100 19xx, and a missing one is 2001.
+//! - A year of four digits, or a sign and six, may start the string, with `-MM` and `-DD` after it.
 //! - Without a zone the time is local.
 
 use super::utils::{make_date, make_day, make_time, time_clip, utc_t};
@@ -88,6 +89,33 @@ impl Scanner<'_> {
         }
     }
 
+    /// Reads a number of exactly `digits` digits within `range`.
+    fn number(&mut self, digits: usize, range: std::ops::RangeInclusive<i32>) -> Option<i32> {
+        match self.peek() {
+            Token::Number(n, len) if len == digits && range.contains(&n) => {
+                self.next();
+                Some(n)
+            }
+            _ => None,
+        }
+    }
+
+    /// Reads the year of an ISO date: four digits, or a sign and six.
+    fn iso_year(&mut self) -> Option<i32> {
+        let start = self.at;
+        let negative = self.skip(b'-');
+        let year = if negative || self.skip(b'+') {
+            // There is no year -000000.
+            self.number(6, i32::from(negative)..=999_999)
+        } else {
+            self.number(4, 0..=9999)
+        };
+        if year.is_none() {
+            self.at = start;
+        }
+        year.map(|year| if negative { -year } else { year })
+    }
+
     fn peek(&mut self) -> Token {
         let at = self.at;
         let token = self.next();
@@ -150,11 +178,10 @@ impl Time {
         Some(())
     }
 
-    /// As `add`, for the last part: the rest are zero.
-    fn add_last(&mut self, n: i32) -> Option<()> {
-        self.add(n)?;
+    /// As `add`, for the last part: the rest are zero. Ignored when the time is full.
+    fn add_last(&mut self, n: i32) {
+        let _ = self.add(n);
         self.len = 4;
-        Some(())
     }
 
     fn expects(&self, n: i32) -> bool {
@@ -208,7 +235,14 @@ pub(super) fn parse(text: &[u16], hooks: &dyn HostHooks) -> Option<i64> {
     let mut scanner = Scanner { text, at: 0 };
     let (mut numbers, mut month) = (Vec::with_capacity(3), None);
     let (mut time, mut zone) = (Time::default(), Zone::default());
-    let mut read_number = false;
+    if let Some(year) = scanner.iso_year() {
+        numbers.push(year);
+        for range in [1..=12, 1..=31] {
+            let Some(n) = scanner.skip(b'-').then(|| scanner.number(2, range)).flatten() else { break };
+            numbers.push(n);
+        }
+    }
+    let mut read_number = !numbers.is_empty();
     loop {
         match scanner.next() {
             Token::End => break,
@@ -226,8 +260,7 @@ pub(super) fn parse(text: &[u16], hooks: &dyn HostHooks) -> Option<i64> {
                         time.add(n)?;
                         scanner.skip(b'.');
                     }
-                } else if scanner.peek() == Token::Symbol(b'.') && time.expects(n) {
-                    scanner.skip(b'.');
+                } else if scanner.skip(b'.') && time.expects(n) {
                     time.add(n)?;
                     let Token::Number(fraction, len) = scanner.next() else { return None };
                     let ms = match len {
@@ -236,11 +269,11 @@ pub(super) fn parse(text: &[u16], hooks: &dyn HostHooks) -> Option<i64> {
                         3 => fraction,
                         _ => milliseconds(&text[scanner.at - len..scanner.at]),
                     };
-                    time.add_last(ms)?;
+                    time.add_last(ms);
                 } else if zone.hour.is_some() && zone.minute.is_none() && (0..=59).contains(&n) {
                     zone.minute = Some(n);
                 } else if time.expects(n) {
-                    time.add_last(n)?;
+                    time.add_last(n);
                     let ends = match scanner.peek() {
                         Token::End | Token::Space | Token::Symbol(b'+' | b'-') => true,
                         Token::Word(word, len) => len == 1 && word[0] == b'z',
@@ -300,7 +333,9 @@ pub(super) fn parse(text: &[u16], hooks: &dyn HostHooks) -> Option<i64> {
     let value = match zone.hour {
         None => utc_t(local, hooks),
         Some(hours) => {
-            let offset = f64::from(hours * 60 + zone.minute.unwrap_or(0)) * 60_000.0;
+            // Up to nine digits of hours: V8 counts the seconds in 32 bits, and more than 31 bits of them are no offset.
+            let seconds = (hours as u32).wrapping_mul(3600).wrapping_add(zone.minute.unwrap_or(0) as u32 * 60);
+            let offset = f64::from(i32::try_from(seconds).ok()?) * 1000.0;
             if zone.negative { local + offset } else { local - offset }
         }
     };

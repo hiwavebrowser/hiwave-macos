@@ -6,4 +6,4 @@
 **What.** `src/builtins/date/formats.rs`, called by `parse_date` when the formats it knew do not match: V8's rules for
 such strings, listed at the top of the file. A string that parsed before gives the same value as before.
 
-**Tests.** `crates/rustkit-js/tests/date_parse_formats.rs` (more than 80 strings, a third of them no dates).
+**Tests.** `crates/rustkit-js/tests/date_parse_formats.rs` (more than 100 strings, about a third of them no dates).
