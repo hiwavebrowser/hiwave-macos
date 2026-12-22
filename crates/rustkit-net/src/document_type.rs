@@ -60,9 +60,12 @@ impl DocumentType {
 
     fn from_body(headers: &HeaderMap, body: &[u8]) -> Self {
         let body = &body[..body.len().min(SNIFFED)];
-        // Plain text is never more than text; nor is a body with no type that is not to be guessed at.
-        if nosniff(headers) || declared_type(headers).is_some() {
+        if nosniff(headers) {
+            // Text at most. (Chrome shows even an image's bytes as text here; as a file they do no harm.)
             text_or_file(body)
+        } else if declared_type(headers).is_some() {
+            // Sent as plain text: an image is still shown as one, and nothing becomes markup.
+            if is_image(body) { Self::Image } else { text_or_file(body) }
         } else {
             sniffed(body)
         }
@@ -213,6 +216,14 @@ fn text_or_file(body: &[u8]) -> DocumentType {
     }
 }
 
+fn is_image(body: &[u8]) -> bool {
+    const IMAGES: &[&[u8]] = &[b"GIF87a", b"GIF89a", b"\x89PNG\r\n\x1A\n", b"\xFF\xD8\xFF", b"\x00\x00\x01\x00", b"\x00\x00\x02\x00"];
+    let webp = body.starts_with(b"RIFF") && body.get(8..14) == Some(b"WEBPVP");
+    // `BM` alone also starts words: a bitmap's reserved bytes are zero.
+    let bitmap = body.starts_with(b"BM") && body.get(6..10) == Some(&[0; 4]);
+    webp || bitmap || IMAGES.iter().any(|magic| body.starts_with(magic))
+}
+
 /// The type of a body with none (MIME Sniffing §7.1).
 fn sniffed(body: &[u8]) -> DocumentType {
     const TAGS: &[&str] = &[
@@ -223,14 +234,16 @@ fn sniffed(body: &[u8]) -> DocumentType {
     let trimmed = &body[start..];
     let is_tag = |tag: &&str| {
         trimmed.get(..tag.len()).is_some_and(|b| b.eq_ignore_ascii_case(tag.as_bytes()))
-            && matches!(trimmed.get(tag.len()), Some(b' ' | b'>'))
+            && matches!(trimmed.get(tag.len()), Some(b' ' | b'\t' | b'\n' | 0x0C | b'\r' | b'>'))
     };
     if TAGS.iter().any(|tag| is_tag(&tag)) || trimmed.starts_with(b"<!--") {
         return DocumentType::Html;
     }
-    const IMAGES: &[&[u8]] = &[b"GIF87a", b"GIF89a", b"\x89PNG\r\n\x1A\n", b"\xFF\xD8\xFF", b"BM", b"\x00\x00\x01\x00", b"\x00\x00\x02\x00"];
-    let webp = body.starts_with(b"RIFF") && body.get(8..14) == Some(b"WEBPVP");
-    if webp || IMAGES.iter().any(|magic| body.starts_with(magic)) {
+    // Text to look at, but documents of another kind.
+    if [&b"%PDF-"[..], b"%!PS-Adobe-"].iter().any(|magic| body.starts_with(magic)) {
+        return DocumentType::File;
+    }
+    if is_image(body) {
         return DocumentType::Image;
     }
     text_or_file(body)

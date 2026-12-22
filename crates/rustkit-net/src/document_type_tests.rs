@@ -79,6 +79,11 @@ fn a_body_with_no_type_is_sniffed_unless_the_response_forbids_it() {
             (b" \n\t<HTML>", Html),
             (b"<!-- c -->", Html),
             (b"<p>x", Html),
+            (b"<html\nlang=en>", Html),
+            (b"<!DOCTYPE html\r\n>", Html),
+            (b"<body\tclass=a>", Html),
+            (b"%PDF-1.7 words", File),
+            (b"%!PS-Adobe-3.0 words", File),
             (b"<pre>x", Text),
             (b"<custom>", Text),
             (b"hello <p>", Text),
@@ -97,6 +102,8 @@ fn a_body_with_no_type_is_sniffed_unless_the_response_forbids_it() {
     // Plain text is at most text, and binary only by the values servers send for a file they do not know.
     assert_eq!(of(&[(CT, "text/plain")], b"PK\x03\x04"), File);
     assert_eq!(of(&[(CT, "text/plain; charset=UTF-8")], b"PK\x03\x04"), File);
+    assert_eq!(of(&[(CT, "text/plain")], b"\x89PNG\r\n\x1a\n...."), Image);
+    assert_eq!(of(&[(CT, "text/plain")], b"BMW, a car"), Text);
     assert_eq!(of(&[(CT, "text/plain; charset=utf-16")], b"a\0b\0"), Text);
 }
 
