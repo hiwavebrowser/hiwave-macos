@@ -320,4 +320,14 @@
         str(FO, 'target', 'target'); str(FO, 'acceptCharset', 'accept-charset'); str(FO, 'autocomplete', 'autocomplete', 'on');
         bool(FO, 'noValidate', 'novalidate'); str(FO, 'name', 'name');
     }
+    // ---- <button> and <input>: what the submitter puts in place of its form's
+    ['HTMLButtonElement', 'HTMLInputElement'].forEach(function (name) {
+        var S = P(name);
+        if (!S) return;
+        def(S, 'formAction', function () { var v = this.getAttribute('formaction'); return !v ? String(document.URL || g.location.href) : resolve(v); },
+            function (v) { this.setAttribute('formaction', String(v)); });
+        enm(S, 'formMethod', 'formmethod', ['get', 'post', 'dialog'], 'get', '');
+        enm(S, 'formEnctype', 'formenctype', ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'], 'application/x-www-form-urlencoded', '');
+        str(S, 'formTarget', 'formtarget'); bool(S, 'formNoValidate', 'formnovalidate');
+    });
 })(typeof globalThis === 'object' ? globalThis : this);
