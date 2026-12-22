@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Z1 page zoom</title>
+<style>
+  body { margin: 0; background: #fff; font: 20px sans-serif; }
+  /* 100 x 60 CSS px of green in the page's bottom-right corner: its size on
+     screen is the zoom, and a click on it is the page's own hit test. */
+  #corner { position: fixed; right: 0; bottom: 0; width: 100px; height: 60px; background: #00a000; }
+  #tall { height: 4000px; }
+</style>
+<p>Zoom</p>
+<div id="corner"></div>
+<div id="tall"></div>
+<script>
+  function beacon(name) { fetch('/beacon?' + encodeURIComponent(name)).catch(function () {}); }
+  function say(what) { beacon('z1-' + what + '-dpr=' + devicePixelRatio.toFixed(2) + '-w=' + innerWidth); }
+  addEventListener('resize', function () { say('resize'); });
+  document.getElementById('corner').addEventListener('click', function (e) {
+    beacon('z1-corner-' + Math.round(innerWidth - e.clientX) + '-' + Math.round(innerHeight - e.clientY));
+  });
+  say('ready');
+</script>

@@ -3736,6 +3736,68 @@ class Driver:
             (self.out / ("%s.%d.app.log" % (c, ms_listen))).write_text(self.app.log_text())
             self.close_page()
 
+    def z1_wait(self, what, percent, mark, timeout=5):
+        """innerWidth the page reported with `what` at `percent`, or None."""
+        want = "z1-%s-dpr=%.2f-w=" % (what, percent / 100.0)
+        if not self.fixture.wait("beacon?" + want, timeout, mark):
+            return None
+        return int([urllib.parse.unquote(p) for p in self.fixture.seen("beacon?" + want, mark)][-1].split("-w=", 1)[1])
+
+    def z1_page_zoom(self):
+        """#988: Cmd +/-/0 with the page focused zoom it by Chrome's steps, on screen too; a click lands; a restart keeps it."""
+        c = "z1_page_zoom"
+        if not self.open_page(c, "z1_zoom.html"):
+            return
+        if not self.can_input:
+            self.not_run(c, "Cmd +/-/0 zoom the page", self.why_not("Accessibility"))
+            return
+        pid = self.app.proc.pid
+        full = self.z1_wait("ready", 100, self.since)
+        self.expect(c, "the page starts at 100%", full is not None)
+        code, win = self.hw("window", pid)
+        self.hw("click", pid, win["w"] * 0.6, win["h"] * 0.5)
+        time.sleep(0.4)
+
+        def corner(name):
+            got = self.frame(c, name, {"green": (0, 160, 0)})
+            return None if got is None else got["green"]
+        at_100 = corner("100")
+        minus, zero, equal = 27, 29, 24
+        steps = [(equal, "cmd", 110), (equal, "cmd+shift", 125), (equal, "cmd", 150), (minus, "cmd", 125), (zero, "cmd", 100),
+                 (minus, "cmd", 90)]
+        for key, mods, percent in steps:
+            mark = self.fixture.mark()
+            self.hw("key", pid, key, *mods.split("+"))
+            width = self.z1_wait("resize", percent, mark)
+            self.expect(c, "%s+%s: the page is at %d%%" % (mods, {24: "=", 27: "-", 29: "0"}[key], percent), width is not None)
+            if width is None or full is None:
+                continue
+            want = full * 100.0 / percent
+            self.expect(c, "%d%%: innerWidth" % percent, abs(width - want) <= 1, "%s, expected %.1f" % (width, want))
+            time.sleep(0.5)
+            drawn = corner(str(percent))
+            if drawn is not None and at_100:
+                ratio = (drawn / float(at_100)) ** 0.5 * 100
+                self.expect(c, "%d%%: the page is drawn that large" % percent, abs(ratio - percent) <= 2, "%.1f%%" % ratio)
+            mark = self.fixture.mark()
+            code, win = self.hw("window", pid)
+            # 20 x 10 points in from the page's corner; the shelf is closed.
+            self.hw("click", pid, win["w"] - 20, win["h"] - 10)
+            hit = self.fixture.wait("beacon?z1-corner-", 3, mark)
+            seen = self.fixture.seen("beacon?z1-corner-", mark)
+            inset = "z1-corner-%d-" % round(20 * 100.0 / percent)
+            self.expect(c, "%d%%: a click on the corner box lands" % percent, hit, str(seen))
+            self.expect(c, "%d%%: at its CSS px" % percent, any(inset in p for p in seen), "%s, expected %s" % (seen, inset))
+        # A restart on the same profile: the site is where it was left.
+        state = self.app.state_file
+        self.app.stop()
+        time.sleep(0.5)
+        saved = state.parent / "site-zoom.json"
+        self.expect(c, "the site's zoom is on disk", saved.is_file() and "0.9" in saved.read_text())
+        mark = self.fixture.mark()
+        self.app = App(self.binary, self.out / "profile", self.out / (c + ".restart.app.log")).start()
+        self.expect(c, "after a restart the page starts at 90%", self.z1_wait("ready", 90, mark, 30) is not None)
+
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
@@ -3750,7 +3812,7 @@ class Driver:
               "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
-              "m1g_cmd_l_slow_listener"]
+              "m1g_cmd_l_slow_listener", "z1_page_zoom"]
 
     # ── T26: --record, one screen recording of the whole run ───────────────
 
