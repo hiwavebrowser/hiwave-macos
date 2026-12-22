@@ -5358,6 +5358,11 @@ mod page_script_tests;
 #[path = "tests/css_wide_tests.rs"]
 mod css_wide_tests;
 
+// Needs Engine::create_headless_view.
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_value_pages_tests.rs"]
+mod css_value_pages_tests;
+
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;

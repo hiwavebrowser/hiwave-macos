@@ -3,11 +3,10 @@
 //! `border-radius: inherit` did nothing: each keyword had its own list of
 //! properties, and a property missing from it kept whatever it had.
 //!
-//! The first two tests read the property names out of
+//! Both tests read the property names out of
 //! `apply_style_property_with_weight` itself, so a new property without an arm
-//! in `css_wide::copy` or a sample here fails them. The last compares pages
-//! with Chromium's answers (`tools/parity_oracle/css_wide_cases.json`, written
-//! by `declaration_list_log.mjs --write`).
+//! in `css_wide::copy` or a sample here fails them. `css_value_pages_tests`
+//! compares pages with Chromium.
 
 use super::css_wide::{copy, CssWide, CssWideScope, ALL_PROPERTIES};
 use super::*;
@@ -238,33 +237,4 @@ fn all_reaches_every_property() {
     for property in ALL_PROPERTIES {
         assert!(copy(&mut initial.clone(), &initial, property, false), "{property} is no property");
     }
-}
-
-/// The cases of one `tools/parity_oracle` file, each a page and a script read.
-#[cfg(feature = "headless")]
-pub(crate) fn assert_cases_match_chromium(cases: &str) {
-    let doc: serde_json::Value = serde_json::from_str(cases).expect("cases");
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let mut wrong = Vec::new();
-    for case in doc["cases"].as_array().expect("cases") {
-        let text = |key: &str| case[key].as_str().expect("text").to_string();
-        assert!(!text("chrome").is_empty(), "no Chromium answer for {}", text("name"));
-        let view = engine
-            .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
-            .expect("view");
-        engine.load_html(view, &text("html")).expect("load");
-        let ours = engine.execute_script(view, &text("expr")).expect("script");
-        let chrome = format!("String({:?})", text("chrome"));
-        if ours != chrome {
-            wrong.push(format!("{}\n  chrome {chrome}\n  ours   {ours}", text("name")));
-        }
-        engine.destroy_view(view).expect("destroy");
-    }
-    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
-}
-
-#[cfg(feature = "headless")]
-#[test]
-fn css_wide_keywords_match_chromium() {
-    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_wide_cases.json"));
 }
