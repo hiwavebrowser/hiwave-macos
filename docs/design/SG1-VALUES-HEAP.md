@@ -83,8 +83,9 @@ an object header's kind give the pointer tag (object, string, symbol, bigint); t
 - Strings: a heap kind with flat storage in SG1; ropes/cons strings are an SG4 decision (OPEN, they change the
   literal and concat counters).
 
-- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, when a full collection leaves more than
-  `max_old_bytes` in the old space (4 GiB by default; free chunks do not count), or when the system refuses a mapping.
+- Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, when a full collection leaves the old space
+  holding more than `max_old_bytes` (4 GiB by default; holes in its pages count, since nothing compacts yet), or when
+  the system refuses a mapping.
   The heap stays usable, and SG3 turns the error into a RangeError. A collection cannot stop halfway, so no memory to
   promote into, or any other panic in it, aborts.
 

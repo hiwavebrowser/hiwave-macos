@@ -54,8 +54,8 @@ pub const MAX_SLOTS: u32 = 1 << 27;
 pub struct Config {
     /// Bytes in each of the two nursery semispaces.
     pub nursery_bytes: usize,
-    /// Allocation fails when a full collection leaves more than this in the old space. A scavenge may pass it by
-    /// what it promotes.
+    /// Allocation fails when a full collection leaves the old space holding more memory than this, the holes in
+    /// its pages included. A scavenge may pass it by what it promotes.
     pub max_old_bytes: usize,
     /// The old space is first collected when it holds this much. After that, at twice what the last collection
     /// kept, and never below this.
@@ -201,10 +201,11 @@ impl<W: Word> Heap<W> {
         Ok(addr)
     }
 
-    /// Whether the old space is over its limit, or would be with a large object of `words` words.
+    /// Whether the old space holds more memory than its limit, or would with a large object of `words` words.
+    /// Mapped memory, not live bytes: nothing compacts yet, so a page with one live object is held whole.
     fn over_limit(&self, words: usize) -> bool {
         let large = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
-        self.old.borrow().used_bytes() + large > self.config.max_old_bytes
+        self.old.borrow().mapped_bytes() + large > self.config.max_old_bytes
     }
 
     fn stress_due(&self) -> bool {
