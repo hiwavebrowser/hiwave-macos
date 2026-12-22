@@ -2890,7 +2890,7 @@ impl DomBindings {
         let open = web_open::SharedOpen::default();
         web_open::install(&mut *runtime, &open, &edit)?;
         // `<a download>`: the files the page asks to save (web_download.rs); the same file takes it.
-        let downloads = web_download::install(&mut *runtime, page.realm, &edit)?;
+        let downloads = web_download::install(&mut *runtime, page.realm)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.install_with_host(include_str!("web_history.js"))?;
@@ -3470,6 +3470,11 @@ impl DomBindings {
         self.edit.activate();
         // Sticky: media may play with sound from now on (M1.4's autoplay policy).
         self.media.borrow_mut().activated = true;
+    }
+
+    /// The page's last user activation, numbered across all pages; 0 when it has had none.
+    pub fn last_activation(&self) -> u64 {
+        self.edit.last_activation.get()
     }
 
     /// Whether the page has transient user activation.
@@ -4394,6 +4399,7 @@ impl DomBindings {
         self.window.borrow_mut().location = location.clone();
         *self.inherited_origin.borrow_mut() = None;
         self.canvases.borrow_mut().origin = Some(url.origin());
+        self.downloads.set_document(url);
         // The file an `error` event names for code with no script of its own.
         self.runtime.borrow_mut().set_document_url(url.as_str());
 

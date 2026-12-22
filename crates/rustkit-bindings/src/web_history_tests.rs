@@ -330,20 +330,26 @@ fn a_script_click_on_a_download_link_saves_its_own_origins_file_and_follows_anot
     assert_eq!(b.take_download_requests(), vec![]);
 }
 
-/// A page on its own saves one file (Chrome asks before a second), and no page queues files without end.
+/// The page's own idea of its address does not decide which files are its own.
 #[test]
-fn a_page_without_the_user_saves_one_file() {
+fn the_engines_url_says_whose_file_it_is() {
     let b = bound();
-    let files = |n: usize| {
-        ev(&b, &format!("var a = document.getElementById('rel'); a.setAttribute('download', ''); for (var i = 0; i < {n}; i++) a.click(); 0"));
-        b.take_download_requests().len()
-    };
-    assert_eq!(files(3), 1);
-    assert_eq!(files(1), 0, "nor later");
+    ev(&b, "try { Object.defineProperty(location, 'origin', { value: 'http://other.test:8080' }); } catch (e) {} \
+        var U = URL; window.URL = function (u, base) { var r = new U(u, base); return { href: r.href, protocol: 'https:', host: 'site.test', \
+            hostname: 'site.test', port: '', username: '', password: '', origin: 'https://site.test', pathname: r.pathname, search: r.search, hash: r.hash }; }; \
+        try { history.pushState(null, '', 'http://other.test:8080/x'); } catch (e) {} window.URL = U; 0");
     b.notify_user_activation();
-    assert_eq!(files(3), 3);
-    assert_eq!(files(500), 10);
+    ev(&b, "var a = document.getElementById('abs'); a.setAttribute('download', 'mine.txt'); a.click(); 0");
+    assert_eq!(b.take_download_requests(), vec![]);
     assert_eq!(ev(&b, "typeof __rustkit_download_request"), "undefined");
+}
+
+/// However many files a page asks for, few wait.
+#[test]
+fn the_files_waiting_are_bounded() {
+    let b = bound();
+    ev(&b, "var a = document.getElementById('rel'); a.setAttribute('download', ''); for (var i = 0; i < 500; i++) a.click(); 0");
+    assert_eq!(b.take_download_requests().len(), 10);
 }
 
 #[test]

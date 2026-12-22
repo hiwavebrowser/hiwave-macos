@@ -269,7 +269,7 @@
         if (a.hasAttribute('download')) {
             var file;
             try { file = new URL(a.getAttribute('href'), openBase()).href; } catch (e) { return; }
-            if (!DOWNLOAD || DOWNLOAD(hrefValue, file, a.getAttribute('download'))) return;
+            if (!DOWNLOAD || DOWNLOAD(file, a.getAttribute('download'))) return;
         }
         var where = (a.getAttribute('target') || '').toLowerCase();
         // Another target is a new tab, which needs a user activation (WINDOW-OPEN).

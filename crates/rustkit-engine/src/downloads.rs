@@ -38,7 +38,28 @@ impl PageDownload {
     }
 }
 
+/// How many files a tab saves for one click or key press, and with none.
+const PER_ACTIVATION: u32 = 10;
+const UNASKED: u32 = 1;
+
 impl Engine {
+    /// Whether the tab may save one more file. Without the person a page gets one, as in Chrome, which then
+    /// asks; there is no such question here, so the next is refused. Counted for the tab, whether a
+    /// link or a navigation leads to the file, and across the documents it loads.
+    pub(crate) fn may_save(&self, id: EngineViewId) -> bool {
+        let Some(view) = self.views.get(&id) else { return false };
+        let (active, last) = view.live_bindings().map_or((false, 0), |b| (b.has_transient_activation(), b.last_activation()));
+        let (since, saved) = view.saved_since.get();
+        // A later activation than the one counted from starts the count again.
+        let (since, saved) = if last > since { (last, 0) } else { (since, saved) };
+        let may = saved < if active { PER_ACTIVATION } else { UNASKED };
+        view.saved_since.set((since, saved + u32::from(may)));
+        if !may {
+            info!(?id, "Download refused: the page saved files without the user");
+        }
+        may
+    }
+
     /// The files the page asked to save since the last call, oldest first.
     pub fn take_downloads(&mut self, id: EngineViewId) -> Vec<PageDownload> {
         let Some(view) = self.views.get(&id) else {
@@ -48,13 +69,20 @@ impl Engine {
         let asked = view.live_bindings().map(|b| b.take_download_requests()).unwrap_or_default();
         if !asked.is_empty() {
             let from = self.subresource_referrer(id);
-            jobs.extend(asked.into_iter().filter_map(|request| Some((None, link_job(request, &from)?))));
+            let allowed: Vec<_> = asked.into_iter().filter(|_| self.may_save(id)).collect();
+            jobs.extend(allowed.into_iter().filter_map(|request| Some((None, link_job(request, &from)?))));
         }
         jobs.into_iter().map(|(navigation, job)| PageDownload { job, loader: Arc::clone(&self.loader), navigation }).collect()
     }
 
     /// Save what a navigation was answered with. The page stays (as for a 204).
     pub(crate) fn save_navigation(&mut self, id: EngineViewId, asked: Url, job: DownloadJob) {
+        if !self.may_save(id) {
+            if let Some(view) = self.views.get_mut(&id) {
+                let _ = view.navigation.fail_navigation("a download the user did not ask for".into());
+            }
+            return;
+        }
         info!(?id, url = %rustkit_net::origin_for_log(&job.url), "Navigation answered with a file to save; the page stays");
         if let Some(view) = self.views.get_mut(&id) {
             view.downloads.borrow_mut().push((asked, job));

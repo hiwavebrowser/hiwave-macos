@@ -151,3 +151,49 @@ fn a_file_is_asked_for_once() {
     let asked = page.server.requests().iter().filter(|(target, _)| target == "/big.zip").count();
     assert_eq!(asked, 1);
 }
+
+impl Page {
+    /// What the page's script asks for, followed as the app does.
+    fn follow(&mut self) {
+        if let Some(url) = self.engine.take_script_navigation(self.id) {
+            let _ = self.rt.block_on(self.engine.load_url(self.id, Url::parse(&url).unwrap()));
+        }
+    }
+
+    fn files(&mut self) -> usize {
+        self.engine.take_downloads(self.id).len()
+    }
+}
+
+/// A tab saves one file without the person, whichever way the page asks and however often it loads itself.
+#[test]
+fn a_page_without_the_person_saves_one_file() {
+    let mut page = Page::open();
+    let to_file = "location.href = '/attached'";
+    let link = "(function () { var a = document.createElement('a'); a.href = '/data.bin'; a.download = 'x'; a.click(); })()";
+    let mut saved = 0;
+    for turn in 0..4 {
+        for script in [to_file, link, to_file] {
+            page.engine.execute_script(page.id, script).unwrap();
+            saved += page.files();
+            page.follow();
+            saved += page.files();
+        }
+        assert_eq!(saved, 1, "turn {turn}");
+        page.engine.execute_script(page.id, "location.reload()").unwrap();
+        page.follow();
+        assert_eq!(page.title().as_deref(), Some("page"));
+    }
+    // A click is the person asking: the count begins again.
+    assert_eq!(page.click(20.0), None);
+    assert_eq!(page.files(), 1);
+    for _ in 0..30 {
+        page.engine.execute_script(page.id, link).unwrap();
+        saved += page.files();
+    }
+    assert_eq!(saved, 1 + 9, "ten for one click");
+    // So does an address they type.
+    page.go("/page");
+    page.engine.execute_script(page.id, link).unwrap();
+    assert_eq!(page.files(), 1);
+}

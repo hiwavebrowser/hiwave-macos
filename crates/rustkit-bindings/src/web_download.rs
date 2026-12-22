@@ -2,14 +2,11 @@
 //! `link.click()` (web_history.js) and a person's click (the engine) both ask here; the engine takes the
 //! requests (`DomBindings::take_download_requests`) and the embedder saves the files.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rustkit_js::{JsError, JsRuntime, JsValue, RealmId};
-use tracing::info;
 use url::Url;
-
-use crate::dom::editing::EditContext;
 
 /// The most files a page may have waiting for the embedder.
 const MAX_WAITING: usize = 10;
@@ -44,9 +41,8 @@ pub(crate) struct SharedDownloads(Rc<Downloads>);
 
 struct Downloads {
     waiting: RefCell<Vec<DownloadRequest>>,
-    /// The page saved a file on its own, with no person's click or key press since.
-    saved_unasked: Cell<bool>,
-    edit: Rc<EditContext>,
+    /// The document's URL as the engine gave it, not as the page's script reads it.
+    document: RefCell<Url>,
     blob: BlobReader,
 }
 
@@ -55,41 +51,38 @@ impl SharedDownloads {
         self.0.waiting.take()
     }
 
-    /// Queue the file. A page with no user activation gets one, as in Chrome, which asks the person
-    /// before a second; there is no such question here, so the second is refused.
+    /// Queue the file. How many a page may save is the engine's to say.
     pub(crate) fn request(&self, url: &str, name: &str) {
         let this = &self.0;
-        let asked = this.edit.has_activation();
-        if (!asked && this.saved_unasked.get()) || this.waiting.borrow().len() >= MAX_WAITING {
-            info!("Download refused: the page already saved a file without the user");
+        if this.waiting.borrow().len() >= MAX_WAITING {
             return;
         }
-        this.saved_unasked.set(!asked);
         let blob = url.starts_with("blob:").then(|| (this.blob)(url)).flatten();
         this.waiting.borrow_mut().push(DownloadRequest { url: url.into(), name: name.into(), blob });
     }
+
+    pub(crate) fn set_document(&self, url: &Url) {
+        self.0.document.replace(url.clone());
+    }
 }
 
-/// `__rustkit_download_request(document, url, name)`: false when the link is to be followed instead.
-pub(crate) fn install(runtime: &mut JsRuntime, realm: RealmId, edit: &Rc<EditContext>) -> Result<SharedDownloads, JsError> {
+/// `__rustkit_download_request(url, name)`: false when the link is to be followed instead.
+pub(crate) fn install(runtime: &mut JsRuntime, realm: RealmId) -> Result<SharedDownloads, JsError> {
     let downloads = SharedDownloads(Rc::new(Downloads {
         waiting: RefCell::default(),
-        saved_unasked: Cell::new(false),
-        edit: Rc::clone(edit),
+        document: RefCell::new(Url::parse("about:blank").expect("about:blank")),
         blob: Box::new(runtime.blob_reader(realm)),
     }));
     let asked = downloads.clone();
     runtime.register_host_function(
         "__rustkit_download_request",
-        3,
+        2,
         Box::new(move |args| {
-            let [JsValue::String(document), JsValue::String(url), JsValue::String(name)] = args else {
+            let [JsValue::String(url), JsValue::String(name)] = args else {
                 return JsValue::Boolean(true);
             };
-            let (Ok(from), Ok(to)) = (Url::parse(document), Url::parse(url)) else {
-                return JsValue::Boolean(true);
-            };
-            if !by_attribute(&from, &to) {
+            let Ok(to) = Url::parse(url) else { return JsValue::Boolean(true) };
+            if !by_attribute(&asked.0.document.borrow(), &to) {
                 return JsValue::Boolean(false);
             }
             asked.request(url, name);

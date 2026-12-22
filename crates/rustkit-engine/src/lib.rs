@@ -2237,6 +2237,9 @@ struct DocState {
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
     /// Files navigations of this view were answered with, by the URL asked for, until [`Engine::take_downloads`].
     downloads: std::cell::RefCell<Vec<(Url, rustkit_net::DownloadJob)>>,
+    /// Files this tab saved since the person last did something in it, and the number of the activation
+    /// they were counted from ([`Engine::may_save`]). Kept across documents.
+    saved_since: std::cell::Cell<(u64, u32)>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
@@ -4359,6 +4362,7 @@ impl Engine {
                 nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 downloads: std::cell::RefCell::default(),
+                saved_since: std::cell::Cell::default(),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
