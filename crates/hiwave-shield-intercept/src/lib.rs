@@ -520,6 +520,12 @@ mod tests {
         }
     }
 
+    /// EasyList's `$websocket` rules judge a page's sockets, and `$xmlhttprequest` ones do not.
+    #[test]
+    fn a_socket_is_judged_as_a_websocket() {
+        assert!(matches!(dest_to_shield(RequestDestination::WebSocket), ShieldResourceType::WebSocket));
+    }
+
     #[test]
     fn test_resource_type_detection() {
         let js_req = test_request("https://example.com/script.js");

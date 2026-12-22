@@ -18,6 +18,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use http::header::{self, HeaderMap, HeaderValue};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio_rustls::rustls::crypto::SecureRandom;
 use tokio::sync::{mpsc, oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
@@ -76,11 +77,11 @@ fn refused(why: &str) -> HttpError {
 }
 
 fn random<const N: usize>() -> Result<[u8; N], HttpError> {
+    // TLS's own source: a mask must not be guessable (RFC 6455 §10.3).
+    static SOURCE: std::sync::LazyLock<&'static dyn SecureRandom> =
+        std::sync::LazyLock::new(|| tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().secure_random);
     let mut bytes = [0u8; N];
-    tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
-        .secure_random
-        .fill(&mut bytes)
-        .map_err(|_| HttpError::ConnectionFailed("no random numbers".into()))?;
+    SOURCE.fill(&mut bytes).map_err(|_| HttpError::ConnectionFailed("no random numbers".into()))?;
     Ok(bytes)
 }
 
