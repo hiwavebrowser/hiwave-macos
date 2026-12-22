@@ -1157,9 +1157,14 @@ impl Engine {
                     if !failed.retries.contains(node) {
                         continue;
                     }
-                    if failed.urls.contains(url.as_str()) {
+                    // An explicit retry supersedes this view's URL failure
+                    // even if another view filled the shared cache, leaving
+                    // no pending fetch below. Keep each sibling's own result.
+                    if failed.urls.remove(url.as_str()) {
                         retry_urls.insert(url.clone());
-                    } else if view.lay.shown_images.borrow().get(node)
+                        failed.due = true;
+                    }
+                    if view.lay.shown_images.borrow().get(node)
                         .is_some_and(|image| image.shown.is_none() && image.wanted == url.as_str())
                         && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
                     {

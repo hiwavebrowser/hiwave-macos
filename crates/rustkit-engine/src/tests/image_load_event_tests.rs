@@ -543,6 +543,25 @@ fn deferred_image_error_survives_a_peers_successful_retry() {
 }
 
 #[test]
+fn a_retry_uses_a_shared_cache_fill_without_reviving_its_failed_sibling() {
+    let body = r#"<img id=a src=/missing.png><img id=b src=/missing.png>
+        <script>var a=watch($('a'),'a'), b=watch($('b'),'b');</script>"#;
+    let mut page = load(body, vec![], Mode::App, 5_000);
+    let url = Url::parse(&format!("http://127.0.0.1:{}/missing.png", page.server.port)).unwrap();
+    // Another view decoded the image after this document's request failed.
+    page.engine.lctx.image_manager.insert_fetched(&url, Some("image/png"), A).unwrap();
+    page.run("a.src='/missing.png';a.decode().then(function(){ev('decoded',a)},function(){ev('rejected')});0");
+    page.settle();
+    let log = page.log();
+    for expected in ["a.error", "b.error", "a.load", "decoded{true,40,30,/missing.png}"] {
+        assert_eq!(log.matches(expected).count(), 1, "{expected} in {log}");
+    }
+    assert!(!log.contains("b.load"), "{log}");
+    assert_eq!(page.server.served("/missing.png").len(), 1, "{log}");
+    assert_eq!(page.painted().iter().filter(|src| src.as_str() == url.as_str()).count(), 1);
+}
+
+#[test]
 fn a_listener_swapping_to_a_cached_image_schedules_the_next_turn() {
     let mut page = load("<img src=/a.png><img src=/b.png><img id=t>", vec![a("/a.png"), b("/b.png")], Mode::App, 5_000);
     page.run("var t=watch($('t'),'t');t.onload=function(){t.onload=null;t.src='/b.png'};t.src='/a.png';0");
