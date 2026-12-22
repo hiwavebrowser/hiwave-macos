@@ -1366,6 +1366,9 @@ mod script_budget_tests;
 #[path = "tests/button_fit_content_tests.rs"]
 mod button_fit_content_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_control_inherit_tests.rs"]
+mod css_control_inherit_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/button_line_height_tests.rs"]
 mod button_line_height_tests;
 #[cfg(all(test, feature = "headless"))]

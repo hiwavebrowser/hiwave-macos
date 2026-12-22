@@ -340,15 +340,57 @@ impl layout_ctx::LayoutCtx {
                 // (CH2.B3: the painter used to put ButtonFace back under
                 // every alpha-0 button, so chrome.html's transparent
                 // expanders and lock buttons painted as white blocks).
-                let button_like = tag_name == "button"
-                    || (tag_name == "input"
-                        && attributes.get("type").is_some_and(|t| {
-                            matches!(t.to_ascii_lowercase().as_str(), "button" | "submit" | "reset")
-                        }));
-                style.background_color = if button_like {
-                    rustkit_css::Color::new(239, 239, 239, 1.0)
+                let kind = if tag_name == "input" {
+                    attributes.get("type").map(|t| t.to_ascii_lowercase()).unwrap_or_default()
                 } else {
-                    rustkit_css::Color::WHITE
+                    String::new()
+                };
+                let kind = kind.as_str();
+                let button_like = tag_name == "button" || matches!(kind, "button" | "submit" | "reset");
+                let disabled = attributes.contains_key("disabled");
+                style.background_color = match kind {
+                    // The native widget paints itself; the box behind it is clear.
+                    "checkbox" | "radio" | "file" | "image" => rustkit_css::Color::TRANSPARENT,
+                    _ if disabled && tag_name != "select" => rustkit_css::Color::new(239, 239, 239, 0.3),
+                    _ if button_like => rustkit_css::Color::new(239, 239, 239, 1.0),
+                    _ => rustkit_css::Color::WHITE,
+                };
+                // Nor do they inherit the rest of the text: a dark page's white
+                // `color` is not a white label on a light button. Chromium 148
+                // computes all of these (css_control_inherit_cases.json); what
+                // is not here (visibility, a button's white-space) it inherits.
+                if kind != "file" {
+                    style.color = match (tag_name, disabled) {
+                        ("select", true) => rustkit_css::Color::new(128, 128, 128, 1.0),
+                        (_, true) if button_like => rustkit_css::Color::new(16, 16, 16, 0.3),
+                        (_, true) => rustkit_css::Color::new(84, 84, 84, 1.0),
+                        _ if kind == "range" => rustkit_css::Color::new(16, 16, 16, 1.0),
+                        _ => rustkit_css::Color::BLACK,
+                    };
+                }
+                let initial = ComputedStyle::default();
+                style.font_weight = initial.font_weight;
+                style.font_style = initial.font_style;
+                style.font_stretch = initial.font_stretch;
+                style.line_height = initial.line_height;
+                style.letter_spacing = initial.letter_spacing;
+                style.word_spacing = initial.word_spacing;
+                style.text_transform = initial.text_transform;
+                style.text_indent = initial.text_indent;
+                style.text_align = if button_like { rustkit_css::TextAlign::Center } else { initial.text_align };
+                if tag_name == "textarea" {
+                    style.white_space = rustkit_css::WhiteSpace::PreWrap;
+                } else if matches!(kind, "button" | "submit" | "reset" | "file")
+                    || (tag_name == "select" && !attributes.contains_key("multiple") && !attributes.contains_key("size"))
+                {
+                    style.white_space = rustkit_css::WhiteSpace::Pre;
+                }
+                let takes_text = tag_name == "textarea"
+                    || (tag_name == "input" && !matches!(kind, "button" | "submit" | "reset" | "file" | "image" | "checkbox" | "radio" | "range" | "color" | "date" | "datetime-local" | "month" | "time" | "week"));
+                style.cursor = match kind {
+                    "image" => rustkit_css::Cursor::Pointer,
+                    _ if takes_text && !disabled => rustkit_css::Cursor::Text,
+                    _ => rustkit_css::Cursor::Default,
                 };
                 if tag_name == "textarea" {
                     style.font_family = "monospace".to_string();
