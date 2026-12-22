@@ -401,7 +401,7 @@ impl Source {
             None => (authority, Port::Default),
         };
         let is_name = |name: &str| {
-            name.split('.').all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+            name.split('.').all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         };
         let host = match host.strip_prefix('*') {
             Some("") => Host::Any,

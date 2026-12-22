@@ -1,0 +1,461 @@
+{
+ "no policy": {
+  "asked": [
+   "https://a.test/c.css",
+   "https://a.test/i.svg",
+   "https://a.test/s.js"
+  ],
+  "log": [
+   "ran:s"
+  ]
+ },
+ "img-src": {
+  "asked": [
+   "https://a.test/i.svg"
+  ],
+  "log": [
+   "error:img:b"
+  ]
+ },
+ "img-src, data: not listed": {
+  "asked": [],
+  "log": [
+   "error:img:d"
+  ]
+ },
+ "img-src, data: listed": {
+  "asked": [],
+  "log": []
+ },
+ "img-src and a background": {
+  "asked": [
+   "https://a.test/bg.svg"
+  ],
+  "log": []
+ },
+ "img-src and an image a script makes": {
+  "asked": [
+   "https://a.test/i.svg"
+  ],
+  "log": [
+   "onerror:b",
+   "onload:a"
+  ]
+ },
+ "default-src stands in": {
+  "asked": [],
+  "log": [
+   "error:img:i",
+   "error:link:c",
+   "error:script:s"
+  ]
+ },
+ "style-src": {
+  "asked": [
+   "https://a.test/c.css"
+  ],
+  "log": [
+   "error:link:b"
+  ]
+ },
+ "style-src nonce": {
+  "asked": [
+   "https://a.test/c.css"
+  ],
+  "log": [
+   "error:link:b"
+  ]
+ },
+ "style-src and a link a script makes": {
+  "asked": [
+   "https://a.test/c.css"
+  ],
+  "log": [
+   "error:link:b"
+  ]
+ },
+ "font-src": {
+  "asked": [
+   "https://a.test/f.woff2"
+  ],
+  "log": []
+ },
+ "script-src": {
+  "asked": [
+   "https://a.test/as.js",
+   "https://a.test/d.js",
+   "https://a.test/s.js"
+  ],
+  "log": [
+   "error:script:ab",
+   "error:script:b",
+   "error:script:db",
+   "ran:as",
+   "ran:d",
+   "ran:s"
+  ]
+ },
+ "script-src nonce": {
+  "asked": [
+   "https://a.test/s.js"
+  ],
+  "log": [
+   "error:script:b",
+   "error:script:c",
+   "ran:s"
+  ]
+ },
+ "script a script makes, by URL": {
+  "asked": [
+   "https://a.test/s.js"
+  ],
+  "log": [
+   "error:script:b",
+   "ran:s"
+  ]
+ },
+ "script a script makes, by nonce": {
+  "asked": [
+   "https://a.test/s.js",
+   "https://a.test/s2.js"
+  ],
+  "log": [
+   "error:script:r",
+   "ran:s",
+   "ran:s2"
+  ]
+ },
+ "strict-dynamic": {
+  "asked": [
+   "https://a.test/s.js",
+   "https://b.test/s3.js"
+  ],
+  "log": [
+   "error:script:b",
+   "ran:s",
+   "ran:s3"
+  ]
+ },
+ "strict-dynamic, a made script makes one": {
+  "asked": [
+   "https://a.test/makes.js",
+   "https://b.test/s.js"
+  ],
+  "log": [
+   "ran:makes",
+   "ran:s"
+  ]
+ },
+ "module and its imports, by nonce": {
+  "asked": [
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "error:script:b",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "inline module and its imports, by nonce": {
+  "asked": [
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "inline module",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "module and its imports, by URL": {
+  "asked": [
+   "https://a.test/crosses.mjs",
+   "https://a.test/m.mjs"
+  ],
+  "log": [
+   "error:script:a",
+   "error:script:b"
+  ]
+ },
+ "import() from a script with a nonce": {
+  "asked": [
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "imported",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "import() from a fetched script with a nonce": {
+  "asked": [
+   "https://a.test/imports.js",
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "imported",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "import() from a made script with a nonce": {
+  "asked": [
+   "https://a.test/imports.js",
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "imported",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "import() with strict-dynamic": {
+  "asked": [
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "imported",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "import() by URL": {
+  "asked": [
+   "https://a.test/leaf.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "imported:a",
+   "imported:b",
+   "ran:leaf",
+   "ran:leaf"
+  ]
+ },
+ "made module with a nonce": {
+  "asked": [
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "error:script:2",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "connect-src": {
+  "asked": [
+   "https://a.test/b",
+   "https://a.test/f",
+   "https://a.test/x"
+  ],
+  "log": [
+   "beacon:a:true",
+   "beacon:b:true",
+   "fetch failed:b:TypeError",
+   "fetch:a",
+   "xhr failed:b:0",
+   "xhr:a"
+  ]
+ },
+ "connect-src and synchronous XHR": {
+  "asked": [
+   "https://a.test/x"
+  ],
+  "log": [
+   "sync threw:b:NetworkError",
+   "sync:a:200"
+  ]
+ },
+ "connect-src and blob:": {
+  "asked": [],
+  "log": [
+   "data refused:TypeError",
+   "refused:TypeError"
+  ]
+ },
+ "connect-src with blob: and data:": {
+  "asked": [],
+  "log": [
+   "blob",
+   "data"
+  ]
+ },
+ "worker-src 'self'": {
+  "asked": [
+   "https://page.test/w.js"
+  ],
+  "log": [
+   "blob error",
+   "data error",
+   "url:1"
+  ]
+ },
+ "worker-src blob:": {
+  "asked": [],
+  "log": [
+   "blob:1",
+   "data error",
+   "url error"
+  ]
+ },
+ "worker under script-src": {
+  "asked": [
+   "https://page.test/w.js"
+  ],
+  "log": [
+   "blob error",
+   "data error",
+   "url:1"
+  ]
+ },
+ "worker under strict-dynamic": {
+  "asked": [
+   "https://page.test/w.js"
+  ],
+  "log": [
+   "blob:1",
+   "data:1",
+   "url:1"
+  ]
+ },
+ "importScripts in a worker with no policy": {
+  "asked": [
+   "https://b.test/w-lib.js",
+   "https://page.test/imports-b.js"
+  ],
+  "log": [
+   "worker:imported"
+  ]
+ },
+ "importScripts in a blob: worker": {
+  "asked": [
+   "https://a.test/w-lib.js"
+  ],
+  "log": [
+   "a:imported",
+   "b:NetworkError"
+  ]
+ },
+ "blob: script": {
+  "asked": [],
+  "log": [
+   "error:script:s"
+  ]
+ },
+ "blob: script, listed": {
+  "asked": [],
+  "log": [
+   "ran"
+  ]
+ },
+ "data: script": {
+  "asked": [],
+  "log": [
+   "error:script:s"
+  ]
+ },
+ "report-only": {
+  "asked": [
+   "https://b.test/i.svg"
+  ],
+  "log": []
+ },
+ "meta before": {
+  "asked": [
+   "https://a.test/i.svg"
+  ],
+  "log": [
+   "error:img:b"
+  ]
+ },
+ "scripts around a meta": {
+  "asked": [
+   "https://a.test/s.js",
+   "https://b.test/s3.js"
+  ],
+  "log": [
+   "error:script:b",
+   "ran:s",
+   "ran:s3"
+  ]
+ },
+ "sheets around a meta": {
+  "asked": [
+   "https://a.test/c.css",
+   "https://b.test/c3.css"
+  ],
+  "log": [
+   "error:link:b"
+  ]
+ },
+ "module around a meta": {
+  "asked": [
+   "https://a.test/m.mjs",
+   "https://b.test/leaf.mjs"
+  ],
+  "log": [
+   "error:script:b",
+   "ran:leaf",
+   "ran:m"
+  ]
+ },
+ "meta in the body": {
+  "asked": [
+   "https://a.test/i.svg"
+  ],
+  "log": []
+ },
+ "meta a script puts in": {
+  "asked": [
+   "https://a.test/i.svg"
+  ],
+  "log": [
+   "onerror:b",
+   "onload:a"
+  ]
+ },
+ "redirect to a host not listed": {
+  "asked": [
+   "https://a.test/to-b.js",
+   "https://a.test/to-b.svg"
+  ],
+  "log": [
+   "error:img:i",
+   "error:script:s"
+  ]
+ },
+ "redirect to another path": {
+  "asked": [
+   "https://a.test/other.js",
+   "https://a.test/other.svg",
+   "https://a.test/to-other.js",
+   "https://a.test/to-other.svg"
+  ],
+  "log": [
+   "ran:other"
+  ]
+ },
+ "'self' and a second page origin": {
+  "asked": [
+   "https://page.test/c.css",
+   "https://page.test/i.svg",
+   "https://page.test/s.js"
+  ],
+  "log": [
+   "error:img:sub",
+   "ran:s"
+  ]
+ },
+ "srcset": {
+  "asked": [],
+  "log": [
+   "error:img:i",
+   "error:img:p"
+  ]
+ }
+}
