@@ -95,6 +95,9 @@ fn svg_bitmap(doc: &rustkit_svg::SvgDocument, size: (u32, u32)) -> Option<rustki
         let (w, h) = doc.get_size(300.0, 150.0);
         (w.round().max(1.0) as u32, h.round().max(1.0) as u32)
     };
+    if !rustkit_bindings::canvas::bitmap_fits(w, h) {
+        return None;
+    }
     let mut ctx = CanvasRenderingContext2D::new(w, h);
     let color = CanvasStyle::Color;
     for item in doc.path_list(0.0, 0.0, w as f32, h as f32, Color::BLACK) {
@@ -132,7 +135,7 @@ fn svg_bitmap(doc: &rustkit_svg::SvgDocument, size: (u32, u32)) -> Option<rustki
             ctx.stroke();
         }
     }
-    ctx.bitmap().or_else(|| rustkit_bindings::canvas::CanvasBitmap::from_rgba(w, h, &vec![0; w as usize * h as usize * 4]))
+    ctx.bitmap().or_else(|| rustkit_bindings::canvas::CanvasBitmap::transparent(w, h))
 }
 
 fn measure(font: &CanvasFont, text: &str) -> rustkit_layout::TextMetrics {
