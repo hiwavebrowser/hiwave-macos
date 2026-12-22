@@ -248,6 +248,8 @@ impl layout_ctx::LayoutCtx {
                 // that colour painted.
                 if shorthand {
                     style.background_color = color.unwrap_or(rustkit_css::Color::TRANSPARENT);
+                    // One clip for every layer here: the topmost one's.
+                    style.background_clip = shorthand_layers.last().map(|l| l.clip).unwrap_or_default();
                 } else if let Some(color) = color {
                     style.background_color = color;
                 }

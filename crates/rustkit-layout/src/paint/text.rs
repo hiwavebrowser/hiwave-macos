@@ -25,7 +25,11 @@ impl DisplayList {
             let content_y = layout_box.dimensions.content.y;
             let text_width = layout_box.dimensions.content.width;
 
-            let slot = if self.ellipsis.is_none() {
+            // `-webkit-text-fill-color` paints the glyphs when it is set.
+            let fill = style.webkit_text_fill_color.unwrap_or(style.color);
+            // Under a `background-clip: text` box, glyphs that let it through.
+            let clip_text = self.clip_text.clone().filter(|_| fill.a < 1.0);
+            let slot = if self.ellipsis.is_none() && clip_text.is_none() && fill == style.color {
                 self.retained_text.slot(layout_box, raw_text, font_size)
             } else {
                 None
@@ -266,16 +270,13 @@ impl DisplayList {
                     _ => (text, advances, faces, text_width, line_run),
                 };
 
-                // Check if this is gradient text (background-clip: text with gradient and transparent fill)
-                let is_gradient_text = style.background_clip == rustkit_css::BackgroundClip::Text
-                    && style.webkit_text_fill_color == Some(rustkit_css::Color::TRANSPARENT)
-                    && style.background_gradient.is_some();
-
-                if is_gradient_text {
-                    // Emit gradient text command
-                    if let Some(gradient) = &style.background_gradient {
+                // The clipped background first, then a fill that is not
+                // fully transparent over it.
+                let mut color = fill;
+                if let Some(scope) = &clip_text {
+                    if let Some(gradient) = &scope.gradient {
                         self.commands.push(DisplayCommand::GradientText {
-                            text,
+                            text: text.clone(),
                             x,
                             y,
                             font_size,
@@ -287,12 +288,16 @@ impl DisplayList {
                                 rustkit_css::FontStyle::Oblique => 2,
                             },
                             gradient: gradient.clone(),
-                            rect: Rect::new(x, y, text_width, line_height),
-                            advances,
+                            rect: scope.rect,
+                            advances: advances.clone(),
                             ascent: Some(seat_ascent),
-                            faces,
+                            faces: faces.clone(),
                         });
-                        continue; // Skip regular text rendering for this line
+                        if fill.a == 0.0 {
+                            continue;
+                        }
+                    } else if fill.a == 0.0 {
+                        color = scope.color;
                     }
                 }
 
@@ -313,7 +318,7 @@ impl DisplayList {
                     text,
                     x,
                     y,
-                    color: style.color,
+                    color,
                     font_size,
                     font_family: style.font_family.clone(),
                     font_weight: style.font_weight.0,

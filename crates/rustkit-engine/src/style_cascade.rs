@@ -151,6 +151,7 @@ impl layout_ctx::LayoutCtx {
             style.font_style = parent.font_style;
             style.font_stretch = parent.font_stretch;
             style.color = parent.color;
+            style.webkit_text_fill_color = parent.webkit_text_fill_color;
             style.letter_spacing = parent.letter_spacing.clone();
             style.word_spacing = parent.word_spacing.clone();
             style.text_align = parent.text_align;
@@ -269,10 +270,11 @@ impl layout_ctx::LayoutCtx {
             // Links
             "a" => {
                 style.display = rustkit_css::Display::Inline;
-                style.color = rustkit_css::Color::new(0, 0, 238, 1.0); // #0000EE
-                style.text_decoration_line = rustkit_css::TextDecorationLine::UNDERLINE;
-                // Chromium's UA sheet: `a:-webkit-any-link { cursor: pointer }`.
+                // Chromium's UA sheet styles `a:-webkit-any-link`, not `a`: an
+                // `<a>` with no `href` is no link and looks like a `<span>`.
                 if attributes.contains_key("href") {
+                    style.color = rustkit_css::Color::new(0, 0, 238, 1.0); // #0000EE
+                    style.text_decoration_line = rustkit_css::TextDecorationLine::UNDERLINE;
                     style.cursor = rustkit_css::Cursor::Pointer;
                 }
             }

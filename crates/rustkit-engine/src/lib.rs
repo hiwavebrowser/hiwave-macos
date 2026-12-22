@@ -5354,6 +5354,15 @@ mod page_script_tests;
 
 
 #[cfg(test)]
+#[path = "tests/clip_text_tests.rs"]
+mod clip_text_tests;
+
+// Needs Engine::create_headless_view.
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/css_value_pages_tests.rs"]
+mod css_value_pages_tests;
+
+#[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;
 

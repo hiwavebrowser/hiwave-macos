@@ -21,7 +21,7 @@ use crate::{
     filter_color_matrix, filter_steps, panel, retained_text, scroll, BoxType, LayoutBox,
     PaintCommands, Position, Rect,
 };
-use rustkit_css::{Float, Length};
+use rustkit_css::{Color, Float, Length};
 use std::collections::HashMap;
 
 /// One box's outline, built and waiting to be painted.
@@ -110,6 +110,9 @@ pub struct DisplayList {
     /// text runs paint inside it; a nested block container replaces it with
     /// its own (or none) for the duration of its subtree.
     ellipsis: Option<EllipsisScope>,
+    /// The nearest `background-clip: text` box being painted: its background
+    /// shows through the text inside it, nested inlines included.
+    clip_text: Option<std::rc::Rc<ClipTextScope>>,
     /// The document selection to paint, by DOM text node: the selected
     /// characters `[start, end)` of each node's white-space-collapsed text
     /// (see [`TextSource`]). Empty when nothing is selected.
@@ -118,6 +121,15 @@ pub struct DisplayList {
     /// collapsed character offset in it, painted as a `Caret` in the run
     /// that has that character.
     text_caret: Option<(usize, usize)>,
+}
+
+/// The background a `background-clip: text` box paints through its text.
+struct ClipTextScope {
+    /// The topmost gradient; the colour below it is not drawn under one.
+    gradient: Option<rustkit_css::Gradient>,
+    color: Color,
+    /// The box the gradient fills (`background-origin: padding-box`).
+    rect: Rect,
 }
 
 /// One block container's `text-overflow: ellipsis` state while its subtree
@@ -229,6 +241,7 @@ impl DisplayList {
             stack_gen: ListGen(0),
             transformed_ancestors: 0,
             ellipsis: None,
+            clip_text: None,
             text_selection: HashMap::new(),
             text_caret: None,
         }
@@ -257,6 +270,7 @@ impl DisplayList {
             stack_gen: ListGen(root.tree_gen()),
             transformed_ancestors: 0,
             ellipsis: None,
+            clip_text: None,
             text_selection: HashMap::new(),
             text_caret: None,
         }
@@ -583,6 +597,7 @@ impl DisplayList {
         // A block container starts (or ends) the `text-overflow: ellipsis`
         // scope its line boxes paint under; restored after its subtree.
         let outer_ellipsis = self.enter_ellipsis_scope(layout_box);
+        let outer_clip_text = self.enter_clip_text_scope(layout_box);
 
         // A box that clips its overflow clips its DESCENDANTS to its padding
         // box (rounded when it has a radius). Pushed after the box's own
@@ -716,6 +731,9 @@ impl DisplayList {
         if let Some(outer) = outer_ellipsis {
             self.ellipsis = outer;
         }
+        if let Some(outer) = outer_clip_text {
+            self.clip_text = outer;
+        }
         if shape_clip.is_some() {
             self.commands.push(DisplayCommand::PopClip);
         }
@@ -803,6 +821,7 @@ impl DisplayList {
                 && child.stacking_context.is_none()
                 && child.sticky_rule.get().is_none()
                 && child.style.backdrop_filter.is_empty()
+                && child.style.background_clip != rustkit_css::BackgroundClip::Text
                 && child.style.outline.style == rustkit_css::OutlineStyle::None
                 && Self::group_opacity(child) == 1.0
                 && child.children.iter().all(|c| c.float == Float::None)
@@ -1103,6 +1122,28 @@ impl DisplayList {
             None
         };
         Some(std::mem::replace(&mut self.ellipsis, scope))
+    }
+
+    /// A `background-clip: text` box starts a scope of its own; the outer
+    /// one comes back for the caller to restore. `None` for any other box.
+    fn enter_clip_text_scope(&mut self, layout_box: &LayoutBox) -> Option<Option<std::rc::Rc<ClipTextScope>>> {
+        let s = &layout_box.style;
+        if s.background_clip != rustkit_css::BackgroundClip::Text || matches!(layout_box.box_type, BoxType::Text(_)) {
+            return None;
+        }
+        let d = &layout_box.dimensions;
+        let b = d.border_box();
+        let scope = ClipTextScope {
+            gradient: s.background_gradient.clone(),
+            color: s.background_color,
+            rect: Rect::new(
+                b.x + d.border.left,
+                b.y + d.border.top,
+                b.width - d.border.left - d.border.right,
+                b.height - d.border.top - d.border.bottom,
+            ),
+        };
+        Some(self.clip_text.replace(std::rc::Rc::new(scope)))
     }
 
     /// Text has no outline, backdrop, shape clip or group opacity of its
