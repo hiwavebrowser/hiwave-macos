@@ -40,8 +40,10 @@ pub mod intrinsic {
     /// `%ThrowTypeError%`: the one function behind every property that code may not use (`callee` of a strict
     /// function's arguments, `caller` and `arguments` of `Function.prototype`).
     pub const THROW_TYPE_ERROR: usize = 16;
+    /// Where a call keeps `new.target` while it makes the frame's objects.
+    pub const SCRATCH: usize = 17;
     /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 17;
+    pub const LIBRARY: usize = 18;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
@@ -449,6 +451,10 @@ impl<S: Store> Vm<S> {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
         if construct {
+            // `new.target` came in the window's `this` register, which is about to hold the new object.
+            if f.flags.new_target {
+                registers[intrinsic::SCRATCH].set(registers[from + 1].get());
+            }
             self.receiver(f, from, true)?;
         } else if let Some(this) = this {
             registers[from + 1].set(this);
@@ -463,6 +469,10 @@ impl<S: Store> Vm<S> {
         }
         if let Some(arguments) = arguments {
             registers[from + 2 + usize::from(f.params)].set(arguments);
+        }
+        if construct && f.flags.new_target {
+            registers[from + 2 + usize::from(f.params) + usize::from(f.flags.arguments)].set(registers[intrinsic::SCRATCH].get());
+            registers[intrinsic::SCRATCH].set(S::V::undefined());
         }
         Ok(end)
     }
@@ -707,8 +717,13 @@ impl<S: Store> Vm<S> {
             if f.flags.arrow || f.flags.method {
                 return Err(self.error(ErrorKind::Type, "not a constructor"));
             }
-            // An ordinary function's `prototype` is its own data property.
-            let proto = self.store.own(registers[from].get(), names::PROTOTYPE).map(|p| p.value).filter(|p| p.is_object());
+            // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
+            // which for a function is its own data property.
+            let own = self.store.own(this.get(), names::PROTOTYPE);
+            if own.as_ref().is_some_and(|p| p.attrs.accessor()) {
+                return Err(Halt::Unsupported("a getter for prototype"));
+            }
+            let proto = own.map(|p| p.value).filter(|p| p.is_object());
             this.set(proto.unwrap_or_else(|| registers[intrinsic::OBJECT_PROTO].get()));
             this.set(self.store.new_object(this, Class::Ordinary, 0).map_err(OutOfMemory::halt)?);
         } else if this.get().is_nullish() {
@@ -1005,6 +1020,10 @@ impl<S: Store> Vm<S> {
                         calls += 1;
                         let construct = matches!(*op, Op::Construct { .. });
                         let from = base + usize::from(w);
+                        if construct {
+                            // `new f()`: `new.target` is the function.
+                            registers[from + 1].set(registers[from].get());
+                        }
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this }) => {
                                 let next = self.loaded(number);

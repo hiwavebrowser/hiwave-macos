@@ -61,9 +61,9 @@ impl<'s> Args<'s> {
         Local::new(Repr::Slot(self.window + 1))
     }
 
-    /// `new.target` when called by `new`.
+    /// `new.target` when called by `new`: it comes where a call has `this`.
     pub fn new_target(&self) -> Option<Local<'s>> {
-        self.construct.then(|| self.callee())
+        self.construct.then(|| Local::new(Repr::Slot(self.window + 1)))
     }
 
     /// Arguments passed, however many the function declares.
@@ -516,9 +516,9 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, this, args, false)
     }
 
-    /// `Construct(function, args)`.
+    /// `Construct(function, args)`, with the function as `new.target`.
     pub fn construct(&self, function: Local, args: &[Local]) -> R<Local<'_>> {
-        self.invoke(function, Local::undefined(), args, true)
+        self.invoke(function, function, args, true)
     }
 
     fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {

@@ -17,7 +17,9 @@ use boa_ast::expression::operator::{Assign, Binary, Update};
 use boa_ast::expression::{Call, Identifier, Optional, OptionalOperationKind};
 use boa_ast::function::{FormalParameterList, FunctionBody, FunctionDeclaration};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
-use boa_ast::operations::{bound_names, lexically_declared_names, var_declared_names, var_scoped_declarations, VarScopedDeclaration};
+use boa_ast::operations::{
+    bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
+};
 use boa_ast::scope::{FunctionScopes, Scope};
 use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, IterableLoopInitializer};
 use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
@@ -56,12 +58,14 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
+    // No identifier can be spelt this way, so the name is free for a binding of the compiler's own.
+    let new_target = interner.get_or_intern("%new.target");
     let global = Scope::new_global();
     let lexical = Scope::new(global.clone(), script.strict());
     let strict = script.strict();
     let vars = if strict { &lexical } else { &global };
     script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
-    let unit = Unit { interner: &interner };
+    let unit = Unit { interner: &interner, new_target };
     let mut chain = Vec::new();
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
@@ -191,6 +195,9 @@ struct Finally {
 
 struct Unit<'a> {
     interner: &'a Interner,
+    /// The name `new.target` is bound to in a function that reads it, so that an arrow function inside finds it as
+    /// it finds any variable of the function.
+    new_target: Sym,
 }
 
 /// What one attempt at a function learned for the next.
@@ -260,7 +267,7 @@ impl<'a> Unit<'a> {
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
             let Body { asm, near, far, try_, retry, uses_this, flags: set, .. } = f;
-            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, ..flags };
+            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, ..flags };
             chain.truncate(scopes);
             attempt = try_;
             done?;
@@ -370,10 +377,14 @@ impl<'a> Body<'a, '_> {
     fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
         let mut decls = Vec::new();
         declare(self, &mut decls);
-        let interner = self.unit.interner;
+        let (interner, own) = (self.unit.interner, self.unit.new_target);
+        // The parser's scopes say which names a function inside uses. They know nothing of the compiler's own
+        // binding, which is kept in the environment in case an arrow function reads it.
         let captured = |name: Sym| {
-            let name = interner.resolve_expect(name).utf16().into();
-            analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
+            name == own || {
+                let name = interner.resolve_expect(name).utf16().into();
+                analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
+            }
         };
         let mut names: HashMap<Sym, Bound> = HashMap::new();
         let mut slots = 0u16;
@@ -656,6 +667,15 @@ impl<'a> Body<'a, '_> {
         } else {
             None
         };
+        // `new.target` is read here or in an arrow function inside: the frame has it in the next register.
+        let target = if !self.flags.arrow && (contains(params, ContainsSymbol::NewTarget) || contains(body, ContainsSymbol::NewTarget)) {
+            let r = self.temp()?;
+            self.flags.new_target = true;
+            Some(r)
+        } else {
+            None
+        };
+        let new_target = self.unit.new_target;
         let mut analysed: Vec<&Scope> = [scopes.lexical_scope(), scopes.parameters_scope(), scopes.parameters_eval_scope(), Some(scopes.function_scope())]
             .into_iter()
             .flatten()
@@ -683,6 +703,7 @@ impl<'a> Body<'a, '_> {
         self.enter(&scopes_for_params, |f, s| {
             s.extend(own);
             s.extend(object.map(|r| Decl { name: Sym::ARGUMENTS, kind: Kind::Var, value: Some(r) }));
+            s.extend(target.map(|r| Decl { name: new_target, kind: Kind::Var, value: Some(r) }));
             s.extend(param_names);
             if !split {
                 locals(f, s);
@@ -1273,7 +1294,11 @@ impl<'a> Body<'a, '_> {
                 let fb = self.asm.feedback()?;
                 self.asm.emit(Op::Construct { d, w, argc, fb });
             }
-            Expression::NewTarget(_) => return unsupported("new.target"),
+            Expression::NewTarget(_) => {
+                // The function's own, or that of the function an arrow function is in.
+                let Some((i, b)) = self.find(self.unit.new_target) else { return unsupported("new.target") };
+                self.get(i, b.place, d)?;
+            }
             Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
             _ => return unsupported("expression"),
         }

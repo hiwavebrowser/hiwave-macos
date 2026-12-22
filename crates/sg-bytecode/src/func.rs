@@ -44,10 +44,14 @@ pub struct Flags {
     /// That object shares its elements with the parameters ([`crate::Op::MapArgument`]) and its `callee` is the
     /// function: sloppy code whose parameters are plain names. Otherwise `callee` throws.
     pub mapped: bool,
+    /// Reads `new.target`, itself or in an arrow function inside it: the frame starts with it (or `undefined` for a
+    /// call) in the register after the parameters and the arguments object.
+    pub new_target: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
-/// `arguments` has that object next ([`Flags::arguments`]).
+/// `arguments` has that object next ([`Flags::arguments`]), and one that reads `new.target` has that after it
+/// ([`Flags::new_target`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Function {
     pub name: String,
