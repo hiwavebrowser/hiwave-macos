@@ -653,7 +653,7 @@ impl Engine {
             }
             if blank {
                 let markup = "<html><head></head><body></body></html>".to_string();
-                changed |= self.make_frame(id, request, target, markup, None, policy.clone()).await;
+                changed |= self.make_frame(id, request, target, markup, None, None, policy.clone()).await;
                 continue;
             }
             // Fetched while no turn waits: the document the frame shows stays until the answer is in.

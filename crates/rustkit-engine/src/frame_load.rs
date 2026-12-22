@@ -11,8 +11,8 @@ use std::future::Future;
 
 /// What came back for an iframe's URL.
 pub(crate) enum FrameAnswer {
-    /// The document's markup and its URL, after redirects.
-    Document(String, Url),
+    /// The document's markup, its URL after redirects, and its response's headers.
+    Document(String, Url, Box<http::HeaderMap>),
     /// No document we show: another origin's, or no response.
     Blank,
     /// Not a document (Chrome downloads it): the frame keeps what it shows and hears nothing.
@@ -27,6 +27,7 @@ pub(crate) async fn fetch_document(loader: Arc<ResourceLoader>, request: Request
         Ok(response) if response.redirect_chain.iter().any(|(url, _)| !ours(url)) || !ours(&response.url) => FrameAnswer::Blank,
         Ok(response) => {
             let url = response.url.clone();
+            let headers = Box::new(response.headers.clone());
             let essence = response.content_type.as_ref().map(|m| m.essence_str().to_ascii_lowercase());
             let kind = FrameDocumentKind::of(essence.as_deref());
             // An error status shows its page, as at the top level.
@@ -34,11 +35,11 @@ pub(crate) async fn fetch_document(loader: Arc<ResourceLoader>, request: Request
                 return FrameAnswer::Kept;
             }
             if kind == FrameDocumentKind::Download {
-                return FrameAnswer::Document(String::new(), url);
+                return FrameAnswer::Document(String::new(), url, headers);
             }
             match response.html_text().await {
-                Ok((body, _)) => FrameAnswer::Document(kind.markup(body, &url), url),
-                Err(_) => FrameAnswer::Document(String::new(), url),
+                Ok((body, _)) => FrameAnswer::Document(kind.markup(body, &url), url, headers),
+                Err(_) => FrameAnswer::Document(String::new(), url, headers),
             }
         }
         Err(_) => FrameAnswer::Blank,
@@ -100,9 +101,9 @@ impl Engine {
         let mut changed = false;
         for (request, answer) in arrived {
             changed |= match answer {
-                Some(FrameAnswer::Document(markup, url)) => {
+                Some(FrameAnswer::Document(markup, url, headers)) => {
                     let from = self.views.get(&id).and_then(|v| v.doc.url.clone());
-                    self.make_frame(id, request, url, markup, from, policy.clone()).await
+                    self.make_frame(id, request, url, markup, from, Some(headers), policy.clone()).await
                 }
                 Some(FrameAnswer::Kept) => false,
                 Some(FrameAnswer::Blank) | None => self.leave_frame_blank(id, &request),
@@ -113,7 +114,9 @@ impl Engine {
 
     /// Make the document of iframe `request.node` of view `id` from its markup, in place of the one it
     /// shows, and start its load. `from`: the page that asked, for a document that was fetched. A frame
-    /// with nothing to wait for has fired its `load` when this returns.
+    /// with nothing to wait for has fired its `load` when this returns. `headers`: its response's; `policy`: the
+    /// page's request policy, which a document with no response of its own (`about:`) has too.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn make_frame(
         &mut self,
         id: EngineViewId,
@@ -121,6 +124,7 @@ impl Engine {
         target: Url,
         markup: String,
         from: Option<Url>,
+        headers: Option<Box<http::HeaderMap>>,
         policy: Option<Arc<FetchPolicy>>,
     ) -> bool {
         let dropped = self.drop_frame(id, request.node);
@@ -214,7 +218,10 @@ impl Engine {
             frame.canvases = Some(child.canvas_source());
             frame.doc.url = Some(target.clone());
             frame.doc.document = Some(document.clone());
-            frame.doc.script_policy = policy.clone();
+            frame.doc.header_referrer_policy = headers
+                .as_ref()
+                .and_then(|h| h.get("referrer-policy")?.to_str().ok())
+                .and_then(ReferrerPolicy::parse_header);
             frame.announced_viewport = Some((bounds.width, bounds.height));
             // Not yet scanned for its markup frames: the first turn of
             // this view scans (`drive_frames` scans when the two differ),
@@ -224,6 +231,18 @@ impl Engine {
             // not at the tree clock's zero, before the frame was made (TIMELINE2).
             frame.doc.lay.animations.borrow_mut().clock_ms = child.animation_clock_ms();
             frame.doc.bindings = Some(child);
+        }
+        // A fetched document asks for things as itself: its own URL and referrer policy, as a page does.
+        let policy = match blank {
+            true => policy,
+            false => {
+                let own = FetchPolicy::for_page(target.clone(), None);
+                own.set_referrer_policy(self.subresource_referrer(fid).policy);
+                Some(Arc::new(own))
+            }
+        };
+        if let Some(frame) = self.views.get_mut(&fid) {
+            frame.doc.script_policy = policy.clone();
         }
         // Its sheets and scripts start together. None is waited for here: a sheet lands on a turn of the
         // frame, as a page's late sheet does.
