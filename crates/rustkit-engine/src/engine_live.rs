@@ -786,12 +786,12 @@ impl Engine {
     }
 
     /// The viewport of view `id`'s frame `node`: its iframe's content box as laid out, whole px; 0x0 for
-    /// an iframe with no box (`display: none`), as in Chrome. Before the page's first layout, what the
+    /// an iframe that never had a box (`display: none`), as in Chrome. Before the page's first layout, what the
     /// element's own style and attributes say.
     pub(crate) fn frame_viewport(&self, id: EngineViewId, node: usize, parent: &DomBindings) -> (f64, f64) {
         match self.views.get(&id).and_then(|v| v.layout.as_deref()) {
             Some(layout) => {
-                let (w, h) = frame_box_size(layout, node);
+                let (w, h) = frame_box_size(layout, node).unwrap_or_default();
                 (w.into(), h.into())
             }
             None => parent.frame_size(node),
@@ -799,7 +799,8 @@ impl Engine {
     }
 
     /// Give each of view `id`'s frames the size its iframe's box has now; the frame's next turn lays it
-    /// out and fires its `resize`. Reads the boxes once per painted frame of the page.
+    /// out and fires its `resize`. One with no box now (`display: none`) keeps its size, as in Chrome.
+    /// Reads the boxes once per painted frame of the page.
     fn follow_frame_boxes(&mut self, id: EngineViewId) {
         let Some(view) = self.views.get_mut(&id).filter(|v| !v.frames.is_empty()) else { return };
         let at = Some((view.nav_id, view.frame_generation));
@@ -808,7 +809,7 @@ impl Engine {
         }
         let Some(layout) = view.layout.clone() else { return };
         view.frames_sized_at = at;
-        let sizes: Vec<_> = view.frames.iter().map(|(node, f)| (f.view, frame_box_size(&layout, *node))).collect();
+        let sizes: Vec<_> = view.frames.iter().filter_map(|(node, f)| Some((f.view, frame_box_size(&layout, *node)?))).collect();
         for (fid, (width, height)) in sizes {
             let Some(bounds) = self.views.get(&fid).and_then(|f| f.headless_bounds) else { continue };
             if (bounds.width, bounds.height) != (width, height) {
@@ -1804,9 +1805,9 @@ impl Engine {
 
 }
 
-/// The content box of the iframe `node` in whole px; 0x0 when it has no box.
-fn frame_box_size(layout: &LayoutBox, node: usize) -> (u32, u32) {
-    box_of_node(layout, node).map_or((0, 0), |b| {
+/// The content box of the iframe `node` in whole px.
+fn frame_box_size(layout: &LayoutBox, node: usize) -> Option<(u32, u32)> {
+    box_of_node(layout, node).map(|b| {
         let content = b.dimensions.content;
         (content.width.round().max(0.0) as u32, content.height.round().max(0.0) as u32)
     })

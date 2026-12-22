@@ -18,7 +18,8 @@ fn read_case(cases: &serde_json::Value, case: &serde_json::Value) -> String {
         }
     };
     turns(&mut engine, 6);
-    if let Some(run) = case["run"].as_str() {
+    let runs = case["run"].as_array().map_or(std::slice::from_ref(&case["run"]), Vec::as_slice);
+    for run in runs.iter().filter_map(serde_json::Value::as_str) {
         engine.execute_script(view, run).expect("run");
         turns(&mut engine, 8);
     }
@@ -105,4 +106,59 @@ fn a_frames_commits_and_title_do_not_reach_the_window() {
     assert!(sizes.iter().all(|s| *s == (800, 600)), "a frame's document was committed to the window: {sizes:?}");
     assert_eq!(titles.last().map(String::as_str), Some("page 2"));
     assert!(!titles.iter().any(|t| t == "frame"), "a frame's title went to the tab: {titles:?}");
+}
+
+/// A frame hidden after it was shown keeps its size and goes on: its script runs, and it is itself again when
+/// shown, with no `resize` in between.
+#[test]
+fn a_hidden_frame_goes_on() {
+    let cases = cases();
+    let mut case = cases["cases"][0].clone();
+    case["page"] = "<!doctype html><body><iframe id=f src=/c.html style='width:300px;height:200px;border:0'></iframe></body>".into();
+    let (mut engine, view, rt, _server) = open_case(&cases, &case, |config| {
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        (engine, view)
+    });
+    let mut step = |script: &str| {
+        let got = engine.execute_script(view, &format!("var f = document.getElementById('f'), w = f.contentWindow; {script}")).unwrap_or_else(|e| format!("threw {e}"));
+        for _ in 0..6 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+        got
+    };
+    step("1");
+    step("var d = w.document; d.body.innerHTML = '<div id=e style=\"width:50%;height:50vh;animation:a 1s infinite\">x</div><canvas id=c width=0 height=0></canvas><style>@keyframes a{to{opacity:0}}</style>'; 1");
+    step("f.style.display = 'none'; 1");
+    let size = "String([w.innerWidth, w.innerHeight, w.sizes.length])";
+    assert_eq!(step(size), "String(\"300,200,1\")");
+    step("w.setTimeout(function () { w.late = 1; }, 0); 1");
+    assert_eq!(step("String(w.late)"), "String(\"1\")");
+    step("f.style.display = ''; 1");
+    assert_eq!(step(size), "String(\"300,200,1\")");
+}
+
+/// A frame taller than any texture the GPU makes (8192 px) is a frame like another: it has none of its own.
+#[test]
+fn a_frame_larger_than_a_texture_has_none() {
+    let cases = cases();
+    let mut case = cases["cases"][0].clone();
+    case["page"] = "<!doctype html><body style='margin:0'><iframe id=f src=/c.html style='width:300px;height:200px;border:0'></iframe></body>".into();
+    let (mut engine, view, rt, _server) = open_case(&cases, &case, |config| {
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        (engine, view)
+    });
+    for script in ["1", "document.getElementById('f').style.height = '10000px'; 1"] {
+        engine.execute_script(view, script).unwrap();
+        for _ in 0..6 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+    }
+    let size = engine.execute_script(view, "var w = document.getElementById('f').contentWindow; w.innerWidth + 'x' + w.innerHeight").unwrap();
+    assert_eq!(size, "String(\"300x10000\")");
+    let frame = engine.views[&view].frames.values().next().expect("the frame").view;
+    let host = engine.views[&frame].viewhost_id;
+    let texture = engine.presenter.as_ref().expect("a presenter").surface_size(host);
+    assert!(texture.is_err(), "the frame has a texture of its own: {texture:?}");
 }

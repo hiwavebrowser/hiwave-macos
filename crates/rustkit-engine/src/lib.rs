@@ -4669,7 +4669,9 @@ impl Engine {
 
         debug!(?id, ?bounds, is_headless, "Resizing view");
 
-        if let Some(presenter) = self.presenter.as_mut() {
+        // A frame's document has no texture of its own (its page's frame draws it), so its size has no
+        // texture's limits: it may be 0x0, or past the GPU's largest.
+        if let Some(presenter) = self.presenter.as_mut().filter(|_| !view.framed) {
             presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
         }
 
