@@ -90,7 +90,10 @@ fn essence(content_type: &str) -> String {
 
 /// The name a file is saved under.
 pub fn file_name(hints: &NameHints) -> String {
-    let asked = |name: Option<String>| name.map(|n| safe(&n)).filter(|n| !n.is_empty());
+    // A name that was given and has nothing usable in it (`..`) is `download`, not the next source's.
+    let asked = |name: Option<String>| {
+        name.filter(|n| !n.is_empty()).map(|n| Some(safe(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "download".into()))
+    };
     let header = asked(hints.disposition.and_then(|value| Disposition::parse(value).name));
     let from_server = header.is_some();
     let name = header
@@ -176,8 +179,6 @@ fn extension_of(essence: &str) -> Option<&'static str> {
         "audio/ogg" => "ogg",
         "video/mp4" => "mp4",
         "video/webm" => "webm",
-        "font/woff" => "woff",
-        "font/woff2" => "woff2",
         _ => return None,
     })
 }

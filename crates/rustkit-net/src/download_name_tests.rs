@@ -34,7 +34,7 @@ fn a_file_is_called_what_chrome_calls_it() {
         let response = &case["response"];
         let final_url = response["redirect"].as_str().or(case["href"].as_str()).unwrap();
         let url = match final_url {
-            "blob" => "blob:http://127.0.0.1/0b9f".to_string(),
+            "blob" => "blob:http://127.0.0.1/66783f20-b053-4b0a-9af7-dda14f01e1c4".to_string(),
             url => url.replace("{A}", "http://127.0.0.1").replace("{B}", "http://127.0.0.1:81"),
         };
         // Node writes a header's characters as bytes.
