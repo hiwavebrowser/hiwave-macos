@@ -19,7 +19,7 @@ use boa_ast::function::{FormalParameterList, FunctionBody, FunctionDeclaration};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{bound_names, lexically_declared_names, var_declared_names, var_scoped_declarations, VarScopedDeclaration};
 use boa_ast::scope::{FunctionScopes, Scope};
-use boa_ast::statement::iteration::ForLoopInitializer;
+use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, IterableLoopInitializer};
 use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
 use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
 use boa_interner::{Interner, Sym};
@@ -894,7 +894,7 @@ impl<'a> Body<'a, '_> {
                 Ok(())
             }
             Statement::Try(t) => self.labelled(labels, |f| f.try_statement(t)),
-            Statement::ForInLoop(_) => unsupported("for-in"),
+            Statement::ForInLoop(s) => self.for_in(labels, s),
             Statement::ForOfLoop(_) => unsupported("for-of"),
             Statement::With(_) => unsupported("with"),
         };
@@ -962,6 +962,68 @@ impl<'a> Body<'a, '_> {
             self.leave();
         }
         Ok(())
+    }
+
+    fn for_in(&mut self, labels: Vec<Sym>, s: &ForInLoop) -> R {
+        use IterableLoopInitializer as Head;
+        // A `let` or `const` in the head is a new variable every turn.
+        let lexical = match s.initializer() {
+            Head::Let(Binding::Identifier(id)) => Some((id.sym(), Kind::Let)),
+            Head::Const(Binding::Identifier(id)) => Some((id.sym(), Kind::Const)),
+            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_)) => None,
+            Head::Var(v) => {
+                let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
+                // `for (var k = v in o)`, which sloppy code may still write.
+                if let Some(init) = v.init() {
+                    let t = self.temp()?;
+                    self.expr_to(init, t)?;
+                    self.initialise(id.sym(), t)?;
+                    self.free(t);
+                }
+                None
+            }
+            Head::Access(_) => return unsupported("class"),
+            Head::Let(_) | Head::Const(_) | Head::Pattern(_) => return unsupported("destructuring"),
+            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
+        };
+        // The object is read where the head's name exists and holds nothing yet.
+        let state = self.temp()?;
+        let before: Vec<&Scope> = s.target_scope().into_iter().collect();
+        if let Some((name, _)) = lexical {
+            self.enter(&before, |_, d| d.push(Decl { name, kind: Kind::Let, value: None }))?;
+        }
+        let object = self.temp()?;
+        self.expr_to(s.target(), object)?;
+        self.asm.emit(Op::ForInStart { d: state, a: object });
+        self.free(object);
+        if lexical.is_some() {
+            self.leave();
+        }
+        self.looped(labels, |f, top, end, next| {
+            f.asm.bind(top);
+            let key = f.temp()?;
+            f.asm.jump(Op::ForInNext { d: key, a: state, to: 0 }, end);
+            let turn: Vec<&Scope> = s.scope().into_iter().collect();
+            match s.initializer() {
+                Head::Identifier(id) => f.write(id.sym(), key)?,
+                Head::Var(v) => f.write(bound_names(v)[0], key)?,
+                Head::Access(PropertyAccess::Simple(p)) => {
+                    let r = f.reference(p, false, false)?;
+                    f.store(r, key)?;
+                }
+                _ => {}
+            }
+            if let Some((name, kind)) = lexical {
+                f.enter(&turn, |_, d| d.push(Decl { name, kind, value: None }))?;
+                f.initialise(name, key)?;
+            }
+            f.statement(s.body())?;
+            if lexical.is_some() {
+                f.leave();
+            }
+            f.asm.bind(next);
+            Ok(())
+        })
     }
 
     fn switch(&mut self, labels: Vec<Sym>, s: &Switch) -> R {

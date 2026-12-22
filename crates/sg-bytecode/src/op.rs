@@ -223,6 +223,12 @@ ops! {
     CopyEnv { d: W, a: R }
     LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
     StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+    /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
+    /// keys.
+    ForInStart { d: W, a: R }
+    /// The loop's next key, as a string; with no key left, a jump.
+    ForInNext { d: W, a: R, to: To }
+
     /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
     /// environment in `env`: the parameter's variable.
     MapArgument { a: R, env: R, index: Argc, slot: Slot }

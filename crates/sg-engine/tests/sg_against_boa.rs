@@ -579,7 +579,7 @@ const FOR_IN: &[&str] = &[
     "var p = {a: 1, z: 1}; var o = Object.create(p); Object.defineProperty(o, 'a', {value: 1, enumerable: false}); var s = []; for (var k in o) s.push(k); print(s);",
     "var p = [5, 6]; var o = Object.create(p); o[1] = 'x'; var q = Object.create(o); q.w = 1; var r = []; for (var k in q) r.push(k); print(r);",
     "var a = [1, , 3]; a.x = 1; var s = []; for (var i in a) s.push(i); print(s); Array.prototype.zz = 1; Object.prototype.yy = 1; for (var i in [7]) s.push(i); delete Array.prototype.zz; delete Object.prototype.yy; print(s);",
-    "var s = []; for (var k in 'ab') s.push(k); for (var k in 5) s.push(k); for (k in true) s.push(k); var w = new String('cd'); w.x = 1; w[5] = 1; for (var k in w) s.push(k); print(s);",
+    "var s = []; for (var k in 'ab') s.push(k); for (var k in 5) s.push(k); for (k in true) s.push(k); var w = Object('cd'); w.x = 1; w[5] = 1; for (var k in w) s.push(k); print(s);",
     "for (var k in null) print('x'); for (var k in undefined) print('y'); print(k); for (var k in {}) print('z'); print(k);",
     "function f() { var s = []; for (var k in arguments) s.push(k); return s; } print(f(7, 8)); function g() {} g.p = 1; for (var k in g) print(k); for (var k in new Error('x')) print(k); for (var k in Object.prototype) print(k); print('end');",
     "var z1 = 1; function z2() {} z3 = 2; var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k); print(s);",
@@ -615,6 +615,15 @@ const FOR_IN: &[&str] = &[
     "'use strict'; var s = []; for (let k in {a: 1, b: 2}) { let v = k + '!'; s.push(() => v); } print(s[0](), s[1]()); for (var k in [1, 2]) s.push(k); print(s.length);",
     "var o = {a: 1, b: 2}; var g = {get a() { delete o.b; return 1; }}; for (var k in o) { g.a; print(k); }",
     "var p = {}; Object.defineProperty(p, 'h', {get: function () { return 1; }, enumerable: true}); var o = Object.create(p); for (var k in o) print(k, o[k]); var f = Object.freeze({a: 1}); for (var k in f) print(k);",
+    // More of the same, found while building it.
+    "var o = {a: {b: {c: 1}}}; function walk(x, d) { for (var k in x) { print(d + k); if (typeof x[k] === 'object') walk(x[k], d + ' '); } } walk(o, '');",
+    "var r = []; for (var k in Object.create({p: 1}, {q: {value: 1, enumerable: true}, h: {value: 1}})) r.push(k); print(r);",
+    "var o = Object.create(null); o.x = 1; o.y = 2; var r = []; for (var k in o) r.push(k); print(r);",
+    "var a = []; a[5] = 1; a[1] = 1; a.length = 10; var r = []; for (var i in a) r.push(i); print(r);",
+    "function f(a, b) { var r = []; for (var k in arguments) { r.push(k + '=' + arguments[k]); a = 'z'; } return r; } print(f(1, 2));",
+    "var o = {a: 1, b: 2, c: 3}; var seen = []; for (var k in o) { seen.push(k); if (k === 'a') { delete o.c; o.c = 9; delete o.b; } } print(seen);",
+    "var p = {b: 1}; var o = Object.create(p); o.a = 1; o.b = 2; for (var k in o) { print(k); delete o.b; }",
+    "(function () { var o = {a: 1, b: 2}; var r = []; for (let k in o) { r.push(function () { return k; }); if (k === 'a') continue; break; } print(r.length, r[0](), r[1]()); })();",
 ];
 
 #[test]

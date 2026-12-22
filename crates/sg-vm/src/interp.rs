@@ -652,6 +652,20 @@ impl<S: Store> Vm<S> {
                 let v = get!(a);
                 set!(d, if v.is_object() { ok!(self.to_primitive(&r[usize::from(a)], Hint::String)) } else { v });
             }
+            Op::ForInStart { d, a } => {
+                if get!(a).is_nullish() {
+                    set!(d, S::V::undefined());
+                } else {
+                    let cx = Scope::open(self);
+                    let object = ok!(self.to_object(&r[usize::from(a)]));
+                    let object = ok!(cx.root(object));
+                    // Slot 0 is the object whose keys are being given, 1 the list of them, 2 how many of the list
+                    // are done, and 3 an object with every key already met.
+                    let state = ok!(cx.object_with(cx.null(), Class::Ordinary, 4));
+                    store.set_slot(cx.peek(state), 0, cx.peek(object));
+                    set!(d, cx.peek(state));
+                }
+            }
             Op::MapArgument { a, env, index, slot } => {
                 let key = Key::Index(u32::from(index));
                 if store.own(get!(a), key).is_some() {
@@ -963,6 +977,10 @@ impl<S: Store> Vm<S> {
                             pc = to as usize;
                         }
                     }
+                    Op::ForInNext { d, a, to } => match ok!(self.for_in_next(&r[usize::from(a)])) {
+                        Some(key) => set!(d, key),
+                        None => pc = to as usize,
+                    },
                     Op::JumpEq { a, b, to, fb } => if equal!(a, b, fb, loose_equal) { jump!(to) },
                     Op::JumpNe { a, b, to, fb } => if !equal!(a, b, fb, loose_equal) { jump!(to) },
                     Op::JumpStrictEq { a, b, to, fb } => if equal!(a, b, fb, strict_equal) { jump!(to) },
@@ -1051,7 +1069,7 @@ impl<S: Store> Vm<S> {
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
-                    | Op::CheckObject { .. } | Op::MapArgument { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                 }
                 continue 'run;
