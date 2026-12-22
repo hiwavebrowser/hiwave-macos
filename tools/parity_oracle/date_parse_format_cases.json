@@ -414,7 +414,111 @@
    "name": "a date's own string",
    "js": "var d = new Date(2024, 5, 15, 5, 6, 7); [d.toString(), d.toUTCString(), d.toISOString(), d.toDateString()].map(s => Date.parse(s) - d).slice(0, 3).join()",
    "chrome": "0,0,0"
+  },
+  {
+   "name": "Mar 10 2024 10:00 +999999999:00",
+   "js": "String(Date.parse(\"Mar 10 2024 10:00 +999999999:00\"))",
+   "chrome": "892662448000"
+  },
+  {
+   "name": "Mar 10 2024 10:00 -999999999:59",
+   "js": "String(Date.parse(\"Mar 10 2024 10:00 -999999999:59\"))",
+   "chrome": "2527470692000"
+  },
+  {
+   "name": "Mar 10 2024 10:00 +99999999:00",
+   "js": "String(Date.parse(\"Mar 10 2024 10:00 +99999999:00\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "Mar 10 2024 10:00 +596523:00",
+   "js": "String(Date.parse(\"Mar 10 2024 10:00 +596523:00\"))",
+   "chrome": "-437418000000"
+  },
+  {
+   "name": "Mar 10 2024 10:00 +600000:00",
+   "js": "String(Date.parse(\"Mar 10 2024 10:00 +600000:00\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "Mar 10 2024 10:00 +99:00",
+   "js": "String(Date.parse(\"Mar 10 2024 10:00 +99:00\"))",
+   "chrome": "1709708400000"
+  },
+  {
+   "name": "2024-03-10T10:00:00-",
+   "js": "String(Date.parse(\"2024-03-10T10:00:00-\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "+020010-03 10:00 GMT",
+   "js": "String(Date.parse(\"+020010-03 10:00 GMT\"))",
+   "chrome": "569292573600000"
+  },
+  {
+   "name": "-053010 GMT",
+   "js": "String(Date.parse(\"-053010 GMT\"))",
+   "chrome": "-1735001164800000"
+  },
+  {
+   "name": "3.- GMT",
+   "js": "String(Date.parse(\"3.- GMT\"))",
+   "chrome": "983404800000"
+  },
+  {
+   "name": "local: 3.-",
+   "js": "String(Date.parse(\"3.-\") - new Date(2001,2,1))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: Mar 3.- 2024",
+   "js": "String(Date.parse(\"Mar 3.- 2024\") - new Date(2024,2,3))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024-03-10:",
+   "js": "String(Date.parse(\"2024-03-10:\") - new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024-03-10 -05",
+   "js": "String(Date.parse(\"2024-03-10 -05\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "local: 2024-03-10-",
+   "js": "String(Date.parse(\"2024-03-10-\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "local: 2024-03-10:10",
+   "js": "String(Date.parse(\"2024-03-10:10\"))",
+   "chrome": "NaN"
+  },
+  {
+   "name": "local: 2024-3-10-",
+   "js": "String(Date.parse(\"2024-3-10-\") - new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024-03-10, 10:00",
+   "js": "String(Date.parse(\"2024-03-10, 10:00\") - new Date(2024,2,10,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 2024-03: 10",
+   "js": "String(Date.parse(\"2024-03: 10\") - new Date(2024,2,10))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: -053010 ",
+   "js": "String(Date.parse(\"-053010 \") - new Date(-53010,0,1))",
+   "chrome": "0"
+  },
+  {
+   "name": "local: 1:2:3.4.5 3/4/2024",
+   "js": "String(Date.parse(\"1:2:3.4.5 3/4/2024\") - new Date(2024,2,4,1,2,3,400))",
+   "chrome": "NaN"
   }
- ],
- "chrome_version": "148.0.7778.216"
+ ]
 }
