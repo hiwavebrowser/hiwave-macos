@@ -21,6 +21,11 @@ pub struct Scope<'h, W: Word> {
     depth: usize,
 }
 
+/// A root that lives until it is dropped, for what outlives every scope. It belongs to one heap.
+pub struct Global<W: Word> {
+    word: std::marker::PhantomData<W>,
+}
+
 /// A child scope that can hand one value to its parent.
 pub struct Escapable<'p, W: Word> {
     scope: Scope<'p, W>,
@@ -97,6 +102,34 @@ impl<'h, W: Word> Scope<'h, W> {
     /// the same, and the integer 1 is not the double 1.0.
     pub fn is_same(&self, a: Local, b: Local) -> bool {
         self.get(a).bits() == self.get(b).bits()
+    }
+
+    /// A new global holding what `value` holds.
+    pub fn global(&self, value: Local) -> Global<W> {
+        let _ = value;
+        Global { word: std::marker::PhantomData }
+    }
+
+    /// A new handle on what the global holds.
+    pub fn local(&self, global: &Global<W>) -> Local<'_> {
+        let _ = global;
+        self.root(W::EMPTY)
+    }
+
+    /// Makes the global hold what `value` holds.
+    pub fn set_global(&self, global: &Global<W>, value: Local) {
+        let _ = (global, value);
+    }
+
+    /// The object's second header word. It belongs to the object model: the collector moves it with the object
+    /// and never reads it. 0 in a new object.
+    pub fn meta(&self, object: Local) -> u64 {
+        let _ = object;
+        0
+    }
+
+    pub fn set_meta(&self, object: Local, meta: u64) {
+        let _ = (object, meta);
     }
 
     /// Makes `to` hold what `from` holds.

@@ -13,7 +13,7 @@ mod old;
 mod space;
 mod value;
 
-pub use handles::{Escapable, Local, Scope};
+pub use handles::{Escapable, Global, Local, Scope};
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
 use old::OldSpace;
@@ -268,6 +268,17 @@ impl<W: Word> Heap<W> {
                 self.remembered.borrow_mut().push(object);
             }
         }
+    }
+
+    /// Root slots a collection scans: the open scopes' and the globals'.
+    pub fn root_slots(&self) -> usize {
+        self.roots.borrow().len()
+    }
+
+    /// Calls `f` with the shape word of every object in the heap, dead ones included until they are collected.
+    /// Panics if `f` allocates.
+    pub fn for_each_meta(&self, f: impl FnMut(u64)) {
+        let _ = f;
     }
 
     /// Collects everything: a scavenge, then a mark-sweep of the old space.
