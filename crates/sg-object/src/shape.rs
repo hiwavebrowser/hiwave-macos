@@ -49,6 +49,15 @@ impl Attributes {
     /// What an assignment or an object literal makes.
     pub const DATA: Attributes = Attributes(7);
 
+    /// The four flags as a number below 16.
+    pub(crate) const fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub(crate) const fn from_bits(bits: u8) -> Attributes {
+        Attributes(bits & 15)
+    }
+
     pub const fn contains(self, other: Attributes) -> bool {
         self.0 & other.0 == other.0
     }

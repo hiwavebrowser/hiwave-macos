@@ -1,9 +1,9 @@
 # SG2: shapes and objects (design)
 
 Status: built in `crates/sg-object`: the shape table (section 2), objects with own properties (section 3),
-dictionary mode (section 4), and prototypes with the two lookups (section 5). Section 6 is decisions for the slices
-that follow. Together they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on
-`SG1-VALUES-HEAP.md`.
+dictionary mode (section 4), prototypes with the two lookups (section 5) and elements (section 6.1). The rest of
+section 6 is decisions for the slices that follow. Together they answer the requests in `SG3-INTERPRETER.md`
+section 7.1. Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -91,13 +91,36 @@ Built: `Objects::as_prototype`, `lookup_get`, `lookup_set`, `store_transition`, 
 
 - Strings, numbers, booleans, symbols and bigints each have one fixed shape whose prototype is their wrapper prototype.
 - A global is a slot in a table of persistent roots, with a state (missing, mutable, constant). The slot never moves.
-- Elements kinds: packed and holey, each for int32, double and any value, then dictionary. A hole reads as the `hole`
-  value of SG1 section 3 and the caller goes up the prototype chain.
+
+### 6.1 Elements (built)
+
+`Objects::get_index`, `get_own_index`, `set_index`, `define_index`, `delete_index`, `own_indices`, `elements_kind`,
+`elements_len`, `reserve_elements`.
+
+- A property whose key is an array index is an element. Elements are in heap slot 1 of the object, by number, and
+  never in the shape.
+- The kind is the byte above the shape id in the header word: packed or holey, each for int32, number and any value,
+  then dictionary. It says what is known of the elements and only ever becomes less exact. Storing a double in an
+  int32 array, or leaving an index out, changes the kind and copies nothing, because every kind stores a `Value`.
+  OPEN: raw doubles, if SG6 wants them.
+- An array's length (one past the highest index stored) is the shape word of the elements array. Slots past it hold
+  nothing that counts. A hole inside it is the `hole` value of SG1 section 3; `get_index` reports it as absent and
+  the caller goes up the prototypes. A delete leaves a hole, also at the end.
+- A store past the end grows the array to one and a half times what is needed, plus 16. A store 1,024 or more past
+  the end of the array's memory makes a dictionary instead, and so does an element that is not plain data
+  (read-only, hidden, fixed or an accessor). A dictionary is pairs of (index with attributes, value) in index order,
+  found by binary search; an insert moves the pairs after it. It never becomes an array again. OPEN: a hash table
+  if sparse arrays show up in a profile; a frozen array is a dictionary today.
+- `set_index` is the short way: it stores to an array and says no to anything else (a dictionary, a store that would
+  make one, a new index on an object that takes none). `define_index` is the long way and does all of it.
+- Not built: `set_index` does not look for a setter or a read-only element on the prototypes; that check, and the
+  flag that says no prototype has elements, come with the attribute checks. An array's `length` property and
+  cutting an array short come with the array class.
 
 ## 7. Order of work
 
 Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
-records, validity cells, `lookup_get` and `lookup_set`.
+records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds.
 
-Next: 5. elements kinds; 6. accessor pairs and the ordinary-object methods that check attributes; 7. globals and
-the fixed shapes of primitives.
+Next: 6. accessor pairs and the ordinary-object methods that check attributes; 7. globals and the fixed shapes of
+primitives; 8. the array class.

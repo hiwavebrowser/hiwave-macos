@@ -176,6 +176,19 @@ fn deleting_an_element_leaves_a_hole_and_lets_go_of_the_value() {
     assert_eq!((state(&objects, &scope, object), indices(&objects, &scope, object)), ((Holey, 4), vec![0, 2]));
     heap.collect();
     assert_eq!(before - heap.used_bytes(), 2 * 48, "the two objects that were elements are freed");
+    // The same from a dictionary, where a delete moves the later ones down.
+    define(&objects, &scope, object, 1, READ_ONLY, int(1));
+    for i in [3, 4] {
+        let inner = scope.child();
+        objects.define_index(&inner, object, i, DATA, objects.create(&inner, PLAIN).unwrap()).unwrap();
+    }
+    heap.collect();
+    let before = heap.used_bytes();
+    assert_eq!(objects.delete_index(&scope, object, 0), Deleted::Removed);
+    assert_eq!(objects.delete_index(&scope, object, 4), Deleted::Removed);
+    assert_eq!((state(&objects, &scope, object), indices(&objects, &scope, object)), ((Dictionary, 4), vec![1, 2, 3]));
+    heap.collect();
+    assert_eq!(before - heap.used_bytes(), 2 * 48);
 }
 
 #[test]
@@ -188,7 +201,8 @@ fn appending_grows_the_array_by_half_and_reserving_by_what_was_asked() {
     for i in 0..10_000 {
         assert!(put(&objects, &scope, object, i, int(i)));
         let capacity = objects.elements_capacity(&scope, object);
-        assert!(capacity > i && capacity <= i + 1 + (i + 1) / 2 + 16, "{capacity} slots for {i}");
+        let needed = i + 1;
+        assert!(capacity >= needed && capacity <= needed + needed / 2 + 16, "{capacity} slots for {i}");
         capacities += u32::from(capacity != last);
         last = capacity;
     }
@@ -213,11 +227,14 @@ fn a_store_far_past_the_end_makes_a_dictionary_not_a_long_array() {
     let object = objects.create(&scope, PLAIN).unwrap();
     (0..5).for_each(|i| assert!(put(&objects, &scope, object, i, int(i))));
     let capacity = objects.elements_capacity(&scope, object);
-    // The last index that still grows the array, on another object.
-    let near = objects.create(&scope, PLAIN).unwrap();
-    (0..5).for_each(|i| assert!(put(&objects, &scope, near, i, int(i))));
-    assert!(put(&objects, &scope, near, capacity + MAX_GAP - 1, int(1)));
-    assert_eq!(state(&objects, &scope, near), (HoleyInt, capacity + MAX_GAP));
+    {
+        // The last index that still grows the array, on another object.
+        let inner = scope.child();
+        let near = objects.create(&inner, PLAIN).unwrap();
+        (0..5).for_each(|i| assert!(put(&objects, &inner, near, i, int(i))));
+        assert!(put(&objects, &inner, near, capacity + MAX_GAP - 1, int(1)));
+        assert_eq!(state(&objects, &inner, near), (HoleyInt, capacity + MAX_GAP));
+    }
     // One further, and the short way says no and changes nothing.
     assert!(!put(&objects, &scope, object, capacity + MAX_GAP, int(1)));
     assert_eq!(state(&objects, &scope, object), (PackedInt, 5));
@@ -248,6 +265,10 @@ fn an_element_that_is_not_plain_data_makes_a_dictionary_that_keeps_its_attribute
     define(&objects, &scope, object, 1, READ_ONLY, int(10));
     assert_eq!(state(&objects, &scope, object), (Dictionary, 3));
     assert_eq!(objects.own_indices(&scope, object), [(0, DATA), (1, READ_ONLY), (2, DATA)]);
+    // It was made with room for more, and asking for room does nothing to it.
+    assert_eq!(objects.elements_capacity(&scope, object), 8);
+    objects.reserve_elements(&scope, object, 100).unwrap();
+    assert_eq!((objects.elements_capacity(&scope, object), indices(&objects, &scope, object)), (8, vec![0, 1, 2]));
     let own = |index| {
         let inner = scope.child();
         objects.get_own_index(&inner, object, index).map(|(value, attributes)| (inner.get(value), attributes))
@@ -388,7 +409,8 @@ struct Model {
 }
 
 /// Four objects whose elements are stored, redefined and deleted at random, against a map. Each object stores a
-/// narrower or a wider mix of values, so that every kind is reached and lived in.
+/// narrower or a wider mix of values, and every other set of four leaves no index out and deletes nothing, so
+/// that every kind is reached and lived in.
 #[test]
 fn elements_agree_with_a_map_through_random_changes() {
     let stress = if cfg!(miri) { 1 } else { 7 };
@@ -416,7 +438,10 @@ fn elements_agree_with_a_map_through_random_changes() {
         let model = &mut models[which];
         let inner = scope.child();
         let len = objects.elements_len(&inner, object);
+        let packed = (round / 400) % 2 == 0;
         let index = match random.next(100) {
+            0..=69 if packed => len,
+            _ if packed => random.next(len + 1),
             0..=59 => len.saturating_sub(2) + random.next(4),
             60..=84 => random.next(len + 1),
             85..=96 => len + random.next(300),
@@ -469,6 +494,7 @@ fn elements_agree_with_a_map_through_random_changes() {
                 objects.prevent_extensions(&inner, object);
                 model.extensible = false;
             }
+            _ if packed => {}
             _ => {
                 let expected = if model.elements.remove(&index).is_some() { Deleted::Removed } else { Deleted::Absent };
                 assert_eq!(objects.delete_index(&inner, object, index), expected);

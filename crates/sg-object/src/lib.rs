@@ -6,7 +6,8 @@
 //! elements and never appear in a shape. An object that loses a key out of order, or has more than 1,024, gets a
 //! dictionary: a shape of its own that changes in place. A prototype has a record and a validity cell, and
 //! `Objects::lookup_get` and `lookup_set` say where a property is and what a cache may keep of the answer.
-//! Not yet: elements, accessor pairs, the checks of attributes.
+//! Elements are stored by index beside the shape, with a kind in the object's header that says what they hold.
+//! Not yet: accessor pairs, the checks of attributes, arrays' `length`.
 #![forbid(unsafe_code)]
 
 mod elements;
