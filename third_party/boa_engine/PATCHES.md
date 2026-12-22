@@ -75,6 +75,7 @@ on a stale index or a `## Patch` section here.
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
 - [regexp-slash-escape](patches/regexp-slash-escape.md): regexp source keeps an identity-escaped slash (`regexp-slash-escape`)
+- [regexp-statics-embedder](patches/regexp-statics-embedder.md): a match made by the embedder's own code leaves the RegExp statics alone (`regexp-statics-embedder`)
 - [scope-name-index](patches/scope-name-index.md): name lookups in a scope and in declaration instantiation are not scans (`scope-name-index`)
 - [shipped-builtins](patches/shipped-builtins.md): built-ins Chrome 148 ships, without `experimental` (`shipped-builtins`)
 - [sort-diff](patches/sort-diff.md): a comparator that is `a - b` is not called for two Numbers (`sort-diff`)

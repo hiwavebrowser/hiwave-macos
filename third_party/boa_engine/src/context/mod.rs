@@ -135,6 +135,10 @@ pub struct Context {
     /// compiles its own clone. Keyed by the full source text.
     pub(crate) shared_scripts: rustc_hash::FxHashMap<Box<str>, (boa_ast::Script, boa_ast::SourceText)>,
 
+    /// HIWAVE PATCH (regexp-statics-embedder): a match made by the embedder's own code leaves the
+    /// realm's legacy RegExp statics alone (`set_embedder_regexp_statics_quiet`). Off by default.
+    pub(crate) embedder_regexp_quiet: bool,
+
     data: HostDefined<dyn Any>,
 }
 
@@ -204,6 +208,18 @@ impl Context {
             self.vm.error_detail_note = Some((noted, withheld));
             None
         }
+    }
+}
+// END HIWAVE PATCH
+
+// HIWAVE PATCH (regexp-statics-embedder)
+impl Context {
+    /// With `quiet`, a regular expression the embedder's own code runs (code compiled as
+    /// `vm::ErrorDetail::Embedder`, the innermost frame) leaves the legacy RegExp statics
+    /// (`RegExp.$1`, `lastMatch`, ...) as the page's last match set them. A page's own code, a page
+    /// function the embedder calls among it, still updates them.
+    pub fn set_embedder_regexp_statics_quiet(&mut self, quiet: bool) {
+        self.embedder_regexp_quiet = quiet;
     }
 }
 // END HIWAVE PATCH
@@ -1382,6 +1398,7 @@ impl ContextBuilder {
             root_shape,
             parser_identifier: 0,
             shared_scripts: rustc_hash::FxHashMap::default(),
+            embedder_regexp_quiet: false,
             can_block: self.can_block,
             data: HostDefined::default(),
         };

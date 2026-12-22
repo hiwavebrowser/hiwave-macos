@@ -45,6 +45,12 @@ pub(super) fn set_ignored(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResu
 
 /// Record a successful match (called from `abstract_builtin_exec`).
 pub(super) fn record(input: &JsString, matched: Range, captures: &[Option<Range>], context: &mut Context) {
+    // HIWAVE PATCH (regexp-statics-embedder): the embedder's own match is not the page's.
+    if context.embedder_regexp_quiet
+        && context.vm.frame().code_block.error_detail() == crate::vm::ErrorDetail::Embedder
+    {
+        return;
+    }
     with_state(context, |s| {
         s.input = Some(input.clone());
         s.subject = Some(input.clone());

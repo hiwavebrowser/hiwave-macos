@@ -994,6 +994,9 @@ impl JsRuntime {
             context.runtime_limits_mut().set_native_stack_budget(bytes);
         }
 
+        // REGEXP-STATICS-EMBEDDER: our injected scripts' regexes leave the page's RegExp.$1 alone.
+        #[cfg(feature = "boa")]
+        context.set_embedder_regexp_statics_quiet(true);
         // STR-10: running out of frames is a RangeError the page can catch, as in Chrome.
         #[cfg(feature = "boa")]
         context.runtime_limits_mut().set_catchable_stack_overflow(true);

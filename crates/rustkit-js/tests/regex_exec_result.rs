@@ -18,7 +18,7 @@
 use rustkit_js::{JsRuntime, JsValue, regexp_exec_result_counts};
 
 fn run(rt: &mut JsRuntime, js: &str) -> String {
-    match rt.evaluate_script(js) {
+    match rt.evaluate_document_script(js) {
         Ok(JsValue::String(s)) => s,
         other => format!("{other:?}"),
     }

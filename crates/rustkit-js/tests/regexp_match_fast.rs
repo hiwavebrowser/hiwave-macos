@@ -38,7 +38,7 @@ const SCRIPT: &str = r#"(function () {
 #[test]
 fn a_global_match_leaves_what_the_spec_loop_leaves() {
     let mut rt = JsRuntime::new().unwrap();
-    let got = rt.evaluate_script(SCRIPT).unwrap();
+    let got = rt.evaluate_document_script(SCRIPT).unwrap();
     let want = "1|22|333,0,22/x1y/z/x1y2z,4,3,5,aa,null,null1,2:3,2:true,TypeError,2:3,2,400,100,0,0,2:1,2,4,null,3,0";
     assert!(matches!(&got, JsValue::String(s) if s == want), "got {got:?}, want {want}");
 }
