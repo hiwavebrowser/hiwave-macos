@@ -100,14 +100,14 @@ fn every_object_in_every_space_can_be_visited() {
     let heap = small();
     let scope = heap.scope();
     let make = |meta: u64, slots: u32| {
-        let object = scope.alloc(1, slots).unwrap();
+        let object = scope.alloc(meta as u16, slots).unwrap();
         scope.set_meta(object, meta);
         object
     };
     let (old, large) = (make(1, 1), make(2, 10_000));
     {
         let inner = scope.child();
-        let dead = inner.alloc(1, 1).unwrap();
+        let dead = inner.alloc(9, 1).unwrap();
         inner.set_meta(dead, 9);
         heap.scavenge();
         heap.scavenge();
@@ -115,7 +115,10 @@ fn every_object_in_every_space_can_be_visited() {
     let young = make(3, 1);
     let seen = || {
         let mut metas = Vec::new();
-        heap.for_each_meta(|meta| metas.push(meta));
+        heap.for_each_meta(|kind, meta| {
+            assert_eq!(u64::from(kind), meta);
+            metas.push(meta)
+        });
         metas.sort();
         metas
     };
@@ -125,7 +128,7 @@ fn every_object_in_every_space_can_be_visited() {
     assert_eq!([old, large, young].map(|object| scope.meta(object)), [1, 2, 3]);
     // The walk has the heap: allocating from inside it is a bug, and is refused.
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        heap.for_each_meta(|_| _ = scope.alloc(1, 1));
+        heap.for_each_meta(|_, _| _ = scope.alloc(1, 1));
     }));
     assert!(refused.is_err());
 }
