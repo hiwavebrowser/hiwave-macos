@@ -35,9 +35,16 @@ pub enum FontDisplayValue {
 pub struct FontFaceRule {
     pub family: String,
     pub src: String,
+    /// The low end of the weight range (`font-weight: 200 800`), or the one weight.
     pub weight: FontWeight,
+    /// The high end of the weight range; `weight` for a single one.
+    pub weight_max: FontWeight,
     pub style: FontStyle,
+    /// `font-style: oblique 0deg 10deg`: the angles, in degrees.
+    pub oblique: Option<(f32, f32)>,
     pub stretch: FontStretch,
+    /// The `font-stretch` range in percent (100 is `normal`).
+    pub stretch_range: (f32, f32),
     pub unicode_range: Option<String>,
     pub display: FontDisplayValue,
 }
@@ -184,22 +191,57 @@ fn first_fetchable_src(value: &str) -> Option<String> {
     split_top_level_commas(value).iter().find_map(|entry| usable_source(entry))
 }
 
-/// Parse an `@font-face` weight descriptor.
-///
-/// CSS Fonts 4 allows a RANGE here (`font-weight: 400 700`) for variable fonts.
-/// We take the first value and record the simplification rather than rejecting
-/// the rule: a variable font registered at its low end still renders text,
-/// whereas a dropped rule renders none.
-fn parse_font_face_weight(value: &str) -> FontWeight {
-    let first = value.split_whitespace().next().unwrap_or("");
-    match first.to_ascii_lowercase().as_str() {
-        "normal" => FontWeight::NORMAL,
-        "bold" => FontWeight::BOLD,
-        n => n
-            .parse::<u16>()
-            .map(FontWeight)
-            .unwrap_or(FontWeight::NORMAL),
+/// Parse an `@font-face` weight descriptor: one weight or a range (`font-weight: 200 800`, CSS
+/// Fonts 4 §4.4), low end first however it is written. An invalid one leaves `normal`.
+fn parse_font_face_weight(value: &str) -> (FontWeight, FontWeight) {
+    let one = |token: &str| match token.to_ascii_lowercase().as_str() {
+        "normal" => Some(400),
+        "bold" => Some(700),
+        n => n.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n.round() as u16),
+    };
+    let (low, high) = descriptor_range(value, one).unwrap_or((400, 400));
+    (FontWeight(low), FontWeight(high))
+}
+
+/// One value or two, in ascending order; None when a token does not parse or there are more.
+fn descriptor_range<T: PartialOrd + Copy>(value: &str, one: impl Fn(&str) -> Option<T>) -> Option<(T, T)> {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    match tokens.as_slice() {
+        [v] => one(v).map(|v| (v, v)),
+        [a, b] => {
+            let (a, b) = (one(a)?, one(b)?);
+            Some(if a <= b { (a, b) } else { (b, a) })
+        }
+        _ => None,
     }
+}
+
+/// `font-stretch`'s keywords and their percentages.
+const STRETCH_KEYWORDS: [(&str, FontStretch, f32); 9] = [
+    ("ultra-condensed", FontStretch::UltraCondensed, 50.0),
+    ("extra-condensed", FontStretch::ExtraCondensed, 62.5),
+    ("condensed", FontStretch::Condensed, 75.0),
+    ("semi-condensed", FontStretch::SemiCondensed, 87.5),
+    ("normal", FontStretch::Normal, 100.0),
+    ("semi-expanded", FontStretch::SemiExpanded, 112.5),
+    ("expanded", FontStretch::Expanded, 125.0),
+    ("extra-expanded", FontStretch::ExtraExpanded, 150.0),
+    ("ultra-expanded", FontStretch::UltraExpanded, 200.0),
+];
+
+/// A `font-stretch` value (a keyword or a percentage) in percent.
+pub fn font_stretch_percent(token: &str) -> Option<f32> {
+    let token = token.trim().to_ascii_lowercase();
+    match STRETCH_KEYWORDS.iter().find(|(name, ..)| *name == token) {
+        Some((_, _, percent)) => Some(*percent),
+        None => token.strip_suffix('%')?.trim().parse().ok().filter(|p| *p >= 0.0),
+    }
+}
+
+/// `oblique`'s angles: `oblique 10deg`, `oblique 0deg 20deg`.
+fn oblique_range(value: &str) -> Option<(f32, f32)> {
+    let value = value.trim().to_ascii_lowercase();
+    descriptor_range(value.strip_prefix("oblique ")?, |t| t.strip_suffix("deg")?.parse::<f32>().ok())
 }
 
 fn specified(decl: &Declaration) -> Option<&str> {
@@ -225,7 +267,9 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
 
     let mut family: Option<String> = None;
     let mut src: Option<String> = None;
-    let mut weight = FontWeight::NORMAL;
+    let mut weight = (FontWeight::NORMAL, FontWeight::NORMAL);
+    let mut oblique = None;
+    let mut stretch_range = (100.0, 100.0);
     let mut style = FontStyle::Normal;
     let mut stretch = FontStretch::Normal;
     let mut unicode_range: Option<String> = None;
@@ -245,24 +289,20 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
             "src" => src = first_fetchable_src(value),
             "font-weight" => weight = parse_font_face_weight(value),
             "font-style" => {
-                style = match value.to_ascii_lowercase().as_str() {
-                    "italic" => FontStyle::Italic,
-                    "oblique" => FontStyle::Oblique,
+                let lower = value.to_ascii_lowercase();
+                style = match lower.split_whitespace().next() {
+                    Some("italic") => FontStyle::Italic,
+                    Some("oblique") => FontStyle::Oblique,
                     _ => FontStyle::Normal,
-                }
+                };
+                oblique = oblique_range(value);
             }
-            "font-stretch" => {
-                stretch = match value.to_ascii_lowercase().as_str() {
-                    "ultra-condensed" => FontStretch::UltraCondensed,
-                    "extra-condensed" => FontStretch::ExtraCondensed,
-                    "condensed" => FontStretch::Condensed,
-                    "semi-condensed" => FontStretch::SemiCondensed,
-                    "semi-expanded" => FontStretch::SemiExpanded,
-                    "expanded" => FontStretch::Expanded,
-                    "extra-expanded" => FontStretch::ExtraExpanded,
-                    "ultra-expanded" => FontStretch::UltraExpanded,
-                    _ => FontStretch::Normal,
-                }
+            "font-stretch" | "font-width" => {
+                stretch_range = descriptor_range(value, font_stretch_percent).unwrap_or((100.0, 100.0));
+                stretch = STRETCH_KEYWORDS
+                    .iter()
+                    .find(|(_, _, percent)| *percent == stretch_range.0)
+                    .map_or(FontStretch::Normal, |(_, stretch, _)| *stretch);
             }
             "unicode-range" => {
                 if !value.is_empty() {
@@ -285,9 +325,12 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     Some(FontFaceRule {
         family: family?,
         src: src?,
-        weight,
+        weight: weight.0,
+        weight_max: weight.1,
         style,
+        oblique,
         stretch,
+        stretch_range,
         unicode_range,
         display,
     })
@@ -372,6 +415,25 @@ mod tests {
         let faces = s.font_face_rules();
         assert_eq!(faces.len(), 1);
         assert_eq!(faces[0].src, "/fonts/inter.woff2");
+    }
+
+    #[test]
+    fn a_variable_faces_ranges_are_kept() {
+        let ranges = |css: &str| {
+            let s = sheet(&format!("@font-face {{ font-family: V; src: url(/v.woff2); {css} }}"));
+            let f = s.font_face_rules().remove(0);
+            (f.weight.0, f.weight_max.0, f.stretch_range, f.oblique)
+        };
+        let normal = (100.0, 100.0);
+        assert_eq!(ranges(""), (400, 400, normal, None));
+        assert_eq!(ranges("font-weight: 200 800;"), (200, 800, normal, None));
+        assert_eq!(ranges("font-weight: 800 200;"), (200, 800, normal, None), "either order");
+        assert_eq!(ranges("font-weight: normal bold;"), (400, 700, normal, None));
+        assert_eq!(ranges("font-weight: 1 2 3;"), (400, 400, normal, None), "invalid");
+        assert_eq!(ranges("font-stretch: 75% 125%;"), (400, 400, (75.0, 125.0), None));
+        assert_eq!(ranges("font-stretch: condensed;"), (400, 400, (75.0, 75.0), None));
+        assert_eq!(ranges("font-style: oblique 0deg 10deg;"), (400, 400, normal, Some((0.0, 10.0))));
+        assert_eq!(ranges("font-style: italic;"), (400, 400, normal, None));
     }
 
     /// The `src` a face with this descriptor value ends up with.
