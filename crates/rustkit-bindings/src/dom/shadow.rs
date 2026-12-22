@@ -116,12 +116,12 @@ pub(super) fn install(
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
                 Some("assign") => {
-                    let ids: Vec<rustkit_dom::NodeId> = string_arg(args, 3)
+                    let given: Vec<Rc<rustkit_dom::Node>> = string_arg(args, 3)
                         .unwrap_or("")
                         .split_ascii_whitespace()
-                        .filter_map(|id| id.parse().ok().map(rustkit_dom::NodeId::new))
+                        .filter_map(|id| document.get_node(rustkit_dom::NodeId::new(id.parse().ok()?)))
                         .collect();
-                    rustkit_dom::slot_changes::assign_nodes(&node, &ids);
+                    rustkit_dom::slot_changes::assign_nodes(&node, &given);
                     d.mark(DomDirty::Style, "shadow", crate::Logged::No);
                     JsValue::Null
                 }

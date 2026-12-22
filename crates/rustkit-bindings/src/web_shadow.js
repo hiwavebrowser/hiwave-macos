@@ -94,9 +94,12 @@
         asked = true;
         Promise.resolve().then(function () {
             asked = false;
-            // The records come first, whichever microtask was queued first.
+            // No slot changed: the observers keep their own microtask. Else the slots are taken first, then the records
+            // are delivered, then the events fire: a slot an observer changes again gets an event of its own.
+            var owed = S.nodes('slotchanges', document);
+            if (!owed.length) return;
             if (HOOKS.notifyObservers) HOOKS.notifyObservers();
-            S.nodes('slotchanges', document).forEach(function (slot) {
+            owed.forEach(function (slot) {
                 var e = __rk.make('Event', 'slotchange', { bubbles: true });
                 __rk.trust(e);
                 __rk.dispatchTo(slot, e);

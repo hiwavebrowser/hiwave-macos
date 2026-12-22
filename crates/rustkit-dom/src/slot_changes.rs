@@ -8,32 +8,52 @@
 use super::shadow::{is_slottable, slottable_name};
 use super::{Document, Node, NodeId, NodeType};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 /// What happened under one shadow root (or to its host's children) since the last look.
+#[derive(Default)]
 struct Touched {
     root: Weak<Node>,
     /// Slot names a host's child came to or left: that slot is signalled even when it ends with the nodes it had.
-    names: Vec<String>,
+    names: HashSet<String>,
     /// Slots taken out of the tree.
-    removed: Vec<NodeId>,
+    removed: HashSet<NodeId>,
     /// Slots whose own children, the fallback content, changed.
-    fallback: Vec<NodeId>,
-    /// Slots `assign()` gave another list.
-    assigned: Vec<NodeId>,
+    fallback: HashSet<NodeId>,
+    /// Slots whose list `assign()` changed, or that lost a node to another slot's. Chrome 148 signals them also when no
+    /// node involved is the host's child.
+    assigned: HashSet<NodeId>,
 }
 
 /// A shadow root's slots in tree order, with their assigned nodes.
 type Slots = Vec<(NodeId, Vec<NodeId>)>;
 
+/// The roots touched, and where each is in the list, by address.
+#[derive(Default)]
+struct Touches {
+    list: Vec<Touched>,
+    at: HashMap<usize, usize>,
+}
+
+/// Touched roots of other documents kept for them (frames share the thread). Past this the oldest go.
+const MAX_FOREIGN_TOUCHES: usize = 1024;
+
+/// What `slot.assign()` gave the slots of one shadow root: each slot's nodes in order, and each node's slot.
+#[derive(Default)]
+struct Manual {
+    slots: HashMap<NodeId, (Weak<Node>, Vec<(NodeId, Weak<Node>)>)>,
+    slot_of: HashMap<NodeId, NodeId>,
+}
+
+/// Per shadow root, by the root's address, which its `Weak` proves is still that root's.
+type ByRoot<T> = HashMap<usize, (Weak<Node>, T)>;
+
 thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
-    static TOUCHED: RefCell<Vec<Touched>> = const { RefCell::new(Vec::new()) };
-    /// By the root's address, which its `Weak` proves is still that root's.
-    static SEEN: RefCell<HashMap<usize, (Weak<Node>, Slots)>> = RefCell::new(HashMap::new());
-    /// What `slot.assign()` gave each slot of a shadow root, keyed as `SEEN`.
-    static MANUAL: RefCell<HashMap<usize, (Weak<Node>, Slots)>> = RefCell::new(HashMap::new());
+    static TOUCHED: RefCell<Touches> = RefCell::default();
+    static SEEN: RefCell<ByRoot<Slots>> = RefCell::default();
+    static MANUAL: RefCell<ByRoot<Manual>> = RefCell::default();
 }
 
 fn key_of(root: &Rc<Node>) -> usize {
@@ -41,57 +61,70 @@ fn key_of(root: &Rc<Node>) -> usize {
 }
 
 /// A new entry for `root`; entries of roots that are gone go when the map has doubled.
-fn keep(map: &mut HashMap<usize, (Weak<Node>, Slots)>, root: &Rc<Node>, slots: Slots) {
+fn keep<T>(map: &mut ByRoot<T>, root: &Rc<Node>, value: T) {
     if map.len() >= 64 && map.len().is_power_of_two() {
         map.retain(|_, (held, _)| held.strong_count() > 0);
     }
-    map.insert(key_of(root), (Rc::downgrade(root), slots));
+    map.insert(key_of(root), (Rc::downgrade(root), value));
 }
 
-fn entry(map: &HashMap<usize, (Weak<Node>, Slots)>, root: &Rc<Node>) -> Slots {
-    let found = map.get(&key_of(root)).filter(|(held, _)| std::ptr::eq(held.as_ptr(), Rc::as_ptr(root)));
-    found.map(|(_, slots)| slots.clone()).unwrap_or_default()
+fn held<'m, T>(map: &'m ByRoot<T>, root: &Rc<Node>) -> Option<&'m T> {
+    map.get(&key_of(root)).filter(|(held, _)| std::ptr::eq(held.as_ptr(), Rc::as_ptr(root))).map(|(_, value)| value)
+}
+
+fn take_held<T>(map: &mut ByRoot<T>, root: &Rc<Node>) -> Option<T> {
+    let (held, value) = map.remove(&key_of(root))?;
+    std::ptr::eq(held.as_ptr(), Rc::as_ptr(root)).then_some(value)
 }
 
 /// `slot.assign(nodes)` (HTML §4.12.4): `slot` is the one slot of its tree with these nodes. They show only under
 /// `slotAssignment: "manual"`, and only those that are the host's children.
-pub fn assign_nodes(slot: &Rc<Node>, nodes: &[NodeId]) {
+pub fn assign_nodes(slot: &Rc<Node>, nodes: &[Rc<Node>]) {
     let Some(root) = slot.containing_shadow_root() else { return };
-    let mut lists = MANUAL.with(|map| entry(&map.borrow(), &root));
-    let mut list: Vec<NodeId> = Vec::new();
-    for id in nodes {
-        if !list.contains(id) {
-            list.push(*id);
+    let mut manual = MANUAL.with(|map| take_held(&mut map.borrow_mut(), &root)).unwrap_or_default();
+    let mut given: HashSet<NodeId> = HashSet::new();
+    let list: Vec<(NodeId, Weak<Node>)> =
+        nodes.iter().filter(|node| given.insert(node.id)).map(|node| (node.id, Rc::downgrade(node))).collect();
+    let before = manual.slots.remove(&slot.id).map(|(_, nodes)| nodes).unwrap_or_default();
+    for (id, _) in &before {
+        manual.slot_of.remove(id);
+    }
+    let losers: HashSet<NodeId> = given.iter().filter_map(|id| manual.slot_of.insert(*id, slot.id)).collect();
+    for loser in &losers {
+        if let Some((_, nodes)) = manual.slots.get_mut(loser) {
+            nodes.retain(|(id, _)| !given.contains(id));
         }
     }
-    let before = lists.iter().position(|(id, _)| *id == slot.id).map(|at| lists.remove(at).1).unwrap_or_default();
-    for (_, other) in &mut lists {
-        other.retain(|id| !list.contains(id));
-    }
+    let changed = !before.iter().map(|(id, _)| id).eq(list.iter().map(|(id, _)| id));
+    manual.slots.insert(slot.id, (Rc::downgrade(slot), list));
+    MANUAL.with(|map| keep(&mut map.borrow_mut(), &root, manual));
     crate::note_mutation();
-    let changed = before != list;
-    lists.push((slot.id, list));
-    MANUAL.with(|map| keep(&mut map.borrow_mut(), &root, lists));
     touch(&root, |t| {
         if changed {
-            t.assigned.push(slot.id);
+            t.assigned.insert(slot.id);
         }
+        t.assigned.extend(losers);
     });
 }
 
 /// The nodes `assign()` gave `slot` that are children of `host` now, in the order given.
 pub(crate) fn manually_assigned(root: &Rc<Node>, host: &Rc<Node>, slot: NodeId) -> Vec<Rc<Node>> {
-    let lists = MANUAL.with(|map| entry(&map.borrow(), root));
-    let Some((_, list)) = lists.into_iter().find(|(id, _)| *id == slot) else { return Vec::new() };
-    let children = host.children();
-    list.iter().filter_map(|id| children.iter().find(|child| child.id == *id).cloned()).collect()
+    MANUAL.with(|map| {
+        let map = map.borrow();
+        let Some((_, nodes)) = held(&map, root).and_then(|manual| manual.slots.get(&slot)) else { return Vec::new() };
+        let of_host = |node: &Rc<Node>| node.parent().is_some_and(|parent| Rc::ptr_eq(&parent, host));
+        nodes.iter().filter_map(|(_, node)| node.upgrade().filter(of_host)).collect()
+    })
 }
 
 /// The slot of `root`'s tree that `assign()` gave `node` to.
 pub(crate) fn manual_slot_of(root: &Rc<Node>, node: NodeId) -> Option<Rc<Node>> {
-    let lists = MANUAL.with(|map| entry(&map.borrow(), root));
-    let (slot, _) = lists.into_iter().find(|(_, list)| list.contains(&node))?;
-    slots_in(root).into_iter().find(|found| found.id == slot)
+    let slot = MANUAL.with(|map| {
+        let map = map.borrow();
+        let manual = held(&map, root)?;
+        manual.slots.get(manual.slot_of.get(&node)?)?.0.upgrade()
+    })?;
+    slot.containing_shadow_root().is_some_and(|holder| Rc::ptr_eq(&holder, root)).then_some(slot)
 }
 
 /// This thread has a shadow root.
@@ -100,15 +133,14 @@ pub(crate) fn arm() {
 }
 
 fn touch(root: &Rc<Node>, how: impl FnOnce(&mut Touched)) {
-    TOUCHED.with(|list| {
-        let mut list = list.borrow_mut();
-        let at = match list.iter().position(|t| std::ptr::eq(t.root.as_ptr(), Rc::as_ptr(root))) {
-            Some(at) => at,
-            None => {
-                list.push(Touched { root: Rc::downgrade(root), names: Vec::new(), removed: Vec::new(), fallback: Vec::new(), assigned: Vec::new() });
-                list.len() - 1
-            }
-        };
+    TOUCHED.with(|touches| {
+        let mut touches = touches.borrow_mut();
+        let Touches { list, at } = &mut *touches;
+        // The entry's `Weak` keeps the root's address from being used again.
+        let at = *at.entry(key_of(root)).or_insert_with(|| {
+            list.push(Touched { root: Rc::downgrade(root), ..Touched::default() });
+            list.len() - 1
+        });
         if let Some(touched) = list.get_mut(at) {
             how(touched);
         }
@@ -116,8 +148,8 @@ fn touch(root: &Rc<Node>, how: impl FnOnce(&mut Touched)) {
 }
 
 fn add_name(touched: &mut Touched, name: &str) {
-    if !touched.names.iter().any(|n| n == name) {
-        touched.names.push(name.to_string());
+    if !touched.names.contains(name) {
+        touched.names.insert(name.to_string());
     }
 }
 
@@ -143,7 +175,9 @@ fn note_child(parent: &Rc<Node>, child: &Rc<Node>) {
     }
     if parent.is_slot() {
         if let Some(root) = parent.containing_shadow_root() {
-            touch(&root, |t| t.fallback.push(parent.id));
+            touch(&root, |t| {
+                t.fallback.insert(parent.id);
+            });
         }
     }
 }
@@ -153,8 +187,9 @@ pub(crate) fn note_inserted(parent: &Rc<Node>, child: &Rc<Node>) {
         return;
     }
     note_child(parent, child);
-    if !slots_in(child).is_empty() {
-        if let Some(root) = parent.containing_shadow_root() {
+    // The walk of what came is only for a write inside a shadow tree.
+    if let Some(root) = parent.containing_shadow_root() {
+        if !slots_in(child).is_empty() {
             touch(&root, |_| {});
         }
     }
@@ -166,9 +201,9 @@ pub(crate) fn note_removed(parent: &Rc<Node>, child: &Rc<Node>) {
         return;
     }
     note_child(parent, child);
-    let slots = slots_in(child);
-    if !slots.is_empty() {
-        if let Some(root) = parent.containing_shadow_root() {
+    if let Some(root) = parent.containing_shadow_root() {
+        let slots = slots_in(child);
+        if !slots.is_empty() {
             touch(&root, |t| t.removed.extend(slots.iter().map(|s| s.id)));
         }
     }
@@ -231,35 +266,43 @@ impl Document {
     /// The slots of this document owed a `slotchange` since the last call, each once: in tree order per shadow root, then
     /// those that left it.
     pub fn take_slot_changes(&self) -> Vec<Rc<Node>> {
-        let (mine, others): (Vec<Touched>, Vec<Touched>) = TOUCHED.with(|list| {
-            list.take().into_iter().filter(|t| t.root.strong_count() > 0).partition(|t| {
-                t.root.upgrade().is_some_and(|root| self.get_node(root.id).is_some_and(|node| Rc::ptr_eq(&node, &root)))
-            })
+        let all = TOUCHED.with(|touches| {
+            let mut touches = touches.borrow_mut();
+            touches.at.clear();
+            std::mem::take(&mut touches.list)
         });
-        TOUCHED.with(|list| list.borrow_mut().extend(others));
+        let (mine, mut others): (Vec<Touched>, Vec<Touched>) = all.into_iter().filter(|t| t.root.strong_count() > 0).partition(|t| {
+            t.root.upgrade().is_some_and(|root| self.get_node(root.id).is_some_and(|node| Rc::ptr_eq(&node, &root)))
+        });
+        others.drain(..others.len().saturating_sub(MAX_FOREIGN_TOUCHES));
+        TOUCHED.with(|touches| {
+            let mut touches = touches.borrow_mut();
+            touches.at = others.iter().enumerate().map(|(at, t)| (t.root.as_ptr() as usize, at)).collect();
+            touches.list = others;
+        });
         let mut changed = Vec::new();
         for touched in mine {
             let Some(root) = touched.root.upgrade() else { continue };
-            let before = SEEN.with(|seen| entry(&seen.borrow(), &root));
+            let before = SEEN.with(|seen| take_held(&mut seen.borrow_mut(), &root)).unwrap_or_default();
+            let held: HashMap<NodeId, &[NodeId]> = before.iter().map(|(slot, nodes)| (*slot, nodes.as_slice())).collect();
             let by_name = !is_manual(&root);
-            let held = |id: NodeId| before.iter().find(|(slot, _)| *slot == id).map(|(_, nodes)| nodes.as_slice());
             let now = assignment(&root);
-            let mut names_seen: Vec<&str> = Vec::new();
+            let mut names_seen: HashSet<&str> = HashSet::new();
             for (id, name, nodes) in &now {
-                let first_of_name = !names_seen.contains(&name.as_str());
-                names_seen.push(name);
-                let (known, was) = (held(*id).is_some(), held(*id).unwrap_or(&[]));
+                let first_of_name = names_seen.insert(name);
+                let (known, was) = (held.contains_key(id), held.get(id).copied().unwrap_or(&[]));
                 let owed = was != nodes.as_slice()
                     || touched.assigned.contains(id)
-                    || (by_name && known && first_of_name && touched.names.iter().any(|n| n == name))
+                    || (by_name && known && first_of_name && touched.names.contains(name))
                     || (touched.removed.contains(id) && !was.is_empty())
                     || (touched.fallback.contains(id) && was.is_empty() && nodes.is_empty());
                 if owed {
                     changed.push(*id);
                 }
             }
+            let here: HashSet<NodeId> = now.iter().map(|(id, ..)| *id).collect();
             for (id, was) in &before {
-                if !was.is_empty() && !now.iter().any(|(slot, ..)| slot == id) {
+                if !was.is_empty() && !here.contains(id) {
                     changed.push(*id);
                 }
             }

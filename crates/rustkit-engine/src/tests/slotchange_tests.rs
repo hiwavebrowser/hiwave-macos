@@ -11,8 +11,8 @@ const GAPS: &[(&str, &str)] = &[
     ("declarative", "there is no Element.setHTMLUnsafe()"),
     (
         "an observer made after",
-        "the microtask is queued at the first write once there is a shadow root, not at the first slot that changed, so it can \
-         come before a promise made in between",
+        "the microtask is queued at the first write once there is a shadow root, not at the first slot that changed, so when a \
+         slot did change, its event and the observers' records can come before a promise made in between",
     ),
 ];
 
