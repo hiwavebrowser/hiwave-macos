@@ -1341,6 +1341,10 @@ impl Engine {
             return;
         }
         let _hold = wgate::hold("hover_after_layout");
+        // The page moved under a pointer that was in one of its frames: the frame hears it leave first.
+        if view.pointer_frame.is_some_and(|(node, ..)| view.pointer_capture.is_none() && self.frame_at(id, x, y).map(|t| t.0) != Some(node)) {
+            self.leave_pointer_frame(id, Some((x, y)));
+        }
         self.pointer_moved(id, x, y, true, true);
     }
 
@@ -1381,7 +1385,7 @@ impl Engine {
                 let in_window = viewport_x >= 0.0
                     && viewport_y >= 0.0
                     && viewport_x < layout.dimensions.border_box().width;
-                in_window.then(|| layout.hit_as_root_element(root_element()?, page_point.0, page_point.1))?
+                (in_window || view.pointer_captured).then(|| layout.hit_as_root_element(root_element()?, page_point.0, page_point.1))?
             }
         }
     }
@@ -1525,6 +1529,9 @@ impl Engine {
         let _hold = wgate::hold("click");
         if let Some((node, frame, x, y)) = self.release_frame(id, viewport_x, viewport_y) {
             let mut outcome = self.click_at_point(frame, x, y);
+            if let Some(view) = self.views.get_mut(&frame) {
+                view.pointer_captured = false;
+            }
             if let Some(url) = outcome.navigate.take() {
                 self.navigate_frame(id, node, &url);
             }

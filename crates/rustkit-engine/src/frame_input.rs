@@ -91,7 +91,11 @@ impl Engine {
         for other in others {
             self.close_select_popup(other);
         }
-        to.map(|(_, frame, fx, fy)| (frame, fx, fy))
+        let (_, frame, fx, fy) = to?;
+        if let Some(view) = self.views.get_mut(&frame) {
+            view.pointer_captured = true;
+        }
+        Some((frame, fx, fy))
     }
 
     /// The release of a press: the frame that has the pointer, wherever it is now; with no press, the
@@ -127,8 +131,10 @@ impl Engine {
         if let Some(view) = self.views.get_mut(&id) {
             view.pointer_frame = Some((node, x - fx, y - fy));
         }
-        // The page hears the pointer reach the iframe, and no move in it.
-        self.pointer_moved(id, x, y, true, true);
+        // The page hears the pointer reach the iframe, and no move in it; nothing while a press has it.
+        if captured.is_none() {
+            self.pointer_moved(id, x, y, true, true);
+        }
         self.mouse_move_at_point(frame, fx, fy);
         self.after_frame_input(id);
         true
