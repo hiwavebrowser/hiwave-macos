@@ -130,6 +130,9 @@ mod box_splice_style_tests;
 #[cfg(test)]
 #[path = "tests/button_background_tests.rs"]
 mod button_background_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_label_tests.rs"]
+mod button_label_tests;
 #[cfg(test)]
 #[path = "tests/text_transform_layout_tests.rs"]
 mod text_transform_layout_tests;
@@ -1559,9 +1562,6 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/button_label_tests.rs"]
-mod button_label_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
