@@ -745,6 +745,12 @@ pub fn decode_pixels(bytes: &[u8], max_dimensions: (u32, u32)) -> ImageResult<De
         return Err(ImageError::DecodeError("Unknown image format".into()));
     }
 
+    // Before anything is decoded: a buffer is sized from these.
+    let (width, height) = rustkit_codecs::dimensions(bytes).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+    if width > max_dimensions.0 || height > max_dimensions.1 {
+        return Err(ImageError::TooLarge { width, height });
+    }
+
     // Handle animated GIFs specially
     if format == ImageFormat::Gif {
         return decode_gif(bytes, max_dimensions);
@@ -1148,6 +1154,34 @@ fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PNG of a few bytes whose header declares `width` x `height`.
+    fn png_that_says(width: u32, height: u32) -> Vec<u8> {
+        fn crc(bytes: &[u8]) -> u32 {
+            !bytes.iter().fold(!0u32, |crc, b| {
+                (0..8).fold(crc ^ u32::from(*b), |c, _| if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 })
+            })
+        }
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+            let body = [kind.as_slice(), data].concat();
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(&body);
+            out.extend(crc(&body).to_be_bytes());
+        };
+        chunk(b"IHDR", &[&width.to_be_bytes()[..], &height.to_be_bytes(), &[8, 6, 0, 0, 0]].concat());
+        chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0, 0, 0, 0, 1]);
+        chunk(b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn an_images_size_is_checked_before_it_is_decoded() {
+        for (width, height) in [(1 << 30, 1 << 16), (16_385, 1), (1, 16_385)] {
+            let got = decode_pixels(&png_that_says(width, height), (16_384, 16_384));
+            assert!(matches!(got, Err(ImageError::TooLarge { width: w, height: h }) if (w, h) == (width, height)), "{width}x{height}");
+        }
+    }
 
     #[test]
     fn test_svg_parsing() {

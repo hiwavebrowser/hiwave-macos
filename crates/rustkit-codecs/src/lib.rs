@@ -130,6 +130,33 @@ pub fn detect_format(bytes: &[u8]) -> Option<ImageFormat> {
     None
 }
 
+/// The width and height an image's header declares, before any pixel is decoded or a pixel buffer
+/// is made. For a GIF, the canvas.
+pub fn dimensions(bytes: &[u8]) -> Result<(u32, u32), CodecError> {
+    let decode = |e: &dyn std::fmt::Display| CodecError::Decode(e.to_string());
+    match detect_format(bytes).unwrap_or(ImageFormat::Unknown) {
+        ImageFormat::Png => {
+            let reader = png::Decoder::new(bytes).read_info().map_err(|e| decode(&e))?;
+            Ok(reader.info().size())
+        }
+        ImageFormat::Jpeg => {
+            let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
+            decoder.read_info().map_err(|e| decode(&e))?;
+            let info = decoder.info().ok_or_else(|| CodecError::Decode("Missing JPEG info".into()))?;
+            Ok((u32::from(info.width), u32::from(info.height)))
+        }
+        ImageFormat::WebP => {
+            let decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| decode(&e))?;
+            Ok(decoder.dimensions())
+        }
+        ImageFormat::Gif => {
+            let decoder = gif::DecodeOptions::new().read_info(std::io::Cursor::new(bytes)).map_err(|e| decode(&e))?;
+            Ok((u32::from(decoder.width()), u32::from(decoder.height())))
+        }
+        other => Err(CodecError::Unsupported(other)),
+    }
+}
+
 /// Decode image bytes into RGBA8 (static or animated).
 pub fn decode_any(bytes: &[u8]) -> Result<Decoded, CodecError> {
     let fmt = detect_format(bytes).unwrap_or(ImageFormat::Unknown);
@@ -258,7 +285,15 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<RgbaImage, CodecError> {
     RgbaImage::from_rgba8(width, height, rgba)
 }
 
+/// The most a GIF's frames may take decoded. Each is held whole; a longer animation keeps the
+/// frames that fit.
+const GIF_FRAMES_MAX_BYTES: usize = 1 << 30;
+
 pub fn decode_gif(bytes: &[u8]) -> Result<Vec<Frame>, CodecError> {
+    decode_gif_within(bytes, GIF_FRAMES_MAX_BYTES)
+}
+
+fn decode_gif_within(bytes: &[u8], max_bytes: usize) -> Result<Vec<Frame>, CodecError> {
     let mut opts = gif::DecodeOptions::new();
     opts.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = opts
@@ -266,12 +301,17 @@ pub fn decode_gif(bytes: &[u8]) -> Result<Vec<Frame>, CodecError> {
         .map_err(|e| CodecError::Decode(e.to_string()))?;
 
     let mut frames = Vec::new();
+    let mut held = 0usize;
     while let Some(frame) = decoder
         .read_next_frame()
         .map_err(|e| CodecError::Decode(e.to_string()))?
     {
         let width = frame.width as u32;
         let height = frame.height as u32;
+        held = held.saturating_add(frame.buffer.len());
+        if held > max_bytes && !frames.is_empty() {
+            break;
+        }
         let rgba = frame.buffer.to_vec(); // already RGBA
         let image = RgbaImage::from_rgba8(width, height, rgba)?;
         // Delay is in 1/100s units. Convert to ms, minimum 10ms.
@@ -332,6 +372,36 @@ mod tests {
     fn test_detect_format_gif() {
         let bytes = b"GIF89a....";
         assert_eq!(detect_format(bytes), Some(ImageFormat::Gif));
+    }
+
+    #[test]
+    fn dimensions_come_from_the_header() {
+        let png = encode_png(3, 2, &[9; 24]).unwrap();
+        assert_eq!(dimensions(&png).unwrap(), (3, 2));
+        let gif = two_frame_gif();
+        assert_eq!(dimensions(&gif).unwrap(), (2, 2));
+        assert!(dimensions(b"GIF89a").is_err());
+        assert!(dimensions(b"BM").is_err());
+    }
+
+    fn two_frame_gif() -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = gif::Encoder::new(&mut out, 2, 2, &[]).unwrap();
+            for shade in [10u8, 200] {
+                let mut pixels = [shade, shade, shade, 255].repeat(4);
+                encoder.write_frame(&gif::Frame::from_rgba(2, 2, &mut pixels)).unwrap();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_gif_keeps_the_frames_that_fit() {
+        let gif = two_frame_gif();
+        assert_eq!(decode_gif_within(&gif, 32).unwrap().len(), 2);
+        assert_eq!(decode_gif_within(&gif, 31).unwrap().len(), 1);
+        assert_eq!(decode_gif_within(&gif, 1).unwrap().len(), 1, "the first frame always");
     }
 
     #[test]
