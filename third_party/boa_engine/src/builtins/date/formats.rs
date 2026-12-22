@@ -333,9 +333,13 @@ pub(super) fn parse(text: &[u16], hooks: &dyn HostHooks) -> Option<i64> {
     let value = match zone.hour {
         None => utc_t(local, hooks),
         Some(hours) => {
-            // Up to nine digits of hours: V8 counts the seconds in 32 bits, and more than 31 bits of them are no offset.
+            // Up to nine digits of hours: V8 counts the seconds in 32 bits, and more than 30 bits of them (Chrome's small
+            // integers) are no offset.
             let seconds = (hours as u32).wrapping_mul(3600).wrapping_add(zone.minute.unwrap_or(0) as u32 * 60);
-            let offset = f64::from(i32::try_from(seconds).ok()?) * 1000.0;
+            if seconds >= 1 << 30 {
+                return None;
+            }
+            let offset = f64::from(seconds) * 1000.0;
             if zone.negative { local + offset } else { local - offset }
         }
     };
