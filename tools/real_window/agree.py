@@ -314,7 +314,7 @@ class Agree(driver.Driver):
         end = time.time() + 25
         while time.time() < end:
             code, self.window = self.hw("window", self.app.proc.pid)
-            if code == 0 and self.now_shows(c) != "blank":
+            if code == 0 and self.window["w"] >= 600 and self.now_shows(c) != "blank":
                 time.sleep(1.5)
                 self.hw("activate", self.app.proc.pid)
                 return True

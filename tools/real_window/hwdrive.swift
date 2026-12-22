@@ -142,6 +142,9 @@ func mouse(_ type: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
     if [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(type) {
         e?.setIntegerValueField(.mouseEventClickState, value: clicks)
     }
+    // No modifiers, as for `type`: after a `key ... ctrl` the session's flags still said Control, and Chrome opened its
+    // context menu on a plain click (2026-12-21).
+    e?.flags = []
     post(e)
 }
 
@@ -283,6 +286,7 @@ func runWheel(_ pid: pid_t, _ p: CGPoint, _ plan: [WheelStep], dry: Bool) -> Nev
         let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                         wheel1: Int32(dy), wheel2: 0, wheel3: 0)
         e?.location = p  // pinned: the wheel goes to the point, wherever the cursor is
+        e?.flags = []    // a leftover Control would make it a zoom
         e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phaseValue[phase] ?? 0)
         e?.post(tap: .cghidEventTap)
@@ -580,6 +584,7 @@ case "scroll":
     mouse(.mouseMoved, p)
     let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                     wheel1: Int32(num(args[5])), wheel2: Int32(num(args[4])), wheel3: 0)
+    e?.flags = []
     post(e)
     emit(["scrolled": [num(args[4]), num(args[5])], "at": [p.x, p.y]])
 

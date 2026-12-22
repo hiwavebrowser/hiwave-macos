@@ -42,6 +42,14 @@ def run(*argv):
     return p.returncode, json.loads(p.stdout.strip().splitlines()[-1])
 
 
+def test_every_mouse_and_wheel_event_clears_the_modifiers_a_shortcut_left():
+    src = SWIFT.read_text()
+    made = [src[m:] for m in range(len(src)) if src.startswith(("CGEvent(mouseEventSource", "CGEvent(scrollWheelEvent2Source"), m)]
+    assert len(made) == 3, len(made)
+    for body in made:
+        assert "flags = []" in body[:body.index("post(")], body[:120]
+
+
 def test_the_wheel_plan_is_a_steady_phased_gesture():
     if cannot_build():
         return
