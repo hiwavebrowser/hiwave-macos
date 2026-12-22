@@ -172,6 +172,98 @@
    "run": "localStorage.setItem('a','1');var i=document.createElement('iframe');document.body.appendChild(i);i.contentWindow.localStorage.setItem('b','2');window.got=i.contentWindow.localStorage.getItem('a')+' '+localStorage.getItem('b');window.i=i",
    "read": "got+' '+i.contentWindow.localStorage.getItem('b')",
    "expect": "1 2 2"
+  },
+  {
+   "name": "images a page adds to a blank frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};put(f.contentDocument,'/i.png?a','ok');put(f.contentDocument,'/none.png','none')</script>",
+   "read": "log.slice().sort().join(', ')",
+   "routes": {
+    "/i.png": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ],
+    "/c.html": "<!doctype html><meta charset=utf-8><body><p>c",
+    "/i.png?a": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ]
+   },
+   "wait": 500,
+   "expect": "none error, ok load 1"
+  },
+  {
+   "name": "images a page adds to a blank frame later",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};</script>",
+   "read": "log.slice().sort().join(', ')",
+   "routes": {
+    "/i.png": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ],
+    "/c.html": "<!doctype html><meta charset=utf-8><body><p>c",
+    "/i.png?b": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ]
+   },
+   "wait": 500,
+   "run": "put(f.contentDocument,'/i.png?b','ok');put(f.contentDocument,'/none.png','none')",
+   "expect": "none error, ok load 1"
+  },
+  {
+   "name": "images a page adds to a frame's document",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};</script>",
+   "read": "log.slice().sort().join(', ')",
+   "routes": {
+    "/i.png": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ],
+    "/c.html": "<!doctype html><meta charset=utf-8><body><p>c",
+    "/i.png?c": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ]
+   },
+   "wait": 500,
+   "run": "put(f.contentDocument,'/i.png?c','ok');put(f.contentDocument,'/none.png','none')",
+   "expect": "none error, ok load 1"
+  },
+  {
+   "name": "images in a blank frame made by script",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};var f=document.createElement('iframe');f.id='f';document.body.appendChild(f);put(f.contentDocument,'/i.png?d','ok');put(f.contentDocument,'/none.png','none')</script>",
+   "read": "log.slice().sort().join(', ')",
+   "routes": {
+    "/i.png": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ],
+    "/c.html": "<!doctype html><meta charset=utf-8><body><p>c",
+    "/i.png?d": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ]
+   },
+   "wait": 500,
+   "expect": "none error, ok load 1"
+  },
+  {
+   "name": "images in a hidden blank frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f style='display:none'></iframe><script>log=[];function put(d,src,name){var i=d.createElement('img');i.onload=function(){log.push(name+' load '+i.naturalWidth)};i.onerror=function(){log.push(name+' error')};i.src=src;d.body.appendChild(i)};put(f.contentDocument,'/i.png?e','ok');put(f.contentDocument,'/none.png','none')</script>",
+   "read": "log.slice().sort().join(', ')",
+   "routes": {
+    "/i.png": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ],
+    "/c.html": "<!doctype html><meta charset=utf-8><body><p>c",
+    "/i.png?e": [
+     "image/png",
+     "hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+    ]
+   },
+   "wait": 500,
+   "expect": "none error, ok load 1"
   }
  ],
  "chrome": "148.0.7778.216"
