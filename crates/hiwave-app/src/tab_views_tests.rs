@@ -879,7 +879,7 @@ fn a_post_for_a_new_tab_is_sent_once_through_the_app_path() {
 
 /// A server that is two sites, `127.0.0.1` and `localhost`: `/set` sets a Strict and a Lax cookie, `/open` has a
 /// link to a new tab at the first site's `/echo`, and `/echo`'s requests are listed by the cookies they carry.
-fn cookie_server() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+fn two_site_server() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().unwrap().port();
@@ -935,7 +935,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
         for per_tab in [false, true] {
             for case in ["workspace", "copy", "select", "menu link", "typed"] {
                 let what = format!("{mode:?} per_tab={per_tab} {case}");
-                let (port, seen) = cookie_server();
+                let (port, seen) = two_site_server();
                 let (ours, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
                 let (state, _dir) = crate::internal_nav_tests::state_with_tab(&format!("{other}/open"));
                 let a = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab a");
