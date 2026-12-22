@@ -412,8 +412,9 @@
   },
   {
    "name": "a date's own string",
-   "js": "var d = new Date(2024, 2, 10, 5, 6, 7); [d.toString(), d.toUTCString(), d.toISOString(), d.toDateString()].map(s => Date.parse(s) - d).slice(0, 3).join()",
+   "js": "var d = new Date(2024, 5, 15, 5, 6, 7); [d.toString(), d.toUTCString(), d.toISOString(), d.toDateString()].map(s => Date.parse(s) - d).slice(0, 3).join()",
    "chrome": "0,0,0"
   }
- ]
+ ],
+ "chrome_version": "148.0.7778.216"
 }
