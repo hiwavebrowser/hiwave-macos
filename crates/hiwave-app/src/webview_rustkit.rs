@@ -2165,6 +2165,11 @@ impl RustKitView {
         *self.dialog.borrow_mut() = Some((request, reply));
     }
 
+    /// Ask the page whether it may be left; `None` when it has nothing that hears `beforeunload`.
+    pub fn ask_to_leave(&self, reload: bool) -> Option<tokio::sync::oneshot::Receiver<bool>> {
+        self.content.as_ref().filter(|page| page.hears_leaving()).map(|page| page.ask_to_leave(reload))
+    }
+
     /// DIALOGS: the page's dialog the window has not shown, while the page
     /// still waits on it (one it gave up on is dropped here).
     pub fn take_dialog(&self) -> Option<(DialogRequest, DialogReply)> {

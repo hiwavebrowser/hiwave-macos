@@ -135,7 +135,7 @@ pub(crate) fn answer(kind: DialogKind, first: bool, field: Option<String>) -> Di
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use sheet::pump;
+pub(crate) use sheet::{pump, shows};
 
 #[cfg(target_os = "macos")]
 // objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this
@@ -253,6 +253,12 @@ mod sheet {
             None if leaving => reply.answer(DialogAnswer::Accept),
             None => reply.answer(DialogAnswer::Dismiss),
         }
+    }
+
+    /// Whether a dialog of `view`'s page is on the screen.
+    pub(crate) fn shows(view: &RustKitView) -> bool {
+        let host = view.host_view();
+        SHOWN.with(|shown| shown.borrow().iter().any(|s| s.host == host))
     }
 
     fn finish() {

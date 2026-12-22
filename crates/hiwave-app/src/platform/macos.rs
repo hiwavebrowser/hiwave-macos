@@ -23,6 +23,8 @@ use tracing::debug;
 pub mod menu_ids {
     pub const NEW_TAB: &str = "new_tab";
     pub const CLOSE_TAB: &str = "close_tab";
+    /// Not the system's Quit, which ends the process without asking the pages.
+    pub const QUIT: &str = "quit";
     pub const RELOAD: &str = "reload";
     pub const FIND: &str = "find";
     pub const COMMAND_PALETTE: &str = "command_palette";
@@ -103,7 +105,12 @@ impl MacOSPlatform {
             .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add separator: {}", e)))?;
 
         app_menu
-            .append(&PredefinedMenuItem::quit(None))
+            .append(&MenuItem::with_id(
+                menu_ids::QUIT,
+                "Quit HiWave",
+                true,
+                Some(Accelerator::new(Some(Modifiers::META), Code::KeyQ)),
+            ))
             .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add Quit: {}", e)))?;
 
         menu.append(&app_menu)

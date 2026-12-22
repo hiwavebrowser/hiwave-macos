@@ -73,6 +73,8 @@ mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
 mod chrome_state;
+#[cfg(target_os = "macos")]
+mod leave_gate;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
@@ -195,6 +197,12 @@ enum NavOutcome {
 #[allow(dead_code)]
 enum UserEvent {
     Navigate(String, NavInitiator),
+    /// Close a tab, delete a workspace (ids as the chrome sent them) or quit, once no page objects.
+    CloseTab(String),
+    DeleteWorkspace(String),
+    Quit,
+    /// What waited for a page's "Leave site?" (`leave_gate`) and may go ahead now.
+    Left(Box<UserEvent>),
     ShowSelectedTab(u64),
     PersistTabSelection(u64),
     GoBack,
@@ -1290,6 +1298,10 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
         },
         // The command already made the tab (`handle_execute_command`).
         "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
+        "close_tab" => match result["tab_id"].as_str() {
+            Some(id) => vec![UserEvent::CloseTab(id.to_string())],
+            None => vec![],
+        },
         "reload" => vec![UserEvent::Reload],
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
@@ -1348,16 +1360,9 @@ fn handle_chrome_ipc(
                     let _ = chrome_proxy.send_event(UserEvent::NewTab);
                 }
             }
-            IpcMessage::CloseTab { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Close tab response: {}", ipc_log_shape(body, &response));
-                if let ipc::IpcResponse::Success { data } = response {
-                    if let Some(id) = data["next_tab"].as_u64() {
-                        let _ = chrome_proxy.send_event(UserEvent::ShowSelectedTab(id));
-                    }
-                }
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
+            // On the window loop, where the page can be asked first.
+            IpcMessage::CloseTab { id } => {
+                let _ = chrome_proxy.send_event(UserEvent::CloseTab(id.clone()));
             }
             IpcMessage::ActivateTab { ref id } => {
                 let selected = id.parse::<u64>().ok();
@@ -1434,11 +1439,8 @@ fn handle_chrome_ipc(
                     }
                 }
             }
-            IpcMessage::DeleteWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Delete workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+            IpcMessage::DeleteWorkspace { id } => {
+                let _ = chrome_proxy.send_event(UserEvent::DeleteWorkspace(id.clone()));
             }
             IpcMessage::RenameWorkspace { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1964,6 +1966,84 @@ fn chrome_loading(chrome: &impl ChromeUi, loading: bool) {
 /// chrome: no top-level `const`/`let`/`class`.
 #[cfg(target_os = "macos")]
 const CLOSE_ACTIVE_TAB_JS: &str = "(function () { var activeTab = document.querySelector('.tab.active'); if (activeTab) { sendIpc('close_tab', { id: activeTab.dataset.id }); } })();";
+
+/// Save what a session leaves behind, before the loop exits.
+fn quit(state: &Arc<Mutex<AppState>>) {
+    info!("Shutting down...");
+    if let Ok(s) = state.lock() {
+        // Track session end
+        let session_duration = s.session_start_time.elapsed().as_secs() as i64;
+        if let Err(e) = s.analytics.track_session_end(session_duration) {
+            error!("Failed to track session end: {}", e);
+        }
+
+        if let Err(e) = s.save_workspace_state() {
+            error!("Failed to persist workspace state: {}", e);
+        }
+    }
+    // The frame log's last lines (a scroll right before closing); waits at
+    // most 200 ms.
+    rustkit_engine::flush_frame_log_on_exit();
+    #[cfg(target_os = "macos")]
+    webview_rustkit::flush_cookie_profile_on_exit();
+}
+
+/// Whether `to` names a place in the document at `from`.
+fn only_fragment_differs(from: Option<url::Url>, to: &str) -> bool {
+    let (Some(mut from), Ok(mut to)) = (from, url::Url::parse(to)) else { return false };
+    if to.fragment().is_none() {
+        return false;
+    }
+    from.set_fragment(None);
+    to.set_fragment(None);
+    from == to
+}
+
+/// The pages `event` would end, asked whether they may be left; `None` when it ends none. An empty list: nobody
+/// objects. Switching tabs is not here: with one shared view it replaces the page without a question.
+#[cfg(target_os = "macos")]
+fn pages_to_ask(
+    event: &UserEvent,
+    views: &tab_views::TabViews,
+    content: &Arc<UnifiedContentWebView>,
+    state: &Arc<Mutex<AppState>>,
+) -> Option<Vec<tokio::sync::oneshot::Receiver<bool>>> {
+    let ask = |content: &UnifiedContentWebView, reload: bool| {
+        let UnifiedContentWebView::RustKit(view) = content;
+        view.ask_to_leave(reload)
+    };
+    // The page of tab `id`: the shown one, or, with a view per tab, one behind it.
+    let active = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
+    let of_tab = |id: hiwave_core::types::TabId| {
+        if active == Some(id) {
+            return ask(content, false);
+        }
+        views.background().into_iter().find(|(tab, _)| *tab == id).and_then(|(_, view)| ask(&view, false))
+    };
+    let UnifiedContentWebView::RustKit(shown) = &**content;
+    match event {
+        // Another place in the same document.
+        UserEvent::Navigate(url, _) if only_fragment_differs(webview::IWebContent::get_url(shown), url) => None,
+        UserEvent::GoBack if !webview::IWebContent::can_go_back(shown) => None,
+        UserEvent::GoForward if !webview::IWebContent::can_go_forward(shown) => None,
+        UserEvent::Navigate(..) | UserEvent::GoBack | UserEvent::GoForward => Some(ask(content, false).into_iter().collect()),
+        UserEvent::Reload => Some(ask(content, true).into_iter().collect()),
+        UserEvent::CloseTab(id) => {
+            let id = hiwave_core::types::TabId(id.parse().ok()?);
+            Some(of_tab(id).into_iter().collect())
+        }
+        UserEvent::DeleteWorkspace(id) => {
+            let id = hiwave_core::types::WorkspaceId(id.parse().ok()?);
+            let tabs: Vec<_> = state.lock().ok()?.shell.list_tabs(Some(id)).iter().map(|t| t.id).collect();
+            Some(tabs.into_iter().filter_map(of_tab).collect())
+        }
+        UserEvent::Quit => {
+            let behind = views.background();
+            Some(ask(content, false).into_iter().chain(behind.iter().filter_map(|(_, view)| ask(view, false))).collect())
+        }
+        _ => None,
+    }
+}
 
 /// Cmd+W: ask the chrome to close its active tab (`CLOSE_ACTIVE_TAB_JS`).
 #[cfg(target_os = "macos")]
@@ -3819,6 +3899,8 @@ fn main() {
     };
     // When the content page's next timer is due. The loop sleeps until
     // input otherwise, and a sleeping loop runs no timers.
+    #[cfg(target_os = "macos")]
+    let mut leave_gate = leave_gate::LeaveGate::<UserEvent>::new();
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
     // The Inspector's native path for RustKit content: picking, the
     // selection and the console's place.
@@ -4088,25 +4170,8 @@ fn main() {
                 ..
             } => {
                 if window_id == main_window_id {
-                    // Main window close - save state and exit
-                    info!("Main window close requested, shutting down...");
-                    if let Ok(s) = state_for_events.lock() {
-                        // Track session end
-                        let session_duration = s.session_start_time.elapsed().as_secs() as i64;
-                        if let Err(e) = s.analytics.track_session_end(session_duration) {
-                            error!("Failed to track session end: {}", e);
-                        }
-
-                        if let Err(e) = s.save_workspace_state() {
-                            error!("Failed to persist workspace state: {}", e);
-                        }
-                    }
-                    // The frame log's last lines (a scroll right before closing); waits at
-                    // most 200 ms.
-                    rustkit_engine::flush_frame_log_on_exit();
-                    #[cfg(target_os = "macos")]
-                    webview_rustkit::flush_cookie_profile_on_exit();
-                    *control_flow = ControlFlow::Exit;
+                    info!("Main window close requested");
+                    let _ = proxy.send_event(UserEvent::Quit);
                 } else {
                     // Secondary window close (settings, vault) - just hide it
                     info!("Secondary window close requested, hiding...");
@@ -4467,6 +4532,36 @@ fn main() {
                         page_dialog::pump(view, &dialog_wake);
                     }
                 }
+                // What waits for a page's "Leave site?".
+                if leave_gate.waiting() {
+                    let mut question = false;
+                    let behind = tab_views.borrow().background();
+                    for content in behind.iter().map(|(_, view)| view).chain([&content_for_events]) {
+                        let UnifiedContentWebView::RustKit(ref view) = **content;
+                        view.process_events();
+                        page_dialog::pump(view, &dialog_wake);
+                        question |= page_dialog::shows(view);
+                    }
+                    let now = std::time::Instant::now();
+                    match leave_gate.poll(now, question) {
+                        Some(leave_gate::Outcome::Go(event)) => {
+                            let _ = proxy.send_event(UserEvent::Left(Box::new(event)));
+                        }
+                        Some(leave_gate::Outcome::Stay(_)) => {
+                            info!("The user stays on the page");
+                            // The address bar may show where the page would have gone.
+                            let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
+                            if let Some(url) = webview::IWebContent::get_url(view) {
+                                chrome_url(&*chrome_for_events, url.as_str());
+                            }
+                        }
+                        // The answer does not wake this loop.
+                        None => {
+                            let next = now + std::time::Duration::from_millis(15);
+                            live_wake.set(Some(live_wake.get().map_or(next, |at| at.min(next))));
+                        }
+                    }
+                }
                 // MULTI-VIEW-TABS: the shown tab's find bar follows its
                 // page's answer; a hidden tab's answer is kept for it.
                 if tab_views.borrow().per_tab() {
@@ -4494,7 +4589,54 @@ fn main() {
                 }
             }
             Event::UserEvent(user_event) => {
+                #[cfg(target_os = "macos")]
+                let user_event = match user_event {
+                    UserEvent::Left(event) => *event,
+                    event => {
+                        let asked = pages_to_ask(&event, &tab_views.borrow(), &content_for_events, &state_for_events);
+                        match asked {
+                            // Not about leaving a page: whatever waits goes on waiting.
+                            None => event,
+                            Some(answers) => {
+                                let now = std::time::Instant::now();
+                                match leave_gate.admit(event, answers, now) {
+                                    Some(event) => event,
+                                    None => {
+                                        live_wake.set(Some(now));
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
                 match user_event {
+                    UserEvent::Left(event) => {
+                        let _ = proxy.send_event(*event);
+                    }
+                    UserEvent::CloseTab(id) => {
+                        let response = ipc::commands::handle_message(&state_for_events, ipc::IpcMessage::CloseTab { id });
+                        let next = match &response {
+                            ipc::IpcResponse::Success { data } => data["next_tab"].as_u64(),
+                            _ => None,
+                        };
+                        info!(ok = matches!(response, ipc::IpcResponse::Success { .. }), ?next, "Close tab");
+                        if let Some(id) = next {
+                            let _ = proxy.send_event(UserEvent::ShowSelectedTab(id));
+                        }
+                        let _ = proxy.send_event(UserEvent::SyncTabs);
+                        let _ = proxy.send_event(UserEvent::SyncWorkspaces);
+                    }
+                    UserEvent::DeleteWorkspace(id) => {
+                        let response = ipc::commands::handle_message(&state_for_events, ipc::IpcMessage::DeleteWorkspace { id });
+                        info!(ok = matches!(response, ipc::IpcResponse::Success { .. }), "Delete workspace");
+                        let _ = proxy.send_event(UserEvent::SyncWorkspaces);
+                        let _ = proxy.send_event(UserEvent::SyncTabs);
+                    }
+                    UserEvent::Quit => {
+                        quit(&state_for_events);
+                        *control_flow = ControlFlow::Exit;
+                    }
                     UserEvent::Navigate(url, initiator) => {
                         #[cfg(target_os = "macos")]
                         on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
@@ -6606,6 +6748,9 @@ fn main() {
                 id if id == menu_ids::NEW_TAB => {
                     // Send create_tab IPC to properly create tab in shell and sync
                     let _ = chrome_for_events.eval("sendIpc('create_tab');");
+                }
+                id if id == menu_ids::QUIT => {
+                    let _ = proxy.send_event(UserEvent::Quit);
                 }
                 id if id == menu_ids::CLOSE_TAB => {
                     close_active_tab(&chrome_for_events);

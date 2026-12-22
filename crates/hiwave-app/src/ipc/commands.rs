@@ -889,21 +889,11 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
             _ => None,
         },
         "close_tab" => {
-            // Close the active tab
-            let mut state = state.lock().unwrap();
-            if let Some(tab) = state.shell.get_active_tab() {
-                let tab_id = tab.id;
-                let _ = state.close_tab(tab_id);
-                if let Err(e) = state.save_workspace_state() {
-                    warn!("Failed to persist workspace state: {}", e);
-                }
-                Some(serde_json::json!({
-                    "action": "tab_closed",
-                    "tab_id": tab_id.0.to_string()
-                }))
-            } else {
-                None
-            }
+            // The window closes it, once its page has been asked.
+            let state = state.lock().unwrap();
+            state.shell.get_active_tab().map(|tab| {
+                serde_json::json!({ "action": "close_tab", "tab_id": tab.id.0.to_string() })
+            })
         }
         "new_workspace" => {
             let mut state = state.lock().unwrap();
