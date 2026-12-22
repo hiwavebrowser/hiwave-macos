@@ -534,6 +534,7 @@ impl Engine {
         .await;
         let parked = script_net::take_parked_deliveries();
         let handed = script_net::take_handed_requests();
+        let handed_streams = script_net::take_handed_streams();
         if let Some(view) = self.views.get_mut(&id) {
             for delivery in parked {
                 view.live_requests
@@ -541,6 +542,7 @@ impl Engine {
             }
             // The timer horizon's requests still out (LOAD-WAITS-ON-TIMER-BEACONS).
             view.live_requests.extend(handed);
+            view.event_streams.extend(handed_streams);
         }
         if let Some(view) = self.views.get_mut(&id) {
             log.append(&mut view.script_log);
@@ -609,7 +611,7 @@ impl Engine {
     pub(crate) fn send_leaving_requests(
         &mut self,
         id: EngineViewId,
-        queued: Vec<rustkit_bindings::NetRequest>,
+        mut queued: Vec<rustkit_bindings::NetRequest>,
         policy: &Option<Arc<FetchPolicy>>,
         loader: &Arc<ResourceLoader>,
         inspector: &Arc<Inspector>,
@@ -622,12 +624,15 @@ impl Engine {
             return;
         }
         if nav_cancel::cancelled(watch) {
+            // A stream nobody will hear is not opened.
+            queued.retain(|r| !r.is_event_stream());
             let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
             let sent = script_net::send_for_leaving_page(policy, loader, queued, deadline, inspector);
             debug!(sent, "The page left with requests out: sent, unanswered");
             return;
         }
         let Some(view) = self.views.get_mut(&id) else { return };
+        event_streams::take_streams(&mut queued, policy, loader, inspector, &mut view.event_streams);
         let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
         for request in queued {
             let out = view.live_requests.len();

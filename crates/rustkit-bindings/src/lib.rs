@@ -50,7 +50,7 @@ pub(crate) fn note_location(url: &str, replace: bool) {
 mod net_bridge;
 pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
-pub use net_bridge::{NetDelivery, NetRequest};
+pub use net_bridge::{NetDelivery, NetRequest, StreamItem};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
 #[cfg(test)]
 mod net_bridge_tests;
@@ -76,6 +76,8 @@ mod web_mse_tests;
 mod dnd_tests;
 #[cfg(test)]
 mod web_beacon_tests;
+#[cfg(test)]
+mod web_event_source_tests;
 #[cfg(test)]
 mod web_blob_tests;
 #[cfg(test)]

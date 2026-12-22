@@ -29,6 +29,7 @@ use rustkit_net::{CredentialsMode, RedirectMode, Request, RequestDestination, Re
 use tracing::debug;
 use url::Url;
 
+use crate::event_streams::{take_streams, EventStream};
 use crate::inspector::{self, FailureStage, Inspector, ResourceType};
 
 /// What the page sees for every refusal and every failure.
@@ -98,16 +99,24 @@ thread_local! {
     /// the horizon ran out (LOAD-WAITS-ON-TIMER-BEACONS). Still running: the load hands them to
     /// the live loop, which answers them as it does its own.
     static HANDED: std::cell::RefCell<Vec<LiveRequest>> = std::cell::RefCell::new(Vec::new());
+    /// Event streams the load's scripts opened. Connected at once, as in Chrome, and heard by the
+    /// live loop: no load waits for a stream.
+    static HANDED_STREAMS: std::cell::RefCell<Vec<EventStream>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn clear_parked_deliveries() {
     PARKED.with(|parked| parked.borrow_mut().clear());
     HANDED.with(|handed| handed.borrow_mut().clear());
+    HANDED_STREAMS.with(|handed| handed.borrow_mut().clear());
 }
 
 /// The horizon's requests still out, for the view's live requests.
 pub(crate) fn take_handed_requests() -> Vec<LiveRequest> {
     HANDED.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
+}
+
+pub(crate) fn take_handed_streams() -> Vec<EventStream> {
+    HANDED_STREAMS.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
 }
 
 pub(crate) fn take_parked_deliveries() -> Vec<(u64, NetDelivery)> {
@@ -186,10 +195,15 @@ async fn pump_with(
         if tokio::time::Instant::now() >= deadline {
             break;
         }
-        let Ok(requests) = catch_unwind(AssertUnwindSafe(|| bindings.take_net_requests())) else {
+        let Ok(mut requests) = catch_unwind(AssertUnwindSafe(|| bindings.take_net_requests())) else {
             out.poisoned = true;
             return out;
         };
+        if let Some((policy, loader)) = live {
+            HANDED_STREAMS.with(|streams| take_streams(&mut requests, policy, loader, inspector, &mut streams.borrow_mut()));
+        }
+        // Nobody to hear one: it stays connecting.
+        requests.retain(|r| !r.is_event_stream());
         if requests.is_empty() {
             return out;
         }
@@ -379,7 +393,7 @@ fn net_runtime() -> Option<&'static tokio::runtime::Handle> {
 /// A task on the network runtime, aborted when its page side is dropped (a
 /// navigation cleared the live requests, or the view closed). Abort is
 /// cooperative: a task that already finished has written its record.
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+pub(crate) struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -419,6 +433,40 @@ where
         let _task = task;
         outcome.await.ok()
     }))
+}
+
+/// Runs `work` on the network runtime until it ends or the handle is dropped; `None` without one.
+pub(crate) fn spawn_net_task(work: impl Future<Output = ()> + Send + 'static) -> Option<AbortOnDrop<()>> {
+    net_runtime().map(|net| AbortOnDrop(net.spawn(DiagContext::new(work))))
+}
+
+/// One connection of an event stream, recorded as a request is.
+pub(crate) struct StreamRequest {
+    pub script_request: ScriptRequest,
+    guard: Option<inspector::RequestGuard>,
+    method: String,
+    url: String,
+}
+
+/// `None` when the request is malformed.
+pub(crate) fn begin_stream(request: &NetRequest, inspector: &Arc<Inspector>) -> Option<StreamRequest> {
+    let deadline = tokio::time::Instant::now() + rustkit_net::policy::EVENT_STREAM_HEAD_TIMEOUT;
+    let Started { script_request, guard, method, url, .. } = begin(request, inspector, deadline).ok()?;
+    Some(StreamRequest { script_request, guard, method, url })
+}
+
+impl StreamRequest {
+    /// Its head came back.
+    pub fn answered(self, status: u16, mime: Option<&str>) {
+        log_request(&self.method, &self.url, &status.to_string(), "stream");
+        if let Some(guard) = self.guard {
+            guard.response(status, mime, None, None, false);
+        }
+    }
+
+    pub fn denied(self, denial: &rustkit_net::policy::Denial) {
+        let _ = denied(0, &self.method, &self.url, self.guard, denial);
+    }
 }
 
 /// Runs `inner` with the page's diagnostic nav id (and, in tests, the
@@ -779,6 +827,7 @@ fn begin(request: &NetRequest, inspector: &Arc<Inspector>, deadline: tokio::time
     let url = if log_net { script_request.url.to_string() } else { String::new() };
     let (resource_type, initiator) = match script_request.destination {
         RequestDestination::Xhr => (ResourceType::Xhr, "xhr"),
+        RequestDestination::Fetch if request.is_event_stream() => (ResourceType::Other, "eventsource"),
         RequestDestination::Fetch => (ResourceType::Fetch, "fetch"),
         _ => (ResourceType::Other, "script"),
     };
@@ -914,7 +963,7 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
     };
     let destination = match request.destination.as_str() {
         "xhr" => RequestDestination::Xhr,
-        "fetch" => RequestDestination::Fetch,
+        "fetch" | "eventsource" => RequestDestination::Fetch,
         // A dedicated worker's script and the scripts it imports: script requests to the policy, which
         // checks them as it checks a module script (the page side checks the importScripts MIME type).
         "worker" | "script" => RequestDestination::Script,

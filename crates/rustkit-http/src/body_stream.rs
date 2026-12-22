@@ -45,6 +45,8 @@ impl Write for Out {
 
 enum Source {
     Empty,
+    /// A body already in hand.
+    Held(Bytes),
     H1 { reader: Box<dyn AsyncBufRead + Send + Unpin>, framing: Framing },
     H2(h2::RecvStream),
 }
@@ -91,6 +93,11 @@ impl std::fmt::Debug for BodyStream {
 impl BodyStream {
     pub(crate) fn empty() -> Self {
         BodyStream { source: Source::Empty, decoder: Decoder::Identity, done: true, max_whole: None }
+    }
+
+    /// A body already whole (a `data:` URL's), read through the same interface.
+    pub fn held(bytes: Bytes) -> Self {
+        BodyStream { source: Source::Held(bytes), decoder: Decoder::Identity, done: false, max_whole: None }
     }
 
     /// The body after an HTTP/1.1 head. `headers` lose what described the encoded bytes.
@@ -140,6 +147,11 @@ impl Source {
     async fn read(&mut self) -> Result<Option<Bytes>, HttpError> {
         match self {
             Source::Empty => Ok(None),
+            Source::Held(bytes) => {
+                let bytes = std::mem::take(bytes);
+                *self = Source::Empty;
+                Ok(Some(bytes))
+            }
             Source::H1 { reader, framing } => framing.read(reader).await,
             Source::H2(recv) => match recv.data().await {
                 None => Ok(None),

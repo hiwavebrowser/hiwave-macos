@@ -11,9 +11,9 @@
 //! Deliberate limits (stated, not half-built): only a request to the page's
 //! own origin sends and keeps cookies (unless it asked for `omit`); a
 //! cross-origin one carries none, whatever its `credentials`, though CORS is
-//! still checked as if the page had asked for credentials. Responses arrive
-//! whole (no streaming bodies), and `WebSocket`/`EventSource`/`sendBeacon`
-//! are out of scope.
+//! still checked as if the page had asked for credentials. A fetch()/XHR
+//! response arrives whole; only an event stream
+//! ([`FetchPolicy::open_event_stream`]) is read as it comes.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method};
-use rustkit_http::{fetch_site, AddressPolicy};
+use rustkit_http::{fetch_site, AddressPolicy, BodyStream};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -106,6 +106,29 @@ pub enum ResponseKind {
     OpaqueRedirect,
 }
 
+/// How a request goes out and its body comes back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exchange {
+    /// fetch(), XHR, module scripts: the whole body with the response.
+    Whole,
+    /// `EventSource`: the body as it arrives. The headers are the browser's own (`Last-Event-ID`,
+    /// `Cache-Control`), so none of them asks for a preflight (Fetch: no unsafe-request flag).
+    EventStream,
+}
+
+/// An event stream that answered and passed the policy. Its place among the page's open streams is
+/// free again when this drops, and its connection closed.
+pub struct OpenEventStream {
+    /// The head; `body` is empty.
+    pub response: ScriptResponse,
+    pub body: BodyStream,
+    _slot: tokio::sync::OwnedSemaphorePermit,
+}
+
+/// How long an event stream's server may take to answer with its head. Far longer than a fetch: many
+/// servers send no head before their first event. Chrome 148 waits as long as the connection lives.
+pub const EVENT_STREAM_HEAD_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// The script-visible result.
 #[derive(Debug, Clone)]
 pub struct ScriptResponse {
@@ -183,6 +206,8 @@ pub struct FetchLimits {
     pub max_header_bytes: usize,
     pub max_in_flight_per_origin: usize,
     pub max_in_flight_per_page: usize,
+    /// Event streams open at once (they hold no in-flight slot).
+    pub max_event_streams_per_page: usize,
     /// REQUEST-CAP: the script requests a page (its frames included) may start at once: a token
     /// bucket this full at the start. Was `max_total_requests`, a cap for the page's whole life.
     pub max_request_burst: usize,
@@ -206,6 +231,7 @@ impl Default for FetchLimits {
             max_header_bytes: 16 * 1024,
             max_in_flight_per_origin: 6,
             max_in_flight_per_page: 24,
+            max_event_streams_per_page: 32,
             max_request_burst: 500,
             request_refill_per_sec: 50,
         }
@@ -326,6 +352,7 @@ pub struct FetchPolicy {
     budget: Mutex<(f64, Instant)>,
     cancel: tokio::sync::watch::Sender<bool>,
     page_slots: Arc<Semaphore>,
+    event_stream_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
     /// The page's referrer policy, for the requests that set none of their own.
@@ -539,6 +566,7 @@ impl FetchPolicy {
             budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
             cancel: tokio::sync::watch::channel(false).0,
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
+            event_stream_slots: Arc::new(Semaphore::new(limits.max_event_streams_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
@@ -781,15 +809,40 @@ impl FetchPolicy {
         }
 
         let reached_network = AtomicBool::new(false);
-        match tokio::time::timeout(self.limits.timeout, self.run(loader, req, &reached_network)).await {
+        let run = self.run(loader, req, &reached_network, Exchange::Whole);
+        match tokio::time::timeout(self.limits.timeout, run).await {
             Ok(Err(denial @ Denial::Shield(_))) => {
                 if !reached_network.load(std::sync::atomic::Ordering::Relaxed) {
                     self.refund_request_token();
                 }
                 Err(denial)
             }
-            Ok(r) => r,
+            Ok(r) => r.map(|(response, _)| response),
             Err(_) => Err(Denial::Timeout),
+        }
+    }
+
+    /// Open one connection of an `EventSource` (HTML §9.2.3): the request goes through every check a
+    /// fetch() does, and comes back with its head, the body still arriving. It takes a request token,
+    /// but none of the in-flight slots, which would be gone for as long as the stream lives: open
+    /// streams have a cap of their own, past which this waits for one to end.
+    pub async fn open_event_stream(&self, loader: &ResourceLoader, req: ScriptRequest) -> Result<OpenEventStream, Denial> {
+        let mut page = self.cancel.subscribe();
+        let open = async {
+            let slot = self.event_stream_slots.clone().acquire_owned().await.map_err(|_| Denial::Cancelled)?;
+            if !self.take_request_token() {
+                return Err(Denial::BudgetExhausted);
+            }
+            self.validate_shape(&req)?;
+            let reached_network = AtomicBool::new(false);
+            let run = self.run(loader, req, &reached_network, Exchange::EventStream);
+            let (response, body) = tokio::time::timeout(EVENT_STREAM_HEAD_TIMEOUT, run).await.map_err(|_| Denial::Timeout)??;
+            Ok(OpenEventStream { response, body: body.unwrap_or_else(|| BodyStream::held(Bytes::new())), _slot: slot })
+        };
+        tokio::select! {
+            biased;
+            _ = async { let _ = page.wait_for(|c| *c).await; } => Err(Denial::Cancelled),
+            r = open => r,
         }
     }
 
@@ -919,7 +972,8 @@ impl FetchPolicy {
         loader: &ResourceLoader,
         req: ScriptRequest,
         reached_network: &AtomicBool,
-    ) -> Result<ScriptResponse, Denial> {
+        exchange: Exchange,
+    ) -> Result<(ScriptResponse, Option<BodyStream>), Denial> {
         let with_credentials = req.credentials == CredentialsMode::Include;
         let mut headers = HeaderMap::new();
         for (n, v) in req.headers.iter() {
@@ -962,13 +1016,13 @@ impl FetchPolicy {
                 None
             };
 
-            if cross && req.mode == RequestMode::Cors {
+            if cross && req.mode == RequestMode::Cors && exchange == Exchange::Whole {
                 self.preflight_if_needed(loader, &hop, origin_header.as_deref().unwrap_or("null"), with_credentials)
                     .await?;
             }
 
             let resp = self
-                .send(loader, &req, &hop, origin_header.as_deref(), cross)
+                .send(loader, &req, &hop, origin_header.as_deref(), cross, exchange)
                 .await?;
             reached_network.store(true, std::sync::atomic::Ordering::Relaxed);
             let status = resp.status.as_u16();
@@ -982,7 +1036,7 @@ impl FetchPolicy {
                         return Err(Denial::Redirect("redirect refused (redirect: error)".into()))
                     }
                     RedirectMode::Manual => {
-                        return Ok(ScriptResponse {
+                        let response = ScriptResponse {
                             id: req.id,
                             url: hop.url,
                             status: 0,
@@ -991,7 +1045,8 @@ impl FetchPolicy {
                             body: Bytes::new(),
                             kind: ResponseKind::OpaqueRedirect,
                             redirected,
-                        })
+                        };
+                        return Ok((response, None));
                     }
                     RedirectMode::Follow => {}
                 }
@@ -1042,7 +1097,9 @@ impl FetchPolicy {
                 continue;
             }
 
-            return self.finish(req, resp, cross, origin_header.as_deref(), with_credentials, redirected).await;
+            return self
+                .finish(req, resp, cross, origin_header.as_deref(), with_credentials, redirected, exchange)
+                .await;
         }
     }
 
@@ -1066,6 +1123,7 @@ impl FetchPolicy {
         hop: &Hop,
         origin: Option<&str>,
         cross: bool,
+        exchange: Exchange,
     ) -> Result<crate::Response, Denial> {
         let mut headers = hop.headers.clone();
         if let Some(o) = origin {
@@ -1098,13 +1156,15 @@ impl FetchPolicy {
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
         // cross-origin hit would skip the address vet.
-        let use_cache = !cross && !hop.tainted && hop.method == Method::GET;
+        let streamed = exchange == Exchange::EventStream;
+        let use_cache = !cross && !hop.tainted && hop.method == Method::GET && !streamed;
         let resp = loader
             .fetch_governed_hop(
                 request,
                 self.address_policy(&hop.url),
                 self.limits.max_response_bytes,
                 use_cache,
+                streamed.then_some(EVENT_STREAM_HEAD_TIMEOUT),
             )
             .await
             .map_err(map_net_error)?;
@@ -1166,6 +1226,7 @@ impl FetchPolicy {
                 self.address_policy(&hop.url),
                 self.limits.max_response_bytes,
                 false,
+                None,
             )
             .await
             .map_err(|e| match map_net_error(e) {
@@ -1222,7 +1283,8 @@ impl FetchPolicy {
         origin: Option<&str>,
         with_credentials: bool,
         redirected: bool,
-    ) -> Result<ScriptResponse, Denial> {
+        exchange: Exchange,
+    ) -> Result<(ScriptResponse, Option<BodyStream>), Denial> {
         let status = resp.status.as_u16();
         let status_text = resp.status.canonical_reason().unwrap_or("").to_string();
         let url = resp.url.clone();
@@ -1233,7 +1295,7 @@ impl FetchPolicy {
             headers.remove("set-cookie2");
             ResponseKind::Basic
         } else if req.mode == RequestMode::NoCors {
-            return Ok(ScriptResponse {
+            let response = ScriptResponse {
                 id: req.id,
                 url,
                 status: 0,
@@ -1242,7 +1304,8 @@ impl FetchPolicy {
                 body: Bytes::new(),
                 kind: ResponseKind::Opaque,
                 redirected,
-            });
+            };
+            return Ok((response, None));
         } else {
             let origin = origin.unwrap_or("null");
             self.cors_check(origin, &headers, with_credentials)?;
@@ -1262,11 +1325,14 @@ impl FetchPolicy {
             ResponseKind::Cors
         };
 
-        let body = resp.bytes().await.map_err(map_net_error)?;
+        let (body, stream) = match exchange {
+            Exchange::Whole => (resp.bytes().await.map_err(map_net_error)?, None),
+            Exchange::EventStream => (Bytes::new(), Some(resp.into_stream())),
+        };
         if body.len() > self.limits.max_response_bytes {
             return Err(Denial::ResponseTooLarge);
         }
-        Ok(ScriptResponse { id: req.id, url, status, status_text, headers, body, kind, redirected })
+        Ok((ScriptResponse { id: req.id, url, status, status_text, headers, body, kind, redirected }, stream))
     }
 }
 
@@ -2926,5 +2992,95 @@ mod tests {
             let r = module(&p, &l, &Url::parse(u).unwrap()).await;
             assert!(matches!(r, Err(Denial::Scheme(_))), "{u}: {r:?}");
         }
+    }
+
+    // ---- event streams -------------------------------------------------------
+
+    fn stream_get(url: &Url) -> ScriptRequest {
+        let mut req = ScriptRequest::get(url.clone());
+        req.headers.insert("last-event-id", HeaderValue::from_static("7"));
+        req.headers.insert("cache-control", HeaderValue::from_static("no-cache"));
+        req
+    }
+
+    async fn all_of(mut open: OpenEventStream) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Some(chunk) = open.body.chunk().await.unwrap() {
+            out.extend_from_slice(&chunk);
+        }
+        out
+    }
+
+    /// The headers are the browser's own, so a stream that needs CORS sends no preflight for them; its
+    /// answer still passes the CORS check, with the credentials rule.
+    #[tokio::test]
+    async fn an_event_stream_passes_cors_without_a_preflight() {
+        let s = serve(|r| match r.path.as_str() {
+            "/star" => resp(200, &[("Access-Control-Allow-Origin", "*")], b"data: x\n\n"),
+            "/hop" => resp(302, &[("Location", "/star"), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[], b"data: x\n\n"),
+        })
+        .await;
+        let p = allow_ports(page("http://page.test/"), &[s.port]);
+        let l = loader();
+        for path in ["/star", "/hop"] {
+            let open = p.open_event_stream(&l, stream_get(&s.url(path))).await.expect(path);
+            assert_eq!(open.response.status, 200);
+            assert_eq!(open.response.url, s.url("/star"));
+            assert!(open.response.body.is_empty());
+            assert_eq!(all_of(open).await, b"data: x\n\n");
+        }
+        let denied = p.open_event_stream(&l, stream_get(&s.url("/none"))).await.err();
+        assert!(matches!(denied, Some(Denial::Cors(_))), "{denied:?}");
+        let mut with_credentials = stream_get(&s.url("/star"));
+        with_credentials.credentials = CredentialsMode::Include;
+        let denied = p.open_event_stream(&l, with_credentials).await.err();
+        assert!(matches!(denied, Some(Denial::Cors(_))), "{denied:?}");
+        let seen = s.seen();
+        assert!(seen.iter().all(|r| r.method == "GET"), "{seen:?}");
+        assert_eq!(seen[0].headers["last-event-id"], "7");
+        assert_eq!(seen[0].headers["accept-encoding"], "gzip, deflate, br");
+    }
+
+    /// Open streams wait behind their own cap and hold no in-flight slot of the page's requests.
+    #[tokio::test]
+    async fn open_event_streams_have_their_own_cap() {
+        let s = serve(|r| match r.path.as_str() {
+            "/stream" => b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 1\r\n\r\n:".to_vec(),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"plain"),
+        })
+        .await;
+        let limits = FetchLimits {
+            max_event_streams_per_page: 2,
+            max_in_flight_per_page: 1,
+            max_in_flight_per_origin: 1,
+            ..FetchLimits::default()
+        };
+        let p = allow_ports(FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits), &[s.port]);
+        let l = loader();
+        let first = p.open_event_stream(&l, stream_get(&s.url("/stream"))).await.unwrap();
+        let _second = p.open_event_stream(&l, stream_get(&s.url("/stream"))).await.unwrap();
+        assert_eq!(&p.execute(&l, get(s.url("/plain").as_str())).await.unwrap().body[..], b"plain");
+        let third = p.open_event_stream(&l, stream_get(&s.url("/stream")));
+        tokio::pin!(third);
+        assert!(tokio::time::timeout(Duration::from_millis(200), &mut third).await.is_err(), "the third waits");
+        assert_eq!(s.hits(), 3);
+        drop(first);
+        third.await.expect("the place the first one left");
+    }
+
+    #[tokio::test]
+    async fn cancel_ends_an_event_stream_that_waits_for_its_head() {
+        let s = serve_with(Duration::from_secs(30), |_| resp(200, &[], b"")).await;
+        let p = Arc::new(allow_ports(page("http://page.test/"), &[s.port]));
+        let task = {
+            let (p, url) = (p.clone(), s.url("/slow"));
+            tokio::spawn(async move { p.open_event_stream(&loader(), stream_get(&url)).await.err() })
+        };
+        wait_until(|| s.seen().len() == 1).await;
+        p.cancel();
+        assert_eq!(task.await.unwrap(), Some(Denial::Cancelled));
+        wait_until(|| s.closed() == 1).await;
+        assert_eq!(s.closed(), 1);
     }
 }

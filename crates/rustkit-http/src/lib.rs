@@ -1155,9 +1155,10 @@ image/avif,image/webp,*/*;q=0.8",
             {
                 continue;
             }
-            if let Ok(v) = value.to_str() {
-                writeln!(request, "{}: {}\r", canonical(name.as_str()), v)?;
-            }
+            // The bytes as they are: a `Last-Event-ID` may be any UTF-8 (h2 sends it so too).
+            write!(request, "{}: ", canonical(name.as_str()))?;
+            request.extend_from_slice(value.as_bytes());
+            request.extend_from_slice(b"\r\n");
         }
 
         // Content-Length for body

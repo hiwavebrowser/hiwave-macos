@@ -24,7 +24,8 @@ pub struct NetRequest {
     pub credentials: String,
     /// `follow`, `manual` or `error`.
     pub redirect: String,
-    /// `fetch` or `xhr`.
+    /// `fetch`, `xhr`, `worker`, `script`, or `eventsource`: a stream whose items go to
+    /// [`DomBindings::deliver_stream_item`], never answered by a [`NetDelivery`].
     pub destination: String,
     /// The timers' virtual clock, in whole ms, when the page made it: where in the load's timer
     /// horizon a timer's request started (LOAD-WAITS-ON-TIMER-BEACONS). 0 outside the timers.
@@ -45,6 +46,33 @@ pub struct NetRequest {
     /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
     #[serde(default)]
     pub document_referrer_policy: String,
+}
+
+impl NetRequest {
+    /// An `EventSource`'s: a stream, not a request with an answer.
+    pub fn is_event_stream(&self) -> bool {
+        self.destination == "eventsource"
+    }
+}
+
+/// One thing that happened on an event stream, in the order it did.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "k", rename_all = "lowercase")]
+pub enum StreamItem {
+    /// The (re)connection was accepted.
+    Open,
+    Message {
+        #[serde(rename = "type")]
+        kind: String,
+        data: String,
+        /// The last event ID.
+        id: String,
+        origin: String,
+    },
+    /// The connection ended; the engine connects again after the reconnection time.
+    Reconnecting,
+    /// It failed for good. Nothing follows.
+    Closed,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -78,6 +106,9 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_fetch.js"))?;
+        self.runtime
+            .borrow_mut()
+            .install_with_host(include_str!("web_event_source.js"))?;
         Ok(())
     }
 
@@ -158,6 +189,30 @@ impl DomBindings {
         // Nobody was waiting (aborted, navigated away): the body goes too.
         self.runtime.borrow_mut().drop_stashed_bytes(id);
         Ok(matches!(delivered?, JsValue::Boolean(true)))
+    }
+
+    /// Hand one item to the `EventSource` behind request `id`, as a task of its own. `false` when the
+    /// page has closed it.
+    pub fn deliver_stream_item(&self, id: u64, item: &StreamItem) -> Result<bool, BindingError> {
+        let json = serde_json::to_string(item).unwrap_or_default();
+        let quoted = serde_json::to_string(&json).unwrap_or_default();
+        let heard = self.runtime.borrow_mut().evaluate_host_turn(
+            &format!("return __rk.net ? __rk.net.deliverStream({id}, {quoted}) : false"),
+            &[],
+        );
+        Ok(matches!(heard?, JsValue::Boolean(true)))
+    }
+
+    /// The streams the page has closed since the last call.
+    pub fn take_closed_streams(&self) -> Vec<u64> {
+        let taken = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping("return __rk.net ? __rk.net.takeClosedStreams() : ''");
+        match taken {
+            Ok(JsValue::String(ids)) => ids.split(',').filter_map(|id| id.parse().ok()).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// SYNC-XHR: answer synchronous requests (`__rk.net.requestSync`) with `handler`, in this

@@ -327,6 +327,7 @@ pub use inspector::{
     InspectorSnapshot, InspectorSummary, SourceLocation, UnsupportedApiCount, FailureStage, ResourceType,
 };
 pub use rustkit_bindings::MutationKind;
+mod event_streams;
 mod script_net;
 mod module_prefetch;
 mod layout_ctx;
@@ -334,6 +335,9 @@ mod svg_prepass;
 #[cfg(test)]
 #[path = "tests/script_net_tests.rs"]
 mod script_net_tests;
+#[cfg(test)]
+#[path = "tests/event_source_tests.rs"]
+mod event_source_tests;
 #[cfg(test)]
 #[path = "tests/script_net_t7_tests.rs"]
 mod script_net_t7_tests;
@@ -2159,6 +2163,8 @@ struct DocState {
     /// Script requests the live loop has started for the current document
     /// and not yet delivered.
     live_requests: Vec<script_net::LiveRequest>,
+    /// The current document's open `EventSource`s.
+    event_streams: Vec<event_streams::EventStream>,
     /// Modules a dynamic `import()` asked for after the load that the live
     /// loop has started and not yet supplied, and how many it has started
     /// for the current document (the page's module cap).
@@ -2686,6 +2692,7 @@ impl ViewState {
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
+        self.event_streams.clear();
         self.live_modules.clear();
         self.live_modules_started = 0;
         self.live_images.clear();
@@ -4333,6 +4340,7 @@ impl Engine {
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
+                event_streams: Vec::new(),
                 live_modules: Vec::new(),
                 live_modules_started: 0,
                 live_images: Vec::new(),

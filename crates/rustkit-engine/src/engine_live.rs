@@ -1398,6 +1398,7 @@ impl Engine {
         let document = view.doc.url.clone();
         let inspector = view.inspector.clone();
         let live_requests = &mut view.doc.live_requests;
+        let open_streams = &mut view.doc.event_streams;
         let live_modules = &mut view.doc.live_modules;
         let live_modules_started = &mut view.doc.live_modules_started;
         // A module supplied this turn can ask for more, or for the network:
@@ -1539,7 +1540,8 @@ impl Engine {
             // Start what the page has asked for since the last turn. No turn
             // waits for an answer: this thread is the window's.
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())) {
-                Ok(requests) => {
+                Ok(mut requests) => {
+                    event_streams::take_streams(&mut requests, &policy, &loader, &inspector, open_streams);
                     let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
                     for request in requests {
                         let out = live_requests.len();
@@ -1611,7 +1613,32 @@ impl Engine {
                 script_net::log_live_handoff(&answer.1, "parked");
                 live_requests.insert(at, Box::pin(std::future::ready(answer)));
             }
-            out.in_flight = live_requests.len();
+            // What the page's event streams have received: one task an event, while there is budget.
+            let budget_left = !script_js_exhausted() && !script_js_resume_would_be_stopped();
+            let (heard, streams_waiting) = event_streams::deliver(open_streams, bindings, budget_left, |stream, item| {
+                let (delivered, stopped) = with_script_js(bindings, || {
+                    let _job = rustkit_js::DiagJob::enter("event stream");
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.deliver_stream_item(stream, item)))
+                });
+                match delivered {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        if stopped {
+                            unwound = Some(threw.len());
+                        }
+                        threw.push(("network", ScriptOutcome::Threw(e.to_string())));
+                    }
+                    Err(_) => {
+                        threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
+                        net_panicked = true;
+                    }
+                }
+                !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped()
+            });
+            if net_panicked {
+                retire_turn!();
+            }
+            out.requests += heard;
             // A fetch queued while a response was delivered (a beacon in
             // the same task as `location.href` or `link.click()`) is not
             // in the take above. Start it before this turn returns. The
@@ -1622,7 +1649,8 @@ impl Engine {
             // `keepalive`. The completed body waits for a later turn, and
             // a navigation drops it.
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())) {
-                Ok(requests) if !requests.is_empty() => {
+                Ok(mut requests) if !requests.is_empty() => {
+                    event_streams::take_streams(&mut requests, &policy, &loader, &inspector, open_streams);
                     let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
                     for request in requests {
                         let out = live_requests.len();
@@ -1641,7 +1669,6 @@ impl Engine {
                         script_net::log_live_handoff(&answer.1, "handed off");
                         live_requests.insert(at, Box::pin(std::future::ready(answer)));
                     }
-                    out.in_flight = live_requests.len();
                 }
                 Ok(_) => {}
                 Err(_) => {
@@ -1652,6 +1679,8 @@ impl Engine {
             if net_panicked {
                 retire_turn!();
             }
+            // An open stream with nothing to say is not work: only items still to deliver ask for a turn.
+            out.in_flight = live_requests.len() + usize::from(streams_waiting);
             // The modules a dynamic `import()` asked for, the same way: an
             // answer that has come is supplied while the turn has budget,
             // and what the page asks for now is started, never waited for.

@@ -18,15 +18,16 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use mime::Mime;
-use rustkit_http::Client as HttpClient;
+use rustkit_http::{BodyStream, Client as HttpClient};
 use thiserror::Error;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::RwLock;
 use tracing::{debug, info, trace, warn};
 use url::Url;
 
 pub mod cache;
 pub mod download;
 pub mod encoding;
+pub mod event_stream;
 pub mod fetch_metadata;
 pub mod har;
 pub mod intercept;
@@ -567,10 +568,8 @@ pub struct Response {
 enum ResponseBody {
     /// Full body already loaded.
     Full(Bytes),
-    /// Streaming body.
-    Stream(mpsc::Receiver<Result<Bytes, NetError>>),
-    /// Empty.
-    Empty,
+    /// The body still arriving (a hop asked for streamed).
+    Stream(BodyStream),
 }
 
 impl Response {
@@ -612,18 +611,25 @@ impl Response {
         self.status.is_success()
     }
 
+    /// The body as it arrives; one that is whole already is one chunk.
+    pub(crate) fn into_stream(self) -> BodyStream {
+        match self.body {
+            ResponseBody::Full(b) => BodyStream::held(b),
+            ResponseBody::Stream(stream) => stream,
+        }
+    }
+
     /// Get the body as bytes.
     pub async fn bytes(self) -> Result<Bytes, NetError> {
         match self.body {
             ResponseBody::Full(b) => Ok(b),
-            ResponseBody::Stream(mut rx) => {
-                let mut chunks = Vec::new();
-                while let Some(chunk) = rx.recv().await {
-                    chunks.push(chunk?);
+            ResponseBody::Stream(mut stream) => {
+                let mut whole = Vec::new();
+                while let Some(chunk) = stream.chunk().await? {
+                    whole.extend_from_slice(&chunk);
                 }
-                Ok(chunks.into_iter().flatten().collect())
+                Ok(Bytes::from(whole))
             }
-            ResponseBody::Empty => Ok(Bytes::new()),
         }
     }
 
@@ -858,14 +864,16 @@ impl ResourceLoader {
     /// [`fetch`](Self::fetch) (interceptor/shield, `data:`, cache, headers),
     /// over a client that refuses addresses outside `address_policy`, does
     /// not follow redirects (the policy vets and follows each hop itself) and
-    /// refuses bodies over `max_body`. `use_cache` is false for requests whose
-    /// response depends on the `Origin` header.
+    /// refuses bodies over `max_body`. With `streamed` (the wait for its head) the response comes back
+    /// with its body still arriving ([`Response::into_stream`]), and is not kept in the cache.
+    /// `use_cache` is false for requests whose response depends on the `Origin` header.
     pub(crate) async fn fetch_governed_hop(
         &self,
         request: Request,
         address_policy: rustkit_http::AddressPolicy,
         max_body: usize,
         use_cache: bool,
+        streamed: Option<Duration>,
     ) -> Result<Response, NetError> {
         let policy = self.replay_proxy_address_policy().unwrap_or(address_policy);
         let mut client = self
@@ -874,6 +882,9 @@ impl ResourceLoader {
             .with_address_policy(policy)
             .with_follow_redirects(false)
             .with_max_body(max_body);
+        if let Some(head_timeout) = streamed {
+            client = client.with_streamed_body(head_timeout);
+        }
         // The policy says which hops carry cookies (`credentials`).
         if !sends_cookies(&request) {
             client = client.with_cookies(None);
@@ -1196,7 +1207,8 @@ impl ResourceLoader {
         // keeps every ranged request out; this also covers a server that sends 206
         // unasked).
         if let Some(key) = cache_key {
-            if http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
+            // A body still arriving is not in hand to keep.
+            if http_response.stream.is_none() && http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
                 use std::time::Instant;
                 
                 // Determine TTL from Cache-Control, falling back to the
@@ -1270,7 +1282,10 @@ impl ResourceLoader {
             encoded_body_size: Some(http_response.encoded_body_size),
             redirect_chain: http_response.redirect_chain,
             redirect_headers: http_response.redirect_headers,
-            body: ResponseBody::Full(http_response.body),
+            body: match http_response.stream {
+                Some(stream) => ResponseBody::Stream(stream),
+                None => ResponseBody::Full(http_response.body),
+            },
         })
     }
 

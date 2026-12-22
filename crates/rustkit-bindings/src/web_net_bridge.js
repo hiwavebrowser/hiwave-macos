@@ -35,7 +35,8 @@
         setProto = Object.setPrototypeOf, defineOwn = Object.defineProperty, U8 = Uint8Array,
         text = String, number = Number, TypeErr = TypeError,
         takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor,
-        hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+        hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty),
+        promiseResolve = Promise.resolve.bind(Promise), promiseThen = Function.prototype.call.bind(Promise.prototype.then);
     // A descriptor's field, only if the descriptor owns it (#1822 R2): a prototype the page
     // controls (`Object.prototype.beacon = true`) supplies nothing; a missing field gets the
     // default.
@@ -81,6 +82,11 @@
     // their answer could be delivered. fail_all does not settle them; the
     // engine puts them back when a later turn can run them.
     var shelved = create(null);
+    // Event streams the page holds open: what hears each item the engine hands over, until the page
+    // or the stream closes it. Not in `pending`: a stream is not a request the load waits for or fails.
+    var streams = create(null);
+    // Streams the page closed that the engine had taken; it drops their connections.
+    var closedStreams = create(null), closedCount = 0;
     var nextId = 1;
     // `window.stop()`: every request sent up to `stoppedAt` is aborted, wherever it has got to.
     // `sends` counts `note()`s, one per fetch or XHR send, taken when the page calls it.
@@ -170,6 +176,26 @@
             return id;
         },
 
+        // EventSource: `hear` gets every item (`deliverStream`) until `closeStream`. The id, or 0 when
+        // refused (the queue is full): the item saying so comes on the next microtask.
+        openStream: function (desc, hear) {
+            var id = bridge.request(desc, hear);
+            if (id === 0) {
+                promiseThen(promiseResolve(), function () { hear(bare({ k: 'closed' })); });
+                return 0;
+            }
+            delete pending[id];
+            streams[id] = hear;
+            return id;
+        },
+        closeStream: function (id) {
+            if (!streams[id]) return;
+            delete streams[id];
+            var before = queued;
+            bridge.cancel(id);
+            if (queued === before) closedStreams[closedCount++] = id;
+        },
+
         // Abort: the callback is dropped (a response that still arrives is
         // ignored) and a request not yet taken never leaves the page.
         cancel: function (id) {
@@ -200,6 +226,13 @@
                 settle(id, bare({ id: id, ok: false, aborted: true, error: 'stopped' }));
                 if (!goes) bridge.cancel(id);
             }
+            // An EventSource is closed for good, with an `error` (Chrome 148).
+            ids = keys(streams);
+            for (i = 0; i < ids.length; i++) {
+                var hear = streams[ids[i]];
+                bridge.closeStream(number(ids[i]));
+                try { hear(bare({ k: 'closed' })); } catch (e) { try { reportError(e); } catch (_) {} }
+            }
         },
 
         // Engine side.
@@ -226,6 +259,22 @@
                 defineOwn(result, 'body_b64', d);
             }
             return settle(result.id, result);
+        },
+        deliverStream: function (id, json) {
+            var hear = streams[id];
+            if (!hear) return false;
+            var item = bare(parse(json));
+            if (item.k === 'closed') delete streams[id];
+            hear(item);
+            return true;
+        },
+        // Their ids, comma separated.
+        takeClosedStreams: function () {
+            var ids = '';
+            for (var i = 0; i < closedCount; i++) ids += (i ? ',' : '') + closedStreams[i];
+            closedStreams = create(null);
+            closedCount = 0;
+            return ids;
         },
         // Move one waiting callback out of fail_all's reach. The answer is
         // kept by the engine and delivered on a later turn.
