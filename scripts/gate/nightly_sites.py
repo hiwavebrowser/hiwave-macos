@@ -11,6 +11,8 @@ has popular and rare sites and ten nights cover the list. A site counts when Chr
 no HTTP error, a frame that is not blank. HiWave loads it when its capture ends ok, its document is not an HTTP error
 and its frame is not blank against Chrome's (realsite_board.frame_is_blank). A miss is tried again once.
 WORSE is measured, not remembered: a site HiWave misses twice is loaded with last night's binary too, the same minute.
+The first full pass (each of the ten parts once, both browsers on the same night) is the baseline, <state dir>/nightly/
+baseline.json. The 12-04 run used another harness and site set: its rates are history, never set beside these.
 Pages are only loaded: no clicks on sites, no in-site tasks. Results: <state dir>/nightly/<date>/, nightly-latest.md.
 """
 from __future__ import annotations
@@ -226,6 +228,31 @@ def report(date: str, sites: list[dict], tk: list[dict], prev_tasks: dict, info:
     return "\n".join(L)
 
 
+def full_pass(rows: list[dict]) -> dict | None:
+    """The first full pass of the list, from history rows: each part's first complete night added up. None until all ran."""
+    first = {}
+    for r in rows:
+        if r.get("full"):
+            first.setdefault(r["part"], r)
+    if len(first) < PARTS:
+        return None
+    return {"nights": [min(r["date"] for r in first.values()), max(r["date"] for r in first.values())],
+            **{k: sum(r[k] for r in first.values()) for k in ("sites", "chrome", "hiwave", "crashes")}}
+
+
+def baseline_line(home: Path) -> str:
+    """The report's line on the baseline; writes baseline.json the night the first full pass completes."""
+    bp, hist = home / "baseline.json", home / "history.jsonl"
+    rows = [json.loads(l) for l in hist.read_text().splitlines()] if hist.exists() else []
+    if not bp.exists():
+        b = full_pass(rows)
+        if b is None:
+            return "Baseline: not set; %d of %d parts have run." % (len({r["part"] for r in rows if r.get("full")}), PARTS)
+        bp.write_text(json.dumps(b, indent=1))
+    b = json.loads(bp.read_text())
+    return "Baseline (first full pass, %s to %s): HiWave %d of the %d sites Chrome loads." % (*b["nights"], b["hiwave"], b["chrome"])
+
+
 def run(a) -> int:
     store = Store()
     os.environ.setdefault("PARITY_CHROME_PATH", str(store.chrome))
@@ -251,15 +278,15 @@ def run(a) -> int:
     prev_tasks = json.loads(tp.read_text()) if tp.exists() else {}
     tk = [] if a.no_tasks else tasks(binary, out, prev_tasks)
     info = {"part": part, "bin": sha(binary), "prev": sha(last) if last.exists() else None, "min": int(time.time() - t0) // 60}
-    text = report(date, sites, tk, prev_tasks, info)
+    real = [s for s in sites if s["chrome"]]
+    with open(home / "history.jsonl", "a") as f:
+        f.write(json.dumps({"date": date, "full": a.limit is None, **info, "sites": len(sites), "chrome": len(real), "hiwave": sum(s["hiwave"]["loads"] for s in real),
+                            "crashes": sum(s["hiwave"]["status"] == "crash" for s in sites),
+                            "tasks": len(tk), "tasks_pass": sum(t["hiwave"].get("pass") is True for t in tk)}) + "\n")
+    text = report(date, sites, tk, prev_tasks, info) + "\n" + baseline_line(home) + "\n"
     (out / "results.json").write_text(json.dumps({"info": info, "sites": sites, "tasks": tk}, indent=1))
     (out / "report.md").write_text(text)
     (state_dir() / "nightly-latest.md").write_text(text)
-    real = [s for s in sites if s["chrome"]]
-    with open(home / "history.jsonl", "a") as f:
-        f.write(json.dumps({"date": date, **info, "sites": len(sites), "chrome": len(real), "hiwave": sum(s["hiwave"]["loads"] for s in real),
-                            "crashes": sum(s["hiwave"]["status"] == "crash" for s in sites),
-                            "tasks": len(tk), "tasks_pass": sum(t["hiwave"].get("pass") is True for t in tk)}) + "\n")
     shutil.copy2(binary, last)
     if tk:
         tp.write_text(json.dumps({t["id"]: t["hiwave"].get("pass") is True for t in tk}))

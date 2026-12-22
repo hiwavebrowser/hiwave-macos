@@ -83,6 +83,20 @@ class Report(unittest.TestCase):
         self.assertIn("- 2 b.example: blank; no error logged", text)
         self.assertNotIn("c.example", text)
 
+    def test_the_baseline_is_the_first_full_pass_and_does_not_move(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = Path(d) / "history.jsonl"
+            row = lambda part, n, full=True: json.dumps({"date": "2026-12-%02d" % n, "part": part, "full": full, "sites": 100, "chrome": 80, "hiwave": 60, "crashes": 0})  # noqa: E731
+            h.write_text("\n".join([row(9, 10, False)] + [row(k, 11 + k) for k in range(9)]) + "\n")   # a trial does not count
+            self.assertIn("9 of 10 parts", ns.baseline_line(Path(d)))
+            with open(h, "a") as f:
+                f.write(row(9, 20) + "\n")
+            want = "Baseline (first full pass, 2026-12-11 to 2026-12-20): HiWave 600 of the 800 sites Chrome loads."
+            self.assertEqual(ns.baseline_line(Path(d)), want)
+            with open(h, "a") as f:
+                f.write(row(0, 21).replace("60", "79") + "\n")
+            self.assertEqual(ns.baseline_line(Path(d)), want)
+
 
 if __name__ == "__main__":
     unittest.main()
