@@ -196,6 +196,9 @@ enum NavOutcome {
 #[allow(dead_code)]
 enum UserEvent {
     Navigate(String, NavInitiator),
+    /// A tab the app just made goes to its URL, if it is still the one shown (a tab switch can come
+    /// first); otherwise it loads its URL when it is next shown. `window.open` and OPEN-URL.
+    NavigateTab(u64, String, NavInitiator),
     /// OPEN-URL: links from other apps, checked by `external_urls::accepted`. One opens per
     /// event, its navigation queued before the next, so each tab gets its own URL.
     OpenExternalUrls(std::collections::VecDeque<String>),
@@ -2856,6 +2859,11 @@ fn open_external_url(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_c
     open_page_tab(state, &url)
 }
 
+/// Whether `tab` is the active tab: a `NavigateTab` for any other goes nowhere.
+fn tab_is_shown(state: &Arc<Mutex<AppState>>, tab: u64) -> bool {
+    state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0)) == Some(tab)
+}
+
 fn is_new_tab_url(url: &str) -> bool {
     url == "about:blank" || url == NEW_TAB_URL || url.starts_with("data:text/html")
 }
@@ -3843,6 +3851,8 @@ fn main() {
     );
 
     // Run the event loop
+    // OPEN-URL: tabs opened for other apps, app-wide (`external_urls::TabBudget`).
+    let mut external_tab_budget = external_urls::TabBudget::default();
     event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = match live_wake.get() {
             Some(at) => ControlFlow::WaitUntil(at),
@@ -4399,10 +4409,10 @@ fn main() {
                             );
                             let tab = open_page_tab(&state_for_events, &open.url);
                             tab_views.borrow_mut().note_open_request(view, &open, tab);
-                            if tab.is_some() {
+                            if let Some(tab) = tab {
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::Navigate(open.url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, open.url, NavInitiator::Page));
                             }
                         }
                         if let Some((url, from_user)) = view.take_script_navigation() {
@@ -4507,16 +4517,30 @@ fn main() {
             Event::UserEvent(user_event) => {
                 match user_event {
                     UserEvent::OpenExternalUrls(mut urls) => {
+                        if !external_tab_budget.admit(std::time::Instant::now()) {
+                            warn!(dropped = urls.len(), "Too many links from other apps: dropped");
+                            urls.clear();
+                        }
                         if let Some(url) = urls.pop_front() {
-                            if open_external_url(&state_for_events, &url).is_some() {
+                            if let Some(tab) = open_external_url(&state_for_events, &url) {
                                 info!(url = %crate::page_url_for_log(&url), "Opening a link from another app");
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, url, NavInitiator::Page));
                             }
                         }
                         if !urls.is_empty() {
                             let _ = click_proxy.send_event(UserEvent::OpenExternalUrls(urls));
+                        }
+                    }
+                    UserEvent::NavigateTab(tab, url, initiator) => {
+                        if tab_is_shown(&state_for_events, tab) {
+                            #[cfg(target_os = "macos")]
+                            on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                            #[cfg(not(target_os = "macos"))]
+                            navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        } else {
+                            info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
                         }
                     }
                     UserEvent::Navigate(url, initiator) => {
@@ -6609,9 +6633,6 @@ fn main() {
                     }
                 }
             }
-            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
-            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
-            // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::Opened { urls } => {
                 // OPEN-URL: queued, not opened here. On a cold launch this can come before the
                 // restored tab's queued navigation, which must reach the restored tab first.
@@ -6621,6 +6642,9 @@ fn main() {
                     let _ = click_proxy.send_event(UserEvent::OpenExternalUrls(accepted));
                 }
             }
+            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
+            // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
                 #[cfg(target_os = "macos")]
