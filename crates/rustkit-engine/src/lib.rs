@@ -5369,6 +5369,9 @@ mod incremental_restyle_tests;
 // DisplayList::build, selector_matches, compute_style_for_element,
 // load_html) on one Engine; `Engine::new` takes the GPU test guard
 // (hiwave-windows #51).
+#[cfg(all(test, windows, feature = "headless"))]
+#[path = "tests/windows_clipboard_tests.rs"]
+mod windows_clipboard_tests;
 #[cfg(test)]
 #[path = "tests/windows_engine_pins.rs"]
 mod windows_engine_pins;
