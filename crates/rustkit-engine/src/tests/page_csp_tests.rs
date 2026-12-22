@@ -1,0 +1,110 @@
+//! Whole pages under a Content Security Policy: what they ask for and what they hear, against Chrome for
+//! Testing 148.0.7778.216 on the same pages (tools/parity_oracle/csp_page_log.mjs; the pages and files are
+//! csp_page_cases.json and csp_page_files.json, the answers docs/diagnostics/2026-12-21/csp_page_cft148.json).
+//!
+//! Runs in the engine headless lib suite (gate stage 1).
+
+use super::*;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+const PAGE: &str = "https://page.test/";
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).expect("json")
+}
+
+/// A stand-in replay proxy: the page, and the files by path on whatever host. Records each URL asked for.
+fn serve(case: Value, asked: Arc<Mutex<BTreeSet<String>>>) -> u16 {
+    let files = Arc::new(json(include_str!("../../../../tools/parity_oracle/csp_page_files.json")));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let case = Arc::new(case);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (case, asked, files) = (case.clone(), asked.clone(), files.clone());
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let url = head
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("x-original-url"))
+                    .map(|(_, value)| value.trim().to_string())
+                    .unwrap_or_default();
+                let (mut status, mut headers, mut body) = ("200 OK", String::new(), String::from("x"));
+                if url == PAGE {
+                    for (name, value) in case["headers"].as_object().unwrap() {
+                        headers += &format!("{name}: {}\r\n", value.as_str().unwrap());
+                    }
+                    headers += "Content-Type: text/html\r\n";
+                    body = case["html"].as_str().unwrap().to_string();
+                } else {
+                    asked.lock().unwrap().insert(url.clone());
+                    headers += "Access-Control-Allow-Origin: *\r\n";
+                    let file = &files[Url::parse(&url).map(|u| u.path().to_string()).unwrap_or_default()];
+                    if let Some(to) = file["to"].as_str() {
+                        status = "302 Found";
+                        headers += &format!("Location: {to}\r\n");
+                    } else {
+                        headers += &format!("Content-Type: {}\r\n", file["type"].as_str().unwrap_or("text/plain"));
+                        body = file["body"].as_str().unwrap_or("x").to_string();
+                    }
+                }
+                let reply = format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = stream.write_all(reply.as_bytes());
+            });
+        }
+    });
+    port
+}
+
+fn run(case: &Value) -> Value {
+    let asked = Arc::new(Mutex::new(BTreeSet::new()));
+    let port = serve(case.clone(), asked.clone());
+    let mut engine = EngineBuilder::new()
+        .replay_proxy(Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()))
+        .build()
+        .expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(PAGE).unwrap())).expect("load_url");
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_millis(700) {
+        rt.block_on(engine.pump_live(view, 16));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let log = engine.execute_script(view, "JSON.stringify(log.slice().sort())").expect("log");
+    let log = log.strip_prefix("String(").and_then(|s| s.strip_suffix(')')).unwrap_or(&log).to_string();
+    let log: String = serde_json::from_str(&log).unwrap_or(log);
+    let asked: Vec<String> = asked.lock().unwrap().iter().filter(|url| !url.ends_with("/favicon.ico")).cloned().collect();
+    serde_json::json!({ "asked": asked, "log": json(&log) })
+}
+
+#[test]
+fn pages_ask_for_what_chrome_asks_for() {
+    let chrome = json(include_str!("../../../../docs/diagnostics/2026-12-21/csp_page_cft148.json"));
+    let cases = json(include_str!("../../../../tools/parity_oracle/csp_page_cases.json"));
+    let cases = cases.as_array().unwrap();
+    assert!(cases.len() >= 50);
+    let mut wrong = Vec::new();
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let ours = run(case);
+        if ours != chrome[name] {
+            wrong.push(format!("{name}:\n  Chrome {}\n  ours   {ours}", chrome[name]));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} pages differ from Chrome 148:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+}

@@ -1,0 +1,106 @@
+{
+ "/i.svg": {
+  "type": "image/svg+xml",
+  "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"red\"/></svg>"
+ },
+ "/bg.svg": {
+  "type": "image/svg+xml",
+  "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"red\"/></svg>"
+ },
+ "/p.svg": {
+  "type": "image/svg+xml",
+  "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"red\"/></svg>"
+ },
+ "/other.svg": {
+  "type": "image/svg+xml",
+  "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"red\"/></svg>"
+ },
+ "/c.css": {
+  "type": "text/css",
+  "body": "p{color:red}"
+ },
+ "/c2.css": {
+  "type": "text/css",
+  "body": "p{color:red}"
+ },
+ "/c3.css": {
+  "type": "text/css",
+  "body": "p{color:red}"
+ },
+ "/s.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:s');"
+ },
+ "/s2.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:s2');"
+ },
+ "/s3.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:s3');"
+ },
+ "/d.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:d');"
+ },
+ "/as.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:as');"
+ },
+ "/other.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:other');"
+ },
+ "/makes.js": {
+  "type": "text/javascript",
+  "body": "log.push('ran:makes'); { const s = document.createElement('script'); s.id = 'made'; s.src = 'https://b.test/s.js'; document.head.append(s); }"
+ },
+ "/imports.js": {
+  "type": "text/javascript",
+  "body": "import('https://a.test/m.mjs').then(() => log.push('imported'), () => log.push('refused'));"
+ },
+ "/m.mjs": {
+  "type": "text/javascript",
+  "body": "import 'https://b.test/leaf.mjs'; log.push('ran:m');"
+ },
+ "/m2.mjs": {
+  "type": "text/javascript",
+  "body": "log.push('ran:m2');"
+ },
+ "/leaf.mjs": {
+  "type": "text/javascript",
+  "body": "log.push('ran:leaf');"
+ },
+ "/crosses.mjs": {
+  "type": "text/javascript",
+  "body": "import 'https://b.test/leaf.mjs'; log.push('ran:crosses');"
+ },
+ "/w.js": {
+  "type": "text/javascript",
+  "body": "postMessage(1)"
+ },
+ "/w-lib.js": {
+  "type": "text/javascript",
+  "body": "var lib = 1;"
+ },
+ "/imports-b.js": {
+  "type": "text/javascript",
+  "body": "try { importScripts('https://b.test/w-lib.js'); postMessage('imported'); } catch (e) { postMessage(e.name); }"
+ },
+ "/f.woff2": {
+  "type": "font/woff2",
+  "body": "x"
+ },
+ "/to-b.js": {
+  "to": "https://b.test/s.js"
+ },
+ "/to-b.svg": {
+  "to": "https://b.test/i.svg"
+ },
+ "/to-other.js": {
+  "to": "https://a.test/other.js"
+ },
+ "/to-other.svg": {
+  "to": "https://a.test/other.svg"
+ }
+}

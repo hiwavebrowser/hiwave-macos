@@ -1,0 +1,338 @@
+[
+ {
+  "name": "no policy",
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><link rel=stylesheet id=c href=\"https://a.test/c.css\"><script id=s src=\"https://a.test/s.js\"></script></head><body><img id=i src=\"https://a.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "img-src",
+  "headers": {
+   "Content-Security-Policy": "img-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=a src=\"https://a.test/i.svg\"><img id=b src=\"https://b.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "img-src, data: not listed",
+  "headers": {
+   "Content-Security-Policy": "img-src 'self'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=d src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></body></html>"
+ },
+ {
+  "name": "img-src, data: listed",
+  "headers": {
+   "Content-Security-Policy": "img-src data:"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=d src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></body></html>"
+ },
+ {
+  "name": "img-src and a background",
+  "headers": {
+   "Content-Security-Policy": "img-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><style>#x{width:9px;height:9px;background:url(https://a.test/bg.svg)}#y{width:9px;height:9px;background:url(https://b.test/bg.svg)}</style></head><body><div id=x></div><div id=y></div></body></html>"
+ },
+ {
+  "name": "img-src and an image a script makes",
+  "headers": {
+   "Content-Security-Policy": "img-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">for (const h of [\"a\",\"b\"]) { const i=new Image(); i.onload=()=>log.push(\"onload:\"+h); i.onerror=()=>log.push(\"onerror:\"+h); i.src=\"https://\"+h+\".test/i.svg\"; }</script></body></html>"
+ },
+ {
+  "name": "default-src stands in",
+  "headers": {
+   "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><link rel=stylesheet id=c href=\"https://a.test/c.css\"><script id=s src=\"https://a.test/s.js\"></script></head><body><img id=i src=\"https://a.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "style-src",
+  "headers": {
+   "Content-Security-Policy": "style-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><link rel=stylesheet id=a href=\"https://a.test/c.css\"><link rel=stylesheet id=b href=\"https://b.test/c.css\"></head><body></body></html>"
+ },
+ {
+  "name": "style-src nonce",
+  "headers": {
+   "Content-Security-Policy": "style-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><link rel=stylesheet id=a nonce=n1 href=\"https://a.test/c.css\"><link rel=stylesheet id=b href=\"https://b.test/c.css\"></head><body></body></html>"
+ },
+ {
+  "name": "style-src and a link a script makes",
+  "headers": {
+   "Content-Security-Policy": "style-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">for (const h of [\"a\",\"b\"]) { const l=document.createElement(\"link\"); l.rel=\"stylesheet\"; l.id=h; l.href=\"https://\"+h+\".test/c.css\"; document.head.append(l); }</script></body></html>"
+ },
+ {
+  "name": "font-src",
+  "headers": {
+   "Content-Security-Policy": "font-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><style>@font-face{font-family:A;src:url(https://a.test/f.woff2)}@font-face{font-family:B;src:url(https://b.test/f.woff2)}</style></head><body><p style=\"font-family:A\">a</p><p style=\"font-family:B\">b</p></body></html>"
+ },
+ {
+  "name": "script-src",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=a src=\"https://a.test/s.js\"></script><script id=b src=\"https://b.test/s.js\"></script><script id=da defer src=\"https://a.test/d.js\"></script><script id=db defer src=\"https://b.test/d.js\"></script><script id=aa async src=\"https://a.test/as.js\"></script><script id=ab async src=\"https://b.test/as.js\"></script></head><body></body></html>"
+ },
+ {
+  "name": "script-src nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=a nonce=n1 src=\"https://a.test/s.js\"></script><script id=b src=\"https://a.test/s2.js\"></script><script id=c nonce=n2 src=\"https://a.test/s3.js\"></script></head><body></body></html>"
+ },
+ {
+  "name": "script a script makes, by URL",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script>for (const h of [\"a\",\"b\"]) { const s=document.createElement(\"script\"); s.id=h; s.src=\"https://\"+h+\".test/s.js\"; document.head.append(s); }</script></body></html>"
+ },
+ {
+  "name": "script a script makes, by nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">{const s=document.createElement(\"script\"); s.id=\"p\"; s.nonce=\"n1\"; s.src=\"https://a.test/s.js\"; document.head.append(s);} {const s=document.createElement(\"script\"); s.id=\"q\"; s.setAttribute(\"nonce\",\"n1\"); s.src=\"https://a.test/s2.js\"; document.head.append(s);} {const s=document.createElement(\"script\"); s.id=\"r\"; s.src=\"https://a.test/s3.js\"; document.head.append(s);}</script></body></html>"
+ },
+ {
+  "name": "strict-dynamic",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1' 'strict-dynamic' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=a nonce=n1 src=\"https://a.test/s.js\"></script><script id=b src=\"https://a.test/s2.js\"></script></head><body><script nonce=\"n1\">{const s=document.createElement(\"script\"); s.id=\"c\"; s.src=\"https://b.test/s3.js\"; document.head.append(s);}</script></body></html>"
+ },
+ {
+  "name": "strict-dynamic, a made script makes one",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1' 'strict-dynamic'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">{const s=document.createElement(\"script\"); s.id=\"c\"; s.src=\"https://a.test/makes.js\"; document.head.append(s);}</script></body></html>"
+ },
+ {
+  "name": "module and its imports, by nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script type=module id=a nonce=n1 src=\"https://a.test/m.mjs\"></script><script type=module id=b src=\"https://a.test/m2.mjs\"></script></head><body></body></html>"
+ },
+ {
+  "name": "inline module and its imports, by nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script type=module nonce=n1>import \"https://a.test/m.mjs\"; log.push(\"inline module\");</script></head><body></body></html>"
+ },
+ {
+  "name": "module and its imports, by URL",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script type=module id=a src=\"https://a.test/crosses.mjs\"></script><script type=module id=b src=\"https://a.test/m.mjs\"></script></head><body></body></html>"
+ },
+ {
+  "name": "import() from a script with a nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">import(\"https://a.test/m.mjs\").then(()=>log.push(\"imported\"),()=>log.push(\"refused\"))</script></body></html>"
+ },
+ {
+  "name": "import() from a fetched script with a nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script nonce=n1 id=a src=\"https://a.test/imports.js\"></script></head><body></body></html>"
+ },
+ {
+  "name": "import() from a made script with a nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">{const s=document.createElement(\"script\"); s.id=\"c\"; s.nonce=\"n1\"; s.src=\"https://a.test/imports.js\"; document.head.append(s);}</script></body></html>"
+ },
+ {
+  "name": "import() with strict-dynamic",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1' 'strict-dynamic'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">import(\"https://a.test/m.mjs\").then(()=>log.push(\"imported\"),()=>log.push(\"refused\"))</script></body></html>"
+ },
+ {
+  "name": "import() by URL",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">for (const h of [\"a\",\"b\"]) import(\"https://\"+h+\".test/leaf.mjs\").then(()=>log.push(\"imported:\"+h),()=>log.push(\"refused:\"+h))</script></body></html>"
+ },
+ {
+  "name": "made module with a nonce",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">for (const [n,u] of [[\"n1\",\"m.mjs\"],[\"\",\"m2.mjs\"]]) {const s=document.createElement(\"script\"); s.type=\"module\"; s.id=u[1]; s.nonce=n; s.src=\"https://a.test/\"+u; document.head.append(s);}</script></body></html>"
+ },
+ {
+  "name": "connect-src",
+  "headers": {
+   "Content-Security-Policy": "connect-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">for (const h of [\"a\",\"b\"]) { fetch(\"https://\"+h+\".test/f\",{mode:\"no-cors\"}).then(()=>log.push(\"fetch:\"+h),(e)=>log.push(\"fetch failed:\"+h+\":\"+e.name)); const x=new XMLHttpRequest(); x.open(\"GET\",\"https://\"+h+\".test/x\"); x.onload=()=>log.push(\"xhr:\"+h); x.onerror=()=>log.push(\"xhr failed:\"+h+\":\"+x.status); x.send(); log.push(\"beacon:\"+h+\":\"+navigator.sendBeacon(\"https://\"+h+\".test/b\",\"x\")); }</script></body></html>"
+ },
+ {
+  "name": "connect-src and synchronous XHR",
+  "headers": {
+   "Content-Security-Policy": "connect-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">for (const h of [\"a\",\"b\"]) { try { const x=new XMLHttpRequest(); x.open(\"GET\",\"https://\"+h+\".test/x\",false); x.send(); log.push(\"sync:\"+h+\":\"+x.status); } catch (e) { log.push(\"sync threw:\"+h+\":\"+e.name); } }</script></body></html>"
+ },
+ {
+  "name": "connect-src and blob:",
+  "headers": {
+   "Content-Security-Policy": "connect-src 'self'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">fetch(URL.createObjectURL(new Blob([\"x\"]))).then(()=>log.push(\"blob\"),(e)=>log.push(\"refused:\"+e.name)); fetch(\"data:,x\").then(()=>log.push(\"data\"),(e)=>log.push(\"data refused:\"+e.name))</script></body></html>"
+ },
+ {
+  "name": "connect-src with blob: and data:",
+  "headers": {
+   "Content-Security-Policy": "connect-src blob: data:"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">fetch(URL.createObjectURL(new Blob([\"x\"]))).then(()=>log.push(\"blob\"),(e)=>log.push(\"refused:\"+e.name)); fetch(\"data:,x\").then(()=>log.push(\"data\"),(e)=>log.push(\"data refused:\"+e.name))</script></body></html>"
+ },
+ {
+  "name": "worker-src 'self'",
+  "headers": {
+   "Content-Security-Policy": "worker-src 'self'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">const w=(n,u)=>{try{const k=new Worker(u);k.onmessage=(e)=>log.push(n+\":\"+e.data);k.onerror=(e)=>{e.preventDefault();log.push(n+\" error\")}}catch(e){log.push(n+\" threw:\"+e.name)}};w(\"url\",\"/w.js\");w(\"blob\",URL.createObjectURL(new Blob([\"postMessage(1)\"])));w(\"data\",\"data:text/javascript,postMessage(1)\");</script></body></html>"
+ },
+ {
+  "name": "worker-src blob:",
+  "headers": {
+   "Content-Security-Policy": "worker-src blob:"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">const w=(n,u)=>{try{const k=new Worker(u);k.onmessage=(e)=>log.push(n+\":\"+e.data);k.onerror=(e)=>{e.preventDefault();log.push(n+\" error\")}}catch(e){log.push(n+\" threw:\"+e.name)}};w(\"url\",\"/w.js\");w(\"blob\",URL.createObjectURL(new Blob([\"postMessage(1)\"])));w(\"data\",\"data:text/javascript,postMessage(1)\");</script></body></html>"
+ },
+ {
+  "name": "worker under script-src",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' 'self'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">const w=(n,u)=>{try{const k=new Worker(u);k.onmessage=(e)=>log.push(n+\":\"+e.data);k.onerror=(e)=>{e.preventDefault();log.push(n+\" error\")}}catch(e){log.push(n+\" threw:\"+e.name)}};w(\"url\",\"/w.js\");w(\"blob\",URL.createObjectURL(new Blob([\"postMessage(1)\"])));w(\"data\",\"data:text/javascript,postMessage(1)\");</script></body></html>"
+ },
+ {
+  "name": "worker under strict-dynamic",
+  "headers": {
+   "Content-Security-Policy": "script-src 'nonce-n1' 'strict-dynamic'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script nonce=\"n1\">const w=(n,u)=>{try{const k=new Worker(u);k.onmessage=(e)=>log.push(n+\":\"+e.data);k.onerror=(e)=>{e.preventDefault();log.push(n+\" error\")}}catch(e){log.push(n+\" threw:\"+e.name)}};w(\"url\",\"/w.js\");w(\"blob\",URL.createObjectURL(new Blob([\"postMessage(1)\"])));w(\"data\",\"data:text/javascript,postMessage(1)\");</script></body></html>"
+ },
+ {
+  "name": "importScripts in a worker with no policy",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' 'self'; connect-src 'none'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script>const k=new Worker(\"/imports-b.js\");k.onmessage=(e)=>log.push(\"worker:\"+e.data);</script></body></html>"
+ },
+ {
+  "name": "importScripts in a blob: worker",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' blob: https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script>for (const h of [\"a\",\"b\"]) { const k=new Worker(URL.createObjectURL(new Blob([`try { importScripts(\"https://${h}.test/w-lib.js\"); postMessage(\"imported\"); } catch (e) { postMessage(e.name); }`]))); k.onmessage=(e)=>log.push(h+\":\"+e.data); }</script></body></html>"
+ },
+ {
+  "name": "blob: script",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script>const s=document.createElement(\"script\"); s.id=\"s\"; s.src=URL.createObjectURL(new Blob([\"log.push('ran')\"])); document.head.append(s);</script></body></html>"
+ },
+ {
+  "name": "blob: script, listed",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' blob:"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script>const s=document.createElement(\"script\"); s.id=\"s\"; s.src=URL.createObjectURL(new Blob([\"log.push('ran')\"])); document.head.append(s);</script></body></html>"
+ },
+ {
+  "name": "data: script",
+  "headers": {
+   "Content-Security-Policy": "script-src 'unsafe-inline' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=s src=\"data:text/javascript,log.push(1)\"></script></head><body></body></html>"
+ },
+ {
+  "name": "report-only",
+  "headers": {
+   "Content-Security-Policy-Report-Only": "default-src 'none'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=b src=\"https://b.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "meta before",
+  "headers": {},
+  "html": "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"img-src https://a.test\"><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=a src=\"https://a.test/i.svg\"><img id=b src=\"https://b.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "scripts around a meta",
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=a src=\"https://a.test/s.js\"></script><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'unsafe-inline' https://b.test\"><script id=b src=\"https://a.test/s2.js\"></script><script id=c src=\"https://b.test/s3.js\"></script></head><body></body></html>"
+ },
+ {
+  "name": "sheets around a meta",
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><link rel=stylesheet id=a href=\"https://a.test/c.css\"><meta http-equiv=\"Content-Security-Policy\" content=\"style-src https://b.test\"><link rel=stylesheet id=b href=\"https://a.test/c2.css\"><link rel=stylesheet id=c href=\"https://b.test/c3.css\"></head><body></body></html>"
+ },
+ {
+  "name": "module around a meta",
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script type=module id=a src=\"https://a.test/m.mjs\"></script><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'unsafe-inline' https://b.test\"><script type=module id=b src=\"https://a.test/m2.mjs\"></script></head><body></body></html>"
+ },
+ {
+  "name": "meta in the body",
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><meta http-equiv=\"Content-Security-Policy\" content=\"img-src 'none'\"><img id=a src=\"https://a.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "meta a script puts in",
+  "headers": {},
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><script>const m=document.createElement(\"meta\");m.httpEquiv=\"Content-Security-Policy\";m.content=\"img-src https://a.test\";document.head.append(m);for (const h of [\"a\",\"b\"]) { const i=new Image(); i.onload=()=>log.push(\"onload:\"+h); i.onerror=()=>log.push(\"onerror:\"+h); i.src=\"https://\"+h+\".test/i.svg\"; }</script></body></html>"
+ },
+ {
+  "name": "redirect to a host not listed",
+  "headers": {
+   "Content-Security-Policy": "img-src https://a.test; script-src 'unsafe-inline' https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=s src=\"https://a.test/to-b.js\"></script></head><body><img id=i src=\"https://a.test/to-b.svg\"></body></html>"
+ },
+ {
+  "name": "redirect to another path",
+  "headers": {
+   "Content-Security-Policy": "img-src https://a.test/to-other.svg; script-src 'unsafe-inline' https://a.test/to-other.js"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><script id=s src=\"https://a.test/to-other.js\"></script></head><body><img id=i src=\"https://a.test/to-other.svg\"></body></html>"
+ },
+ {
+  "name": "'self' and a second page origin",
+  "headers": {
+   "Content-Security-Policy": "default-src 'self' 'unsafe-inline'"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script><link rel=stylesheet id=c href=\"/c.css\"><script id=s src=\"/s.js\"></script></head><body><img id=i src=\"/i.svg\"><img id=sub src=\"https://sub.page.test/i.svg\"></body></html>"
+ },
+ {
+  "name": "srcset",
+  "headers": {
+   "Content-Security-Policy": "img-src https://a.test"
+  },
+  "html": "<!doctype html><html><head><script nonce=\"n1\">var log=[];addEventListener(\"error\",e=>{const t=e.target;if(t&&t.localName)log.push(\"error:\"+t.localName+\":\"+(t.id||\"\"))},true);addEventListener(\"load\",e=>{const t=e.target;if(t&&t.localName)log.push(\"load:\"+t.localName+\":\"+(t.id||\"\"))},true);</script></head><body><img id=i srcset=\"https://b.test/i.svg 1x\" src=\"https://a.test/i.svg\"><picture><source srcset=\"https://b.test/p.svg\"><img id=p src=\"https://a.test/p.svg\"></picture></body></html>"
+ }
+]
