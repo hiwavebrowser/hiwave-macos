@@ -455,6 +455,15 @@
         fire(this, 'blur', null);
         fire(this, 'focusout', null);
     }
+    // The page's tab was hidden (false) or shown again (true): the focused
+    // element hears blur/focusout or focus/focusin and keeps the focus, as
+    // Blink's DispatchEventsOnWindowAndFocusedElement does on a page focus change.
+    __rk.pageFocus = function (shown) {
+        var el = current();
+        if (!el) return;
+        fire(el, shown ? 'focus' : 'blur', null);
+        if (current() === el) fire(el, shown ? 'focusin' : 'focusout', null);
+    };
     // The user's click focused an element (by node id), or landed on
     // nothing focusable (null): the same steps script's focus() runs.
     __rk.setFocus = function (id) {
@@ -497,7 +506,7 @@
         focusevent: 'FocusEvent', hashchangeevent: 'HashChangeEvent', htmlevents: 'Event',
         keyboardevent: 'KeyboardEvent', messageevent: 'MessageEvent', mouseevent: 'MouseEvent',
         mouseevents: 'MouseEvent', storageevent: 'StorageEvent', svgevents: 'Event',
-        textevent: 'TextEvent', touchevent: 'TouchEvent', uievent: 'UIEvent', uievents: 'UIEvent'
+        textevent: 'TextEvent', uievent: 'UIEvent', uievents: 'UIEvent'
     };
     Document.prototype.createEvent = function (name) {
         var C = g[EVENT_INTERFACES[String(name).toLowerCase()]];

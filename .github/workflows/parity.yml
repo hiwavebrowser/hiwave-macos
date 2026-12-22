@@ -2,6 +2,8 @@ name: Parity Gate
 
 on:
   pull_request:
+    # DRAFT-CI: ready_for_review starts the full run a draft did not get; the other three are the defaults.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     # TIP-REPORT (2026-12-21): PRs take only the cheap checks plus the Aftermath smoke (`aftermath-smoke`);
     # the heavy jobs below report on develop's tip after each landing (docs/GATES.md, Tip report).
@@ -33,6 +35,21 @@ env:
 
 jobs:
 
+  # DRAFT-CI (2026-12-21): a draft PR skips f1-test-compile and script-guards, which hold most of the hosted runners.
+  # GitHub counts a skipped job as passed, so this job fails the draft's run: it can never stand for a checked PR.
+  # Marking the PR ready starts a new run, where this job is skipped and the real ones run.
+  draft-not-checked:
+    name: "draft: checks not run"
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Expected on a draft. Mark the PR ready to run the compile and the script guards
+        run: |
+          echo "::error::Draft PR: f1-test-compile and script-guards did not run. They start when it is marked ready."
+          exit 1
+
+
   # ---------------------------------------------------------------------------
   # Runner routing (the AFTERMATH_RUNNER switch), added 2026-12-02; since
   # 2026-12-04 the self-hosted runner is the PRIMARY macOS runner (the owner's
@@ -52,6 +69,8 @@ jobs:
   #      without a PR: this is the rollback);
   #   2. the run is not a pull request, or it is one whose head repository is
   #      this repository (never a fork).
+  # f1-test-compile has a switch of its own, AFTERMATH_COMPILE (2026-12-21), with the same condition 2: it can move
+  # to the self-hosted runner without the heavy suites. AFTERMATH_RUNNER does not move it.
   # Which of the routed jobs run on a given event is still decided by each
   # job's own `if` (four run on batch PRs only, batch-level CI).
   #
@@ -113,8 +132,9 @@ jobs:
   # compiles every test target without executing the suite.
   f1-test-compile:
     # TIP-REPORT: not on develop pushes, where develop-compile.yml already compiles every landing.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/develop'
-    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
+    # DRAFT-CI: nor on drafts (see draft-not-checked).
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/develop') && !github.event.pull_request.draft
+    runs-on: ${{ (vars.AFTERMATH_COMPILE == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     # 45, not 25: successful runs took 9-22 min over the last 30 (cold caches,
     # loaded runners) and #1554's head was killed at 25 while compiling (2026-12-01).
     timeout-minutes: 45
@@ -541,7 +561,8 @@ jobs:
     # (measured weights, slowest first), so each shard runs about a quarter.
     # timeout-minutes 20 is 2x the unsharded p90, so even a shard that grew to
     # the whole suite's time would finish (scripts/tests/test_script_guard_shards.py).
-    if: github.event_name != 'push'
+    # DRAFT-CI: not on drafts (see draft-not-checked).
+    if: github.event_name != 'push' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
