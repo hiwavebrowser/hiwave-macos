@@ -6,7 +6,7 @@
 one. A property it keys reads and writes as any other, inline caches included. The key list of a shape
 (`PropertyTable::keys_cloned_n`) leaves it out as it is built, so no
 list of own keys has it, and `Object.freeze` does not touch it. A proxy answers for it as an object without the
-property and calls no trap, as with V8's private symbols. Unlike those, it is found through the prototype chain, as
-any property is.
+property and calls no trap. It is never inherited: a lookup ends at the object itself. V8's private symbols do both the
+same way.
 
 **Tests.** `crates/rustkit-js/tests/private_symbols.rs`; `crates/rustkit-bindings/src/node_slot_tests.rs`.

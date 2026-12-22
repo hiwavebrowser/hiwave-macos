@@ -107,3 +107,33 @@ fn a_detached_tree_survives_the_sweep() {
          [held.isConnected, held.firstChild.mark, held.children.length, held.outerHTML].join(' ')");
     assert_eq!(got, "true 1 3 <div><b title=\"t\">x<i>y</i></b><u></u><u></u></div>");
 }
+
+/// An object that only inherits from a node is no node (Chrome: "Illegal invocation").
+#[test]
+fn an_object_that_inherits_from_a_node_is_not_one() {
+    let b = page();
+    let got = text(&b, &format!(
+        "{NODES} var L = []; function t(g) {{ try {{ g(); L.push('ok'); }} catch (e) {{ L.push(e.name); }} }} \
+         nodes.forEach(function (n) {{ var o = Object.create(n); \
+           t(function () {{ Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get.call(o); }}); \
+           t(function () {{ document.body.appendChild(o); }}); }}); L.join(' ')"
+    ));
+    assert_eq!(got, ["TypeError"; 8].join(" "));
+}
+
+#[test]
+fn copies_of_a_node_carry_no_record() {
+    let b = page();
+    let got = text(&b, "var p = document.getElementById('p'), c = { ...p }, r; try { structuredClone(p); r = 'cloned'; } catch (e) { r = e.name; } \
+         try { document.body.appendChild(c); r += ' appended'; } catch (e) { r += ' ' + e.name; } r");
+    assert_eq!(got, "DataCloneError TypeError");
+}
+
+/// A page that closed `document` to new properties: the next document still binds.
+#[test]
+fn a_document_closed_to_extension_can_be_bound_again() {
+    let b = page();
+    b.evaluate("Object.preventExtensions(document); 1").unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body><p id=q>next</p></body></html>").unwrap())).unwrap();
+    assert_eq!(text(&b, "document.getElementById('q').textContent"), "next");
+}
