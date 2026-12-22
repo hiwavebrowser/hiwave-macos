@@ -62,7 +62,7 @@ HANGS = {
 
 # How the stuck page is left; `_site`: the next page is another site (localhost, not 127.0.0.1), which Chrome runs in
 # another process.
-HANG_WAYS = ("typed", "back", "tab", "typed_site", "back_site")
+HANG_WAYS = ("typed", "back", "tab", "link", "typed_site", "back_site", "tab_site", "link_site")
 HANG_CASES = ["hang_%s_%s" % (k, h) for k in HANGS for h in HANG_WAYS]
 
 
@@ -81,7 +81,9 @@ def page_html(name: str, q: dict) -> str:
         script += "document.getElementById('a').onclick=function(e){e.preventDefault();%s};" % go
     if q.get("hang"):
         script += ("setInterval(function(){fetch('/tick')},100);document.addEventListener('mousedown',function(){fetch('/started');"
-                   "setTimeout(function(){%s},200)},{once:true});" % HANGS[q["hang"]])
+                   "setTimeout(function(){%s},200)},{once:true});"
+                   # The press that starts the work is not a click on the link; the next one is.
+                   "document.addEventListener('click',function(e){e.preventDefault()},{once:true,capture:true});" % HANGS[q["hang"]])
     if q.get("busy"):
         script += "setInterval(function(){var t=Date.now();while(Date.now()-t<%d);},%d);" % (int(q["busy"]), int(q["busy"]) + 20)
     return ("<!doctype html><html><head><title>-</title>%s<style>html,body{margin:0;height:100%%;background:%s;"
@@ -484,14 +486,14 @@ class Agree(driver.Driver):
         return [at for at, what in list(self.pages.log) if what == path and at >= since]
 
     def hang(self, kind, how, limit=20.0):
-        """An old page proven stuck, then left by the address bar, Back or a tab switch (a link would have to be handled
-        by the stuck page itself)."""
+        """An old page proven stuck, then left. (A link has to be handled by the stuck page itself: slow in any browser.)"""
         c, u = "hang_%s_%s" % (kind, how), self.pages.url
-        next_, old = u("bravo", host="localhost" if how.endswith("_site") else "127.0.0.1"), u("alpha", hang=kind)
+        next_ = u("bravo", host="localhost" if how.endswith("_site") else "127.0.0.1")
         how = how.removesuffix("_site")
-        if not self.open_url(c, old if how == "typed" else next_):
+        old = u("alpha", hang=kind, **({"to": next_} if how == "link" else {}))
+        if not self.open_url(c, old if how in ("typed", "link") else next_):
             return
-        if how != "typed":
+        if how in ("tab", "back"):
             self.new_tab(old) if how == "tab" else self.type_address(old)
             if not self.expect(c, "the old page is on screen", self.wait_page(c, "alpha")):
                 return
@@ -502,7 +504,7 @@ class Agree(driver.Driver):
             time.sleep(0.02)
         while time.time() < end and (time.time() - t0 < 0.5 or self.heard("/tick", time.time() - 0.3)):
             time.sleep(0.02)    # stuck: 300 ms without a tick
-        do = {"typed": lambda: self.type_address(next_), "back": self.back, "tab": self.next_tab}[how]
+        do = {"typed": lambda: self.type_address(next_), "back": self.back, "tab": self.next_tab, "link": self.click_page}[how]
 
         def needs():
             ticks = [at for at in self.heard("/tick", self.t_input - 0.25) if at <= self.t_input]
