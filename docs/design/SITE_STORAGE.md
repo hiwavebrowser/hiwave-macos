@@ -19,7 +19,10 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
   - The 10 MiB per-area quota is unchanged.
 - **sessionStorage** stays in memory, per tab.
 - **Where the data lives.** The file is `<data dir>/profile/site-storage/local_storage.sqlite`, in WAL mode. The directory is 0700 and the file is 0600, created with that mode before SQLite opens it; SQLite gives `-wal` the same mode.
-- **One instance per profile.** HiWave has no single-instance guard, so the store holds SQLite's exclusive lock while it is open. A second instance on the same profile cannot open the file: it logs the error and runs with `localStorage` in memory for that run. It never waits on the first instance. Turning the setting on there says in Settings that site data stays in memory until a restart.
+- **One instance per profile.** HiWave has no single-instance guard, so the store holds SQLite's exclusive lock while it is open. A second instance on the same profile cannot open the file.
+  - **Quick restart:** a run that is quitting lets go of the file a moment later, so opening the file waits up to 1 s for it. A quit and an immediate reopen therefore keep site data on disk.
+  - **Past the wait:** the new run logs the error and keeps `localStorage` in memory. Turning the setting on there says in Settings that site data stays in memory until a restart.
+  - **Late takeover:** opening the file later (`set_dir` again) merges it with what pages wrote meanwhile. Areas pages already use get the file's items they lack, and a key a page wrote wins. Then everything in memory is written to the file.
 - **Startup cost.** Opening reads only the header and schema, so it does not grow with the file. Damage deeper in the file shows up as a failed read or write, handled below.
 - **App.**
   - Site data follows the existing "Keep cookies and site data across restarts" setting. Turning it off closes the file, then deletes it, at the user's request, as it does for cookies. The files are not deleted while anything has them open: not when this instance's writer does not stop within 2 s, and not when another instance holds them (checked by trying the lock). The delete is then put off, Settings says "Saved site data will be deleted the next time HiWave starts" with the reason, and every start with the setting off tries again.

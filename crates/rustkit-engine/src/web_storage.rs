@@ -398,8 +398,27 @@ fn call_in(
     Ok(answer)
 }
 
+/// How long opening the file waits while another run holds it: a run that is quitting lets go
+/// within moments, and a quick restart should not fall back to memory for that.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Open the file, waiting up to [`LOCK_WAIT`] while another run holds it.
+fn open_waiting(dir: &std::path::Path) -> Result<LocalStore, rustkit_storage::StorageError> {
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match LocalStore::open(dir) {
+            Err(rustkit_storage::StorageError::Locked(_)) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            opened => return opened,
+        }
+    }
+}
+
 /// SITE-STORAGE: keep `localStorage` in `dir` from now on (`None`: memory only). The areas
-/// already in memory are written to it, so turning persistence on mid-run keeps them. An error
+/// already in memory are written to it, so turning persistence on mid-run keeps them, and the
+/// file's items they lack are merged in, so a late takeover (another run held the file at
+/// start) loses neither. Waits up to [`LOCK_WAIT`] for a run that is quitting. An error
 /// (a damaged or unwritable file, or another instance holding it) leaves storage in memory for
 /// this run and the file untouched. The file in use is closed first: `Err` when its writer did
 /// not stop in time, and then its files must not be deleted.
@@ -429,7 +448,7 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
         }
     }
     let Some(dir) = dir else { return Ok(()) };
-    let opened = match LocalStore::open(dir) {
+    let opened = match open_waiting(dir) {
         Ok(opened) => Arc::new(opened),
         Err(error) => {
             lock(shared).unreachable = Some(match error {
@@ -439,8 +458,36 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
             return Err(error.to_string());
         }
     };
+    // A late takeover: areas pages already use get the file's items they do not have (what a page
+    // wrote meanwhile wins). Read outside the lock, as `ensure_loaded` does.
+    let in_use: Vec<Partition> = lock(shared).local.keys().cloned().collect();
+    let saved: Vec<_> = in_use.into_iter().map(|partition| {
+        let rows = opened.load(&partition);
+        (partition, rows)
+    }).collect();
     let mut s = lock(shared);
+    for (partition, rows) in saved {
+        match rows {
+            Ok(rows) => {
+                let Some(area) = s.local.get_mut(&partition) else { continue };
+                for (key, value) in rows {
+                    if area.get(&key).is_none() {
+                        // The file holds no more than one quota's worth; past it, memory wins.
+                        let _ = area.set(&key, &value);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "site storage: a localStorage read failed; that area stays in memory this run");
+                s.memory_only.insert(partition);
+            }
+        }
+    }
+    let memory_only = s.memory_only.clone();
     for (partition, area) in &s.local {
+        if memory_only.contains(partition) {
+            continue;
+        }
         for key in &area.order {
             if let Some(value) = area.values.get(key) {
                 opened.set(partition, key, value);
