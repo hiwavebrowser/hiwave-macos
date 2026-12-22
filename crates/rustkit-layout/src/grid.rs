@@ -8289,7 +8289,7 @@ mod tests {
 
     #[test]
     fn spans_of_many_items_do_not_add_up_past_the_track_limit() {
-        const ITEMS: usize = 40;
+        const ITEMS: usize = 1_000;
         for (flow, column) in [
             (GridAutoFlow::Row, None),
             (GridAutoFlow::RowDense, None),
