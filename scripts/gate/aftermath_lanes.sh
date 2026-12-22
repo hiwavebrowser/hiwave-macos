@@ -20,7 +20,7 @@
 # Rules, checked every 5 s before a job starts (a running job is never stopped):
 #   - at most AFTERMATH_LANES jobs at once (default 3);
 #   - none starts while a timed run holds or waits for the machine (gate.busy / gate.handed in the sharing dir,
-#     see gate_busy.sh), or while the pre-merge smoke's real window holds gate.smoke (smoke.py): the lanes drain;
+#     see gate_busy.sh), or while an exclusive real window holds gate.smoke (smoke.py, SMOKE_WINDOW_EXCLUSIVE=1): the lanes drain;
 #   - none starts while the serial runner runs a batch gate (a job named AFTERMATH_LANES_GATE_JOBS, default a-gate*;
 #     LANE-YIELDS-TO-GATE 2026-12-18: lane job orc-1 overlapped gate 256's headless step, the load went to 8 and a
 #     byte-cap test failed). gate.busy does not cover it: a gate holds it only for its timed stages, not its crate
@@ -62,7 +62,7 @@ ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $
 # overrides the default.
 export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
-timed_holds() {   # 0 if a live timed run holds or waits for the machine, or the pre-merge smoke's window (gate.smoke)
+timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
   for m in busy handed smoke; do
     p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$SHARE/gate.$m" 2>/dev/null)
