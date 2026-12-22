@@ -472,7 +472,8 @@ impl Database {
 
     /// A record was stored under an explicit numeric key `n`: the generator moves past it.
     pub fn note_explicit_key(&self, store_id: i64, n: f64) -> Result<()> {
-        let next = (n.floor() + 1.0).min(GENERATOR_MAX + 1.0);
+        // Not capped: 2^53 + 1 is not an f64, so a cap there would hand out 2^53 again.
+        let next = n.floor() + 1.0;
         self.conn.execute(
             "UPDATE stores SET current_number = ?1 WHERE id = ?2 AND current_number < ?1",
             params![next, store_id],
