@@ -355,8 +355,27 @@ class SmokeHelpers(unittest.TestCase):
         self.assertIn("no result.json", self.posts[-1][1])
         self.assertEqual(sorted(p.name for p in share.iterdir()), [])   # gate.busy / gate.handed released
 
-    def test_the_window_waits_for_running_lane_jobs_holding_gate_smoke_then_gives_up(self):
+    def test_the_window_runs_beside_lane_jobs_and_puts_up_no_marker(self):
+        import json
         import os
+        a, out = self.window_args(checks=("a2_chrome_boots",))
+        share, queue = self.tmp / "share", self.tmp / "q"
+        share.mkdir()
+        (queue / "lanes/running").mkdir(parents=True)
+        (queue / "lanes/running/crate-suite.pid").write_text("1 %d" % os.getpid())   # a live lane job
+        rows = {"tally": {}, "assertions": [{"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}]}
+        (Path(a.wt) / "tools/real_window/driver.py").write_text(
+            "import json, os, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nos.makedirs(out)\n"
+            "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\n"
+            "open(%r, 'w').write(json.dumps(sorted(os.listdir(%r))))\n" % (rows, str(self.tmp / "seen"), str(share)))
+        self.fake_machine(share, queue)
+        self.assertEqual(self.smoke.guarded(self.smoke.window, a), 0)
+        self.assertEqual(json.loads((self.tmp / "seen").read_text()), [])   # nothing held while the checks ran
+
+    def test_an_exclusive_window_waits_for_lane_jobs_holding_gate_smoke_then_gives_up(self):
+        import os
+        os.environ["SMOKE_WINDOW_EXCLUSIVE"] = "1"
+        self.addCleanup(os.environ.pop, "SMOKE_WINDOW_EXCLUSIVE", None)
         a, out = self.window_args()
         share, queue = self.tmp / "share", self.tmp / "q"
         share.mkdir()
