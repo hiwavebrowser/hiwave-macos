@@ -912,6 +912,9 @@ mod inner_text_style_tests;
 #[cfg(test)]
 #[path = "tests/control_percent_height_tests.rs"]
 mod control_percent_height_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/percent_height_clamped_tests.rs"]
+mod percent_height_clamped_tests;
 #[cfg(test)]
 #[path = "tests/flex_hidden_gap_tests.rs"]
 mod flex_hidden_gap_tests;
