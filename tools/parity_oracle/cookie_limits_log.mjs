@@ -30,6 +30,10 @@ const cases = {
   '100 on a host and 100 on its subdomain': [[B, 'c', 1, 100, ''], [SUB, 's', 1, 100, '']],
   'Secure ones, then others over https': [[B, 'x', 1, 100, '; Secure'], [B, 'c', 1, 100, '']],
   'Secure ones, then others over http': [[B, 'x', 1, 100, '; Secure'], [H, 'c', 1, 100, '']],
+  '100 Secure ones, then 300 others over http': [[B, 'x', 1, 100, '; Secure'], [H, 'c', 1, 300, '']],
+  '180 Secure ones, then 300 others over http': [[B, 'x', 1, 180, '; Secure'], [H, 'c', 1, 300, '']],
+  '180 Secure ones, then 60 others over https': [[B, 'x', 1, 180, '; Secure'], [B, 'c', 1, 60, '']],
+  '300 Secure ones': [[B, 'x', 1, 300, '; Secure']],
   'others, then Secure ones': [[B, 'c', 1, 100, ''], [B, 'x', 1, 100, '; Secure']],
   '180 Secure ones, then others over http': [[B, 'x', 1, 180, '; Secure'], [H, 'c', 1, 60, '']],
   '20 sites of 150': Array.from({ length: 20 }, (_, i) => ['https://s' + i + '.test/', 'c', 1, 150, '']),
@@ -50,9 +54,18 @@ async function fresh(run) {
   try {
     const p = await context.newPage(), cdp = await context.newCDPSession(p);
     out.chrome = (await cdp.send('Browser.getVersion')).product;
-    await run(p);
+    await run(p, cdp);
+    await settled(p, cdp);
     return (await cdp.send('Network.getAllCookies')).cookies;
   } finally { await context.close(); }
+}
+// Script's writes reach the jar later than the call returns: wait until it has stopped changing for half a second.
+async function settled(p, cdp) {
+  for (let last = '', same = 0; same < 5;) {
+    await p.waitForTimeout(100);
+    const now = (await cdp.send('Network.getAllCookies')).cookies.map(c => c.domain + c.name).sort().join();
+    same = now === last ? same + 1 : 0; last = now;
+  }
 }
 // `c1-150 (150)`: runs of consecutive numbers, by domain and kind.
 function runs(cookies) {
@@ -67,10 +80,11 @@ function runs(cookies) {
 }
 const out = { chrome: '', kept: {}, lives: {} };
 for (const [name, steps] of Object.entries(cases)) {
-  const cookies = await fresh(async p => {
+  const cookies = await fresh(async (p, cdp) => {
     for (const [url, kind, from, to, attrs] of steps) {
       if (p.url() !== at(url)) await p.goto(at(url));
       await p.evaluate(([kind, from, to, attrs]) => { for (let i = from; i <= to; i++) document.cookie = kind + i + '=1' + attrs; }, [kind, from, to, attrs]);
+      await settled(p, cdp);
     }
   });
   out.kept[name] = { total: cookies.length, ...runs(cookies) };
