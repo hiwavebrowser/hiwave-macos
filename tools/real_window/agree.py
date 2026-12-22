@@ -32,8 +32,21 @@ import driver  # noqa: E402
 
 PAGES = {"alpha": (200, 40, 40), "bravo": (30, 140, 60), "gamma": (40, 70, 200)}
 SHOT_LOOPS = 2
-LIMIT_MS = 150      # longest mismatch that is not a failure: two captures; set from Chrome 148's own numbers
-BLANK_NOTE_MS = 300
+LIMIT_MS = 150      # longest mismatch that is not a failure: two captures
+SLACK_MS = 300      # ...or this much longer than Chrome 148's own, where Chrome too keeps the old picture up
+CHROME_MS = HERE / "agree_chrome148.json"   # {row: ms}: how long Chrome 148 shows the old page under the new address
+
+
+def limit_for(row: str, chrome: dict) -> float:
+    return max(LIMIT_MS, chrome[row] + SLACK_MS) if chrome.get(row) else LIMIT_MS
+
+
+def closed_port() -> int:
+    """A port of this machine nobody listens on (port 9 and its like are refused by Chrome before it connects)."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 # What an old page can be stuck in that no script stop between two calls ends. A press on the page reports /started, and
@@ -292,6 +305,7 @@ class Agree(driver.Driver):
         if r.returncode:
             sys.exit("ocr did not compile:\n" + r.stderr[-2000:])
         self.table = {}
+        self.chrome_ms = json.loads(CHROME_MS.read_text()) if CHROME_MS.exists() else {}
 
     def open_url(self, c, url, env=None):
         """The browser on `url`, in front, settled."""
@@ -404,7 +418,8 @@ class Agree(driver.Driver):
         for r in rows:
             r["addr"] = address_in(words.get(r["same_as"], []))
         # While an address is being typed the bar holds half an address: judged from Return on.
-        out = judge([r for r in rows if r["t"] >= self.t_input] if typed else rows, typed)
+        out = judge([r for r in rows if r["t"] >= self.t_input] if typed else rows, typed,
+                    LIMIT_MS if self.is_chrome else limit_for("%s/%s" % (c, step), self.chrome_ms))
         skipped = len([r for r in rows if r["t"] < self.t_input]) if typed else 0
         if "first" in out:
             out["first"] += skipped
@@ -416,11 +431,12 @@ class Agree(driver.Driver):
         out["addresses"] = {a: round((max(r["t"] for r in rows if r["addr"] == a) - self.t_input) * 1000)
                             for a in {r["addr"] for r in rows if r["addr"] and r["t"] >= self.t_input}}
         keep = {rows[out["first"]]["file"]} if "first" in out else set()
+        if out["ok"] is None or out["new_page_ms"] is None:     # what stood there instead
+            keep |= {r["file"] for r in rows[len(rows) // 2:len(rows) // 2 + 1] + rows[-1:]}
         for t, p in shots:
             if p.name not in keep:
                 p.unlink()
-        if keep:
-            out["picture"] = str(shots_dir / keep.pop())
+        out["pictures_kept"] = sorted(str(shots_dir / k) for k in keep)
         t0 = self.t_input
         out["timeline"] = self.timeline(rows, t0)
         name = "%s: the picture is the page the address bar names" % step
@@ -450,7 +466,7 @@ class Agree(driver.Driver):
     # ── cases ───────────────────────────────────────────────────────────────
     def link_case(self, c, how="", busy=0, host="127.0.0.1", **q):
         u = self.pages.url
-        to = "http://127.0.0.1:9/bravo.html" if q.get("fail") == "refused" else u("bravo", host=host, **q)
+        to = "http://127.0.0.1:%d/bravo.html" % closed_port() if q.get("fail") == "refused" else u("bravo", host=host, **q)
         if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}))):
             # A page that fails or is empty: an error page, a blank one or what came of it, but never the old page.
             odd = q.get("empty") or q.get("fail")
@@ -505,6 +521,22 @@ class Agree(driver.Driver):
     def busy_long(self):
         """A link on a page whose script works in slices of 3 s."""
         self.link_case("busy_long", busy=3000, wait=300)
+
+    def slow_css_cross(self):
+        """The same stylesheet on a page of another origin."""
+        self.link_case("slow_css_cross", host="localhost", css=2000)
+
+    def slow_css_long(self):
+        """A stylesheet that takes 9 s: how long the old picture is held at most."""
+        self.link_case("slow_css_long", css=9000)
+
+    def slow_css_long_cross(self):
+        """The same to another origin."""
+        self.link_case("slow_css_long_cross", host="localhost", css=9000)
+
+    def empty_cross(self):
+        """An empty page of another origin."""
+        self.link_case("empty_cross", host="localhost", empty=1)
 
     def empty(self):
         """The next page has an empty body: the old page must still go."""
@@ -698,7 +730,8 @@ class Agree(driver.Driver):
         self.leave("tab")
 
     LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
-    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "refused", "error_empty", "cut_off", "busy_link", "busy_long",
+    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "slow_css_cross", "slow_css_long",
+             "slow_css_long_cross", "empty", "empty_cross", "refused", "error_empty", "cut_off", "busy_link", "busy_long",
              *HANG_CASES,
              "typed", "typed_back", "history", "tabs", "opened"]
 

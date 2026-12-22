@@ -36,6 +36,11 @@ class Agreement(unittest.TestCase):
         self.assertIs(out["ok"], True)
         self.assertEqual(out["mismatch_ms"], 900)
 
+    def test_the_limit_is_chromes_own_hold_plus_slack_and_nothing_where_chrome_holds_nothing(self):
+        chrome = {"slow_css/go": 2079, "link/go": 0}
+        self.assertEqual(agree.limit_for("slow_css/go", chrome), 2379)
+        self.assertEqual((agree.limit_for("link/go", chrome), agree.limit_for("new", chrome)), (150, 150))
+
     def test_a_blank_page_is_neither_page(self):
         out = agree.judge(rows((0, "alpha", "alpha"), (60, "blank", "bravo"), (500, "bravo", "bravo")), typed=False)
         self.assertEqual((out["ok"], out["mismatch_ms"], out["blank_ms"]), (True, 0, 440))
