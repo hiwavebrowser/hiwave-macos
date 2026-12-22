@@ -587,9 +587,16 @@ fn cookies_are_shared_across_tab_views() {
 /// A server for a POST form aimed at a new tab: `/p` is the form, and any other path answers
 /// with the request's method, path and body in `#landed`.
 fn post_server() -> String {
+    post_server_counted().0
+}
+
+/// [`post_server`], and how many POSTs it has answered.
+fn post_server_counted() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().unwrap().port();
+    let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&posts);
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut request = Vec::new();
@@ -618,6 +625,9 @@ fn post_server() -> String {
             }
             let mut first = head.lines().next().unwrap_or("").split(' ');
             let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or("/"));
+            if method == "POST" {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
             let body = if path == "/p" {
                 "<!doctype html><title>form</title><body style='margin:0'>\
                  <form method=post action='/s' target=_blank><input type=hidden name=q value=x>\
@@ -634,7 +644,7 @@ fn post_server() -> String {
             );
         }
     });
-    format!("http://127.0.0.1:{port}")
+    (format!("http://127.0.0.1:{port}"), posts)
 }
 
 const LANDED: &str = "document.getElementById('landed') ? document.getElementById('landed').textContent : 'none'";
@@ -756,6 +766,112 @@ fn a_post_whose_tab_was_not_made_or_is_another_is_never_resent() {
                 let got = read_until(&own, LANDED, |t| t != "none");
                 assert_eq!(got, "POST /s q=x", "{case}: the tab made for the POST");
                 assert_eq!(views.parked_posts(), 0, "{case}");
+            }
+        }
+    }
+}
+
+/// The chrome as the event loop's handlers see it: what it is told is not this test's subject.
+#[derive(Default)]
+struct QuietChrome;
+
+impl crate::ChromeUi for QuietChrome {
+    fn eval(&self, _js: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn place(&self, _rect: crate::Rect) {}
+}
+
+/// #2170 R2: a form's POST to a new tab, through the event loop's own handlers in the order the
+/// app runs them (`reconcile_tab_views` each turn, `on_open_request`, `on_navigate_tab`,
+/// `on_navigate`, `on_show_selected_tab`, the chrome's tab IPC), flag off (the default) and on.
+/// The server counts POSTs: exactly one in the plain case and when the user switches away before
+/// the new tab loads and back later, from the new tab only; none when the new tab closes first or
+/// first goes elsewhere. Red at ed10243e3 with the flag off: the POST went out as a GET, and was
+/// sent on a later switch back.
+#[test]
+fn a_post_for_a_new_tab_is_sent_once_through_the_app_path() {
+    use crate::ipc::{self, IpcMessage};
+    use crate::NavInitiator;
+    let ord = std::sync::atomic::Ordering::SeqCst;
+    for mode in MODES {
+        for per_tab in [false, true] {
+            for case in ["plain", "switch", "close", "elsewhere"] {
+                let what = format!("{mode:?} per_tab={per_tab} {case}");
+                let (base, posts) = post_server_counted();
+                let (state, _dir) = crate::internal_nav_tests::state_with_tab(&format!("{base}/p"));
+                let a = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab a");
+                let content = make(mode);
+                let views = std::cell::RefCell::new(TabViews::new(per_tab, Some(a), Arc::clone(&content)));
+                let chrome = QuietChrome;
+                let turn = || crate::reconcile_tab_views(&views, &state, || Some(make(mode)), &chrome);
+                let settle = |shown: &UnifiedContentWebView| {
+                    let deadline = Instant::now() + WAIT;
+                    while rk(shown).step_load() {
+                        assert!(Instant::now() < deadline, "{what}: the page did not load");
+                    }
+                };
+                let activate = |tab: TabId| {
+                    let r = ipc::commands::handle_message(&state, IpcMessage::ActivateTab { id: tab.0.to_string() });
+                    assert!(matches!(r, ipc::IpcResponse::Success { .. }), "{what}");
+                    let shown = turn();
+                    crate::on_show_selected_tab(&views, &state, &shown, &chrome, tab.0);
+                    settle(&shown);
+                    shown
+                };
+
+                // Tab a shows the form; a person clicks it; the page asks for a tab.
+                let shown = turn();
+                crate::on_navigate(&views, format!("{base}/p"), NavInitiator::Browser, &state, &*shown, &chrome);
+                settle(&shown);
+                let open = click_post_form(&shown, &base, &what);
+                let b = crate::on_open_request(&views, &state, rk(&shown), &open).expect("tab b made");
+                let form_url = open.url.clone();
+
+                match case {
+                    "plain" => {
+                        let shown = turn();
+                        crate::on_navigate_tab(&views, b.0, form_url, NavInitiator::Page, &state, &*shown, &chrome);
+                        settle(&shown);
+                        assert_eq!(read_until(&shown, LANDED, |t| t != "none"), "POST /s q=x", "{what}");
+                    }
+                    "switch" => {
+                        // The user picks tab a before the new tab's navigation is handled.
+                        activate(a);
+                        let shown = turn();
+                        assert_eq!(
+                            crate::on_navigate_tab(&views, b.0, form_url, NavInitiator::Page, &state, &*shown, &chrome),
+                            None,
+                            "{what}: tab b is not shown"
+                        );
+                        assert_eq!(posts.load(ord), 0, "{what}: sent from tab a");
+                        let shown = activate(b);
+                        assert_eq!(read_until(&shown, LANDED, |t| t != "none"), "POST /s q=x", "{what}: tab b, shown later");
+                        activate(a);
+                        activate(b);
+                    }
+                    "close" => {
+                        activate(a);
+                        let r = ipc::commands::handle_message(&state, IpcMessage::CloseTab { id: b.0.to_string() });
+                        assert!(matches!(r, ipc::IpcResponse::Success { .. }), "{what}");
+                        turn();
+                        assert_eq!(views.borrow().parked_posts(), 0, "{what}: a closed tab's POST was kept");
+                    }
+                    "elsewhere" => {
+                        // Tab b goes to another address before its own navigation is handled.
+                        let shown = turn();
+                        crate::on_navigate(&views, format!("{base}/other"), NavInitiator::Browser, &state, &*shown, &chrome);
+                        settle(&shown);
+                        assert_eq!(views.borrow().parked_posts(), 0, "{what}: kept after going elsewhere");
+                        let shown = turn();
+                        crate::on_navigate_tab(&views, b.0, form_url, NavInitiator::Page, &state, &*shown, &chrome);
+                        settle(&shown);
+                    }
+                    _ => unreachable!(),
+                }
+                let want = if matches!(case, "plain" | "switch") { 1 } else { 0 };
+                assert_eq!(posts.load(ord), want, "{what}: POSTs the server saw");
+                assert_eq!(views.borrow().parked_posts(), 0, "{what}: nothing left waiting");
             }
         }
     }

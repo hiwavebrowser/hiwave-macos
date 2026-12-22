@@ -7,10 +7,11 @@
 
 Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure. 2: no result for something.
 3: started and not waited for (--no-wait). Hosted runners are shared with the PR checks: a new run cancels your
-branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while more
-than 25 runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
+branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while
+a PR check waits for an ubuntu runner or more than 10 suite runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
 """
 import argparse
+import calendar
 import hashlib
 import json
 import os
@@ -51,7 +52,7 @@ UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
     "word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words",
 }}
 DRAWS = {"rustkit-engine", "parity-capture"}  # need a (software) GPU on ubuntu
-MAX_QUEUED, MAX_BRANCH_QUEUED = 25, 2
+MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
 
 
@@ -117,38 +118,47 @@ def plan(specs):
     return jobs
 
 
-def runs_of(label, key=None):
-    """[(run id, same suites?)] of the queued remote-suites runs for a branch, oldest first; not the --red ones."""
+def queued_suites():
+    """[(run id, label, key, needs a Mac?, --red?)] of the queued runs this script started, oldest first."""
     out = []
     for line in gh("run", "list", "-R", REPO, "-w", WORKFLOW, "-e", "workflow_dispatch", "-s", "queued", "-L", "100",
                    "--json", "databaseId,displayTitle", "--jq", ".[]|[.databaseId,.displayTitle]|@json").splitlines():
         run, title = json.loads(line)
-        m = re.match(r"remote-suites (.+) [0-9a-f]{8} k=([0-9a-f]{8})\b.* red=([0-9a-f]*)\s*$", title)
-        if m and m.group(1) == label and not m.group(3):
-            out.append((run, m.group(2) == key))
+        m = re.match(r"remote-suites (.+) [0-9a-f]{8} k=([0-9a-f]{8})( mac: .*)? sha=\S* red=([0-9a-f]*)\s*$", title)
+        if m:
+            out.append((run, m.group(1), m.group(2), bool(m.group(3)), bool(m.group(4))))
     return sorted(out)
 
 
 def wait_for_room(label, key):
     said = None
     while True:
-        queued = int(gh("api", "repos/%s/actions/runs?status=queued&per_page=1" % REPO, "--jq", ".total_count"))
+        # Baseline Audit runs on every ready PR's push and only on ubuntu: one queued for minutes means PR checks wait
+        # for the runners a suite would take. (One is always queued for a moment.)
+        since = time.time() - AUDIT_WAIT_MIN * 60
+        audits = sum(calendar.timegm(time.strptime(t, "%Y-%m-%dT%H:%M:%SZ")) < since for t in gh(
+            "api", "repos/%s/actions/workflows/baseline-audit.yml/runs?status=queued&per_page=100" % REPO, "--jq",
+            ".workflow_runs[].created_at").split())
+        runs = queued_suites()
+        # A run stays queued for hours when only its macOS job waits: that takes no ubuntu runner.
+        ubuntu = sum(not mac for _, _, _, mac, _ in runs)
         # develop is everybody's, and the run this one replaces does not count.
-        mine = [] if label == "develop" else [r for r, same in runs_of(label, key) if not same]
-        why = ("%d runs are queued (limit %d)" % (queued, MAX_QUEUED) if queued > MAX_QUEUED else
-               "%s has %d runs queued (limit %d)" % (label, len(mine), MAX_BRANCH_QUEUED)
-               if len(mine) >= MAX_BRANCH_QUEUED else None)
+        mine = sum(at == label != "develop" and not red and k != key for _, at, k, _, red in runs)
+        why = ("PR checks are waiting for an ubuntu runner (%d queued for over %d min)" % (audits, AUDIT_WAIT_MIN)
+               if audits else
+               "%d suite runs wait for ubuntu (limit %d)" % (ubuntu, MAX_QUEUED) if ubuntu > MAX_QUEUED else
+               "%s has %d runs queued (limit %d)" % (label, mine, MAX_BRANCH_QUEUED) if mine >= MAX_BRANCH_QUEUED else None)
         if not why:
             return
-        if why.split(" (")[1:] != said:
+        if why != said:
             print("waiting to start: " + why, flush=True)
-            said = why.split(" (")[1:]
+            said = why
         time.sleep(POLL_S + random.uniform(0, 60))
 
 
 def cancel_replaced(label, key, new):
-    for run, same in runs_of(label, key) if label != "develop" else []:
-        if not same or run >= int(new):
+    for run, at, k, _, red in queued_suites() if label != "develop" else []:
+        if red or (at, k) != (label, key) or run >= int(new):
             continue
         started = gh("api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run), "--jq",
                      '[.jobs[]|select(.status=="in_progress" or (.status=="completed" and .conclusion!="skipped" and .conclusion!="cancelled"))]|length')
