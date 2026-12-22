@@ -3355,7 +3355,12 @@ impl TextShaper {
                 }
                 unit += c.len_utf16();
             }
-            kern.extend(Self::kerning_deltas(font, &stretch, &advances[from..unit], size));
+            if rustkit_text::macos::apple_emoji_advance(font).is_some() {
+                // Its advance is Chrome's, not Core Text's: the difference is not kerning.
+                kern.resize(unit, 0.0);
+            } else {
+                kern.extend(Self::kerning_deltas(font, &stretch, &advances[from..unit], size));
+            }
             start = end;
         }
         kern
