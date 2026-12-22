@@ -3066,7 +3066,7 @@ impl TextShaper {
                 for (i, &c) in text_chars.iter().enumerate() {
                     let has_glyph = glyph_ids[unit] != 0;
                     unit += c.len_utf16();
-                    let found = Self::listed_glyph(&mut lists, c, text_chars.get(i + 1).copied(), has_glyph);
+                    let found = Self::listed_glyph(&mut lists, c, has_glyph);
                     if found.is_some() && listed.is_empty() {
                         listed.resize(text_chars.len(), None);
                     }
@@ -3281,7 +3281,7 @@ impl TextShaper {
         }
     }
 
-    /// The face `c` (followed by `next`, whose selector counts) is drawn from in page text of this
+    /// The face `c` (with the selector `variation` after it) is drawn from in page text of this
     /// family list and style, for text painted without a record from layout (text controls).
     #[cfg(target_os = "macos")]
     pub fn char_face(
@@ -3305,7 +3305,7 @@ impl TextShaper {
 
     /// The face of the family list, other than the run's own, that `c` is drawn from.
     #[cfg(target_os = "macos")]
-    fn listed_glyph(lists: &mut ListFaces, c: char, next: Option<char>, has_glyph: bool) -> Option<ListedGlyph> {
+    fn listed_glyph(lists: &mut ListFaces, c: char, has_glyph: bool) -> Option<ListedGlyph> {
         if (c.is_whitespace() && c != '\u{3000}') || c.is_control() || rustkit_text::is_default_ignorable(c) {
             return None;
         }
