@@ -211,13 +211,13 @@ fn a_fixed_index_or_a_bad_name_does_not_break_the_page() {
              String([window.length, window[0], typeof nobodyDefinedThis])",
         )
         .unwrap();
-    assert_eq!(got, JsValue::String("1,mine,undefined".into()));
+    assert!(matches!(&got, JsValue::String(s) if s == "1,mine,undefined"), "{got:?}");
     let node = b.take_frame_requests()[0].node;
     let child = b.new_child().unwrap();
     child.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
     assert!(b.attach_frame(node, &child).unwrap());
     let threw = child.evaluate("(function () { try { window.name = { toString: function () { throw 1; } }; return 'no'; } catch (e) { return 'yes'; } })()").unwrap();
-    assert_eq!(threw, JsValue::String("yes".into()));
+    assert!(matches!(&threw, JsValue::String(s) if s == "yes"), "{threw:?}");
     let got = b.evaluate("String([typeof nobodyDefinedThis, frames.ff === document.querySelector('iframe').contentWindow])").unwrap();
-    assert_eq!(got, JsValue::String("undefined,true".into()));
+    assert!(matches!(&got, JsValue::String(s) if s == "undefined,true"), "{got:?}");
 }
