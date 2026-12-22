@@ -514,10 +514,12 @@ def window(a) -> int:
             if holder(share, "smoke") == me and not timed_holds(share, me):
                 break
             unmark(share, "smoke")
-        wait_for(lambda: ("lane jobs running: %s" % ",".join(lanes_running(qdir))) if exclusive and lanes_running(qdir) else
+        busy = lambda: ("a timed run holds the machine" if timed_holds(share, me) else   # one may start while we wait
+                 "lane jobs running: %s" % ",".join(lanes_running(qdir)) if exclusive and lanes_running(qdir) else
                  "the real-window lock is held" if store.lock.exists() else
                  "load %.1f >= %g" % (load1(), load_max) if load1() >= load_max else
-                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "", "drain", until)
+                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "")
+        wait_for(busy, "drain", until)
         pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True, timeout=60).stdout
         try:
             pfj = json.loads(pf)
@@ -526,7 +528,15 @@ def window(a) -> int:
         if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
-        store.lock.mkdir()   # free a moment ago
+        while True:
+            wait_for(busy, "lock", until)
+            try:
+                store.lock.mkdir()
+            except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
+                continue
+            if not timed_holds(share, me):
+                break
+            store.lock.rmdir()   # a timed run started in between: it goes first
         t0 = time.time()
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)

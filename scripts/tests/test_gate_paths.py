@@ -372,6 +372,44 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual(self.smoke.guarded(self.smoke.window, a), 0)
         self.assertEqual(json.loads((self.tmp / "seen").read_text()), [])   # nothing held while the checks ran
 
+    def test_a_timed_run_that_starts_during_the_wait_goes_first(self):
+        import os
+        import shutil
+        for taker in ("timed", "lock"):
+            a, out = self.window_args()
+            share, queue = self.tmp / "share", self.tmp / "q"
+            share.mkdir()
+            self.fake_machine(share, queue)
+            real_pre, lock = self.smoke.subprocess.run, self.tmp / "rw.lock"
+
+            def preflight(cmd, *args, **kw):   # the last step before the lock: someone else gets in here
+                if "preflight" in cmd:
+                    if taker == "timed":
+                        (share / "gate.busy").write_text("c2x since now pid %d\n" % os.getppid())
+                    else:
+                        lock.mkdir()
+                return real_pre(cmd, *args, **kw)
+            self.smoke.subprocess.run = preflight
+            real_sleep = self.smoke.time.sleep
+            waited = []
+
+            def sleep(s):
+                if s != 30:   # wait_for polls every 30 s; subprocess's own waits sleep too
+                    return real_sleep(s)
+                waited.append(s)
+                (share / "gate.busy").unlink(missing_ok=True)
+                if taker == "lock" and len(waited) == 1:
+                    lock.rmdir()
+            self.smoke.time.sleep = sleep
+            try:
+                self.smoke.guarded(self.smoke.window, a)
+            finally:
+                self.smoke.subprocess.run, self.smoke.time.sleep = real_pre, real_sleep
+            self.assertTrue(waited, "%s: the window did not wait" % taker)
+            self.assertNotIn("FileExists", self.posts[-1][1])
+            for d in ("out", "wt", "share"):
+                shutil.rmtree(self.tmp / d)
+
     def test_an_exclusive_window_waits_for_lane_jobs_holding_gate_smoke_then_gives_up(self):
         import os
         os.environ["SMOKE_WINDOW_EXCLUSIVE"] = "1"
