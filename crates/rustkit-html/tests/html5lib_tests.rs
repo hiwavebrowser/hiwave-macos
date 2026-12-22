@@ -5,7 +5,7 @@
 mod support;
 
 use rustkit_html::tokenizer::{TextState, Token, Tokenizer};
-use rustkit_html::{parse, parse_fragment, FragmentContext, Namespace};
+use rustkit_html::{parse, parse_fragment, FragmentContext, Namespace, ParseOptions};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -83,13 +83,14 @@ fn sections(test: &str) -> BTreeMap<&str, String> {
 }
 
 fn tree_of(html: &str, context: Option<&str>, scripting: bool) -> String {
-    let Some(context) = context else { return parse(html, Tree::new(), scripting).dump() };
+    let options = ParseOptions { scripting, declarative_shadow_roots: false };
+    let Some(context) = context else { return parse(html, Tree::new(), options).dump() };
     let context = match context.split_once(' ') {
         Some(("svg", name)) => FragmentContext::in_namespace(name, Namespace::Svg),
         Some(("math", name)) => FragmentContext::in_namespace(name, Namespace::MathMl),
         _ => FragmentContext::new(context),
     };
-    parse_fragment(html, Tree::new(), context, scripting).dump()
+    parse_fragment(html, Tree::new(), context, options).dump()
 }
 
 #[test]

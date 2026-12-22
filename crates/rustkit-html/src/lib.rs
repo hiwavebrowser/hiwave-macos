@@ -15,7 +15,19 @@ pub mod tokenizer;
 pub mod tree_builder;
 
 pub use foreign::Namespace;
+pub use tokenizer::TagAttrs;
 pub use tree_builder::{FragmentContext, QuirksMode};
+
+/// How a document or fragment is parsed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ParseOptions {
+    /// The scripting flag (HTML §13.2.4.5): on for a document whose scripts
+    /// run, where `<noscript>` holds raw text.
+    pub scripting: bool,
+    /// `<template shadowrootmode>` attaches a shadow root: on for a page and
+    /// for `setHTMLUnsafe`, off for `innerHTML` and `DOMParser`.
+    pub declarative_shadow_roots: bool,
+}
 
 /// Makes the nodes the parser asks for and puts them in the tree.
 ///
@@ -63,19 +75,26 @@ pub trait TreeSink {
     /// Move `from`'s children to the end of `to`.
     fn reparent_children(&mut self, from: &Self::NodeId, to: &Self::NodeId);
 
+    /// Attach the shadow root a `<template shadowrootmode>` with these
+    /// attributes asks for to `host`, and answer it: the template's content
+    /// goes there and the template is not made. `None`: `host` takes no
+    /// (or no other) shadow root, and the template is an ordinary one.
+    fn attach_declarative_shadow(&mut self, _host: &Self::NodeId, _attrs: &TagAttrs) -> Option<Self::NodeId> {
+        None
+    }
+
     /// Add each of `attrs` that `target` does not have (a second `<html>` or
     /// `<body>` start tag, §13.2.6.4.7).
     fn add_attrs_if_missing(&mut self, target: &Self::NodeId, attrs: Vec<(String, String)>);
 }
 
-/// Parse a document. `scripting` is the scripting flag (HTML §13.2.4.5): on
-/// for a document whose scripts run, where `<noscript>` holds raw text.
-pub fn parse<S: TreeSink>(html: &str, sink: S, scripting: bool) -> S {
-    tree_builder::TreeBuilder::new(sink, scripting).parse(html)
+/// Parse a document.
+pub fn parse<S: TreeSink>(html: &str, sink: S, options: ParseOptions) -> S {
+    tree_builder::TreeBuilder::new(sink, options).parse(html)
 }
 
 /// Parse a fragment (§13.4), what `innerHTML` does: `html` as the contents
-/// of the `context` element, whose document has this `scripting` flag.
-pub fn parse_fragment<S: TreeSink>(html: &str, sink: S, context: FragmentContext, scripting: bool) -> S {
-    tree_builder::TreeBuilder::new_fragment(sink, context, scripting).parse(html)
+/// of the `context` element.
+pub fn parse_fragment<S: TreeSink>(html: &str, sink: S, context: FragmentContext, options: ParseOptions) -> S {
+    tree_builder::TreeBuilder::new_fragment(sink, context, options).parse(html)
 }

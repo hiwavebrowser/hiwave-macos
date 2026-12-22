@@ -339,6 +339,15 @@
     getter(Element.prototype, 'tagName', function () { return info(this, 'name'); });
     accessor(Element.prototype, 'innerHTML', function () { return info(this, 'innerHTML'); },
         function (v) { promote(this); setData(this, 'setHTML', text(v), null, 'innerHTML'); });
+    // innerHTML that also makes declarative shadow roots (HTML §8.5.2).
+    Element.prototype.setHTMLUnsafe = function setHTMLUnsafe(html) {
+        if (!arguments.length) {
+            throw new TypeError("Failed to execute 'setHTMLUnsafe' on 'Element': 1 argument required, but only 0 present.");
+        }
+        promote(this);
+        setData(this, 'setHTML', String(html), 'unsafe', 'setHTMLUnsafe');
+        if (HOOKS.shadowRootsMade) HOOKS.shadowRootsMade();
+    };
     // The outerHTML setter: the markup, parsed in the context of the
     // element's parent by a holder of the element's document, replaces the
     // element. As Chrome for Testing 148, and not as the HTML spec (which

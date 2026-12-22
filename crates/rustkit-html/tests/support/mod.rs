@@ -2,7 +2,7 @@
 //! html5lib tree-construction tests.
 #![allow(dead_code)]
 
-use rustkit_html::{parse, parse_fragment, FragmentContext, Namespace, TreeSink};
+use rustkit_html::{parse, parse_fragment, FragmentContext, Namespace, ParseOptions, TreeSink};
 
 pub enum Kind {
     Document,
@@ -23,11 +23,11 @@ pub struct Tree {
 }
 
 pub fn document(html: &str) -> Tree {
-    parse(html, Tree::new(), false)
+    parse(html, Tree::new(), ParseOptions::default())
 }
 
 pub fn fragment(html: &str, context: &str) -> Tree {
-    parse_fragment(html, Tree::new(), FragmentContext::new(context), false)
+    parse_fragment(html, Tree::new(), FragmentContext::new(context), ParseOptions::default())
 }
 
 impl Tree {

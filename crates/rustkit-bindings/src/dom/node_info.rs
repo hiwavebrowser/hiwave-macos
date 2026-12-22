@@ -193,12 +193,12 @@ pub(super) fn node_info(
         },
         "innerHTML" => {
             let mut out = String::new();
-            serialize_children(node, &mut out, templates, noscript_is_raw(node, page));
+            serialize_children(node, &mut out, templates, noscript_is_raw(node, page), None);
             JsValue::String(out)
         }
         "outerHTML" => {
             let mut out = String::new();
-            serialize_node(node, &mut out, templates, noscript_is_raw(node, page));
+            serialize_node(node, &mut out, templates, noscript_is_raw(node, page), None);
             JsValue::String(out)
         }
         "content" => node_id(templates.get(&node.id.raw()).cloned()),

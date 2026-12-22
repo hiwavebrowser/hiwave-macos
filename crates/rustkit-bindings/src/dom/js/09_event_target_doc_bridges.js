@@ -751,6 +751,14 @@
     };
     Object.defineProperty(DOMParser.prototype, Symbol.toStringTag, { value: 'DOMParser' });
     g.DOMParser = DOMParser;
+    g.Document.parseHTMLUnsafe = function parseHTMLUnsafe(html) {
+        if (!arguments.length) {
+            throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
+        }
+        var made = create('documentUnsafe', String(html), 'parseHTMLUnsafe');
+        if (HOOKS.shadowRootsMade) HOOKS.shadowRootsMade();
+        return made;
+    };
     // HTML §6.4.4 "click()": nothing on a disabled form control; otherwise a
     // synthetic pointer event, which in Chrome for Testing 148 is an
     // untrusted, composed PointerEvent with detail 0, button 0, pointerId -1

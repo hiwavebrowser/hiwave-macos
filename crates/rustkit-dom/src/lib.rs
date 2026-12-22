@@ -32,7 +32,7 @@ pub use images::{
     ImageLoadingState, PictureElement, PictureSource,
 };
 pub use attr_map::AttrMap;
-pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
+pub use rustkit_html::{FragmentContext, Namespace, ParseOptions, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
 
 use rustkit_html::foreign;
@@ -754,6 +754,22 @@ impl Node {
         }
     }
 
+    /// Take every child out, in order. (Removing them one by one searches the
+    /// list for each.)
+    fn take_children(&self) -> Vec<Rc<Node>> {
+        note_mutation();
+        self.end_sheet();
+        let children = std::mem::take(&mut *self.children.borrow_mut());
+        for child in &children {
+            note_form_tree_change(child);
+            child.moved();
+            *child.parent.borrow_mut() = None;
+            *child.prev_sibling.borrow_mut() = None;
+            *child.next_sibling.borrow_mut() = None;
+        }
+        children
+    }
+
     /// Insert a child node before a reference node.
     pub fn insert_before(self: &Rc<Self>, new_child: Rc<Node>, reference: Rc<Node>) {
         note_mutation();
@@ -936,12 +952,14 @@ pub fn style_element_text(element: &Node) -> String {
     text
 }
 
-/// Sink for building a Document from HTML parsing.
-struct DocumentSink {
-    doc: Document,
-    /// A `<template shadowrootmode>` was seen: declarative shadow roots
-    /// are attached once the parse is done (`shadow::attach_declarative`).
-    saw_declarative_shadow: bool,
+/// Sink that parses HTML into nodes of a Document.
+struct DocumentSink<'a> {
+    doc: &'a Document,
+    /// What the parser's document is: the Document's root, or the node that
+    /// holds a fragment (or a `DOMParser` document) while it is made.
+    root: Rc<Node>,
+    /// The declarative shadow roots attached.
+    shadow_roots: Vec<Rc<Node>>,
     /// Attributes from a second `<html>`/`<body>` start tag (HTML
     /// §13.2.6.4.7), applied once the parse is done: a node's data is not
     /// interior-mutable, and swapping the node mid-parse would orphan the
@@ -952,13 +970,34 @@ struct DocumentSink {
     attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
 }
 
-impl DocumentSink {
-    fn new() -> Self {
-        Self {
-            doc: Document::new(),
-            saw_declarative_shadow: false,
-            attr_merges: Vec::new(),
+impl<'a> DocumentSink<'a> {
+    fn new(doc: &'a Document, root: Rc<Node>) -> Self {
+        Self { doc, root, shadow_roots: Vec::new(), attr_merges: Vec::new() }
+    }
+
+    /// What is left once the parser has ended.
+    fn finish(mut self) {
+        self.apply_attr_merges();
+        // A shadow tree's ids are not its document's.
+        if self.shadow_roots.is_empty() {
+            return;
         }
+        let mut pending = std::mem::take(&mut self.shadow_roots);
+        while let Some(node) = pending.pop() {
+            if let Some(id) = node.get_attribute("id") {
+                let mut by_id = self.doc.elements_by_id.borrow_mut();
+                if by_id.get(id).is_some_and(|held| std::ptr::eq(held.as_ptr(), Rc::as_ptr(&node))) {
+                    by_id.remove(id);
+                }
+            }
+            pending.extend(node.children());
+        }
+        // An element outside it may have the same id.
+        self.doc.traverse_node(&self.root, &mut |node| {
+            if let Some(id) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+                self.doc.by_id_first(id, node);
+            }
+        });
     }
 
     /// Apply `attr_merges`: each attribute the element lacks is added, so
@@ -989,13 +1028,12 @@ impl DocumentSink {
     }
 
     fn create_node(&mut self, node_type: NodeType) -> Rc<Node> {
-        let id = NodeId::new(self.doc.next_id.get());
-        self.doc.next_id.set(self.doc.next_id.get() + 1);
-
-        let node = Node::new(id, node_type);
-        self.doc.table_insert(&node);
-        self.doc.note_default_muted(&node);
-        node
+        if Rc::ptr_eq(&self.root, &self.doc.root) {
+            // A page's nodes are in its tree by the bindings' first sweep.
+            self.doc.new_node(node_type)
+        } else {
+            self.doc.create_node(node_type)
+        }
     }
 
     /// Join `text` to `before` if it is a text node.
@@ -1007,11 +1045,11 @@ impl DocumentSink {
     }
 }
 
-impl rustkit_html::TreeSink for DocumentSink {
+impl rustkit_html::TreeSink for DocumentSink<'_> {
     type NodeId = Rc<Node>;
 
     fn document(&mut self) -> Rc<Node> {
-        self.doc.root.clone()
+        self.root.clone()
     }
 
     fn same_node(&self, a: &Rc<Node>, b: &Rc<Node>) -> bool {
@@ -1020,18 +1058,17 @@ impl rustkit_html::TreeSink for DocumentSink {
 
     fn append_doctype(&mut self, name: String, public_id: String, system_id: String) {
         let node = self.create_node(NodeType::DocumentType { name, public_id, system_id });
-        self.doc.root.append_child(node);
+        self.root.append_child(node);
     }
 
     fn set_quirks_mode(&mut self, mode: QuirksMode) {
-        self.doc.quirks_mode.set(mode);
+        if Rc::ptr_eq(&self.root, &self.doc.root) {
+            self.doc.quirks_mode.set(mode);
+        }
     }
 
     fn create_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> Rc<Node> {
         let attributes: AttrMap = attrs.into_iter().collect();
-        if name == "template" && attributes.contains_key("shadowrootmode") {
-            self.saw_declarative_shadow = true;
-        }
         let node = self.create_node(NodeType::Element {
             tag_name: name,
             namespace: namespace.uri().to_string(),
@@ -1086,6 +1123,12 @@ impl rustkit_html::TreeSink for DocumentSink {
             child.remove_from_parent();
             to.append_child(child);
         }
+    }
+
+    fn attach_declarative_shadow(&mut self, host: &Rc<Node>, attrs: &rustkit_html::TagAttrs) -> Option<Rc<Node>> {
+        let root = self.doc.attach_declarative_shadow(host, attrs)?;
+        self.shadow_roots.push(root.clone());
+        Some(root)
     }
 
     fn add_attrs_if_missing(&mut self, target: &Rc<Node>, attrs: Vec<(String, String)>) {
@@ -1267,19 +1310,19 @@ impl Document {
     pub fn parse_html_scripted(html: &str, scripting: bool) -> Result<Self, DomError> {
         debug!(len = html.len(), "Parsing HTML (rustkit-html)");
 
-        let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
-        sink.doc.scripting.set(scripting);
-        sink.apply_attr_merges();
-
-        debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
-        // Declarative shadow DOM is a document-parser feature: the fragment
-        // parser (`parse_fragment`, behind innerHTML) leaves the templates.
-        if sink.saw_declarative_shadow {
-            shadow::attach_declarative(&sink.doc);
-        }
-        Ok(sink.doc)
+        let doc = Document::new();
+        doc.scripting.set(scripting);
+        let options = ParseOptions { scripting, declarative_shadow_roots: true };
+        doc.parse_document_into(&doc.root, html, options);
+        debug!(node_count = doc.nodes.borrow().len(), "HTML parsed");
+        Ok(doc)
     }
 
+    /// Parse a whole HTML document under `root`, an empty Document node of
+    /// this node table: its own, or a `DOMParser` document's.
+    pub fn parse_document_into(&self, root: &Rc<Node>, html: &str, options: ParseOptions) {
+        rustkit_html::parse(html, DocumentSink::new(self, root.clone()), options).finish();
+    }
 
     /// Get the document root.
     pub fn root(&self) -> &Rc<Node> {
@@ -1551,15 +1594,21 @@ impl Document {
         self.nodes.borrow().get(&id).and_then(Weak::upgrade)
     }
 
-    /// Create a detached node with a fresh NodeId (`createElement`,
-    /// `createTextNode`). It joins the node table, so it can be looked up
-    /// by id before and after it is inserted.
-    pub fn create_node(&self, node_type: NodeType) -> Rc<Node> {
+    /// A node with a fresh NodeId, held by the caller alone.
+    fn new_node(&self, node_type: NodeType) -> Rc<Node> {
         let id = NodeId::new(self.next_id.get());
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
         self.note_default_muted(&node);
+        node
+    }
+
+    /// Create a detached node with a fresh NodeId (`createElement`,
+    /// `createTextNode`). It joins the node table, so it can be looked up
+    /// by id before and after it is inserted.
+    pub fn create_node(&self, node_type: NodeType) -> Rc<Node> {
+        let node = self.new_node(node_type);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
         self.nursery.borrow_mut().push(node.clone());
@@ -1683,45 +1732,23 @@ impl Document {
     }
 
     /// Parse `html` as the contents of a `context` element (the HTML
-    /// fragment parsing algorithm behind `innerHTML`) and adopt the result
-    /// into this document. Returns the top-level nodes in order, detached
-    /// and with fresh NodeIds; ids in the fragment join the id table.
+    /// fragment parsing algorithm behind `innerHTML`)
+    /// as nodes of this document. Returns the top-level nodes in order,
+    /// detached; ids in the fragment join the id table.
     pub fn parse_fragment(&self, html: &str, context: &str) -> Result<Vec<Rc<Node>>, DomError> {
-        self.parse_fragment_in(html, FragmentContext::new(context), self.scripting.get())
+        let options = ParseOptions { scripting: self.scripting.get(), declarative_shadow_roots: false };
+        Ok(self.parse_fragment_in(html, FragmentContext::new(context), options))
     }
 
-    /// `parse_fragment` for any context element (`Node::fragment_context`),
-    /// with the scripting flag given: off for a context element in a
-    /// document whose scripts do not run (a `DOMParser` document, a
-    /// template's contents) even when this one's do.
-    pub fn parse_fragment_in(
-        &self,
-        html: &str,
-        mut context: FragmentContext,
-        scripting: bool,
-    ) -> Result<Vec<Rc<Node>>, DomError> {
+    /// `parse_fragment` for any context element (`Node::fragment_context`).
+    /// Scripting is off for a context element in a document whose scripts
+    /// do not run (a `DOMParser` document, a template's contents) even when
+    /// this one's do.
+    pub fn parse_fragment_in(&self, html: &str, mut context: FragmentContext, options: ParseOptions) -> Vec<Rc<Node>> {
         context.quirks = self.quirks_mode.get();
-        let sink = rustkit_html::parse_fragment(html, DocumentSink::new(), context, scripting);
-        Ok(sink
-            .doc
-            .root
-            .children()
-            .iter()
-            .map(|n| self.adopt_subtree(n))
-            .collect())
-    }
-
-    /// Copy `node` and its descendants (from another Document) into this
-    /// one as a detached subtree.
-    fn adopt_subtree(&self, node: &Rc<Node>) -> Rc<Node> {
-        let copy = self.create_node(node.node_type.clone());
-        if let Some(value) = copy.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.by_id_first(value, &copy);
-        }
-        for child in node.children() {
-            copy.append_child(self.adopt_subtree(&child));
-        }
-        copy
+        let holder = self.create_node(NodeType::DocumentFragment);
+        rustkit_html::parse_fragment(html, DocumentSink::new(self, holder.clone()), context, options).finish();
+        holder.take_children()
     }
 
     /// The document's title as `document.title` reads it (HTML §3.1.3):

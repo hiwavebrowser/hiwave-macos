@@ -28,6 +28,10 @@ pub struct ShadowRootInit {
     /// `slotAssignment: "manual"`. Manual assignment (`slot.assign()`) is
     /// not implemented: under it no node is assigned to any slot.
     pub manual_slot_assignment: bool,
+    /// `cloneNode` on the host clones the root too.
+    pub clonable: bool,
+    /// `getHTML({ serializableShadowRoots: true })` writes the root.
+    pub serializable: bool,
 }
 
 impl ShadowRootInit {
@@ -36,6 +40,8 @@ impl ShadowRootInit {
             mode: ShadowRootMode::Open,
             delegates_focus: false,
             manual_slot_assignment: false,
+            clonable: false,
+            serializable: false,
         }
     }
 }
@@ -311,6 +317,21 @@ impl Document {
         self.attach(host, init, false)
     }
 
+    /// The declarative shadow root a `<template shadowrootmode>` with these
+    /// attributes makes on `host` (HTML §13.2.6.4.4). `None` when `host`
+    /// cannot have one or has one.
+    pub(crate) fn attach_declarative_shadow(&self, host: &Rc<Node>, attrs: &rustkit_html::TagAttrs) -> Option<Rc<Node>> {
+        let closed = attrs.get("shadowrootmode").is_some_and(|m| m.eq_ignore_ascii_case("closed"));
+        let init = ShadowRootInit {
+            mode: if closed { ShadowRootMode::Closed } else { ShadowRootMode::Open },
+            delegates_focus: attrs.contains_key("shadowrootdelegatesfocus"),
+            manual_slot_assignment: false,
+            clonable: attrs.contains_key("shadowrootclonable"),
+            serializable: attrs.contains_key("shadowrootserializable"),
+        };
+        self.attach(host, init, true).ok()
+    }
+
     /// A user-agent shadow root for `host` (HTML §4.8.11.13: a media element's
     /// controls): closed, and on an element that `attachShadow` refuses (`<video>`,
     /// `<audio>`), so a page cannot reach it or attach its own. Fails when `host`
@@ -319,11 +340,7 @@ impl Document {
         if host.shadow_root().is_some() {
             return Err(DomError::InvalidOperation("NotSupportedError".into()));
         }
-        let init = ShadowRootInit {
-            mode: ShadowRootMode::Closed,
-            delegates_focus: false,
-            manual_slot_assignment: false,
-        };
+        let init = ShadowRootInit { mode: ShadowRootMode::Closed, ..ShadowRootInit::open() };
         self.attach_unchecked(host, init, false)
     }
 
@@ -430,66 +447,6 @@ pub(crate) fn move_link(old: &Rc<Node>, new: &Rc<Node>) {
         None => {}
     }
     *new.shadow.borrow_mut() = link;
-}
-
-/// HTML §13.2.6.4.4 (the "in head"/"in body" template start tag with
-/// `shadowrootmode`), applied after the parse: each such template whose
-/// parent can host a shadow root and has none yet becomes that parent's
-/// shadow root, its children moving into the root, and the template leaves
-/// the tree. In post-order: a nested declarative root is attached before
-/// its host moves into the outer one, and of two templates on one host the
-/// first in document order takes it, as at its start tag. Any other
-/// template stays an ordinary template. The ids now inside shadow trees
-/// leave the document's id table.
-pub(crate) fn attach_declarative(doc: &Document) {
-    fn post_order(node: &Rc<Node>, out: &mut Vec<Rc<Node>>) {
-        for child in node.children() {
-            post_order(&child, out);
-        }
-        if node.tag_name() == Some("template") && node.get_attribute("shadowrootmode").is_some() {
-            out.push(node.clone());
-        }
-    }
-    let mut templates = Vec::new();
-    post_order(&doc.root, &mut templates);
-    let mut attached = false;
-    for template in templates {
-        let mode = match template
-            .get_attribute("shadowrootmode")
-            .map(str::to_ascii_lowercase)
-        {
-            Some(m) if m == "open" => ShadowRootMode::Open,
-            Some(m) if m == "closed" => ShadowRootMode::Closed,
-            _ => continue,
-        };
-        let Some(host) = template.parent() else {
-            continue;
-        };
-        let init = ShadowRootInit {
-            mode,
-            delegates_focus: template.get_attribute("shadowrootdelegatesfocus").is_some(),
-            manual_slot_assignment: false,
-        };
-        let Ok(root) = doc.attach(&host, init, true) else {
-            continue;
-        };
-        for child in template.children() {
-            child.remove_from_parent();
-            root.append_child(child);
-        }
-        template.remove_from_parent();
-        attached = true;
-    }
-    if attached {
-        // First in tree order, light tree only, as the parser filled it.
-        let mut by_id = std::collections::HashMap::new();
-        doc.traverse(|n| {
-            if let Some(id) = n.get_attribute("id").filter(|v| !v.is_empty()) {
-                by_id.entry(id.to_string()).or_insert_with(|| std::rc::Rc::downgrade(n));
-            }
-        });
-        *doc.elements_by_id.borrow_mut() = by_id;
-    }
 }
 
 #[cfg(test)]

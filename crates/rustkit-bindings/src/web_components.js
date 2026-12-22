@@ -390,6 +390,21 @@
     wrapSetter(g.Element.prototype, 'innerHTML');
     wrapSetter(g.Node.prototype, 'textContent');
 
+    // setHTMLUnsafe replaces the children as innerHTML does.
+    protoWith('setHTMLUnsafe').forEach(function (proto) {
+        var native = proto.setHTMLUnsafe;
+        if (WRAPPED.has(native)) return;
+        var wrapped = function setHTMLUnsafe() {
+            if (!names.length) return native.apply(this, arguments);
+            var leaving = connectedCustom(this).filter(function (el) { return el !== this; }, this);
+            native.apply(this, arguments);
+            afterRemoval(leaving);
+            reconcile(this);
+        };
+        WRAPPED.add(wrapped);
+        Object.defineProperty(proto, 'setHTMLUnsafe', { value: wrapped, writable: true, configurable: true, enumerable: true });
+    });
+
     protoWith('insertAdjacentHTML').forEach(function (proto) {
         var native = proto.insertAdjacentHTML;
         if (WRAPPED.has(native)) return;

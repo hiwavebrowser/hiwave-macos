@@ -142,6 +142,8 @@ mod scroll_tests;
 #[cfg(test)]
 mod observers_tests;
 #[cfg(test)]
+mod html_unsafe_tests;
+#[cfg(test)]
 mod shadow_tests;
 #[cfg(test)]
 mod closed_root_event_path_tests;

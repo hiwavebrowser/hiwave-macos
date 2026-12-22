@@ -3,7 +3,7 @@ use super::host::{DomHost, SharedDomHost};
 use super::node_info::{node_id, number_arg, string_arg};
 use super::serialize::is_html_element;
 use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
-use rustkit_dom::{Document, Node, NodeId, NodeType};
+use rustkit_dom::{Document, Node, NodeId, NodeType, FragmentContext, ParseOptions};
 use rustkit_js::JsValue;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -256,9 +256,8 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 .filter(|n| matches!(n.node_type, NodeType::Document))
                 .map_or(0, |n| n.owner_document_id());
             let scripting = document.scripting() && owner == document.root().id.raw();
-            let nodes = document
-                .parse_fragment_in(html, rustkit_dom::FragmentContext::new(context), scripting)
-                .map_err(|_| "SyntaxError")?;
+            let options = ParseOptions { scripting, declarative_shadow_roots: false };
+            let nodes = document.parse_fragment_in(html, FragmentContext::new(context), options);
             let fragment = document.create_node(NodeType::DocumentFragment);
             fragment.set_owner(owner);
             let templates = &mut host.templates.borrow_mut();
@@ -268,18 +267,15 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
             }
             return Ok((node_id(Some(fragment)), DomDirty::Clean));
         }
-        if kind == "document" {
-            let parsed = Document::parse_html(&data).map_err(|_| "SyntaxError")?;
+        // "documentUnsafe" is `Document.parseHTMLUnsafe`, which makes the
+        // declarative shadow roots `DOMParser` leaves as templates.
+        if kind == "document" || kind == "documentUnsafe" {
             let doc = document.create_node(NodeType::Document);
             // Scripting is off in it: what is put in it is its.
             doc.set_owner(doc.id.raw());
-            let templates = &mut host.templates.borrow_mut();
-            for child in parsed.root().children() {
-                // The parsed tree's NodeIds are its own: clone with an
-                // empty template table, then give its templates content.
-                doc.append_child(clone_node(document, &child, true, &mut HashMap::new()));
-            }
-            adopt_template_contents(document, &doc, templates);
+            let options = ParseOptions { scripting: false, declarative_shadow_roots: kind == "documentUnsafe" };
+            document.parse_document_into(&doc, &data, options);
+            adopt_template_contents(document, &doc, &mut host.templates.borrow_mut());
             return Ok((node_id(Some(doc)), DomDirty::Clean));
         }
         let node_type = match kind {
@@ -434,9 +430,12 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
             let inert = tag_name.eq_ignore_ascii_case("template")
                 || node.owner_document_id() != document.root().id.raw()
                 || (matches!(top.node_type, NodeType::Document) && !Rc::ptr_eq(&top, document.root()));
-            let nodes = document
-                .parse_fragment_in(html, node.fragment_context(), document.scripting() && !inert)
-                .map_err(|_| "SyntaxError")?;
+            // `setHTMLUnsafe` also makes declarative shadow roots.
+            let options = ParseOptions {
+                scripting: document.scripting() && !inert,
+                declarative_shadow_roots: string_arg(args, 4) == Some("unsafe"),
+            };
+            let nodes = document.parse_fragment_in(html, node.fragment_context(), options);
             let templates = &mut host.templates.borrow_mut();
             let target = templates
                 .get(&node.id.raw())
@@ -619,6 +618,17 @@ pub(super) fn clone_node(
         // A template's contents are always the template contents' document's.
         content.set_owner(template_owner(document, templates));
         templates.insert(copy.id.raw(), content);
+    }
+    // DOM "clone a node": a clonable shadow root is cloned whole, whether
+    // the clone is deep or not.
+    if let Some(root) = node.shadow_root() {
+        if let Some(init) = root.shadow_root_init().filter(|init| init.clonable) {
+            if let Ok(copied) = document.attach_shadow(&copy, init) {
+                for child in root.children() {
+                    copied.append_child(clone_node(document, &child, true, templates));
+                }
+            }
+        }
     }
     copy
 }

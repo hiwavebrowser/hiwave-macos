@@ -51,7 +51,7 @@
         var init = S.call('init', n);
         if (init === null) return null;
         var p = init.split(' ');
-        return { mode: p[0], delegatesFocus: p[1] === '1', slotAssignment: p[2] };
+        return { mode: p[0], delegatesFocus: p[1] === '1', slotAssignment: p[2], clonable: p[3] === '1', serializable: p[4] === '1' };
     }
     // The Window is not a node: it has no `nodeType` or `parentNode`, and reading either from it
     // would be named access on the Window, a walk of the whole document. An event's path ends
@@ -109,6 +109,9 @@
         };
     }
 
+    // setHTMLUnsafe and parseHTMLUnsafe may have made some too.
+    HOOKS.shadowRootsMade = function () { if (S.call('any', document) === true) installHooks(); };
+
     // ---- attachShadow, shadowRoot
     var E = g.Element.prototype;
     method(E, 'attachShadow', function attachShadow(init) {
@@ -119,7 +122,8 @@
         if (mode !== 'open' && mode !== 'closed') {
             throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode.");
         }
-        var flags = (init.delegatesFocus ? 'd' : '') + (init.slotAssignment === 'manual' ? 'm' : '');
+        var flags = (init.delegatesFocus ? 'd' : '') + (init.slotAssignment === 'manual' ? 'm' : '') +
+            (init.clonable ? 'c' : '') + (init.serializable ? 's' : '');
         // DOM-NODE-TABLE: taking over a declarative root clears its children natively; a tree held
         // weakly goes back to strong first, so they are swept as roots of their own (#1561 delta R1).
         if (HOOKS.promote) HOOKS.promote(this);
@@ -156,8 +160,8 @@
     getter(P, 'mode', function () { return rec(this, 'mode').mode; });
     getter(P, 'delegatesFocus', function () { return rec(this, 'delegatesFocus').delegatesFocus; });
     getter(P, 'slotAssignment', function () { return rec(this, 'slotAssignment').slotAssignment; });
-    getter(P, 'clonable', function () { rec(this, 'clonable'); return false; });
-    getter(P, 'serializable', function () { rec(this, 'serializable'); return false; });
+    getter(P, 'clonable', function () { return rec(this, 'clonable').clonable; });
+    getter(P, 'serializable', function () { return rec(this, 'serializable').serializable; });
     // The focused element retargeted against this root (HTML §6.6.4): the
     // focused element or the host of the shadow tree it is in, whichever
     // is in this tree; null when the focus is not in it.
@@ -199,13 +203,31 @@
         // Parsed in the host's document, with its scripting flag (a
         // template's contents would parse with scripting off): a holder of
         // that document, the host's context being an ordinary element.
-        var home = this.host && this.host.ownerDocument || document;
-        var holder = home.createElement('div');
+        var holder = holderFor(this);
         holder.innerHTML = String(html);
         this.replaceChildren.apply(this, Array.prototype.slice.call(holder.childNodes));
     });
-    method(P, 'getHTML', function getHTML() { return this.innerHTML; });
-    method(P, 'setHTMLUnsafe', function setHTMLUnsafe(html) { this.innerHTML = html; });
+    function holderFor(root) {
+        return (root.host && root.host.ownerDocument || document).createElement('div');
+    }
+    method(P, 'setHTMLUnsafe', function setHTMLUnsafe(html) {
+        rec(this, 'setHTMLUnsafe');
+        if (!arguments.length) {
+            throw new TypeError("Failed to execute 'setHTMLUnsafe' on 'ShadowRoot': 1 argument required, but only 0 present.");
+        }
+        var holder = holderFor(this);
+        holder.setHTMLUnsafe(html);
+        this.replaceChildren.apply(this, Array.prototype.slice.call(holder.childNodes));
+    });
+    // HTML §8.5.4: innerHTML with the shadow roots asked for, as
+    // declarative ones.
+    function getHTML(options) {
+        var listed = options && options.shadowRoots ? Array.prototype.slice.call(options.shadowRoots) : [];
+        return S.call('html', this, options && options.serializableShadowRoots ? 's' : '',
+            listed.map(function (root) { rec(root, 'shadowRoots'); return HOOKS.nodeId(root); }).join(' '));
+    }
+    method(P, 'getHTML', getHTML);
+    method(E, 'getHTML', getHTML);
     method(P, 'getSelection', function getSelection() { return g.getSelection ? g.getSelection() : null; });
     Object.defineProperty(P, Symbol.toStringTag, { value: 'ShadowRoot', configurable: true });
     // The elements under `node`, in tree order (a plain walk, so nothing here

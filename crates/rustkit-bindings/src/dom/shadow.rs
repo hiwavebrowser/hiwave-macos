@@ -3,6 +3,7 @@
 //! a root's host, and slot assignment are all answered from that one tree,
 //! the same one style, layout and paint read.
 
+use super::serialize::{noscript_is_raw, serialize_children, ShadowRoots};
 use super::{id_list, node_id, string_arg, SharedDomHost};
 use crate::DomDirty;
 use rustkit_dom::{ShadowRootInit, ShadowRootMode};
@@ -11,15 +12,17 @@ use std::rc::Rc;
 
 /// `shadow(gen, op, id, a, b)`, for node `id`:
 /// - "attach": attach a shadow root to host `id` in mode `a` ("open" or
-///   "closed"); `b` holds `d` for delegatesFocus and `m` for manual slot
-///   assignment. Answers the root's id, or the DOMException name to throw.
+///   "closed"); `b` holds `d` for delegatesFocus, `m` for manual slot
+///   assignment, `c` for clonable and `s` for serializable. Answers the root's id, or the DOMException name to throw.
 /// - "uaAttach": attach a closed user-agent shadow root to `id`, which may be an
 ///   element `attachShadow` refuses (a media element's controls, web_media_controls.js).
 ///   Answers the root's id, or null when `id` already has a root.
 /// - "root": the host's shadow root, whatever its mode, or null.
 /// - "host": the shadow root's host, or null for any other node.
-/// - "init": the shadow root's "mode delegatesFocus slotAssignment", as
-///   in `open 0 named`, or null for any other node.
+/// - "init": the shadow root's "mode delegatesFocus slotAssignment clonable
+///   serializable", as in `open 0 named 0 0`, or null for any other node.
+/// - "html": the node's `getHTML()`: with the serializable shadow roots when
+///   `a` is "s", and those whose ids are in the space-separated `b`.
 /// - "assigned": the slot's assigned nodes, as an id list.
 /// - "slot": the slot the node is assigned to, or null.
 /// - "any": has any node of this document a shadow root?
@@ -67,6 +70,8 @@ pub(super) fn install(
                         mode,
                         delegates_focus: flags.contains('d'),
                         manual_slot_assignment: flags.contains('m'),
+                        clonable: flags.contains('c'),
+                        serializable: flags.contains('s'),
                     };
                     match document.attach_shadow(&node, init) {
                         Ok(root) => {
@@ -97,7 +102,7 @@ pub(super) fn install(
                 Some("host") => node_id(node.shadow_host()),
                 Some("init") => match node.shadow_root_init() {
                     Some(init) => JsValue::String(format!(
-                        "{} {} {}",
+                        "{} {} {} {} {}",
                         match init.mode {
                             ShadowRootMode::Open => "open",
                             ShadowRootMode::Closed => "closed",
@@ -108,9 +113,21 @@ pub(super) fn install(
                         } else {
                             "named"
                         },
+                        u8::from(init.clonable),
+                        u8::from(init.serializable),
                     )),
                     None => JsValue::Null,
                 },
+                Some("html") => {
+                    let shadows = ShadowRoots {
+                        serializable: string_arg(args, 3) == Some("s"),
+                        listed: string_arg(args, 4).unwrap_or("").split(' ').filter_map(|id| id.parse().ok()).collect(),
+                    };
+                    let mut out = String::new();
+                    let raw = noscript_is_raw(&node, Some(document));
+                    serialize_children(&node, &mut out, &host.templates.borrow(), raw, Some(&shadows));
+                    JsValue::String(out)
+                }
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
                 Some("any") => JsValue::Boolean(document.has_shadow_roots()),

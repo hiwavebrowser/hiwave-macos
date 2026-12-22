@@ -6,7 +6,7 @@
 
 use crate::foreign::{self, Namespace};
 use crate::tokenizer::{content_state, TagAttrs, TextState, Token, Tokenizer};
-use crate::TreeSink;
+use crate::{ParseOptions, TreeSink};
 
 /// Quirks mode for the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -288,13 +288,14 @@ pub struct TreeBuilder<S: TreeSink> {
     head: Option<S::NodeId>,
     form: Option<S::NodeId>,
     scripting: bool,
+    declarative_shadow_roots: bool,
     /// The state the start tag just processed puts the tokenizer in.
     next_state: Option<TextState>,
 }
 
 impl<S: TreeSink> TreeBuilder<S> {
     /// A tree builder for a whole document.
-    pub fn new(sink: S, scripting: bool) -> Self {
+    pub fn new(sink: S, options: ParseOptions) -> Self {
         Self {
             sink,
             mode: Mode::Initial,
@@ -312,15 +313,16 @@ impl<S: TreeSink> TreeBuilder<S> {
             fragment: None,
             head: None,
             form: None,
-            scripting,
+            scripting: options.scripting,
+            declarative_shadow_roots: options.declarative_shadow_roots,
             next_state: None,
         }
     }
 
     /// A tree builder for a fragment (§13.4). The sink's document stands for
     /// the root `html` element: the fragment's nodes are its children.
-    pub fn new_fragment(sink: S, context: FragmentContext, scripting: bool) -> Self {
-        let mut builder = Self::new(sink, scripting);
+    pub fn new_fragment(sink: S, context: FragmentContext, options: ParseOptions) -> Self {
+        let mut builder = Self::new(sink, options);
         builder.quirks_mode = context.quirks;
         let root = builder.sink.document();
         builder.open.push(Open {
@@ -330,7 +332,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             class: classify("html", Namespace::Html, false),
         });
         if context.namespace == Namespace::Html {
-            builder.next_state = Some(content_state(&context.name, scripting));
+            builder.next_state = Some(content_state(&context.name, options.scripting));
             if context.name == "template" {
                 builder.template_modes.push(Mode::InTemplate);
             }
@@ -973,7 +975,17 @@ impl<S: TreeSink> TreeBuilder<S> {
                         self.frameset_ok = false;
                         self.mode = Mode::InTemplate;
                         self.template_modes.push(Mode::InTemplate);
-                        self.insert_html(tag);
+                        match self.declarative_shadow_root(&tag) {
+                            // The shadow root stands for the template's
+                            // content: what follows goes into it.
+                            Some(root) => {
+                                let class = classify("template", Namespace::Html, false);
+                                self.open.push(Open { node: root, name: tag.name, namespace: Namespace::Html, class });
+                            }
+                            None => {
+                                self.insert_html(tag);
+                            }
+                        }
                         return;
                     }
                     "head" => return,
@@ -1001,6 +1013,19 @@ impl<S: TreeSink> TreeBuilder<S> {
         };
         self.pop();
         self.again_in(Mode::AfterHead, token);
+    }
+
+    /// §13.2.6.4.4: the shadow root of a `<template shadowrootmode>` that is
+    /// a child of an element of this parse.
+    fn declarative_shadow_root(&mut self, tag: &Tag) -> Option<S::NodeId> {
+        let mode = tag.attrs.get("shadowrootmode")?;
+        let valid = mode.eq_ignore_ascii_case("open") || mode.eq_ignore_ascii_case("closed");
+        if !self.declarative_shadow_roots || !valid || self.open.len() < 2 {
+            return None;
+        }
+        self.flush_text();
+        let host = self.current()?.node.clone();
+        self.sink.attach_declarative_shadow(&host, &tag.attrs)
     }
 
     /// The `</template>` steps, with a template open.
