@@ -6,7 +6,7 @@ use rustkit_bindings::DomBindings;
 use rustkit_dom::Document;
 use rustkit_js::{JsRuntime, JsValue};
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 thread_local! {
@@ -30,6 +30,15 @@ static ALLOCATOR: Counting = Counting;
 fn allocated(js: &str, n: usize) -> u64 {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(Document::parse_html("<html><body><div id=t></div></body></html>").unwrap())).unwrap();
+    let kept = RefCell::new(String::new());
+    b.set_web_storage(Box::new(move |_, op, _, value| match op {
+        "set" => {
+            *kept.borrow_mut() = value.unwrap_or_default();
+            JsValue::Boolean(true)
+        }
+        _ => JsValue::String(kept.borrow().clone()),
+    }))
+    .unwrap();
     let before = BYTES.with(Cell::get);
     b.evaluate(&format!("var done; (function () {{ var N = {n}, x = 'x'.repeat(N); {js} }})()")).unwrap();
     b.run_timers(100, 100).unwrap();
@@ -70,4 +79,12 @@ fn the_rules_of_a_sheet() {
          document.body.appendChild(e); var r = e.sheet.cssRules; \
          done = r.length === N / 40 + 2 && r[r.length - 1].style.content === '\"/* kept */\"';",
     );
+}
+
+#[test]
+fn a_stored_value() {
+    // An emoji; and what has to be written another way: a lone surrogate and U+10FFFF.
+    for odd in ["\\uD83D\\uDE00", "\\uD800", "\\uDBFF\\uDFFF"] {
+        grows_with_the_length(&format!("var v = x + '{odd}' + x; localStorage.setItem('a', v); done = localStorage.getItem('a') === v;"));
+    }
 }
