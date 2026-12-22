@@ -1,0 +1,157 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": "xywh",
+ "cases": [
+  {
+   "name": "base",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-self",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#b{align-self:baseline}#a{align-self:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-first",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:first baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-last",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:last baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-height",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#c{height:100px}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#b{padding:20px 0 5px;border-top:3px solid}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-margin",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#b{margin:15px 0 4px}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-empty",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><div id=e class=k></div></div></body></html>"
+  },
+  {
+   "name": "base-img",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><img id=e style='width:20px;height:40px' src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"40\"/>'></div></body></html>"
+  },
+  {
+   "name": "base-controls",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><button id=b>btn</button><input id=d size=4><select id=e><option>one</select></div></body></html>"
+  },
+  {
+   "name": "base-nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b><div style='height:12px'></div><div>text</div></div><div id=d style='display:flex;align-items:center;height:60px'><span>x</span></div></div></body></html>"
+  },
+  {
+   "name": "base-wraptext",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b style='width:60px'>several words here</div></div></body></html>"
+  },
+  {
+   "name": "base-column",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#c{flex-direction:column}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-wrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#c{flex-wrap:wrap;width:110px}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><div id=e>more</div></div></body></html>"
+  },
+  {
+   "name": "base-auto-margin",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#b{margin-top:auto}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-overflow",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#a{overflow:hidden}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-inline-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#c{display:inline-flex}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-lh",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}#b{line-height:50px}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div></div></body></html>"
+  },
+  {
+   "name": "base-form-row",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><label id=a style='font-size:12px'>Name</label><input id=b style='padding:8px;border:1px solid;font-size:16px;width:80px'></div></body></html>"
+  },
+  {
+   "name": "wr",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-height",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-height-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px;align-content:flex-start}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-height-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px;align-content:flex-end}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-gap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;gap:3px}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-between",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px;align-content:space-between}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-align-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px;align-items:flex-end}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-align-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px;align-items:center}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-align-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px;align-items:flex-start}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-margins",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px}#a{margin:2px 0 7px}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-stretch",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:90px}.k{height:auto}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-single",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-wrap:wrap-reverse;width:45px;height:60px;width:100px}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "wr-column",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{flex-flow:column wrap-reverse;flex-direction:column;flex-wrap:wrap-reverse;height:45px}</style></head><body><div id=c><div id=a class=k></div><div id=b class=k></div><div id=d class=k></div></div></body></html>"
+  },
+  {
+   "name": "ratio-stretch",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{height:90px}#a{aspect-ratio:1}#b{flex:1}</style></head><body><div id=c><div id=a></div><div id=b>x</div></div></body></html>"
+  },
+  {
+   "name": "ratio-stretch-2",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{height:90px}#a{aspect-ratio:2;margin:5px;padding:4px}#b{flex:1}</style></head><body><div id=c><div id=a></div><div id=b>x</div></div></body></html>"
+  },
+  {
+   "name": "ratio-stretch-auto-h",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#a{aspect-ratio:1}#b{height:50px;flex:1}</style></head><body><div id=c><div id=a></div><div id=b>x</div></div></body></html>"
+  },
+  {
+   "name": "ratio-start",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{height:90px;align-items:flex-start}#a{aspect-ratio:1}#b{flex:1}</style></head><body><div id=c><div id=a>xx</div><div id=b>x</div></div></body></html>"
+  },
+  {
+   "name": "ratio-max",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{height:90px}#a{aspect-ratio:1;max-height:40px}#b{flex:1}</style></head><body><div id=c><div id=a></div><div id=b>x</div></div></body></html>"
+  }
+ ]
+}

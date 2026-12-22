@@ -296,6 +296,38 @@ impl LayoutBox {
         }
     }
 
+    /// The first baseline of a box (css-align-3 §9.1), absolute y in its current geometry: the
+    /// first line of text in it, through its blocks, items and inline boxes, or the baseline of
+    /// the control or atomic inline that starts it. `None` when nothing in it has one.
+    pub(crate) fn first_line_baseline(&self) -> Option<f32> {
+        match &self.box_type {
+            BoxType::Text(t) if t.trim().is_empty() => None,
+            BoxType::Text(_) => Some(self.dimensions.content.y + Self::text_line_box_extents(&self.style).0),
+            BoxType::FormControl(_) if self.baseline_is_bottom_edge() => None,
+            BoxType::FormControl(_) => {
+                let margin_box = self.dimensions.margin_box();
+                Some(margin_box.y + margin_box.height - self.form_control_baseline_hang())
+            }
+            BoxType::Image { .. } | BoxType::LineBreak => None,
+            _ => self
+                .children
+                .iter()
+                .filter(|c| {
+                    !matches!(c.position, Position::Absolute | Position::Fixed)
+                        && c.float == Float::None
+                        && c.style.display != rustkit_css::Display::None
+                })
+                .find_map(|c| {
+                    // Text beside a picture sits on the picture's bottom edge.
+                    let edge = || {
+                        let m = c.dimensions.margin_box();
+                        matches!(c.box_type, BoxType::Image { .. }).then_some(m.y + m.height)
+                    };
+                    c.first_line_baseline().or_else(edge)
+                }),
+        }
+    }
+
     /// Whether a block-level child is a block-flow scroll container: an
     /// `overflow` other than `visible` or `clip`, not a flex or grid
     /// container, not an atomic inline (those have their own baseline rule).
