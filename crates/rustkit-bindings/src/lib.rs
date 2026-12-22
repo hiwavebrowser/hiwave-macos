@@ -233,6 +233,8 @@ mod web_broadcast_tests;
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
+#[cfg(test)]
+mod web_validity_tests;
 mod web_crypto;
 mod web_dialogs;
 mod web_match_media;

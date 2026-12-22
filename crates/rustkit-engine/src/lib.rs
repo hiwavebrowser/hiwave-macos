@@ -140,6 +140,9 @@ mod select_popup_engine;
 #[cfg(test)]
 #[path = "tests/select_popup_engine_tests.rs"]
 mod select_popup_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/validity_bubble_tests.rs"]
+mod validity_bubble_tests;
 #[cfg(test)]
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
