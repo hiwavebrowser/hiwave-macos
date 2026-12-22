@@ -18,6 +18,8 @@ use url::Url;
 const MAX_COOKIES: usize = 3000;
 /// Largest name plus value kept (RFC 6265 §6.1 asks for at least 4096).
 const MAX_COOKIE_BYTES: usize = 4096;
+/// The longest `Max-Age` kept, in seconds (100 years): a larger one is this long.
+const MAX_AGE_SECS: u64 = 3_153_600_000;
 
 #[derive(Debug, Clone)]
 struct Cookie {
@@ -370,7 +372,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
             }
             "domain" if !val.is_empty() => {
                 let domain = val.trim_start_matches('.').to_ascii_lowercase();
-                if !domain_matches(&host, &domain) {
+                if domain.is_empty() || !domain_matches(&host, &domain) {
                     return None;
                 }
                 // A public suffix is no cookie's domain: refused, unless it
@@ -394,7 +396,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
     if let Some(secs) = max_age {
         cookie.expires = Some(match secs {
             s if s <= 0 => SystemTime::UNIX_EPOCH,
-            s => SystemTime::now() + Duration::from_secs(s as u64),
+            s => SystemTime::now() + Duration::from_secs((s as u64).min(MAX_AGE_SECS)),
         });
     }
     if cookie.http_only && source == CookieSource::Script {
