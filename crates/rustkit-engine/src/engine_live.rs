@@ -1470,18 +1470,32 @@ impl Engine {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     #[cfg(test)]
                     timer_turn_tests_hook::before_timers();
-                    let (ran, yielded) = if real_clock {
-                        bindings.advance_real_timers_for_frame_since(
-                            elapsed_ms,
-                            live_timer_cap,
-                            LIVE_FRAME_MS,
-                            turn_began.elapsed().as_secs_f64() * 1000.0 + LIVE_FRACTION_MS.with(|f| f.get()),
-                        )?
-                    } else {
-                        bindings.advance_timers_for_frame(elapsed_ms, live_timer_cap, LIVE_FRAME_MS)?
-                    };
-                    frame_yield.set(yielded);
-                    Ok::<_, rustkit_bindings::BindingError>(ran)
+                    let (mut all, mut elapsed_ms) = (0, elapsed_ms);
+                    loop {
+                        let (ran, yielded) = if real_clock {
+                            bindings.advance_real_timers_for_frame_since(
+                                elapsed_ms,
+                                live_timer_cap,
+                                LIVE_FRAME_MS,
+                                turn_began.elapsed().as_secs_f64() * 1000.0 + LIVE_FRACTION_MS.with(|f| f.get()),
+                            )?
+                        } else {
+                            bindings.advance_timers_for_frame(elapsed_ms, live_timer_cap, LIVE_FRAME_MS)?
+                        };
+                        frame_yield.set(yielded);
+                        all += ran;
+                        // A frame tree's timers come one an evaluation (the cap is 1), so that each one's
+                        // microtasks run before the next. The due ones run here, not a whole live turn each.
+                        if live_timer_cap != 1 || ran == 0 || yielded {
+                            break;
+                        }
+                        if turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS) {
+                            frame_yield.set(true);
+                            break;
+                        }
+                        elapsed_ms = 0;
+                    }
+                    Ok::<_, rustkit_bindings::BindingError>(all)
                 }))
             });
             match timers {
