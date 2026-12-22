@@ -295,6 +295,12 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
     macro_rules! corners {
         ($($field:ident),+) => {{ $(style.$field = corner(&from.$field);)+ }};
     }
+    macro_rules! current_background {
+        () => {{
+            let bit = rustkit_css::CURRENT_BACKGROUND;
+            style.current_color = (style.current_color & !bit) | (from.current_color & bit);
+        }};
+    }
     macro_rules! stacks {
         ($bit:ident) => {
             style.stacks = (style.stacks & !rustkit_css::$bit) | (from.stacks & rustkit_css::$bit)
@@ -302,6 +308,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
     }
 
     if let Some((sides, parts)) = border_property_parts(property) {
+        let mut current = 0;
         for (i, ((width, side_style, color), (w, s, c))) in
             border_sides_mut(style).into_iter().zip(border_sides(from)).enumerate()
         {
@@ -314,6 +321,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
             }
             if parts & BORDER_PART_COLOR != 0 {
                 *color = c;
+                current |= bit;
             }
             if parts & BORDER_PART_STYLE != 0 {
                 *side_style = s;
@@ -324,6 +332,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
                 medium_if_unset(width, s);
             }
         }
+        style.current_color = (style.current_color & !current) | (from.current_color & current);
         return true;
     }
     if rustkit_css::mask::canonical_mask_property(property).is_some() {
@@ -455,14 +464,20 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "columns" | "column-width" => take!(columns_declared),
 
         // Backgrounds.
-        "background-color" => take!(background_color),
-        "background" => take!(
-            background_color,
-            background_layers,
-            background_gradient,
-            background_longhands,
-            background_clip
-        ),
+        "background-color" => {
+            take!(background_color);
+            current_background!();
+        }
+        "background" => {
+            take!(
+                background_color,
+                background_layers,
+                background_gradient,
+                background_longhands,
+                background_clip
+            );
+            current_background!();
+        }
         // The images are the source's; the other longhands stay this
         // element's, matched to the new layers.
         "background-image" => {

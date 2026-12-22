@@ -1182,16 +1182,8 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         shown(s.border_bottom_style, css_border.bottom),
         shown(s.border_left_style, css_border.left),
     );
-    // The engine stores an unset or `currentcolor` border colour as black (its
-    // initial); Chromium's initial is currentcolor. Black is read as the text
-    // colour, which makes an explicit black border on coloured text read wrong.
-    let current = |c: css::Color| if c == black { s.color } else { c };
-    let (ct, cr, cb, cl) = (
-        current(s.border_top_color),
-        current(s.border_right_color),
-        current(s.border_bottom_color),
-        current(s.border_left_color),
-    );
+    let (ct, cr, cb, cl) =
+        (s.border_top_color, s.border_right_color, s.border_bottom_color, s.border_left_color);
     let top = border_side(css_border.top, style_t, ct);
     let right = border_side(css_border.right, style_r, cr);
     let bottom = border_side(css_border.bottom, style_b, cb);

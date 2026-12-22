@@ -325,6 +325,8 @@ impl layout_ctx::LayoutCtx {
                 // labels measure as Arial to the tenth ("Submit" 41.5px).
                 // system-ui (SF) ran every control label 5–8% wide.
                 style.font_family = "Arial".to_string();
+                // The UA frame has a colour of its own, not `currentcolor`.
+                set_border_color(&mut style, BORDER_SIDES_ALL, Some(rustkit_css::Color::BLACK));
                 // UA default background lives HERE, not in the painter: paint
                 // used to substitute WHITE whenever computed alpha was 0,
                 // which cannot tell "author said nothing" from "author said
@@ -468,10 +470,8 @@ impl layout_ctx::LayoutCtx {
                 style.border_right_width = one.clone();
                 style.border_bottom_width = one.clone();
                 style.border_left_width = one;
-                style.border_top_color = gray;
-                style.border_right_color = gray;
-                style.border_bottom_color = gray;
-                style.border_left_color = gray;
+                // The border's colour is `currentcolor`.
+                style.color = gray;
                 style.margin_top = rustkit_css::Length::Em(0.5);
                 style.margin_bottom = rustkit_css::Length::Em(0.5);
             }
@@ -515,10 +515,7 @@ impl layout_ctx::LayoutCtx {
                 style.border_right_width = rustkit_css::Length::Px(2.0);
                 style.border_bottom_width = rustkit_css::Length::Px(2.0);
                 style.border_left_width = rustkit_css::Length::Px(2.0);
-                style.border_top_color = rustkit_css::Color::new(192, 192, 192, 1.0);
-                style.border_right_color = rustkit_css::Color::new(192, 192, 192, 1.0);
-                style.border_bottom_color = rustkit_css::Color::new(192, 192, 192, 1.0);
-                style.border_left_color = rustkit_css::Color::new(192, 192, 192, 1.0);
+                set_border_color(&mut style, BORDER_SIDES_ALL, Some(rustkit_css::Color::new(192, 192, 192, 1.0)));
             }
             "legend" => {
                 style.display = rustkit_css::Display::Block;
@@ -622,10 +619,6 @@ impl layout_ctx::LayoutCtx {
                     style.border_right_style = rustkit_css::BorderStyle::Solid;
                     style.border_bottom_style = rustkit_css::BorderStyle::Solid;
                     style.border_left_style = rustkit_css::BorderStyle::Solid;
-                    style.border_top_color = style.color;
-                    style.border_right_color = style.color;
-                    style.border_bottom_color = style.color;
-                    style.border_left_color = style.color;
                 }
             }
             // Misc
@@ -1029,6 +1022,7 @@ impl layout_ctx::LayoutCtx {
             rules: [rules_for(false), rules_for(true)],
             inline: &inline_decls,
             advance: None,
+            color: None,
         };
 
         // `direction` and `writing-mode` decide which physical side a flow-relative
@@ -1200,6 +1194,8 @@ impl layout_ctx::LayoutCtx {
         // too, whatever width was declared (`border-width: thick` alone).
         zero_width_of_styleless_sides(&mut style);
         zero_width_of_borderless_sides(&mut style);
+
+        style.resolve_current_color();
 
         // Needs all three line-clamp properties, whatever their order.
         style.apply_line_clamp_display();
@@ -1422,10 +1418,63 @@ impl layout_ctx::LayoutCtx {
         if let Some(keyword) = css_wide::CssWide::parse(value) {
             return self.apply_css_wide(style, parent_style, property, keyword);
         }
+        // `color: currentcolor` is the parent's colour (css-color-4 §7.2).
+        if property == "color" && value.trim().eq_ignore_ascii_case("currentcolor") {
+            return self.apply_css_wide(style, parent_style, property, css_wide::CssWide::Inherit);
+        }
         // Relative font weights (including those inside `font`) depend on
         // the parent, even after a UA default or a lower-priority declaration.
         let inherited = parent_style.map_or(rustkit_css::FontWeight::NORMAL, |p| p.font_weight);
         self.apply_style_property_with_weight(style, property, value, inherited);
+    }
+
+    /// The `color` the cascade will leave `style` with, for a value read before
+    /// it is done. `style` holds the UA's colour or an earlier declaration's.
+    pub(crate) fn final_color(
+        &self,
+        style: &ComputedStyle,
+        parent_style: Option<&ComputedStyle>,
+        rules: [&[&Rule]; 2],
+        inline: &[String],
+        css_vars: &dyn VarSource,
+    ) -> rustkit_css::Color {
+        let mut probe = ComputedStyle::new();
+        probe.color = style.color;
+        let mut apply = |property: &str, value: &str| {
+            if !matches!(property, "color" | "all") {
+                return;
+            }
+            match self.resolve_css_variables_or_invalid(value, css_vars) {
+                Some(value) if property == "all" && css_wide::CssWide::parse(&value).is_none() => {}
+                Some(value) => {
+                    let mut inherited = || parent_style.map_or(rustkit_css::Color::BLACK, |p| p.color);
+                    let nested = with_current_color("color", &value, &mut inherited);
+                    self.apply_cascaded(&mut probe, parent_style, "color", nested.as_deref().unwrap_or(&value));
+                }
+                None => self.apply_invalid_at_computed_value_time(&mut probe, parent_style, "color"),
+            }
+        };
+        for (important, rules) in [(false, rules[0]), (true, rules[1])] {
+            let reverted = reverted_layer_properties(rules.iter().copied(), important);
+            for rule in rules {
+                for decl in &rule.declarations {
+                    if decl.important == important && !reverted.contains(&(rule.layer_order, decl.property.as_str())) {
+                        if let rustkit_css::PropertyValue::Specified(v) = &decl.value {
+                            apply(&decl.property, v);
+                        }
+                    }
+                }
+            }
+            for declaration in inline {
+                if let Some((property, value)) = declaration.split_once(':') {
+                    let (value, is_important) = split_important(value.trim());
+                    if is_important == important {
+                        apply(&property.trim().to_ascii_lowercase(), value);
+                    }
+                }
+            }
+        }
+        probe.color
     }
 
     /// Resolve `ch` in place. Replaying declarations by name after the cascade
@@ -1440,6 +1489,17 @@ impl layout_ctx::LayoutCtx {
         css_vars: &dyn VarSource,
         ch: &mut ChMetrics<'_>,
     ) {
+        let mut color = || {
+            if property == "color" {
+                return parent_style.map_or(rustkit_css::Color::BLACK, |p| p.color);
+            }
+            *ch.color.get_or_insert_with(|| {
+                let rules = ch.rules.map(|pass| pass.iter().map(|r| r.0).collect::<Vec<_>>());
+                self.final_color(style, parent_style, [&rules[0], &rules[1]], ch.inline, css_vars)
+            })
+        };
+        let with_color = with_current_color(property, value, &mut color);
+        let value = with_color.as_deref().unwrap_or(value);
         if !has_ch_unit(value) {
             return self.apply_cascaded(style, parent_style, property, value);
         }

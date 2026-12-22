@@ -1,0 +1,288 @@
+{
+ "oracle": "",
+ "source": "currentcolor as a colour everywhere, and border-color with 1 to 4 values. Pages are synthetic; chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "a border with no colour takes the element's own color",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:5px solid}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "and the inherited one",
+   "html": "<!doctype html><style>#p{color:rgb(204, 0, 204)} #t{border:5px solid}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "and a color declared later",
+   "html": "<!doctype html><style>#t{border:5px solid;color:rgb(204, 0, 204)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border: currentColor",
+   "html": "<!doctype html><style>#p{color:rgb(204, 0, 204)} #t{border:5px solid currentColor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a border with no colour resets an earlier one",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid red;border:5px solid}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "one side with no colour",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid red;border-left:5px solid}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-style alone",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border-style:solid}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: currentcolor",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid red;border-color:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a longhand currentcolor",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid red;border-top-color:CURRENTCOLOR}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: red blue",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:red blue}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: red transparent transparent",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:red transparent transparent}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: red green blue orange",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:red green blue orange}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: red currentcolor",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:red currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: rgb(1 2 3) rgba(4,5,6,.5)",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:rgb(1 2 3) rgba(4,5,6,.5)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: red green blue orange pink",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:red green blue orange pink}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: red junk",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black;border-color:red junk}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an explicit black border on coloured text",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid black}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: inherit of currentcolor is the child's color",
+   "html": "<!doctype html><style>#p{color:red;border:1px solid} #t{color:rgb(204, 0, 204);border:1px solid blue;border-color:inherit}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: inherit of a colour",
+   "html": "<!doctype html><style>#p{color:red;border:1px solid green} #t{color:rgb(204, 0, 204);border:1px solid blue;border-color:inherit}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "border-color: initial",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid blue;border-color:initial}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "logical border colours",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid red;border-inline-color:currentcolor blue}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "background-color: currentcolor",
+   "html": "<!doctype html><style>#p{color:rgb(204, 0, 204)} #t{background-color:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "background: currentcolor",
+   "html": "<!doctype html><style>#p{color:rgb(204, 0, 204)} #t{background:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "background: currentcolor with color later",
+   "html": "<!doctype html><style>#t{background:currentColor;color:rgb(204, 0, 204)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a gradient of currentcolor",
+   "html": "<!doctype html><style>#t{background:linear-gradient(currentcolor,transparent);color:rgb(204, 0, 204)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-image\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a later background beats currentcolor",
+   "html": "<!doctype html><style>#t{background:currentcolor;background:red;color:rgb(204, 0, 204)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "background-color inherits currentcolor",
+   "html": "<!doctype html><style>#p{color:red;background-color:currentcolor} #t{color:rgb(204, 0, 204);background-color:inherit}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a shadow with no colour",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);box-shadow:0 0 0 4px}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"box-shadow\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an inset shadow with no colour",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);box-shadow:inset 0 -2px, 1px 1px red}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"box-shadow\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a shadow of currentcolor",
+   "html": "<!doctype html><style>#t{box-shadow:inset 0 -2px currentColor;color:rgb(204, 0, 204)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"box-shadow\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "color: currentcolor is the parent's",
+   "html": "<!doctype html><style>#p{color:rgb(204, 0, 204)} div#t{color:red;color:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a link's color: currentcolor",
+   "html": "<!doctype html><style>#p{color:rgb(204, 0, 204)} #t{color:currentcolor}</style><body><p id=p><a id=t href=#>x</a></p></body>",
+   "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "color-mix of currentcolor",
+   "html": "<!doctype html><style>#t{color:rgb(200,0,0);background-color:color-mix(in srgb,currentcolor 50%,rgb(0,0,200))}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration-color: currentcolor after a colour",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);text-decoration-color:red;text-decoration-color:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"text-decoration-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "-webkit-text-fill-color: currentcolor",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);-webkit-text-fill-color:red;-webkit-text-fill-color:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"-webkit-text-fill-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "the winning color is used, not the last",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204)!important;background:linear-gradient(currentcolor,red)} div{color:blue}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"background-image\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a style attribute's color",
+   "html": "<!doctype html><style>#t{box-shadow:0 0 1px;border:1px solid}</style><body><div id=t style='color:rgb(204, 0, 204)'>x</div></body>",
+   "expr": "(s=>[\"box-shadow\", \"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "color from a variable",
+   "html": "<!doctype html><style>#t{--c:rgb(204, 0, 204);border:1px solid;box-shadow:0 0 1px;color:var(--c)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"box-shadow\", \"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a pseudo-element's own color",
+   "html": "<!doctype html><style>#t::before{content:'';border:1px solid;background:currentcolor;box-shadow:0 0 1px;color:rgb(204, 0, 204)}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"background-color\", \"box-shadow\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t'),'::before'))",
+   "chrome": ""
+  },
+  {
+   "name": "a pseudo-element's inherited color",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204)} #t::after{content:'';border:1px solid;background:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t'),'::after'))",
+   "chrome": ""
+  },
+  {
+   "name": "hr",
+   "html": "<!doctype html><style></style><body><hr id=t></body>",
+   "expr": "(s=>[\"color\", \"border-top-color\", \"border-top-width\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "hr with a color",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204)}</style><body><hr id=t></body>",
+   "expr": "(s=>[\"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "hr with a border-top",
+   "html": "<!doctype html><style>#t{border:0;border-top:1px solid;color:inherit} body{color:rgb(204, 0, 204)}</style><body><hr id=t></body>",
+   "expr": "(s=>[\"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a fieldset's border is grey",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204)}</style><body><fieldset id=t></fieldset></body>",
+   "expr": "(s=>[\"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an input's border with a style",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid}</style><body><input id=t></body>",
+   "expr": "(s=>[\"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a button's border with a style",
+   "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);border:1px solid}</style><body><button id=t>x</button></body>",
+   "expr": "(s=>[\"border-top-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "revert of a border colour",
+   "html": "<!doctype html><style>div{color:rgb(204, 0, 204);border:1px solid red} #t{border-color:revert}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"border-top-color\", \"border-right-color\", \"border-bottom-color\", \"border-left-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  }
+ ]
+}

@@ -32,3 +32,10 @@ fn assert_cases_match_chromium(cases: &str) {
 fn css_wide_keywords_match_chromium() {
     assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_wide_cases.json"));
 }
+
+/// `currentcolor` in borders, backgrounds and shadows, and `border-color`
+/// with one to four values.
+#[test]
+fn css_current_color_matches_chromium() {
+    assert_cases_match_chromium(include_str!("../../../../tools/parity_oracle/css_current_color_cases.json"));
+}

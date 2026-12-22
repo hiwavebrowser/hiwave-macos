@@ -1874,6 +1874,7 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
             }
+            style.resolve_current_color();
             Some(style)
         };
         let bar = part("::-webkit-scrollbar")?;
@@ -2143,12 +2144,23 @@ impl layout_ctx::LayoutCtx {
                     // element's does its parent's: `:before, :after
                     // { box-sizing: inherit }` is half of the common reset.
                     match self.resolve_declaration(&declaration.property, value_str, &*vars) {
-                        Some(resolved) => self.apply_cascaded(
-                            &mut pseudo_style,
-                            parent,
-                            &declaration.property,
-                            &resolved,
-                        ),
+                        Some(resolved) => {
+                            let mut color = || {
+                                if declaration.property == "color" {
+                                    return parent.map_or(rustkit_css::Color::BLACK, |p| p.color);
+                                }
+                                let rules = [&matching_rules, &important_rules]
+                                    .map(|pass| pass.iter().map(|r| r.1).collect::<Vec<_>>());
+                                self.final_color(&pseudo_style, parent, [&rules[0], &rules[1]], &[], &*vars)
+                            };
+                            let with_color = with_current_color(&declaration.property, &resolved, &mut color);
+                            self.apply_cascaded(
+                                &mut pseudo_style,
+                                parent,
+                                &declaration.property,
+                                with_color.as_deref().unwrap_or(&resolved),
+                            )
+                        }
                         None => self.apply_invalid_at_computed_value_time(
                             &mut pseudo_style,
                             parent,
@@ -2194,6 +2206,8 @@ impl layout_ctx::LayoutCtx {
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);
         zero_width_of_borderless_sides(&mut pseudo_style);
+
+        pseudo_style.resolve_current_color();
 
         pseudo_style.settle_animation_opacity(stylesheets);
 

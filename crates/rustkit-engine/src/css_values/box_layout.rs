@@ -61,6 +61,8 @@ pub(crate) struct ChMetrics<'a> {
     pub(crate) rules: [&'a [(&'a Rule, (usize, usize, usize), usize)]; 2],
     pub(crate) inline: &'a [String],
     pub(crate) advance: Option<f32>,
+    /// The element's final `color`, found on the first value that needs it.
+    pub(crate) color: Option<rustkit_css::Color>,
 }
 
 /// Font-relative units in `font-size` use inherited font metrics. The
@@ -349,6 +351,7 @@ pub(crate) struct BorderSnapshot {
     widths: [rustkit_css::Length; 4],
     styles: [rustkit_css::BorderStyle; 4],
     colors: [rustkit_css::Color; 4],
+    current_color: u8,
     declared: u8,
 }
 
@@ -373,6 +376,7 @@ impl BorderSnapshot {
                 style.border_bottom_color,
                 style.border_left_color,
             ],
+            current_color: style.current_color,
             declared: BORDER_STYLE_DECLARED.with(std::cell::Cell::get),
         }
     }
@@ -502,6 +506,7 @@ pub(crate) fn revert_border(style: &mut ComputedStyle, sides: u8, parts: u8, lay
                         }
                         if mask & border_longhand_mask(bit, BORDER_PART_COLOR) != 0 {
                             merged.colors[i] = important.colors[i];
+                            merged.current_color = (merged.current_color & !bit) | (important.current_color & bit);
                         }
                     }
                     Some(merged)
@@ -545,6 +550,7 @@ pub(crate) fn revert_border(style: &mut ComputedStyle, sides: u8, parts: u8, lay
         }
         if parts & BORDER_PART_COLOR != 0 {
             *color = from.colors[i];
+            style.current_color = (style.current_color & !bit) | (from.current_color & bit);
         }
         if parts & BORDER_PART_STYLE != 0 {
             *side_style = from.styles[i];
@@ -565,6 +571,98 @@ pub(crate) fn revert_border(style: &mut ComputedStyle, sides: u8, parts: u8, lay
             medium_if_unset(width, *side_style);
         }
     }
+}
+
+/// Set the colour of the `sides`' borders (`BORDER_SIDE_*`, the same bits as
+/// `CURRENT_BORDER_*`); `None` is `currentcolor`.
+pub(crate) fn set_border_color(style: &mut ComputedStyle, sides: u8, color: Option<rustkit_css::Color>) {
+    match color {
+        None => style.current_color |= sides,
+        Some(color) => {
+            style.current_color &= !sides;
+            for (bit, field) in [
+                (BORDER_SIDE_TOP, &mut style.border_top_color),
+                (BORDER_SIDE_RIGHT, &mut style.border_right_color),
+                (BORDER_SIDE_BOTTOM, &mut style.border_bottom_color),
+                (BORDER_SIDE_LEFT, &mut style.border_left_color),
+            ] {
+                if sides & bit != 0 {
+                    *field = color;
+                }
+            }
+        }
+    }
+}
+
+/// Whether `value` names `currentcolor`, on its own or inside a function.
+pub(crate) fn names_current_color(value: &str) -> bool {
+    value.as_bytes().windows(12).any(|w| w.eq_ignore_ascii_case(b"currentcolor"))
+}
+
+/// `value` with the element's `color` written out where it needs it, or
+/// `None` when it does not. A colour property keeps a plain `currentcolor`
+/// (that is what a child inherits) and needs only one inside `color-mix()`
+/// or a relative colour; a shadow, a gradient and a filter hold resolved
+/// colours, and a shadow with no colour takes `color`.
+pub(crate) fn with_current_color(
+    property: &str,
+    value: &str,
+    color: &mut dyn FnMut() -> rustkit_css::Color,
+) -> Option<String> {
+    let nested_only = match property {
+        "color" | "background-color" | "-webkit-text-fill-color" => true,
+        "background" | "background-image" | "box-shadow" | "filter" | "-webkit-filter" | "scrollbar-color" => false,
+        _ if property.starts_with("border") || property.starts_with("outline") => true,
+        _ if property.starts_with("text-decoration") => true,
+        _ if rustkit_css::mask::canonical_mask_property(property).is_some() => false,
+        _ => return None,
+    };
+    let mut value = std::borrow::Cow::Borrowed(value);
+    if property == "box-shadow" && crate::css_wide::CssWide::parse(&value).is_none() && !value.trim().eq_ignore_ascii_case("none") {
+        let layers = split_by_comma(&value);
+        let plain = |layer: &str| {
+            split_top_level_whitespace(layer)
+                .iter()
+                .all(|t| t.eq_ignore_ascii_case("inset") || parse_length(t).is_some())
+        };
+        if layers.iter().any(|layer| plain(layer)) {
+            let full: Vec<String> = layers
+                .iter()
+                .map(|layer| match layer.trim() {
+                    l if !plain(l) => l.to_string(),
+                    l => match l.strip_prefix("inset") {
+                        Some(rest) => format!("inset {} currentcolor", rest.trim()),
+                        None => match l.strip_suffix("inset") {
+                            Some(rest) => format!("inset {} currentcolor", rest.trim()),
+                            None => format!("{l} currentcolor"),
+                        },
+                    },
+                })
+                .collect();
+            value = full.join(",").into();
+        }
+    }
+    if !names_current_color(&value) || (nested_only && !value.contains('(')) {
+        return None;
+    }
+    let mut out = String::with_capacity(value.len() + 16);
+    let (mut depth, mut i, mut changed) = (0i32, 0, false);
+    let bytes = value.as_bytes();
+    while i < bytes.len() {
+        let word = bytes.get(i..i + 12).is_some_and(|w| w.eq_ignore_ascii_case(b"currentcolor"));
+        if word && (depth > 0 || !nested_only) {
+            let c = color();
+            out.push_str(&format!("rgb({} {} {} / {})", c.r, c.g, c.b, c.a));
+            changed = true;
+            i += 12;
+            continue;
+        }
+        depth += i32::from(bytes[i] == b'(') - i32::from(bytes[i] == b')');
+        let next = value[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&value[i..i + next]);
+        i += next;
+    }
+    changed.then_some(out)
 }
 
 /// Record that `sides` were given a border style in this cascade.
@@ -696,8 +794,8 @@ pub(crate) fn parse_border_shorthand(
     }
     // A token that is neither width, style nor colour makes the whole
     // declaration invalid: it is dropped, not applied as `medium none`.
-    // A colour RustKit cannot resolve yet (`currentcolor`, `oklch()`) is
-    // valid: width and style apply and the colour is left as it was.
+    // No colour is `currentcolor`, and so is a valid one that RustKit
+    // cannot resolve yet.
     let color = match color_parts.as_slice() {
         [] => None,
         [one] if is_unresolved_color(one) && parse_color(one).is_none() => None,

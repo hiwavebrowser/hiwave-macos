@@ -196,14 +196,17 @@ macro_rules! radius_prop {
         }
     };
 }
-macro_rules! color_prop {
-    ($name:literal, $field:ident) => {
+/// A colour property with a `ComputedStyle::current_color` bit: a moving value
+/// is a colour of its own.
+macro_rules! flagged_color_prop {
+    ($name:literal, $field:ident, $bit:ident) => {
         Prop {
             name: $name,
             get: |s| AnimValue::Color(s.$field),
             set: |s, v| {
                 if let AnimValue::Color(c) = v {
                     s.$field = *c;
+                    s.current_color &= !rustkit_css::$bit;
                 }
             },
         }
@@ -253,12 +256,22 @@ const PROPS: &[Prop] = &[
     individual_prop!("translate", translate),
     individual_prop!("rotate", rotate),
     individual_prop!("scale", scale),
-    color_prop!("color", color),
-    color_prop!("background-color", background_color),
-    color_prop!("border-top-color", border_top_color),
-    color_prop!("border-right-color", border_right_color),
-    color_prop!("border-bottom-color", border_bottom_color),
-    color_prop!("border-left-color", border_left_color),
+    // The `currentcolor` colours follow it.
+    Prop {
+        name: "color",
+        get: |s| AnimValue::Color(s.color),
+        set: |s, v| {
+            if let AnimValue::Color(c) = v {
+                s.color = *c;
+                s.resolve_current_color();
+            }
+        },
+    },
+    flagged_color_prop!("background-color", background_color, CURRENT_BACKGROUND),
+    flagged_color_prop!("border-top-color", border_top_color, CURRENT_BORDER_TOP),
+    flagged_color_prop!("border-right-color", border_right_color, CURRENT_BORDER_RIGHT),
+    flagged_color_prop!("border-bottom-color", border_bottom_color, CURRENT_BORDER_BOTTOM),
+    flagged_color_prop!("border-left-color", border_left_color, CURRENT_BORDER_LEFT),
     current_color_prop!("outline-color", outline.color),
     current_color_prop!("text-decoration-color", text_decoration_color),
     len_prop!("width", width),

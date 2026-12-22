@@ -3230,6 +3230,7 @@ impl ComputedStyle {
         self.border_right_color = from.border_right_color;
         self.border_bottom_color = from.border_bottom_color;
         self.border_left_color = from.border_left_color;
+        self.current_color = from.current_color;
         self.text_decoration_line = from.text_decoration_line;
         self.text_decoration_color = from.text_decoration_color;
         self.text_decoration_style = from.text_decoration_style;
@@ -3343,6 +3344,15 @@ impl ComputedStyle {
     }
 }
 
+/// `ComputedStyle::current_color`: the top border's colour is `currentcolor`,
+/// then the right, bottom and left ones and the background's.
+pub const CURRENT_BORDER_TOP: u8 = 1;
+pub const CURRENT_BORDER_RIGHT: u8 = 2;
+pub const CURRENT_BORDER_BOTTOM: u8 = 4;
+pub const CURRENT_BORDER_LEFT: u8 = 8;
+pub const CURRENT_BORDERS: u8 = 15;
+pub const CURRENT_BACKGROUND: u8 = 16;
+
 /// Computed style for an element.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComputedStyle {
@@ -3392,6 +3402,11 @@ pub struct ComputedStyle {
     pub border_right_color: Color,
     pub border_bottom_color: Color,
     pub border_left_color: Color,
+    /// Which of the border colours and the background colour are
+    /// `currentcolor` (`CURRENT_*`). The colour fields hold what that resolves
+    /// to once the cascade is done ([`ComputedStyle::resolve_current_color`]);
+    /// the flag is what a child inherits and what a `color` animation reads.
+    pub current_color: u8,
     pub border_top_style: BorderStyle,
     pub border_right_style: BorderStyle,
     pub border_bottom_style: BorderStyle,
@@ -3737,6 +3752,23 @@ impl ComputedStyle {
         std::borrow::Cow::Owned(TransformList { ops })
     }
 
+    /// Give the `currentcolor` colours this element's `color`. Run when the
+    /// cascade is done, and again when an animation moves `color`.
+    pub fn resolve_current_color(&mut self) {
+        let color = self.color;
+        for (bit, field) in [
+            (CURRENT_BORDER_TOP, &mut self.border_top_color),
+            (CURRENT_BORDER_RIGHT, &mut self.border_right_color),
+            (CURRENT_BORDER_BOTTOM, &mut self.border_bottom_color),
+            (CURRENT_BORDER_LEFT, &mut self.border_left_color),
+            (CURRENT_BACKGROUND, &mut self.background_color),
+        ] {
+            if self.current_color & bit != 0 {
+                *field = color;
+            }
+        }
+    }
+
     /// css-overflow-4 §4.2, the legacy form: a `display: -webkit-box` (or
     /// `-webkit-inline-box`) with `-webkit-box-orient: vertical` and
     /// `-webkit-line-clamp: N` shows only its first N line boxes. `Some(N)`
@@ -3861,6 +3893,7 @@ impl ComputedStyle {
             opacity: 1.0,
             color: Color::BLACK,
             background_color: Color::TRANSPARENT,
+            current_color: CURRENT_BORDERS,
             font_family: INITIAL_FONT_FAMILY.to_string(),
             text_decoration_line: TextDecorationLine::NONE,
             text_decoration_color: None,

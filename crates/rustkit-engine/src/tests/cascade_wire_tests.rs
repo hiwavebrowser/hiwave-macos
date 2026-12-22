@@ -382,13 +382,12 @@ fn a_font_shorthand_takes_an_angle_only_after_oblique() {
 
 // A colour RustKit cannot resolve yet (`currentcolor`, `oklch()`,
 // `color()` ...) is still a VALID colour: the shorthand is kept and its
-// other parts apply, the colour itself is left unpainted. Space-syntax
+// other parts apply, the colour itself is `currentcolor`. Space-syntax
 // and percent `rgb()`/`hsl()` used to be in this list; they resolve now
 // (Chromium 143's computed values).
 #[test]
 fn a_border_shorthand_with_an_unresolved_colour_keeps_width_and_style() {
     let e = engine();
-    let red = rustkit_css::Color::new(255, 0, 0, 1.0);
     for (property, value, want) in [
         ("border", "1px solid rgb(0 0 0 / 10%)", rustkit_css::Color::new(0, 0, 0, 0.1)),
         ("border-top", "1px solid rgb(229 231 235 / 1)", rustkit_css::Color::new(229, 231, 235, 1.0)),
@@ -419,7 +418,7 @@ fn a_border_shorthand_with_an_unresolved_colour_keeps_width_and_style() {
             rustkit_css::BorderStyle::Solid,
             "{property}: {value}"
         );
-        assert_eq!(s.border_top_color, red, "{property}: {value}: colour left as it was");
+        assert_ne!(s.current_color & rustkit_css::CURRENT_BORDER_TOP, 0, "{property}: {value}: currentcolor");
     }
     // A token that is not colour-shaped still drops the declaration.
     let mut s = ComputedStyle::default();

@@ -123,8 +123,11 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-color" => {
-                if let Some(color) = parse_color(value) {
+                if value.eq_ignore_ascii_case("currentcolor") {
+                    style.current_color |= rustkit_css::CURRENT_BACKGROUND;
+                } else if let Some(color) = parse_color(value) {
                     style.background_color = color;
+                    style.current_color &= !rustkit_css::CURRENT_BACKGROUND;
                 }
             }
             "background" | "background-image" => {
@@ -201,6 +204,9 @@ impl layout_ctx::LayoutCtx {
                     layers.extend(layer);
                 }
 
+                if shorthand || color.is_some() {
+                    style.current_color &= !rustkit_css::CURRENT_BACKGROUND;
+                }
                 // Clear existing layers when setting new background
                 style.background_layers.clear();
                 // The legacy gradient goes with them: paint falls back to
@@ -499,12 +505,7 @@ impl layout_ctx::LayoutCtx {
                     style.border_right_width = width.clone();
                     style.border_bottom_width = width.clone();
                     style.border_left_width = width;
-                    if let Some(color) = color {
-                        style.border_top_color = color;
-                        style.border_right_color = color;
-                        style.border_bottom_color = color;
-                        style.border_left_color = color;
-                    }
+                    set_border_color(style, BORDER_SIDES_ALL, color);
                 }
             }
             "outline" => {
@@ -583,26 +584,35 @@ impl layout_ctx::LayoutCtx {
                 if let Some((width, color)) = parse_border_shorthand(value) {
                     note_border_style(border_side_bit(property));
                     let side_style = border_style_keyword(value);
-                    let (st, w, c) = match property {
-                        "border-top" => (&mut style.border_top_style, &mut style.border_top_width, &mut style.border_top_color),
-                        "border-right" => (&mut style.border_right_style, &mut style.border_right_width, &mut style.border_right_color),
-                        "border-bottom" => (&mut style.border_bottom_style, &mut style.border_bottom_width, &mut style.border_bottom_color),
-                        _ => (&mut style.border_left_style, &mut style.border_left_width, &mut style.border_left_color),
+                    let (st, w) = match property {
+                        "border-top" => (&mut style.border_top_style, &mut style.border_top_width),
+                        "border-right" => (&mut style.border_right_style, &mut style.border_right_width),
+                        "border-bottom" => (&mut style.border_bottom_style, &mut style.border_bottom_width),
+                        _ => (&mut style.border_left_style, &mut style.border_left_width),
                     };
                     *st = side_style;
                     *w = width;
-                    if let Some(color) = color {
-                        *c = color;
-                    }
+                    set_border_color(style, border_side_bit(property), color);
                 }
             }
             "border-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.border_top_color = color;
-                    style.border_right_color = color;
-                    style.border_bottom_color = color;
-                    style.border_left_color = color;
-                }
+                // 1-4 colours, standard sides expansion; one that does not
+                // read drops the declaration.
+                let colors: Option<Vec<Option<rustkit_css::Color>>> = split_top_level_whitespace(value)
+                    .into_iter()
+                    .map(|c| parse_outline_color(&c.to_ascii_lowercase()))
+                    .collect();
+                let (t, r, b, l) = match colors.as_deref() {
+                    Some(&[a]) => (a, a, a, a),
+                    Some(&[a, b]) => (a, b, a, b),
+                    Some(&[a, b, c]) => (a, b, c, b),
+                    Some(&[a, b, c, d]) => (a, b, c, d),
+                    _ => return,
+                };
+                set_border_color(style, BORDER_SIDE_TOP, t);
+                set_border_color(style, BORDER_SIDE_RIGHT, r);
+                set_border_color(style, BORDER_SIDE_BOTTOM, b);
+                set_border_color(style, BORDER_SIDE_LEFT, l);
             }
             "display" => {
                 if value.trim().eq_ignore_ascii_case("contents") {
@@ -1327,8 +1337,8 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "text-decoration-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.text_decoration_color = Some(color);
+                if let Some(color) = parse_outline_color(&value.to_ascii_lowercase()) {
+                    style.text_decoration_color = color;
                 }
             }
             "text-decoration-style" => {
@@ -1440,24 +1450,9 @@ impl layout_ctx::LayoutCtx {
                     style.border_left_width = length;
                 }
             }
-            "border-top-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.border_top_color = color;
-                }
-            }
-            "border-right-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.border_right_color = color;
-                }
-            }
-            "border-bottom-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.border_bottom_color = color;
-                }
-            }
-            "border-left-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.border_left_color = color;
+            "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => {
+                if let Some(color) = parse_outline_color(&value.to_ascii_lowercase()) {
+                    set_border_color(style, border_side_bit(property), color);
                 }
             }
             // CSS Grid properties
@@ -1716,10 +1711,8 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "-webkit-text-fill-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.webkit_text_fill_color = Some(color);
-                } else if value.trim() == "transparent" {
-                    style.webkit_text_fill_color = Some(rustkit_css::Color::TRANSPARENT);
+                if let Some(color) = parse_outline_color(&value.to_ascii_lowercase()) {
+                    style.webkit_text_fill_color = color;
                 }
             }
             _ => {
