@@ -1,1 +1,12 @@
-[]
+[
+ "1|file|text/plain|true|Files|1|1|true|true|null|C:\\fakepath\\a.txt|true|[object FileList]",
+ "true|true|1|true|0|true|true|2|2|0|0",
+ "ok0|ok0|TypeError|TypeError|TypeError|TypeError|TypeError|InvalidStateError",
+ "1|C:\\fakepath\\a.b|0||0",
+ "null|0|null||0",
+ "2|C:\\fakepath\\a",
+ "a|1|0||0",
+ "0",
+ "text/plain,Files|2|1|null|Files|1||0|TypeError",
+ "a,b|0,1|[\"get\",\"set\",\"enumerable\",\"configurable\"]"
+]
