@@ -1,7 +1,8 @@
 # SG2: shapes and objects (design)
 
 Status: the shape table is built (`crates/sg-object`, section 2). Sections 3 to 6 are decisions for the slices that
-follow; they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
+follow; they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
+comes with the interpreter's own change and is not in the tree yet). Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -26,6 +27,7 @@ forbids unsafe code; everything that touches memory goes through `sg-heap`'s han
 - `sweep(is_live)` frees every shape that no live object has and no live shape was made from, and returns the ids.
   Ids are reused after that, so whoever caches an id clears those entries before script runs again. The heap calls it
   after an old-space collection; a scavenge never frees a shape.
+  It also cuts each shared key list back to the keys a live shape still has.
 
 ## 3. The object header
 

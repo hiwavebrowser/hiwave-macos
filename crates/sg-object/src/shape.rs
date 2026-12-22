@@ -109,13 +109,15 @@ pub struct Root {
     pub inline_slots: u8,
 }
 
-/// Keys are small numbers that a page does not choose, so a multiplication is hash enough.
+/// Keys are small numbers, so a multiplication is hash enough, but not alone: a product's low bits come from the
+/// key's low bits only, a table picks its bucket by them, and a page can steer which numbers its strings get.
+/// `finish` therefore folds the high bits down.
 #[derive(Default)]
 struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
-        self.0
+        self.0 ^ (self.0 >> 29)
     }
     fn write(&mut self, bytes: &[u8]) {
         bytes.iter().for_each(|&byte| self.write_u64(u64::from(byte)));
@@ -144,6 +146,10 @@ const LINEAR: usize = 8;
 
 /// The keys of a line of shapes, oldest first: each shape in the line has the first `count` of them. A key's place
 /// here is also its slot.
+///
+/// A key is in a list at most once. That is what lets `places` hold one place for a key, and it holds because a
+/// list is only added to by the shape whose keys are all of it (`Shape::keys_with`), with a key that shape does
+/// not have (`ShapeTable::add`). A sweep cuts off the keys that only dead shapes had.
 #[derive(Clone, Default)]
 struct Keys {
     list: Vec<(PropertyKey, Attributes)>,
@@ -159,11 +165,25 @@ impl Keys {
     }
 
     fn push(&mut self, key: PropertyKey, attributes: Attributes) {
+        debug_assert!(self.find(key, self.list.len() as u32).is_none(), "a key is in a list once");
         self.list.push((key, attributes));
         if self.list.len() == LINEAR + 1 {
             self.places = self.list.iter().zip(0..).map(|(entry, place)| (entry.0, place)).collect();
         } else if self.list.len() > LINEAR {
             self.places.insert(key, self.list.len() as u32 - 1);
+        }
+    }
+
+    /// Forgets the keys after the first `count`, and gives their memory back.
+    fn truncate(&mut self, count: u32) {
+        if (count as usize) < self.list.len() {
+            self.list.truncate(count as usize);
+            self.list.shrink_to_fit();
+            match self.list.len() > LINEAR {
+                true => self.places.retain(|_, place| *place < count),
+                false => self.places.clear(),
+            }
+            self.places.shrink_to_fit();
         }
     }
 
@@ -294,11 +314,12 @@ impl ShapeTable {
         })
     }
 
-    /// The shape after adding `key`. `None` when there are too many for a shape. Panics if the shape has the key or
-    /// is not extensible, or if the key is an array index.
+    /// The shape after adding `key`. `None` when there are too many for a shape. Panics if the shape is not
+    /// extensible or the key is an array index. The shape must not have the key: the caller has just looked it
+    /// up, so this is checked in debug builds only.
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         assert!(key.as_index().is_none(), "an array index is an element");
-        assert!(self.lookup(id, key).is_none(), "the shape has this key");
+        debug_assert!(self.lookup(id, key).is_none(), "the shape has this key");
         let shape = self.get(id);
         assert!(shape.extensible, "the shape is not extensible");
         let (root, count) = (shape.root, shape.count);
@@ -381,6 +402,15 @@ impl ShapeTable {
             }
         }
         self.free.extend(&dead);
+        // A list keeps the keys a live shape has. The ones after them were added by shapes that are gone.
+        let mut longest: HashMap<*const RefCell<Keys>, u32> = HashMap::new();
+        for shape in self.shapes.iter().flatten() {
+            let count = longest.entry(Rc::as_ptr(&shape.keys)).or_default();
+            *count = (*count).max(shape.count);
+        }
+        for shape in self.shapes.iter().flatten() {
+            shape.keys.borrow_mut().truncate(longest[&Rc::as_ptr(&shape.keys)]);
+        }
         dead
     }
 }
