@@ -175,7 +175,12 @@ impl layout_ctx::LayoutCtx {
             }
             _ => {
                 match parent.filter(|_| keyword == CssWide::Inherit) {
-                    Some(parent) => copy(style, parent, property, true),
+                    Some(parent) => {
+                        if !is_inherited_property(property) {
+                            style.explicit_inherits |= animations::prop_mask(property);
+                        }
+                        copy(style, parent, property, true)
+                    }
                     // Also the root's `inherit`.
                     None => copy(style, &INITIAL.with(std::rc::Rc::clone), property, false),
                 };

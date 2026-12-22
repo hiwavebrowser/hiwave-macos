@@ -3240,6 +3240,7 @@ impl ComputedStyle {
         // The background longhands the cascade recorded (YT-POSTER-TILED) are not painted: paint
         // reads the layers, compared on their own below. A hover `background: #eee` records them.
         self.background_longhands = from.background_longhands.clone();
+        self.explicit_inherits = from.explicit_inherits;
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
@@ -3696,6 +3697,11 @@ pub struct ComputedStyle {
     // Background clip for gradient text
     pub background_clip: BackgroundClip,
     pub webkit_text_fill_color: Option<Color>,
+
+    /// The animatable properties, by the engine's index, that `inherit` copied
+    /// here though they do not inherit by themselves. A frame that moves one on
+    /// the parent moves it here too. Not a property.
+    pub explicit_inherits: u64,
 
     /// Custom properties (`--*`) in effect on this element, with `var()`
     /// already substituted (CSS Variables 1 §2: they inherit, and resolve at
@@ -4222,7 +4228,7 @@ impl Stylesheet {
             .into_iter()
             .map(|r| Rule {
                 declares_flow: r.declarations.iter().any(|d| {
-                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                    matches!(d.property.as_str(), "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
                 }),
                 declares_revert: r.declarations.iter().any(|d| {
                     let value = d.value.trim();
