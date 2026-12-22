@@ -2251,9 +2251,13 @@ impl Engine {
             .as_ref()
             .and_then(|document| document.meta_referrer_policy())
             .and_then(|token| token.parse().ok());
+        // An `about:` frame asks as the document that made it. `about:blank` names no referrer; `srcdoc` names
+        // that document (Chrome 148).
+        let blank = view.creator_url.is_some() && view.url.as_ref().is_some_and(|url| url.path() == "blank");
+        let policy = if blank { ReferrerPolicy::NoReferrer } else { meta_policy.or(view.header_referrer_policy).unwrap_or_default() };
         SubresourceReferrer {
-            url: view.url.clone(),
-            policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            url: view.creator_url.clone().or_else(|| view.url.clone()),
+            policy,
         }
     }
 

@@ -287,3 +287,19 @@ fn a_blank_frames_font_faces_follow_its_page() {
     }
     let _ = std::fs::remove_file(&font);
 }
+
+/// What script loads in a blank frame is asked for by the page, with no `Referer` (Chrome 148).
+#[test]
+fn a_blank_frames_requests_name_no_referrer() {
+    let case = serde_json::json!({
+        "page": "<!doctype html><meta name=referrer content=unsafe-url><body><iframe id=f></iframe></body>",
+        "routes": {"/s.css": ["text/css", "p{}"]},
+    });
+    let mut page = Page::open(&case);
+    page.settle();
+    page.js("var d = f.contentDocument, l = d.createElement('link'); l.rel = 'stylesheet'; l.href = '/s.css'; d.head.appendChild(l); 1");
+    page.settle();
+    let head = page.server.served("/s.css").first().expect("the sheet was asked for").head.to_ascii_lowercase();
+    assert!(!head.contains("\nreferer:"), "{head}");
+    assert!(head.contains("sec-fetch-site: same-origin"), "{head}");
+}
