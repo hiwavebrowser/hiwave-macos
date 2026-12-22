@@ -25,7 +25,8 @@ WORKFLOW = "remote-suites.yml"
 ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features rustkit",
         "rustkit-flight": "--features enabled"}
 MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
-       "rustkit-media", "parity-capture"}
+       "rustkit-media", "parity-capture",
+       "rustkit-layout"}  # layout builds on ubuntu too, but 15 tests there fail on its fonts
 POLL_S = 30  # every worker shares one API quota
 
 
@@ -97,8 +98,9 @@ def report(name, runs, red, show):
         if len(r["detail"]) > show:
             print("    ... %d more in the log" % (len(r["detail"]) - show))
     want = 2 if red else 1
-    if len(runs) < want or runs[-1]["build_rc"] is None or verdict(runs[-1]).startswith(("DID", "TIMED")):
-        print("%-34s DID NOT FINISH" % name)
+    if len(runs) < want or verdict(runs[-1]).startswith(("DID", "TIMED")):
+        print("%-34s NO RESULT: %d of %d commits ran to the end" % (
+            name, sum(verdict(r)[:3] not in ("DID", "TIM") for r in runs), want))
         return 2
     if red:
         ok = verdict(runs[0]) == "RED" and runs[0]["names"] and verdict(runs[1]) == "green"
@@ -131,8 +133,13 @@ def main():
         expected = {i["id"] for _, i in items}
         tag = "%s %s" % (a.target[:60], uuid.uuid4().hex[:8])
         head, red = sha(a.target), sha(a.red) if a.red else ""
+        have = gh("api", "repos/%s/actions/caches?key=rs1-&per_page=100" % REPO, "--jq",
+                  '.actions_caches[]|select(.ref=="refs/heads/%s")|.key' % a.ref)
+        seed = [name for name, system, mac in (("linux", "Linux", False), ("mac", "macOS", True))
+                if any(m == mac for m, _ in items)
+                and not re.search(r"(?m)^rs1-%s-.*-%s$" % (system, time.strftime("%Y%m%d", time.gmtime())), have)]
         gh("workflow", "run", WORKFLOW, "-R", REPO, "--ref", a.ref, "-f", "sha=" + head, "-f", "red=" + red,
-           "-f", "tag=" + tag, *(x for name, mac in (("linux", False), ("mac", True)) for x in (
+           "-f", "tag=" + tag, "-f", "seed=" + " ".join(seed), *(x for name, mac in (("linux", False), ("mac", True)) for x in (
                "-f", name + "=" + json.dumps([i for m, i in items if m == mac], separators=(",", ":")))), tries=1)
         run = ""
         for _ in range(20):

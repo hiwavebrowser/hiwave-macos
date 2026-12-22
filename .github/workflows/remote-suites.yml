@@ -14,6 +14,7 @@ on:
       red: { description: "optional second commit, run first", default: "" }
       linux: { description: 'JSON list of {"id","crate","args","filter"} for ubuntu', default: "[]" }
       mac: { description: "the same for macOS", default: "[]" }
+      seed: { description: "systems whose build cache to renew: linux, mac", default: "" }
       tag: { description: "label in the run name", default: "manual" }
   push:
     # Fills the build cache; it also registers the workflow while the default branch does not have the file.
@@ -108,10 +109,10 @@ jobs:
     timeout-minutes: 75
     steps: *suite
 
-  # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The first run of the day
-  # makes it; nothing waits for it. Only develop's tree is ever saved.
+  # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The script asks for it when
+  # the day has none; nothing waits for it. Only develop's tree is ever saved.
   seed-linux:
-    if: github.repository == 'hiwavebrowser/hiwave-macos' && inputs.linux != '[]'
+    if: github.repository == 'hiwavebrowser/hiwave-macos' && (github.event_name == 'push' || contains(inputs.seed, 'linux'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency: { group: remote-suites-seed-linux, cancel-in-progress: false }
@@ -158,7 +159,7 @@ jobs:
           key: ${{ steps.have.outputs.cache-primary-key }}
 
   seed-mac:
-    if: github.repository == 'hiwavebrowser/hiwave-macos' && inputs.mac != '[]'
+    if: github.repository == 'hiwavebrowser/hiwave-macos' && (github.event_name == 'push' || contains(inputs.seed, 'mac'))
     runs-on: macos-15
     timeout-minutes: 90
     concurrency: { group: remote-suites-seed-mac, cancel-in-progress: false }
