@@ -1,0 +1,415 @@
+{
+ "comment": "Functions in blocks: two of one name of which one is shadowed, and one named `arguments`.",
+ "cases": [
+  {
+   "name": "let, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } { let t = 5; { function t() { return 2; } } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "let, shadowed first",
+   "js": "String((function () { { let t = 5; { function t() { return 2; } } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "let, only shadowed",
+   "js": "String((function () { { let t = 5; { function t() { return 2; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "let, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } { let t = 5; { function t() { return 2; } } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "let, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } { let t = 5; { function t() { return 2; } } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "const, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } { const t = 5; { function t() { return 2; } } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "const, shadowed first",
+   "js": "String((function () { { const t = 5; { function t() { return 2; } } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "const, only shadowed",
+   "js": "String((function () { { const t = 5; { function t() { return 2; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "const, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } { const t = 5; { function t() { return 2; } } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "const, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } { const t = 5; { function t() { return 2; } } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "class, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } { class t {} { function t() { return 2; } } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "class, shadowed first",
+   "js": "String((function () { { class t {} { function t() { return 2; } } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "class, only shadowed",
+   "js": "String((function () { { class t {} { function t() { return 2; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "class, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } { class t {} { function t() { return 2; } } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "class, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } { class t {} { function t() { return 2; } } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for let, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } for (let t = 0; t < 1; t++) { function t() { return 2; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for let, shadowed first",
+   "js": "String((function () { for (let t = 0; t < 1; t++) { function t() { return 2; } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for let, only shadowed",
+   "js": "String((function () { for (let t = 0; t < 1; t++) { function t() { return 2; } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "for let, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } for (let t = 0; t < 1; t++) { function t() { return 2; } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for let, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } for (let t = 0; t < 1; t++) { function t() { return 2; } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for of let, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } for (let t of [5]) { function t() { return 2; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for of let, shadowed first",
+   "js": "String((function () { for (let t of [5]) { function t() { return 2; } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for of let, only shadowed",
+   "js": "String((function () { for (let t of [5]) { function t() { return 2; } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "for of let, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } for (let t of [5]) { function t() { return 2; } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for of let, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } for (let t of [5]) { function t() { return 2; } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for in const, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } for (const t in { a: 1 }) { function t() { return 2; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for in const, shadowed first",
+   "js": "String((function () { for (const t in { a: 1 }) { function t() { return 2; } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for in const, only shadowed",
+   "js": "String((function () { for (const t in { a: 1 }) { function t() { return 2; } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "for in const, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } for (const t in { a: 1 }) { function t() { return 2; } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "for in const, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } for (const t in { a: 1 }) { function t() { return 2; } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "catch pattern, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } try { throw { t: 5 }; } catch ({ t }) { { function t() { return 2; } } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "catch pattern, shadowed first",
+   "js": "String((function () { try { throw { t: 5 }; } catch ({ t }) { { function t() { return 2; } } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "catch pattern, only shadowed",
+   "js": "String((function () { try { throw { t: 5 }; } catch ({ t }) { { function t() { return 2; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "catch pattern, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } try { throw { t: 5 }; } catch ({ t }) { { function t() { return 2; } } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "catch pattern, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } try { throw { t: 5 }; } catch ({ t }) { { function t() { return 2; } } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "switch, shadowed last",
+   "js": "String((function () { { function t() { return 1; } } switch (1) { case 1: let t = 5; { function t() { return 2; } } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "switch, shadowed first",
+   "js": "String((function () { switch (1) { case 1: let t = 5; { function t() { return 2; } } } { function t() { return 1; } } return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "switch, only shadowed",
+   "js": "String((function () { switch (1) { case 1: let t = 5; { function t() { return 2; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "switch, default parameter",
+   "js": "String((function () { return (function (a = 1) { { function t() { return 1; } } switch (1) { case 1: let t = 5; { function t() { return 2; } } } return t(); })(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "switch, inner closure",
+   "js": "String((function () { var g = () => t(); { function t() { return 1; } } switch (1) { case 1: let t = 5; { function t() { return 2; } } } return g(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "catch identifier does not shadow",
+   "js": "String((function () { { function t() { return 1; } } try { throw 5; } catch (t) { { function t() { return 2; } } } return t(); })())",
+   "chrome": "2"
+  },
+  {
+   "name": "both hoisted, the last wins",
+   "js": "String((function () { { function t() { return 1; } } { function t() { return 2; } } return t(); })())",
+   "chrome": "2"
+  },
+  {
+   "name": "the shadowed one is still its own block's",
+   "js": "String((function () { { function t() { return 1; } } { let t = 5; { function t() { return 2; } var r = t(); } } return r + ',' + t(); })())",
+   "chrome": "2,1"
+  },
+  {
+   "name": "same line, same body",
+   "js": "String((function () { { function t() { return 1; } } { let t; { function t() { return 1; } var u = t; } } return t === u; })())",
+   "chrome": "false"
+  },
+  {
+   "name": "strict code",
+   "js": "String((function () { return (function () { 'use strict'; { function t() { return 1; } } { let t; { function t() { return 2; } } } return typeof t; })(); })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "two nested functions",
+   "js": "String((function () { function a() { { function t() { return 1; } } { let t; { function t() { return 2; } } } return t(); } function b() { { let t; { function t() { return 1; } } } { function t() { return 2; } } return t(); } return a() + ',' + b(); })())",
+   "chrome": "1,2"
+  },
+  {
+   "name": "global code",
+   "js": "{ function bfdA() { return 1; } } { let bfdA = 5; { function bfdA() { return 2; } } } String(bfdA())",
+   "chrome": "1"
+  },
+  {
+   "name": "indirect eval",
+   "js": "(0, eval)(\"{ function bfdB() { return 1; } } { let bfdB = 5; { function bfdB() { return 2; } } } String(bfdB())\")",
+   "chrome": "1"
+  },
+  {
+   "name": "direct eval",
+   "js": "String((function () { return eval(\"{ function t() { return 1; } } { let t = 5; { function t() { return 2; } } } t()\"); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "direct eval, seen by the function",
+   "js": "String((function () { eval(\"{ function t() { return 1; } } { let t = 5; { function t() { return 2; } } }\"); return t(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "new Function",
+   "js": "String((function () { return new Function(\"{ function t() { return 1; } } { let t = 5; { function t() { return 2; } } } return t()\")(); })())",
+   "chrome": "1"
+  },
+  {
+   "name": "arguments, no parameters",
+   "js": "String((function () { return (function () { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
+   "chrome": "object,function"
+  },
+  {
+   "name": "arguments, no parameters, not read",
+   "js": "String((function () { return (function () { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
+   "chrome": "1,undefined"
+  },
+  {
+   "name": "arguments, no parameters, read by a closure",
+   "js": "String((function () { return (function () { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, no parameters, read by eval",
+   "js": "String((function () { return (function () { { function arguments() {} } return eval('typeof arguments'); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a parameter",
+   "js": "String((function () { return (function (a) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
+   "chrome": "object,function"
+  },
+  {
+   "name": "arguments, a parameter, not read",
+   "js": "String((function () { return (function (a) { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
+   "chrome": "1,undefined"
+  },
+  {
+   "name": "arguments, a parameter, read by a closure",
+   "js": "String((function () { return (function (a) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a parameter, read by eval",
+   "js": "String((function () { return (function (a) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a default",
+   "js": "String((function () { return (function (a = 1) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
+   "chrome": "object,function"
+  },
+  {
+   "name": "arguments, a default, not read",
+   "js": "String((function () { return (function (a = 1) { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
+   "chrome": "1,undefined"
+  },
+  {
+   "name": "arguments, a default, read by a closure",
+   "js": "String((function () { return (function (a = 1) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a default, read by eval",
+   "js": "String((function () { return (function (a = 1) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a pattern",
+   "js": "String((function () { return (function ({ a } = {}) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
+   "chrome": "object,function"
+  },
+  {
+   "name": "arguments, a pattern, not read",
+   "js": "String((function () { return (function ({ a } = {}) { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
+   "chrome": "1,undefined"
+  },
+  {
+   "name": "arguments, a pattern, read by a closure",
+   "js": "String((function () { return (function ({ a } = {}) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a pattern, read by eval",
+   "js": "String((function () { return (function ({ a } = {}) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a rest",
+   "js": "String((function () { return (function (...a) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
+   "chrome": "object,function"
+  },
+  {
+   "name": "arguments, a rest, not read",
+   "js": "String((function () { return (function (...a) { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
+   "chrome": "1,undefined"
+  },
+  {
+   "name": "arguments, a rest, read by a closure",
+   "js": "String((function () { return (function (...a) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a rest, read by eval",
+   "js": "String((function () { return (function (...a) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a parameter closure keeps the object",
+   "js": "String((function () { return (function (a = 1, g = () => typeof arguments) { { function arguments() {} } return typeof arguments + ',' + g(); })(); })())",
+   "chrome": "function,object"
+  },
+  {
+   "name": "arguments, the block does not run",
+   "js": "String((function () { return (function (a = 1) { if (a > 1) { function arguments() {} } return typeof arguments + arguments.length; })(1); })())",
+   "chrome": "object1"
+  },
+  {
+   "name": "arguments, mapped to its parameters",
+   "js": "String((function () { return (function (a) { a = 5; var r = arguments[0]; { function arguments() {} } return r + ',' + typeof arguments + a; })(1); })())",
+   "chrome": "5,function5"
+  },
+  {
+   "name": "arguments, a parameter of that name",
+   "js": "String((function () { return (function (arguments, a = 1) { { function arguments() {} } return typeof arguments; })(7); })())",
+   "chrome": "number"
+  },
+  {
+   "name": "arguments, a let of that name",
+   "js": "String((function () { return (function (a = 1) { let arguments = 3; { function arguments() {} } return typeof arguments; })(); })())",
+   "chrome": "number"
+  },
+  {
+   "name": "arguments, a var of that name",
+   "js": "String((function () { return (function (a = 1) { var arguments; { function arguments() {} } return typeof arguments; })(); })())",
+   "chrome": "function"
+  },
+  {
+   "name": "arguments, a function of that name",
+   "js": "String((function () { return (function (a = 1) { function arguments() { return 1; } { function arguments() { return 2; } } return arguments(); })(); })())",
+   "chrome": "2"
+  },
+  {
+   "name": "arguments, shadowed",
+   "js": "String((function () { return (function (a = 1) { { let arguments = 1; { function arguments() {} } } return typeof arguments; })(); })())",
+   "chrome": "object"
+  },
+  {
+   "name": "arguments, an arrow",
+   "js": "String((function () { return (() => { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })() + ',' + typeof arguments; })())",
+   "chrome": "undefined,function,object"
+  },
+  {
+   "name": "arguments, an arrow with a default",
+   "js": "String((function () { return ((a = 1) => { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })() + ',' + typeof arguments; })())",
+   "chrome": "undefined,function,object"
+  },
+  {
+   "name": "arguments, a method and a generator",
+   "js": "String((function () { return ({ m(a = 1) { { function arguments() {} } return typeof arguments; } }).m() + ',' + (function* () { { function arguments() {} } yield typeof arguments; })().next().value; })())",
+   "chrome": "function,function"
+  }
+ ]
+}
