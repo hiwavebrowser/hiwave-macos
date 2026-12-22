@@ -127,3 +127,10 @@ fn an_earlier_rule_supplies_what_the_later_one_lacks() {
     assert_eq!(advances(&run), [20.0, 20.0, 30.0]);
     assert_eq!(run.glyphs[2].face, GlyphFace::Primary);
 }
+
+/// Apple Color Emoji named in the list advances as it does when reached by fallback: 22px at 20px.
+#[test]
+fn a_listed_apple_emoji_has_chromes_advance() {
+    let run = shape("list-emoji", &[face("Body", AHEM, &[])], "Body, \"Apple Color Emoji\"", "X\u{1F600}\u{2764}X");
+    assert_eq!(advances(&run), [20.0, 22.0, 22.0, 20.0]);
+}
