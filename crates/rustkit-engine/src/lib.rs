@@ -2429,12 +2429,12 @@ struct ViewState {
     view_blurred: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
-    /// The page zoom (#988, `page_zoom`): device px per CSS px. A frame has its page's.
+    /// The page zoom (#988, `page_zoom`): points per CSS px. A frame has its page's.
     zoom: f32,
+    /// Device px per point: the display's scale.
+    backing: f32,
     /// A frame's view: its bounds are CSS px, not the window's.
     bounds_are_css: bool,
-    /// The last zoomed list handed to the presenter.
-    zoomed_list: Option<page_zoom::ZoomedList>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
     /// the next live turn lays out once, at these, and fires `resize`.
     pending_resize: Option<Bounds>,
@@ -4409,8 +4409,8 @@ impl Engine {
             view_blurred: false,
             headless_bounds,
             zoom: 1.0,
+            backing: 1.0,
             bounds_are_css: false,
-            zoomed_list: None,
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
@@ -4625,11 +4625,12 @@ impl Engine {
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
         let is_headless = view.headless_bounds.is_some();
+        let backing = view.backing;
 
-        debug!(?id, ?bounds, is_headless, "Resizing view");
+        debug!(?id, ?bounds, is_headless, backing, "Resizing view");
 
         if let Some(presenter) = self.presenter.as_mut() {
-            presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
+            presenter.apply_bounds(viewhost_id, is_headless, bounds, backing)?;
         }
 
         if is_headless {

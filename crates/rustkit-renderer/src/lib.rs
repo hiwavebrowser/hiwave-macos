@@ -637,8 +637,10 @@ pub struct Renderer {
     /// The page's scroll offset, applied while a list is executed (see
     /// `set_scroll_offset`).
     scroll_offset: (f32, f32),
-    /// See `set_zoom`.
-    zoom: f32,
+    /// See `set_scale`.
+    scale: f32,
+    /// `scroll_offset` in device px, while a list is executed.
+    drawn_scroll: (f32, f32),
     /// What the open `PushWindowSticky` runs have moved things by, and that
     /// sum outside the innermost of them.
     window_sticky: (f32, f32),
@@ -959,7 +961,8 @@ impl Renderer {
             stacking_contexts: Vec::new(),
             transform_stack: Vec::new(),
             scroll_offset: (0.0, 0.0),
-            zoom: 1.0,
+            scale: 1.0,
+            drawn_scroll: (0.0, 0.0),
             window_sticky: (0.0, 0.0),
             window_sticky_outer: Vec::new(),
             window_sticky_outside_fixed: (0.0, 0.0),
@@ -1345,10 +1348,16 @@ impl Renderer {
         self.scroll_offset = offset;
     }
 
-    /// The zoom the next lists were scaled by (`DisplayList::scaled`). It sizes what a list leaves to
-    /// the renderer: an image drawn at its bitmap's own size, a drop-down's arrow.
-    pub fn set_zoom(&mut self, zoom: f32) {
-        self.zoom = zoom;
+    /// Device px per CSS px for the lists drawn from here on (the display's scale times the page zoom).
+    /// A list, its scroll offset and its scroll index stay in CSS px; what is visible of it is scaled
+    /// as it is drawn, so glyphs are rasterised at the size they are shown at.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
+    /// The viewport's height in the CSS px of the list.
+    fn css_viewport_height(&self) -> f32 {
+        self.viewport_size.1 as f32 / self.scale
     }
 
     /// Address and length of the last list `execute` drew.
@@ -1532,7 +1541,7 @@ impl Renderer {
     /// The translate a scrolled list is drawn in, as `set_scroll_offset`
     /// describes it: `sign` -1 for the page, +1 for a fixed run.
     fn scroll_translate(&mut self, sign: f32) {
-        let (x, y) = self.scroll_offset;
+        let (x, y) = self.drawn_scroll;
         self.push_transform([1.0, 0.0, 0.0, 1.0, sign * x, sign * y], (0.0, 0.0));
     }
 
@@ -1577,8 +1586,9 @@ impl Renderer {
         if !self.measure {
             if let Some((base, range, replacement)) = commands.panel_edit() {
                 let indexed = self.scroll_index.tracks(base);
+                let height = self.css_viewport_height();
                 let mut parts = self.scroll_index.panel_parts(
-                    base, range, replacement, self.scroll_offset.1, self.viewport_size.1 as f32,
+                    base, range, replacement, self.scroll_offset.1, height,
                 );
                 let rebuilt = !indexed && self.scroll_index.tracks(base);
                 let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
@@ -1590,13 +1600,15 @@ impl Renderer {
                 return drawn;
             }
         }
+        // A scaled list pays per command drawn, so it is indexed from the first draw.
         // Pay nothing on an initial draw at the top. When scrolling back
         // to the top, use the same index as the preceding frames.
         let indexed = self.scroll_index.tracks(list);
-        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed) {
+        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed && self.scale == 1.0) {
             return self.execute_with_overlay(commands, overlay, target);
         }
-        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, self.viewport_size.1 as f32);
+        let height = self.css_viewport_height();
+        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, height);
         let index_rebuilt = !indexed && self.scroll_index.tracks(list);
         let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
         parts.push(overlay);
@@ -1612,6 +1624,16 @@ impl Renderer {
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
+        self.drawn_scroll = (self.scroll_offset.0 * self.scale, self.scroll_offset.1 * self.scale);
+        let scaled: Vec<Vec<DisplayCommand>>;
+        let scaled_parts: Vec<&[DisplayCommand]>;
+        let parts = if self.scale == 1.0 {
+            parts
+        } else {
+            scaled = parts.iter().map(|part| rustkit_layout::scale_commands(part, self.scale)).collect();
+            scaled_parts = scaled.iter().map(Vec::as_slice).collect();
+            &scaled_parts[..]
+        };
         let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
@@ -3644,7 +3666,7 @@ impl Renderer {
             DisplayCommand::PushViewportFixed => {
                 let around = self.window_sticky;
                 if self.scrolled() || around != (0.0, 0.0) {
-                    let (x, y) = self.scroll_offset;
+                    let (x, y) = self.drawn_scroll;
                     self.push_transform([1.0, 0.0, 0.0, 1.0, x - around.0, y - around.1], (0.0, 0.0));
                 }
                 self.window_sticky_outside_fixed = around;
@@ -3660,7 +3682,7 @@ impl Renderer {
 
             // Always a transform, so the pop needs no memory of the shift.
             DisplayCommand::PushWindowSticky(rule) => {
-                let (x, y) = rule.shift(self.scroll_offset, self.window_sticky);
+                let (x, y) = rule.shift(self.drawn_scroll, self.window_sticky);
                 self.window_sticky_outer.push(self.window_sticky);
                 self.window_sticky = (self.window_sticky.0 + x, self.window_sticky.1 + y);
                 self.push_transform([1.0, 0.0, 0.0, 1.0, x, y], (0.0, 0.0));
@@ -5528,7 +5550,7 @@ impl Renderer {
         // CfT-148: "Option 1" at border + 4 on a bare select, at border +
         // padding + 4 on a padded one).
         let text_x = if menu_list {
-            text_x + MENU_LIST_LABEL_INSET * self.zoom
+            text_x + MENU_LIST_LABEL_INSET * self.scale
         } else {
             text_x
         };
@@ -5623,7 +5645,7 @@ impl Renderer {
     /// `padding: 8px 12px`: about 7.5 wide and 4 tall, its centre 8.75px
     /// inside the border box, whatever the author padding or font size.
     fn draw_menu_list_arrow(&mut self, rect: Rect, color: Color) {
-        let z = self.zoom;
+        let z = self.scale;
         let (cx, cy) = menu_list_arrow_centre(rect, z);
         self.process_command(&DisplayCommand::Polyline {
             points: vec![(cx - 3.75 * z, cy - 2.0 * z), (cx, cy + 2.0 * z), (cx + 3.75 * z, cy - 2.0 * z)],
@@ -5681,7 +5703,7 @@ impl Renderer {
             }
             self.draw_text_with_metrics(
                 label,
-                row.x + LIST_BOX_OPTION_INSET * self.zoom,
+                row.x + LIST_BOX_OPTION_INSET * self.scale,
                 row.y,
                 if is_selected {
                     LIST_BOX_SELECTED_TEXT
@@ -6592,7 +6614,7 @@ impl Renderer {
         let Some((natural, premultiplied)) = self
             .texture_cache
             .get(url)
-            .map(|cached| ((cached.width as f32 * self.zoom, cached.height as f32 * self.zoom), cached.premultiplied))
+            .map(|cached| ((cached.width as f32 * self.scale, cached.height as f32 * self.scale), cached.premultiplied))
         else {
             // If image not loaded, skip (async loading handled elsewhere)
             return;
@@ -6713,7 +6735,7 @@ impl Renderer {
         tint: [f32; 4],
     ) {
         let Some(cached) = self.texture_cache.get(url) else { return };
-        let natural = (cached.width as f32 * self.zoom, cached.height as f32 * self.zoom);
+        let natural = (cached.width as f32 * self.scale, cached.height as f32 * self.scale);
         if repeat == BackgroundRepeat::Space {
             for (rect, uv) in background_tile_quads(container, size, position, offset, repeat, natural.0, natural.1) {
                 self.draw_background_image_tile(url, rect, uv, tint, Sampling::Clamp);

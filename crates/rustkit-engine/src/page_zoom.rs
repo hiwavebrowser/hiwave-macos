@@ -1,10 +1,12 @@
 //! Page zoom (#988), as Chrome's Cmd +/-: the page is laid out in a viewport `1 / zoom` as large and
 //! drawn `zoom` times as big, so text wraps anew and is rasterised at the size it is shown at.
 //!
-//! Everything inside the engine stays in CSS px. Zoom is applied at the edges only: the view's bounds
-//! coming in ([`ViewState::css_size`]), input points coming in and rects going out
-//! (`page_protocol`), and the frame going out ([`to_device`]). `rustkit_css::device_scale` tells
-//! layout where the device px are, for what Chrome snaps to them.
+//! Three units. The engine works in CSS px. The window talks in points: the view's bounds
+//! ([`ViewState::css_size`]), input, and a frame's scroll offsets are `zoom` points per CSS px
+//! (`page_protocol`, `FrameCommit`). The surface is in device px, `backing` of them per point (2 on a
+//! Retina display). A list is drawn at `zoom * backing` ([`ViewState::device_scale`],
+//! `Renderer::set_scale`), and `rustkit_css::device_scale` tells layout where the device px are, for
+//! what Chrome snaps to them.
 
 use super::*;
 use std::sync::Mutex;
@@ -96,7 +98,12 @@ fn clamp(zoom: f32) -> f32 {
 }
 
 impl ViewState {
-    /// `bounds` (the window's px) as the page's viewport in CSS px. A frame's bounds are its
+    /// Device px per CSS px: the page's `devicePixelRatio`.
+    pub(crate) fn device_scale(&self) -> f32 {
+        self.zoom * self.backing
+    }
+
+    /// `bounds` (points) as the page's viewport in CSS px. A frame's bounds are its
     /// iframe's content box, in CSS px already.
     pub(crate) fn css_size(&self, bounds: Bounds) -> (f32, f32) {
         let zoom = if self.bounds_are_css { 1.0 } else { self.zoom };
@@ -114,10 +121,21 @@ impl Engine {
         self.views.get(&id).map_or(1.0, |view| view.zoom)
     }
 
+    /// The view's viewport in whole CSS px, for reports; 0 x 0 before it has a size.
+    pub(crate) fn report_viewport(&self, view: &ViewState) -> (u32, u32) {
+        let bounds = view
+            .headless_bounds
+            .or_else(|| self.presenter.as_ref().and_then(|presenter| presenter.host_bounds(view.viewhost_id).ok()));
+        bounds.map_or((0, 0), |bounds| {
+            let (width, height) = view.css_size(bounds);
+            (whole_px(width) as u32, whole_px(height) as u32)
+        })
+    }
+
     /// Make this view's zoom the one layout and media queries on this thread use, and give its
     /// viewport in CSS px.
     pub(crate) fn enter_zoom(&self, id: EngineViewId, bounds: Bounds) -> (f32, f32) {
-        rustkit_css::device_scale::set(self.view_zoom(id));
+        rustkit_css::device_scale::set(self.views.get(&id).map_or(1.0, ViewState::device_scale));
         self.views
             .get(&id)
             .map_or((bounds.width as f32, bounds.height as f32), |view| view.css_size(bounds))
@@ -126,26 +144,42 @@ impl Engine {
     /// Zoom a view: the page is laid out again and hears `resize`. The scroll offset stays where it
     /// was in CSS px, as in Chrome. Returns whether anything changed.
     pub fn set_view_zoom(&mut self, id: EngineViewId, zoom: f32) -> Result<bool, EngineError> {
-        let zoom = clamp(zoom);
-        let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
-        if (view.zoom - zoom).abs() < SAME {
+        self.rescale(id, Some(clamp(zoom)), None)
+    }
+
+    /// The device px per point of the display the view is on. The surface takes the size, and the
+    /// page is laid out and drawn again at it.
+    pub fn set_view_backing(&mut self, id: EngineViewId, backing: f32) -> Result<bool, EngineError> {
+        if !(backing.is_finite() && (0.5..=4.0).contains(&backing)) {
             return Ok(false);
         }
-        view.zoom = zoom;
-        view.pending_resize = None;
-        rustkit_css::device_scale::set(zoom);
+        self.rescale(id, None, Some(backing))
+    }
+
+    fn rescale(&mut self, id: EngineViewId, zoom: Option<f32>, backing: Option<f32>) -> Result<bool, EngineError> {
+        let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+        let next = (zoom.unwrap_or(view.zoom), backing.unwrap_or(view.backing));
+        if (view.zoom - next.0).abs() < SAME && (view.backing - next.1).abs() < SAME {
+            return Ok(false);
+        }
+        let backing_moved = view.backing != next.1;
+        (view.zoom, view.backing) = next;
+        let framed = view.bounds_are_css;
         let frames: Vec<EngineViewId> = view.frames.values().map(|frame| frame.view).collect();
         for frame in frames {
-            self.set_view_zoom(frame, zoom)?;
+            self.rescale(frame, zoom, backing)?;
         }
-        rustkit_css::device_scale::set(zoom);
-        if self.views.get(&id).is_some_and(|view| view.document.is_none()) {
+        if backing_moved && !framed {
+            if let Some(bounds) = self.stored_viewport_bounds(id) {
+                self.apply_view_bounds(id, bounds)?;
+            }
+        }
+        let Some(view) = self.views.get_mut(&id).filter(|view| view.document.is_some()) else {
             return Ok(true);
-        }
-        if let Some(view) = self.views.get_mut(&id) {
-            // The page reads another viewport and pixel ratio even when the bounds are the same.
-            view.announced_viewport = None;
-        }
+        };
+        // The page reads another viewport or pixel ratio even when the bounds are the same.
+        view.announced_viewport = None;
+        view.pending_resize = None;
         if let Some(bounds) = self.stored_viewport_bounds(id) {
             self.layout_after_resize(id, bounds)?;
         }
@@ -165,28 +199,6 @@ impl Engine {
         let zooms = self.config.site_zooms.as_ref().filter(|_| !app_owned)?;
         Some(url.map_or(1.0, |url| zooms.get(url)))
     }
-}
-
-/// The last list a view's frame was scaled from, and the copy: a scroll commits the same list again.
-pub(crate) struct ZoomedList {
-    from: Arc<DisplayList>,
-    zoom: f32,
-    list: Arc<DisplayList>,
-}
-
-/// `list` in device px, kept in `kept` for the next commit of the same one.
-pub(crate) fn to_device(kept: &mut Option<ZoomedList>, list: Option<Arc<DisplayList>>, zoom: f32) -> Option<Arc<DisplayList>> {
-    let list = list?;
-    if zoom == 1.0 {
-        *kept = None;
-        return Some(list);
-    }
-    if let Some(last) = kept.as_ref().filter(|last| last.zoom == zoom && Arc::ptr_eq(&last.from, &list)) {
-        return Some(last.list.clone());
-    }
-    let scaled = Arc::new(list.scaled(zoom));
-    *kept = Some(ZoomedList { from: list, zoom, list: scaled.clone() });
-    Some(scaled)
 }
 
 pub(crate) fn scale_point((x, y): (f32, f32), zoom: f32) -> (f32, f32) {

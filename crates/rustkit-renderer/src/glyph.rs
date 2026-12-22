@@ -571,6 +571,21 @@ pub struct GlyphCache {
     resets: u64,
 }
 
+/// The largest glyph the atlas takes, in px a side. 256 cut a 130px heading's letters on a Retina
+/// display (260 device px).
+const MAX_GLYPH_PX: u32 = 1000;
+
+/// A glyph's bitmap of `bytes` per px, cut to what the atlas takes.
+fn fit_glyph(bitmap: Vec<u8>, width: u32, height: u32, bytes: usize) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (width.clamp(1, MAX_GLYPH_PX), height.clamp(1, MAX_GLYPH_PX));
+    if w >= width {
+        return (bitmap, w, h);
+    }
+    let row = |r: &[u8]| r[..w as usize * bytes].to_vec();
+    let cut = bitmap.chunks_exact(width as usize * bytes).take(h as usize).flat_map(row).collect();
+    (cut, w, h)
+}
+
 impl GlyphCache {
     /// Default atlas size (2048x2048).
     pub const DEFAULT_ATLAS_SIZE: u32 = 2048;
@@ -978,8 +993,7 @@ impl GlyphCache {
         raster: (Vec<u8>, u32, u32, f32, f32, f32),
     ) -> Option<GlyphEntry> {
         let (rgba, gw, gh, advance, bearing_x, bearing_y) = raster;
-        let gw = gw.max(1).min(256);
-        let gh = gh.max(1).min(256);
+        let (rgba, gw, gh) = fit_glyph(rgba, gw, gh, 4);
 
         let (ax, ay) = self.allocate_color_space(queue, gw + 2, gh + 2)?;
 
@@ -1174,9 +1188,7 @@ impl GlyphCache {
         raster: (Vec<u8>, u32, u32, f32, f32, f32),
     ) -> Option<GlyphEntry> {
         let (bitmap, glyph_width, glyph_height, advance, bearing_x, bearing_y) = raster;
-
-        let glyph_width = glyph_width.max(1).min(256);
-        let glyph_height = glyph_height.max(1).min(256);
+        let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
 
         // PAINT-0 (P0c atlas A/B): FNV-1a over the rasterized bitmap. If the
         // metrics-normal build produces identical hashes to flat-1.2, the
@@ -1261,8 +1273,7 @@ impl GlyphCache {
 
         let (bitmap, glyph_width, glyph_height, advance, bearing_x, bearing_y) =
             rasterize_run_glyph(key, shaped_size)?;
-        let glyph_width = glyph_width.max(1).min(256);
-        let glyph_height = glyph_height.max(1).min(256);
+        let (bitmap, glyph_width, glyph_height) = fit_glyph(bitmap, glyph_width, glyph_height, 1);
 
         let (atlas_x, atlas_y) = self.allocate_space(queue, glyph_width + 2, glyph_height + 2)?;
         queue.write_texture(
@@ -2178,5 +2189,20 @@ mod tests {
                 .map(|face| rustkit_text::FontFace::from_raw(face).postscript_name());
             assert_eq!(painted.as_deref(), Some(measured.as_str()), "`{list}`: measured with {measured}, painted with {painted:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod fit_glyph_tests {
+    use super::{fit_glyph, MAX_GLYPH_PX};
+
+    #[test]
+    fn a_glyph_past_the_limit_is_cut_by_rows() {
+        assert_eq!(fit_glyph(vec![7; 300 * 2], 300, 2, 1), (vec![7; 600], 300, 2));
+        let wide = MAX_GLYPH_PX + 5;
+        let bitmap: Vec<u8> = (0..2u8).flat_map(|y| vec![y; wide as usize]).collect();
+        let (cut, w, h) = fit_glyph(bitmap, wide, 2, 1);
+        assert_eq!((w, h), (MAX_GLYPH_PX, 2));
+        assert_eq!((cut[MAX_GLYPH_PX as usize - 1], cut[MAX_GLYPH_PX as usize]), (0, 1));
     }
 }

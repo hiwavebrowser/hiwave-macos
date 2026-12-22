@@ -177,3 +177,46 @@ fn text_wraps_again_and_stays_sharp() {
     assert!(row.iter().any(|v| *v < 20), "{row:?}");
     assert!(soft <= 2, "{row:?}");
 }
+
+fn sized_pixels(engine: &mut Engine, view: EngineViewId) -> (usize, usize, Vec<u8>) {
+    let vid = engine.views[&view].viewhost_id;
+    let (w, h, rgba) = engine.presenter.as_ref().unwrap().read_headless_rgba(vid).unwrap();
+    (w as usize, h as usize, rgba)
+}
+
+/// A Retina display: the page keeps its CSS size, the surface has four times the pixels, and every
+/// one of them is drawn (it was a 1x picture stretched by the system).
+#[test]
+fn a_retina_page_is_drawn_at_two_device_px_a_point() {
+    let page = "<!doctype html><style>body{margin:0}#b{width:100px;height:50px;border:1px solid #c00}\
+        #h{width:100px;height:20px;border:0.5px solid #00c}</style><div id=b></div><div id=h></div>";
+    let (mut engine, view, _server, _rt) = load(page);
+    assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('h')).borderTopWidth"), "1px");
+    assert!(engine.set_view_backing(view, 2.0).unwrap());
+    assert_eq!(read(&mut engine, view, "[innerWidth,innerHeight,devicePixelRatio]"), "1200,600,2");
+    assert_eq!(read(&mut engine, view, "matchMedia('(-webkit-min-device-pixel-ratio:2)').matches"), "true");
+    assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('h')).borderTopWidth"), "0.5px");
+    engine.render_view(view).unwrap();
+    let (w, h, rgba) = sized_pixels(&mut engine, view);
+    assert_eq!((w, h), (2400, 1200));
+    let red = |x: usize, y: usize| rgba[(y * w + x) * 4 + 1] < 100;
+    assert!(red(50, 0) && red(50, 1) && !red(50, 2), "a 1px border is two rows");
+    assert!(red(203, 50) && !red(204, 50), "102 px wide is 204 device px");
+    // The hairline: one row, at 104.
+    assert!(red(50, 104) && !red(50, 105));
+    assert!(engine.set_view_backing(view, 1.0).unwrap());
+    assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio]"), "1200,1");
+}
+
+/// Zoom and display scale multiply, and the window's points stay points.
+#[test]
+fn zoom_on_a_retina_display() {
+    let (mut engine, view, _server, _rt) = load(PAGE);
+    engine.set_view_backing(view, 2.0).unwrap();
+    engine.set_view_zoom(view, 1.5).unwrap();
+    assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio]"), "800,3");
+    engine.scroll_view(view, 0.0, -100.0).unwrap();
+    engine.render_view(view).unwrap();
+    let commit = engine.latest_commit(view).unwrap();
+    assert_eq!((commit.scroll_offset, commit.laid_out_for), ((0.0, 150.0), SIZE));
+}
