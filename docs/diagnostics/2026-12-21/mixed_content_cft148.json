@@ -430,6 +430,14 @@
   ],
   "srcdoc in an https page": [
    "https://a.test/k.svg"
+  ],
+  "script in a data: frame": [],
+  "script in a srcdoc frame": [],
+  "script in a blob: frame": [],
+  "script in a data: frame of an http page": [
+   "http://a.test/f",
+   "http://a.test/x",
+   "http://a.test/m.js"
   ]
  },
  "events": {

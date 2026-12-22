@@ -115,6 +115,24 @@ fn only_https_documents_are_held_to_it() {
             wrong.push(format!("{from}: ours {ours:?}, Chrome {chrome:?}"));
         }
     }
+    // Script in a frame with no address of its own is held to the page the frame is in: that page is the
+    // container (`FetchPolicy::held_to`).
+    for (frame, page) in [
+        ("script in a data: frame", "https://page.test/"),
+        ("script in a srcdoc frame", "https://page.test/"),
+        ("script in a blob: frame", "https://page.test/"),
+        ("script in a data: frame of an http page", "http://page.test/"),
+    ] {
+        let mut ours = sent(page, "http://a.test/f", RequestDestination::Fetch);
+        ours.extend(sent(page, "http://a.test/x", RequestDestination::Xhr));
+        ours.extend(sent(page, "http://a.test/m.js", RequestDestination::Script));
+        let mut chrome = asked(&recorded["pages"][frame]);
+        ours.sort();
+        chrome.sort();
+        if ours != chrome {
+            wrong.push(format!("{frame}: ours {ours:?}, Chrome {chrome:?}"));
+        }
+    }
     report(wrong);
 }
 
