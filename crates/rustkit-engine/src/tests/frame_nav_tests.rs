@@ -29,8 +29,9 @@ fn a_frame_goes_where_chrome_takes_it() {
         if let Some(url) = &asked {
             assert!(name.contains("_top"), "{name}: the page was asked to go to {url}");
             page.rt.block_on(page.engine.load_url_yielding(page.view, Url::parse(url).unwrap())).unwrap();
-            page.settle();
         }
+        // Asking is what sends a form of the page's to the frame it names.
+        page.settle();
         let got = page.js(&format!("String({})", case["read"].as_str().unwrap()));
         let clean = |s: &str| s.replace(&format!(":{}", page.server.port), "").replace(":PORT", "");
         let want = DIFFERENT.iter().find(|(n, _)| *n == name).map_or(case["expect"].as_str().unwrap(), |(_, ours)| ours);

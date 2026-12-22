@@ -215,10 +215,6 @@ fn markup_frames_and_replaced_handlers_hear_the_loads_chrome_fires() {
     let pin: serde_json::Value = serde_json::from_str(PIN).unwrap();
     assert_eq!(pin["browser"], "148.0.7778.216");
     let mut want = pin["cases"].clone();
-    // Known difference: `srcdoc` is not in this stage, so the frame shows
-    // about:blank where Chrome shows its srcdoc document. One `load` each.
-    assert_eq!(want["attrSrcdoc"], serde_json::json!(["srcdoc"]));
-    want["attrSrcdoc"] = serde_json::json!(["blank"]);
     // Known difference: a listener removed between the insertion and the replay is not called.
     // Chrome fired the `load` inside the insertion, while the listener was still on.
     assert_eq!(want["removedAfterInsertion"], serde_json::json!(["blank"]));
