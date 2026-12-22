@@ -5849,7 +5849,7 @@
             }
             try {
                 const url = new URL(tab.url);
-                if (url.protocol === 'file:') return tab.url;
+                if (url.protocol === 'file:' || url.protocol === 'about:') return tab.url;
                 return /^https?:$/.test(url.protocol) ? url.hostname.replace(/^www\./, '') : 'New Tab';
             } catch {
                 return tab.url || 'New Tab';

@@ -160,4 +160,6 @@ fn an_untitled_page_shows_its_host_not_the_last_pages_title() {
     assert_eq!(shown("About HiWave"), ("About HiWave".to_string(), "About HiWave".to_string()));
     assert_eq!(shown(""), ("127.0.0.1".to_string(), "127.0.0.1".to_string()));
     assert_eq!(shown(" CNN "), ("CNN".to_string(), "CNN".to_string()));
+    app.state.lock().unwrap().shell.update_tab_url(id, "about:blank".parse().unwrap()).expect("url");
+    assert_eq!(shown(""), ("about:blank".to_string(), "about:blank".to_string()));
 }
