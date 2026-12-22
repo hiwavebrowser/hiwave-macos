@@ -320,16 +320,19 @@
     // and styles are current: reading them lays out what the script has just changed.
     function isFocusable(el) { return mayFocus(el) && !isBlocked(el) && isShown(el); }
     __rk.isFocusable = isFocusable;
-    function parentOf(n) { return n.parentNode || hostOf(n); }
+    // The node above `n` in the tree the page shows: a slotted element's is its slot. `false` for one that is in no
+    // slot of its host's shadow tree, or is the fallback of a slot in use.
+    function parentOf(n) {
+        var f = __rk.flatParent;
+        return typeof f === 'function' ? f(n) : n.parentNode;
+    }
     // An `inert` element at or above it, or for a control a disabled <fieldset> it is in outside that fieldset's
     // first <legend> (the engine's `focus_blocked`, which Tab and a click ask).
     function isBlocked(el) {
-        var control = /^(input|select|textarea|button)$/.test(el.localName);
-        for (var n = el, below = null; n; below = n, n = parentOf(n)) {
-            if (n.nodeType !== 1) continue;
-            if (n.hasAttribute('inert')) return true;
-            if (control && below && n.localName === 'fieldset' && n.hasAttribute('disabled') &&
-                below !== firstChild(n, 'legend')) return true;
+        for (var n = el; n; n = parentOf(n)) if (n.nodeType === 1 && n.hasAttribute('inert')) return true;
+        if (!/^(input|select|textarea|button)$/.test(el.localName)) return false;
+        for (var below = el, f = el.parentElement; f; below = f, f = f.parentElement) {
+            if (f.localName === 'fieldset' && f.hasAttribute('disabled') && below !== firstChild(f, 'legend')) return true;
         }
         return false;
     }
@@ -366,6 +369,7 @@
         if (el.closest(NEVER_RENDERED) || styleOf.call(g, el).display === 'contents') return false;
         for (var n = el, p; n && n.nodeType !== 9; n = p) {
             p = parentOf(n);
+            if (p === false) return false;
             if (n.nodeType !== 1) continue;
             if (styleOf.call(g, n).display === 'none') return false;
             if (p && p.localName === 'details' && !p.hasAttribute('open') && n !== firstChild(p, 'summary')) return false;

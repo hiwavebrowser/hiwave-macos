@@ -19,14 +19,27 @@
 <svg width=10 height=10><g id=g tabindex=0></g><rect id=rect tabindex=0 width=5 height=5 /><defs><rect id=defs tabindex=0 width=5 height=5 /></defs></svg>
 <select id=zero_select class=zero></select><video id=zero_video class=zero controls></video><select id=none_select class=none></select><video id=none_video class=none controls></video><video controls><button id=in_video>b</button></video>
 <iframe id=frame></iframe><iframe id=zero_frame class=zero></iframe><iframe id=zero_attr_frame width=0 height=0 frameborder=0></iframe><iframe id=none_frame class=none></iframe><div class=vh><iframe id=vh_frame></iframe></div>
+<div id=host_open><button id=slotted slot=a>b</button><button id=in_inert_slot slot=b>b</button><button id=in_none_slot slot=c>b</button><button id=in_vh_slot slot=d>b</button><button id=unslotted slot=zz>b</button></div>
+<div id=host_closed><button id=closed_slotted slot=a>b</button><button id=closed_in_inert_slot slot=b>b</button><button id=closed_unslotted slot=zz>b</button></div>
 <div id=para tabindex=0>t</div><div id=edit contenteditable>t</div><div id=edit_none class=none contenteditable>t</div>
 <div id=turn class=none><button id=in_turn>b</button></div><button id=turn_class class=none>b</button><button id=turn_vh class=vh>b</button><div id=turn_inert inert><button id=in_turn_inert>b</button></div><details id=turn_details><summary>s</summary><button id=in_turn_details>b</button></details><button id=turn_hide>b</button><button id=turn_hide2>b</button>
 <script>
+['open', 'closed'].forEach(function (mode) {
+  var host = document.getElementById('host_' + mode), root = host.attachShadow({ mode: mode });
+  root.innerHTML = '<slot name=a><button id=used_fallback>b</button></slot><div inert><slot name=b></slot></div><div style="display:none"><slot name=c></slot></div><div style="visibility:hidden"><slot name=d></slot></div><button id=own>b</button><div inert><button id=own_inert>b</button></div><slot name=e><button id=fallback>b</button></slot>';
+  host.rk = root;
+});
 function run() {
   var out = {}, log = [];
   addEventListener('focus', function (e) { log.push('focus'); }, true); addEventListener('blur', function (e) { log.push('blur'); }, true);
   function ask(id, name) { var e = typeof id === 'string' ? document.getElementById(id) : id; document.getElementById('plain').focus(); log = []; e.focus(); out[name || id] = (document.activeElement === e ? 'focused' : document.activeElement.id || document.activeElement.localName) + ' ' + log.join('+'); }
-  'in_none tab_in_none tabneg_in_none self_none hidden_attr in_vh tab_in_vh vv_in_vh self_vh self_vc in_inert tab_in_inert self_inert closed_summary in_closed tab_in_closed open_summary in_open zero zero_div empty_div empty_span empty_link contents contents_button in_contents op off clip in_cv disabled in_legend in_fieldset tab_in_fieldset sel option file hid area area_unused in_canvas hidden_in_canvas none_in_canvas col tr g rect defs zero_select zero_video none_select none_video in_video frame zero_frame zero_attr_frame none_frame vh_frame para edit edit_none'.split(' ').forEach(function (id) { ask(id); });
+  'in_none tab_in_none tabneg_in_none self_none hidden_attr in_vh tab_in_vh vv_in_vh self_vh self_vc in_inert tab_in_inert self_inert closed_summary in_closed tab_in_closed open_summary in_open zero zero_div empty_div empty_span empty_link contents contents_button in_contents op off clip in_cv disabled in_legend in_fieldset tab_in_fieldset sel option file hid area area_unused in_canvas hidden_in_canvas none_in_canvas col tr g rect defs zero_select zero_video none_select none_video in_video frame zero_frame zero_attr_frame none_frame vh_frame slotted in_inert_slot in_none_slot in_vh_slot unslotted closed_slotted closed_in_inert_slot closed_unslotted para edit edit_none'.split(' ').forEach(function (id) { ask(id); });
+  ['open', 'closed'].forEach(function (mode) {
+    var root = document.getElementById('host_' + mode).rk;
+    ['own', 'own_inert', 'fallback', 'used_fallback'].forEach(function (id) {
+      var e = root.getElementById(id); document.getElementById('plain').focus(); e.focus(); out[mode + ' shadow ' + id] = root.activeElement === e ? 'focused' : 'plain';
+    });
+  });
   var $ = function (id) { return document.getElementById(id); };
   $('turn').style.display = 'block'; ask('in_turn', 'shown just before');
   $('turn_class').className = ''; ask('turn_class', 'class removed just before');
