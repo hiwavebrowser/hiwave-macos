@@ -3356,7 +3356,7 @@ mod h2_window_tests {
             let (sock, _) = listener.accept().await.unwrap();
             let mut conn = h2::server::handshake(sock).await.unwrap();
             while let Some(Ok((_req, mut respond))) = conn.accept().await {
-                let value = "~".repeat(size - (7 + 3 + 32) - (3 + 32));
+                let value = "a".repeat(size - (7 + 3 + 32) - (3 + 32));
                 let response = http::Response::builder().status(200).header("x-b", value).body(()).unwrap();
                 let _ = respond.send_response(response, true);
             }
@@ -3379,6 +3379,14 @@ mod h2_window_tests {
         for size in [HEAD_MAX, HEAD_MAX + 1] {
             assert!(fetch_head(size).await.is_err(), "{size}");
         }
+    }
+
+    /// `h2_response_error` knows a list far over the limit by the h2 crate's own text for it. This
+    /// fails if an update of the crate changes that text.
+    #[tokio::test]
+    async fn an_h2_response_head_far_over_the_limit_has_its_own_error() {
+        let got = fetch_head(HEAD_MAX * 5).await;
+        assert!(matches!(got, Err(HttpError::HeadersTooLarge(HEAD_MAX))), "{:?}", got.map(|r| r.status));
     }
 
     async fn fetch(port: u16) -> RawResponse {
