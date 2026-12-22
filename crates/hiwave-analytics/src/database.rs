@@ -373,18 +373,18 @@ pub fn update_settings(conn: &Connection, settings: &ReportSettings) -> HiWaveRe
     Ok(())
 }
 
-/// Delete events older than retention period
+/// Delete what is older than the retention period: events, days, and domains not visited since.
+/// A period under a day is not one (a damaged setting must not empty the tables).
 pub fn cleanup_old_events(conn: &Connection, retention_days: i32) -> HiWaveResult<usize> {
-    let cutoff = Utc::now().timestamp() - (retention_days as i64 * 86400);
-
-    let deleted = conn
-        .execute(
-            "DELETE FROM analytics_events WHERE created_at < ?",
-            [cutoff],
-        )
-        .map_err(|e| HiWaveError::analytics(e.to_string()))?;
-
-    Ok(deleted)
+    if retention_days < 1 {
+        return Ok(0);
+    }
+    let oldest = Utc::now() - chrono::Duration::days(retention_days.into());
+    let (at, day) = (oldest.timestamp(), oldest.format("%Y-%m-%d").to_string());
+    let failed = |e: rusqlite::Error| HiWaveError::analytics(e.to_string());
+    Ok(conn.execute("DELETE FROM analytics_events WHERE created_at < ?", [at]).map_err(failed)?
+        + conn.execute("DELETE FROM domain_stats WHERE last_visit < ?", [at]).map_err(failed)?
+        + conn.execute("DELETE FROM daily_stats WHERE date < ?", [day]).map_err(failed)?)
 }
 
 /// Get top domains by visit count

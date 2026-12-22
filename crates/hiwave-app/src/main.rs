@@ -1289,7 +1289,13 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
             None => vec![UserEvent::NewTab],
         },
         // The command already made the tab (`handle_execute_command`).
-        "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
+        "new_tab" => {
+            let show = match result["load"].as_str() {
+                Some(url) => UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
+                None => UserEvent::NewTab,
+            };
+            vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, show]
+        }
         "reload" => vec![UserEvent::Reload],
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
@@ -1337,8 +1343,12 @@ fn handle_chrome_ipc(
                 });
             }
             IpcMessage::CreateTab { ref url } => {
-                let nav_url = url.clone();
+                let asked = url.clone();
                 let response = ipc::commands::handle_message(&chrome_state, msg);
+                let nav_url = asked.or_else(|| match &response {
+                    ipc::IpcResponse::Success { data } => data["load"].as_str().map(str::to_string),
+                    ipc::IpcResponse::Error { .. } => None,
+                });
                 info!("IPC response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
@@ -1666,6 +1676,9 @@ fn handle_chrome_ipc(
                         );
                         let _ = chrome_proxy.send_event(UserEvent::EvaluateScript(script));
                     }
+                }
+                if let Ok(s) = chrome_state.lock() {
+                    let _ = chrome_proxy.send_event(UserEvent::EvaluateScript(show_mode_js(&s)));
                 }
             }
             IpcMessage::PrintPage => {
@@ -2598,6 +2611,9 @@ mod page_visibility_tests {
 mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+mod first_use_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 mod clear_cookies_tests;
 
 #[cfg(all(test, target_os = "macos"))]
@@ -3172,6 +3188,11 @@ mod rust_log_tests {
         assert_eq!(rust_log_filter(Some("warn")).max_level_hint(), Some(LevelFilter::WARN));
         assert_eq!(rust_log_filter(Some("info,rustkit_engine=debug")).max_level_hint(), Some(LevelFilter::DEBUG));
     }
+}
+
+/// Show the saved mode in the sidebar.
+fn show_mode_js(state: &AppState) -> String {
+    format!("window.hiwaveChrome && hiwaveChrome.showMode({});", js_string(&state.user_settings.default_mode))
 }
 
 /// The settings page's `save_settings` payload applied to `state` and written
@@ -5151,7 +5172,7 @@ fn main() {
                                     LogicalSize::new(size.width as f64 / scale, size.height as f64 / scale).into()
                                 },
                             };
-                            let settings_webview = rustkit_panel(&settings_win, settings_rect, SETTINGS_HTML, "settings page")
+                            let settings_webview = rustkit_panel(&settings_win, settings_rect, about_version::settings_html(), "settings page")
                                 .expect("Failed to create RustKit settings view");
 
                             *settings_guard = Some((settings_win, settings_webview));
@@ -5360,6 +5381,8 @@ fn main() {
                         // The shield switch may have changed: the toolbar's
                         // shield state follows it (SHIELD-SETTING-UNWIRED).
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        // So does the sidebar's mode.
+                        let _ = chrome_for_events.eval(&show_mode_js(&state_for_events.lock().unwrap()));
                         // Cookie persistence toggle (PROFILE-PERSISTENCE):
                         // turning off detaches the writer and removes saved
                         // cookies; turning on re-attaches.
@@ -6123,6 +6146,7 @@ fn main() {
                                 if shelf_days > 0 {
                                     let mut state = state_for_events.lock().unwrap();
                                     let expired = state.shell.expired_tabs(None, shelf_days);
+                                    let mut shelved = false;
 
                                     for tab in expired {
                                         // Add to shelf
@@ -6146,6 +6170,15 @@ fn main() {
 
                                         // Close the tab
                                         let _ = state.close_tab(tab.id);
+                                        shelved = true;
+                                    }
+                                    if shelved {
+                                        if let Err(e) = state.save_workspace_state() {
+                                            warn!("Tabs moved to the shelf were not saved: {}", e);
+                                        }
+                                        for sync in [UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::SyncShelf(ShelfScope::Workspace)] {
+                                            let _ = click_proxy.send_event(sync);
+                                        }
                                     }
                                 }
                             }

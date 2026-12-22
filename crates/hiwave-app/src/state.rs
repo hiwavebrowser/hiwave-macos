@@ -779,6 +779,12 @@ impl AppState {
         // Initialize analytics
         let analytics_path = config.data_dir.join("analytics.db");
         let analytics = Analytics::new(analytics_path)?;
+        // Settings' "Data Retention": what is older goes at each start (and when it is changed).
+        match analytics.cleanup_old_data() {
+            Ok(0) => {}
+            Ok(rows) => tracing::info!(rows, "Analytics older than the retention period removed"),
+            Err(err) => tracing::warn!(%err, "Old analytics not removed"),
+        }
 
         // Load user settings
         let settings_path = config.data_dir.join("settings.json");
@@ -918,6 +924,26 @@ impl AppState {
         if let Err(e) = self.save_settings() {
             tracing::warn!("Shield setting not saved: {}", e);
         }
+    }
+
+    /// The page Settings' "New Tab URL" names, when it names a web page (`example.com` is
+    /// `https://example.com/`); `None` is HiWave's own new tab page.
+    pub fn new_tab_page(&self) -> Option<Url> {
+        let asked = self.user_settings.new_tab_url.trim();
+        if asked.is_empty() {
+            return None;
+        }
+        let web = |text: &str| Url::parse(text).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
+        web(asked).or_else(|| web(&format!("https://{asked}")).filter(|_| !asked.contains("://")))
+    }
+
+    /// The sidebar's mode, saved: the same setting as Settings' "Default Mode".
+    pub fn set_mode(&mut self, mode: &str) -> HiWaveResult<()> {
+        if !matches!(mode, "essentials" | "balanced" | "zen") {
+            return Err(hiwave_core::HiWaveError::Config(format!("no such mode: {mode}")));
+        }
+        self.user_settings.default_mode = mode.to_string();
+        self.save_settings()
     }
 
     /// Update user settings and save to disk

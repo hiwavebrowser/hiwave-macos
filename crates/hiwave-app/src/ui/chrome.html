@@ -3635,11 +3635,11 @@
             </div>
             <select class="mode-selector" id="modeSelector">
                 <option value="essentials">&#9889; Essentials</option>
-                <option value="balanced">&#9878; Balanced</option>
-                <option value="zen" selected>&#129496; Zen</option>
+                <option value="balanced" selected>&#9878; Balanced</option>
+                <option value="zen">&#129496; Zen</option>
             </select>
             <div class="mode-description" id="modeDescription">
-                Full automation with undo
+                You decide what is shelved
             </div>
         </section>
 
@@ -3915,7 +3915,6 @@
                     <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>B</kbd><span>Toggle Sidebar</span></div>
                     <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>F</kbd><span>Find on Page</span></div>
                     <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>H</kbd><span>Toggle History</span></div>
-                    <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>P</kbd><span>Print Page</span></div>
                     <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>+</kbd><span>Zoom In</span></div>
                     <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>-</kbd><span>Zoom Out</span></div>
                     <div class="shortcut-item"><kbd data-key="mod">Ctrl</kbd>+<kbd>0</kbd><span>Reset Zoom</span></div>
@@ -4038,7 +4037,7 @@
         let shelfItems = [];
         let shelfScope = 'workspace';
         let globalShelfCount = 0;
-        let currentMode = 'zen';
+        let currentMode = 'balanced';
         let findModalOpen = false;
         let findCaseSensitive = false;
         const findModal = document.getElementById('findModal');
@@ -4080,9 +4079,9 @@
         let activeContextTabId = null;
 
         const modeDescriptions = {
-            essentials: 'Manual control, no automation',
-            balanced: 'Smart suggestions, you confirm',
-            zen: 'Full automation with undo'
+            essentials: 'You decide what is shelved',
+            balanced: 'You decide what is shelved',
+            zen: 'Unused tabs go to the shelf (Settings > Auto-Shelf)'
         };
 
         // Collapsible section state (not persisted - resets on launch)
@@ -5322,18 +5321,25 @@
         }
 
         // Initialize mode selector
+        function showMode(mode) {
+            const selector = document.getElementById('modeSelector');
+            const description = document.getElementById('modeDescription');
+            if (!selector || !description || !modeDescriptions[mode]) return;
+            currentMode = mode;
+            selector.value = mode;
+            selector.className = `mode-selector ${mode}`;
+            description.textContent = modeDescriptions[mode];
+        }
+
         function initModeSelector() {
             const selector = document.getElementById('modeSelector');
             const description = document.getElementById('modeDescription');
             if (!selector || !description) return;
 
-            selector.value = currentMode;
-            selector.className = `mode-selector ${currentMode}`;
+            showMode(currentMode);
 
             selector.addEventListener('change', (e) => {
-                currentMode = e.target.value;
-                selector.className = `mode-selector ${currentMode}`;
-                description.textContent = modeDescriptions[currentMode];
+                showMode(e.target.value);
                 sendIpc('set_mode', { mode: currentMode });
                 console.log('Mode changed to:', currentMode);
             });
@@ -6160,6 +6166,8 @@
             updateBlocklist: function(domains) {
                 renderBlocklist(domains);
             },
+
+            showMode: showMode,
 
             updateDownloads: function(payload) {
                 if (!payload) return;

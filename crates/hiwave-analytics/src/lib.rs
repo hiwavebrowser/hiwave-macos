@@ -248,11 +248,13 @@ impl Analytics {
     pub fn update_settings(&self, settings: ReportSettings) -> HiWaveResult<()> {
         let conn = self.conn.lock().unwrap();
         database::update_settings(&conn, &settings)?;
+        // A shorter retention holds from now, not from the next start.
+        database::cleanup_old_events(&conn, settings.retention_days)?;
         *self.settings.lock().unwrap() = settings;
         Ok(())
     }
 
-    /// Clean up old events based on retention settings
+    /// Remove what is older than the retention period: the rows removed.
     pub fn cleanup_old_data(&self) -> HiWaveResult<usize> {
         let retention_days = self.settings.lock().unwrap().retention_days;
         let conn = self.conn.lock().unwrap();
@@ -392,6 +394,42 @@ mod tests {
 
         let updated = analytics.get_settings();
         assert_eq!(updated.retention_days, 30);
+    }
+
+    /// Settings says how long data is kept; nothing removed it.
+    #[test]
+    fn data_older_than_the_retention_period_goes() {
+        let dir = tempdir().unwrap();
+        let analytics = Analytics::new(dir.path().join("analytics.db")).unwrap();
+        analytics.track_tracker_blocked("new.example", None).unwrap();
+        {
+            let conn = analytics.conn.lock().unwrap();
+            let old = Utc::now() - chrono::Duration::days(40);
+            conn.execute("INSERT INTO analytics_events (event_type, domain, created_at) VALUES ('x', 'old.example', ?)", [old.timestamp()]).unwrap();
+            conn.execute("INSERT INTO domain_stats (domain, visit_count, last_visit) VALUES ('old.example', 1, ?)", [old.timestamp()]).unwrap();
+            conn.execute("INSERT INTO daily_stats (date, ads_blocked) VALUES (?, 1)", [old.format("%Y-%m-%d").to_string()]).unwrap();
+        }
+        let old_rows = || -> i64 {
+            let conn = analytics.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT (SELECT COUNT(*) FROM analytics_events WHERE domain = 'old.example') \
+                 + (SELECT COUNT(*) FROM domain_stats WHERE domain = 'old.example') \
+                 + (SELECT COUNT(*) FROM daily_stats WHERE ads_blocked = 1 AND trackers_blocked = 0)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(analytics.cleanup_old_data().unwrap(), 0, "within the default 90 days");
+        assert_eq!(old_rows(), 3);
+        let mut settings = analytics.get_settings();
+        settings.retention_days = 0;
+        analytics.update_settings(settings.clone()).unwrap();
+        assert_eq!(old_rows(), 3, "no period removes nothing");
+        settings.retention_days = 30;
+        analytics.update_settings(settings).unwrap();
+        assert_eq!(old_rows(), 0);
+        assert_eq!(analytics.get_today_stats().unwrap().trackers_blocked, 1, "today's stays");
     }
 
     #[test]

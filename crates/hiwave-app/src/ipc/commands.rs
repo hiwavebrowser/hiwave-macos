@@ -313,7 +313,8 @@ fn handle_create_tab(state: &Arc<Mutex<AppState>>, url: Option<&str>) -> IpcResp
     };
 
     // Parse URL or use new tab URL
-    let url_str = url.unwrap_or("hiwave://newtab");
+    let new_tab_page = if url.is_none() { state.new_tab_page() } else { None };
+    let url_str = url.or(new_tab_page.as_ref().map(Url::as_str)).unwrap_or("hiwave://newtab");
     let parsed_url = match Url::parse(url_str) {
         Ok(u) => u,
         Err(_) => {
@@ -354,7 +355,8 @@ fn handle_create_tab(state: &Arc<Mutex<AppState>>, url: Option<&str>) -> IpcResp
             if let Err(e) = state.save_workspace_state() {
                 warn!("Failed to persist workspace state: {}", e);
             }
-            IpcResponse::success(serde_json::json!({ "tab_id": tab_id.0.to_string() }))
+            // `load`: the page the user chose for new tabs, for the app to load.
+            IpcResponse::success(serde_json::json!({ "tab_id": tab_id.0.to_string(), "load": new_tab_page }))
         }
         Err(e) => {
             error!("Failed to create tab: {}", e);
@@ -885,7 +887,7 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
         // A new tab on the new tab page, as Cmd+T (#1790 R1): the app syncs
         // the strip and runs its new-tab arm, which focuses the address bar.
         "new_tab" => match handle_create_tab(state, None) {
-            IpcResponse::Success { .. } => Some(serde_json::json!({ "action": "new_tab" })),
+            IpcResponse::Success { data } => Some(serde_json::json!({ "action": "new_tab", "load": data["load"] })),
             _ => None,
         },
         "close_tab" => {
@@ -964,9 +966,14 @@ fn handle_close_command_palette(_state: &Arc<Mutex<AppState>>) -> IpcResponse {
     IpcResponse::success(serde_json::json!({ "closed": true }))
 }
 
-fn handle_set_mode(_state: &Arc<Mutex<AppState>>, mode: &str) -> IpcResponse {
-    info!("Mode changed to '{}'", mode);
-    IpcResponse::success(serde_json::json!({ "mode": mode }))
+fn handle_set_mode(state: &Arc<Mutex<AppState>>, mode: &str) -> IpcResponse {
+    match state.lock().unwrap().set_mode(mode) {
+        Ok(()) => IpcResponse::success(serde_json::json!({ "mode": mode })),
+        Err(e) => {
+            warn!("Mode not saved: {}", e);
+            IpcResponse::error(format!("Mode not saved: {e}"))
+        }
+    }
 }
 
 fn handle_open_settings(_state: &Arc<Mutex<AppState>>) -> IpcResponse {

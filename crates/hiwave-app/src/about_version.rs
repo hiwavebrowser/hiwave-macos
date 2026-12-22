@@ -27,6 +27,17 @@ pub(crate) fn label(version: &str, commit: Option<&str>) -> String {
     }
 }
 
+/// The version in settings.html's footer. The file keeps this text, which its Chrome baseline was
+/// captured with; the app never shows it.
+const SETTINGS_BADGE: &str = "HiWave v0.1.0";
+
+/// The Settings page with the version that runs in its footer.
+pub(crate) fn settings_html() -> &'static str {
+    static PAGE: LazyLock<String> =
+        LazyLock::new(|| crate::SETTINGS_HTML.replace(SETTINGS_BADGE, &format!("HiWave {}", label(env!("CARGO_PKG_VERSION"), build_commit()))));
+    PAGE.as_str()
+}
+
 /// The About page with its badge filled in.
 pub(crate) fn about_html() -> &'static str {
     static PAGE: LazyLock<String> =
