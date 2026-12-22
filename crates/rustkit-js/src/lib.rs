@@ -3290,12 +3290,15 @@ fn host_object(
     let open = deadline.clone();
     // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
     let net_sync = unsafe {
-        NativeFunction::from_closure(move |_this, args, _context| {
+        NativeFunction::from_closure(move |_this, args, context| {
             let Some(handler) = slot.borrow().clone() else {
                 return Ok(boa_engine::JsValue::null());
             };
             let request = args.first().and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
             let answer = outside_script(&open, || handler(&request));
+            // The page was left or stopped meanwhile: its script ends here, not in the
+            // `catch` a network error would run.
+            context.check_interrupt_now()?;
             Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
         })
     };
