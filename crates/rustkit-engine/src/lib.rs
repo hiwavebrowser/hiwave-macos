@@ -158,6 +158,8 @@ mod incremental_layout_tests;
 mod window_scroll;
 pub use window_scroll::{WheelFrame, WheelStep, WindowScroll};
 mod presenter;
+mod load_failure;
+pub use load_failure::{FailureReason, LoadFailure};
 pub use presenter::FrameCommit;
 mod painted_region;
 pub use painted_region::{painted_boxes, BACKDROP_COVER};
@@ -1825,7 +1827,9 @@ pub enum EngineEvent {
         title: Option<String>,
     },
     /// Navigation failed.
+    /// `failure`: the load failed by itself; `None` when it was stopped.
     NavigationFailed {
+        failure: Option<LoadFailure>,
         view_id: EngineViewId,
         url: Url,
         error: String,
@@ -2301,6 +2305,8 @@ const ARMED_POST_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 struct ViewState {
     /// The top-level document's state (see [`DocState`]).
     doc: DocState,
+    /// Why the last load failed, until the page thread reports it.
+    load_failure: Option<LoadFailure>,
     /// The view's frames by the parent document's iframe node id
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
@@ -4297,6 +4303,7 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            load_failure: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),

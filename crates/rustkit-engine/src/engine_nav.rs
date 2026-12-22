@@ -698,7 +698,8 @@ impl Engine {
             Ok(response) => response,
             Err(e) => {
                 inspector::fail_net(guard, &e);
-                if let Some(view) = self.views.get(&id) {
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.load_failure = LoadFailure::of(&url, &e);
                     view.inspector.emit_with(|inspector| InspectorEvent::LoadEndedEarly {
                         url: Some(inspector.url(&url)),
                         reason: EndReason::Failed,
@@ -800,7 +801,9 @@ impl Engine {
                     .fail_navigation(error.clone())
                     .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
+                let failure = LoadFailure { url: url.clone(), reason: FailureReason::Status(status.as_u16()) };
                 let _ = self.event_tx.send(EngineEvent::NavigationFailed {
+                    failure: Some(failure),
                     view_id: id,
                     url,
                     error,
@@ -851,6 +854,9 @@ impl Engine {
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
                         received.fail(FailureStage::Decode, "body could not be read");
+                    }
+                    if let Some(view) = self.views.get_mut(&id) {
+                        view.load_failure = LoadFailure::of(&url, &e);
                     }
                     return Err(e.into());
                 }
@@ -1701,6 +1707,7 @@ impl Engine {
                     });
                     let _ = view.navigation.fail_navigation("stopped".to_string());
                     let _ = self.event_tx.send(EngineEvent::NavigationFailed {
+                        failure: None,
                         view_id: id,
                         url: view.url.clone().unwrap_or_else(|| {
                             Url::parse("about:blank").expect("about:blank parses")
@@ -1741,6 +1748,11 @@ impl Engine {
     /// goes to [`Engine::stop`].
     pub fn load_tail_open(&self, id: EngineViewId) -> bool {
         self.views.get(&id).is_some_and(|view| view.load_tail.is_some())
+    }
+
+    /// Why the load that just failed did, once.
+    pub(crate) fn take_load_failure(&mut self, id: EngineViewId) -> Option<LoadFailure> {
+        self.views.get_mut(&id).and_then(|view| view.load_failure.take())
     }
 
     /// The view's newest navigation id; 0 before its first navigation.
@@ -1851,6 +1863,7 @@ impl Engine {
                 });
             let _ = view.navigation.fail_navigation("cancelled".to_string());
             let _ = self.event_tx.send(EngineEvent::NavigationFailed {
+                failure: None,
                 view_id: id,
                 url: view
                     .url

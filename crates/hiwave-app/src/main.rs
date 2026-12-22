@@ -77,6 +77,7 @@ mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
 mod external_urls;
+mod load_error_page;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]

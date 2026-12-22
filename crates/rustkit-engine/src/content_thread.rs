@@ -1133,6 +1133,35 @@ mod tests {
         events
     }
 
+    /// Why a load failed, as the window hears it: the reason and the address.
+    fn failure_of(head: Option<&'static str>, path: &str) -> Option<crate::LoadFailure> {
+        let port = match head {
+            Some(head) => serve_empty(head),
+            None => {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+                listener.local_addr().unwrap().port()
+            }
+        };
+        let page = page();
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap());
+        let events = events_until_failed(&page, nav_id, Duration::from_secs(20));
+        assert_eq!(failed_count(&events), 1, "{events:?}");
+        let failure = events.into_iter().find_map(|e| match e {
+            PageEvent::LoadState { state: LoadState::Failed { failure, .. }, .. } => Some(failure),
+            _ => None,
+        });
+        failure.flatten().inspect(|f| assert_eq!((f.url.port(), f.url.path()), (Some(port), path)))
+    }
+
+    #[test]
+    fn a_failed_load_says_why() {
+        use crate::FailureReason::{NoConnection, Status};
+        let reason = |head, path| failure_of(head, path).map(|f| f.reason);
+        assert_eq!(reason(None, "/closed"), Some(NoConnection));
+        assert_eq!(reason(Some("HTTP/1.1 500 Internal Server Error"), "/broken"), Some(Status(500)));
+        assert_eq!(reason(Some("HTTP/1.1 404 Not Found"), "/missing"), Some(Status(404)));
+    }
+
     fn failed_count(events: &[PageEvent]) -> usize {
         events
             .iter()
@@ -1236,7 +1265,7 @@ mod tests {
             events.iter().any(|e| matches!(
                 e,
                 PageEvent::LoadState {
-                    state: LoadState::Failed { error },
+                    state: LoadState::Failed { error, .. },
                     ..
                 } if error == "cancelled"
             )),

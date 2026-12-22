@@ -28,7 +28,7 @@ use crate::devtools_service::DevtoolsCounters;
 
 use crate::{
     ClickOutcome, DevtoolsConsole, DevtoolsElement, DevtoolsNode, Engine, EngineEvent,
-    EngineViewId, FrameCommit, InputMark, LivePump,
+    EngineViewId, FrameCommit, InputMark, LivePump, LoadFailure,
 };
 
 /// Where a document is in its load, as the page reports it.
@@ -36,7 +36,9 @@ use crate::{
 pub enum LoadState {
     Started,
     Complete,
-    Failed { error: String },
+    /// `failure`: why, when the load failed by itself; `None` when it was
+    /// stopped.
+    Failed { error: String, failure: Option<LoadFailure> },
 }
 
 /// What the window side asks the page to do.
@@ -1267,6 +1269,7 @@ impl EndpointSide {
         if nav_id == 0 {
             return;
         }
+        let failure = engine.take_load_failure(self.view);
         let Some(control) = engine.view_control(self.view) else {
             return;
         };
@@ -1286,7 +1289,7 @@ impl EndpointSide {
             Some(_) if self.failed_nav == nav_id => None,
             Some(error) => {
                 self.failed_nav = nav_id;
-                Some(LoadState::Failed { error })
+                Some(LoadState::Failed { error, failure })
             }
         };
         if let Some(state) = state {
@@ -2222,7 +2225,7 @@ fn forward_events(
                 });
                 out
             }
-            EngineEvent::NavigationFailed { url, error, .. } => {
+            EngineEvent::NavigationFailed { url, error, failure, .. } => {
                 if *failed_nav == nav_id && nav_id != 0 {
                     Vec::new()
                 } else {
@@ -2230,7 +2233,7 @@ fn forward_events(
                     vec![
                         PageEvent::Url { url, nav_id },
                         PageEvent::LoadState {
-                            state: LoadState::Failed { error },
+                            state: LoadState::Failed { error, failure },
                             nav_id,
                         },
                     ]

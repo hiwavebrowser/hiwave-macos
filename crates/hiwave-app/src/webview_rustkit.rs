@@ -3192,7 +3192,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         assert!(
             events.iter().any(|e| matches!(
                 e,
-                PageEvent::LoadState { state: LoadState::Failed { error }, .. } if error == "stopped"
+                PageEvent::LoadState { state: LoadState::Failed { error, .. }, .. } if error == "stopped"
             )),
             "the navigation was not ended as stopped"
         );
