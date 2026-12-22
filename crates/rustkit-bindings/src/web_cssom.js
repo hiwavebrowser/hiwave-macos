@@ -46,15 +46,21 @@
     // ---- Lexing: comments out; split at a top-level character, skipping
     // strings and anything nested in (), [] or {}.
     function stripComments(s) {
-        var out = '', q = null;
+        if (s.indexOf('/*') < 0) return s;
+        var out = [], from = 0, q = null;   // whole pieces: `out += c` copies all of `out` each time
         for (var i = 0; i < s.length; i++) {
             var c = s[i];
-            if (q) { out += c; if (c === '\\') out += s[++i] || ''; else if (c === q) q = null; continue; }
-            if (c === '"' || c === "'") { q = c; out += c; continue; }
-            if (c === '/' && s[i + 1] === '*') { var e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 1; continue; }
-            out += c;
+            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '"' || c === "'") { q = c; continue; }
+            if (c === '/' && s[i + 1] === '*') {
+                out.push(s.slice(from, i));
+                var e = s.indexOf('*/', i + 2);
+                from = e < 0 ? s.length : e + 2;
+                i = from - 1;
+            }
         }
-        return out;
+        out.push(s.slice(from));
+        return out.join('');
     }
     function splitTop(s, sep) {
         var parts = [], depth = 0, q = null, start = 0;
