@@ -1880,7 +1880,7 @@ impl Engine {
         layout_ctx::BuildView {
             id,
             lay: view.map(|v| v.lay.clone()),
-            url: view.and_then(|v| v.url.clone()),
+            url: self.font_base(id),
             base_url: view.and_then(|v| v.base_url()),
             viewport: self.view_viewport(id),
             dpr: self.config.device_pixel_ratio,

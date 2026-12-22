@@ -568,8 +568,7 @@ impl layout_ctx::LayoutCtx {
 impl Engine {
 
     pub(crate) fn install_web_fonts(&self, id: EngineViewId) {
-        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        self.lctx.install_web_fonts_for(&Self::font_partition(base));
+        self.lctx.install_web_fonts_for(&Self::font_partition(self.font_base(id).as_ref()));
         // ROOT-REM (R1 nit 2 on #1408): `rem` is per thread too. The frames that paint over boxes
         // already laid out (an animation frame, an element scroll) and the glyph raster come here
         // without a layout, after another view's layout set its own `rem`.
