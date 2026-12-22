@@ -16,6 +16,7 @@ document.addEventListener('load', function (e) { if (e.target.id === 'plain') lo
 <script id="syntax" src="syntax.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
 <script id="missing" src="missing.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
 <script id="empty" src="" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="unparseable" src="https://cdn.example:99999/a.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
 <script id="defer" src="defer.js" defer onload="heard(event, this)" onerror="heard(event, this)"></script>
 <script id="module" type="module" src="module.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
 <script id="missingdefer" src="missing.js?defer" defer onload="heard(event, this)" onerror="heard(event, this)"></script>

@@ -13,6 +13,7 @@
   "ran inline",
   "ran listener",
   "error empty current=null bubbles=false",
+  "error unparseable current=null bubbles=false",
   "interactive",
   "ran defer",
   "load defer current=null bubbles=false",

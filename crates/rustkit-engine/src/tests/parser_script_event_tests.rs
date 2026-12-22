@@ -38,19 +38,20 @@ fn a_classic_script_in_the_markup_fires_load_or_error() {
     }
     let chrome: serde_json::Value =
         serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-21/parser_script_load_event_cft148.json")).unwrap();
-    // The engine words a syntax error its own way, and an empty `src` hears `error` in its place, not in a later task.
+    // The engine words a syntax error its own way, and a `src` that names nothing to fetch
+    // hears `error` in its place, not in a later task.
     let shown = |line: &str| if line.starts_with("window Uncaught SyntaxError") { "window Uncaught SyntaxError".to_string() } else { line.to_string() };
     for list in ["log", "asyncLog"] {
         let read = engine.execute_script(view, &format!("{list}.join('\\n')")).unwrap();
         let read = read.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&read).replace("\\n", "\n");
         let (mut got, mut want): (Vec<String>, Vec<String>) =
             (read.lines().map(shown).collect(), chrome[list].as_array().unwrap().iter().map(|l| shown(l.as_str().unwrap())).collect());
-        let empty = |lines: &mut Vec<String>| {
+        let nothing_to_fetch = |lines: &mut Vec<String>| {
             let before = lines.len();
-            lines.retain(|l| !l.starts_with("error empty"));
+            lines.retain(|l| !l.starts_with("error empty") && !l.starts_with("error unparseable"));
             before - lines.len()
         };
-        assert_eq!(empty(&mut got), empty(&mut want), "{list}: {read}");
+        assert_eq!(nothing_to_fetch(&mut got), nothing_to_fetch(&mut want), "{list}: {read}");
         assert_eq!(got, want, "{list}");
     }
 }
