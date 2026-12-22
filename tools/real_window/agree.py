@@ -62,7 +62,8 @@ HANGS = {
 
 # How the stuck page is left; `_site`: the next page is another site (localhost, not 127.0.0.1), which Chrome runs in
 # another process.
-HANG_WAYS = ("typed", "back", "tab", "link", "typed_site", "back_site", "tab_site", "link_site")
+# The address bar and Back are used with the mouse; `_keys` is Cmd+L and Cmd+[.
+HANG_WAYS = ("typed", "back", "tab", "link", "typed_site", "back_site", "tab_site", "link_site", "typed_keys_site", "back_keys_site")
 HANG_CASES = ["hang_%s_%s" % (k, h) for k in HANGS for h in HANG_WAYS]
 
 
@@ -352,9 +353,13 @@ class Agree(driver.Driver):
         w = self.window
         self.hw("click", self.app.proc.pid, int(w["w"] * 0.6), int(w["h"] * 0.6))
 
-    def type_address(self, url):
-        pid = self.app.proc.pid
-        self.hw("key", pid, 37, "cmd")
+    def type_address(self, url, mouse=False):
+        """Cmd+L, or a click in the address bar: Chrome hands Cmd+L to the page first, so on a stuck page it does nothing."""
+        pid, w = self.app.proc.pid, self.window
+        if mouse:
+            self.hw("click", pid, *((600, 63) if self.is_chrome else (int(w["w"] * 0.55), 100)))
+        else:
+            self.hw("key", pid, 37, "cmd")
         time.sleep(0.4)
         self.hw("key", pid, 0, "cmd")
         self.hw("type", pid, url)
@@ -363,6 +368,17 @@ class Agree(driver.Driver):
 
     def back(self):
         self.hw("key", self.app.proc.pid, 33, "cmd")    # Cmd+[
+
+    def back_button(self):
+        """The toolbar's Back button, with the mouse (Cmd+[ goes to the page first in Chrome)."""
+        at = None if self.is_chrome else self.back_at
+        self.hw("click", self.app.proc.pid, *(at or (24, 63)))
+
+    def find_back(self):
+        """Where HiWave's Back button is, looked up before the page is stuck."""
+        x, y, w, h = (self.find("Back") or {}).get("box") or (0, 0, 0, 0)
+        self.back_at = (int(x + w / 2), int(y + h / 2)) if w and h else None
+        return self.is_chrome or self.back_at is not None
 
     def forward(self):
         self.hw("key", self.app.proc.pid, 30, "cmd")    # Cmd+]
@@ -491,6 +507,7 @@ class Agree(driver.Driver):
         c, u = "hang_%s_%s" % (kind, how), self.pages.url
         next_ = u("bravo", host="localhost" if how.endswith("_site") else "127.0.0.1")
         how = how.removesuffix("_site")
+        keys, how = how.endswith("_keys"), how.removesuffix("_keys")
         old = u("alpha", hang=kind, **({"to": next_} if how == "link" else {}))
         if not self.open_url(c, old if how in ("typed", "link") else next_):
             return
@@ -498,6 +515,8 @@ class Agree(driver.Driver):
             self.new_tab(old) if how == "tab" else self.type_address(old)
             if not self.expect(c, "the old page is on screen", self.wait_page(c, "alpha")):
                 return
+        if how == "back" and not keys and not self.expect(c, "the Back button is found", self.find_back()):
+            return
         t0 = time.time()
         self.click_page()
         end = time.time() + 4
@@ -505,7 +524,7 @@ class Agree(driver.Driver):
             time.sleep(0.02)
         while time.time() < end and (time.time() - t0 < 0.5 or self.heard("/tick", time.time() - 0.3)):
             time.sleep(0.02)    # stuck: 300 ms without a tick
-        do = {"typed": lambda: self.type_address(next_), "back": self.back, "tab": self.next_tab, "link": self.click_page}[how]
+        do = {"typed": lambda: self.type_address(next_, mouse=not keys), "back": self.back if keys else self.back_button, "tab": self.next_tab, "link": self.click_page}[how]
 
         def needs():
             ticks = [at for at in self.heard("/tick", self.t_input - 0.25) if at <= self.t_input]
