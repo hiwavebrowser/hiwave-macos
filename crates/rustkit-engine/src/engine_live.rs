@@ -1082,7 +1082,9 @@ impl Engine {
         }
         let Some(layout) = view.layout.clone() else { return };
         view.frames_sized_at = at;
-        let sizes: Vec<_> = view.frames.iter().map(|(node, f)| (f.view, frame_box_size(&layout, *node))).collect();
+        let paths = box_paths(&layout, &view.frames.keys().copied().collect());
+        let size = |node: &usize| content_size(paths.get(node).map(|path| box_at(&layout, path)));
+        let sizes: Vec<_> = view.frames.iter().map(|(node, f)| (f.view, size(node))).collect();
         for (fid, (width, height)) in sizes {
             let Some(bounds) = self.views.get(&fid).and_then(|f| f.headless_bounds) else { continue };
             if (bounds.width, bounds.height) != (width, height) {
@@ -2056,7 +2058,11 @@ impl Engine {
 
 /// The content box of the iframe `node` in whole px; 0x0 when it has no box.
 fn frame_box_size(layout: &LayoutBox, node: usize) -> (u32, u32) {
-    box_of_node(layout, node).map_or((0, 0), |b| {
+    content_size(box_of_node(layout, node))
+}
+
+fn content_size(frame: Option<&LayoutBox>) -> (u32, u32) {
+    frame.map_or((0, 0), |b| {
         let content = b.dimensions.content;
         (content.width.round().max(0.0) as u32, content.height.round().max(0.0) as u32)
     })

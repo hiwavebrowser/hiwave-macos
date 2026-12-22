@@ -57,19 +57,23 @@
     // `window.length`, `window[i]` and the frames' names (HTML §7.2.2.2 and
     // .3; Chrome 148, frame_window_cases.json): this document's frames in the
     // order they went in, wherever in the tree. The indices are own properties, as many as there are frames.
-    var defineOwn = Object.defineProperty, shown = 0, made = 0;
+    // The order and the names are worked out once and kept until a frame comes, goes or is renamed: every
+    // bare name nobody defined asks (`typeof Foo`, a feature test).
+    var defineOwn = Object.defineProperty, shown = 0, made = 0, order = null, names = null;
     function ordered() {
+        if (order) return order;
         var out = [];
         for (var id in frames) {
             var r = frames[id], i = out.length;
             for (; i > 0 && out[i - 1].at > r.at; i--) out[i] = out[i - 1];
             out[i] = r;
         }
-        return out;
+        return order = out;
     }
     function windowOf(r) { attach(r.el); return r.win; }
     function indexGetter(i) { return function () { var r = ordered()[i]; return r ? windowOf(r) : undefined; }; }
     function reindex() {
+        order = names = null;
         var n = 0;
         for (var id in frames) n++;
         for (; shown < n; shown++) {
@@ -83,10 +87,25 @@
         enumerable: true, configurable: true
     });
     // A frame's name is its iframe's `name` when it goes in; from then on it is
-    // the frame's own `window.name`.
-    function nameOf(r) {
-        if (r.win) return String(r.win.name);
-        return r.name === null ? (getAttr(r.el, 'name') || '') : r.name;
+    // the frame's own `window.name`, an accessor over `r.name` (Chrome's is one
+    // too), which the frame's next documents take over.
+    var toStr = String;
+    function byName() {
+        if (names) return names;
+        var map = create(null), list = ordered();
+        for (var i = 0; i < list.length; i++) {
+            var n = list[i].name.is;
+            if (n !== '' && !map[n]) map[n] = list[i];
+        }
+        return names = map;
+    }
+    function own(r) {
+        var name = r.name;
+        defineOwn(r.win, 'name', {
+            get: function () { return name.is; },
+            set: function (v) { name.is = toStr(v); names = null; },
+            enumerable: true, configurable: true
+        });
     }
 
     function isFrame(n) {
@@ -136,7 +155,9 @@
         var url = target(el), mode = NORMAL;
         var old = frames[id];
         frames[id] = record(el);
-        frames[id].name = old && old.name !== null ? (old.win ? String(old.win.name) : old.name) : (getAttr(el, 'name') || '');
+        if (old) frames[id].name = old.name;
+        else { var name = create(null); name.is = getAttr(el, 'name') || ''; frames[id].name = name; }
+        order = names = null;
         if (old) frames[id].at = old.at; else reindex();
         // A later `src` leaves the record: the blank request made before
         // it is still to be answered.
@@ -163,7 +184,7 @@
             var s = spare;
             spare = null;
             r.win = s.win;
-            r.win.name = r.name;
+            own(r);
             s.become(g, __rk.realTop, el);
         }
         return r;
@@ -256,7 +277,7 @@
             var r = frames[id];
             if (!r) return null;
             r.win = win;
-            if (win && r.name) win.name = r.name;
+            if (win) own(r);
             var h = create(null);
             h.up = g; h.el = r.el; h.top = null;
             return h;
@@ -264,9 +285,8 @@
         // The window of the first frame whose name is `name`.
         named: function (name) {
             if (!shown || name === '') return null;
-            var list = ordered();
-            for (var i = 0; i < list.length; i++) if (nameOf(list[i]) === name) return windowOf(list[i]);
-            return null;
+            var r = byName()[name];
+            return r ? windowOf(r) : null;
         },
         // `initial`: the document is the blank one of the frame's
         // insertion, whose `load` goes to what was recorded then.

@@ -4622,7 +4622,8 @@ impl Engine {
 
         debug!(?id, ?bounds, is_headless, "Resizing view");
 
-        if let Some(presenter) = self.presenter.as_mut() {
+        // A frame's document has no texture of its own (its page's frame draws it), and may be 0x0.
+        if let Some(presenter) = self.presenter.as_mut().filter(|_| !view.framed) {
             presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
         }
 
@@ -4713,12 +4714,14 @@ impl Engine {
             }
         }
 
-        // Emit event
-        let _ = self.event_tx.send(EngineEvent::ViewResized {
-            view_id: id,
-            width: bounds.width,
-            height: bounds.height,
-        });
+        // Emit event: not for a frame's view, which the window does not know.
+        if !self.is_frame_view(id) {
+            let _ = self.event_tx.send(EngineEvent::ViewResized {
+                view_id: id,
+                width: bounds.width,
+                height: bounds.height,
+            });
+        }
         if let Some(view) = self.views.get_mut(&id) {
             view.announced_viewport = Some((bounds.width, bounds.height));
         }
