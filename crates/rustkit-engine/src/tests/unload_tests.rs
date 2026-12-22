@@ -9,7 +9,8 @@ use std::sync::Mutex;
 
 const CHROME: &str = include_str!("../../../../docs/diagnostics/2026-12-21/unload_cft148.json");
 
-const LOGGER: &str = r#"function note(s) { sessionStorage.log = (sessionStorage.log || '') + s + '\n'; }
+/// A frame has a `sessionStorage` of its own here, so it logs through its page.
+const LOGGER: &str = r#"function note(s) { if (window !== top) return top.note(s); sessionStorage.log = (sessionStorage.log || '') + s + '\n'; }
 var who = window === top ? 'page' : 'frame';
 function facts(e) { return [document.visibilityState, 'persisted' in e ? 'persisted=' + e.persisted : '', e.isTrusted, e.bubbles, e.cancelable, e.target === document ? 'document' : 'window', e.constructor.name].join(' '); }
 ['pageshow', 'pagehide', 'unload'].forEach(function (t) { addEventListener(t, function (e) { note(who + ' ' + t + ' ' + facts(e)); }); });
