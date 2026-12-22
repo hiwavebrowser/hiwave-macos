@@ -326,6 +326,38 @@ impl LayoutBox {
         }
     }
 
+    /// The first baseline of a box (css-align-3 §9.1), absolute y in its current geometry: the
+    /// first line of text in it, through its blocks, items and inline boxes, or the baseline of
+    /// the control or atomic inline that starts it. `None` when nothing in it has one.
+    pub(crate) fn first_line_baseline(&self) -> Option<f32> {
+        match &self.box_type {
+            BoxType::Text(t) if t.trim().is_empty() => None,
+            BoxType::Text(_) => Some(self.dimensions.content.y + Self::text_line_box_extents(&self.style).0),
+            BoxType::FormControl(_) if self.baseline_is_bottom_edge() => None,
+            BoxType::FormControl(_) => {
+                let margin_box = self.dimensions.margin_box();
+                Some(margin_box.y + margin_box.height - self.form_control_baseline_hang())
+            }
+            BoxType::Image { .. } | BoxType::LineBreak => None,
+            _ => self
+                .children
+                .iter()
+                .filter(|c| {
+                    !matches!(c.position, Position::Absolute | Position::Fixed)
+                        && c.float == Float::None
+                        && c.style.display != rustkit_css::Display::None
+                })
+                .find_map(|c| {
+                    // Text beside a picture sits on the picture's bottom edge.
+                    let edge = || {
+                        let m = c.dimensions.margin_box();
+                        matches!(c.box_type, BoxType::Image { .. }).then_some(m.y + m.height)
+                    };
+                    c.first_line_baseline().or_else(edge)
+                }),
+        }
+    }
+
     /// Whether a block-level child is a block-flow scroll container: an
     /// `overflow` other than `visible` or `clip`, not a flex or grid
     /// container, not an atomic inline (those have their own baseline rule).
@@ -600,6 +632,29 @@ impl LayoutBox {
                 + pad[2]
                 + border[2]
                 + self.dimensions.margin.bottom;
+        }
+        // A text field: its line is centred in the content box, inside padding and border that
+        // `dimensions` does not carry (they are in the content rect). Without them a padded
+        // field's text sat its bottom padding and border below its label's (Chrome 148).
+        if let BoxType::FormControl(FormControlType::TextInput { input_type, .. }) = &self.box_type {
+            if !matches!(input_type.as_str(), "range" | "color") {
+                let st = &self.style;
+                let side = |declared: bool, l: &Length, ua: f32| {
+                    let px = match l {
+                        Length::Percent(_) | Length::Auto => 0.0,
+                        l => l.to_px(font_size, rustkit_css::root_font_px(), 0.0),
+                    };
+                    if declared || px > 0.0 { px } else { ua }
+                };
+                let top = side(st.padding_declared[0], &st.padding_top, 1.0)
+                    + side(st.border_declared[0], &st.border_top_width, 2.0);
+                let bottom = side(st.padding_declared[2], &st.padding_bottom, 1.0)
+                    + side(st.border_declared[2], &st.border_bottom_width, 2.0);
+                let normal = normal_line_height(st, font_size);
+                let line = if st.line_height_declared { line_height.max(normal) } else { normal };
+                let spare = (self.dimensions.content.height - top - bottom - line).max(0.0) / 2.0;
+                return line - blink_baseline_offset(line, ascent, descent) + spare + bottom + self.dimensions.margin.bottom;
+            }
         }
         let half_leading = half_leading(line_height, ascent, descent);
         // A single-line control taller than its text line (author `height`)

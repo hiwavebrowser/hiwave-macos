@@ -893,6 +893,7 @@ fn layout_flex_container_at_run(
         total_cross_size,
         cross_gap,
         style.align_content,
+        wrap == FlexWrap::WrapReverse,
     );
 
     // 8. Main axis alignment (justify-content) and positioning
@@ -909,7 +910,7 @@ fn layout_flex_container_at_run(
 
     // 9. Cross axis alignment (align-items, align-self)
     for line in &mut lines {
-        align_cross_axis(line, style.align_items);
+        align_cross_axis(line, style.align_items, cross_axis, wrap == FlexWrap::WrapReverse);
     }
 
     // 10. Apply final positions to layout boxes
@@ -1328,7 +1329,8 @@ fn layout_flex_container_at_run(
             .items
             .iter()
             .map(|i| i.cross_size + i.cross_margin_start + i.cross_margin_end)
-            .fold(0.0, f32::max);
+            .fold(0.0, f32::max)
+            .max(baseline_group(line, style.align_items, cross_axis).1);
         // §9.4.8 rule 1 again: a definite single-line cross size is never
         // re-derived from content (see step 5).
         if wrap == FlexWrap::NoWrap {
@@ -1358,6 +1360,7 @@ fn layout_flex_container_at_run(
         total_cross_size,
         cross_gap,
         style.align_content,
+        wrap == FlexWrap::WrapReverse,
     );
     for line in &mut lines {
         // Re-stretch (css-flexbox-1 §9.4.11) against the line's FINAL cross
@@ -1440,7 +1443,7 @@ fn layout_flex_container_at_run(
                 }
             }
         }
-        align_cross_axis(line, style.align_items);
+        align_cross_axis(line, style.align_items, cross_axis, wrap == FlexWrap::WrapReverse);
         for item in &mut line.items {
             if item.cross_margin_auto != (false, false) {
                 let m = &mut item.layout_box.dimensions.margin;
@@ -2771,7 +2774,8 @@ fn calculate_cross_sizes(
         // Items with explicit height/width should NOT be stretched
         if item.stretches(align_items) && !item.has_explicit_cross_size {
             // Determine the stretch target based on container cross size
-            let stretch_target = if has_definite_cross_size {
+            // (each line of a wrapping container has its own height).
+            let stretch_target = if has_definite_cross_size && single_line {
                 // Container has definite height - stretch to fill container
                 container_cross - item.cross_margin_start - item.cross_margin_end
             } else {
@@ -3104,6 +3108,7 @@ fn distribute_lines(
     _total_cross: f32,
     cross_gap: f32,
     align_content: AlignContent,
+    reverse_cross: bool,
 ) {
     if lines.is_empty() {
         return;
@@ -3149,6 +3154,13 @@ fn distribute_lines(
     for line in lines.iter_mut() {
         line.cross_position = cross_pos;
         cross_pos += line.cross_size + spacing;
+    }
+    // `wrap-reverse` stacks the lines from the far edge.
+    if reverse_cross {
+        let extent = container_cross.max(total_line_size + total_gaps);
+        for line in lines.iter_mut() {
+            line.cross_position = extent - line.cross_position - line.cross_size;
+        }
     }
 }
 
@@ -3301,8 +3313,37 @@ fn distribute_main_axis(
     }
 }
 
-/// Align items on cross axis within line.
-fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems) {
+/// The baseline-aligned items of a row's line (css-flexbox-1 §8.3): how deep their shared
+/// baseline is below the line's start, and how tall the group is (§9.4 step 8). `(0, 0)` with
+/// none, and in a column, where `baseline` is `flex-start`.
+fn baseline_group(line: &FlexLine, align_items: AlignItems, cross_axis: Axis) -> (f32, f32) {
+    let (mut above, mut below) = (0.0f32, 0.0f32);
+    if cross_axis == Axis::Vertical {
+        for item in &line.items {
+            if item.cross_margin_auto != (false, false)
+                || resolved_align(item.align_self, align_items) != AlignItems::Baseline
+            {
+                continue;
+            }
+            let ascent = item_baseline(item) + item.cross_margin_start;
+            above = above.max(ascent);
+            below = below.max(item.cross_size + item.cross_margin_start + item.cross_margin_end - ascent);
+        }
+    }
+    (above, above + below)
+}
+
+/// The item's first baseline below its border-box top; its border-box bottom when nothing in it
+/// has one (§8.5).
+fn item_baseline(item: &FlexItem) -> f32 {
+    let b = &*item.layout_box;
+    let top = b.dimensions.border_box().y;
+    b.first_line_baseline().map_or(item.cross_size, |y| y - top)
+}
+
+/// Place the items of a line across it. Under `wrap-reverse` cross-start is the far edge.
+fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems, cross_axis: Axis, reverse_cross: bool) {
+    let shared_baseline = baseline_group(line, align_items, cross_axis).0;
     for item in &mut line.items {
         let align = if item.align_self == AlignSelf::Auto {
             align_items
@@ -3351,10 +3392,13 @@ fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems) {
         let free_space = line.cross_size - outer_cross;
 
         item.cross_position = match align {
+            AlignItems::FlexStart | AlignItems::Stretch if reverse_cross => free_space + item.cross_margin_start,
+            AlignItems::FlexEnd if reverse_cross => item.cross_margin_start,
             AlignItems::FlexStart => item.cross_margin_start,
             AlignItems::FlexEnd => free_space + item.cross_margin_start,
             AlignItems::Center => free_space / 2.0 + item.cross_margin_start,
-            AlignItems::Baseline => item.cross_margin_start, // Simplified
+            AlignItems::Baseline if cross_axis == Axis::Vertical => shared_baseline - item_baseline(item),
+            AlignItems::Baseline => item.cross_margin_start,
             AlignItems::Stretch => item.cross_margin_start,
         };
     }
@@ -3368,7 +3412,7 @@ fn apply_positions(
     lines: &mut [FlexLine],
     main_axis: Axis,
     _reverse_main: bool,
-    reverse_cross: bool,
+    _reverse_cross: bool,
     container_origin: (f32, f32),
 ) {
     let (origin_x, origin_y) = container_origin;
@@ -3380,13 +3424,7 @@ fn apply_positions(
         "apply_positions: starting"
     );
 
-    let lines_iter: Box<dyn Iterator<Item = &mut FlexLine>> = if reverse_cross {
-        Box::new(lines.iter_mut().rev())
-    } else {
-        Box::new(lines.iter_mut())
-    };
-
-    for line in lines_iter {
+    for line in lines.iter_mut() {
         for item in &mut line.items {
             let (rel_x, rel_y, width, height) = match main_axis {
                 Axis::Horizontal => (
@@ -3645,6 +3683,9 @@ fn aspect_ratio_flex_base(
     if !item.content_basis {
         return;
     }
+    let row_cross = (main_axis == Axis::Horizontal && single_line && item.stretches(align_items))
+        .then_some(definite_inner_cross)
+        .flatten();
     let style = &item.layout_box.style;
     let css_ratio = style.aspect_ratio.filter(|r| *r > 0.0 && r.is_finite());
     // IMG1: an image with no `aspect-ratio` of its own has its natural
@@ -3669,6 +3710,10 @@ fn aspect_ratio_flex_base(
             Some(w) => (w - item.cross_margin_start - item.cross_margin_end).max(0.0),
             None => return,
         },
+        // So is the height a definite single-line row stretches it to (§9.8).
+        None if row_cross.is_some() => {
+            (row_cross.unwrap_or(0.0) - item.cross_margin_start - item.cross_margin_end).max(0.0)
+        }
         // A column item that is not stretched is as wide as its content
         // (fit-content), and the ratio gives its height from that width
         // (LAY1; Chrome 148: a 40px-wide image in an `aspect-ratio: 1` box

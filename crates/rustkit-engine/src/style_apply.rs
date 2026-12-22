@@ -757,7 +757,9 @@ impl layout_ctx::LayoutCtx {
                     "flex-start" | "start" => rustkit_css::AlignItems::FlexStart,
                     "flex-end" | "end" => rustkit_css::AlignItems::FlexEnd,
                     "center" => rustkit_css::AlignItems::Center,
-                    "baseline" => rustkit_css::AlignItems::Baseline,
+                    // `last baseline` is the same for items of one line; taller ones share their
+                    // first line here.
+                    "baseline" | "first baseline" | "last baseline" => rustkit_css::AlignItems::Baseline,
                     "stretch" => rustkit_css::AlignItems::Stretch,
                     _ => rustkit_css::AlignItems::Stretch,
                 };
@@ -821,7 +823,7 @@ impl layout_ctx::LayoutCtx {
                     "flex-start" | "start" => rustkit_css::AlignSelf::FlexStart,
                     "flex-end" | "end" => rustkit_css::AlignSelf::FlexEnd,
                     "center" => rustkit_css::AlignSelf::Center,
-                    "baseline" => rustkit_css::AlignSelf::Baseline,
+                    "baseline" | "first baseline" | "last baseline" => rustkit_css::AlignSelf::Baseline,
                     "stretch" => rustkit_css::AlignSelf::Stretch,
                     _ => rustkit_css::AlignSelf::Auto,
                 };
