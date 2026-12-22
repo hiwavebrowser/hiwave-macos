@@ -16,7 +16,8 @@ use super::*;
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 
@@ -175,6 +176,29 @@ fn text_is_on_the_windows_clipboard_with_windows_line_ends_and_comes_back_withou
         assert_eq!(clipboard.read_text().as_deref(), Some("from\nelsewhere"));
         set_raw(None);
         assert_eq!(clipboard.read_text(), None);
+    });
+}
+
+/// What another program copied may be on the clipboard in several forms (text, a picture, markup).
+/// Copying text replaces all of it: none of the old forms stays beside the new text.
+#[test]
+fn copying_replaces_everything_that_was_on_the_clipboard() {
+    with_the_clipboard(|| {
+        // SAFETY: the name is a zero-ended constant.
+        let other = unsafe { RegisterClipboardFormatW(windows::core::w!("HiWave clipboard test")) };
+        assert_ne!(other, 0, "a format of the test's own");
+        assert!(opened(), "the clipboard opens");
+        // SAFETY: the clipboard is open on this thread; the memory is the clipboard's once it is set.
+        unsafe {
+            let _ = EmptyClipboard();
+            let memory = GlobalAlloc(GMEM_MOVEABLE, 4).expect("memory");
+            SetClipboardData(other, HANDLE(memory.0)).expect("the clipboard takes the other form");
+            let _ = CloseClipboard();
+        }
+        assert!(raw().1, "something that is not text is on the clipboard");
+        let engine = Engine::new_page(config(), None, Arc::new(AtomicU64::new(0))).expect("engine");
+        engine.clipboard().write_text("new");
+        assert_eq!(raw(), (Some("new".to_string()), false), "only the new text is left");
     });
 }
 
