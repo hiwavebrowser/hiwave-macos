@@ -1450,6 +1450,10 @@ impl Drop for FetchTrace {
 }
 
 #[cfg(test)]
+#[path = "same_site_recording_tests.rs"]
+mod same_site_recording_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
