@@ -39,6 +39,7 @@ jobs:
   # GitHub counts a skipped job as passed, so this job fails the draft's run: it can never stand for a checked PR.
   # Marking the PR ready starts a new run, where this job is skipped and the real ones run.
   draft-not-checked:
+    name: "draft: checks not run"
     if: github.event_name == 'pull_request' && github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -68,6 +69,8 @@ jobs:
   #      without a PR: this is the rollback);
   #   2. the run is not a pull request, or it is one whose head repository is
   #      this repository (never a fork).
+  # f1-test-compile has a switch of its own, AFTERMATH_COMPILE (2026-12-21), with the same condition 2: it can move
+  # to the self-hosted runner without the heavy suites. AFTERMATH_RUNNER does not move it.
   # Which of the routed jobs run on a given event is still decided by each
   # job's own `if` (four run on batch PRs only, batch-level CI).
   #
@@ -131,7 +134,7 @@ jobs:
     # TIP-REPORT: not on develop pushes, where develop-compile.yml already compiles every landing.
     # DRAFT-CI: nor on drafts (see draft-not-checked).
     if: (github.event_name != 'push' || github.ref != 'refs/heads/develop') && !github.event.pull_request.draft
-    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
+    runs-on: ${{ (vars.AFTERMATH_COMPILE == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     # 45, not 25: successful runs took 9-22 min over the last 30 (cold caches,
     # loaded runners) and #1554's head was killed at 25 while compiling (2026-12-01).
     timeout-minutes: 45

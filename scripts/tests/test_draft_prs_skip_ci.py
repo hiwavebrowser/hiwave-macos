@@ -60,6 +60,7 @@ def test_a_drafts_run_fails_and_only_a_drafts():
     assert _runs(job, "pull_request", draft=True)
     for event, draft in (("pull_request", False), ("push", None), ("schedule", None), ("workflow_dispatch", None)):
         assert not _runs(job, event, draft=draft), (event, draft)
+    assert job["name"] == "draft: checks not run"
     assert not job.get("continue-on-error")
     assert len(job["steps"]) == 1 and job["steps"][0]["run"].rstrip().endswith("exit 1")
     assert not job["steps"][0].get("continue-on-error")
