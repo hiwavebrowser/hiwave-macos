@@ -30,6 +30,14 @@ impl SliceString {
     pub(crate) unsafe fn new(owned: &JsString, start: usize, end: usize) -> Self {
         // SAFETY: invariant stated for this whole function.
         let inner = unsafe { owned.as_str().get_unchecked(start..end) };
+        // HIWAVE PATCH (slice-chain): a slice of a slice holds the string the first one was cut
+        // from, which is never a slice, so slices do not chain.
+        let owned = if owned.kind() == JsStringKind::Slice {
+            // SAFETY: the kind was just checked.
+            unsafe { owned.as_inner::<Self>() }.owned()
+        } else {
+            owned
+        };
         SliceString {
             vtable: JsStringVTable {
                 clone: slice_clone,

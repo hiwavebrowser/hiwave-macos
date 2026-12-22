@@ -7,7 +7,7 @@
 //!
 //! Runs in: `cargo test -p rustkit-js --test work_counters` (the rustkit-js suite, gate stage 1).
 
-use rustkit_js::{bytecode_ops, vm_stats_report, JsRuntime};
+use rustkit_js::{bytecode_ops, string_join_bytes, vm_stats_report, JsRuntime};
 
 fn ops_for(rt: &mut JsRuntime, n: u32) -> u64 {
     let before = bytecode_ops().expect("counting is on");
@@ -32,5 +32,8 @@ fn bytecode_ops_count_the_same_work_the_same() {
     // Each iteration is a compare, an add, an increment and a jump at least.
     assert!(a >= 3_000, "1,000 iterations counted only {a} ops");
     assert!(c >= a + 3_000, "twice the iterations counted {c} against {a}");
+    let before = string_join_bytes().expect("counting is on").0;
+    rt.evaluate_script("var ab = 'ab', cde = 'cde'; ab + cde;").unwrap();
+    assert_eq!(string_join_bytes().unwrap().0 - before, 5, "a join of five one-byte characters");
     assert_eq!(vm_stats_report(), "", "the work counters must not turn on the vm-stats report");
 }

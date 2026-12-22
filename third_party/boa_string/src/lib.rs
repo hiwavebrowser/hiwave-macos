@@ -20,6 +20,7 @@ mod iter;
 mod str;
 mod r#type;
 mod vtable;
+mod work; // HIWAVE PATCH (concat-work)
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,7 @@ pub use crate::{
     common::StaticJsStrings,
     iter::Iter,
     str::{JsStr, JsStrVariant},
+    work::{ConcatWork, LONG_RESULT, concat_work, count_concat_work},
 };
 use std::marker::PhantomData;
 use std::{borrow::Cow, mem::ManuallyDrop};
@@ -645,6 +647,7 @@ impl JsString {
             }
             full_count = sum;
         }
+        work::joined(strings, full_count, if latin1_encoding { 1 } else { 2 });
 
         let (ptr, data_offset) = if latin1_encoding {
             let p = SequenceString::<Latin1>::allocate(full_count);

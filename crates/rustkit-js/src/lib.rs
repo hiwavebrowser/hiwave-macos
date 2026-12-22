@@ -241,6 +241,20 @@ pub fn bytecode_ops() -> Option<u64> {
     None
 }
 
+/// What joining strings has copied on this thread, wrapping: `(bytes copied, of those the bytes of
+/// the longest piece of results of 256 code units or more)`, with `RUSTKIT_WORK_COUNTERS=1`; `None`
+/// with the counters off. HIWAVE PATCH (concat-work) in Boa.
+#[cfg(feature = "boa")]
+pub fn string_join_bytes() -> Option<(u64, u64)> {
+    boa_engine::vm_stats::concat_work().map(|w| (w.copied_bytes, w.recopied_bytes))
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
+pub fn string_join_bytes() -> Option<(u64, u64)> {
+    None
+}
+
 /// P4 work counters part 2: the garbage collector's work on one thread so far, wrapping (take the
 /// difference of two readings with [`GcWork::since`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
