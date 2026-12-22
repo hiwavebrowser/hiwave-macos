@@ -2695,6 +2695,32 @@ mod tests {
         assert!((canvas[3] - 1.0).abs() < 0.02, "{canvas:?}");
     }
 
+    /// No frame between two dark pages is white: the window clears to the
+    /// commit's canvas colour before the page's list is drawn over it.
+    #[test]
+    fn no_frame_from_one_dark_page_to_the_next_has_a_white_canvas() {
+        let page = page();
+        let dark = "<!doctype html><style>html{background:#112233}body{color:#eee}</style><body><p>x</p>";
+        let mut frames = Vec::new();
+        for _ in 0..2 {
+            let mut loaded = page.load_html(dark);
+            assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+            let events = poll_until(&page, Duration::from_secs(5), |events| {
+                events.iter().any(|event| matches!(event, PageEvent::Commit(_)))
+            });
+            frames.extend(events.iter().filter_map(|event| match event {
+                PageEvent::Commit(commit) => Some((commit.list.is_some(), commit.canvas)),
+                _ => None,
+            }));
+        }
+        assert!(frames.len() >= 2, "{frames:?}");
+        // The blank view before any page is the only white one.
+        let first = frames.iter().position(|(list, _)| *list).expect("a painted frame");
+        for (_, canvas) in &frames[first..] {
+            assert!(canvas[0] < 0.1 && canvas[1] < 0.2 && canvas[2] < 0.3, "{frames:?}");
+        }
+    }
+
     /// The panel's network read, through the routing the window uses.
     fn read_network(page: &ContentThread, budget: Duration) -> Option<crate::DevtoolsNetwork> {
         let mut rx = page.devtools_ask(crate::DevtoolsQuery::Network);

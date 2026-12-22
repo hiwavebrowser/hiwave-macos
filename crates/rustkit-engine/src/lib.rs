@@ -5353,6 +5353,10 @@ mod page_script_tests;
 
 
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_background_tests.rs"]
+mod canvas_background_tests;
+
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;

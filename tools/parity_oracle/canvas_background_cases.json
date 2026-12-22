@@ -1,0 +1,386 @@
+{
+ "oracle": "",
+ "source": "What the canvas is painted with: pixels at three points of a 400x300 page, in a light system. chrome is written by canvas_background_log.mjs --write.",
+ "cases": [
+  {
+   "name": "html's colour, short page",
+   "html": "<!doctype html><html><style>html{background:#101418}body{margin:0;color:#e6e9ec}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "html's colour, long page",
+   "html": "<!doctype html><html><style>html{background:#101418}body{margin:0;color:#e6e9ec}</style><body><div style='height:900px'></div>",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "html's colour, scrolled to the end",
+   "html": "<!doctype html><html><style>html{background:#101418}body{margin:0;color:#e6e9ec}</style><body><div style='height:900px'></div>",
+   "scroll": 9999,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "html's colour under color-scheme dark",
+   "html": "<!doctype html><html><style>:root{color-scheme:dark}html{background:#101418}body{margin:0;color:#e6e9ec}</style><body><div style='height:900px'></div>",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "html's colour, body with margins",
+   "html": "<!doctype html><html><style>html{background:#101418}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "body's colour",
+   "html": "<!doctype html><html><style>body{background:#101418;margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "body's colour over html's",
+   "html": "<!doctype html><html><style>html{background:#101418}body{background:#204060;margin:20px;height:100px}</style><body>",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "html's gradient",
+   "html": "<!doctype html><html><style>html{background:linear-gradient(#101418,#101418)}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "html's gradient over a body colour",
+   "html": "<!doctype html><html><style>html{background:linear-gradient(#101418,#101418)}body{margin:0;background:#204060;height:100px}</style><body>",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "body's gradient",
+   "html": "<!doctype html><html><style>body{margin:0;background:linear-gradient(#101418,#101418)}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "neither",
+   "html": "<!doctype html><html><style>body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "a transparent body over a white html",
+   "html": "<!doctype html><html><style>html{background:#fff}body{margin:0;background:transparent}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "a variable on the root",
+   "html": "<!doctype html><html><style>:root{--bg:#101418}html{background:var(--bg)}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "a dark class on html",
+   "html": "<!doctype html><html class=dark><style>html.dark{background:#101418}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "body shorter than the page",
+   "html": "<!doctype html><html><style>html{background:#101418}body{margin:0;height:50px}</style><body>",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "color-scheme: dark and no background",
+   "html": "<!doctype html><html><style>:root{color-scheme:dark}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "color-scheme: light dark and no background",
+   "html": "<!doctype html><html><style>:root{color-scheme:light dark}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "color-scheme: dark light and no background",
+   "html": "<!doctype html><html><style>:root{color-scheme:dark light}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  },
+  {
+   "name": "color-scheme: only dark and no background",
+   "html": "<!doctype html><html><style>:root{color-scheme:only dark}body{margin:0}</style><body>x",
+   "scroll": 0,
+   "points": [
+    [
+     5,
+     5
+    ],
+    [
+     200,
+     150
+    ],
+    [
+     395,
+     295
+    ]
+   ],
+   "chrome": []
+  }
+ ]
+}

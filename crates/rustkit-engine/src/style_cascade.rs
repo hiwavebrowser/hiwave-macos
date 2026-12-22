@@ -186,7 +186,8 @@ impl layout_ctx::LayoutCtx {
             }
             "body" => {
                 style.display = rustkit_css::Display::Block;
-                style.background_color = rustkit_css::Color::WHITE;
+                // No background: the canvas is what is white (`FrameCommit::canvas`),
+                // and a body that paints white hides the one `html` gives it.
                 style.margin_top = rustkit_css::Length::Px(8.0);
                 style.margin_right = rustkit_css::Length::Px(8.0);
                 style.margin_bottom = rustkit_css::Length::Px(8.0);

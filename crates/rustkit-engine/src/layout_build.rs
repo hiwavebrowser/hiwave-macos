@@ -1938,13 +1938,15 @@ impl layout_ctx::LayoutCtx {
             // background only over its content height and left the rest of
             // the viewport white — invisible on the 26 campaign pages (all
             // viewport-filling), 52% of the frame on holdout-flex-toolbar.
-            let html_bg = html_style
-                .as_ref()
-                .map(|s| s.background_color)
-                .unwrap_or(rustkit_css::Color::TRANSPARENT);
+            // An image counts as a background too, gradient or `url()`.
+            let html_background = html_style.as_ref().filter(|s| {
+                s.background_color.a > 0.0 || s.background_gradient.is_some() || !s.background_layers.is_empty()
+            });
             let mut body_box = body_box;
-            if html_bg.a > 0.0 {
-                root_box.style.background_color = html_bg;
+            if let Some(html) = html_background {
+                root_box.style.background_color = html.background_color;
+                root_box.style.background_gradient = html.background_gradient.clone();
+                root_box.style.background_layers = html.background_layers.clone();
             } else {
                 // Port-back of Athena's #18 refinement: TRANSFER the
                 // background (color + gradient) to the canvas and clear it
