@@ -317,7 +317,7 @@ impl Engine {
         style.display = rustkit_css::Display::Block;
         lists::summary_style(&mut style, details.list_hints.details_open == Some(true));
         let mut summary = LayoutBox::new(BoxType::Block, style.clone());
-        Self::add_list_marker(&mut summary, None);
+        layout_ctx::LayoutCtx::add_list_marker(&mut summary, None);
         summary
             .children
             .push(LayoutBox::new(BoxType::Text("Details".to_string()), style));

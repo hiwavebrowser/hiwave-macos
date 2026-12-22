@@ -34,7 +34,7 @@ fn painted(html: &str) -> Vec<DisplayCommand> {
     let document = Rc::new(Document::parse_html(html).expect("parse"));
     let mut layout = engine.build_layout_from_document(&document, &[]);
     layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
-    DisplayList::build(&layout).commands
+    DisplayList::build(&layout).commands.to_vec()
 }
 
 fn list(style: &str, items: &str) -> Vec<DisplayCommand> {
