@@ -267,3 +267,147 @@ fn equal_shapes_mean_equal_objects() {
     }
     assert!(swept > 1_000 && table.len() < 5_000, "{swept} freed, {} left", table.len());
 }
+
+fn properties(table: &ShapeTable, shape: ShapeId) -> Vec<(PropertyKey, SlotIndex, Attributes)> {
+    table.properties(shape).map(|(key, property)| (key, property.slot, property.attributes)).collect()
+}
+
+#[test]
+fn a_dictionary_starts_as_a_copy_that_one_object_owns() {
+    let mut table = ShapeTable::new();
+    let root = table.root(Root { proto: Some(ProtoId(4)), class: 3, inline_slots: 2 });
+    let shape = grow(&mut table, root, [5, 6, 7, 8]);
+    let shape = table.reconfigure(shape, key(6), READ_ONLY);
+    let shape = table.prevent_extensions(shape);
+    let (a, b) = (table.to_dictionary(shape), table.to_dictionary(shape));
+    assert!(a != shape && b != shape && a != b, "one each");
+    assert!(table.is_dictionary(a) && !table.is_dictionary(shape));
+    assert_eq!(table.to_dictionary(a), a);
+    assert_eq!(properties(&table, a), properties(&table, shape));
+    assert_eq!((table.proto(a), table.class(a), table.is_extensible(a)), (Some(ProtoId(4)), 3, false));
+    assert_eq!((table.property_count(a), table.overflow_capacity(a)), (4, 4));
+    assert_eq!(table.lookup(a, key(6)), table.lookup(shape, key(6)));
+    assert_eq!(table.lookup(a, key(9)), None);
+}
+
+#[test]
+fn a_dictionary_changes_in_place_and_its_slots_stay_where_they_are() {
+    let mut table = ShapeTable::new();
+    let root = table.root(Root { inline_slots: 2, ..PLAIN });
+    let shape = grow(&mut table, root, [1, 2, 3, 4]);
+    let (dictionary, other) = (table.to_dictionary(shape), table.to_dictionary(shape));
+    let slot = |table: &ShapeTable, k| table.lookup(dictionary, key(k)).map(|property| property.slot);
+    assert_eq!(table.remove(dictionary, key(2)), Some(dictionary));
+    assert_eq!(keys(&table, dictionary), [key(1), key(3), key(4)]);
+    let slots = [SlotIndex::inline(0), SlotIndex::overflow(0), SlotIndex::overflow(1)];
+    assert_eq!([1, 3, 4].map(|k| slot(&table, k).unwrap()), slots);
+    // The next key takes the slot that was freed, and comes last in the order.
+    let added = table.add(dictionary, key(9), READ_ONLY).unwrap();
+    assert_eq!(added, Added { to: dictionary, slot: SlotIndex::inline(1), grows: false });
+    assert_eq!(keys(&table, dictionary), [key(1), key(3), key(4), key(9)]);
+    assert_eq!(table.lookup(dictionary, key(9)).unwrap().attributes, READ_ONLY);
+    assert_eq!(table.reconfigure(dictionary, key(3), READ_ONLY), dictionary);
+    assert_eq!(table.lookup(dictionary, key(3)).unwrap().attributes, READ_ONLY);
+    assert_eq!(slot(&table, 3), Some(SlotIndex::overflow(0)));
+    assert_eq!(table.set_proto(dictionary, Some(ProtoId(2))), dictionary);
+    assert_eq!(table.prevent_extensions(dictionary), dictionary);
+    assert_eq!((table.proto(dictionary), table.is_extensible(dictionary)), (Some(ProtoId(2)), false));
+    // Nothing else saw any of it.
+    for untouched in [shape, other] {
+        assert_eq!(keys(&table, untouched), [key(1), key(2), key(3), key(4)]);
+        assert_eq!((table.proto(untouched), table.is_extensible(untouched)), (None, true));
+        assert_eq!(table.lookup(untouched, key(3)).unwrap().attributes, DATA);
+    }
+}
+
+#[test]
+fn a_dictionary_has_no_limit_and_its_array_never_shrinks() {
+    let mut table = ShapeTable::new();
+    let root = table.root(PLAIN);
+    let full = grow(&mut table, root, 0..MAX_PROPERTIES);
+    let dictionary = table.to_dictionary(full);
+    let before = table.len();
+    let mut grew = Vec::new();
+    for k in MAX_PROPERTIES..3000 {
+        let added = table.add(dictionary, key(k), DATA).unwrap();
+        assert_eq!((added.to, added.slot), (dictionary, SlotIndex::overflow(k - 4)));
+        if added.grows {
+            grew.push((k, table.overflow_capacity(dictionary)));
+        }
+    }
+    assert_eq!(grew, [(1028, 2048), (2052, 4096)]);
+    assert_eq!((table.len(), table.property_count(dictionary)), (before, 3000));
+    for k in 0..2990 {
+        assert_eq!(table.remove(dictionary, key(k)), Some(dictionary));
+    }
+    assert_eq!((table.property_count(dictionary), table.overflow_capacity(dictionary)), (10, 4096));
+    assert_eq!(keys(&table, dictionary), (2990..3000).map(key).collect::<Vec<_>>());
+    assert_eq!(table.lookup(dictionary, key(2995)).unwrap().slot, SlotIndex::overflow(2991));
+    assert_eq!(table.lookup(dictionary, key(5)), None);
+}
+
+#[test]
+fn a_sweep_frees_a_dead_dictionary_and_keeps_the_root_it_was_copied_from() {
+    let mut table = ShapeTable::new();
+    let root = table.root(PLAIN);
+    let one = grow(&mut table, root, [1]);
+    let two = grow(&mut table, one, [2]);
+    let (dead, live) = (table.to_dictionary(root), table.to_dictionary(two));
+    table.add(live, key(3), DATA).unwrap();
+    // The live dictionary needs nothing but itself: the shapes it was copied from can go.
+    let mut freed = table.sweep(|id| id == live || id == root);
+    freed.sort();
+    let mut expected = vec![one, two, dead];
+    expected.sort();
+    assert_eq!(freed, expected);
+    assert_eq!(keys(&table, live), [key(1), key(2), key(3)]);
+    // The dead dictionary had the root's description, and the root is still the root.
+    assert_eq!((table.root(PLAIN), table.len()), (root, 2));
+    assert_eq!(table.sweep(|_| false).len(), 2);
+}
+
+/// Random work on one dictionary against a list: order, attributes, and a slot that is a key's own from the time it
+/// is added until it is deleted.
+#[test]
+fn a_dictionary_matches_a_model() {
+    let mut table = ShapeTable::new();
+    let root = table.root(Root { inline_slots: 3, ..PLAIN });
+    let dictionary = table.to_dictionary(root);
+    let mut model: Vec<(PropertyKey, SlotIndex, Attributes)> = Vec::new();
+    let mut random = Random(7);
+    let mut most = 0;
+    for round in 0..30_000 {
+        // Mostly adding for a while, then mostly deleting, so the list grows long and empties again.
+        let adding = if round / 3000 % 2 == 0 { 7 } else { 3 };
+        let k = key(random.below(400));
+        let place = model.iter().position(|entry| entry.0 == k);
+        match (random.below(10), place) {
+            (n, None) if n < adding => {
+                let attributes = if random.below(2) == 0 { DATA } else { READ_ONLY };
+                let added = table.add(dictionary, k, attributes).unwrap();
+                assert!(model.iter().all(|entry| entry.1 != added.slot), "round {round}: the slot is in use");
+                model.push((k, added.slot, attributes));
+            }
+            (n, Some(place)) if n >= adding => {
+                assert_eq!(table.remove(dictionary, k), Some(dictionary));
+                model.remove(place);
+            }
+            (_, Some(place)) => {
+                let attributes = if model[place].2 == DATA { READ_ONLY } else { DATA };
+                assert_eq!(table.reconfigure(dictionary, k, attributes), dictionary);
+                model[place].2 = attributes;
+            }
+            _ => {}
+        }
+        most = most.max(model.len());
+        assert_eq!(table.property_count(dictionary) as usize, model.len());
+        let found = table.lookup(dictionary, k).map(|property| (property.slot, property.attributes));
+        assert_eq!(found, model.iter().find(|entry| entry.0 == k).map(|entry| (entry.1, entry.2)));
+        if round % 97 == 0 {
+            assert_eq!(properties(&table, dictionary), model, "round {round}");
+            // Slots are reused, so the array is never asked to be longer than the most keys there were at once.
+            assert!(table.overflow_capacity(dictionary) as usize <= most.next_power_of_two().max(4));
+        }
+    }
+    assert!(most > 200, "{most}");
+}

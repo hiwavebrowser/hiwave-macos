@@ -163,7 +163,7 @@ impl Objects {
     /// Removes an own property and lets go of its value. It does not ask whether the property is configurable.
     pub fn delete_own(&self, scope: &Scope<Value>, object: Local, key: PropertyKey) -> Deleted {
         let shape = self.shape(scope, object);
-        let shapes = self.shapes.borrow();
+        let mut shapes = self.shapes.borrow_mut();
         let Some(property) = shapes.lookup(shape, key) else { return Deleted::Absent };
         let Some(parent) = shapes.remove(shape, key) else { return Deleted::NeedsDictionary };
         self.with_slot(scope, object, property.slot, |scope, holder, index| {

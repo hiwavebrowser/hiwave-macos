@@ -164,8 +164,6 @@ fn deleting_the_newest_key_steps_back_and_lets_go_of_the_value() {
     // Five objects and one overflow array of four.
     assert_eq!(heap.used_bytes(), 5 * 48 + 48);
     assert_eq!(objects.delete_own(&scope, object, key(9)), Deleted::Absent);
-    assert_eq!(objects.delete_own(&scope, object, key(1)), Deleted::NeedsDictionary);
-    assert_eq!((objects.shape(&scope, object), get(&objects, &scope, object, 1).is_some()), (shapes[4], true));
     for k in (0..4).rev() {
         assert_eq!(objects.delete_own(&scope, object, key(k)), Deleted::Removed);
         assert_eq!((objects.shape(&scope, object), get(&objects, &scope, object, k)), (shapes[k as usize], None));
@@ -244,16 +242,101 @@ fn an_object_that_takes_no_new_keys_still_takes_new_values() {
 }
 
 #[test]
-fn a_key_too_many_is_refused_and_the_object_is_as_it_was() {
+fn deleting_an_older_key_makes_the_object_a_dictionary() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let (object, other) = (objects.create(&scope, PLAIN).unwrap(), objects.create(&scope, PLAIN).unwrap());
+    for object in [object, other] {
+        (0..6).for_each(|k| set(&objects, &scope, object, k, k + 10));
+    }
+    let shared = objects.shape(&scope, other);
+    assert_eq!(objects.delete_own(&scope, object, key(1)), Deleted::Removed);
+    assert_eq!(objects.delete_own(&scope, object, key(3)), Deleted::Removed);
+    let shape = objects.shape(&scope, object);
+    assert!(objects.shapes().is_dictionary(shape) && !objects.shapes().is_dictionary(shared));
+    assert_eq!(objects.shape(&scope, other), shared, "the other object is as it was");
+    let values =
+        |object| (0..7).map(|k| get(&objects, &scope, object, k).and_then(Value::as_int32)).collect::<Vec<_>>();
+    assert_eq!(values(object), [Some(10), None, Some(12), None, Some(14), Some(15), None]);
+    assert_eq!(values(other), [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), None]);
+    // New keys go last in the order, into the slots that were freed: the array does not grow.
+    let allocations = heap.counters().allocations;
+    set(&objects, &scope, object, 6, 16);
+    set(&objects, &scope, object, 1, 99);
+    set(&objects, &scope, object, 4, 44);
+    assert_eq!((objects.shape(&scope, object), heap.counters().allocations), (shape, allocations));
+    let keys: Vec<_> = objects.own_keys(&scope, object).into_iter().map(|(key, _)| key).collect();
+    assert_eq!(keys, [0, 2, 4, 5, 6, 1].map(key));
+    assert_eq!(values(object), [Some(10), Some(99), Some(12), None, Some(44), Some(15), Some(16)]);
+    assert_eq!(values(other), [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), None]);
+    objects.prevent_extensions(&scope, object);
+    objects.set_proto(&scope, object, Some(ProtoId(6)));
+    let three = scope.immediate(int(3));
+    assert_eq!(objects.define_own(&scope, object, key(3), DATA, three), Err(DefineError::NotExtensible));
+    objects.define_own(&scope, object, key(0), READ_ONLY, three).unwrap();
+    assert_eq!(objects.own_keys(&scope, object)[0], (key(0), READ_ONLY));
+    assert_eq!((objects.shape(&scope, object), objects.shapes().proto(shape)), (shape, Some(ProtoId(6))));
+    heap.collect();
+    assert_eq!(values(object), [Some(3), Some(99), Some(12), None, Some(44), Some(15), Some(16)]);
+}
+
+#[test]
+fn a_value_deleted_from_a_dictionary_is_garbage() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let object = objects.create(&scope, PLAIN).unwrap();
+    for k in 0..4 {
+        let inner = scope.child();
+        let value = objects.create(&inner, PLAIN).unwrap();
+        objects.define_own(&inner, object, key(k), DATA, value).unwrap();
+    }
+    for (k, left) in [(1, 3), (2, 2), (0, 1), (3, 0)] {
+        assert_eq!(objects.delete_own(&scope, object, key(k)), Deleted::Removed);
+        heap.collect();
+        assert_eq!(heap.used_bytes(), (left + 1) * 48 + 48, "after key {k}");
+    }
+    assert_eq!(objects.own_keys(&scope, object), []);
+}
+
+#[test]
+fn an_object_with_too_many_keys_for_a_shape_becomes_a_dictionary() {
     let heap = Heap::new(Config { nursery_bytes: 1 << 16, ..Config::default() });
     let objects = Objects::new();
     let scope = heap.scope();
     let object = objects.create(&scope, PLAIN).unwrap();
     (0..sg_object::MAX_PROPERTIES).for_each(|k| set(&objects, &scope, object, k, k));
-    let (shape, value) = (objects.shape(&scope, object), scope.immediate(int(0)));
-    assert_eq!(objects.define_own(&scope, object, key(5000), DATA, value), Err(DefineError::NeedsDictionary));
-    assert_eq!((objects.shape(&scope, object), get(&objects, &scope, object, 5000)), (shape, None));
-    assert_eq!(get(&objects, &scope, object, 1023), Some(int(1023)));
+    assert!(!objects.shapes().is_dictionary(objects.shape(&scope, object)));
+    (sg_object::MAX_PROPERTIES..3000).for_each(|k| set(&objects, &scope, object, k, k));
+    assert!(objects.shapes().is_dictionary(objects.shape(&scope, object)));
+    heap.collect();
+    (0..3000).for_each(|k| assert_eq!(get(&objects, &scope, object, k), Some(int(k))));
+    assert_eq!((objects.own_keys(&scope, object).len(), objects.overflow_len(&scope, object)), (3000, 4096));
+}
+
+#[test]
+fn running_out_of_memory_while_a_dictionary_grows_leaves_it_whole() {
+    let heap = Heap::new(Config { nursery_bytes: 4096, max_old_bytes: 600 << 10, ..Config::default() });
+    let objects = Objects::new();
+    let scope = heap.scope();
+    let object = objects.create(&scope, PLAIN).unwrap();
+    let value = scope.immediate(int(1));
+    let mut k = 0;
+    let error = loop {
+        match objects.define_own(&scope, object, key(k), DATA, value) {
+            Ok(_) => k += 1,
+            Err(error) => break error,
+        }
+        assert!(k < 1 << 20, "nothing stopped it");
+    };
+    assert_eq!(error, DefineError::OutOfMemory);
+    let shape = objects.shape(&scope, object);
+    assert!(objects.shapes().is_dictionary(shape) && objects.shapes().property_count(shape) == k);
+    assert_eq!((get(&objects, &scope, object, k), get(&objects, &scope, object, k - 1)), (None, Some(int(1))));
+    assert_eq!(objects.own_keys(&scope, object).last(), Some(&(key(k - 1), DATA)));
+    // It is still an object that works: a key can go and another can come in its place.
+    assert_eq!(objects.delete_own(&scope, object, key(0)), Deleted::Removed);
+    set(&objects, &scope, object, k, 2);
+    assert_eq!((get(&objects, &scope, object, k), get(&objects, &scope, object, 0)), (Some(int(2)), None));
 }
 
 #[test]
@@ -342,6 +425,7 @@ fn objects_match_a_model_through_random_work() {
     let mut model: Vec<Vec<(u32, u32, Attributes)>> = vec![Vec::new(); 6];
     // How each object's shape was made: whether the step added the key, the key, its attributes.
     let mut steps: Vec<Vec<(bool, u32, Attributes)>> = vec![Vec::new(); 6];
+    let mut dictionary = [false; 6];
     let rounds = if cfg!(miri) { 300 } else { 20_000 };
     for round in 0..rounds {
         let which = random(6) as usize;
@@ -368,16 +452,14 @@ fn objects_match_a_model_through_random_work() {
                 }
             }
             6..=8 => {
-                // Only the last step can be undone, and only if it added this key.
-                let expected = match place {
-                    None => Deleted::Absent,
-                    Some(_) if steps[which].last().is_some_and(|step| step.0 && step.1 == k) => Deleted::Removed,
-                    Some(_) => Deleted::NeedsDictionary,
-                };
+                // Deleting anything but the key the last step added makes a dictionary, for good.
+                let newest = steps[which].last().is_some_and(|step| step.0 && step.1 == k);
+                let expected = if place.is_some() { Deleted::Removed } else { Deleted::Absent };
                 assert_eq!(objects.delete_own(&scope, object, key(k)), expected, "round {round}");
-                if expected == Deleted::Removed {
+                if let Some(place) = place {
+                    entries.remove(place);
                     steps[which].pop();
-                    entries.pop();
+                    dictionary[which] |= !newest;
                 }
             }
             _ if round % 50 == 0 => {
@@ -387,17 +469,41 @@ fn objects_match_a_model_through_random_work() {
             _ => {}
         }
         let inner = scope.child();
+        let shape = objects.shape(&inner, object);
+        assert_eq!(objects.shapes().is_dictionary(shape), dictionary[which], "round {round}");
         let keys: Vec<_> = objects.own_keys(&inner, object);
         assert_eq!(keys, entries.iter().map(|&(k, _, a)| (key(k), a)).collect::<Vec<_>>(), "round {round}");
         for &(k, value, _) in entries.iter() {
             assert_eq!(get(&objects, &inner, object, k), Some(int(value)), "round {round} key {k}");
         }
     }
-    // Two objects with one history have one shape, whatever happened to the table between.
-    let twin = objects.create(&scope, Root { inline_slots: 0, ..PLAIN }).unwrap();
-    let zero = scope.immediate(int(0));
-    for &(_, k, attributes) in &steps[0] {
-        objects.define_own(&scope, twin, key(k), attributes, zero).unwrap();
+    assert_eq!(dictionary, [true; 6]);
+}
+
+#[test]
+fn a_sweep_frees_a_dead_objects_dictionary() {
+    let heap = Heap::new(Config { nursery_bytes: 4096, ..Config::default() });
+    let objects = Objects::new();
+    let scope = heap.scope();
+    fn make<'s>(objects: &Objects, scope: &'s Scope<Value>) -> Local<'s> {
+        let object = objects.create(scope, PLAIN).unwrap();
+        (0..3).for_each(|k| set(objects, scope, object, k, k));
+        objects.delete_own(scope, object, key(0));
+        object
     }
-    assert_eq!(objects.shape(&scope, twin), objects.shape(&scope, made[0]));
+    let kept = make(&objects, &scope);
+    let dead = {
+        let inner = scope.child();
+        let dead = make(&objects, &inner);
+        objects.shape(&inner, dead)
+    };
+    heap.collect();
+    // The dead dictionary, and the three shapes both objects grew through: no object has those now.
+    let freed = objects.sweep_shapes(&heap);
+    assert!(freed.len() == 4 && freed.contains(&dead), "{freed:?}");
+    assert_eq!((get(&objects, &scope, kept, 1), get(&objects, &scope, kept, 0)), (Some(int(1)), None));
+    let again = objects.create(&scope, PLAIN).unwrap();
+    assert!(!objects.shapes().is_dictionary(objects.shape(&scope, again)), "the root is still a root");
+    set(&objects, &scope, again, 5, 5);
+    assert_eq!(get(&objects, &scope, kept, 5), None);
 }

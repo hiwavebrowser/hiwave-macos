@@ -353,9 +353,22 @@ impl ShapeTable {
         self.child(id, Step::PreventExtensions, |parent| Shape { extensible: false, ..parent.copy() })
     }
 
+    /// A dictionary with this shape's properties, for one object alone. A dictionary changes in place: `add`,
+    /// `reconfigure`, `set_proto`, `prevent_extensions` and `remove` all answer with the id they were given. So its
+    /// id says nothing about its keys, and a cache must never remember one. Deleting a key leaves the other keys'
+    /// slots alone; a later key takes the free slot. A dictionary of a dictionary is itself.
+    pub fn to_dictionary(&mut self, id: ShapeId) -> ShapeId {
+        id
+    }
+
+    pub fn is_dictionary(&self, id: ShapeId) -> bool {
+        let _ = id;
+        false
+    }
+
     /// The shape after deleting `key`, if adding it was the shape's last step; otherwise `None`, and the object must
     /// become a dictionary. Panics if the shape lacks the key.
-    pub fn remove(&self, id: ShapeId, key: PropertyKey) -> Option<ShapeId> {
+    pub fn remove(&mut self, id: ShapeId, key: PropertyKey) -> Option<ShapeId> {
         assert!(self.lookup(id, key).is_some(), "the shape has this key");
         match self.get(id).made {
             Some((parent, Step::Add(added, _))) if added == key => Some(parent),
