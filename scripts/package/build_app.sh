@@ -7,7 +7,8 @@
 # (Info.plist, icon, licences, SOURCE), signs it, checks it (scripts/package/bundle.py check) and
 # makes HiWave-<version>-arm64.dmg. It never uploads or publishes anything. The version is the
 # workspace's Cargo version; the About page also shows the commit (HIWAVE_BUILD_COMMIT).
-# It refuses a checkout with uncommitted changes: SOURCE names the commit the build is from.
+# It refuses a checkout with uncommitted changes or untracked files: SOURCE names the commit the build
+# is from. Any branch builds the same way: check it out clean (a worktree) and run this there.
 #
 # Signing is ad-hoc unless these are set in the environment (never commit an identity or team id):
 #   HIWAVE_SIGN_IDENTITY   a "Developer ID Application: ..." identity in the keychain: signs the app
@@ -35,15 +36,35 @@ mkdir -p "$TARGET_DIR"
 TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 OUT=${OUT:-$TARGET_DIR/package}
 
+# Untracked files count too (ignored ones, such as target/, do not): SOURCE names the commit.
+# First, so it answers the same on any machine (the test runs on Linux CI too).
+if [ -n "$(git -C "$REPO" status --porcelain)" ]; then
+  echo "the checkout has uncommitted changes or untracked files: build from a commit" >&2; exit 2
+fi
+
 [ "$(uname -s)" = Darwin ] || { echo "build_app.sh builds a macOS app: run it on a Mac" >&2; exit 2; }
 [ "$(uname -m)" = arm64 ] || { echo "build_app.sh builds for arm64: run it on an Apple silicon Mac" >&2; exit 2; }
 if [ -n "${HIWAVE_NOTARY_PROFILE:-}" ] && [ -z "${HIWAVE_SIGN_IDENTITY:-}" ]; then
   echo "HIWAVE_NOTARY_PROFILE needs HIWAVE_SIGN_IDENTITY: an ad-hoc signature cannot be notarized" >&2; exit 2
 fi
 
-if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then
-  echo "the checkout has uncommitted changes: build from a commit" >&2; exit 2
-fi
+# An interrupt (Ctrl-C, a lane deadline's SIGTERM) or a failure leaves no mounted DMG, staging folder
+# or half-written DMG behind. Each name is set while its step runs and cleared once it is done.
+MNT="" STAGE="" ICONSET="" DMG_PARTIAL=""
+cleanup() {
+  local rc=$?
+  if [ -n "$MNT" ]; then
+    hdiutil detach -quiet "$MNT" 2>/dev/null || hdiutil detach -quiet -force "$MNT" 2>/dev/null || true
+    rmdir "$MNT" 2>/dev/null || true
+  fi
+  if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
+  if [ -n "$ICONSET" ]; then rm -rf "$ICONSET" "$OUT/icon-1024.png"; fi
+  if [ -n "$DMG_PARTIAL" ]; then rm -f "$DMG_PARTIAL"; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 VERSION=$("$PY" "$REPO/scripts/package/bundle.py" version)
 BUILD=$(git -C "$REPO" rev-list --count HEAD)
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
@@ -87,7 +108,7 @@ for s in 16 32 128 256 512; do
   sips -z $((s * 2)) $((s * 2)) "$OUT/icon-1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$APP/Contents/Resources/HiWave.icns" "$ICONSET"
-rm -rf "$ICONSET" "$OUT/icon-1024.png"
+rm -rf "$ICONSET" "$OUT/icon-1024.png"; ICONSET=""
 
 for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md COMMERCIAL-LICENSE.md; do cp "$REPO/$f" "$APP/Contents/Resources/"; done
 cp -R "$REPO/LICENSES" "$APP/Contents/Resources/LICENSES"
@@ -105,10 +126,11 @@ codesign --verify --strict --verbose=1 "$APP"
 DMG="$OUT/HiWave-$VERSION-arm64.dmg"
 STAGE="$OUT/dmg"
 rm -rf "$STAGE" "$DMG"; mkdir -p "$STAGE"
+DMG_PARTIAL=$DMG
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -quiet -volname "HiWave $VERSION" -srcfolder "$STAGE" -format UDZO -ov "$DMG"
-rm -rf "$STAGE"
+rm -rf "$STAGE"; STAGE=""
 if [ -n "${HIWAVE_SIGN_IDENTITY:-}" ]; then
   codesign --force --timestamp --sign "$HIWAVE_SIGN_IDENTITY" "$DMG"
 fi
@@ -121,7 +143,8 @@ MNT=$(mktemp -d "${TMPDIR:-/tmp}/hiwave-dmg.XXXXXX")
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$DMG"
 scan_rc=0
 "$PY" "$REPO/scripts/package/bundle.py" scan "$DMG" "$MNT" "${SCAN_PATHS[@]}" || scan_rc=$?
-hdiutil detach -quiet "$MNT"; rmdir "$MNT"
+hdiutil detach -quiet "$MNT"; rmdir "$MNT"; MNT=""
 [ "$scan_rc" = 0 ] || exit "$scan_rc"
+DMG_PARTIAL=""
 echo "app: $APP"
 echo "dmg: $DMG ($(du -h "$DMG" | cut -f1))"
