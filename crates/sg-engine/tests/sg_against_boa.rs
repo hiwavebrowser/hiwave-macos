@@ -639,6 +639,24 @@ fn for_in_answers_as_the_fork_does() {
     same(FOR_IN.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// The `name` of a function made by a literal's method, accessor or property. Chrome for Testing 148.0.7778.216
+/// answers all eight the same.
+const FUNCTION_NAMES: &[&str] = &[
+    "var o = { get x() { return 1; }, set x(v) {}, m() {}, ['c' + 1]() {}, get ['d' + 1]() { return 1; }, f: function () {}, g: function named() {}, a: () => 1, 5() {}, 'q r'() {} }; var d = Object.getOwnPropertyDescriptor(o, 'x'); print(d.get.name, '|', d.set.name, '|', o.m.name, '|', o.c1.name, '|', Object.getOwnPropertyDescriptor(o, 'd1').get.name, '|', o.f.name, '|', o.g.name, '|', o.a.name, '|', o[5].name, '|', o['q r'].name);",
+    "var f = function () {}; var g = () => 1; let h = function () {}; const i = function inner() {}; var j; j = function () {}; var k = (function () {}); var l = [function () {}][0]; print(f.name, '|', g.name, '|', h.name, '|', i.name, '|', j.name, '|', k.name, '|', l.name === '');",
+    "var o = {}; o.p = function () {}; o['q'] = function () {}; var a; a ||= function () {}; var b = null; b ??= () => 1; print(o.p.name === '', o.q.name === '', a.name, b.name);",
+    "var k = 'key'; var o = { [k]: function () {}, [k + 2]: () => 1 }; print(o.key.name, o.key2.name);",
+    "var s = 'k'; var o = { [s]() {}, get [s + 1]() { return 1; }, set [s + 1](v) {}, [s + 2]: function () {}, [s + 3]: () => 1, [s + 4]: function own() {}, [s + 5]: (function () {}), 1.5() {}, [7]: function () {}, ['']: function () {}, get ''() { return 1; } }; var d = Object.getOwnPropertyDescriptor(o, 'k1'); var e = Object.getOwnPropertyDescriptor(o, ''); print([o.k.name, d.get.name, d.set.name, o.k2.name, o.k3.name, o.k4.name, o.k5.name, o[1.5].name, o[7].name, e.get.name].join('|'));",
+    "var o = { get a() { return 1; }, set b(v) {} }; var g = Object.getOwnPropertyDescriptor(o, 'a').get; var s = Object.getOwnPropertyDescriptor(o, 'b').set; var d = Object.getOwnPropertyDescriptor(g, 'name'); print(g.name, s.name, d.writable, d.enumerable, d.configurable, g.length, s.length, Object.getOwnPropertyNames(g).join(' '), typeof g.prototype);",
+    "var n = 0; var o = { [(n++, 'a')]: function () { return n; }, [{toString: function () { n += 10; return 'b'; }}]: function () {} }; print(o.a.name, o.b.name, n, o.a());",
+    "var f = function () {}; var o = { [1 + 1]: f, x: f }; print(f.name, o[2].name);",
+];
+
+#[test]
+fn a_function_in_a_literal_is_named_as_the_fork_names_it() {
+    same(FUNCTION_NAMES.iter().map(|p| (*p).to_owned()).collect());
+}
+
 /// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
 /// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
 /// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
