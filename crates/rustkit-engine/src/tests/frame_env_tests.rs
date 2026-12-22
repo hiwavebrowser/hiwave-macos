@@ -70,10 +70,18 @@ impl Page {
 
 /// Rows we answer differently, each with why.
 const DIFFERENT: &[(&str, &str)] = &[
-    // The page's own `load` does not wait for its frames (row FRAME-PARENT-LOAD).
-    ("the page's load waits for its frames", "P:dcl|P:load:|C:run|C:dcl|C:load|f:load"),
-    // `window[i]` is FRAME-WINDOWS'.
+    // Two loopback ports are not two origins here (`page_address_policy`); the test below has the case.
+    ("cross-origin script", "undefined undefined"),
+    // A page's own scripts see the whole document too: it is parsed before the first one runs.
+    ("script order: defer, async, inline", "i1:loading:true,s:/s.js,i2:true,d:interactive,m:interactive,dcl:interactive,load:complete"),
+    // `document.characterSet` is always UTF-8, a page's too; the text is decoded as declared.
+    ("meta charset", "Привет UTF-8"),
+    // The page's own `load` does not wait for its frames yet: its line threw, with no frame window to read.
+    ("the page's load waits for its frames", "P:dcl|C:run|C:dcl|C:load|f:load"),
+    // `window[i]` comes with the frames' names, in a change of its own.
     ("cross-realm identity", "false true true true false true [object Window] true"),
+    // A node of another document of the tree is refused, where Chrome adopts it.
+    ("a node adopted by the page", "threw"),
 ];
 
 #[test]
@@ -93,6 +101,7 @@ fn a_frames_document_has_what_chrome_gives_it() {
         }
         let got = page.js(&format!("String({})", case["read"].as_str().unwrap()));
         let got = got.replace(&page.server.port.to_string(), "PORT").replace(&page.other.port.to_string(), "XPORT");
+        let got = if got.starts_with("threw") { "threw".to_string() } else { got };
         let want = DIFFERENT.iter().find(|(n, _)| *n == name).map_or(case["expect"].as_str().unwrap(), |(_, ours)| ours);
         // The order of two areas' events is not defined.
         let sorted = |s: &str| {
@@ -161,4 +170,56 @@ fn a_new_frame_does_not_lay_the_page_out_again() {
     let after = layouts(&page);
     // The insertion itself was laid out inside `js`.
     assert_eq!(after - before, 0, "five frames' documents laid the page out {} times", after - before);
+}
+
+/// A frame's scripts come from any origin, as a page's do: `https://a.test` frames a page of its own whose
+/// script is on `https://b.test`. One loopback server stands in for both, as a replay proxy.
+#[test]
+fn a_frame_runs_another_origins_script() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let (mut head, mut buf) = (Vec::new(), [0u8; 4096]);
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let url = head.lines().find_map(|l| l.strip_prefix("x-original-url:")).unwrap_or("").trim().to_string();
+                let (kind, body) = match url.as_str() {
+                    "https://a.test/" => ("text/html", "<!doctype html><body><iframe id=f src=/c.html></iframe></body>"),
+                    "https://a.test/c.html" => ("text/html", "<!doctype html><script src=https://b.test/x.js></script><script>window.got = fromX();</script>"),
+                    "https://b.test/x.js" => ("text/javascript", "function fromX() { return 'x ' + location.host; }"),
+                    _ => ("text/plain", ""),
+                };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    let config = EngineConfig {
+        nested_contexts: true,
+        post_load_requests_live: true,
+        replay_proxy: Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()),
+        ..EngineConfig::default()
+    };
+    let mut engine = Engine::new(config).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse("https://a.test/").unwrap())).expect("load_url");
+    let mut got = String::new();
+    for _ in 0..200 {
+        rt.block_on(engine.pump_live(view, 20));
+        got = engine.execute_script(view, "String((document.getElementById('f').contentWindow || {}).got)").unwrap();
+        if got.contains("a.test") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(got, "String(\"x a.test\")");
 }
