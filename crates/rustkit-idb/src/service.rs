@@ -42,7 +42,7 @@ pub const MAX_DATABASES: usize = 256;
 type DbKey = (String, String);
 
 struct Db {
-    /// `None`: in memory, never closed (closing would lose it).
+    /// `None`: in memory, never closed (closing would lose it), or `fresh`.
     path: Option<PathBuf>,
     db: Option<Database>,
     sched: Scheduler,
@@ -50,6 +50,12 @@ struct Db {
     last_used: u64,
     /// An upgrade from version 0 aborted: the database goes once its last connection closes.
     doomed: bool,
+    /// On disk, but with no file or catalog row yet: both are made when it gets a file.
+    fresh: bool,
+    /// Made by an open still in progress: refused, and deleted, if it does not fit the quota.
+    new: bool,
+    /// Its file was opened before: a later failure to open it fails the request.
+    opened: bool,
 }
 
 struct Conn {
@@ -65,6 +71,8 @@ struct Txn {
     scope: BTreeSet<String>,
     started: bool,
     waiting_since: Option<std::time::Instant>,
+    /// SQLite ended its transaction after an error: it accepts nothing more.
+    lost: bool,
 }
 
 #[derive(Default)]
@@ -81,11 +89,42 @@ struct Host {
     waiters: Vec<(DbKey, std::time::Instant)>,
     /// When each realm's open of a database started waiting.
     open_waits: HashMap<(u64, DbKey), std::time::Instant>,
-    /// Transactions that failed to start, with the error their next `start` answers.
-    failed: HashMap<u64, Value>,
-    /// Tests: a smaller quota and wait limit.
+    /// Transactions that failed to start: their connection, and the error their `start` answers.
+    failed: HashMap<u64, (u64, Value)>,
+    /// Per site, each database's pages in use (counted once per run, then kept up to date).
+    sizes: HashMap<String, HashMap<DbKey, u64>>,
+    /// Tests: a smaller quota, wait limit and per-site file share.
     quota_override: Option<u64>,
     wait_override: Option<std::time::Duration>,
+    site_cap_override: Option<usize>,
+}
+
+/// Bytes a database's catalog row costs (the name is kept twice, with its unique index).
+fn row_bytes(key: &DbKey) -> u64 {
+    2 * key.1.len() as u64 + 256
+}
+
+/// A closed file's bytes on disk, with its WAL.
+fn file_bytes(path: &Path) -> u64 {
+    let len = |suffix: &str| {
+        let mut f = path.as_os_str().to_owned();
+        f.push(suffix);
+        std::fs::metadata(PathBuf::from(f)).map_or(0, |m| m.len())
+    };
+    len("") + len("-wal")
+}
+
+fn lost_err() -> Value {
+    err("UnknownError", "The transaction was lost to a storage error.")
+}
+
+/// Quota figures for one request.
+struct Budget {
+    /// The site's bytes before it, this database's included.
+    used: u64,
+    /// This database's bytes before it.
+    before: u64,
+    quota: u64,
 }
 
 /// The top-level site of a partition ("<top site> <origin>").
@@ -106,7 +145,7 @@ fn storage_err(e: IdbError) -> Value {
     match e {
         IdbError::Constraint(m) => err("ConstraintError", &m),
         IdbError::GeneratorExhausted => err("ConstraintError", "the key generator is exhausted"),
-        IdbError::Storage(m) => err("UnknownError", &m),
+        IdbError::Storage(m) | IdbError::Damaged(m) => err("UnknownError", &m),
     }
 }
 
@@ -148,6 +187,7 @@ impl Drop for Realm {
         for conn in conns {
             h.close_conn(conn);
         }
+        h.open_waits.retain(|(realm, _), _| *realm != self.0);
     }
 }
 
@@ -410,18 +450,22 @@ impl Host {
         Ok(Some(dir.join(format!("{n}.sqlite"))))
     }
 
-    /// Make sure the database's file is open, closing an idle one if [`MAX_OPEN_FILES`] are.
-    /// `false`: none is idle; try again later.
-    fn ensure_open(&mut self, key: &DbKey) -> Result<bool, String> {
+    /// Make sure the database's file is open, closing an idle one if the site's share or the
+    /// process-wide cap is used up. `false`: none is idle; try again later.
+    fn ensure_open(&mut self, key: &DbKey) -> Result<bool, Value> {
         self.tick += 1;
         let tick = self.tick;
-        let Some(entry) = self.dbs.get_mut(key) else { return Err("no such database".into()) };
+        let unknown = |e: &str| err("UnknownError", e);
+        let Some(entry) = self.dbs.get_mut(key) else { return Err(unknown("no such database")) };
         entry.last_used = tick;
         if entry.db.is_some() {
             return Ok(true);
         }
-        let Some(path) = entry.path.clone() else { return Err("the in-memory database is gone".into()) };
+        if entry.path.is_none() && !entry.fresh {
+            return Err(unknown("the in-memory database is gone"));
+        }
         let site = site_of(&key.0).to_string();
+        let site_cap = self.site_cap_override.unwrap_or(MAX_FILES_PER_SITE);
         let open_file = |_: &DbKey, d: &Db| d.path.is_some() && d.db.is_some();
         let busy: BTreeSet<DbKey> = self.txns.values().filter(|t| t.started).map(|t| t.db.clone()).collect();
         let idle_victim = |dbs: &HashMap<DbKey, Db>, same_site: bool| {
@@ -431,7 +475,7 @@ impl Host {
                 .map(|(k, _)| k.clone())
         };
         let site_files = self.dbs.iter().filter(|(k, d)| open_file(k, d) && site_of(&k.0) == site).count();
-        let victim = if site_files >= MAX_FILES_PER_SITE {
+        let victim = if site_files >= site_cap {
             // The site's own share is used up: only its own idle file can make room.
             match idle_victim(&self.dbs, true) {
                 Some(v) => Some(v),
@@ -460,41 +504,169 @@ impl Host {
             // Dropping it checkpoints and closes the file.
             drop(self.dbs.get_mut(&victim).and_then(|d| d.db.take()));
         }
-        // A damaged file, or one from a newer build: this database lives in memory for this run
-        // and the file is left as it is (as SITE-STORAGE does for localStorage).
+        let (fresh, first, known) = match self.dbs.get(key) {
+            Some(d) => (d.fresh, !d.opened, d.path.clone()),
+            None => return Err(unknown("no such database")),
+        };
+        // A new database gets its catalog row and file only now that it has a file to use.
+        let path = match known {
+            Some(path) => path,
+            None => match self.file_of(key, true) {
+                Ok(Some(path)) => path,
+                Ok(None) => return Err(unknown("storage went away")),
+                Err(e) => return Err(unknown(&e)),
+            },
+        };
         let (db, path) = match Database::open(&path) {
             Ok(db) => (db, Some(path)),
-            Err(e) => {
+            // Only a first open of a damaged file, or one from a newer build, falls back: this
+            // database lives in memory for this run and the file is left as it is (as
+            // SITE-STORAGE does for localStorage). Any other failure fails the request.
+            Err(IdbError::Damaged(e)) if first && !fresh => {
                 tracing::warn!(error = %e, "IndexedDB file could not be opened; using memory for it");
-                (Database::open_in_memory().map_err(|e| e.to_string())?, None)
+                (Database::open_in_memory().map_err(storage_err)?, None)
             }
+            Err(e) => return Err(storage_err(e)),
         };
         if let Some(entry) = self.dbs.get_mut(key) {
             entry.db = Some(db);
             entry.path = path;
+            entry.fresh = false;
+            entry.opened = true;
         }
+        self.measure(key);
         Ok(true)
     }
 
+    /// Add the database's entry if it has none. A new one is refused past [`MAX_DATABASES`].
     fn entry(&mut self, key: &DbKey) -> Result<(), Value> {
         if self.dbs.contains_key(key) {
             return Ok(());
         }
         let unknown = |e: String| err("UnknownError", &e);
-        if self.file_of(key, false).map_err(unknown)?.is_none() {
-            let on_disk = self.catalog_files().map_err(unknown)?.iter().filter(|((p, _), _)| *p == key.0).count();
-            let in_memory = self.dbs.keys().filter(|(p, _)| *p == key.0).count();
-            if on_disk.max(in_memory) >= MAX_DATABASES {
+        let path = self.file_of(key, false).map_err(unknown)?;
+        let disk = self.dir.is_some();
+        if path.is_none() {
+            let made = match &self.catalog {
+                Some(c) => c
+                    .query_row("SELECT count(*) FROM dbs WHERE partition = ?1", [&key.0], |r| r.get::<_, i64>(0))
+                    .map_err(|e| unknown(e.to_string()))?,
+                None => 0,
+            };
+            let pending = self.dbs.iter().filter(|((p, _), d)| *p == key.0 && (d.fresh || !disk)).count();
+            if made as usize + pending >= MAX_DATABASES {
                 return Err(err("QuotaExceededError", "This site has too many databases."));
             }
         }
-        let path = self.file_of(key, true).map_err(unknown)?;
-        let db = match path {
-            Some(_) => None,
-            None => Some(Database::open_in_memory().map_err(|e| err("UnknownError", &e.to_string()))?),
-        };
-        self.dbs.insert(key.clone(), Db { path, db, sched: Scheduler::default(), conns: BTreeSet::new(), last_used: 0, doomed: false });
+        let db = if disk { None } else { Some(Database::open_in_memory().map_err(storage_err)?) };
+        let new = path.is_none();
+        self.dbs.insert(
+            key.clone(),
+            Db { path, db, sched: Scheduler::default(), conns: BTreeSet::new(), last_used: 0, doomed: false, fresh: disk && new, new, opened: false },
+        );
         Ok(())
+    }
+
+    /// Drop the entry of an open that failed or gave up, if nothing else uses it; a database
+    /// that open was making goes entirely (no file, no catalog row, no count).
+    fn drop_unused(&mut self, key: &DbKey) {
+        let Some(d) = self.dbs.get(key) else { return };
+        if !d.conns.is_empty() || self.txns.values().any(|t| t.db == *key) {
+            return;
+        }
+        if d.new {
+            self.dbs.remove(key);
+            self.forget(key);
+        } else if d.path.is_some() {
+            self.dbs.remove(key);
+        }
+    }
+
+    fn quota(&self) -> u64 {
+        self.quota_override.unwrap_or(QUOTA_BYTES)
+    }
+
+    /// A site's catalog rows and files.
+    fn site_rows(&self, site: &str) -> Result<Vec<(DbKey, PathBuf)>, String> {
+        let (Some(dir), Some(catalog)) = (&self.dir, &self.catalog) else { return Ok(Vec::new()) };
+        let mut stmt = catalog
+            .prepare_cached("SELECT n, partition, name FROM dbs WHERE partition = ?1 OR (partition >= ?2 AND partition < ?3)")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![site, format!("{site} "), format!("{site}!")], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (n, partition, name) = row.map_err(|e| e.to_string())?;
+            out.push(((partition, name), dir.join(format!("{n}.sqlite"))));
+        }
+        Ok(out)
+    }
+
+    fn drop_row(&self, key: &DbKey) {
+        if let Some(catalog) = &self.catalog {
+            let _ = catalog.execute("DELETE FROM dbs WHERE partition = ?1 AND name = ?2", params![key.0, key.1]);
+        }
+    }
+
+    /// Count a site's databases, once per run. Each closed file is opened, which replays a WAL a
+    /// crash left (so nothing counts twice), and measured. A file whose first upgrade never
+    /// committed (version 0) is deleted, and a row whose file is gone is dropped.
+    fn load_site(&mut self, site: &str) {
+        if self.sizes.contains_key(site) {
+            return;
+        }
+        let mut sizes = HashMap::new();
+        for (key, path) in self.site_rows(site).unwrap_or_default() {
+            if let Some(db) = self.db(&key) {
+                sizes.insert(key, db.in_use_bytes());
+                continue;
+            }
+            if !path.exists() {
+                self.drop_row(&key);
+                continue;
+            }
+            match Database::open(&path) {
+                Ok(db) if db.version().unwrap_or(0) == 0 => {
+                    drop(db);
+                    match backend::delete_database(&path) {
+                        Ok(()) => self.drop_row(&key),
+                        Err(_) => {
+                            sizes.insert(key, file_bytes(&path));
+                        }
+                    }
+                }
+                Ok(db) => {
+                    sizes.insert(key, db.in_use_bytes());
+                }
+                Err(_) => {
+                    sizes.insert(key, file_bytes(&path));
+                }
+            }
+        }
+        self.sizes.insert(site.to_string(), sizes);
+    }
+
+    /// Record what an open database holds now.
+    fn measure(&mut self, key: &DbKey) {
+        let Some(bytes) = self.db(key).map(Database::in_use_bytes) else { return };
+        let site = site_of(&key.0).to_string();
+        self.load_site(&site);
+        if let Some(sizes) = self.sizes.get_mut(&site) {
+            sizes.insert(key.clone(), bytes);
+        }
+    }
+
+    fn counted(&self, key: &DbKey) -> u64 {
+        self.sizes.get(site_of(&key.0)).and_then(|s| s.get(key)).copied().unwrap_or(0)
+    }
+
+    /// What a top-level site keeps: each database's pages in use, and its catalog row.
+    fn usage(&mut self, site: &str) -> u64 {
+        self.load_site(site);
+        self.sizes.get(site).map_or(0, |s| s.iter().map(|(k, bytes)| bytes + row_bytes(k)).sum())
     }
 
     fn db(&self, key: &DbKey) -> Option<&Database> {
@@ -503,7 +675,12 @@ impl Host {
 
     fn open(&mut self, realm: u64, partition: &str, args: &Value) -> Value {
         let key: DbKey = (partition.to_string(), text(args, "name").to_string());
+        if key.1.len() > MAX_NAME_BYTES {
+            return err("QuotaExceededError", "The name is too long.");
+        }
         let requested = args.get("version").and_then(Value::as_f64);
+        let site = site_of(partition).to_string();
+        self.load_site(&site);
         if let Err(e) = self.entry(&key) {
             return e;
         }
@@ -515,21 +692,39 @@ impl Host {
                 let since = *self.open_waits.entry((realm, key.clone())).or_insert_with(std::time::Instant::now);
                 if since.elapsed() >= self.wait_limit() {
                     self.open_waits.remove(&(realm, key.clone()));
+                    self.drop_unused(&key);
                     return err("UnknownError", "Too many databases are open.");
                 }
                 return json!({ "wait": true });
             }
-            Err(e) => return err("UnknownError", &e),
-        }
-        let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
-        let current = match db.version() {
-            Ok(v) => v,
-            Err(e) => return storage_err(e),
-        };
-        if let Some(v) = requested {
-            if (v as u64) < current {
-                return err("VersionError", "The requested version is less than the existing version.");
+            Err(e) => {
+                self.open_waits.remove(&(realm, key.clone()));
+                self.drop_unused(&key);
+                return e;
             }
+        }
+        // A new database is charged now that it has a file: refused (and deleted) past the quota.
+        if self.dbs.get(&key).is_some_and(|d| d.new) {
+            let quota = self.quota();
+            if self.usage(&site) > quota {
+                self.drop_unused(&key);
+                return err("QuotaExceededError", "The site's storage quota is used up.");
+            }
+            if let Some(d) = self.dbs.get_mut(&key) {
+                d.new = false;
+            }
+        }
+        let current = match self.db(&key).map(Database::version) {
+            Some(Ok(v)) => v,
+            Some(Err(e)) => {
+                self.drop_unused(&key);
+                return storage_err(e);
+            }
+            None => return err("UnknownError", "the database is not open"),
+        };
+        if requested.is_some_and(|v| (v as u64) < current) {
+            self.drop_unused(&key);
+            return err("VersionError", "The requested version is less than the existing version.");
         }
         let target = requested.map_or(current.max(1), |v| v as u64);
         if target == current {
@@ -553,7 +748,7 @@ impl Host {
         let conn = self.next_id();
         let txn = self.next_id();
         self.conns.insert(conn, Conn { db: key.clone(), realm });
-        self.txns.insert(txn, Txn { db: key.clone(), conn, mode: Mode::VersionChange, scope: BTreeSet::new(), started: true, waiting_since: None });
+        self.txns.insert(txn, Txn { db: key.clone(), conn, mode: Mode::VersionChange, scope: BTreeSet::new(), started: true, waiting_since: None, lost: false });
         let begun = {
             let d = self.dbs.get_mut(&key).expect("entry");
             d.conns.insert(conn);
@@ -567,6 +762,7 @@ impl Host {
             self.close_conn(conn);
             return storage_err(e);
         }
+        self.measure(&key);
         let mut answer = self.schema(conn);
         answer["conn"] = json!(conn);
         answer["txn"] = json!(txn);
@@ -579,7 +775,7 @@ impl Host {
         match self.ensure_open(&key) {
             Ok(true) => {}
             Ok(false) => return json!({ "wait": true }),
-            Err(e) => return err("UnknownError", &e),
+            Err(e) => return e,
         }
         let Some(db) = self.db(&key) else { return err("UnknownError", "closed") };
         let read = || -> backend::Result<Value> {
@@ -599,6 +795,7 @@ impl Host {
 
     fn close_conn(&mut self, conn: u64) {
         let Some(c) = self.conns.remove(&conn) else { return };
+        self.failed.retain(|_, (owner, _)| *owner != conn);
         let txns: Vec<u64> = self.txns.iter().filter(|(_, t)| t.conn == conn).map(|(id, _)| *id).collect();
         for txn in txns {
             self.finish(txn, false);
@@ -623,16 +820,17 @@ impl Host {
         }
     }
 
-    /// Delete a closed database's file and its catalog entry.
+    /// Delete a closed database's file and its catalog entry, and stop counting it.
     fn forget(&mut self, key: &DbKey) {
         if let Ok(Some(path)) = self.file_of(key, false) {
             if let Err(e) = backend::delete_database(&path) {
                 tracing::warn!(error = %e, "IndexedDB file could not be deleted");
                 return;
             }
-            if let Some(catalog) = &self.catalog {
-                let _ = catalog.execute("DELETE FROM dbs WHERE partition = ?1 AND name = ?2", params![key.0, key.1]);
-            }
+            self.drop_row(key);
+        }
+        if let Some(sizes) = self.sizes.get_mut(site_of(&key.0)) {
+            sizes.remove(key);
         }
     }
 
@@ -646,6 +844,10 @@ impl Host {
                 db.checkpoint();
             }
         }
+        self.sizes.clear();
+        self.waiters.clear();
+        self.open_waits.clear();
+        self.failed.clear();
     }
 
     fn delete_database(&mut self, partition: &str, args: &Value) -> Value {
@@ -668,7 +870,10 @@ impl Host {
             Ok(path) => path,
             Err(e) => return err("UnknownError", &e),
         };
-        let Some(path) = path else { return json!({ "old": old }) };
+        let Some(path) = path else {
+            self.forget(&key);
+            return json!({ "old": old });
+        };
         let old = if old > 0 {
             old
         } else {
@@ -677,9 +882,7 @@ impl Host {
         if let Err(e) = backend::delete_database(&path) {
             return err("UnknownError", &e.to_string());
         }
-        if let Some(catalog) = &self.catalog {
-            let _ = catalog.execute("DELETE FROM dbs WHERE partition = ?1 AND name = ?2", params![key.0, key.1]);
-        }
+        self.forget(&key);
         json!({ "old": old })
     }
 
@@ -719,7 +922,7 @@ impl Host {
             .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
             .unwrap_or_default();
         let txn = self.next_id();
-        self.txns.insert(txn, Txn { db: key.clone(), conn, mode, scope: scope.iter().cloned().collect(), started: false, waiting_since: None });
+        self.txns.insert(txn, Txn { db: key.clone(), conn, mode, scope: scope.iter().cloned().collect(), started: false, waiting_since: None, lost: false });
         if let Some(d) = self.dbs.get_mut(&key) {
             d.sched.add(txn, mode, scope);
         }
@@ -728,16 +931,20 @@ impl Host {
 
     /// Whether `txn` runs now. Starts every transaction of its database that may.
     fn start(&mut self, txn: u64) -> Value {
+        if let Some((_, answer)) = self.failed.remove(&txn) {
+            return answer;
+        }
         let Some(key) = self.txns.get(&txn).map(|t| t.db.clone()) else { return err("InvalidStateError", "finished") };
         if self.txns[&txn].started {
             return json!({ "running": true });
         }
-        if let Some(answer) = self.failed.remove(&txn) {
-            return answer;
-        }
         let limit = self.wait_limit();
         match self.ensure_open(&key) {
-            Ok(true) => {}
+            Ok(true) => {
+                if let Some(t) = self.txns.get_mut(&txn) {
+                    t.waiting_since = None;
+                }
+            }
             Ok(false) => {
                 let t = self.txns.get_mut(&txn).expect("checked");
                 let since = *t.waiting_since.get_or_insert_with(std::time::Instant::now);
@@ -747,7 +954,7 @@ impl Host {
                 }
                 return json!({ "running": false });
             }
-            Err(e) => return err("UnknownError", &e),
+            Err(e) => return e,
         }
         let ready = match self.dbs.get_mut(&key) {
             Some(d) => d.sched.start_ready(),
@@ -759,8 +966,9 @@ impl Host {
                 if let Some(Err(e)) = self.db(&key).map(|db| db.begin()) {
                     // Never run a writer on auto-commit: it fails, and its turn passes on.
                     tracing::warn!(error = %e, "IndexedDB transaction could not start");
+                    let conn = self.txns.get(&id).map_or(0, |t| t.conn);
                     self.fail(id);
-                    self.failed.insert(id, storage_err(e));
+                    self.failed.insert(id, (conn, storage_err(e)));
                     continue;
                 }
             }
@@ -768,7 +976,7 @@ impl Host {
                 t.started = true;
             }
         }
-        if let Some(answer) = self.failed.remove(&txn) {
+        if let Some((_, answer)) = self.failed.remove(&txn) {
             return answer;
         }
         json!({ "running": self.txns.get(&txn).is_some_and(|t| t.started) })
@@ -787,49 +995,32 @@ impl Host {
         }
     }
 
-    /// What a top-level site keeps: its open databases' pages and its closed files.
-    fn usage(&self, site: &str) -> u64 {
-        let mut total = 0;
-        for ((p, name), path) in self.catalog_files().unwrap_or_default() {
-            if site_of(&p) != site {
-                continue;
-            }
-            match self.dbs.get(&(p.clone(), name)).and_then(|d| d.db.as_ref()) {
-                Some(db) => total += db.size_bytes(),
-                None => {
-                    let len = |suffix: &str| {
-                        let mut f = path.as_os_str().to_owned();
-                        f.push(suffix);
-                        std::fs::metadata(std::path::PathBuf::from(f)).map_or(0, |m| m.len())
-                    };
-                    total += len("") + len("-wal");
-                }
-            }
-        }
-        for ((p, _), d) in &self.dbs {
-            if d.path.is_none() && site_of(p) == site {
-                total += d.db.as_ref().map_or(0, Database::size_bytes);
-            }
-        }
-        total
-    }
-
     fn finish(&mut self, txn: u64, commit: bool) -> Value {
         let Some(t) = self.txns.remove(&txn) else { return json!({}) };
         let mut answer = json!({});
         let mut doomed = false;
         if t.started && t.mode != Mode::ReadOnly {
             if let Some(db) = self.db(&t.db) {
-                let done = if commit { db.commit() } else { db.rollback() };
-                if let Err(e) = done {
-                    if commit {
+                // A transaction SQLite already ended commits nothing: its writes are gone.
+                let lost = t.lost || !db.in_transaction();
+                if commit && !lost {
+                    if let Err(e) = db.commit() {
                         let _ = db.rollback();
+                        answer = storage_err(e);
                     }
-                    answer = storage_err(e);
+                } else {
+                    let undone = db.rollback();
+                    if commit {
+                        answer = lost_err();
+                    } else if let Err(e) = undone {
+                        answer = storage_err(e);
+                    }
                 }
-                // The spec: an aborted upgrade of a new database deletes it.
-                doomed = t.mode == Mode::VersionChange && !commit && db.version().unwrap_or(0) == 0;
+                // The spec: an upgrade of a new database that does not commit deletes it.
+                let failed = !commit || answer.get("e").is_some();
+                doomed = t.mode == Mode::VersionChange && failed && db.version().unwrap_or(0) == 0;
             }
+            self.measure(&t.db);
         }
         if doomed {
             if let Some(d) = self.dbs.get_mut(&t.db) {
@@ -849,197 +1040,251 @@ impl Host {
             return err("TransactionInactiveError", "The transaction has not started.");
         }
         let key = t.db.clone();
-        let (mode, scope) = (t.mode, t.scope.clone());
-        let quota = self.quota_override.unwrap_or(QUOTA_BYTES);
-        let used = if op == "put" { self.usage(site_of(&key.0)) } else { 0 };
-        let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
-        let store = int(args, "store");
-        let index = int(args, "index");
-        // The page's bindings are not trusted: mode and scope are checked here.
-        const SCHEMA: &[&str] = &["createStore", "deleteStore", "renameStore", "createIndex", "deleteIndex", "renameIndex", "addIndexEntries"];
-        const WRITES: &[&str] = &["put", "delete", "clear", "nextKey"];
-        const INDEX_OPS: &[&str] = &["iget", "igetAll", "icount", "istep", "deleteIndex", "renameIndex", "addIndexEntries"];
-        if SCHEMA.contains(&op) && mode != Mode::VersionChange {
+        let (mode, scope, lost) = (t.mode, t.scope.clone(), t.lost);
+        // The page's bindings are not trusted: mode is checked here, scope in `request`.
+        if SCHEMA_OPS.contains(&op) && mode != Mode::VersionChange {
             return err("InvalidStateError", "Not in a version change transaction.");
         }
-        if WRITES.contains(&op) && mode == Mode::ReadOnly {
+        if WRITE_OPS.contains(&op) && mode == Mode::ReadOnly {
             return err("ReadOnlyError", "The transaction is read-only.");
         }
-        if op != "createStore" {
-            let owner = match db.stores() {
-                Err(e) => return storage_err(e),
-                Ok(stores) => {
-                    if INDEX_OPS.contains(&op) {
-                        stores.into_iter().find(|s| db.indexes(s.id).map(|ix| ix.iter().any(|i| i.id == index)).unwrap_or(false))
-                    } else {
-                        stores.into_iter().find(|s| s.id == store)
-                    }
-                }
-            };
-            match owner {
-                None => return err("NotFoundError", "The object store or index was not found."),
-                Some(s) if mode != Mode::VersionChange && !scope.contains(&s.name) => {
-                    return err("NotFoundError", "The object store is not in the transaction's scope.");
-                }
-                Some(_) => {}
-            }
+        if NAMED_OPS.contains(&op) && text(args, "name").len() > MAX_NAME_BYTES {
+            return err("QuotaExceededError", "The name is too long.");
         }
-        if op == "put" {
-            // Every index the put writes must be one of the store's own.
-            let own: Vec<i64> = match db.indexes(store) {
-                Ok(ix) => ix.into_iter().map(|i| i.id).collect(),
-                Err(e) => return storage_err(e),
-            };
-            let named = args.get("indexKeys").and_then(Value::as_array).into_iter().flatten();
-            if named.map(|e| e.get(0).and_then(Value::as_i64)).any(|id| !id.is_some_and(|id| own.contains(&id))) {
-                return err("NotFoundError", "An index is not the object store's.");
-            }
-            let len = text(args, "value").len();
-            if len > MAX_VALUE_BYTES {
-                return err("QuotaExceededError", "The value is too large.");
-            }
-            if used + len as u64 > quota {
-                return err("QuotaExceededError", "The site's storage quota is used up.");
-            }
-        }
-        let Some(range) = range_from(args.get("range").unwrap_or(&Value::Null)) else {
-            return err("DataError", "bad range");
+        let writer = mode != Mode::ReadOnly;
+        let grows = SCHEMA_OPS.contains(&op) || WRITE_OPS.contains(&op);
+        let used = if grows { self.usage(site_of(&key.0)) } else { 0 };
+        let budget = Budget { used, before: self.counted(&key), quota: self.quota() };
+        let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
+        // Nothing runs on auto-commit: once SQLite has ended a writer's transaction (a full
+        // disk, an I/O error), the transaction fails and takes no more requests.
+        let (answer, now_lost) = if lost || (writer && !db.in_transaction()) {
+            (lost_err(), true)
+        } else {
+            let answer = request(db, op, args, mode, &scope, &budget);
+            (answer, writer && !db.in_transaction())
         };
-        let count = args.get("count").and_then(Value::as_u64).map(|c| c.min(u32::MAX as u64) as u32);
-        let dir = direction(args.get("dir").unwrap_or(&Value::Null));
-        let run = || -> backend::Result<Value> {
-            Ok(match op {
-                "createStore" => {
-                    let kp = args.get("keyPath").and_then(Value::as_str);
-                    let auto = args.get("autoIncrement").and_then(Value::as_bool).unwrap_or(false);
-                    json!({ "id": db.create_store(text(args, "name"), kp, auto)? })
+        if now_lost {
+            if let Some(t) = self.txns.get_mut(&txn) {
+                t.lost = true;
+            }
+        }
+        if writer {
+            self.measure(&key);
+        }
+        answer
+    }
+}
+
+const SCHEMA_OPS: &[&str] = &["createStore", "deleteStore", "renameStore", "createIndex", "deleteIndex", "renameIndex", "addIndexEntries"];
+const WRITE_OPS: &[&str] = &["put", "delete", "clear", "nextKey"];
+const INDEX_OPS: &[&str] = &["iget", "igetAll", "icount", "istep", "deleteIndex", "renameIndex", "addIndexEntries"];
+const NAMED_OPS: &[&str] = &["createStore", "renameStore", "createIndex", "renameIndex"];
+
+/// One data or schema request in a running transaction. A request that writes runs in a
+/// savepoint: if it fails, or leaves the site past its quota, it is undone whole.
+fn request(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTreeSet<String>, budget: &Budget) -> Value {
+    let store = int(args, "store");
+    let index = int(args, "index");
+    if op != "createStore" {
+        let owner = match db.stores() {
+            Err(e) => return storage_err(e),
+            Ok(stores) => {
+                if INDEX_OPS.contains(&op) {
+                    stores.into_iter().find(|s| db.indexes(s.id).map(|ix| ix.iter().any(|i| i.id == index)).unwrap_or(false))
+                } else {
+                    stores.into_iter().find(|s| s.id == store)
                 }
-                "deleteStore" => {
-                    db.delete_store(store)?;
-                    json!({})
-                }
-                "renameStore" => {
-                    db.rename_store(store, text(args, "name"))?;
-                    json!({})
-                }
-                "createIndex" => {
-                    let unique = args.get("unique").and_then(Value::as_bool).unwrap_or(false);
-                    let multi = args.get("multiEntry").and_then(Value::as_bool).unwrap_or(false);
-                    json!({ "id": db.create_index(store, text(args, "name"), text(args, "keyPath"), unique, multi)? })
-                }
-                "addIndexEntries" => {
-                    let entries: Vec<(Vec<u8>, Vec<u8>)> = args
-                        .get("entries")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter_map(|e| Some((encoded(e.get(0)?)?, encoded(e.get(1)?)?))).collect())
-                        .unwrap_or_default();
-                    db.add_index_entries(index, &entries)?;
-                    json!({})
-                }
-                "deleteIndex" => {
-                    db.delete_index(index)?;
-                    json!({})
-                }
-                "renameIndex" => {
-                    db.rename_index(index, text(args, "name"))?;
-                    json!({})
-                }
-                "nextKey" => json!({ "key": db.generate_key(store)? }),
-                "put" => {
-                    let Some(k) = args.get("key").and_then(key_from_json) else {
-                        return Err(IdbError::Storage("bad key".into()));
-                    };
-                    let index_keys: Vec<(i64, Vec<Vec<u8>>)> = args
-                        .get("indexKeys")
-                        .and_then(Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|e| {
-                                    let id = e.get(0)?.as_i64()?;
-                                    let keys = e.get(1)?.as_array()?.iter().filter_map(encoded).collect();
-                                    Some((id, keys))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let no_overwrite = args.get("noOverwrite").and_then(Value::as_bool).unwrap_or(false);
-                    db.put(store, &k.encode(), text(args, "value"), &index_keys, no_overwrite)?;
-                    if args.get("bump").and_then(Value::as_bool).unwrap_or(false) {
-                        if let Key::Number(n) = k {
-                            db.note_explicit_key(store, n)?;
-                        }
+            }
+        };
+        match owner {
+            None => return err("NotFoundError", "The object store or index was not found."),
+            Some(s) if mode != Mode::VersionChange && !scope.contains(&s.name) => {
+                return err("NotFoundError", "The object store is not in the transaction's scope.");
+            }
+            Some(_) => {}
+        }
+    }
+    if op == "put" {
+        // Every index the put writes must be one of the store's own.
+        let own: Vec<i64> = match db.indexes(store) {
+            Ok(ix) => ix.into_iter().map(|i| i.id).collect(),
+            Err(e) => return storage_err(e),
+        };
+        let named = args.get("indexKeys").and_then(Value::as_array).into_iter().flatten();
+        if named.map(|e| e.get(0).and_then(Value::as_i64)).any(|id| !id.is_some_and(|id| own.contains(&id))) {
+            return err("NotFoundError", "An index is not the object store's.");
+        }
+        if text(args, "value").len() > MAX_VALUE_BYTES {
+            return err("QuotaExceededError", "The value is too large.");
+        }
+    }
+    let Some(range) = range_from(args.get("range").unwrap_or(&Value::Null)) else {
+        return err("DataError", "bad range");
+    };
+    let count = args.get("count").and_then(Value::as_u64).map(|c| c.min(u32::MAX as u64) as u32);
+    let dir = direction(args.get("dir").unwrap_or(&Value::Null));
+    let grows = SCHEMA_OPS.contains(&op) || WRITE_OPS.contains(&op);
+    if grows {
+        if let Err(e) = db.savepoint() {
+            return storage_err(e);
+        }
+    }
+    let run = || -> backend::Result<Value> {
+        Ok(match op {
+            "createStore" => {
+                let kp = args.get("keyPath").and_then(Value::as_str);
+                let auto = args.get("autoIncrement").and_then(Value::as_bool).unwrap_or(false);
+                json!({ "id": db.create_store(text(args, "name"), kp, auto)? })
+            }
+            "deleteStore" => {
+                db.delete_store(store)?;
+                json!({})
+            }
+            "renameStore" => {
+                db.rename_store(store, text(args, "name"))?;
+                json!({})
+            }
+            "createIndex" => {
+                let unique = args.get("unique").and_then(Value::as_bool).unwrap_or(false);
+                let multi = args.get("multiEntry").and_then(Value::as_bool).unwrap_or(false);
+                json!({ "id": db.create_index(store, text(args, "name"), text(args, "keyPath"), unique, multi)? })
+            }
+            "addIndexEntries" => {
+                let entries: Vec<(Vec<u8>, Vec<u8>)> = args
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|e| Some((encoded(e.get(0)?)?, encoded(e.get(1)?)?))).collect())
+                    .unwrap_or_default();
+                db.add_index_entries(index, &entries)?;
+                json!({})
+            }
+            "deleteIndex" => {
+                db.delete_index(index)?;
+                json!({})
+            }
+            "renameIndex" => {
+                db.rename_index(index, text(args, "name"))?;
+                json!({})
+            }
+            "nextKey" => json!({ "key": db.generate_key(store)? }),
+            "put" => {
+                let Some(k) = args.get("key").and_then(key_from_json) else {
+                    return Err(IdbError::Storage("bad key".into()));
+                };
+                let index_keys: Vec<(i64, Vec<Vec<u8>>)> = args
+                    .get("indexKeys")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|e| {
+                                let id = e.get(0)?.as_i64()?;
+                                let keys = e.get(1)?.as_array()?.iter().filter_map(encoded).collect();
+                                Some((id, keys))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let no_overwrite = args.get("noOverwrite").and_then(Value::as_bool).unwrap_or(false);
+                db.put(store, &k.encode(), text(args, "value"), &index_keys, no_overwrite)?;
+                if args.get("bump").and_then(Value::as_bool).unwrap_or(false) {
+                    if let Key::Number(n) = k {
+                        db.note_explicit_key(store, n)?;
                     }
-                    json!({})
                 }
-                "get" => match db.get(store, &range)? {
-                    Some((k, v)) => json!({ "k": decoded(&k), "v": v }),
+                json!({})
+            }
+            "get" => match db.get(store, &range)? {
+                Some((k, v)) => json!({ "k": decoded(&k), "v": v }),
+                None => json!({}),
+            },
+            "getAll" => {
+                let rows = db.get_all(store, &range, count, dir)?;
+                json!({ "r": rows.iter().map(|(k, v)| json!([decoded(k), v])).collect::<Vec<_>>() })
+            }
+            "count" => json!({ "n": db.count(store, &range)? }),
+            "delete" => {
+                db.delete(store, &range)?;
+                json!({})
+            }
+            "clear" => {
+                db.clear(store)?;
+                json!({})
+            }
+            "iget" => match db.index_get_all(index, &range, Some(1), Direction::Next)?.into_iter().next() {
+                Some((k, p, v)) => json!({ "k": decoded(&k), "p": decoded(&p), "v": v }),
+                None => json!({}),
+            },
+            "igetAll" => {
+                let rows = db.index_get_all(index, &range, count, dir)?;
+                json!({ "r": rows.iter().map(|(k, p, v)| json!([decoded(k), decoded(p), v])).collect::<Vec<_>>() })
+            }
+            "icount" => json!({ "n": db.index_count(index, &range)? }),
+            "step" => {
+                let mut after = args.get("after").and_then(encoded);
+                let mut found = None;
+                for _ in 0..count.unwrap_or(1).max(1) {
+                    found = db.store_step(store, &range, dir, after.as_deref())?;
+                    match &found {
+                        Some((k, _)) => after = Some(k.clone()),
+                        None => break,
+                    }
+                }
+                match found {
+                    Some((k, v)) => json!({ "k": decoded(&k), "p": decoded(&k), "v": v }),
                     None => json!({}),
-                },
-                "getAll" => {
-                    let rows = db.get_all(store, &range, count, dir)?;
-                    json!({ "r": rows.iter().map(|(k, v)| json!([decoded(k), v])).collect::<Vec<_>>() })
                 }
-                "count" => json!({ "n": db.count(store, &range)? }),
-                "delete" => {
-                    db.delete(store, &range)?;
-                    json!({})
+            }
+            "istep" => {
+                let mut after: Option<(Vec<u8>, Vec<u8>)> = match (args.get("after").and_then(encoded), args.get("afterP").and_then(encoded)) {
+                    (Some(k), Some(p)) => Some((k, p)),
+                    _ => None,
+                };
+                let mut found = None;
+                for _ in 0..count.unwrap_or(1).max(1) {
+                    found = db.index_step(index, &range, dir, after.as_ref().map(|(k, p)| (k.as_slice(), p.as_slice())))?;
+                    match &found {
+                        Some((k, p, _)) => after = Some((k.clone(), p.clone())),
+                        None => break,
+                    }
                 }
-                "clear" => {
-                    db.clear(store)?;
-                    json!({})
-                }
-                "iget" => match db.index_get_all(index, &range, Some(1), Direction::Next)?.into_iter().next() {
+                match found {
                     Some((k, p, v)) => json!({ "k": decoded(&k), "p": decoded(&p), "v": v }),
                     None => json!({}),
-                },
-                "igetAll" => {
-                    let rows = db.index_get_all(index, &range, count, dir)?;
-                    json!({ "r": rows.iter().map(|(k, p, v)| json!([decoded(k), decoded(p), v])).collect::<Vec<_>>() })
                 }
-                "icount" => json!({ "n": db.index_count(index, &range)? }),
-                "step" => {
-                    let mut after = args.get("after").and_then(encoded);
-                    let mut found = None;
-                    for _ in 0..count.unwrap_or(1).max(1) {
-                        found = db.store_step(store, &range, dir, after.as_deref())?;
-                        match &found {
-                            Some((k, _)) => after = Some(k.clone()),
-                            None => break,
-                        }
-                    }
-                    match found {
-                        Some((k, v)) => json!({ "k": decoded(&k), "p": decoded(&k), "v": v }),
-                        None => json!({}),
-                    }
-                }
-                "istep" => {
-                    let mut after: Option<(Vec<u8>, Vec<u8>)> = match (args.get("after").and_then(encoded), args.get("afterP").and_then(encoded)) {
-                        (Some(k), Some(p)) => Some((k, p)),
-                        _ => None,
-                    };
-                    let mut found = None;
-                    for _ in 0..count.unwrap_or(1).max(1) {
-                        found = db.index_step(index, &range, dir, after.as_ref().map(|(k, p)| (k.as_slice(), p.as_slice())))?;
-                        match &found {
-                            Some((k, p, _)) => after = Some((k.clone(), p.clone())),
-                            None => break,
-                        }
-                    }
-                    match found {
-                        Some((k, p, v)) => json!({ "k": decoded(&k), "p": decoded(&p), "v": v }),
-                        None => json!({}),
-                    }
-                }
-                _ => return Err(IdbError::Storage(format!("unknown operation {op}"))),
-            })
-        };
-        run().unwrap_or_else(storage_err)
+            }
+            _ => return Err(IdbError::Storage(format!("unknown operation {op}"))),
+        })
+    };
+    let done = run();
+    if !grows {
+        return done.unwrap_or_else(storage_err);
+    }
+    match done {
+        Err(e) => {
+            if db.in_transaction() {
+                let _ = db.undo();
+            }
+            storage_err(e)
+        }
+        Ok(answer) => {
+            let now = db.in_use_bytes();
+            if now > budget.before && budget.used.saturating_sub(budget.before) + now > budget.quota {
+                let _ = db.undo();
+                return err("QuotaExceededError", "The site's storage quota is used up.");
+            }
+            match db.release() {
+                Ok(()) => answer,
+                Err(e) => storage_err(e),
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     /// The host is process-wide: tests that drive it run one at a time.
     fn serial() -> MutexGuard<'static, ()> {
@@ -1112,9 +1357,9 @@ mod tests {
 
         // Quota: a put past the site's bytes, or a value past the limit, is refused.
         let used = host().usage("p");
-        host().quota_override = Some(used + 5000);
+        host().quota_override = Some(used + (64 << 10));
         assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "3"], "value": "y".repeat(1000) })), json!({}));
-        let big = call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "4"], "value": "y".repeat(20_000) }));
+        let big = call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "4"], "value": "y".repeat(200_000) }));
         assert_eq!(big["e"], json!("QuotaExceededError"));
         host().quota_override = None;
         call(&realm, "commit", json!({ "txn": rw }));
@@ -1383,5 +1628,303 @@ mod tests {
         call_in(&realm, p, "commit", json!({ "txn": r }));
         drop(realm);
         set_dir(None).unwrap();
+    }
+
+    /// The store's invariants, checked after every step of random work with injected failures
+    /// (a full disk, an I/O error that ends the SQLite transaction, a kill, a timed-out open,
+    /// quota refusals, aborts):
+    /// 1. nothing is saved outside a live transaction: each database holds exactly what its
+    ///    committed transactions wrote;
+    /// 2. measured use equals counted use: the site's count is the sum of each database's
+    ///    pages in use (open) or bytes on disk (closed), plus its catalog row;
+    /// 3. every resource taken is given back: no transaction, connection, waiter, failure
+    ///    note, entry or catalog row outlives its owner, and closed files have no WAL left.
+    #[test]
+    fn invariants_hold_under_random_work_and_injected_failures() {
+        let _serial = serial();
+        for seed in 1..=16u64 {
+            fuzz_one(seed);
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    const FUZZ_SITE: &str = "https://fz.test";
+    const FUZZ_P: &str = "https://fz.test https://fz.test";
+
+    /// The open transaction: its database, id, what it has written so far, and whether it was lost.
+    struct Open {
+        db: usize,
+        txn: u64,
+        pending: BTreeMap<u32, usize>,
+        lost: bool,
+    }
+
+    fn fuzz_one(seed: u64) {
+        let root = tempfile::tempdir().unwrap();
+        let mut generation = 0;
+        let mut dir = root.path().join("g0");
+        set_dir(Some(&dir)).unwrap();
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut realm = Realm::new();
+        // Per database: its committed records (key -> value length), once it exists.
+        let mut model: Vec<Option<BTreeMap<u32, usize>>> = vec![None, None, None];
+        let mut conns: BTreeMap<usize, (u64, i64)> = BTreeMap::new();
+        let mut open: Option<Open> = None;
+        host().quota_override = Some(640 << 10);
+        let name = |i: usize| format!("d{i}");
+        for step in 0..160 {
+            let what = rng.below(16);
+            match what {
+                // Open (making it if needed) a database that has no connection.
+                0 | 1 => {
+                    let i = rng.below(3) as usize;
+                    if conns.contains_key(&i) || open.is_some() {
+                        continue;
+                    }
+                    let opened = call_in(&realm, FUZZ_P, "open", json!({ "name": name(i), "version": 1 }));
+                    if opened["e"] == json!("QuotaExceededError") {
+                        assert!(model[i].is_none(), "an existing database was refused: {opened}");
+                        continue;
+                    }
+                    let conn = opened["conn"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+                    let store = if let Some(up) = opened["txn"].as_u64() {
+                        let made = call_in(&realm, FUZZ_P, "createStore", json!({ "txn": up, "name": "s" }));
+                        if made["id"].is_i64() && call_in(&realm, FUZZ_P, "commit", json!({ "txn": up })) == json!({}) {
+                            model[i] = Some(BTreeMap::new());
+                            made["id"].as_i64().unwrap()
+                        } else {
+                            call_in(&realm, FUZZ_P, "abort", json!({ "txn": up }));
+                            call_in(&realm, FUZZ_P, "close", json!({ "conn": conn }));
+                            continue;
+                        }
+                    } else {
+                        opened["stores"][0]["id"].as_i64().unwrap()
+                    };
+                    conns.insert(i, (conn, store));
+                }
+                // Start a writer.
+                2 => {
+                    if open.is_some() {
+                        continue;
+                    }
+                    let Some((&i, &(conn, _))) = conns.iter().nth(rng.below(conns.len().max(1) as u64) as usize) else { continue };
+                    let txn = call_in(&realm, FUZZ_P, "txn", json!({ "conn": conn, "mode": "readwrite", "scope": ["s"] }))["txn"].as_u64().unwrap();
+                    assert_eq!(call_in(&realm, FUZZ_P, "start", json!({ "txn": txn }))["running"], json!(true));
+                    open = Some(Open { db: i, txn, pending: model[i].clone().unwrap(), lost: false });
+                }
+                // Writes.
+                3..=7 => {
+                    let Some(o) = open.as_mut() else { continue };
+                    let store = conns[&o.db].1;
+                    let k = rng.below(24) as u32;
+                    let answer = if what == 7 {
+                        let range = json!({ "l": ["n", k.to_string()], "u": ["n", k.to_string()] });
+                        let a = call_in(&realm, FUZZ_P, "delete", json!({ "txn": o.txn, "store": store, "range": range }));
+                        if a == json!({}) {
+                            o.pending.remove(&k);
+                        }
+                        a
+                    } else if what == 6 && rng.below(4) == 0 {
+                        let a = call_in(&realm, FUZZ_P, "clear", json!({ "txn": o.txn, "store": store }));
+                        if a == json!({}) {
+                            o.pending.clear();
+                        }
+                        a
+                    } else {
+                        let len = 1 + rng.below(48 << 10) as usize;
+                        let put = json!({ "txn": o.txn, "store": store, "key": ["n", k.to_string()], "value": "v".repeat(len) });
+                        let a = call_in(&realm, FUZZ_P, "put", put);
+                        if a == json!({}) {
+                            o.pending.insert(k, len);
+                        }
+                        a
+                    };
+                    let refused = answer["e"] == json!("QuotaExceededError");
+                    assert!(answer == json!({}) || refused || o.lost, "step {step}: {answer}");
+                    assert!(!o.lost || answer["e"].is_string(), "step {step}: a lost transaction took a request");
+                }
+                // Commit or abort.
+                8 | 9 => {
+                    let Some(o) = open.take() else { continue };
+                    let commit = what == 8;
+                    let answer = call_in(&realm, FUZZ_P, if commit { "commit" } else { "abort" }, json!({ "txn": o.txn }));
+                    if commit && !o.lost {
+                        assert_eq!(answer, json!({}), "step {step}");
+                        model[o.db] = Some(o.pending);
+                    } else if commit {
+                        assert!(answer["e"].is_string(), "step {step}: a lost transaction committed");
+                    }
+                    assert_eq!(read_all(&realm, conns[&o.db]), *model[o.db].as_ref().unwrap(), "seed {seed} step {step}");
+                }
+                // A full disk.
+                10 => {
+                    let Some(o) = open.as_mut() else { continue };
+                    let key: DbKey = (FUZZ_P.into(), name(o.db));
+                    {
+                        let h = host();
+                        let raw = h.dbs[&key].db.as_ref().unwrap().raw();
+                        let pages: i64 = raw.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+                        raw.execute_batch(&format!("PRAGMA max_page_count = {}", pages + 1)).unwrap();
+                    }
+                    let store = conns[&o.db].1;
+                    let put = json!({ "txn": o.txn, "store": store, "key": ["n", "99"], "value": "f".repeat(64 << 10) });
+                    let answer = call_in(&realm, FUZZ_P, "put", put);
+                    assert!(answer["e"].is_string(), "step {step}: {answer}");
+                    let h = host();
+                    let db = h.dbs[&key].db.as_ref().unwrap();
+                    db.raw().execute_batch("PRAGMA max_page_count = 1073741823").unwrap();
+                    o.lost |= !db.in_transaction();
+                    assert_eq!(h.txns[&o.txn].lost, o.lost);
+                }
+                // An I/O error that ends the SQLite transaction; the page carries on.
+                11 => {
+                    let Some(o) = open.as_mut() else { continue };
+                    let key: DbKey = (FUZZ_P.into(), name(o.db));
+                    {
+                        let h = host();
+                        let raw = h.dbs[&key].db.as_ref().unwrap().raw();
+                        if !raw.is_autocommit() {
+                            raw.execute_batch("ROLLBACK").unwrap();
+                        }
+                    }
+                    o.lost = true;
+                    let store = conns[&o.db].1;
+                    let put = json!({ "txn": o.txn, "store": store, "key": ["n", "98"], "value": "after" });
+                    assert!(call_in(&realm, FUZZ_P, "put", put)["e"].is_string(), "step {step}: a write ran on auto-commit");
+                }
+                // A kill: the files as they are now become the next run's profile.
+                12 => {
+                    if rng.below(2) == 0 && open.is_none() {
+                        // Killed during the first upgrade of a new database.
+                        let opened = call_in(&realm, FUZZ_P, "open", json!({ "name": format!("new{step}"), "version": 1 }));
+                        assert!(opened["txn"].is_u64() || opened["e"].is_string(), "{opened}");
+                    }
+                    generation += 1;
+                    let next = root.path().join(format!("g{generation}"));
+                    std::fs::create_dir(&next).unwrap();
+                    for f in std::fs::read_dir(&dir).unwrap() {
+                        let f = f.unwrap();
+                        std::fs::copy(f.path(), next.join(f.file_name())).unwrap();
+                    }
+                    set_dir(Some(&next)).unwrap();
+                    dir = next;
+                    drop(std::mem::replace(&mut realm, Realm::new()));
+                    conns.clear();
+                    open = None;
+                    for (i, m) in model.iter().enumerate() {
+                        if let Some(m) = m {
+                            let opened = call_in(&realm, FUZZ_P, "open", json!({ "name": name(i), "version": 1 }));
+                            let conn = opened["conn"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+                            let store = opened["stores"][0]["id"].as_i64().unwrap();
+                            assert_eq!(read_all(&realm, (conn, store)), *m, "seed {seed} step {step}: after the kill");
+                            conns.insert(i, (conn, store));
+                        }
+                    }
+                }
+                // An open that times out waiting for a file must leave nothing behind.
+                13 => {
+                    let Some(o) = open.as_ref() else { continue };
+                    let busy: DbKey = (FUZZ_P.into(), name(o.db));
+                    {
+                        let mut h = host();
+                        for (k, d) in h.dbs.iter_mut() {
+                            if *k != busy {
+                                drop(d.db.take());
+                            }
+                        }
+                        h.site_cap_override = Some(1);
+                        h.wait_override = Some(std::time::Duration::ZERO);
+                    }
+                    let opened = call_in(&realm, FUZZ_P, "open", json!({ "name": format!("late{step}"), "version": 1 }));
+                    {
+                        let mut h = host();
+                        h.site_cap_override = None;
+                        h.wait_override = None;
+                    }
+                    assert_eq!(opened["e"], json!("UnknownError"), "{opened}");
+                    assert!(host().file_of(&(FUZZ_P.into(), format!("late{step}")), false).unwrap().is_none(), "a timed-out open left a row");
+                }
+                // Close a connection, or the whole realm (a page going away).
+                _ => {
+                    if what == 15 && rng.below(3) == 0 {
+                        drop(std::mem::replace(&mut realm, Realm::new()));
+                        conns.clear();
+                        open = None;
+                    } else if let Some(&i) = conns.keys().next() {
+                        if open.as_ref().is_some_and(|o| o.db == i) {
+                            open = None;
+                        }
+                        call_in(&realm, FUZZ_P, "close", json!({ "conn": conns[&i].0 }));
+                        conns.remove(&i);
+                    }
+                }
+            }
+            check_counts(seed, step);
+        }
+        drop(realm);
+        check_counts(seed, 999);
+        {
+            let mut h = host();
+            assert!(h.txns.is_empty() && h.conns.is_empty() && h.dbs.is_empty(), "seed {seed}: left open");
+            assert!(h.failed.is_empty() && h.open_waits.is_empty() && h.waiters.is_empty(), "seed {seed}: left waiting");
+            let mut rows: Vec<String> = h.catalog_files().unwrap().into_iter().map(|((_, n), _)| n).collect();
+            rows.sort();
+            let made: Vec<String> = model.iter().enumerate().filter(|(_, m)| m.is_some()).map(|(i, _)| name(i)).collect();
+            // Rows of databases killed mid-upgrade go when the site is next counted.
+            h.sizes.clear();
+            h.usage(FUZZ_SITE);
+            let mut rows_after: Vec<String> = h.catalog_files().unwrap().into_iter().map(|((_, n), _)| n).collect();
+            rows_after.sort();
+            assert_eq!(rows_after, made, "seed {seed}: catalog rows (before recount: {rows:?})");
+            for (_, path) in h.catalog_files().unwrap() {
+                let mut wal = path.as_os_str().to_owned();
+                wal.push("-wal");
+                assert_eq!(std::fs::metadata(PathBuf::from(wal)).map_or(0, |m| m.len()), 0, "seed {seed}: a closed file kept its WAL");
+            }
+            h.quota_override = None;
+        }
+        set_dir(None).unwrap();
+    }
+
+    /// Every record of a database, read in a read-only transaction: key -> value length.
+    fn read_all(realm: &Realm, (conn, store): (u64, i64)) -> BTreeMap<u32, usize> {
+        let t = call_in(realm, FUZZ_P, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        assert_eq!(call_in(realm, FUZZ_P, "start", json!({ "txn": t }))["running"], json!(true));
+        let rows = call_in(realm, FUZZ_P, "getAll", json!({ "txn": t, "store": store }));
+        call_in(realm, FUZZ_P, "commit", json!({ "txn": t }));
+        rows["r"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{rows}"))
+            .iter()
+            .map(|r| (r[0][1].as_str().unwrap().parse().unwrap(), r[1].as_str().unwrap().len()))
+            .collect()
+    }
+
+    /// Counted use equals measured use, for the fuzz site.
+    fn check_counts(seed: u64, step: usize) {
+        let mut h = host();
+        let counted = h.usage(FUZZ_SITE);
+        let mut measured = 0;
+        for (key, path) in h.site_rows(FUZZ_SITE).unwrap() {
+            measured += row_bytes(&key);
+            measured += match h.dbs.get(&key).and_then(|d| d.db.as_ref()) {
+                Some(db) => {
+                    let pragma = |name: &str| db.raw().query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+                    (pragma("page_count") - pragma("freelist_count")) * pragma("page_size")
+                }
+                None => file_bytes(&path),
+            };
+        }
+        assert_eq!(counted, measured, "seed {seed} step {step}: counted use is not measured use");
     }
 }

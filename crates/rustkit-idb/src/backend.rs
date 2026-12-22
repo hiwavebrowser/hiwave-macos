@@ -23,6 +23,8 @@ pub enum IdbError {
     GeneratorExhausted,
     /// The file could not be read or written: `UnknownError` on the request.
     Storage(String),
+    /// The file is not a database, is corrupt, or comes from a newer build.
+    Damaged(String),
 }
 
 impl std::fmt::Display for IdbError {
@@ -31,6 +33,7 @@ impl std::fmt::Display for IdbError {
             IdbError::Constraint(why) => write!(f, "ConstraintError: {why}"),
             IdbError::GeneratorExhausted => write!(f, "ConstraintError: the key generator is exhausted"),
             IdbError::Storage(why) => write!(f, "UnknownError: {why}"),
+            IdbError::Damaged(why) => write!(f, "UnknownError: damaged: {why}"),
         }
     }
 }
@@ -39,13 +42,22 @@ impl std::error::Error for IdbError {}
 
 impl From<rusqlite::Error> for IdbError {
     fn from(error: rusqlite::Error) -> IdbError {
-        IdbError::Storage(error.to_string())
+        match &error {
+            rusqlite::Error::SqliteFailure(e, _)
+                if matches!(e.code, rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt) =>
+            {
+                IdbError::Damaged(error.to_string())
+            }
+            _ => IdbError::Storage(error.to_string()),
+        }
     }
 }
 
 pub type Result<T> = std::result::Result<T, IdbError>;
 
 const SCHEMA_VERSION: i64 = 1;
+/// The WAL is cut back to this after a checkpoint.
+const WAL_LIMIT: i64 = 1 << 20;
 /// The largest key a generator makes (2^53).
 const GENERATOR_MAX: f64 = 9_007_199_254_740_992.0;
 
@@ -150,38 +162,87 @@ impl Database {
         conn.pragma_update(None, "secure_delete", "ON")?;
         let schema: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if schema > SCHEMA_VERSION {
-            return Err(IdbError::Storage(format!("schema {schema} is newer than this build's {SCHEMA_VERSION}")));
+            return Err(IdbError::Damaged(format!("schema {schema} is newer than this build's {SCHEMA_VERSION}")));
+        }
+        if schema == 0 {
+            // Free pages go back to the disk (quota counts pages in use); set before any table.
+            conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         }
         if wal {
             conn.pragma_update(None, "journal_mode", "WAL")?;
+            conn.pragma_update(None, "journal_size_limit", WAL_LIMIT)?;
         }
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
-             INSERT OR IGNORE INTO meta (name, value) VALUES ('version', 0);
-             CREATE TABLE IF NOT EXISTS stores (
-                 id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, key_path TEXT,
-                 auto_increment INTEGER NOT NULL, current_number REAL NOT NULL DEFAULT 1);
-             CREATE TABLE IF NOT EXISTS indexes (
-                 id INTEGER PRIMARY KEY, store_id INTEGER NOT NULL, name TEXT NOT NULL,
-                 key_path TEXT NOT NULL, is_unique INTEGER NOT NULL, multi_entry INTEGER NOT NULL,
-                 UNIQUE (store_id, name));
-             CREATE TABLE IF NOT EXISTS records (
-                 store_id INTEGER NOT NULL, key BLOB NOT NULL, value TEXT NOT NULL,
-                 PRIMARY KEY (store_id, key)) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS index_records (
-                 index_id INTEGER NOT NULL, key BLOB NOT NULL, primary_key BLOB NOT NULL,
-                 PRIMARY KEY (index_id, key, primary_key)) WITHOUT ROWID;
-             CREATE INDEX IF NOT EXISTS index_records_by_primary ON index_records (index_id, primary_key);
-             PRAGMA user_version = 1;",
-        )?;
+        if schema == 0 {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                 INSERT OR IGNORE INTO meta (name, value) VALUES ('version', 0);
+                 CREATE TABLE IF NOT EXISTS stores (
+                     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, key_path TEXT,
+                     auto_increment INTEGER NOT NULL, current_number REAL NOT NULL DEFAULT 1);
+                 CREATE TABLE IF NOT EXISTS indexes (
+                     id INTEGER PRIMARY KEY, store_id INTEGER NOT NULL, name TEXT NOT NULL,
+                     key_path TEXT NOT NULL, is_unique INTEGER NOT NULL, multi_entry INTEGER NOT NULL,
+                     UNIQUE (store_id, name));
+                 CREATE TABLE IF NOT EXISTS records (
+                     store_id INTEGER NOT NULL, key BLOB NOT NULL, value TEXT NOT NULL,
+                     PRIMARY KEY (store_id, key)) WITHOUT ROWID;
+                 CREATE TABLE IF NOT EXISTS index_records (
+                     index_id INTEGER NOT NULL, key BLOB NOT NULL, primary_key BLOB NOT NULL,
+                     PRIMARY KEY (index_id, key, primary_key)) WITHOUT ROWID;
+                 CREATE INDEX IF NOT EXISTS index_records_by_primary ON index_records (index_id, primary_key);
+                 PRAGMA user_version = 1;
+                 COMMIT;",
+            )?;
+        }
+        let vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+        if vacuum != 2 {
+            // A file made without it: rebuild once with it on.
+            conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+            conn.execute_batch("VACUUM")?;
+        }
         Ok(Database { conn, deleted: std::cell::Cell::new(false) })
     }
 
-    /// The database's size in bytes (pages in use), for quota.
-    pub fn size_bytes(&self) -> u64 {
-        let pages: i64 = self.conn.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap_or(0);
-        let size: i64 = self.conn.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap_or(0);
-        (pages.max(0) as u64) * (size.max(0) as u64)
+    /// Bytes in use (pages holding data, not free pages), for quota. Inside a transaction this
+    /// includes its uncommitted work.
+    pub fn in_use_bytes(&self) -> u64 {
+        let pragma = |name: &str| self.conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64;
+        pragma("page_count").saturating_sub(pragma("freelist_count")) * pragma("page_size")
+    }
+
+    /// Whether a read-write transaction is still open. SQLite ends one by itself after some
+    /// errors (a full disk, an I/O error); later statements would then commit on their own.
+    pub fn in_transaction(&self) -> bool {
+        !self.conn.is_autocommit()
+    }
+
+    /// One request's changes, undone together (a refused or failed request changes nothing).
+    pub fn savepoint(&self) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT request")?;
+        Ok(())
+    }
+
+    pub fn release(&self) -> Result<()> {
+        self.conn.execute_batch("RELEASE request")?;
+        Ok(())
+    }
+
+    pub fn undo(&self) -> Result<()> {
+        self.conn.execute_batch("ROLLBACK TO request; RELEASE request")?;
+        Ok(())
+    }
+
+    /// Give every free page back to the disk (each step of the pragma frees one).
+    fn vacuum(&self) -> Result<()> {
+        let free: i64 = self.conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        if free > 0 {
+            let mut stmt = self.conn.prepare("PRAGMA incremental_vacuum")?;
+            let mut rows = stmt.query([])?;
+            while rows.next()?.is_some() {}
+            self.deleted.set(true);
+        }
+        Ok(())
     }
 
     /// Fold the WAL into the file and empty it, so deleted data leaves the log too (after a delete
@@ -197,7 +258,9 @@ impl Database {
         Ok(())
     }
 
+    /// Commit, first giving free pages back, so the file holds only data in use.
     pub fn commit(&self) -> Result<()> {
+        self.vacuum()?;
         self.conn.execute_batch("COMMIT")?;
         if self.deleted.replace(false) {
             self.checkpoint();
@@ -205,11 +268,13 @@ impl Database {
         Ok(())
     }
 
-    /// Abort: data, key generators, schema and version all go back.
+    /// Abort: data, key generators, schema and version all go back, and the WAL drops the
+    /// aborted pages. Also ends a transaction SQLite already ended by itself.
     pub fn rollback(&self) -> Result<()> {
         self.deleted.set(false);
-        self.conn.execute_batch("ROLLBACK")?;
-        Ok(())
+        let done = if self.in_transaction() { self.conn.execute_batch("ROLLBACK") } else { Ok(()) };
+        self.checkpoint();
+        Ok(done?)
     }
 
     pub fn version(&self) -> Result<u64> {
