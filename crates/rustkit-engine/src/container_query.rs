@@ -719,7 +719,7 @@ fn font_px(style: &ComputedStyle) -> f32 {
 fn resolve(len: &Length, style: &ComputedStyle, basis: Option<f32>, vp: (f32, f32)) -> Option<f32> {
     let needs_basis = |l: &Length| matches!(l, Length::Percent(_));
     match len {
-        Length::Auto | Length::FitContent => None,
+        Length::Auto | Length::FitContent | Length::MinContent | Length::MaxContent => None,
         Length::Calc(..) | Length::Min(..) | Length::Max(..) | Length::Clamp(..) => {
             // Mixed math may hold a percentage; resolve against the basis,
             // or not at all when there is none.
@@ -767,6 +767,8 @@ fn absolute_length(len: &Length) -> bool {
         len,
         Length::Auto
             | Length::FitContent
+            | Length::MinContent
+            | Length::MaxContent
             | Length::Percent(_)
             | Length::Calc(..)
             | Length::Min(..)
@@ -821,7 +823,7 @@ fn plain_block(style: &ComputedStyle, tag: Option<&str>) -> bool {
         && (style.aspect_ratio.is_none() || !matches!(style.width, Length::Auto))
         && ![&style.width, &style.min_width, &style.max_width]
             .iter()
-            .any(|l| matches!(l, Length::FitContent))
+            .any(|l| l.is_content_keyword())
         && !tag.is_some_and(|t| NOT_PLAIN_TAGS.iter().any(|n| t.eq_ignore_ascii_case(n)))
 }
 
@@ -848,6 +850,11 @@ pub(crate) fn note_width_value(style: &mut ComputedStyle, bit: u8, parsed: bool,
                 keyword.as_str(),
                 "min-content" | "-webkit-min-content" | "-moz-min-content"
             );
+        // The keyword wins over an earlier `width`, which layout would otherwise read.
+        if style.width_max_content || style.width_min_content {
+            style.width = Length::Auto;
+            style.size_declared[0] = true;
+        }
     }
 }
 

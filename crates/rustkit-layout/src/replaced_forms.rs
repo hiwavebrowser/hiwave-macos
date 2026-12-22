@@ -1184,6 +1184,10 @@ impl LayoutBox {
             size
         };
         let width = clamp(width, &self.style.min_width, &self.style.max_width, Some(width_base), extra_w);
+        // The content keywords as limits: the control's own border-box width.
+        let keyword = |l: &Length| self.keyword_border_box_width(l, width_base);
+        let width = keyword(&self.style.max_width).map_or(width, |max| width.min(max));
+        let width = keyword(&self.style.min_width).map_or(width, |min| width.max(min));
         let height = clamp(height, &self.style.min_height, &self.style.max_height, percent_height_base, extra_h);
 
         // CSS Sizing 3 §3: the content box is floored at zero, so the

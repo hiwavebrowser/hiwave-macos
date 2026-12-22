@@ -72,6 +72,8 @@ pub(crate) fn length(l: &Length, font_px: f32) -> Option<String> {
         Length::Zero => "0px".into(),
         Length::Auto => "auto".into(),
         Length::FitContent => "fit-content".into(),
+        Length::MinContent => "min-content".into(),
+        Length::MaxContent => "max-content".into(),
         // A `calc()` mix (a transition between two units): `em`/`rem` are
         // px by now; Chrome writes the percentage first (`calc(25% + 5px)`).
         // A viewport unit has no viewport here.

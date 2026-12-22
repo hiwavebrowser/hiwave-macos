@@ -1050,8 +1050,8 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "min-width" => {
-                let length = parse_size_length(value);
-                container_query::note_width_value(style, 2, length.is_some(), value);
+                let length = parse_width_limit(value);
+                container_query::note_width_value(style, 2, parse_size_length(value).is_some(), value);
                 if let Some(length) = length {
                     style.min_width = length;
                 }
@@ -1067,9 +1067,9 @@ impl layout_ctx::LayoutCtx {
                 let length = if value.eq_ignore_ascii_case("none") {
                     Some(rustkit_css::Length::Auto)
                 } else {
-                    parse_size_length(value)
+                    parse_width_limit(value)
                 };
-                container_query::note_width_value(style, 4, length.is_some(), value);
+                container_query::note_width_value(style, 4, parse_size_length(value).is_some(), value);
                 if let Some(length) = length {
                     style.max_width = length;
                 }

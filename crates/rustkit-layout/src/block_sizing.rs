@@ -52,6 +52,31 @@ pub(crate) fn shrink_to_fit_content_width(layout_box: &LayoutBox, available: f32
 }
 
 impl LayoutBox {
+    /// The border-box width a content keyword gives this box (css-sizing-3 §3.2), whatever its
+    /// own `width` says; `None` for any other length. `available` is the border-box room the
+    /// box has, which `fit-content` is clamped to.
+    pub(crate) fn keyword_border_box_width(&self, length: &Length, available: f32) -> Option<f32> {
+        let min = || crate::grid::min_content_width_of(self);
+        let max = || crate::grid::max_content_width_of(self);
+        match length {
+            Length::MinContent => Some(min()),
+            Length::MaxContent => Some(max()),
+            Length::FitContent => Some(max().min(min().max(available))),
+            _ => None,
+        }
+    }
+
+    /// `keyword_border_box_width` as the number a `width` declaration would need under this
+    /// box's `box-sizing`, for code that converts a specified size itself.
+    pub(crate) fn keyword_specified_width(&self, length: &Length, available: f32) -> Option<f32> {
+        let width = self.keyword_border_box_width(length, available)?;
+        Some(if self.style.box_sizing == BoxSizing::BorderBox {
+            width
+        } else {
+            (width - crate::grid::horizontal_padding_border(&self.style)).max(0.0)
+        })
+    }
+
     /// Calculate block width.
     /// The content width an in-flow block's `aspect-ratio` gives its auto
     /// width from a definite height (css-sizing-4 §5.1), or None to fill.
@@ -134,7 +159,12 @@ impl LayoutBox {
                     // the container's and not clamped to it (CB3c). The estimator returns a
                     // border-box width, so strip this box's padding and border.
                     let pb = border_left + border_right + padding_left + padding_right;
-                    (crate::grid::estimate_max_content_width(self) - pb).max(0.0)
+                    // `own_`: an out-of-flow box contributes 0 to its parent (what `estimate_`
+                    // answers) and is as wide as its content itself.
+                    (crate::grid::own_max_content_width(self) - pb).max(0.0)
+                } else if style.width_min_content {
+                    let pb = border_left + border_right + padding_left + padding_right;
+                    (crate::grid::own_min_content_width(self) - pb).max(0.0)
                 } else if let Some(width) = self.aspect_ratio_width_from_height(
                     containing_block,
                     percent_base,
@@ -224,24 +254,33 @@ impl LayoutBox {
 
         // Apply min-width constraint (also respects box-sizing)
         let pb_w = padding_left + padding_right + border_left + border_right;
+        // A content keyword as a limit, in content-box px.
+        let keyword = |l: &Length| {
+            let pb = crate::grid::horizontal_padding_border(style);
+            let available = (containing_block.content.width - total_margin_border_padding).max(0.0);
+            self.keyword_border_box_width(l, available + pb).map(|w| (w - pb).max(0.0))
+        };
         let min_width_raw = self.length_to_px(&style.min_width, containing_block.content.width);
-        let min_width = if min_width_raw > 0.0 {
+        let min_width = if let Some(w) = keyword(&style.min_width) {
+            w
+        } else if min_width_raw > 0.0 {
             self.content_size_for_box_sizing(min_width_raw, pb_w)
         } else {
             min_width_raw
         };
-        let content_width = content_width.max(min_width);
 
         // Apply max-width constraint (also respects box-sizing)
         let max_width = match style.max_width {
             Length::Auto | Length::Zero => f32::INFINITY,
+            ref l if l.is_content_keyword() => keyword(l).unwrap_or(f32::INFINITY),
             _ => {
                 let max_width_raw =
                     self.length_to_px(&style.max_width, containing_block.content.width);
                 self.content_size_for_box_sizing(max_width_raw, pb_w)
             }
         };
-        let content_width = content_width.min(max_width);
+        // `min-width` wins over a smaller `max-width` (CSS 2.1 §10.4).
+        let content_width = content_width.min(max_width).max(min_width);
 
         // CSS 2.1 §10.3.3: auto horizontal margins absorb the space left
         // over once the used width is known. With width:auto the content

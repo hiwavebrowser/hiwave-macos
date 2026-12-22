@@ -1022,6 +1022,8 @@ fn length(l: &Length, none_for_auto: bool, font_px: f32, viewport: (f32, f32)) -
         Length::Px(p) => css_px(*p),
         Length::Percent(p) => format!("{}%", num(*p)),
         Length::FitContent => "fit-content".into(),
+        Length::MinContent => "min-content".into(),
+        Length::MaxContent => "max-content".into(),
         other => css_px(other.to_px_with_viewport(font_px, rustkit_css::root_font_px(), 0.0, viewport.0, viewport.1)),
     }
 }

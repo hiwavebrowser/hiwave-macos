@@ -2067,6 +2067,10 @@ fn create_flex_item<'a>(
     let mut main_size_from_content = false;
     let mut content_basis = false;
     let flex_basis = match flex_basis_value {
+        // `width: min-content` (a flag beside an `auto` width) is a size, not content sizing.
+        FlexBasis::Auto if main_axis == Axis::Horizontal && layout_box.style.width_min_content => {
+            crate::grid::own_min_content_width(layout_box)
+        }
         FlexBasis::Auto => {
             // Use main size property, or intrinsic size for replaced elements
             let main_length = match main_axis {
@@ -2119,19 +2123,28 @@ fn create_flex_item<'a>(
         )),
     };
 
-    // Get min/max constraints from CSS
+    // Get min/max constraints from CSS. A content keyword is the item's own content width;
+    // `available` is the border-box room in the container.
+    let min_width = |available: f32, base: f32| {
+        let l = &layout_box.style.min_width;
+        layout_box.keyword_specified_width(l, available).unwrap_or_else(|| resolve_length(layout_box, l, base))
+    };
+    let max_width = |available: f32, base: f32| {
+        let l = &layout_box.style.max_width;
+        layout_box.keyword_specified_width(l, available).unwrap_or_else(|| resolve_max_length(layout_box, l, base))
+    };
     let (css_min_main, max_main, css_min_cross, max_cross) = match main_axis {
         Axis::Horizontal => (
-            resolve_length(layout_box, &layout_box.style.min_width, container_main),
-            resolve_max_length(layout_box, &layout_box.style.max_width, container_main),
+            min_width(container_main - main_margin_start - main_margin_end, container_main),
+            max_width(container_main - main_margin_start - main_margin_end, container_main),
             resolve_length(layout_box, &layout_box.style.min_height, container_cross),
             resolve_max_length(layout_box, &layout_box.style.max_height, container_cross),
         ),
         Axis::Vertical => (
             resolve_length(layout_box, &layout_box.style.min_height, container_main),
             resolve_max_length(layout_box, &layout_box.style.max_height, container_main),
-            resolve_length(layout_box, &layout_box.style.min_width, container_cross),
-            resolve_max_length(layout_box, &layout_box.style.max_width, container_cross),
+            min_width(container_cross - cross_margin_start - cross_margin_end, container_cross),
+            max_width(container_cross - cross_margin_start - cross_margin_end, container_cross),
         ),
     };
 
@@ -3998,6 +4011,8 @@ fn main_size_is_auto(length: &Length, resolved: f32, main_is_definite: bool) -> 
 fn resolve_max_length(b: &LayoutBox, length: &Length, container_size: f32) -> f32 {
     match length {
         Length::Auto => f32::INFINITY,
+        // As a `max-height`: the content's height, which is no limit here.
+        l if l.is_content_keyword() => f32::INFINITY,
         _ => resolve_length(b, length, container_size),
     }
 }

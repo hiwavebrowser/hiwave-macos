@@ -4695,7 +4695,8 @@ fn minimum_contribution_width(item: &LayoutBox, min_content: f32) -> f32 {
 fn length_min_width_border_box(item: &LayoutBox) -> Option<f32> {
     let style = &item.style;
     let min_width = match &style.min_width {
-        Length::Auto | Length::FitContent | Length::Percent(_) => return None,
+        Length::Auto | Length::Percent(_) => return None,
+        l if l.is_content_keyword() => return None,
         Length::Calc(sum) if sum.percent != 0.0 => return None,
         Length::Min(_) | Length::Max(_) | Length::Clamp(_) => return None,
         length => item.length_to_px(length, 0.0),
@@ -4762,7 +4763,42 @@ pub(crate) fn content_min_content_width(layout_box: &LayoutBox) -> f32 {
     min_content_width_impl(layout_box, false)
 }
 
+/// The box's min-content width (border box), whatever its own `width`, `min-width` and
+/// `max-width` say, for an in-flow and an out-of-flow box alike.
+pub(crate) fn min_content_width_of(layout_box: &LayoutBox) -> f32 {
+    min_content_width_unlimited(layout_box, false)
+}
+
+/// `min_content_width_of` for the max-content width.
+pub(crate) fn max_content_width_of(layout_box: &LayoutBox) -> f32 {
+    max_content_width_unlimited(layout_box, false)
+}
+
+/// `width`, limited by a content keyword in the box's `min-width` or `max-width`. Under an
+/// intrinsic constraint `fit-content` is that constraint's own size (css-sizing-3 §3.2).
+fn within_keyword_limits(layout_box: &LayoutBox, width: f32, min_constraint: bool) -> f32 {
+    let style = &layout_box.style;
+    // A text box carries a copy of its parent's style; the limits are the parent's.
+    if style.display == Display::None || matches!(layout_box.box_type, BoxType::Text(_)) {
+        return width;
+    }
+    let limit = |l: &Length| match l {
+        Length::MinContent => Some(min_content_width_of(layout_box)),
+        Length::MaxContent => Some(max_content_width_of(layout_box)),
+        Length::FitContent if min_constraint => Some(min_content_width_of(layout_box)),
+        Length::FitContent => Some(max_content_width_of(layout_box)),
+        _ => None,
+    };
+    let width = limit(&style.max_width).map_or(width, |max| width.min(max));
+    limit(&style.min_width).map_or(width, |min| width.max(min))
+}
+
 fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
+    let width = min_content_width_unlimited(layout_box, use_own_width);
+    within_keyword_limits(layout_box, width, true)
+}
+
+fn min_content_width_unlimited(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
     let style = &layout_box.style;
     if style.display == Display::None {
         return 0.0;
@@ -4807,6 +4843,10 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
         };
+    }
+    // `width: max-content` under any constraint.
+    if use_own_width && style.width_max_content {
+        return max_content_width_of(layout_box);
     }
     // CQ2: a size container (`container-type: inline-size` or `size`) has
     // inline-size containment, so its content does not size it: its min-
@@ -5164,6 +5204,11 @@ pub(crate) fn estimate_max_content_width(layout_box: &LayoutBox) -> f32 {
 /// contribution rule NOT applied to the box itself. See
 /// `own_min_content_width` for why the split exists.
 pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
+    let width = max_content_width_unlimited(layout_box, true);
+    within_keyword_limits(layout_box, width, false)
+}
+
+fn max_content_width_unlimited(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
     let style = &layout_box.style;
     if style.display == Display::None {
         return 0.0;
@@ -5177,8 +5222,13 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
 
     let padding_border = horizontal_padding_border(style);
 
+    // `width: min-content` under any constraint.
+    if use_own_width && style.width_min_content {
+        return min_content_width_of(layout_box);
+    }
+
     // An explicit width, as in `min_content_width_impl`.
-    if let Some(w) = definite_len(layout_box, &style.width) {
+    if let Some(w) = use_own_width.then(|| definite_len(layout_box, &style.width)).flatten() {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
@@ -6506,7 +6556,14 @@ fn apply_justify_self(
 
     // Check if width is explicitly set (not auto)
     let has_explicit_width = !matches!(child.style.width, Length::Auto);
+    let own_keyword = match () {
+        _ if child.style.width_max_content => Some(own_max_content_width(child)),
+        _ if child.style.width_min_content => Some(own_min_content_width(child)),
+        _ => None,
+    };
     let child_width = match child.style.width {
+        // `max-content` and `min-content` (flags beside an `auto` width) do not stretch.
+        Length::Auto if own_keyword.is_some() => own_keyword.unwrap_or(cell_width),
         // css-align-3 §6.1: an auto-width item that is NOT stretched sizes
         // as fit-content, min(max-content, max(min-content, cell)). Using
         // the whole cell made `justify-items: center` a no-op on every
@@ -6515,13 +6572,14 @@ fn apply_justify_self(
         // which is the size this helper returns.
         Length::Auto if align != JustifySelf::Stretch => estimate_max_content_width(child)
             .min(cell_width.max(grid_item_min_content_width(child))),
-        Length::Auto | Length::FitContent => cell_width,
+        Length::Auto => cell_width,
+        ref l @ Length::FitContent => child.keyword_specified_width(l, cell_width).unwrap_or(cell_width),
         Length::Px(w) => w,
         Length::Percent(p) => cell_width * p / 100.0,
         // Every other length: `1.25rem` or `2vw` fell to the cell width.
         ref l => child.length_to_px(l, cell_width),
     };
-    let stretched = align == JustifySelf::Stretch && !has_explicit_width;
+    let stretched = align == JustifySelf::Stretch && !has_explicit_width && own_keyword.is_none();
     let child_width = if stretched { cell_width } else { child_width };
 
     // A px `min-width` and `max-width` bound the item whatever its alignment
@@ -6535,7 +6593,8 @@ fn apply_justify_self(
     // Every length that needs no base, not px alone: a `1.25rem` bound was
     // no bound at all. Percentages stay as they were (unread).
     let definite = |l: &Length| match l {
-        Length::Auto | Length::FitContent | Length::Percent(_) => None,
+        Length::Auto | Length::Percent(_) => None,
+        l if l.is_content_keyword() => child.keyword_specified_width(l, cell_width),
         Length::Calc(sum) if sum.percent != 0.0 => None,
         Length::Min(_) | Length::Max(_) | Length::Clamp(_) => None,
         l => Some(child.length_to_px(l, 0.0)),
