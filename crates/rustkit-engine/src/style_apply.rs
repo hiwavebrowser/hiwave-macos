@@ -1752,10 +1752,9 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "-webkit-text-fill-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.webkit_text_fill_color = Some(color);
-                } else if value.trim() == "transparent" {
-                    style.webkit_text_fill_color = Some(rustkit_css::Color::TRANSPARENT);
+                // `None` is `currentcolor`, the initial value.
+                if let Some(color) = parse_outline_color(&value.to_ascii_lowercase()) {
+                    style.webkit_text_fill_color = color;
                 }
             }
             _ => {
@@ -1768,6 +1767,7 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn apply_initial_value(&self, style: &mut ComputedStyle, property: &str) {
         match property {
             "color" => style.color = rustkit_css::Color::BLACK,
+            "-webkit-text-fill-color" => style.webkit_text_fill_color = None,
             "background-color" => style.background_color = rustkit_css::Color::TRANSPARENT,
             "transform" => style.transform = rustkit_css::TransformList::none(),
             // `initial` / `unset`: no shadow (an earlier declaration's list

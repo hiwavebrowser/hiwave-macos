@@ -596,7 +596,7 @@ impl DisplayList {
     }
 
     /// Render a gradient to a rect with optional border-radius clipping.
-    fn render_gradient(
+    pub(super) fn render_gradient(
         &mut self,
         gradient: &rustkit_css::Gradient,
         rect: Rect,

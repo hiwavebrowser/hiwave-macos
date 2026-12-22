@@ -81,3 +81,63 @@ fn the_text_fill_color_paints_the_glyphs_and_is_inherited() {
     let green = rustkit_css::Color::from_rgb(0, 0xcc, 0);
     assert_eq!(plain_runs(&c), [("a".to_string(), green), ("b".to_string(), green)]);
 }
+
+/// An emoji in a gradient heading takes its own colour back. The fill colour
+/// became inherited, and nothing reset it.
+#[test]
+fn initial_and_currentcolor_give_the_glyphs_their_color_back() {
+    for reset in ["initial", "currentcolor", "currentColor"] {
+        let c = commands(
+            &format!("h1{{{GRADIENT}color:#123456;-webkit-text-fill-color:transparent}} i{{-webkit-text-fill-color:{reset}}}"),
+            "<h1>Hi <i>x</i></h1>",
+        );
+        assert_eq!(gradient_runs(&c).len(), 1, "{reset}");
+        assert_eq!(plain_runs(&c), [("x".to_string(), rustkit_css::Color::from_rgb(0x12, 0x34, 0x56))], "{reset}");
+    }
+}
+
+/// What Chromium draws in these is not drawn here yet (an image clipped to
+/// the text, a text stroke), so the text falls back to `color`.
+#[test]
+fn a_transparent_fill_with_nothing_drawn_under_it_keeps_the_color() {
+    let fill = "color:#123456;-webkit-text-fill-color:transparent";
+    for css in [
+        format!("h1{{background:url(a.png);-webkit-background-clip:text;{fill}}}"),
+        format!("h1{{-webkit-background-clip:text;{fill}}}"),
+        format!("h1{{{fill};-webkit-text-stroke:1px red}}"),
+    ] {
+        let c = commands(&css, "<h1>a<b>b</b></h1>");
+        let color = rustkit_css::Color::from_rgb(0x12, 0x34, 0x56);
+        assert_eq!(plain_runs(&c), [("a".to_string(), color), ("b".to_string(), color)], "{css}");
+    }
+}
+
+#[test]
+fn an_underline_shows_the_gradient_too() {
+    let c = commands(&format!("h1{{{GRADIENT}color:transparent;text-decoration:underline;width:400px}}"), "<h1>x</h1>");
+    let line = c.iter().find_map(|c| match c {
+        DisplayCommand::LinearGradient { rect, .. } => Some((rect.x, rect.width)),
+        _ => None,
+    });
+    assert_eq!(line, Some((0.0, 400.0)));
+}
+
+/// The two looks are Chromium's (`css_text_paint_cases.json`); a script that
+/// adds or removes `href` moves the element between them.
+#[cfg(feature = "headless")]
+#[test]
+fn a_script_that_adds_or_removes_href_makes_and_unmakes_the_link() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    engine.load_html(view, "<!doctype html><p style='color:red'><a id=t>x</a></p>").expect("load");
+    let mut look = |change: &str| {
+        engine
+            .execute_script(view, &format!("var t = document.getElementById('t'); {change}; \
+                 var s = getComputedStyle(t); s.color + '|' + s.textDecorationLine + '|' + s.cursor"))
+            .expect("script")
+    };
+    let plain = "String(\"rgb(255, 0, 0)|none|auto\")";
+    assert_eq!(look(""), plain);
+    assert_eq!(look("t.setAttribute('href', '#')"), "String(\"rgb(0, 0, 238)|underline|pointer\")");
+    assert_eq!(look("t.removeAttribute('href')"), plain);
+}

@@ -1547,6 +1547,7 @@ impl Engine {
                 style.background_longhands.apply(&mut style.background_layers);
             }
             "color" => style.color = parent.color,
+            "-webkit-text-fill-color" => style.webkit_text_fill_color = parent.webkit_text_fill_color,
             "opacity" => style.opacity = parent.opacity,
             "font-family" => style.font_family = parent.font_family.clone(),
             "font-size" => {

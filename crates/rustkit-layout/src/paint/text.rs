@@ -215,7 +215,7 @@ impl DisplayList {
                 // edge and paint `…` in the run's own font. Without per-char
                 // advances there is nothing to cut against — the run paints
                 // as laid out and the clip alone applies.
-                let (text, advances, faces, text_width, line_run) = match (self.ellipsis.as_mut(), &advances) {
+                let (mut text, mut advances, mut faces, text_width, line_run) = match (self.ellipsis.as_mut(), &advances) {
                     (Some(scope), Some(adv)) => {
                         let ellipsis_advance = shape_line_advances("\u{2026}", style, font_size)
                             .and_then(|a| a.first().copied())
@@ -270,37 +270,6 @@ impl DisplayList {
                     _ => (text, advances, faces, text_width, line_run),
                 };
 
-                // The clipped background first, then a fill that is not
-                // fully transparent over it.
-                let mut color = fill;
-                if let Some(scope) = &clip_text {
-                    if let Some(gradient) = &scope.gradient {
-                        self.commands.push(DisplayCommand::GradientText {
-                            text: text.clone(),
-                            x,
-                            y,
-                            font_size,
-                            font_family: style.font_family.clone(),
-                            font_weight: style.font_weight.0,
-                            font_style: match style.font_style {
-                                rustkit_css::FontStyle::Normal => 0,
-                                rustkit_css::FontStyle::Italic => 1,
-                                rustkit_css::FontStyle::Oblique => 2,
-                            },
-                            gradient: gradient.clone(),
-                            rect: scope.rect,
-                            advances: advances.clone(),
-                            ascent: Some(seat_ascent),
-                            faces: faces.clone(),
-                        });
-                        if fill.a == 0.0 {
-                            continue;
-                        }
-                    } else if fill.a == 0.0 {
-                        color = scope.color;
-                    }
-                }
-
                 let decoration_line = style.text_decoration_line;
                 let decorated = decoration_line.underline
                     || decoration_line.overline
@@ -314,32 +283,73 @@ impl DisplayList {
                         style.font_style,
                     )
                 });
-                self.commands.push(DisplayCommand::Text {
-                    text,
-                    x,
-                    y,
-                    color,
-                    font_size,
-                    font_family: style.font_family.clone(),
-                    font_weight: style.font_weight.0,
-                    font_style: match style.font_style {
-                        rustkit_css::FontStyle::Normal => 0,
-                        rustkit_css::FontStyle::Italic => 1,
-                        rustkit_css::FontStyle::Oblique => 2,
-                    },
-                    advances,
-                    ascent: Some(seat_ascent),
-                    run: line_run,
-                    faces,
-                    undilated: !style.text_dilated(),
-                });
-                if let Some(key) = slot {
-                    self.retained_text.record(key, half_leading, &self.commands);
+
+                // The clipped background first, then a fill that is not
+                // fully transparent over it. A transparent fill with nothing
+                // drawn under it falls back to `color`: Chrome shows what
+                // these pages put there, a `url()` image clipped to the text
+                // or a `-webkit-text-stroke` outline, and neither is drawn
+                // here yet, so hiding the text would lose it.
+                let mut color = if fill.a == 0.0 { style.color } else { fill };
+                let mut under_gradient = false;
+                if let Some(scope) = &clip_text {
+                    if let Some(gradient) = &scope.gradient {
+                        self.commands.push(DisplayCommand::GradientText {
+                            text: if fill.a == 0.0 { std::mem::take(&mut text) } else { text.clone() },
+                            x,
+                            y,
+                            font_size,
+                            font_family: style.font_family.clone(),
+                            font_weight: style.font_weight.0,
+                            font_style: match style.font_style {
+                                rustkit_css::FontStyle::Normal => 0,
+                                rustkit_css::FontStyle::Italic => 1,
+                                rustkit_css::FontStyle::Oblique => 2,
+                            },
+                            gradient: gradient.clone(),
+                            rect: scope.rect,
+                            advances: if fill.a == 0.0 { advances.take() } else { advances.clone() },
+                            ascent: Some(seat_ascent),
+                            faces: if fill.a == 0.0 { faces.take() } else { faces.clone() },
+                        });
+                        under_gradient = true;
+                    } else if fill.a == 0.0 && scope.color.a > 0.0 {
+                        color = scope.color;
+                    }
+                }
+
+                if !(under_gradient && fill.a == 0.0) {
+                    self.commands.push(DisplayCommand::Text {
+                        text,
+                        x,
+                        y,
+                        color,
+                        font_size,
+                        font_family: style.font_family.clone(),
+                        font_weight: style.font_weight.0,
+                        font_style: match style.font_style {
+                            rustkit_css::FontStyle::Normal => 0,
+                            rustkit_css::FontStyle::Italic => 1,
+                            rustkit_css::FontStyle::Oblique => 2,
+                        },
+                        advances,
+                        ascent: Some(seat_ascent),
+                        run: line_run,
+                        faces,
+                        undilated: !style.text_dilated(),
+                    });
+                    if let Some(key) = slot {
+                        self.retained_text.record(key, half_leading, &self.commands);
+                    }
                 }
 
                 // Draw text decorations
                 if let Some(metrics) = decoration_metrics {
-                    let decoration_color = style.text_decoration_color.unwrap_or(style.color);
+                    let decorations_from = self.commands.len();
+                    let mut decoration_color = style.text_decoration_color.unwrap_or(style.color);
+                    if decoration_color.a == 0.0 && !under_gradient {
+                        decoration_color = color;
+                    }
                     let decoration_style = match style.text_decoration_style {
                         rustkit_css::TextDecorationStyle::Solid => TextDecorationStyleValue::Solid,
                         rustkit_css::TextDecorationStyle::Double => {
@@ -430,6 +440,20 @@ impl DisplayList {
                             color: decoration_color,
                             style: decoration_style,
                         });
+                    }
+                    // The lines are part of the text the background shows
+                    // through.
+                    if let Some(gradient) = clip_text.as_ref().and_then(|s| s.gradient.as_ref()) {
+                        let lines = self.commands.split_off(decorations_from);
+                        for line in lines {
+                            if let DisplayCommand::TextDecoration { x, y, width, thickness, .. } = &line {
+                                self.commands.push(DisplayCommand::PushClip(Rect::new(*x, *y, *width, *thickness)));
+                                let rect = clip_text.as_ref().map_or(Rect::default(), |s| s.rect);
+                                self.render_gradient(gradient, rect, Default::default());
+                                self.commands.push(DisplayCommand::PopClip);
+                            }
+                            self.commands.push(line);
+                        }
                     }
                 }
             } // end per-line loop
