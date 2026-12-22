@@ -98,3 +98,31 @@ async fn each_hop_is_heard_once_with_the_requests_type_and_page() {
         assert_eq!(*site.heard.lock().unwrap(), [hop("/c"), hop("/fine")], "replayed {replayed}");
     }
 }
+
+/// Another request followed the redirects of a cached response, under rules that may have changed since.
+#[tokio::test]
+async fn a_cache_hit_is_put_to_its_hops() {
+    let site = site(false).await;
+    let start = Url::parse("https://start.invalid/k").unwrap();
+    let now = std::time::Instant::now();
+    for (hop, end, may) in [("/fine", "/k", true), ("/ads/count", "/k", false), ("/fine", "/ads/k", false)] {
+        let hop = start.join(hop).unwrap();
+        let cached = crate::CachedResponse {
+            status: http::StatusCode::OK,
+            headers: Default::default(),
+            body: bytes::Bytes::from_static(b"x"),
+            cached_at: now,
+            expires_at: now + std::time::Duration::from_secs(600),
+            size: 1,
+            url: Some(start.join(end).unwrap()),
+            redirect_chain: vec![(start.clone(), http::StatusCode::FOUND), (hop.clone(), http::StatusCode::FOUND)],
+            redirect_headers: vec![Default::default(); 2],
+            any_address: false,
+        };
+        site.loader.cache().put(crate::CacheKey::new(&start), cached);
+        let request = Request::get(start.clone()).destination(RequestDestination::Script).container(Container::Browser);
+        // Refused, it is loaded for itself, and `.invalid` has no server.
+        let answered = site.loader.fetch(request).await.is_ok_and(|r| r.from_cache);
+        assert_eq!(answered, may, "by way of {hop} to {end}");
+    }
+}

@@ -1236,7 +1236,7 @@ impl ResourceLoader {
             let hit = self.cache.get(&key).filter(|hit| {
                 (hit.redirect_chain.is_empty() || client.follows_redirects())
                     && (!hit.any_address || client.reaches_any_address())
-                    && hops_of(hit).all(|hop| admit_hop(&request, hop).is_ok())
+                    && hops_of(hit).all(|hop| vet_hop(&request, hop, self.interceptor.as_ref()).is_ok())
             });
             if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
