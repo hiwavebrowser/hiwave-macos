@@ -430,8 +430,8 @@ fn count(content: &UnifiedContentWebView, name: &str) -> u64 {
     read(content, name).parse().unwrap_or(0)
 }
 
-/// VT2 (section 5): a hidden tab's timers wake about once a second (Chrome's hidden-page
-/// alignment; hidden_tab_timers_log.mjs): a 10 ms interval and a `setTimeout(0)` chain each run at
+/// VT2 (section 5): a hidden tab's timers wake about once a second (Chrome 148 on a real window:
+/// 1-3 runs a second, `docs/diagnostics/2026-12-21/hidden_tab_cft148.json`): a 10 ms interval and a `setTimeout(0)` chain each run at
 /// most once per wake while hidden, and at full rate again once shown. Content thread only: inline
 /// background pages get their turns from the window loop (section 5, inline mode).
 #[test]
