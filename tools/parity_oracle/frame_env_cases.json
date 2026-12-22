@@ -145,7 +145,7 @@
    "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
    "read": "[f.contentWindow===frames[0], f.contentDocument.defaultView===f.contentWindow, f.contentWindow.Array!==Array, f.contentDocument.body instanceof f.contentWindow.HTMLElement, f.contentDocument.body instanceof HTMLElement, f.contentDocument.body.ownerDocument===f.contentDocument, Object.prototype.toString.call(f.contentWindow), f.contentWindow.frameElement===f].join(' ')",
    "routes": {
-    "/c.html": "<!doctype html><meta charset=utf-8>c"
+    "/c.html": "<!doctype html><meta charset=utf-8><p>c"
    },
    "expect": "true true true true false true [object Window] true"
   },
