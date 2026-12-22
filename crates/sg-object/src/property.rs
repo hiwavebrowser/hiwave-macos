@@ -45,6 +45,9 @@ pub enum Stored<'s> {
     Refused,
     /// The caller calls this setter with the object and the value.
     Setter(Local<'s>),
+    /// The key is an array's length and the value is not a whole number from 0 to 2^32 - 1. Nothing has changed:
+    /// the caller converts the value, which can run script or throw, and calls `Objects::set_array_length`.
+    Length,
 }
 
 /// The flags that are on, as attributes.

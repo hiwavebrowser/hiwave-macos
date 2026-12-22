@@ -12,15 +12,17 @@
 //! Not yet: arrays' `length`, freezing, an assignment with another receiver.
 #![forbid(unsafe_code)]
 
+mod array;
 mod elements;
 mod key;
 mod lookup;
 mod object;
 mod property;
-mod realm;
 mod prototypes;
+mod realm;
 mod shape;
 
+pub use array::CLASS_ARRAY;
 pub use elements::{ElementsKind, MAX_GAP};
 pub use key::PropertyKey;
 pub use lookup::{Found, Lookup, StoreLookup, ValidityCell};

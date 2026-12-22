@@ -400,6 +400,7 @@ fn an_assignment_is_decided_by_the_nearest_property() {
                         assert!(inner.is_same(setter, g));
                         Came::Setter
                     }
+                    Stored::Length => panic!("no object here is an array"),
                 }
             };
             let read = |object, k: u32| own(&objects, &inner, object, key(k));
