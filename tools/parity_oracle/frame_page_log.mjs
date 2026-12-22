@@ -1,0 +1,35 @@
+// What a page and its same-origin iframes read in the oracle's Chrome. One case is a page, its frames' documents
+// and an expression polled until `done()`; the engine tests replay the same file.
+// usage: node tools/parity_oracle/frame_page_log.mjs <cases.json> [--write]
+import { chromium } from 'playwright';
+import { createServer } from 'http';
+import { readFileSync, writeFileSync } from 'fs';
+import { getDeterministicLaunchOptions } from './deterministic.mjs';
+
+const file = process.argv[2];
+const cases = JSON.parse(readFileSync(file, 'utf8'));
+let routes = {};
+const server = createServer((req, res) => {
+  const r = routes[req.url];
+  if (r === undefined) { res.writeHead(404); return res.end(); }
+  const [type, body] = Array.isArray(r) ? r : [/\.js$/.test(req.url) ? 'text/javascript' : /\.css$/.test(req.url) ? 'text/css' : 'text/html', r];
+  res.writeHead(200, { 'content-type': type });
+  res.end(body.startsWith('hex:') ? Buffer.from(body.slice(4), 'hex') : body);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const browser = await chromium.launch(getDeterministicLaunchOptions());
+cases.chrome = browser.version();
+for (const c of cases.cases) {
+  routes = { ...(cases.routes || {}), ...(c.routes || {}), '/': c.page };
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });
+  if (c.run) { await page.waitForTimeout(150); await page.evaluate(c.run); }
+  await page.waitForTimeout(c.wait || 250);
+  c.expect = await page.evaluate(c.read).then((x) => String(x).replaceAll(String(server.address().port), 'PORT'), (e) => 'threw ' + String(e).split('\n')[0]);
+  console.log(c.name, '=>', c.expect);
+  await context.close();
+}
+await browser.close();
+server.close();
+if (process.argv.includes('--write')) writeFileSync(file, JSON.stringify(cases, null, 1) + '\n');
