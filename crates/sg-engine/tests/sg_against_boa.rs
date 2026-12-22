@@ -478,6 +478,79 @@ fn builtins_answer_as_the_fork_does() {
     same(BUILTINS.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// The `arguments` object: what it is, when it shares its elements with the parameters, and what the name means.
+const ARGUMENTS: &[&str] = &[
+    // What it is.
+    "function f(a, b) { return arguments.length + ':' + arguments[0] + ':' + arguments[1] + ':' + arguments[2]; } print(f(), f(1), f(1, 2), f(1, 2, 3), f.length);",
+    "function f() { return arguments; } var a = f(1, 2); print(typeof a, Object.prototype.toString.call(a), String(a), Object.getPrototypeOf(a) === Object.prototype, Array.isArray(a), a.constructor === Object);",
+    "function f(x) { return arguments; } var a = f(7, 8); print(Object.getOwnPropertyNames(a), Object.keys(a)); ['0', '1', 'length', 'callee'].forEach(function (k) { var d = Object.getOwnPropertyDescriptor(a, k); print(k, d.value === f ? 'f' : d.value, d.writable, d.enumerable, d.configurable, 'get' in d); });",
+    "function f(a) { return arguments.hasOwnProperty('0') + ':' + (1 in arguments) + ':' + ('length' in arguments) + ':' + arguments.propertyIsEnumerable('length') + ':' + arguments.propertyIsEnumerable('0') + ':' + arguments.propertyIsEnumerable('callee'); } print(f(1), f());",
+    "function f(a) { return arguments.length + ':' + arguments[9] + ':' + arguments['3'] + ':' + a; } print(f(0, 1, 2, 3, 4, 5, 6, 7, 8, 9));",
+    "function f() { function g() { return arguments.length; } return arguments.length + ':' + g(1, 2, 3); } print(f(1));",
+    "var o = {m(a) { return arguments.length; }, get g() { return arguments.length; }, set s(v) { print(arguments.length, arguments[0]); }}; print(o.m(1, 2), o.g); o.s = 5; function C() { this.n = arguments.length; } print(new C(1, 2, 3).n);",
+    "print((function (n) { return n < 2 ? 1 : n * arguments.callee(n - 1); })(5));",
+    "function f() { return Array.prototype.slice.call(arguments, 1) + '|' + Array.prototype.join.call(arguments, '-') + '|' + Array.prototype.map.call(arguments, function (v) { return v * 2; }); } print(f(1, 2, 3));",
+    "function f() { arguments.length = 1; var a = Array.prototype.slice.call(arguments); delete arguments.length; return a.length + ':' + arguments.length + ':' + arguments[1] + ':' + Object.getOwnPropertyNames(arguments); } print(f(4, 5));",
+    "function f() { arguments[5] = 1; arguments.x = 2; return arguments.length + ':' + Object.keys(arguments) + ':' + Object.getOwnPropertyNames(arguments); } print(f(1));",
+    // Strict code, and parameters that are not plain names: nothing is shared, and `callee` throws.
+    "function f(a) { 'use strict'; a = 2; var x = arguments[0]; arguments[0] = 3; return x + ':' + a + ':' + arguments[0]; } print(f(1));",
+    "function f() { 'use strict'; return arguments; } var a = f(1); var d = Object.getOwnPropertyDescriptor(a, 'callee'); var t = Object.getOwnPropertyDescriptor(Function.prototype, 'caller').get; print(typeof d.get, d.get === d.set, d.get === t, d.enumerable, d.configurable, 'value' in d, Object.getOwnPropertyNames(a)); try { a.callee; } catch (e) { print(e.name); } try { a.callee = 1; } catch (e) { print(e.name); } print(delete a.callee, a.hasOwnProperty('callee')); try { Object.defineProperty(a, 'callee', {value: 1}); } catch (e) { print(e.name); }",
+    "function f(a, b = 5) { a = 2; arguments[0] = 9; return a + ':' + arguments[0] + ':' + arguments.length + ':' + b; } print(f(1), f(1, 2));",
+    "function g(a = 1) { var d = Object.getOwnPropertyDescriptor(arguments, 'callee'); return (d.get === Object.getOwnPropertyDescriptor(Function.prototype, 'caller').get) + ':' + d.configurable; } print(g());",
+    "'use strict'; function f(a) { arguments[0] = 2; return a; } print(f(1)); var g = function () { return arguments.length; }; print(g(1, 2));",
+    // Sloppy code with plain parameters: an argument and its parameter are one variable, both ways.
+    "function f(a, b) { a = 10; print(arguments[0], arguments[1], arguments.length); arguments[1] = 20; print(a, b); arguments[2] = 30; print(arguments[2], arguments.length); return arguments; } var r = f(1); print(r[0], r[1], r.length); f(1, 2, 3);",
+    "function f(a) { a = 3; var d = Object.getOwnPropertyDescriptor(arguments, '0'); return d.value + ':' + d.writable + ':' + d.enumerable + ':' + d.configurable; } print(f(1));",
+    "function f(a, b) { a = 'x'; return Object.values(arguments) + '|' + Object.assign({}, arguments)[0] + '|' + Object.entries(arguments)[0][1] + '|' + Array.prototype.slice.call(arguments); } print(f(1, 2));",
+    "function f(a, a) { a = 5; var x = arguments[0] + ':' + arguments[1]; arguments[0] = 8; arguments[1] = 9; return x + ':' + a; } print(f(1, 2), f(1));",
+    "function f(a) { return [arguments, function () { return a; }, function (v) { a = v; }]; } var t = f(1); t[0][0] = 2; print(t[1]()); t[2](3); print(t[0][0]); var u = f(7); print(u[0][0], t[0][0]);",
+    "function f(a) { a++; ++arguments[0]; a += 1; arguments[0] *= 2; return a + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { var o = Object.create(arguments); o[0] = 5; return a + ':' + arguments[0] + ':' + o[0] + ':' + o.hasOwnProperty('0'); } print(f(1));",
+    "function f(a, b) { var g = function (x) { x[0] = 'p'; x[1] = 'q'; }; g(arguments); return a + ':' + b; } print(f(1), f(1, 2));",
+    "function f(a) { var a; return arguments[0] + ':' + a; } print(f(1)); function g(a) { var a = 2; return arguments[0]; } print(g(1)); function h(a) { function a() {} return typeof arguments[0]; } print(h(1));",
+    // What ends the sharing.
+    "function f(a) { delete arguments[0]; a = 2; var x = arguments[0]; arguments[0] = 5; return a + ':' + x + ':' + arguments[0] + ':' + ('0' in arguments); } print(f(1));",
+    "function f(a) { Object.defineProperty(arguments, '0', {value: 7}); var x = a; a = 8; return x + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { a = 5; Object.defineProperty(arguments, '0', {writable: false}); a = 6; var d = Object.getOwnPropertyDescriptor(arguments, '0'); arguments[0] = 7; return d.value + ':' + d.writable + ':' + a + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { Object.defineProperty(arguments, '0', {value: 9, writable: false}); var x = a; a = 1; return x + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { Object.defineProperty(arguments, '0', {get: function () { return 'g'; }, configurable: true}); a = 3; return arguments[0] + ':' + a; } print(f(1));",
+    "function f(a) { Object.defineProperty(arguments, '0', {enumerable: false}); a = 4; arguments[0] = arguments[0] + 1; return arguments[0] + ':' + a + ':' + Object.keys(arguments).length; } print(f(1));",
+    "function f(a) { Object.defineProperty(arguments, '0', {configurable: false}); a = 4; print(delete arguments[0], arguments[0]); arguments[0] = 6; return a; } print(f(1));",
+    "function f(a) { Object.freeze(arguments); a = 2; arguments[0] = 3; return arguments[0] + ':' + a + ':' + Object.isFrozen(arguments); } print(f(1));",
+    "function f(a) { Object.seal(arguments); a = 2; var x = arguments[0]; arguments[0] = 3; return x + ':' + a + ':' + Object.isSealed(arguments) + ':' + Object.isFrozen(arguments); } print(f(1));",
+    "function f(a) { Object.preventExtensions(arguments); arguments[1] = 1; a = 2; return arguments[0] + ':' + arguments[1] + ':' + Object.isExtensible(arguments); } print(f(1));",
+    "function f() { var s = Object.isSealed(arguments); delete arguments.length; delete arguments.callee; Object.preventExtensions(arguments); return s + ':' + Object.isSealed(arguments) + ':' + Object.isFrozen(arguments) + ':' + Object.getOwnPropertyNames(arguments).length; } print(f());",
+    "function f() { 'use strict'; delete arguments.length; Object.preventExtensions(arguments); var s = Object.isSealed(arguments); Object.freeze(arguments); return s + ':' + Object.isFrozen(arguments); } print(f());",
+    // The name.
+    "function f() { var g = () => arguments[0] + arguments.length; return g(9, 9, 9); } print(f(1, 2)); var h = function () { return (() => () => arguments.length)()(); }; print(h(1, 2, 3));",
+    "function f() { var arguments; return typeof arguments + arguments.length; } print(f(1, 2)); function g() { var arguments = 5; return arguments; } print(g(1)); function h(arguments) { return arguments; } print(h(3));",
+    "function f() { function arguments() {} return typeof arguments; } print(f()); function g() { try { arguments; } catch (e) { return e.name; } let arguments = 1; } print(g()); function h() { arguments = 1; return arguments; } print(h(5));",
+    "function h(a = arguments.length) { function arguments() {} return a + ':' + typeof arguments; } print(h(1, 2), h()); function k(a = 1) { return arguments.length + ':' + typeof arguments; } print(k(5, 6));",
+    "try { arguments; } catch (e) { print(e.name); } print(typeof arguments); var k = () => typeof arguments; print(k());",
+    "function f() { return function () { return arguments[0]; }; } print(f(1)(2)); function g(a) { arguments[0] = 2; return function () { return a; }; } print(g(1)());",
+    "function f(a) { 'use strict'; return () => { a = 5; return arguments[0]; }; } print(f(1)()); function g(a) { return () => { a = 5; return arguments[0]; }; } print(g(1)());",
+    "function f() { var d = Object.getOwnPropertyDescriptors(arguments); return Object.keys(d) + ':' + d.length.value; } print(f(1));",
+];
+
+#[test]
+fn the_arguments_object_answers_as_the_fork_does() {
+    same(ARGUMENTS.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// The fork is wrong here too (a `ReferenceError`, a `TypeError`, `undefined`), so the pin is what Chrome for Testing
+/// 148.0.7778.216 printed: beside default expressions a body `var arguments` is a new variable that starts as the
+/// arguments object.
+#[test]
+fn a_var_named_arguments_beside_a_default_answers_as_v8_does() {
+    let got = on_script_thread(|| {
+        let source = "function f(a = arguments.length) { var arguments = 7; return a + ':' + arguments; } print(f(), f(undefined, 1)); \
+            function g(a = 1) { var arguments; return arguments.length; } print(g(5, 6)); \
+            function m(a = 1) { var b = arguments; var arguments; return typeof b + typeof arguments + (b === arguments); } print(m());";
+        SgEngine::new().try_run(source).map(|o| o.render())
+    });
+    assert_eq!(got.as_deref(), Ok("0:7 2:7\n2\nobjectobjecttrue\n# ok\n"));
+}
+
 /// What the library does not have yet. Each of these runs in the fork; here each one must stop as unsupported and
 /// never print an answer, because any answer would be the wrong one.
 const NOT_BUILT: &[&str] = &[
