@@ -89,6 +89,8 @@ mod web_dialogs_tests;
 #[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
+mod storage_value_cost_tests;
+#[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
 mod proto_name_registry_tests;
