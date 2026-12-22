@@ -657,6 +657,31 @@ fn a_function_in_a_literal_is_named_as_the_fork_names_it() {
     same(FUNCTION_NAMES.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// `new.target`: in a function called and constructed, in arrow functions inside it, in default parameters, through
+/// a bound function and through native code that constructs. Chrome for Testing 148.0.7778.216 answers all of
+/// these as the fork does.
+const NEW_TARGET: &[&str] = &[
+    "function F() { this.t = new.target; } var a = new F(); var b = {}; F.call(b); print(a.t === F, b.t, typeof a.t, a.t.name, a.t.prototype === Object.getPrototypeOf(a));",
+    "function F() { return typeof new.target; } print(F(), F.call(1), F.apply(null, []), typeof new F());",
+    "function F() { var arrow = () => new.target; return arrow(); } print(F(), new F() === F, (function () { return (() => (() => new.target)())(); })());",
+    "function F() { this.inner = (function () { return new.target; })(); this.outer = new.target === F; } var o = new F(); print(o.inner, o.outer);",
+    "function F(a = new.target, b = (() => new.target)()) { this.a = a; this.b = b; } var o = new F(); var p = {}; F.call(p); print(o.a === F, o.b === F, p.a, p.b);",
+    "function F(a, b) { return [new.target === F, arguments.length, a, b, typeof arguments]; } print(new F(1, 2).join(), F(1).join());",
+    "function F() { this.t = new.target; } var B = F.bind(null); var o = new B(); print(o.t === F, o.t === B, o instanceof F, o instanceof B); var BB = B.bind(1, 2); print(new BB().t === F);",
+    "function F() { if (!new.target) return new F(); this.made = true; } print(F().made, new F().made, F() instanceof F);",
+    "function F() { this.t = new.target; } var made = Array.of.call(F, 1, 2); print(made.t === F, made.length, made[0], made[1], made instanceof F);",
+    "function Outer() { function Inner() { return new.target; } this.a = Inner(); this.b = new Inner() instanceof Inner; this.c = (() => new.target === Outer)(); } var o = new Outer(); print(o.a, o.b, o.c);",
+    "var o = { m() { return new.target; }, get g() { return new.target; }, f: function () { return new.target; } }; print(o.m(), o.g, o.f(), new o.f() instanceof o.f); try { new o.m(); } catch (e) { print(e.name); }",
+    "function F() { 'use strict'; var t = new.target; t = 5; return [t, new.target === F]; } print(new F().join(), F().join());",
+    "function F() { var x = new.target; try { throw 1; } catch (e) { return (function () { return [x === F, new.target === undefined]; })(); } finally { x = null; } } print(new F().join(), F().join());",
+    "function F() { this.n = 0; for (var i = 0; i < 3; i++) { if (new.target) this.n++; } var g = function () { return [].map.call([1, 2], () => new.target); }; this.inner = g(); } var o = new F(); print(o.n, o.inner.join('|') === '|');",
+];
+
+#[test]
+fn new_target_answers_as_the_fork_does() {
+    same(NEW_TARGET.iter().map(|p| (*p).to_owned()).collect());
+}
+
 /// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
 /// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
 /// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
