@@ -1,8 +1,9 @@
 # SG2: shapes and objects (design)
 
-Status: the shape table (section 2), objects with own properties (section 3) and dictionary mode (section 4) are
-built in `crates/sg-object`. Sections 5 and 6 are decisions for the slices that follow; they answer the requests in
-`SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
+Status: built in `crates/sg-object`: the shape table (section 2), objects with own properties (section 3),
+dictionary mode (section 4), and prototypes with the two lookups (section 5). Section 6 is decisions for the slices
+that follow. Together they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on
+`SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -59,13 +60,32 @@ dictionary moves no value. A dead object's dictionary is freed by `sweep_shapes`
 
 ## 5. Prototypes and validity cells
 
-- `ProtoId` (the interpreter's `HolderId`) indexes a table of prototype records. A record holds a persistent handle to
-  the object and its validity cell, so `holder(id)` is one load. It is not a shape id: two prototypes can share a shape.
-- An object gets a record the first time it becomes a prototype.
+Built: `Objects::as_prototype`, `lookup_get`, `lookup_set`, `store_transition`, `load_from`, `is_valid`, `get`,
+`collect`.
+
+- `ProtoId` (the interpreter's `HolderId`) indexes a table of prototype records. A record holds a handle to the
+  object, its shape, its parent and the prototypes directly below it. It is not a shape id.
+- An object gets a record the first time it becomes a prototype, and **becomes a dictionary** then: its shape is
+  its own, which is where its number is kept, and its keys change in place under one id. A prototype read
+  directly is still cached: `lookup_get` answers its own keys as `Proto` with itself as holder and its own cell.
+  Stores to a prototype are `Uncacheable` for now. OPEN: measure static-method and static-counter code before
+  adding a store answer with a cell.
 - One cell per prototype object, covering that object and every prototype above it. It dies when a key is added to,
   removed from or reconfigured on any of them, or when one of them gets another prototype. Storing a new value in an
-  existing data property does not kill it. OPEN: count invalidations on the benchmark set; if class setup code kills
-  cells often, split to one per (prototype, key).
+  existing data property does not kill it. A change to a prototype walks to every prototype below it.
+  `Objects::invalidations` counts cells that had been given out and were killed. OPEN: count them on the benchmark
+  set; if class setup code kills cells often, split to one per (prototype, key).
+- A cell is a record's number and that slot's count of deaths, 8 bytes, checked with one load and one compare. The
+  count is never lowered, also not when the slot gets another prototype, so a dead cell stays dead. A slot that
+  reaches 2^32 - 1 deaths is retired: it gives out no more cells and is not reused.
+- **A prototype lives as long as an object made from it.** That edge is in the shape table, where the heap cannot
+  see it, and a record's handle is weak. `Objects::collect` runs `Heap::collect_with`, which asks for each object
+  reached which prototype its shape names, then frees the records whose object died and the shapes nothing has.
+  The heap's own collections keep every prototype. So the embedder has to call `Objects::collect` now and then.
+  OPEN: a hook the heap calls in its own full collections, once nothing allocates while it holds the shape table.
+- A `ProtoId` is good while its object is alive. `create` and `set_proto` panic for one that was collected, but
+  cannot tell a number that was given to another prototype since: ask `as_prototype` for it at the point of use.
+- `set_proto` refuses to make an object its own ancestor.
 
 ## 6. Primitives, globals, elements
 
@@ -76,7 +96,8 @@ dictionary moves no value. A dead object's dictionary is freed by `sweep_shapes`
 
 ## 7. Order of work
 
-1. Keys and the shape table (this document's section 2).
-2. Objects on the heap: shape in the header, inline and overflow slots, own-property get, set, define and delete.
-3. Prototype records and validity cells; `lookup_get` and `lookup_set` with what a cache may remember.
-4. Dictionary mode. 5. Elements kinds. 6. Accessors. 7. Globals and primitive shapes.
+Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
+records, validity cells, `lookup_get` and `lookup_set`.
+
+Next: 5. elements kinds; 6. accessor pairs and the ordinary-object methods that check attributes; 7. globals and
+the fixed shapes of primitives.

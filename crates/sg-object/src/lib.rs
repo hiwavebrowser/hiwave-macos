@@ -4,12 +4,15 @@
 //! own properties an object has, where each value is stored, its prototype, its class and whether it can grow.
 //! Objects built the same way share one, so a cache that remembers a shape can skip the lookup. Array indices are
 //! elements and never appear in a shape. An object that loses a key out of order, or has more than 1,024, gets a
-//! dictionary: a shape of its own that changes in place. Not yet: prototype lookups, elements, accessors.
+//! dictionary: a shape of its own that changes in place. A prototype has a record and a validity cell, and
+//! `Objects::lookup_get` and `lookup_set` say where a property is and what a cache may keep of the answer.
+//! Not yet: elements, accessor pairs, the checks of attributes.
 #![forbid(unsafe_code)]
 
 mod key;
 mod lookup;
 mod object;
+mod prototypes;
 mod shape;
 
 pub use key::PropertyKey;

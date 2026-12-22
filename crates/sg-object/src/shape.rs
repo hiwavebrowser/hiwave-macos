@@ -199,6 +199,8 @@ struct Dictionary {
     free: Vec<u32>,
     /// Slots ever handed out; the object's storage is at least this long.
     slots: u32,
+    /// The object's number, if it is a prototype.
+    record: Option<ProtoId>,
 }
 
 impl Dictionary {
@@ -465,6 +467,18 @@ impl ShapeTable {
 
     pub fn is_dictionary(&self, id: ShapeId) -> bool {
         self.get(id).dictionary.is_some()
+    }
+
+    /// The number, as a prototype, of the object that owns this dictionary.
+    pub fn prototype_record(&self, id: ShapeId) -> Option<ProtoId> {
+        self.get(id).dictionary.as_ref()?.record
+    }
+
+    /// Says that the object that owns this dictionary is prototype number `record`. Panics if it is not one.
+    pub fn set_prototype_record(&mut self, id: ShapeId, record: ProtoId) {
+        let (shape, mut dictionary) = self.dictionary(id).expect("a prototype has a dictionary");
+        dictionary.record = Some(record);
+        shape.dictionary = Some(dictionary);
     }
 
     /// The shape after deleting `key`, if adding it was the shape's last step; otherwise `None`, and the object must

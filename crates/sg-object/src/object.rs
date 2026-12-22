@@ -1,5 +1,6 @@
 //! Ordinary objects on the heap: the shape in the header, the values in slots.
 
+use crate::prototypes::{Prototypes, Record};
 use crate::{
     Attributes, Found, Lookup, Property, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, StoreLookup,
     ValidityCell,
@@ -33,6 +34,7 @@ pub enum Deleted {
 #[derive(Default)]
 pub struct Objects {
     shapes: RefCell<ShapeTable>,
+    prototypes: RefCell<Prototypes>,
 }
 
 /// Where the heap keeps an object's parts: the overflow array, the elements, then the inline slots.
@@ -50,8 +52,12 @@ impl Objects {
         self.shapes.borrow()
     }
 
-    /// A new object with no properties.
+    /// A new object with no properties. `root.proto` is a number from `as_prototype`, which is good for as long
+    /// as that object is alive: ask for it when it is needed and do not keep it. Panics if the prototype is gone.
     pub fn create<'s>(&self, scope: &'s Scope<Value>, root: Root) -> Result<Local<'s>, OutOfMemory> {
+        if let Some(proto) = root.proto {
+            self.prototypes.borrow().get(proto);
+        }
         let shape = self.shapes.borrow_mut().root(root);
         let object = scope.alloc(KIND_OBJECT, FIRST_INLINE + u32::from(root.inline_slots))?;
         scope.set_meta(object, u64::from(shape.to_bits()));
@@ -123,8 +129,13 @@ impl Objects {
     ) -> Result<Property, DefineError> {
         let shape = self.shape(scope, object);
         let mut shapes = self.shapes.borrow_mut();
+        // A new key, or new attributes, can change what a lookup through this object finds.
+        let mut changed = true;
         let (to, slot) = match shapes.lookup(shape, key) {
-            Some(property) => (shapes.reconfigure(shape, key, attributes), property.slot),
+            Some(property) => {
+                changed = property.attributes != attributes;
+                (shapes.reconfigure(shape, key, attributes), property.slot)
+            }
             None if !shapes.is_extensible(shape) => return Err(DefineError::NotExtensible),
             None => {
                 // Too many keys for a shape: the object gets a dictionary of its own, which has no limit.
@@ -145,6 +156,7 @@ impl Objects {
                 (added.to, added.slot)
             }
         };
+        self.touched(&shapes, to, changed);
         drop(shapes);
         self.store(scope, object, slot, value);
         self.set_shape(scope, object, to);
@@ -180,6 +192,8 @@ impl Objects {
             let dictionary = shapes.to_dictionary(shape);
             shapes.remove(dictionary, key).expect("a dictionary gives up any key")
         });
+        self.touched(&shapes, to, true);
+        drop(shapes);
         self.with_slot(scope, object, property.slot, |scope, holder, index| {
             scope.store_immediate(holder, index, Value::undefined())
         });
@@ -193,64 +207,187 @@ impl Objects {
         shapes.properties(self.shape(scope, object)).map(|(key, property)| (key, property.attributes)).collect()
     }
 
-    /// Gives the object another prototype. `false`, and nothing changes, if the object would become its own
-    /// ancestor.
+    /// If the object with shape `shape` is a prototype and `changed`, kills the cells that covered it.
+    fn touched(&self, shapes: &ShapeTable, shape: ShapeId, changed: bool) {
+        if let (true, Some(record)) = (changed, shapes.prototype_record(shape)) {
+            self.prototypes.borrow_mut().invalidate(record);
+        }
+    }
+
+    /// Gives the object another prototype; see `create` for how long the number is good. `false`, and nothing
+    /// changes, if the object would become its own ancestor.
     pub fn set_proto(&self, scope: &Scope<Value>, object: Local, proto: Option<ProtoId>) -> bool {
-        let to = self.shapes.borrow_mut().set_proto(self.shape(scope, object), proto);
+        let shape = self.shape(scope, object);
+        let mut shapes = self.shapes.borrow_mut();
+        let mut prototypes = self.prototypes.borrow_mut();
+        if shapes.proto(shape) == proto {
+            return true;
+        }
+        // Only a prototype can be above anything.
+        let own = shapes.prototype_record(shape);
+        if let (Some(own), Some(proto)) = (own, proto) {
+            if prototypes.is_on_chain(proto, own) {
+                return false;
+            }
+        }
+        if let Some(proto) = proto {
+            prototypes.get(proto);
+        }
+        let to = shapes.set_proto(shape, proto);
+        if let Some(own) = own {
+            prototypes.set_parent(own, proto);
+        }
+        drop(shapes);
         self.set_shape(scope, object, to);
         true
+    }
+
+    pub fn prevent_extensions(&self, scope: &Scope<Value>, object: Local) {
+        let to = self.shapes.borrow_mut().prevent_extensions(self.shape(scope, object));
+        self.set_shape(scope, object, to);
     }
 
     /// The object's number as a prototype, giving it one if it has none. The object becomes a dictionary: its
     /// shape is its own from now on, and its number goes in the shapes of the objects made from it.
     pub fn as_prototype(&self, scope: &Scope<Value>, object: Local) -> ProtoId {
-        let _ = (scope, object);
-        ProtoId(0)
+        let shape = self.shape(scope, object);
+        let mut shapes = self.shapes.borrow_mut();
+        if let Some(record) = shapes.prototype_record(shape) {
+            return record;
+        }
+        let dictionary = shapes.to_dictionary(shape);
+        let parent = shapes.proto(dictionary);
+        let record = self.prototypes.borrow_mut().insert(scope.weak_global(object), dictionary, parent);
+        shapes.set_prototype_record(dictionary, record);
+        drop(shapes);
+        self.set_shape(scope, object, dictionary);
+        record
     }
 
     /// The prototype with this number; panics if it has been collected.
     pub fn holder<'s>(&self, scope: &'s Scope<Value>, holder: ProtoId) -> Local<'s> {
-        let _ = holder;
-        scope.immediate(Value::undefined())
+        scope.local(&self.prototypes.borrow().get(holder).object)
     }
 
     pub fn prototype_of<'s>(&self, scope: &'s Scope<Value>, object: Local) -> Option<Local<'s>> {
-        let _ = (scope, object);
-        None
+        let proto = self.shapes.borrow().proto(self.shape(scope, object))?;
+        Some(self.holder(scope, proto))
     }
 
     /// As `load`, from a prototype. This is what a cache hit on `Lookup::Proto` does.
     pub fn load_from<'s>(&self, scope: &'s Scope<Value>, holder: ProtoId, slot: SlotIndex) -> Local<'s> {
-        let _ = (holder, slot);
-        scope.immediate(Value::undefined())
+        let to = scope.immediate(Value::undefined());
+        let inner = scope.child();
+        let object = self.holder(&inner, holder);
+        self.with_slot(&inner, object, slot, |scope, holder, index| scope.load_into(to, holder, index));
+        drop(inner);
+        to
     }
 
     pub fn is_valid(&self, cell: ValidityCell) -> bool {
-        let _ = cell;
-        false
+        self.prototypes.borrow().is_valid(cell)
     }
 
-    /// Cells that were given out and then killed.
+    /// Cells that were given out and then killed by a change to their chain.
     pub fn invalidations(&self) -> u64 {
-        0
+        self.prototypes.borrow().invalidations
     }
 
     /// Prototypes that have a number.
     pub fn prototypes(&self) -> usize {
-        0
+        self.prototypes.borrow().len()
+    }
+
+    /// The nearest prototype at or above `from` that has `key`.
+    fn find(
+        shapes: &ShapeTable,
+        prototypes: &Prototypes,
+        from: Option<ProtoId>,
+        key: PropertyKey,
+    ) -> Option<(ProtoId, Property)> {
+        let mut at = from;
+        while let Some(id) = at {
+            if let Some(property) = shapes.lookup(prototypes.get(id).shape, key) {
+                return Some((id, property));
+            }
+            at = prototypes.parent(id);
+        }
+        None
     }
 
     /// Where `key` is read from, on the object or its prototypes, and what a cache may keep of that. Never
-    /// allocates, never calls a getter.
+    /// allocates, never calls a getter. An array index is an element: `Uncacheable` here.
     pub fn lookup_get(&self, scope: &Scope<Value>, object: Local, key: PropertyKey) -> Lookup {
-        let _ = (scope, object, key);
-        Lookup::Uncacheable
+        let shape = self.shape(scope, object);
+        let shapes = self.shapes.borrow();
+        let mut prototypes = self.prototypes.borrow_mut();
+        if key.as_index().is_some() {
+            return Lookup::Uncacheable;
+        }
+        let is_accessor = |property: Property| property.attributes.contains(Attributes::ACCESSOR);
+        // What stands for the chain, and where the walk starts.
+        let first = if shapes.is_dictionary(shape) {
+            // A dictionary's shape says nothing about its keys. If the object is a prototype its own cell does,
+            // so the walk starts at the object itself.
+            let Some(record) = shapes.prototype_record(shape) else { return Lookup::Uncacheable };
+            record
+        } else {
+            if let Some(property) = shapes.lookup(shape, key) {
+                return match is_accessor(property) {
+                    true => Lookup::Getter { holder: None, slot: property.slot, cell: None },
+                    false => Lookup::Own { slot: property.slot },
+                };
+            }
+            let Some(first) = shapes.proto(shape) else { return Lookup::Absent { cell: None } };
+            first
+        };
+        let Some(cell) = prototypes.cell(first) else { return Lookup::Uncacheable };
+        match Self::find(&shapes, &prototypes, Some(first), key) {
+            None => Lookup::Absent { cell: Some(cell) },
+            Some((holder, property)) if is_accessor(property) => {
+                Lookup::Getter { holder: Some(holder), slot: property.slot, cell: Some(cell) }
+            }
+            Some((holder, property)) => Lookup::Proto { holder, slot: property.slot, cell },
+        }
     }
 
     /// What a store to `key` does. For `Add` it makes the shape the object will get, and nothing else changes.
     pub fn lookup_set(&self, scope: &Scope<Value>, object: Local, key: PropertyKey) -> StoreLookup {
-        let _ = (scope, object, key);
-        StoreLookup::Uncacheable
+        let shape = self.shape(scope, object);
+        let mut shapes = self.shapes.borrow_mut();
+        let mut prototypes = self.prototypes.borrow_mut();
+        if key.as_index().is_some() || shapes.is_dictionary(shape) {
+            return StoreLookup::Uncacheable;
+        }
+        let is_accessor = |property: Property| property.attributes.contains(Attributes::ACCESSOR);
+        let is_writable = |property: Property| property.attributes.contains(Attributes::WRITABLE);
+        if let Some(property) = shapes.lookup(shape, key) {
+            return match (is_accessor(property), is_writable(property)) {
+                (true, _) => StoreLookup::Setter { holder: None, slot: property.slot, cell: None },
+                (false, true) => StoreLookup::Own { slot: property.slot },
+                (false, false) => StoreLookup::Refused,
+            };
+        }
+        let first = shapes.proto(shape);
+        let cell = match first.map(|first| prototypes.cell(first)) {
+            Some(None) => return StoreLookup::Uncacheable,
+            Some(cell) => cell,
+            None => None,
+        };
+        match Self::find(&shapes, &prototypes, first, key) {
+            Some((holder, property)) if is_accessor(property) => {
+                return StoreLookup::Setter { holder: Some(holder), slot: property.slot, cell };
+            }
+            Some((_, property)) if !is_writable(property) => return StoreLookup::Refused,
+            _ => {}
+        }
+        if !shapes.is_extensible(shape) {
+            return StoreLookup::Refused;
+        }
+        match shapes.add(shape, key, Attributes::DATA) {
+            Some(added) => StoreLookup::Add { to: added.to, slot: added.slot, cell, grows: added.grows },
+            None => StoreLookup::Uncacheable,
+        }
     }
 
     /// Adds the property a `StoreLookup::Add` for this object's shape described. Allocates only when the
@@ -263,26 +400,55 @@ impl Objects {
         slot: SlotIndex,
         value: Local,
     ) -> Result<(), OutOfMemory> {
-        let _ = (scope, object, to, slot, value);
+        if let Some(index) = slot.as_overflow() {
+            let capacity = self.shapes.borrow().overflow_capacity(to);
+            self.reserve(scope, object, index, capacity)?;
+        }
+        self.store(scope, object, slot, value);
+        self.set_shape(scope, object, to);
         Ok(())
     }
 
     /// The whole lookup with no cache: the object's own property or the nearest prototype's.
     pub fn get<'s>(&self, scope: &'s Scope<Value>, object: Local, key: PropertyKey) -> Found<'s> {
-        let _ = (scope, object, key);
-        Found::Absent
+        let shape = self.shape(scope, object);
+        let (holder, property) = {
+            let (shapes, prototypes) = (self.shapes.borrow(), self.prototypes.borrow());
+            match shapes.lookup(shape, key) {
+                Some(property) => (None, property),
+                None => match Self::find(&shapes, &prototypes, shapes.proto(shape), key) {
+                    Some((holder, property)) => (Some(holder), property),
+                    None => return Found::Absent,
+                },
+            }
+        };
+        let value = match holder {
+            None => self.load(scope, object, property.slot),
+            Some(holder) => self.load_from(scope, holder, property.slot),
+        };
+        match property.attributes.contains(Attributes::ACCESSOR) {
+            true => Found::Accessor(value),
+            false => Found::Data(value),
+        }
     }
 
     /// A full collection that also frees the prototypes no object uses any more, and the shapes no object has.
     /// Returns the dead shape ids for caches to forget. The heap's own collections free neither.
     pub fn collect(&self, scope: &Scope<Value>) -> Vec<ShapeId> {
-        scope.heap().collect();
+        {
+            // An object keeps its prototype alive, and only its shape says which that is.
+            let (shapes, prototypes) = (self.shapes.borrow(), self.prototypes.borrow());
+            scope.heap().collect_with(|kind, meta| {
+                let shape = ShapeId::from_bits(meta as u32).filter(|_| kind == KIND_OBJECT)?;
+                Some(&prototypes.get(shapes.proto(shape)?).object)
+            });
+        }
+        {
+            let inner = scope.child();
+            let is_dead = |record: &Record| !inner.get(inner.local(&record.object)).is_heap_pointer();
+            self.prototypes.borrow_mut().sweep(is_dead);
+        }
         self.sweep_shapes(scope.heap())
-    }
-
-    pub fn prevent_extensions(&self, scope: &Scope<Value>, object: Local) {
-        let to = self.shapes.borrow_mut().prevent_extensions(self.shape(scope, object));
-        self.set_shape(scope, object, to);
     }
 
     /// How long the object's overflow array is.

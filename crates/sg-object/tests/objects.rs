@@ -23,6 +23,12 @@ fn int(i: u32) -> Value {
     Value::int32(i as i32)
 }
 
+/// The number of a new object that is there to be a prototype.
+fn prototype(objects: &Objects, scope: &Scope<Value>) -> ProtoId {
+    let object = objects.create(scope, PLAIN).unwrap();
+    objects.as_prototype(scope, object)
+}
+
 fn set(objects: &Objects, scope: &Scope<Value>, object: Local, k: u32, value: u32) {
     let value = scope.immediate(int(value));
     objects.define_own(scope, object, key(k), DATA, value).unwrap();
@@ -37,16 +43,17 @@ fn get(objects: &Objects, scope: &Scope<Value>, object: Local, k: u32) -> Option
 fn a_new_object_has_its_roots_shape_and_no_keys() {
     let (heap, objects) = (stressed(), Objects::new());
     let scope = heap.scope();
-    let root = Root { proto: Some(ProtoId(3)), class: 2, inline_slots: 2 };
+    let proto = prototype(&objects, &scope);
+    let root = Root { proto: Some(proto), class: 2, inline_slots: 2 };
     let object = objects.create(&scope, root).unwrap();
     let shape = objects.shape(&scope, object);
     assert_eq!(scope.kind(object), KIND_OBJECT);
-    assert_eq!(objects.shapes().proto(shape), Some(ProtoId(3)));
+    assert_eq!(objects.shapes().proto(shape), Some(proto));
     assert_eq!((objects.shapes().class(shape), objects.shapes().property_count(shape)), (2, 0));
     assert_eq!(objects.own_keys(&scope, object), []);
     assert_eq!((get(&objects, &scope, object, 1), objects.overflow_len(&scope, object)), (None, 0));
-    // Header, shape word, overflow, elements and two inline slots.
-    assert_eq!(heap.used_bytes(), 48);
+    // Header, shape word, overflow, elements and two inline slots, for the object and for its prototype.
+    assert_eq!(heap.used_bytes(), 2 * 48);
 }
 
 #[test]
@@ -203,7 +210,8 @@ fn the_other_half_of_the_shape_word_is_left_alone() {
     set(&objects, &scope, object, 1, 1);
     objects.delete_own(&scope, object, key(1));
     objects.prevent_extensions(&scope, object);
-    objects.set_proto(&scope, object, Some(ProtoId(1)));
+    assert!(objects.set_proto(&scope, object, Some(prototype(&objects, &scope))));
+    objects.as_prototype(&scope, object);
     let shape = objects.shape(&scope, object);
     assert_eq!(scope.meta(object), 5 << 32 | u64::from(shape.to_bits()));
     assert_eq!(objects.shapes().property_count(shape), 1);
@@ -229,9 +237,10 @@ fn an_object_that_takes_no_new_keys_still_takes_new_values() {
         set(&objects, &scope, object, 0, 1);
     }
     objects.prevent_extensions(&scope, object);
-    objects.set_proto(&scope, object, Some(ProtoId(8)));
+    let proto = prototype(&objects, &scope);
+    assert!(objects.set_proto(&scope, object, Some(proto)));
     let shape = objects.shape(&scope, object);
-    assert!(!objects.shapes().is_extensible(shape) && objects.shapes().proto(shape) == Some(ProtoId(8)));
+    assert!(!objects.shapes().is_extensible(shape) && objects.shapes().proto(shape) == Some(proto));
     let two = scope.immediate(int(2));
     assert_eq!(objects.define_own(&scope, object, key(1), DATA, two), Err(DefineError::NotExtensible));
     assert_eq!((objects.shape(&scope, object), get(&objects, &scope, object, 1)), (shape, None));
@@ -270,12 +279,13 @@ fn deleting_an_older_key_makes_the_object_a_dictionary() {
     assert_eq!(values(object), [Some(10), Some(99), Some(12), None, Some(44), Some(15), Some(16)]);
     assert_eq!(values(other), [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), None]);
     objects.prevent_extensions(&scope, object);
-    objects.set_proto(&scope, object, Some(ProtoId(6)));
+    let proto = prototype(&objects, &scope);
+    assert!(objects.set_proto(&scope, object, Some(proto)));
     let three = scope.immediate(int(3));
     assert_eq!(objects.define_own(&scope, object, key(3), DATA, three), Err(DefineError::NotExtensible));
     objects.define_own(&scope, object, key(0), READ_ONLY, three).unwrap();
     assert_eq!(objects.own_keys(&scope, object)[0], (key(0), READ_ONLY));
-    assert_eq!((objects.shape(&scope, object), objects.shapes().proto(shape)), (shape, Some(ProtoId(6))));
+    assert_eq!((objects.shape(&scope, object), objects.shapes().proto(shape)), (shape, Some(proto)));
     heap.collect();
     assert_eq!(values(object), [Some(3), Some(99), Some(12), None, Some(44), Some(15), Some(16)]);
 }

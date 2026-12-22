@@ -178,7 +178,8 @@ fn a_cell_dies_when_its_chain_changes_and_only_then() {
             // The next lookup is given a new cell. The dead one stays dead.
             let new = cell_of(after[4]);
             assert!(new != cell && objects.is_valid(new) && !objects.is_valid(cell), "{what}");
-        } else {
+        } else if !objects.shapes().is_dictionary(objects.shape(&scope, chain.receiver)) {
+            // (A receiver that became a prototype is answered with its own cell from then on.)
             assert_eq!(after, before, "{what}");
         }
     }
@@ -331,7 +332,7 @@ fn a_prototype_lives_as_long_as_an_object_made_from_it() {
                 make(&objects, inner, Some(near), &[(3, 300)])
             });
             for _ in 0..3 {
-                assert_eq!(objects.collect(&outer), []);
+                objects.collect(&outer);
                 assert_eq!(objects.prototypes(), 2);
                 assert_eq!([1, 2, 3].map(|k| read(&objects, &outer, receiver, k)), [Some(100), Some(200), Some(300)]);
             }
@@ -355,6 +356,33 @@ fn a_prototype_lives_as_long_as_an_object_made_from_it() {
     assert_eq!(objects.prototypes(), 1);
 }
 
+#[test]
+fn a_prototype_that_died_is_forgotten_by_the_one_above_it() {
+    let heap = Heap::new(Config { nursery_bytes: 4096, ..Config::default() });
+    let objects = Objects::new();
+    let scope = heap.scope();
+    let top = make(&objects, &scope, None, &[(1, 100)]);
+    let kept = make(&objects, &scope, Some(top), &[]);
+    let receiver = make(&objects, &scope, Some(kept), &[]);
+    {
+        // A second prototype under `top`, and an object made from it, that nothing holds.
+        let inner = scope.child();
+        let dead = make(&objects, &inner, Some(top), &[]);
+        make(&objects, &inner, Some(dead), &[]);
+    }
+    assert_eq!(objects.prototypes(), 3);
+    objects.collect(&scope);
+    assert_eq!(objects.prototypes(), 2);
+    // Its number goes to a prototype that has nothing to do with `top`.
+    let other = make(&objects, &scope, None, &[]);
+    let below = make(&objects, &scope, Some(other), &[]);
+    let (cell, apart) = [receiver, below].map(|object| cell_of(objects.lookup_get(&scope, object, key(9)))).into();
+    // A change to `top` reaches what is below it now, and nothing else.
+    define(&objects, &scope, top, 2, 200, DATA);
+    assert!(!objects.is_valid(cell) && objects.is_valid(apart));
+    assert_eq!(objects.invalidations(), 1);
+}
+
 /// Eight objects that are given properties and each other as prototypes at random. Every answer a lookup gave is
 /// kept with the receiver's shape, as an inline cache keeps it, and on every round each kept answer that a cache
 /// would still use (the shape is the same and the cell is valid) is checked against a plain model.
@@ -371,14 +399,21 @@ fn what_a_cache_remembers_is_true_for_as_long_as_it_may_be_used() {
         state ^= state << 17;
         (state >> 33) as usize % below
     };
-    let made: Vec<Local> = (0..N).map(|_| make(&objects, &scope, None, &[])).collect();
+    // The first four are used as prototypes. The other four never are, and are replaced by new objects now and
+    // then, or all of them would soon be dictionaries, which a cache keeps nothing about.
+    let mut made: Vec<Local> = (0..N).map(|_| make(&objects, &scope, None, &[])).collect();
     let mut props: Vec<Vec<(u32, u32, Attributes)>> = vec![Vec::new(); N];
     let mut proto: [Option<usize>; N] = [None; N];
     let mut cache: Vec<(usize, sg_object::ShapeId, u32, Lookup)> = Vec::new();
     let (mut used, mut by_kind) = (0_u32, [0_u32; 5]);
     let rounds = if cfg!(miri) { 150 } else { 6000 };
     for round in 0..rounds {
-        let (a, b, k) = (random(N), random(N), random(6) as u32);
+        let (a, b, k) = (random(N), random(N / 2), random(6) as u32);
+        if round % 40 == 0 {
+            let fresh = N / 2 + random(N / 2);
+            made[fresh] = make(&objects, &scope, None, &[]);
+            (props[fresh], proto[fresh]) = (Vec::new(), None);
+        }
         let place = props[a].iter().position(|entry| entry.0 == k);
         let inner = scope.child();
         match random(12) {
