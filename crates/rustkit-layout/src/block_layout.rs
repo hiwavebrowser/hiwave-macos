@@ -1459,9 +1459,11 @@ impl LayoutBox {
                 cb.content.height = 0.0;
                 if inline_flows
                     && container_allows_wrap
-                    // No float at this line or below it: one above it (an infobox earlier in
-                    // the article, in the same formatting context) narrows none of its lines.
-                    && cursor_y >= floats.clear_all()
+                    // One above it (an infobox earlier in the article) narrows none of its lines;
+                    // beside one it wraps in this line's band, unless a lower one narrows that.
+                    && (cursor_y >= floats.clear_all()
+                        || floats.line_band(cursor_y, floats.clear_all() - cursor_y, container_width)
+                            == (line_left, line_avail))
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                 {
