@@ -1,6 +1,7 @@
 #!/bin/bash
 # rs_pair_batch.sh BASE_BIN CAND_BIN OUT_DIR [STORE]: a batch's RS-PAIR, run from the candidate checkout.
-# Replay gates; the live pair gates only the sites replay could not judge (a live fluke held batch 265 for an hour).
+# Exit 1: a site lost LOADS on replay. Exit 2: the instrument broke. Any other loss is a line to read, exit 0
+# (rs_pair_replay.py blocking). The LOADS half stays until the nightly 100 sites is trusted (docs/CHECKS.md).
 set -u
 [ $# -ge 3 ] || { echo "usage: $0 BASE_BIN CAND_BIN OUT_DIR [STORE]" >&2; exit 2; }
 BASE=$1; CAND=$2; O=$3; STORE=${4:-}
