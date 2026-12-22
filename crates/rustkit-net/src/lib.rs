@@ -2533,7 +2533,9 @@ mod cache_partition_tests {
             }
             let mut bare = get("https://a.test");
             bare.credentials = CredentialsMode::Omit;
-            assert_eq!(hit(&loader, bare).await, from_cache, "without cookies");
+            // As `fetch` sends one to a public host; to this one, a private address, it would skip the cache.
+            let client = loader.client.clone().with_cookies(None);
+            assert_eq!(loader.fetch_with(bare, &client, true).await.unwrap().from_cache, from_cache, "without cookies");
         }
         // A request that names no site is not cached, and finds nothing.
         for _ in 0..2 {

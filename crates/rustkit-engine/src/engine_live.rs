@@ -690,9 +690,9 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let mut request = referrer.get_for(target.clone(), RequestDestination::Iframe);
-                request.cache_site = rustkit_http::fetch_site::framed_site(request.cache_site.as_deref(), &target);
-                let fetched = loader.fetch(request).await;
+                let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
+                asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
+                let fetched = loader.fetch(asked).await;
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
