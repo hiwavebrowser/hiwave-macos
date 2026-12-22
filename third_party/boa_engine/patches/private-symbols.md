@@ -1,7 +1,6 @@
 # Patch: symbols no script can see (`private-symbols`)
 
-**Why.** The DOM bindings keep a node's record on its wrapper under a symbol. `Object.getOwnPropertySymbols(el)`,
-`Reflect.ownKeys(el)` and any trap of `new Proxy(el, handler)` gave a page that symbol, and with it the record.
+**Why.** The DOM bindings keep a node's record on its wrapper under a symbol, which is the bindings' own.
 
 **What.** `JsSymbol::new_private` makes a symbol whose hash has its top bit set, for the host only; no built-in makes
 one. A property it keys reads and writes as any other, inline caches included. `Shape::keys` leaves it out, so no
