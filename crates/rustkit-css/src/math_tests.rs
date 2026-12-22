@@ -161,6 +161,9 @@ fn trigonometry_is_exact_at_quarter_turns() {
 #[test]
 fn case_space_and_comments() {
     assert_eq!(parse_length("CALC(1PX + 2Px)"), Some(Length::Px(3.0)));
+    assert_eq!(parse_length("10PX"), Some(Length::Px(10.0)));
+    assert_eq!(parse_length("2Rem"), Some(Length::Rem(2.0)));
+    assert_eq!(parse_length("AUTO"), Some(Length::Auto));
     assert_eq!(parse_length("calc( 1px\n+\t2px /* three */ )"), Some(Length::Px(3.0)));
     assert_eq!(parse_length("calc(6px/* by */*2)"), Some(Length::Px(12.0)));
     assert_eq!(parse_length("calc(1e1px + 1em * 0)"), Some(Length::Px(10.0)));

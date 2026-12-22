@@ -243,6 +243,18 @@
    "chrome": ""
   },
   {
+   "name": "width: 10PX",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:10PX}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: 2Em",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:2Em}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
    "name": "width: calc(6px/* by */*2)",
    "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc(6px/* by */*2)}</style><body><div id=p><div id=t></div></div></body>",
    "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
