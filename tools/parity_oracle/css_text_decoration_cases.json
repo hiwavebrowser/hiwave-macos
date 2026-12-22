@@ -1,0 +1,126 @@
+{
+ "oracle": "",
+ "source": "The text-decoration shorthand and its longhands. chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "text-decoration: underline after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline red after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline red}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: red after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:red}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline dotted 3px red after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline dotted 3px red}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: wavy after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:wavy}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: none after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:none}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: 3px underline after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:3px underline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline .1em after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline .1em}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline 10% after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline 10%}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline from-font after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline from-font}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline overline after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline overline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline junk after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline junk}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: underline 3 after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:underline 3}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: rgb(1, 2, 3) underline after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:rgb(1, 2, 3) underline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: inherit after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:inherit}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration: dashed blue after an underline",
+   "html": "<!doctype html><style>#t{text-decoration:underline;text-decoration:dashed blue}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "the shorthand resets the longhands",
+   "html": "<!doctype html><style>#t{text-decoration-style:wavy;text-decoration-color:red;text-decoration-thickness:4px;text-decoration:underline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-decoration-line leaves them",
+   "html": "<!doctype html><style>#t{text-decoration:wavy red 4px;text-decoration-line:underline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an invalid style is dropped",
+   "html": "<!doctype html><style>#t{text-decoration:underline wavy;text-decoration-style:junk}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "text-underline-offset inherits, decorations do not",
+   "html": "<!doctype html><style>#p{text-underline-offset:3px;text-decoration:underline}</style><body><div id=p><p id=t>x</p></div></body>",
+   "expr": "(s=>[\"text-decoration-line\", \"text-decoration-style\", \"text-decoration-color\", \"text-decoration-thickness\", \"text-underline-offset\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  }
+ ]
+}
