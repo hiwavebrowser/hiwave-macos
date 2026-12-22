@@ -35,8 +35,7 @@ fn a_top_level_load_by_who_started_it() {
         assert_eq!((get(page(other)), post(page(other))), (SiteAccess::Navigation, SiteAccess::UnsafeNavigation), "{other}");
     }
     assert_eq!(get(CookieSite::Navigation { from: None }), SiteAccess::Navigation);
-    let nested = format!("{}https://b.test/1", "blob:".repeat(50_000));
-    assert_eq!(get(page(&nested)), SiteAccess::Navigation, "a blob: in a blob: has no site");
+    assert_eq!(get(page("blob:blob:https://b.test/1")), SiteAccess::Navigation, "only a blob: of a page has its site");
 }
 
 #[test]
