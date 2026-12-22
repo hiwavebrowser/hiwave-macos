@@ -554,6 +554,12 @@ impl FetchPolicy {
         }
     }
 
+    /// For a frame's policy: `site`, the top-level page's, in place of the frame's own ([`Request::cache_site`]).
+    pub fn with_cache_site(mut self, site: Option<String>) -> Self {
+        self.cache_site = site;
+        self
+    }
+
     /// FETCH-REFERRER-POLICY: the page's referrer policy (its `Referrer-Policy` header, then its
     /// `<meta name=referrer>`), which every script request that sets no `referrerPolicy` of its
     /// own follows, as navigations and subresources already do.
