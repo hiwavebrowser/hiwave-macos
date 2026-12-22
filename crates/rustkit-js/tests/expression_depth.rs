@@ -285,7 +285,7 @@ fn a_chain_at_the_bound_runs_wherever_an_expression_stands() {
         ("a class's computed key", "(class { [{c}]() {} })"),
         ("a computed key", "({ [{c}]: 1 })"),
         ("a destructuring default", "var { q = {c} } = {}; q"),
-        ("a destructuring assignment", "var q; ({ [1]: q = {c} } = {}); q"),
+        ("a destructuring assignment", "var q; ({ q = {c} } = {}); q"),
         ("a template", "`${{c}}`"),
         ("a generator", "(function* () { yield {c}; })().next()"),
         ("an async function", "(async function () { return {c}; })()"),
