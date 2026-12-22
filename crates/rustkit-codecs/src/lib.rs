@@ -163,7 +163,7 @@ pub fn decode_any(bytes: &[u8]) -> Result<Decoded, CodecError> {
     match fmt {
         ImageFormat::Png => Ok(Decoded::Static(decode_png(bytes)?)),
         ImageFormat::Jpeg => Ok(Decoded::Static(decode_jpeg(bytes)?)),
-        ImageFormat::Gif => Ok(Decoded::Animated(decode_gif(bytes)?)),
+        ImageFormat::Gif => Ok(Decoded::Animated(decode_gif(bytes, u64::MAX)?)),
         ImageFormat::WebP => Ok(Decoded::Static(decode_webp(bytes)?)),
         ImageFormat::Bmp | ImageFormat::Ico | ImageFormat::Unknown => {
             Err(CodecError::Unsupported(fmt))
@@ -287,13 +287,15 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<RgbaImage, CodecError> {
 
 /// The most a GIF's frames may take decoded. Each is held whole; a longer animation keeps the
 /// frames that fit.
-const GIF_FRAMES_MAX_BYTES: usize = 1 << 30;
+const GIF_FRAMES_MAX_BYTES: u64 = 512 << 20;
 
-pub fn decode_gif(bytes: &[u8]) -> Result<Vec<Frame>, CodecError> {
-    decode_gif_within(bytes, GIF_FRAMES_MAX_BYTES)
+/// Decode every frame of a GIF, each of at most `max_pixels` (a frame may be larger than the canvas
+/// its header declares).
+pub fn decode_gif(bytes: &[u8], max_pixels: u64) -> Result<Vec<Frame>, CodecError> {
+    decode_gif_within(bytes, max_pixels, GIF_FRAMES_MAX_BYTES)
 }
 
-fn decode_gif_within(bytes: &[u8], max_bytes: usize) -> Result<Vec<Frame>, CodecError> {
+fn decode_gif_within(bytes: &[u8], max_pixels: u64, max_bytes: u64) -> Result<Vec<Frame>, CodecError> {
     let mut opts = gif::DecodeOptions::new();
     opts.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = opts
@@ -301,21 +303,23 @@ fn decode_gif_within(bytes: &[u8], max_bytes: usize) -> Result<Vec<Frame>, Codec
         .map_err(|e| CodecError::Decode(e.to_string()))?;
 
     let mut frames = Vec::new();
-    let mut held = 0usize;
-    while let Some(frame) = decoder
-        .read_next_frame()
-        .map_err(|e| CodecError::Decode(e.to_string()))?
-    {
-        let width = frame.width as u32;
-        let height = frame.height as u32;
-        held = held.saturating_add(frame.buffer.len());
+    let mut held = 0u64;
+    while let Some(info) = decoder.next_frame_info().map_err(|e| CodecError::Decode(e.to_string()))? {
+        let (width, height, delay) = (u32::from(info.width), u32::from(info.height), info.delay);
+        // Before the frame's pixels are read.
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels > max_pixels {
+            return Err(CodecError::Invalid(format!("a {width}x{height} GIF frame is too large")));
+        }
+        held += pixels * 4;
         if held > max_bytes && !frames.is_empty() {
             break;
         }
-        let rgba = frame.buffer.to_vec(); // already RGBA
+        let mut rgba = vec![0u8; decoder.buffer_size()];
+        decoder.read_into_buffer(&mut rgba).map_err(|e| CodecError::Decode(e.to_string()))?;
         let image = RgbaImage::from_rgba8(width, height, rgba)?;
         // Delay is in 1/100s units. Convert to ms, minimum 10ms.
-        let delay_ms = (frame.delay as u32).saturating_mul(10).max(10);
+        let delay_ms = u32::from(delay).saturating_mul(10).max(10);
         frames.push(Frame { image, delay_ms });
     }
 
@@ -399,9 +403,10 @@ mod tests {
     #[test]
     fn a_gif_keeps_the_frames_that_fit() {
         let gif = two_frame_gif();
-        assert_eq!(decode_gif_within(&gif, 32).unwrap().len(), 2);
-        assert_eq!(decode_gif_within(&gif, 31).unwrap().len(), 1);
-        assert_eq!(decode_gif_within(&gif, 1).unwrap().len(), 1, "the first frame always");
+        assert_eq!(decode_gif_within(&gif, 4, 32).unwrap().len(), 2);
+        assert_eq!(decode_gif_within(&gif, 4, 31).unwrap().len(), 1);
+        assert_eq!(decode_gif_within(&gif, 4, 1).unwrap().len(), 1, "the first frame always");
+        assert!(decode_gif_within(&gif, 3, 32).is_err(), "a frame over the pixel limit");
     }
 
     #[test]
