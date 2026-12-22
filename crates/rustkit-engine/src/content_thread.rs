@@ -402,6 +402,10 @@ impl ContentThread {
         });
     }
 
+    pub fn sync_zoom(&self) {
+        let _ = self.cmd.send(PageCmd::SyncZoom);
+    }
+
     pub fn input(&self, input: PageInput) {
         let _ = self.cmd.send(PageCmd::Input(input));
     }

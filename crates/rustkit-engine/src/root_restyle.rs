@@ -37,7 +37,7 @@ impl Publication {
         ctx: &LayoutCtx,
         build: &BuildView,
         doc: &Rc<Document>,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
         previous: Option<Snapshot>,
     ) -> Option<Self> {
         let lay = build.lay.as_ref()?;

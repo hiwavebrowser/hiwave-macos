@@ -3,6 +3,7 @@ mod border_outline;
 mod clip;
 mod command;
 mod form;
+mod scale;
 mod text;
 
 pub use background::background_tiles;
@@ -10,6 +11,7 @@ pub use clip::{clip_gradient_polygon, clip_polygon, clip_vector_command, path_co
 pub(crate) use clip::{parse_length, ShapeClip};
 #[cfg(test)]
 pub(crate) use border_outline::border_dash_pattern;
+pub use scale::scale_commands;
 pub use command::{
     BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius, DisplayCommand, ImageDrawRect,
     ObjectFit, TextDecorationStyleValue, tint_mask_commands,
