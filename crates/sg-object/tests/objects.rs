@@ -491,7 +491,7 @@ fn a_sweep_frees_a_dead_objects_dictionary() {
         objects.delete_own(scope, object, key(0));
         object
     }
-    let kept = make(&objects, &scope);
+    let (kept, plain) = (make(&objects, &scope), objects.create(&scope, PLAIN).unwrap());
     let dead = {
         let inner = scope.child();
         let dead = make(&objects, &inner);
@@ -502,8 +502,9 @@ fn a_sweep_frees_a_dead_objects_dictionary() {
     let freed = objects.sweep_shapes(&heap);
     assert!(freed.len() == 4 && freed.contains(&dead), "{freed:?}");
     assert_eq!((get(&objects, &scope, kept, 1), get(&objects, &scope, kept, 0)), (Some(int(1)), None));
+    // The dead dictionary had the same description as the root; the root is still the root.
     let again = objects.create(&scope, PLAIN).unwrap();
-    assert!(!objects.shapes().is_dictionary(objects.shape(&scope, again)), "the root is still a root");
+    assert_eq!(objects.shape(&scope, again), objects.shape(&scope, plain));
     set(&objects, &scope, again, 5, 5);
     assert_eq!(get(&objects, &scope, kept, 5), None);
 }

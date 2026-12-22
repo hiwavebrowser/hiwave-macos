@@ -17,16 +17,12 @@ pub enum DefineError {
     OutOfMemory,
     /// The key is new and the object takes no new keys.
     NotExtensible,
-    /// The object has too many keys for a shape.
-    NeedsDictionary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deleted {
     Absent,
     Removed,
-    /// The key is not the newest one; the object is as it was.
-    NeedsDictionary,
 }
 
 /// The objects of one heap and their shapes. Using it with an object of another heap panics or gives nonsense;
@@ -128,10 +124,20 @@ impl Objects {
             Some(property) => (shapes.reconfigure(shape, key, attributes), property.slot),
             None if !shapes.is_extensible(shape) => return Err(DefineError::NotExtensible),
             None => {
-                let added = shapes.add(shape, key, attributes).ok_or(DefineError::NeedsDictionary)?;
+                // Too many keys for a shape: the object gets a dictionary of its own, which has no limit.
+                let added = shapes.add(shape, key, attributes).unwrap_or_else(|| {
+                    let dictionary = shapes.to_dictionary(shape);
+                    shapes.add(dictionary, key, attributes).expect("a dictionary takes any number of keys")
+                });
                 let capacity = shapes.overflow_capacity(added.to);
                 if let Some(index) = added.slot.as_overflow() {
-                    self.reserve(scope, object, index, capacity).map_err(|_| DefineError::OutOfMemory)?;
+                    if self.reserve(scope, object, index, capacity).is_err() {
+                        // The object keeps the shape it had. If that is a dictionary, the key is already in it.
+                        if added.to == shape {
+                            shapes.remove(shape, key);
+                        }
+                        return Err(DefineError::OutOfMemory);
+                    }
                 }
                 (added.to, added.slot)
             }
@@ -161,15 +167,20 @@ impl Objects {
     }
 
     /// Removes an own property and lets go of its value. It does not ask whether the property is configurable.
+    /// Never allocates on the heap.
     pub fn delete_own(&self, scope: &Scope<Value>, object: Local, key: PropertyKey) -> Deleted {
         let shape = self.shape(scope, object);
         let mut shapes = self.shapes.borrow_mut();
         let Some(property) = shapes.lookup(shape, key) else { return Deleted::Absent };
-        let Some(parent) = shapes.remove(shape, key) else { return Deleted::NeedsDictionary };
+        // Only the newest key comes off a shape. For any other the object gets a dictionary of its own.
+        let to = shapes.remove(shape, key).unwrap_or_else(|| {
+            let dictionary = shapes.to_dictionary(shape);
+            shapes.remove(dictionary, key).expect("a dictionary gives up any key")
+        });
         self.with_slot(scope, object, property.slot, |scope, holder, index| {
             scope.store_immediate(holder, index, Value::undefined())
         });
-        self.set_shape(scope, object, parent);
+        self.set_shape(scope, object, to);
         Deleted::Removed
     }
 

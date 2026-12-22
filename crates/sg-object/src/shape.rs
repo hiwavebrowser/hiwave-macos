@@ -8,7 +8,9 @@ use std::rc::Rc;
 /// The most keys a shape can have; an object with more is a dictionary.
 pub const MAX_PROPERTIES: u32 = 1024;
 
-/// One shape of one `ShapeTable`. An id is used again only after `ShapeTable::sweep` has reported it dead.
+/// One shape of one `ShapeTable`. An id is used again only after `ShapeTable::sweep` has reported it dead. Two objects
+/// with one id have the same keys, slots, attributes, prototype and class, unless the id is a dictionary's
+/// (`ShapeTable::is_dictionary`), which belongs to one object and changes with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ShapeId(NonZeroU32);
 
@@ -184,6 +186,53 @@ impl Keys {
     }
 }
 
+/// The keys of one dictionary. Unlike `Keys`, a key's place in the order is not its slot: a deleted key leaves the
+/// others where they are, and its slot goes to the next key added.
+#[derive(Default)]
+struct Dictionary {
+    /// In the order the keys were added, with their slots (counted as `Root::slot` counts places); `None` where a
+    /// key was deleted.
+    list: Vec<Option<(PropertyKey, Attributes, u32)>>,
+    /// Every key's place in `list`.
+    places: Map<PropertyKey, u32>,
+    /// Slots that deleted keys gave back.
+    free: Vec<u32>,
+    /// Slots ever handed out; the object's storage is at least this long.
+    slots: u32,
+}
+
+impl Dictionary {
+    fn entries(&self) -> impl Iterator<Item = (PropertyKey, Attributes, u32)> + '_ {
+        self.list.iter().flatten().copied()
+    }
+
+    fn find(&self, key: PropertyKey) -> Option<(Attributes, u32)> {
+        let &place = self.places.get(&key)?;
+        self.list[place as usize].map(|(_, attributes, slot)| (attributes, slot))
+    }
+
+    fn push(&mut self, key: PropertyKey, attributes: Attributes) -> u32 {
+        let slot = self.free.pop().unwrap_or_else(|| {
+            self.slots += 1;
+            self.slots - 1
+        });
+        self.places.insert(key, self.list.len() as u32);
+        self.list.push(Some((key, attributes, slot)));
+        slot
+    }
+
+    fn remove(&mut self, key: PropertyKey) {
+        let place = self.places.remove(&key).expect("the shape has this key") as usize;
+        let (_, _, slot) = self.list[place].take().expect("a key that is listed");
+        self.free.push(slot);
+        // Deleted keys are squeezed out once they are half the list, so the list is never more than twice the keys.
+        if self.places.len() * 2 < self.list.len() {
+            self.list.retain(Option::is_some);
+            self.places = self.entries().zip(0..).map(|(entry, place)| (entry.0, place)).collect();
+        }
+    }
+}
+
 /// How a shape was made from its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Step {
@@ -198,9 +247,11 @@ struct Shape {
     extensible: bool,
     count: u32,
     keys: Rc<RefCell<Keys>>,
-    /// `None` for a root shape.
+    /// `None` for a root shape and for a dictionary.
     made: Option<(ShapeId, Step)>,
     children: Map<Step, ShapeId>,
+    /// The keys, if this is a dictionary; `keys` is not used then, and `count` is how many keys it has.
+    dictionary: Option<Dictionary>,
 }
 
 /// Every shape of one realm's heap.
@@ -248,6 +299,7 @@ impl ShapeTable {
             keys: Rc::default(),
             made: None,
             children: Map::default(),
+            dictionary: None,
         });
         self.roots.insert(root, id);
         id
@@ -280,14 +332,19 @@ impl ShapeTable {
         self.get(id).count
     }
 
-    /// How long the overflow array of an object with this shape is: 0, 4, 8, 16, ...
+    /// How long the overflow array of an object with this shape is at least: 0, 4, 8, 16, ... For a dictionary it
+    /// never gets shorter.
     pub fn overflow_capacity(&self, id: ShapeId) -> u32 {
         let shape = self.get(id);
-        shape.root.overflow_capacity(shape.count)
+        shape.root.overflow_capacity(shape.dictionary.as_ref().map_or(shape.count, |dictionary| dictionary.slots))
     }
 
     pub fn lookup(&self, id: ShapeId, key: PropertyKey) -> Option<Property> {
         let shape = self.get(id);
+        if let Some(dictionary) = &shape.dictionary {
+            let (attributes, slot) = dictionary.find(key)?;
+            return Some(Property { slot: shape.root.slot(slot), attributes });
+        }
         let keys = shape.keys.borrow();
         let place = keys.find(key, shape.count)?;
         Some(Property { slot: shape.root.slot(place), attributes: keys.list[place as usize].1 })
@@ -296,20 +353,41 @@ impl ShapeTable {
     /// The properties in the order they were added.
     pub fn properties(&self, id: ShapeId) -> impl Iterator<Item = (PropertyKey, Property)> + '_ {
         let shape = self.get(id);
-        (0..shape.count).map(move |place| {
-            let (key, attributes) = shape.keys.borrow().list[place as usize];
-            (key, Property { slot: shape.root.slot(place), attributes })
-        })
+        let keys = shape.keys.borrow();
+        let listed: Vec<(PropertyKey, Attributes, u32)> = match &shape.dictionary {
+            Some(dictionary) => dictionary.entries().collect(),
+            None => {
+                let listed = keys.list[..shape.count as usize].iter().zip(0..);
+                listed.map(|(&(key, attributes), place)| (key, attributes, place)).collect()
+            }
+        };
+        let root = shape.root;
+        listed.into_iter().map(move |(key, attributes, slot)| (key, Property { slot: root.slot(slot), attributes }))
     }
 
-    /// The shape after adding `key`. `None` when there are too many for a shape. Panics if the shape has the key or
-    /// is not extensible, or if the key is an array index.
+    /// The shape and its dictionary, to change in place; `None` if it is not one.
+    fn dictionary(&mut self, id: ShapeId) -> Option<(&mut Shape, Dictionary)> {
+        let shape = self.shapes[id.at()].as_mut().expect("a shape that was swept");
+        let dictionary = shape.dictionary.take()?;
+        Some((shape, dictionary))
+    }
+
+    /// The shape after adding `key`. `None` when there are too many for a shape: the object must become a
+    /// dictionary, which takes any number. Panics if the shape has the key or is not extensible, or if the key is
+    /// an array index.
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         assert!(key.as_index().is_none(), "an array index is an element");
         assert!(self.lookup(id, key).is_none(), "the shape has this key");
         let shape = self.get(id);
         assert!(shape.extensible, "the shape is not extensible");
         let (root, count) = (shape.root, shape.count);
+        if let Some((shape, mut dictionary)) = self.dictionary(id) {
+            let before = root.overflow_capacity(dictionary.slots);
+            let slot = root.slot(dictionary.push(key, attributes));
+            let grows = root.overflow_capacity(dictionary.slots) != before;
+            (shape.count, shape.dictionary) = (count + 1, Some(dictionary));
+            return Some(Added { to: id, slot, grows });
+        }
         if count == MAX_PROPERTIES {
             return None;
         }
@@ -324,6 +402,12 @@ impl ShapeTable {
 
     /// The shape after changing the attributes of `key`, which keeps its slot. Panics if the shape lacks it.
     pub fn reconfigure(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> ShapeId {
+        if let Some((shape, mut dictionary)) = self.dictionary(id) {
+            let place = *dictionary.places.get(&key).expect("the shape has this key") as usize;
+            dictionary.list[place].as_mut().expect("a key that is listed").1 = attributes;
+            shape.dictionary = Some(dictionary);
+            return id;
+        }
         let shape = self.get(id);
         let place = shape.keys.borrow().find(key, shape.count).expect("the shape has this key") as usize;
         if shape.keys.borrow().list[place].1 == attributes {
@@ -340,6 +424,10 @@ impl ShapeTable {
         if self.proto(id) == proto {
             return id;
         }
+        if let Some((shape, dictionary)) = self.dictionary(id) {
+            (shape.root.proto, shape.dictionary) = (proto, Some(dictionary));
+            return id;
+        }
         self.child(id, Step::SetProto(proto), |parent| Shape {
             root: Root { proto, ..parent.root },
             ..parent.copy()
@@ -350,6 +438,10 @@ impl ShapeTable {
         if !self.is_extensible(id) {
             return id;
         }
+        if let Some((shape, dictionary)) = self.dictionary(id) {
+            (shape.extensible, shape.dictionary) = (false, Some(dictionary));
+            return id;
+        }
         self.child(id, Step::PreventExtensions, |parent| Shape { extensible: false, ..parent.copy() })
     }
 
@@ -358,18 +450,32 @@ impl ShapeTable {
     /// id says nothing about its keys, and a cache must never remember one. Deleting a key leaves the other keys'
     /// slots alone; a later key takes the free slot. A dictionary of a dictionary is itself.
     pub fn to_dictionary(&mut self, id: ShapeId) -> ShapeId {
-        id
+        let shape = self.get(id);
+        if shape.dictionary.is_some() {
+            return id;
+        }
+        let mut dictionary = Dictionary::default();
+        // Each key keeps the slot it has, so the object's values stay where they are.
+        for &(key, attributes) in &shape.keys.borrow().list[..shape.count as usize] {
+            dictionary.push(key, attributes);
+        }
+        let copy = Shape { keys: Rc::default(), dictionary: Some(dictionary), ..shape.copy() };
+        self.insert(copy)
     }
 
     pub fn is_dictionary(&self, id: ShapeId) -> bool {
-        let _ = id;
-        false
+        self.get(id).dictionary.is_some()
     }
 
     /// The shape after deleting `key`, if adding it was the shape's last step; otherwise `None`, and the object must
-    /// become a dictionary. Panics if the shape lacks the key.
+    /// become a dictionary, where any key can be deleted. Panics if the shape lacks the key.
     pub fn remove(&mut self, id: ShapeId, key: PropertyKey) -> Option<ShapeId> {
         assert!(self.lookup(id, key).is_some(), "the shape has this key");
+        if let Some((shape, mut dictionary)) = self.dictionary(id) {
+            dictionary.remove(key);
+            (shape.count, shape.dictionary) = (shape.count - 1, Some(dictionary));
+            return Some(id);
+        }
         match self.get(id).made {
             Some((parent, Step::Add(added, _))) if added == key => Some(parent),
             _ => None,
@@ -393,7 +499,9 @@ impl ShapeTable {
         for &id in &dead {
             let shape = self.shapes[id.at()].take().expect("it was in use");
             match shape.made {
-                None => _ = self.roots.remove(&shape.root),
+                // A dictionary has no parent either, and may have the description of a root that is in use.
+                None if self.roots.get(&shape.root) == Some(&id) => _ = self.roots.remove(&shape.root),
+                None => {}
                 Some((parent, step)) => {
                     if let Some(parent) = &mut self.shapes[parent.at()] {
                         parent.children.remove(&step);
@@ -432,6 +540,7 @@ impl Shape {
             keys: Rc::clone(&self.keys),
             made: None,
             children: Map::default(),
+            dictionary: None,
         }
     }
 
@@ -444,5 +553,26 @@ impl Shape {
         let mut keys = self.keys.borrow().first(self.count);
         keys.push(key, attributes);
         Rc::new(RefCell::new(keys))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run by `cargo test -p sg-object`. A page can add and delete keys for ever; the list must not grow with it.
+    #[test]
+    fn a_dictionarys_list_is_never_more_than_twice_its_keys() {
+        let mut dictionary = Dictionary::default();
+        let key = PropertyKey::string;
+        (0..10).for_each(|k| _ = dictionary.push(key(k), Attributes::DATA));
+        for k in 10..10_000 {
+            dictionary.remove(key(k - 10));
+            dictionary.push(key(k), Attributes::DATA);
+            assert!(dictionary.list.len() <= 21, "{} entries for 10 keys", dictionary.list.len());
+        }
+        let keys: Vec<_> = dictionary.entries().map(|entry| entry.0).collect();
+        assert_eq!(keys, (9990..10_000).map(key).collect::<Vec<_>>());
+        assert_eq!((dictionary.slots, dictionary.places.len()), (10, 10));
     }
 }

@@ -1,8 +1,8 @@
 # SG2: shapes and objects (design)
 
-Status: the shape table (section 2) and objects with own properties (section 3) are built in `crates/sg-object`.
-Sections 4 to 6 are decisions for the slices that follow; they answer the requests in `SG3-INTERPRETER.md` section
-7.1. Builds on `SG1-VALUES-HEAP.md`.
+Status: the shape table (section 2), objects with own properties (section 3) and dictionary mode (section 4) are
+built in `crates/sg-object`. Sections 5 and 6 are decisions for the slices that follow; they answer the requests in
+`SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -45,10 +45,17 @@ caller's question (the ordinary-object methods of a later slice).
 
 ## 4. Dictionary mode
 
-A dictionary object has a shape of its own that no other object shares, and a hash table from key to (slot,
-attributes) beside its slots. Its values still live in numbered slots, so a prototype in dictionary mode can still
-answer a lookup with a slot the caller may cache while the validity cell lives. A dictionary receiver answers
-`Uncacheable` for its own keys.
+Built. An object becomes a dictionary when a key other than its newest is deleted, or when it gets key 1,025. It
+never goes back. A dictionary is a shape id that one object owns, with a hash table from key to (slot, attributes)
+kept in the shape table, so every reader (`lookup`, `properties`, `proto`) works on it unchanged. It changes in
+place: adding, deleting, new attributes, a new prototype all keep the id. So **the rule "one id, one layout" holds
+for every id except a dictionary's**, and a cache must ask `is_dictionary` before it remembers an id: a dictionary
+receiver answers `Uncacheable` for its own keys.
+
+Its values still live in numbered slots, and a key keeps its slot until it is deleted; the slot then goes to the
+next key added. So a prototype in dictionary mode can still answer a lookup with a slot the caller may cache while
+the validity cell lives. Keys are listed in the order they were added. Deleting never allocates. Turning into a
+dictionary moves no value. A dead object's dictionary is freed by `sweep_shapes` like any shape.
 
 ## 5. Prototypes and validity cells
 
