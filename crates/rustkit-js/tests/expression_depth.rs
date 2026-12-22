@@ -320,7 +320,7 @@ fn a_full_chain_needs_no_more_stack_than_the_budget() {
 fn a_chain_at_the_bound_runs_wherever_an_expression_stands() {
     let places = [
         ("a default parameter", "((a = {c}) => a)()"),
-        ("a default parameter of a function", "(function (a = {c}, b) { var a; return a; })()"),
+        ("a default parameter of a function", "(function (a = {c}, b) { var d; return () => a; })()"),
         ("a class field", "new (class { a = {c} })"),
         ("a static field", "(class { static a = {c} })"),
         ("a class's computed key", "(class { [{c}]() {} })"),
