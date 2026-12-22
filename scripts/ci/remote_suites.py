@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Run crate suites of a pushed commit on GitHub-hosted runners, wait, and print the results.
+
+  remote_suites.py <branch|sha> <crate>[@mac][:<test filter>] ...    one job per item
+  remote_suites.py <branch|sha> --red <rev> <crate>:<test> ...       must FAIL at <rev>, then pass at the branch
+  remote_suites.py --attach <run id>                                 wait for / reprint an earlier run
+
+Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure. 2: something did not run.
+The full log of each job stays in --out. See .github/workflows/remote-suites.yml.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+REPO = "hiwavebrowser/hiwave-macos"
+WORKFLOW = "remote-suites.yml"
+# The gate's arguments for crates whose plain `cargo test -p` is not the suite (scripts/gate/stages.py).
+ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features rustkit",
+        "rustkit-flight": "--features enabled"}
+MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
+       "rustkit-media", "parity-capture"}
+POLL_S = 30  # every worker shares one API quota
+
+
+def gh(*args, tries=5):
+    for n in range(tries):
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout
+        if re.search(r"HTTP 4(0[0-9]|2)", r.stderr) and "rate limit" not in r.stderr:
+            break
+        time.sleep(5 * (n + 1))
+    sys.exit("gh %s: %s" % (" ".join(args)[:200], r.stderr.strip()[:500]))
+
+
+def item(spec):
+    crate, _, filt = spec.partition(":")
+    crate, at, where = crate.partition("@")
+    if at and where not in ("mac", "linux"):
+        sys.exit("%s: only @mac or @linux" % spec)
+    mac = where == "mac" or (not at and crate in MAC)
+    return {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
+            "filter": filt, "mac": mac}
+
+
+def parse(text):
+    """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
+    out = []
+    for part in re.split(r"(?m)^##RS commit ", text)[1:]:
+        head, _, body = part.partition("\n")
+        r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
+             "test_s": 0}
+        for k, rc, s in re.findall(r"(?m)^##RS (build|test) rc=(\d+) s=(\d+)", body):
+            r[k + "_rc"], r[k + "_s"] = int(rc), int(s)
+        sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
+        r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
+        r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
+        blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
+        if r["build_rc"]:
+            blocks = re.findall(r"(?ms)^error.*?(?=^$|^##RS)", body)
+        elif r["test_rc"] and not blocks:  # aborted, crashed or did not compile a doctest
+            blocks = ["\n".join(body.splitlines()[-40:])]
+        r["detail"] = ["\n".join(b.rstrip().splitlines()[:25]) for b in blocks]
+        out.append(r)
+    return out
+
+
+def verdict(r):
+    if r["build_rc"] is None:
+        return "DID NOT RUN"
+    if r["build_rc"]:
+        return "COMPILE ERROR"
+    if r["test_rc"] is None:
+        return "TIMED OUT"
+    if r["test_rc"]:
+        return "RED"
+    return "green" if r["passed"] else "DID NOT RUN (no test matched)"
+
+
+def report(name, runs, red, show):
+    """Print one job; return 0, 1 or 2."""
+    for r in runs:
+        print("%-34s %-10s %s: %d passed, %d failed, %d ignored  (build %ds, tests %ds%s)" % (
+            name, r["commit"][:9], verdict(r), r["passed"], r["failed"], r["ignored"], r["build_s"], r["test_s"],
+            "" if r["seed"] != "none" else ", cold"))
+        for n in r["names"]:
+            print("    FAILED " + n)
+        for d in r["detail"][:show]:
+            print("    | " + d.replace("\n", "\n    | "))
+        if len(r["detail"]) > show:
+            print("    ... %d more in the log" % (len(r["detail"]) - show))
+    want = 2 if red else 1
+    if len(runs) < want or runs[-1]["build_rc"] is None or verdict(runs[-1]).startswith(("DID", "TIMED")):
+        print("%-34s DID NOT FINISH" % name)
+        return 2
+    if red:
+        ok = verdict(runs[0]) == "RED" and runs[0]["names"] and verdict(runs[1]) == "green"
+        print("%-34s red-then-green: %s" % (name, "PROVEN" if ok else "NOT PROVEN"))
+        return 0 if ok else 1
+    return 0 if verdict(runs[-1]) == "green" else 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("target", nargs="?")
+    p.add_argument("suites", nargs="*")
+    p.add_argument("--red", help="commit where the named tests must fail")
+    p.add_argument("--attach", help="run id")
+    p.add_argument("--no-wait", action="store_true")
+    p.add_argument("--show", type=int, default=10, help="failures printed in full per suite")
+    p.add_argument("--out", help="directory for the logs")
+    p.add_argument("--ref", default=os.environ.get("REMOTE_SUITES_REF", "develop"), help="branch the workflow is read from")
+    a = p.parse_args()
+    if a.attach:
+        run = a.attach
+    else:
+        if not a.target or not a.suites:
+            p.error("a branch and at least one crate")
+        sha = lambda rev: gh("api", "repos/%s/commits/%s" % (REPO, rev), "--jq", ".sha").strip()  # noqa: E731
+        items = [item(s) for s in a.suites]
+        if a.red and not all(i["filter"] for i in items):
+            p.error("--red needs <crate>:<test>")
+        tag = "%s %s" % (a.target[:60], uuid.uuid4().hex[:8])
+        head, red = sha(a.target), sha(a.red) if a.red else ""
+        gh("workflow", "run", WORKFLOW, "-R", REPO, "--ref", a.ref, "-f", "sha=" + head, "-f", "red=" + red,
+           "-f", "tag=" + tag, "-f", "suites=" + json.dumps(items, separators=(",", ":")), tries=1)
+        run = ""
+        for _ in range(20):
+            time.sleep(3)
+            run = gh("run", "list", "-R", REPO, "-w", WORKFLOW, "-e", "workflow_dispatch", "-L", "30", "--json",
+                     "databaseId,displayTitle", "--jq",
+                     '.[]|select(.displayTitle|endswith("%s"))|.databaseId' % tag).strip()
+            if run:
+                break
+        if not run:
+            sys.exit("the run did not appear; look for '%s' in the Actions tab" % tag)
+        print("%s at %s: https://github.com/%s/actions/runs/%s" % (a.target, head[:9], REPO, run), flush=True)
+        if a.no_wait:
+            return 0
+    while True:
+        jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
+                                 "--jq", ".jobs[]|[.name,.status,.conclusion]|@json").splitlines()
+                for j in [json.loads(line)] if not j[0].startswith("seed")]
+        if jobs and all(j[1] == "completed" for j in jobs):
+            break
+        time.sleep(POLL_S)
+    out = Path(a.out or tempfile.mkdtemp(prefix="remote-suites-%s-" % run))
+    subprocess.run(["gh", "run", "download", run, "-R", REPO, "-D", str(out)], capture_output=True)
+    worst = 0
+    for name, _, conclusion in sorted(jobs):
+        log = out / ("log-" + name) / "log.txt"
+        if not log.exists():
+            print("%-34s DID NOT RUN (job %s; see the run)" % (name, conclusion))
+            worst = 2
+            continue
+        text = log.read_text(errors="replace")
+        # In --attach the red commit is known from the log alone.
+        red = bool(a.red) or len(re.findall(r"(?m)^##RS commit ", text)) > 1
+        worst = max(worst, report(name, parse(text), red, a.show))
+    print("logs: %s" % out)
+    return worst
+
+
+if __name__ == "__main__":
+    sys.exit(main())
