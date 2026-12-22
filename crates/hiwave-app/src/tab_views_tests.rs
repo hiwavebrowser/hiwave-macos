@@ -393,6 +393,31 @@ fn visibilitychange_fires() {
     }
 }
 
+/// VT2: the events of a hide and a show come in Chrome 148's order
+/// (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`): hidden, the window's `blur` then
+/// `visibilitychange`; shown, `visibilitychange` then the window's `focus`.
+#[test]
+fn hide_and_show_events_come_in_chromes_order() {
+    const ORDER: &str = "<title>A</title><script>window.log = [];\
+         document.addEventListener('visibilitychange', function () { log.push('vis:' + document.visibilityState); });\
+         ['focus', 'blur'].forEach(function (t) {\
+           addEventListener(t, function (e) { if (e.target === window) log.push(t); });\
+         });</script>";
+    for mode in MODES {
+        let (a, b) = (TabId(9185), TabId(9186));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), ORDER);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("vis:hidden"));
+        assert_eq!(log, "blur vis:hidden", "{mode:?}: hidden");
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("focus"));
+        assert_eq!(log, "blur vis:hidden vis:visible focus", "{mode:?}: shown");
+    }
+}
+
 /// A page that counts its timers and animation frames, and changes its text on each interval.
 const COUNTS: &str = "<title>A</title><p id=t>0</p><script>\
      window.ticks = 0; window.links = 0; window.frames = 0;\

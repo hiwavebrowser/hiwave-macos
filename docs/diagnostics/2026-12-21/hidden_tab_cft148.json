@@ -1,0 +1,264 @@
+{
+ "chrome": "Google Chrome for Testing 148.0.7778.216",
+ "hide_s": 15,
+ "silent": {
+  "tone": null,
+  "order": [
+   [
+    10,
+    "focus:field:true"
+   ],
+   [
+    11,
+    "focusin:field:true"
+   ],
+   [
+    4454,
+    "blur:field:true"
+   ],
+   [
+    4454,
+    "focusout:field:true"
+   ],
+   [
+    4454,
+    "blur"
+   ],
+   [
+    4455,
+    "visibilitychange:hidden"
+   ],
+   [
+    19495,
+    "visibilitychange:visible"
+   ],
+   [
+    19495,
+    "focus"
+   ],
+   [
+    19495,
+    "focus:field:true"
+   ],
+   [
+    19495,
+    "focusin:field:true"
+   ]
+  ],
+  "hidden_ms": 15040,
+  "interval": {
+   "shown_before_per_s": [
+    100,
+    100
+   ],
+   "hidden_per_s": [
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    2,
+    3,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1
+   ],
+   "shown_after_per_s": [
+    101,
+    100
+   ],
+   "first_after_show_ms": 0
+  },
+  "chain": {
+   "shown_before_per_s": [
+    204,
+    201
+   ],
+   "hidden_per_s": [
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    2,
+    3,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1
+   ],
+   "shown_after_per_s": [
+    203,
+    202
+   ],
+   "first_after_show_ms": 0
+  },
+  "raf": {
+   "shown_before_per_s": [
+    60,
+    60
+   ],
+   "hidden_per_s": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shown_after_per_s": [
+    61,
+    60
+   ],
+   "first_after_show_ms": 0
+  }
+ },
+ "audible": {
+  "tone": "running",
+  "order": [
+   [
+    5,
+    "focus:field:true"
+   ],
+   [
+    5,
+    "focusin:field:true"
+   ],
+   [
+    4764,
+    "blur:field:true"
+   ],
+   [
+    4764,
+    "focusout:field:true"
+   ],
+   [
+    4764,
+    "blur"
+   ],
+   [
+    4764,
+    "visibilitychange:hidden"
+   ],
+   [
+    19802,
+    "visibilitychange:visible"
+   ],
+   [
+    19802,
+    "focus"
+   ],
+   [
+    19802,
+    "focus:field:true"
+   ],
+   [
+    19802,
+    "focusin:field:true"
+   ]
+  ],
+  "hidden_ms": 15038,
+  "interval": {
+   "shown_before_per_s": [
+    100,
+    100
+   ],
+   "hidden_per_s": [
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100
+   ],
+   "shown_after_per_s": [
+    100,
+    100
+   ],
+   "first_after_show_ms": 4
+  },
+  "chain": {
+   "shown_before_per_s": [
+    204,
+    204
+   ],
+   "hidden_per_s": [
+    201,
+    202,
+    204,
+    203,
+    204,
+    203,
+    205,
+    204,
+    204,
+    205,
+    202,
+    202,
+    203,
+    204,
+    206
+   ],
+   "shown_after_per_s": [
+    204,
+    205
+   ],
+   "first_after_show_ms": 2
+  },
+  "raf": {
+   "shown_before_per_s": [
+    60,
+    60
+   ],
+   "hidden_per_s": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shown_after_per_s": [
+    61,
+    60
+   ],
+   "first_after_show_ms": 1
+  }
+ }
+}
