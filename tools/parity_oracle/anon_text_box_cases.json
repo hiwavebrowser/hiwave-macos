@@ -1,0 +1,109 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "col-center",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "col-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "col-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:left}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "col-justify",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:justify}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "col-span-text",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c><span id=s>A website</span> makes it real</div></body></html>"
+  },
+  {
+   "name": "col-wrap",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center;width:120px}</style></head><body><div id=c>several words that wrap on more lines</div></body></html>"
+  },
+  {
+   "name": "col-wrap-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right;width:120px}</style></head><body><div id=c>several words that wrap on more lines</div></body></html>"
+  },
+  {
+   "name": "col-center-items",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:right;align-items:center}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "col-grow-tall",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center;height:80px;justify-content:center}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "col-link",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}</style></head><body><div id=c>before <a id=l href=x>link</a> after</div></body></html>"
+  },
+  {
+   "name": "row",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "row-justify",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:right;justify-content:center}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "row-shrunk",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;text-align:center;width:120px}#s{flex:none;width:50px;height:10px}</style></head><body><div id=c>several words here<div id=s></div></div></body></html>"
+  },
+  {
+   "name": "grid-text",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:grid;text-align:center}</style></head><body><div id=c>makes it real</div></body></html>"
+  },
+  {
+   "name": "nested-col",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;flex-direction:column;text-align:center}#d{display:flex;flex-direction:column}</style></head><body><div id=c><div id=d>makes it real</div></div></body></html>"
+  },
+  {
+   "name": "pm-inline-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+  },
+  {
+   "name": "pm-inline-block",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+  },
+  {
+   "name": "pm-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:flex;width:fit-content}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+  },
+  {
+   "name": "pm-float",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{float:left}#b::before{content:'/';margin:0 6px}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+  },
+  {
+   "name": "pm-ib-pseudo",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#b::before{content:'/';margin:0 6px;display:inline-block}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+  },
+  {
+   "name": "pm-flex-pseudo",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#b::before{content:'/';margin:0 6px;display:inline-flex}</style></head><body><div id=c><a id=a><b id=b>2 min read</b></a></div></body></html>"
+  },
+  {
+   "name": "pm-self",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#a::before{content:'/';margin-right:8px}</style></head><body><div id=c><a id=a>2 min read</a></div></body></html>"
+  },
+  {
+   "name": "pm-neighbour",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex}#a{flex:none}#a::before{content:'/';margin:0 9px}</style></head><body><div id=c><span id=a>source</span><span id=b>text beside</span></div></body></html>"
+  },
+  {
+   "name": "pp-self",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-block}#a::before{content:'/';padding:0 9px;border:1px solid}</style></head><body><div id=c><a id=a>2 min read</a></div></body></html>"
+  },
+  {
+   "name": "pw-badge",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#a{display:inline-flex}#a::before{content:'1';display:flex;width:24px;height:24px;align-items:center;justify-content:center}</style></head><body><div id=c><a id=a>text</a></div></body></html>"
+  }
+ ],
+ "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var f = function (r) { return [r.left, r.top, r.width, r.height].map(Math.round).join(':'); }; var out = e.id + ':' + f(e.getBoundingClientRect()); for (var n = e.firstChild; n; n = n.nextSibling) { if (n.nodeType !== 3) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + Math.round(r.left) + ':' + Math.round(r.top) + ':' + Math.round(r.width) + ']'; }).join(''); } return out; }).join(' ')"
+}

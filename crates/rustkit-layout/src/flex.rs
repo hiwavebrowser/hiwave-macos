@@ -1652,6 +1652,8 @@ fn layout_flex_container_at_run(
         }
     }
 
+    align_text_items(&mut lines, style.text_align);
+
     // 12. Update container dimensions based on flex items
     // Calculate the total main and cross sizes used by items
     if !lines.is_empty() {
@@ -3126,6 +3128,36 @@ fn distribute_lines(
     for line in lines.iter_mut() {
         line.cross_position = cross_pos;
         cross_pos += line.cross_size + spacing;
+    }
+}
+
+/// `text-align` inside the anonymous item a run of text directly in the container makes
+/// (css-flexbox-1 §4): a column's text item is stretched, and its lines sat at its start.
+/// The item's box is not observable, so a one-line item becomes as wide as its text.
+fn align_text_items(lines: &mut [FlexLine], text_align: rustkit_css::TextAlign) {
+    let share = match text_align {
+        rustkit_css::TextAlign::Right => 1.0,
+        rustkit_css::TextAlign::Center => 0.5,
+        _ => return,
+    };
+    for item in lines.iter_mut().flat_map(|l| l.items.iter_mut()) {
+        let b = &mut *item.layout_box;
+        if !matches!(b.box_type, crate::BoxType::Text(_)) {
+            continue;
+        }
+        let width = b.dimensions.content.width;
+        if let Some(text_lines) = b.text_lines.as_mut() {
+            for line in text_lines {
+                line.x_offset = ((width - line.width) * share).max(0.0);
+            }
+        } else {
+            let text = crate::grid::own_max_content_width(b);
+            let slack = width - text;
+            if text > 0.0 && slack > 0.01 {
+                b.dimensions.content.x += slack * share;
+                b.dimensions.content.width = text;
+            }
+        }
     }
 }
 

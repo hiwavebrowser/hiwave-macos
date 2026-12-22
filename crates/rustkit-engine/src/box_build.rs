@@ -2232,6 +2232,33 @@ impl Engine {
         b
     }
 
+    /// The initial values of what sizes and places a box, for an anonymous box whose style is a
+    /// copy of its parent's.
+    fn reset_box_properties(style: &mut ComputedStyle) {
+        let initial = ComputedStyle::new();
+        style.margin_top = initial.margin_top;
+        style.margin_right = initial.margin_right;
+        style.margin_bottom = initial.margin_bottom;
+        style.margin_left = initial.margin_left;
+        style.width = initial.width;
+        style.width_max_content = false;
+        style.width_min_content = false;
+        style.height = initial.height;
+        style.min_width = initial.min_width;
+        style.min_height = initial.min_height;
+        style.max_width = initial.max_width;
+        style.max_height = initial.max_height;
+        style.aspect_ratio = None;
+        style.position = initial.position;
+        style.float = initial.float;
+        style.flex_grow = initial.flex_grow;
+        style.flex_shrink = initial.flex_shrink;
+        style.flex_basis = initial.flex_basis;
+        style.align_self = initial.align_self;
+        style.justify_self = initial.justify_self;
+        style.order = initial.order;
+    }
+
     /// The box half of `create_pseudo_element`, from the cascaded style.
     pub(crate) fn pseudo_element_box(pseudo_style: ComputedStyle) -> Option<LayoutBox> {
         // Only create pseudo-element if content property is set
@@ -2260,6 +2287,11 @@ impl Engine {
         if !content.is_empty() {
             let mut text_style = pseudo_style.clone();
             text_style.content = None;
+            // The text is anonymous: the box properties are the pseudo-element's own. Copied,
+            // its margins counted twice in a shrink-to-fit width (yahoo's source names were cut
+            // by the separator's), and in a flex pseudo-element the text took the box's width
+            // and position instead of being centred as an item.
+            Self::reset_box_properties(&mut text_style);
             let text_box = LayoutBox::new(BoxType::Text(content.clone()), text_style);
             pseudo_box.children.push(text_box);
         }
