@@ -1671,6 +1671,9 @@ mod skip_identical_render_tests;
 #[path = "tests/box_sizing_inherit_tests.rs"]
 mod box_sizing_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/width_keyword_tests.rs"]
+mod width_keyword_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/display_inherit_tests.rs"]
 mod display_inherit_tests;
 #[cfg(all(test, feature = "headless"))]

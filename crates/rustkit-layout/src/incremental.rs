@@ -95,8 +95,7 @@ pub fn prepare_resize(
             return Err(why);
         }
         if s.position != rustkit_css::Position::Static
-            || matches!(s.width, Length::FitContent)
-            || s.width_max_content
+            || width_reads_content(s)
             || parent.identity.as_ref().is_some_and(|id| id.tag == "button")
             || parent.is_element_scroller()
         {
@@ -1106,6 +1105,13 @@ enum Ancestor {
     Hoist(Fallback),
 }
 
+/// Whether the box's width comes from its content through a sizing keyword.
+fn width_reads_content(s: &rustkit_css::ComputedStyle) -> bool {
+    s.width_max_content
+        || s.width_min_content
+        || [&s.width, &s.min_width, &s.max_width].iter().any(|l| l.is_content_keyword())
+}
+
 fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     let s = &a.style;
     if !matches!(a.box_type, BoxType::Block | BoxType::AnonymousBlock) {
@@ -1131,6 +1137,10 @@ fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     }
     if s.container_type != ContainerType::Normal {
         return Ancestor::Hoist("ancestor_container");
+    }
+    // Its width follows what changed inside it.
+    if width_reads_content(s) {
+        return Ancestor::Hoist("ancestor_content_width");
     }
     let out_of_flow = a.float != Float::None
         || matches!(a.position, Position::Absolute | Position::Fixed)

@@ -54,6 +54,17 @@ pub(crate) fn parse_size_length(value: &str) -> Option<rustkit_css::Length> {
     }
 }
 
+/// `parse_size_length` for `min-width` and `max-width`, which also take the content
+/// keywords. They were dropped (`max-content`), or laid out as 0 (`fit-content`).
+pub(crate) fn parse_width_limit(value: &str) -> Option<rustkit_css::Length> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "min-content" | "-webkit-min-content" => Some(rustkit_css::Length::MinContent),
+        "max-content" | "-webkit-max-content" => Some(rustkit_css::Length::MaxContent),
+        "fit-content" | "-webkit-fit-content" => Some(rustkit_css::Length::FitContent),
+        _ => parse_size_length(value),
+    }
+}
+
 /// The same normal and important rule order as the primary cascade. Only
 /// the first resolved value containing `ch` needs to visit these again.
 #[derive(Default)]

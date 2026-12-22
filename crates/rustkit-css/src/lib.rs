@@ -569,6 +569,11 @@ pub enum Length {
     /// Everywhere that sizes content it behaves exactly as `auto`; only the
     /// stretch decision may tell the two apart.
     FitContent,
+    /// `min-content`: carried by `min-width` and `max-width`. (`width` records
+    /// it in `width_min_content`.)
+    MinContent,
+    /// `max-content`, as `MinContent`.
+    MaxContent,
     /// Zero.
     #[default]
     Zero,
@@ -607,6 +612,11 @@ impl CornerRadius {
 }
 
 impl Length {
+    /// `fit-content`, `min-content` or `max-content`: a size the box's content gives.
+    pub fn is_content_keyword(&self) -> bool {
+        matches!(self, Length::FitContent | Length::MinContent | Length::MaxContent)
+    }
+
     /// This length as a sum of unit coefficients (`calc()`'s normal form),
     /// for a value that is one: a plain unit, zero or a `calc()` sum.
     /// `None` for `auto`, `fit-content` and `min()`/`max()`/`clamp()`.
@@ -625,6 +635,8 @@ impl Length {
             Length::Calc(c) => sum = **c,
             Length::Auto
             | Length::FitContent
+            | Length::MinContent
+            | Length::MaxContent
             | Length::Min(_)
             | Length::Max(_)
             | Length::Clamp(_) => return None,
@@ -666,7 +678,8 @@ impl Length {
             Length::Vmin(vmin) => vmin / 100.0 * viewport_width.min(viewport_height),
             Length::Vmax(vmax) => vmax / 100.0 * viewport_width.max(viewport_height),
             Length::Auto => 0.0, // Context-dependent
-            Length::FitContent => 0.0, // Context-dependent, exactly as Auto
+            // Context-dependent, exactly as Auto
+            Length::FitContent | Length::MinContent | Length::MaxContent => 0.0,
             Length::Zero => 0.0,
             Length::Min(pair) => {
                 let a = pair.0.to_px_with_viewport(

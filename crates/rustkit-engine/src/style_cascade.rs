@@ -1590,6 +1590,8 @@ impl Engine {
             // child at `auto`.
             "width" => {
                 style.width = inherited_size(&parent.width, parent);
+                style.width_max_content = parent.width_max_content;
+                style.width_min_content = parent.width_min_content;
                 style.size_declared[0] = true;
             }
             "height" => {
