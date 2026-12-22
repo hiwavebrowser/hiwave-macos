@@ -69,7 +69,7 @@ fn the_refusing_header_is_named() {
 }
 
 /// An ancestor with an opaque origin (a sandboxed or `data:` document) matches no source, and is
-/// not same-origin with anything. Not measured in Chrome: the stricter answer until it is.
+/// not same-origin with anything, as the `opaque-*` cases record from Chrome.
 #[test]
 fn an_opaque_ancestor_matches_no_source() {
     let b = origin("b.test");

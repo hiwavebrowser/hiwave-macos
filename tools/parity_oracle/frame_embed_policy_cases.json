@@ -1273,6 +1273,174 @@
    "loaded": true
   },
   {
+   "name": "opaque-sandbox-no-headers",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "opaque-sandbox-fa-star",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-fa-scheme",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http:"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-fa-hosts",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT http://b.test:PORT"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-fa-self",
+   "chain": [
+    "a.test",
+    "sandbox:a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-xfo-sameorigin",
+   "chain": [
+    "a.test",
+    "sandbox:a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-data-no-headers",
+   "chain": [
+    "a.test",
+    "data:",
+    "c.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "opaque-data-fa-star",
+   "chain": [
+    "a.test",
+    "data:",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-data-fa-star-and-data",
+   "chain": [
+    "a.test",
+    "data:",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors * data:"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-data-xfo-sameorigin",
+   "chain": [
+    "a.test",
+    "data:",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "sandboxed-leaf-fa-self",
+   "chain": [
+    "a.test",
+    "sandbox:a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "sandboxed-leaf-xfo-sameorigin",
+   "chain": [
+    "a.test",
+    "sandbox:a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
    "name": "fa-nested-self-and-parent",
    "chain": [
     "a.test",
