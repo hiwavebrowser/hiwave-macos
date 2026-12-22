@@ -1,6 +1,6 @@
 //! The decoded images and the web fonts are divided by the top-level page's site, as the network cache is.
 
-#![cfg(all(target_os = "macos", feature = "headless"))]
+#![cfg(feature = "headless")]
 
 use super::*;
 use crate::canvas_context_tests::serve_with_redirects;
