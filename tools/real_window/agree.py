@@ -36,15 +36,18 @@ LIMIT_MS = 150      # longest mismatch that is not a failure: two captures; set 
 BLANK_NOTE_MS = 300
 
 
-# What an old page can be stuck in that no script stop between two calls ends. Started 30 ms after the click, so it is
-# running when the next page arrives.
+# What an old page can be stuck in that no script stop between two calls ends. A press on the page reports /started, and
+# the work begins 200 ms later; until then the page reports /tick every 100 ms, so silence means it is stuck.
 HANGS = {
     "xhr": "var x=new XMLHttpRequest();x.open('GET','/no-answer',false);try{x.send()}catch(e){}",
     "layout": ("var h='';for(var i=0;i<20000;i++)h+='<p>row '+i+' <b>some words here</b></p>';var d=document.createElement('div');"
                "d.style.cssText='position:absolute;left:-9999px;width:600px';d.innerHTML=h;document.body.appendChild(d);"
-               "for(var k=0;k<200;k++){d.style.width=(500+k)+'px';d.offsetHeight}"),
+               "for(var k=0;k<800;k++){d.style.width=(500+k%200)+'px';d.offsetHeight}"),
     "regexp": "/^(a+)+$/.test('a'.repeat(42)+'!')",
 }
+
+
+HANG_CASES = ["hang_%s_%s" % (k, h) for k in HANGS for h in ("typed", "back", "tab")]
 
 
 def page_html(name: str, q: dict) -> str:
@@ -61,7 +64,8 @@ def page_html(name: str, q: dict) -> str:
     if go:
         script += "document.getElementById('a').onclick=function(e){e.preventDefault();%s};" % go
     if q.get("hang"):
-        script += "document.getElementById('a').addEventListener('click',function(){setTimeout(function(){%s},30)});" % HANGS[q["hang"]]
+        script += ("setInterval(function(){fetch('/tick')},100);document.addEventListener('mousedown',function(){fetch('/started');"
+                   "setTimeout(function(){%s},200)},{once:true});" % HANGS[q["hang"]])
     if q.get("busy"):
         script += "setInterval(function(){var t=Date.now();while(Date.now()-t<%d);},%d);" % (int(q["busy"]), int(q["busy"]) + 20)
     return ("<!doctype html><html><head><title>-</title>%s<style>html,body{margin:0;height:100%%;background:%s;"
@@ -93,6 +97,8 @@ class Pages:
                     if name in PAGES:
                         time.sleep(int(q.get("wait", 0)) / 1000)
                         body, ctype = page_html(name, q).encode(), "text/html"
+                    elif name in ("tick", "started"):
+                        body, ctype = b"ok", "text/plain"
                     elif name == "no-answer":
                         time.sleep(60)
                         return
@@ -266,6 +272,13 @@ class Chrome(driver.App):
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+def hang_check(kind, how):
+    def check(self):
+        self.hang(kind, how, 42.0 if (kind, how) == ("xhr", "typed") else 20.0)
+    check.__doc__ = "An old page stuck in %s is left by %s." % (kind, how)
+    return check
+
+
 class Agree(driver.Driver):
     def __init__(self, args):
         super().__init__(args)
@@ -351,7 +364,7 @@ class Agree(driver.Driver):
             time.sleep(0.2)
         return False
 
-    def watch(self, c, step, do, want, typed=False, settle=1.0, limit=12.0):
+    def watch(self, c, step, do, want, typed=False, settle=1.0, limit=12.0, needs=None):
         """Capture while `do()` runs and until page `want` (a name, or several) has been up for `settle` s (or `limit` s passed)."""
         want = (want,) if isinstance(want, str) else want
         shots_dir = self.out / ("%s-%s" % (c, step))
@@ -401,6 +414,9 @@ class Agree(driver.Driver):
         t0 = self.t_input
         out["timeline"] = self.timeline(rows, t0)
         name = "%s: the picture is the page the address bar names" % step
+        why = needs() if needs else ""
+        if why:
+            out.update(ok=None, says="not set up: " + why)
         if out["ok"] is None:
             self.not_run(c, name, out["says"])
         else:
@@ -422,25 +438,40 @@ class Agree(driver.Driver):
         return out
 
     # ── cases ───────────────────────────────────────────────────────────────
-    def link_case(self, c, how="", busy=0, hang="", host="127.0.0.1", **q):
+    def link_case(self, c, how="", busy=0, host="127.0.0.1", **q):
         u = self.pages.url
         to = "http://127.0.0.1:9/bravo.html" if q.get("fail") == "refused" else u("bravo", host=host, **q)
-        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}), **({"hang": hang} if hang else {}))):
+        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}))):
             # A page that fails or is empty: an error page, a blank one or what came of it, but never the old page.
-            self.watch(c, "go", self.click_page, ("blank", "bravo") if q.get("empty") or q.get("fail") else "bravo",
-                       limit=42.0 if hang else 12.0)
+            self.watch(c, "go", self.click_page, ("blank", "bravo") if q.get("empty") or q.get("fail") else "bravo")
 
-    def hang_xhr(self):
-        """The old page waits in a synchronous request that is never answered."""
-        self.link_case("hang_xhr", hang="xhr", wait=300)
+    def heard(self, path, since):
+        return [at for at, what in list(self.pages.log) if what == path and at >= since]
 
-    def hang_layout(self):
-        """The old page forces 200 layouts of 20,000 paragraphs."""
-        self.link_case("hang_layout", hang="layout", wait=300)
+    def hang(self, kind, how, limit=20.0):
+        """An old page proven stuck, then left by the address bar, Back or a tab switch (a link would have to be handled
+        by the stuck page itself)."""
+        c, u = "hang_%s_%s" % (kind, how), self.pages.url
+        next_, old = u("bravo"), u("alpha", hang=kind)
+        if not self.open_url(c, old if how == "typed" else next_):
+            return
+        if how != "typed":
+            self.new_tab(old) if how == "tab" else self.type_address(old)
+            if not self.expect(c, "the old page is on screen", self.wait_page(c, "alpha")):
+                return
+        t0 = time.time()
+        self.click_page()
+        end = time.time() + 4
+        while time.time() < end and not self.heard("/started", t0):
+            time.sleep(0.02)
+        time.sleep(0.35)
+        do = {"typed": lambda: self.type_address(next_), "back": self.back, "tab": self.next_tab}[how]
 
-    def hang_regexp(self):
-        """The old page is inside one regular expression that backtracks for ever."""
-        self.link_case("hang_regexp", hang="regexp", wait=300)
+        def needs():
+            ticks = [at for at in self.heard("/tick", self.t_input - 0.25) if at <= self.t_input]
+            return "" if self.heard("/started", t0) and not ticks else "the old page was not stuck when the user acted"
+        out = self.watch(c, "go", do, "bravo", typed=how == "typed", limit=limit, needs=needs)
+        out["stuck_until_ms"] = next((round((at - self.t_input) * 1000) for at in self.heard("/tick", self.t_input)), None)
 
     def refused(self):
         """The next page's server refuses the connection."""
@@ -639,8 +670,13 @@ class Agree(driver.Driver):
 
     LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
     CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "refused", "error_empty", "cut_off", "busy_link", "busy_long",
-             "hang_xhr", "hang_layout", "hang_regexp",
+             *HANG_CASES,
              "typed", "history", "tabs", "opened"]
+
+
+for _k in HANGS:
+    for _h in ("typed", "back", "tab"):
+        setattr(Agree, "hang_%s_%s" % (_k, _h), hang_check(_k, _h))
 
 
 def main():
