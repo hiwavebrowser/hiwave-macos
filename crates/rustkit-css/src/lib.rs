@@ -3503,6 +3503,9 @@ pub struct ComputedStyle {
     /// -webkit-small-control` on form controls resets it, so `html { line-height: 1.5 }` does not
     /// make a bare button 5 px taller (CB3b).
     pub line_height_declared: bool,
+    /// The UA gave this element its own `line-height: normal` (a form
+    /// control), so a `Normal` here is not one to inherit over.
+    pub line_height_from_ua: bool,
     /// Per side (top, right, bottom, left): an author rule set that side's padding, zero included
     /// (`padding`, `padding-<side>`, the logical forms). A `<button>` keeps the UA's padding (1 px
     /// top and bottom, 6 px left and right) on a side nobody declared: `padding-left: 0` alone

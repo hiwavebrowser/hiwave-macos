@@ -78,6 +78,7 @@ impl layout_ctx::LayoutCtx {
         // 2.1 §10.8 computed-value inheritance.
         if let Some(parent) = parent_style {
             if matches!(style.line_height, rustkit_css::LineHeight::Normal)
+                && !style.line_height_from_ua
                 && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
             {
                 style.line_height = parent.line_height;
@@ -373,6 +374,7 @@ impl layout_ctx::LayoutCtx {
                 style.font_style = initial.font_style;
                 style.font_stretch = initial.font_stretch;
                 style.line_height = initial.line_height;
+                style.line_height_from_ua = true;
                 style.letter_spacing = initial.letter_spacing;
                 style.word_spacing = initial.word_spacing;
                 style.text_transform = initial.text_transform;
