@@ -51,5 +51,7 @@
             return v === undefined ? undefined : { value: v, writable: true, enumerable: false, configurable: true };
         }
     });
+    // The Window's own tag: without one, `Object.prototype.toString.call(window)` finds the tag above.
+    Object.defineProperty(W, Symbol.toStringTag, { value: 'Window', configurable: true });
     Object.setPrototypeOf(W, WindowProperties);
 })(globalThis);
