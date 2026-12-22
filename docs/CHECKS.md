@@ -22,8 +22,17 @@ config or tool error, or live-site variance.
 | real window, SMOKE | 1 | 3 | 2 | every batch, tip gate, pre-merge smoke | |
 | 26-case pixel campaign | 0 | 0 | 1 | **nightly only** (tip gate, 22:30) since 2026-12-21 | `nightly_checks = true` runs it in a batch |
 | UI-page board | 0 | 1 | 2.5 | **nightly only** (tip gate, 22:30) since 2026-12-21 | `nightly_checks = true` runs it in a batch |
-| real window, full set | 0 | 1 | 9 a pass | **nightly only** (02:00, two passes) since 2026-12-21 | `rw_set = "full"` runs it in a batch |
-| RS-PAIR, live and replay | 0 | 9 | 18 | **report-only** since 2026-12-21 | next review: retire it if the nightly 100 sites cover it |
+| real window, full set | 0 | 1 | 9 a pass | **nightly only** (02:00, two passes) since 2026-12-21 | posts `nightly-window` on the commit; `rw_set = "full"` runs it in a batch |
+| RS-PAIR, live and replay | 0 | 9 | 18 | when `rs_pair.py need` asks; since 2026-12-21 only a LOADS loss on replay blocks | the LOADS half stays until the nightly 100 sites is trusted, then review it |
+
+## Who reads the night-only results
+
+The lead, each morning, from the statuses on develop: `tip-gate` (campaign and board among its stages) and
+`nightly-window`. Neither is `success` when there is something a person must read.
+
+The full real-window count fell from 605 to 596 on 2026-12-21, on purpose: #2102 removed the WebKit fallback, and with it
+`e9_redirect_webkit` (5 checks) and the "flag off" half of `a7_no_bridge_in_content` (4). No other check went. From now on
+a check that disappears holds `nightly-window` at `pending` until someone accepts it.
 
 ## Lane jobs held during a gate
 
