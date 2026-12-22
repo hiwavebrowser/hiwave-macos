@@ -85,6 +85,8 @@ pub(crate) struct DiscoveredModule {
     pub(crate) requested: Option<Url>,
     pub(crate) base: Url,
     pub(crate) source: String,
+    /// What the module script's element says: its imports are fetched under the same.
+    pub(crate) element: rustkit_net::csp::ElementFetch,
 }
 
 /// Walk the static import graphs of the modules `discovered` yields, while
@@ -181,6 +183,9 @@ pub(crate) async fn walk(
                         }
                     }
                     for url in follow(&root.base, &root.source, &mut seen, &mut started) {
+                        if let Some(csp) = policy.csp() {
+                            csp.note_script(&url, &rustkit_net::csp::ElementFetch { integrity: String::new(), ..root.element.clone() });
+                        }
                         start(url, &mut out);
                     }
                 }
@@ -197,6 +202,9 @@ pub(crate) async fn walk(
                         // second key).
                         seen.insert(module.final_url.clone());
                         for next in follow(&base, &module.source, &mut seen, &mut started) {
+                            if let Some(csp) = policy.csp() {
+                                csp.note_import(&next, Some(&module.final_url), false);
+                            }
                             start(next, &mut out);
                         }
                     }

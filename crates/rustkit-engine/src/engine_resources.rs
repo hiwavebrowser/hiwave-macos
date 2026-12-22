@@ -40,6 +40,9 @@ pub(crate) async fn fetch_raster_image(
     use rustkit_image::ImageError;
 
     if url.scheme() == "data" || image_manager.is_cached(&url) {
+        if page_csp::ImagePolicy::new(referrer.csp.policies().cloned()).refuses(url.as_str(), |url| image_manager.response_urls(url)) {
+            return Err(ImageError::FetchError(format!("refused by the page's Content Security Policy: {}", url_for_log(&url))));
+        }
         return image_manager.load(url).await;
     }
     let guard = inspector
@@ -144,6 +147,11 @@ pub(crate) type LoadedSheets = (
     std::collections::HashMap<Url, Option<Stylesheet>>,
     Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
 );
+
+/// What the `<link>` `owner` says about its sheet's request.
+fn link_element(csp: &page_csp::PageCsp, document: &Document, owner: NodeId, parsed: bool) -> rustkit_net::csp::ElementFetch {
+    document.get_node(owner).map(|node| csp.element(&node, parsed)).unwrap_or_default()
+}
 
 /// One `<link rel=stylesheet href>` of the document (CH2.E20): the element
 /// and its resolved URL. Its `media` attribute is read when the cascade
@@ -699,10 +707,10 @@ impl Engine {
         let base_url = base_url.as_ref();
         let links = self.discover_stylesheet_links(document.as_ref(), base_url);
         let mut seen: std::collections::HashSet<Url> = std::collections::HashSet::new();
-        let urls: Vec<Url> = links
+        let urls: Vec<(Url, rustkit_net::csp::ElementFetch)> = links
             .iter()
             .filter(|link| seen.insert(link.url.clone()))
-            .map(|link| link.url.clone())
+            .map(|link| (link.url.clone(), link_element(&view.csp, document, link.owner, true)))
             .collect();
 
         // link_sheets reconstructs the cascade from the links in document order.
@@ -714,11 +722,11 @@ impl Engine {
         let referrer = self.subresource_referrer(id);
         let fetches = urls
             .into_iter()
-            .map(|url| {
+            .map(|(url, element)| {
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
                     self.loader.clone(),
                     view.inspector.clone(),
-                    referrer.get_for(url.clone(), RequestDestination::Style),
+                    referrer.get_as(url.clone(), RequestDestination::Style, element),
                     url.clone(),
                     deadline,
                     base_url.cloned(),
@@ -872,10 +880,11 @@ impl Engine {
                 continue;
             }
             info!(url = %url_for_log(url), "Fetching a stylesheet a script inserted");
+            let element = view.document.as_ref().map(|document| link_element(&view.csp, document, link.owner, false)).unwrap_or_default();
             let fetch = Self::fetch_stylesheet(
                 loader.clone(),
                 inspector.clone(),
-                referrer.get_for(url.clone(), RequestDestination::Style),
+                referrer.get_as(url.clone(), RequestDestination::Style, element),
                 url.clone(),
                 deadline,
                 page.clone(),
@@ -1169,6 +1178,18 @@ impl Engine {
         }
 
         let image_manager = self.lctx.image_manager.clone();
+        // What the page's policy refuses has failed, whoever else has it in the cache.
+        if let Some(view) = self.views.get(&id) {
+            let mut failed = view.lay.failed_images.borrow_mut();
+            images.retain(|(_, url)| {
+                let refused = view.lay.image_policy.borrow().refuses(url.as_str(), |url| image_manager.response_urls(url));
+                if refused && failed.urls.insert(url.to_string()) {
+                    debug!(url = %url_for_log(url), "Image refused by the page's Content Security Policy");
+                    failed.due = true;
+                }
+                !refused
+            });
+        }
 
         let mut pending = Vec::new();
         let mut svg_urls = Vec::new();
@@ -2218,6 +2239,7 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            csp: view.csp.clone(),
         }
     }
 

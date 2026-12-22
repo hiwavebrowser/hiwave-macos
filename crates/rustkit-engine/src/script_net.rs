@@ -917,7 +917,7 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         "fetch" => RequestDestination::Fetch,
         // A dedicated worker's script and the scripts it imports: script requests to the policy, which
         // checks them as it checks a module script (the page side checks the importScripts MIME type).
-        "worker" | "script" => RequestDestination::Script,
+        "worker" | "script" | "worker-import" => RequestDestination::Script,
         _ => return Err("bad destination".into()),
     };
     // FETCH-REFERRER-POLICY: fetch()'s `referrer` and `referrerPolicy`. The policy re-checks that
@@ -949,6 +949,8 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         referrer,
         referrer_policy,
         csp_directive: (request.destination == "worker").then_some(rustkit_net::csp::FetchDirective::Worker),
+        // A worker from the network has a policy of its own, not its page's.
+        not_the_pages: request.destination == "worker-import",
         element: Default::default(),
     })
 }
@@ -1010,6 +1012,7 @@ pub(crate) async fn pump_modules(
         if urls.is_empty() {
             return out;
         }
+        note_imports(bindings, policy, &urls);
         out.rounds += 1;
         out.requests += urls.len();
 
@@ -1046,6 +1049,16 @@ pub(crate) async fn pump_modules(
         }
     }
     out
+}
+
+/// Tell the policy which script asked for each of `urls`: a module is fetched under what its importer's element
+/// says.
+pub(crate) fn note_imports(bindings: &DomBindings, policy: &FetchPolicy, urls: &[String]) {
+    let Some(csp) = policy.csp().filter(|csp| !csp.is_empty()) else { return };
+    for url in urls {
+        let (importer, dynamic) = bindings.module_importer(url);
+        csp.note_import(url, importer.as_deref(), dynamic);
+    }
 }
 
 /// One module through the policy's module entry point, as the page gets
@@ -1658,7 +1671,7 @@ fn enqueue_inserted(
     {
         let mut board = lock_board(&scripts.board);
         let mut blob_texts = blob_texts.into_iter();
-        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin } in queued {
+        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin, nonce, integrity } in queued {
             let blob = blob_texts.next().flatten();
             let queued = taken_at.saturating_duration_since(inserted_at);
             if let Some(at) = inserted_by {
@@ -1677,7 +1690,17 @@ fn enqueue_inserted(
                 continue;
             };
             let cors = crate::script_cors::credentials(crossorigin.as_deref());
-            let request = referrer.get_for(parsed.clone(), RequestDestination::Script);
+            let element = rustkit_net::csp::ElementFetch { nonce, integrity, parser_inserted: false, in_force: None };
+            if let Some(csp) = referrer.csp.policies() {
+                // The name `run_inserted` evaluates it under.
+                csp.note_script(&format!("inserted#{node}"), &element);
+            }
+            let request = referrer.get_as(parsed.clone(), RequestDestination::Script, element);
+            let blob = match (&request.csp, blob) {
+                // No request is made for a blob: the policy is asked here.
+                (Some(csp), Some(_)) if csp.check(RequestDestination::Script, &parsed, false).is_err() => Some(None),
+                (_, blob) => blob,
+            };
             let request = match cors {
                 Some(credentials) => crate::script_cors::cors_request(request, credentials),
                 None => request,

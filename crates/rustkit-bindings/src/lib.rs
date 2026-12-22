@@ -307,6 +307,9 @@ pub struct InsertedScript {
     pub inserted_at: std::time::Instant,
     /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
     pub crossorigin: Option<String>,
+    /// Its `nonce` and `integrity` attributes, `""` without one.
+    pub nonce: String,
+    pub integrity: String,
 }
 
 /// Mouse event data for JavaScript binding.
@@ -629,7 +632,7 @@ delete globalThis.__rustkit_app_read;
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
-    "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
+    "canvasCall", "canvasSlot", "compose", "cookieAccess", "cspAllows", "cspModule", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
@@ -3351,6 +3354,45 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_inserted_scripts()
     }
 
+    /// Ask `allows(directive, url)` before the page loads a `blob:` or `data:` URL nothing is requested for:
+    /// its Content Security Policy. Without it, everything is allowed. `module(url, nonce)` hears of each module
+    /// script element before its import.
+    pub fn set_csp_hooks(
+        &self,
+        allows: Rc<dyn Fn(&str, &str) -> bool>,
+        module: Rc<dyn Fn(&str, &str)>,
+    ) -> Result<(), BindingError> {
+        let mut runtime = self.runtime.borrow_mut();
+        runtime.register_host_function(
+            "__rustkit_csp_allows",
+            2,
+            Box::new(move |args| match (args.first(), args.get(1)) {
+                (Some(JsValue::String(directive)), Some(JsValue::String(url))) => JsValue::Boolean(allows(directive, url)),
+                _ => JsValue::Boolean(false),
+            }),
+        )?;
+        runtime.register_host_function(
+            "__rustkit_csp_module",
+            2,
+            Box::new(move |args| {
+                if let (Some(JsValue::String(url)), Some(JsValue::String(nonce))) = (args.first(), args.get(1)) {
+                    module(url, nonce);
+                }
+                JsValue::Null
+            }),
+        )?;
+        runtime.evaluate_with_host(
+            r#"(function (g) {
+                var allows = g.__rustkit_csp_allows, module = g.__rustkit_csp_module;
+                delete g.__rustkit_csp_allows;
+                delete g.__rustkit_csp_module;
+                __rk.cspAllows = function (directive, url) { return allows(directive, '' + url) === true; };
+                __rk.cspModule = function (url, nonce) { module('' + url, '' + nonce); };
+            })(globalThis);"#,
+        )?;
+        Ok(())
+    }
+
     /// Back `document.cookie` with the browser's jar: `get` answers the
     /// cookies script may read for this document, `set` stores one
     /// assignment. Without this, `document.cookie` is a string that keeps
@@ -5062,6 +5104,12 @@ impl DomBindings {
     /// The URLs a module graph has asked for since the last call.
     pub fn take_module_requests(&self) -> Vec<String> {
         self.runtime.borrow_mut().take_module_requests()
+    }
+
+    /// Who asked for a URL [`Self::take_module_requests`] gave (a script's or module's name), and whether by
+    /// `import()`.
+    pub fn module_importer(&self, url: &str) -> (Option<String>, bool) {
+        self.runtime.borrow_mut().module_importer(url)
     }
 
     /// Dynamic `import()` calls that rejected since the last call.

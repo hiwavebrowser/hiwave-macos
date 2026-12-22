@@ -4,7 +4,8 @@
 //! (docs/diagnostics/2026-12-21/csp_fetch_cft148.json, written by tools/parity_oracle/csp_fetch_log.mjs);
 //! `csp_tests` runs every recorded row.
 
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
 
 use http::HeaderMap;
 use url::Url;
@@ -74,14 +75,14 @@ pub struct ElementFetch {
     pub integrity: String,
     /// The parser made the element: `'strict-dynamic'` does not trust it.
     pub parser_inserted: bool,
+    /// How many of the policies hold: markup before a `<meta>` policy is not held to it. `None`: all.
+    pub in_force: Option<usize>,
 }
 
 /// A request's place under its document's policies.
 #[derive(Debug, Clone)]
 pub struct CspContext {
     pub csp: Arc<Csp>,
-    /// How many of the policies hold: markup before a `<meta>` policy is not held to it. `None`: all.
-    pub in_force: Option<usize>,
     /// Set when the destination alone does not say (a worker's script).
     pub directive: Option<FetchDirective>,
     pub element: ElementFetch,
@@ -89,13 +90,13 @@ pub struct CspContext {
 
 impl CspContext {
     pub fn new(csp: Arc<Csp>) -> Self {
-        CspContext { csp, in_force: None, directive: None, element: ElementFetch::default() }
+        CspContext { csp, directive: None, element: ElementFetch::default() }
     }
 
     /// Whether the policies let `url` be asked for as `destination`.
     pub fn check(&self, destination: RequestDestination, url: &Url, redirected: bool) -> Result<(), Violation> {
         match self.directive.or_else(|| FetchDirective::of(destination)) {
-            Some(directive) => self.csp.check(directive, url, redirected, &self.element, self.in_force),
+            Some(directive) => self.csp.check(directive, url, redirected, &self.element),
             None => Ok(()),
         }
     }
@@ -119,6 +120,8 @@ struct Policy {
 pub struct Csp {
     page: Url,
     policies: RwLock<Arc<Vec<Policy>>>,
+    /// What the element behind each script says, by the script's name or URL: its imports are fetched as it was.
+    scripts: Mutex<HashMap<String, ElementFetch>>,
 }
 
 impl Csp {
@@ -131,7 +134,7 @@ impl Csp {
                 policies.extend(text.split(',').filter_map(|p| Policy::parse(p, report_only)));
             }
         }
-        Csp { page: page.clone(), policies: RwLock::new(Arc::new(policies)) }
+        Csp { page: page.clone(), policies: RwLock::new(Arc::new(policies)), scripts: Mutex::default() }
     }
 
     /// One more policy, from a `<meta http-equiv=Content-Security-Policy>` in the document's head.
@@ -152,13 +155,42 @@ impl Csp {
         self.policies.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// How many policies there are now, for [`CspContext::in_force`].
+    /// How many policies there are now, for [`ElementFetch::in_force`].
     pub fn len(&self) -> usize {
         self.policies().len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.policies().is_empty()
+    }
+
+    /// `element` is behind the script that runs, or is imported, as `name`. The first one said stays, unless this
+    /// one has a nonce and it had none.
+    pub fn note_script(&self, name: &str, element: &ElementFetch) {
+        if self.is_empty() {
+            return;
+        }
+        let mut scripts = self.scripts.lock().unwrap_or_else(|e| e.into_inner());
+        let known = scripts.entry(name.to_string()).or_insert_with(|| element.clone());
+        if known.nonce.is_empty() && !element.nonce.is_empty() {
+            *known = element.clone();
+        }
+    }
+
+    /// What was noted for `name`; for a script nobody noted, nothing in its favour.
+    pub fn script(&self, name: &str) -> ElementFetch {
+        self.scripts.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned().unwrap_or_default()
+    }
+
+    /// `importer` asked for the module `url`: a static import is fetched as its importer's element is, an
+    /// `import()` as a script no parser inserted, with the importer's nonce.
+    pub fn note_import(&self, url: &str, importer: Option<&str>, dynamic: bool) {
+        let from = importer.map(|name| self.script(name)).unwrap_or_default();
+        let element = match dynamic {
+            true => ElementFetch { nonce: from.nonce, ..ElementFetch::default() },
+            false => ElementFetch { integrity: String::new(), ..from },
+        };
+        self.note_script(url, &element);
     }
 
     /// Whether every enforced policy lets `url` be asked for as `directive`. `redirected`: this is a later
@@ -169,10 +201,9 @@ impl Csp {
         url: &Url,
         redirected: bool,
         element: &ElementFetch,
-        in_force: Option<usize>,
     ) -> Result<(), Violation> {
         let policies = self.policies();
-        let held = policies.iter().take(in_force.unwrap_or(usize::MAX)).filter(|p| !p.report_only);
+        let held = policies.iter().take(element.in_force.unwrap_or(usize::MAX)).filter(|p| !p.report_only);
         for policy in held {
             if let Some(list) = policy.list(directive.chain()) {
                 if !list.allows(directive, url, redirected, element, &self.page) {

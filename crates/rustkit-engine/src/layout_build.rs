@@ -2189,6 +2189,13 @@ impl layout_ctx::LayoutCtx {
         src: &str,
         density: f32,
     ) -> (String, f32) {
+        if lay.image_policy.borrow().refuses(src, |url| self.image_manager.response_urls(url)) {
+            // The broken image a failed load gives, though another page's may be in the cache.
+            let mut images = lay.shown_images.borrow_mut();
+            let entry = images.entry(node).or_default();
+            (entry.wanted, entry.shown, entry.wanted_density) = (src.to_string(), None, density);
+            return (String::new(), density);
+        }
         let ready = |url: &str| {
             Url::parse(url).is_ok_and(|u| {
                 u.scheme() == "data" || self.image_manager.is_cached(&u) || self.svg_cache.borrow().contains_key(u.as_str())

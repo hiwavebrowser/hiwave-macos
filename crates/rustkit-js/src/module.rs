@@ -59,6 +59,9 @@ pub(crate) struct HostModuleLoader {
     /// realm that is waiting for it: [`JsRuntime::supply_module`] gives each
     /// of them its own module.
     requested: RefCell<Vec<String>>,
+    /// Who asked first for each URL in `requested` (the importing script's or module's name), and whether by
+    /// `import()`.
+    importers: RefCell<HashMap<String, (Option<String>, bool)>>,
     /// The realms that have handed each URL to the host (a URL is asked for
     /// once per realm).
     asked: RefCell<HashMap<String, Vec<Realm>>>,
@@ -170,6 +173,7 @@ impl ModuleLoader for HostModuleLoader {
         };
         if first_for_realm && !self.requested.borrow().contains(&url) {
             self.requested.borrow_mut().push(url.clone());
+            self.importers.borrow_mut().insert(url.clone(), (referrer_url.clone(), dynamic));
         }
         match rx.await {
             Ok(res) => res,
@@ -379,6 +383,12 @@ impl JsRuntime {
     /// once, in the order Boa asked.
     pub fn take_module_requests(&mut self) -> Vec<String> {
         std::mem::take(&mut *self.modules.loader.requested.borrow_mut())
+    }
+
+    /// Who asked for a URL [`take_module_requests`](Self::take_module_requests) gave: the importer's name, and
+    /// whether it was an `import()`. Answered once.
+    pub fn module_importer(&mut self, url: &str) -> (Option<String>, bool) {
+        self.modules.loader.importers.borrow_mut().remove(url).unwrap_or_default()
     }
 
     /// Give the host's answer for `requested`: its source, or why there is

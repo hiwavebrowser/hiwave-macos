@@ -48,6 +48,8 @@ thread_local! {
     /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
     /// one is, an insertion skips the walk for one.
     static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// A `<meta http-equiv=Content-Security-Policy>` was made on this thread: an insert has to look for one.
+    static META_CSP_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can move a form control (`form_generation`).
@@ -315,6 +317,8 @@ pub struct Node {
     /// (1 + its index in `REFERRER_POLICY_TOKENS`; 0 none). Set when a valid one is connected or a
     /// connected one's name or content changes; never cleared by a removal.
     meta_referrer: Cell<u8>,
+    /// On a Document node only: who hears of a Content Security Policy `<meta>` that joins its head.
+    csp_sink: RefCell<Option<Rc<dyn Fn(&str)>>>,
 }
 
 thread_local! {
@@ -413,6 +417,9 @@ impl Node {
         {
             META_REFERRER_SEEN.with(|seen| seen.set(true));
         }
+        if is_meta_csp(&node_type).is_some() {
+            META_CSP_SEEN.with(|seen| seen.set(true));
+        }
         Rc::new(Self {
             id,
             node_type,
@@ -429,6 +436,7 @@ impl Node {
             owner: Cell::new(0),
             wrapped: Cell::new(false),
             meta_referrer: Cell::new(0),
+            csp_sink: RefCell::new(None),
         })
     }
 
@@ -647,6 +655,7 @@ impl Node {
     /// (HTML "update the referrer policy": on insertion; the last such meta in the subtree wins,
     /// as they are inserted in tree order). Nothing is cleared on removal.
     fn note_meta_referrer(self: &Rc<Self>, inserted: &Rc<Node>) {
+        self.note_meta_csp(inserted);
         // No <meta name=referrer> made on this thread yet: no subtree can hold one (the common
         // insert pays one flag read, not a walk).
         if !META_REFERRER_SEEN.with(Cell::get) {
@@ -666,6 +675,22 @@ impl Node {
             if let Some(document) = self.document_node() {
                 document.set_meta_referrer(token);
             }
+        }
+    }
+
+    /// `inserted` (now under this node) brings its document a policy for each Content Security Policy `<meta>`
+    /// it is or holds, in tree order. A policy stays when its meta goes.
+    fn note_meta_csp(self: &Rc<Self>, inserted: &Rc<Node>) {
+        if !META_CSP_SEEN.with(Cell::get) {
+            return;
+        }
+        let Some(sink) = self.document_node().and_then(|document| document.csp_sink.borrow().clone()) else { return };
+        let mut pending = vec![inserted.clone()];
+        while let Some(node) = pending.pop() {
+            if let Some(content) = meta_csp(&node) {
+                sink(content);
+            }
+            pending.extend(node.children.borrow().iter().rev().cloned());
         }
     }
 
@@ -829,6 +854,31 @@ pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+fn is_meta_csp(node_type: &NodeType) -> Option<&str> {
+    match node_type {
+        NodeType::Element { tag_name, attributes, .. }
+            if tag_name.eq_ignore_ascii_case("meta")
+                && attributes.get("http-equiv").is_some_and(|n| n.eq_ignore_ascii_case("content-security-policy")) =>
+        {
+            attributes.get("content").map(|content| &**content)
+        }
+        _ => None,
+    }
+}
+
+/// The policy `node` brings as a `<meta http-equiv=Content-Security-Policy>`, which it does only in a head.
+pub fn meta_csp(node: &Node) -> Option<&str> {
+    let content = is_meta_csp(&node.node_type)?;
+    let mut above = node.parent();
+    while let Some(at) = above {
+        if at.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("head")) {
+            return Some(content);
+        }
+        above = at.parent();
+    }
+    None
 }
 
 /// A complete DOM document.
@@ -1620,6 +1670,11 @@ impl Document {
         self.nodes.borrow().values().filter(|w| w.strong_count() > 0).count()
     }
 
+    /// Call `sink` with each Content Security Policy that a `<meta>` brings from now on.
+    pub fn on_meta_csp(&self, sink: impl Fn(&str) + 'static) {
+        *self.root.csp_sink.borrow_mut() = Some(Rc::new(sink));
+    }
+
     /// The document's `<meta name=referrer>` policy (META-REFERRER-STICKY): the one set last, when a
     /// valid meta was connected or a connected one's name or content changed, as Chrome 148 does;
     /// never reverted when the meta goes. A referrer policy token, or `None` when none was set.
@@ -1747,6 +1802,11 @@ impl Document {
                 self.by_id_put(key, &new);
             } else {
                 self.by_id_first(key, &new);
+            }
+        }
+        if is_meta_csp(&new.node_type).is_some() && is_meta_csp(&new.node_type) != is_meta_csp(&old.node_type) {
+            if let Some(parent) = new.parent() {
+                parent.note_meta_csp(&new);
             }
         }
         // META-REFERRER-STICKY: a connected meta whose name or content changed sets the policy

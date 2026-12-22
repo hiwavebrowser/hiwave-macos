@@ -65,6 +65,7 @@
             try { url = new URL_(src, g.document.baseURI || g.location.href).href; } catch (e) { url = null; }
             if (!url || src === '') return fire(el, 'error');
             if (k === 'module') {
+                if (__rk.cspModule) __rk.cspModule(url, el.getAttribute('nonce') || '');
                 import(url).then(function () { fire(el, 'load'); }, function () { fire(el, 'error'); });
                 return;
             }

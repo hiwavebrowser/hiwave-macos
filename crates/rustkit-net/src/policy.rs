@@ -64,6 +64,8 @@ pub struct ScriptRequest {
     pub referrer_policy: Option<ReferrerPolicy>,
     /// The directive the page's Content Security Policy holds it to, when `destination` alone does not say.
     pub csp_directive: Option<FetchDirective>,
+    /// Another document's policy governs it (a worker's own), not the page's.
+    pub not_the_pages: bool,
     /// A module script's element, for that policy.
     pub element: ElementFetch,
 }
@@ -94,6 +96,7 @@ impl ScriptRequest {
             referrer: ScriptReferrer::Client,
             referrer_policy: None,
             csp_directive: None,
+            not_the_pages: false,
             element: ElementFetch::default(),
         }
     }
@@ -827,6 +830,10 @@ impl FetchPolicy {
     ) -> Result<ModuleSource, Denial> {
         let mut req = ScriptRequest::get(specifier_url.clone());
         req.destination = RequestDestination::Script;
+        if let Some(csp) = &self.csp {
+            req.element = csp.script(specifier_url.as_str());
+        }
+        let element = req.element.clone();
         let r = self.execute_waited(loader, req, wait).await?;
         if !(200..300).contains(&r.status) {
             return Err(Denial::BadStatus(r.status));
@@ -834,6 +841,9 @@ impl FetchPolicy {
         let ty = header_str(&r.headers, "content-type").unwrap_or("");
         if !is_javascript_mime(ty) {
             return Err(Denial::BadMime(ty.to_string()));
+        }
+        if let Some(csp) = self.csp.as_ref().filter(|_| r.url != *specifier_url) {
+            csp.note_script(r.url.as_str(), &element);
         }
         // Modules are always UTF-8, whatever the charset label says.
         let text = String::from_utf8_lossy(&r.body);
@@ -881,8 +891,9 @@ impl FetchPolicy {
 
     fn check_url(&self, url: &Url, first_hop: bool, req: &ScriptRequest) -> Result<(), Denial> {
         let dest = req.destination;
-        if let (Some(csp), Some(directive)) = (&self.csp, req.csp_directive.or_else(|| FetchDirective::of(dest))) {
-            csp.check(directive, url, !first_hop, &req.element, None).map_err(|_| Denial::Csp)?;
+        let csp = self.csp.as_ref().filter(|_| !req.not_the_pages);
+        if let (Some(csp), Some(directive)) = (csp, req.csp_directive.or_else(|| FetchDirective::of(dest))) {
+            csp.check(directive, url, !first_hop, &req.element).map_err(|_| Denial::Csp)?;
         }
         match url.scheme() {
             "http" | "https" => {}

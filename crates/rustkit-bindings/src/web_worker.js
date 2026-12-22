@@ -112,7 +112,7 @@
             var href;
             try { href = new g.URL(raw, st.href).href; } catch (_) { settle(i, { ok: false }); return; }
             // Cross-origin imports need CORS here (Chrome's classic imports are no-cors): stricter, not looser.
-            var nid = net ? net.request(scriptRequest(href, 'script', 'cors'), function (r) {
+            var nid = net ? net.request(scriptRequest(href, /^(?:blob|data):/i.test(st.href) ? 'script' : 'worker-import', 'cors'), function (r) {
                 if (!r.ok || r.status < 200 || r.status >= 300 || !isJavaScript(r.headers)) { settle(i, { ok: false }); return; }
                 try { settle(i, { ok: true, src: new g.TextDecoder().decode(fromBase64(r.body_b64)) }); }
                 catch (_) { settle(i, { ok: false }); }
@@ -214,6 +214,10 @@
             setState(states, this, st);
             var name = options && options.name !== undefined ? String(options.name) : '';
             var self = this;
+            if (/^(?:blob|data):/i.test(u.protocol) && __rk.cspAllows && !__rk.cspAllows('worker-src', u.href)) {
+                failLoad(this, st);
+                return;
+            }
             // The source is in hand (blob:, data:) or comes over the bridge.
             function begin(source) {
                 if (st.dead) return;

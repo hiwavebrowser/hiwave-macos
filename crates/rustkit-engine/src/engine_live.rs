@@ -1691,7 +1691,9 @@ impl Engine {
                 // for the next turn.
                 if !script_js_exhausted() {
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_module_requests())) {
-                        Ok(urls) => live_modules.extend(script_net::start_live_modules(
+                        Ok(urls) => {
+                            script_net::note_imports(bindings, &policy, &urls);
+                            live_modules.extend(script_net::start_live_modules(
                             &policy,
                             &loader,
                             urls,
@@ -1699,7 +1701,8 @@ impl Engine {
                             tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT,
                             live_modules_started,
                             &inspector,
-                        )),
+                        ))
+                        }
                         Err(_) => {
                             threw.push(("network", ScriptOutcome::EngineFailed(EngineFailure::Panic)));
                             net_panicked = true;

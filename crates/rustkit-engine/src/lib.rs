@@ -171,6 +171,7 @@ mod painted_region_tests;
 mod transparent_frame_tests;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use presenter::WindowSurface;
+mod page_csp;
 mod page_protocol;
 pub use page_protocol::{
     connect, content_turn_wait, LiveClock, DevtoolsAnswer, DevtoolsQuery, DialogReply, LoadState, PageCmd, PageEndpoint,
@@ -1895,15 +1896,23 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// The document's Content Security Policy.
+    csp: page_csp::PageCsp,
 }
 
 impl SubresourceReferrer {
     /// A GET for `url` that carries this referrer and policy, with the fetch
     /// destination the shield classifies by.
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
+        self.get_as(url, destination, Default::default())
+    }
+
+    /// [`get_for`](Self::get_for) for an element with a say in what its document's policy allows it.
+    fn get_as(&self, url: Url, destination: RequestDestination, element: rustkit_net::csp::ElementFetch) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
             .destination(destination);
+        request.csp = self.csp.context(element);
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,
@@ -2140,6 +2149,8 @@ struct DocState {
     script_retired: bool,
     /// The document response's `Referrer-Policy` header, if it had a valid one.
     header_referrer_policy: Option<ReferrerPolicy>,
+    /// The document's Content Security Policy, from its response and its head.
+    csp: page_csp::PageCsp,
     /// Every image URL the last full `load_images` pass and the post-script
     /// passes after it looked at, loaded or not. The post-script pass
     /// fetches only what is not in here.
@@ -2610,6 +2621,12 @@ impl ViewState {
 
     /// Drops what belonged to the last document. Both load paths call
     /// this where they store the new one, before anything is laid out.
+    /// The document's policy, before anything of it is fetched or laid out.
+    fn set_csp(&mut self, csp: page_csp::PageCsp) {
+        *self.lay.image_policy.borrow_mut() = page_csp::ImagePolicy::new(csp.policies().cloned());
+        self.csp = csp;
+    }
+
     fn reset_for_new_document(&mut self) {
         // A new document invalidates every per-node side table. NodeId is
         // PER-DOCUMENT (each Document restarts its counter at 1), so a
@@ -4328,6 +4345,7 @@ impl Engine {
                 script_log: Vec::new(),
                 script_retired: false,
                 header_referrer_policy: None,
+                csp: Default::default(),
                 images_attempted: std::collections::HashSet::new(),
                 stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,

@@ -23,10 +23,13 @@ impl Engine {
         enum Body {
             Inline(String),
             /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
-            External(Url, Option<rustkit_net::CredentialsMode>),
+            External(Url, Option<rustkit_net::CredentialsMode>, rustkit_net::csp::ElementFetch),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
+        let csp = self.views.get(&id).map(|v| v.csp.clone()).unwrap_or_default();
+        // The inline module scripts' elements, by node.
+        let mut csp_of_entries: HashMap<usize, rustkit_net::csp::ElementFetch> = HashMap::new();
         let mut index = 0usize;
         // Inline import maps, for resolving the module graph prefetch.
         let mut import_maps: Vec<String> = Vec::new();
@@ -72,10 +75,16 @@ impl Engine {
             let entry = timing.and_then(|timing| match src {
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
+                    .map(|u| {
+                        let cors = script_cors::credentials(node.get_attribute("crossorigin"));
+                        (timing, Body::External(u, cors, csp.element(node, true)))
+                    })
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
+            if is_module_script(node) && src.is_none() {
+                csp_of_entries.insert(node.id.raw(), csp.element(node, true));
+            }
             entries.push((label, node.id.raw(), entry, is_module_script(node), kind));
         });
         // A document with no scripts still has a lifecycle: `load` fires and
@@ -153,7 +162,10 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url, _))) if is_module => {
+                    Ok((_, Body::External(url, _, element))) if is_module => {
+                        if let Some(csp) = policy.as_ref().and_then(|policy| policy.csp()) {
+                            csp.note_script(url.as_str(), element);
+                        }
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
@@ -191,11 +203,16 @@ impl Engine {
                     _ => None,
                 };
                 let page_url = page_url.clone();
+                let inline_element = csp_of_entries.get(&node_id).cloned().unwrap_or_default();
                 async move {
                     let mut label = label;
                     let external = matches!(entry, Ok((_, Body::External(..))));
+                    let element = match &entry {
+                        Ok((_, Body::External(_, _, element))) => element.clone(),
+                        _ => inline_element,
+                    };
                     let requested = match &entry {
-                        Ok((_, Body::External(url, _))) => Some(url.clone()),
+                        Ok((_, Body::External(url, ..))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -222,13 +239,13 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url, cors))) => {
+                        Ok((timing, Body::External(url, cors, element))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
                                     .begin_request(&url, "GET", ResourceType::Script, Some("parser"))
                                     .map(|g| g.timeout_at(deadline, "timed out"));
-                                let request = referrer.get_for(url, RequestDestination::Script);
+                                let request = referrer.get_as(url, RequestDestination::Script, element);
                                 let request = match cors {
                                     Some(credentials) => script_cors::cors_request(request, credentials),
                                     None => request,
@@ -315,6 +332,7 @@ impl Engine {
                                 requested,
                                 base,
                                 source: text.clone(),
+                                element,
                             });
                         }
                     }
@@ -344,6 +362,15 @@ impl Engine {
         }
         .boxed_local();
         Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch })
+    }
+
+    /// The page's script element `node` runs as `name`: what its imports are held to.
+    fn note_page_script(&self, id: EngineViewId, name: &str, node: usize) {
+        let Some(view) = self.views.get(&id) else { return };
+        let Some(csp) = view.csp.policies().filter(|csp| !csp.is_empty()) else { return };
+        if let Some(node) = view.document.as_ref().and_then(|document| document.get_node(NodeId::new(node))) {
+            csp.note_script(name, &view.csp.element(&node, true));
+        }
     }
 
     /// Fetch and run external scripts the page inserted.
@@ -958,6 +985,7 @@ impl Engine {
                 }
                 // An inline module is the page's own code; an external one
                 // is what its fetch found it to be.
+                self.note_page_script(id, &module_url, node_id);
                 match (label.starts_with("inline#"), &document_url) {
                     (true, Some(document)) => bindings.register_script(&module_url, document.as_str(), false),
                     _ => bindings.register_script(&module_url, &module_url, facts.without_detail),
@@ -1115,6 +1143,7 @@ impl Engine {
                     crate::console_log::alias(inspector.view_id(), &label, url.as_str());
                 }
                 // The page's own code: its `error` events name the document.
+                self.note_page_script(id, &label, node_id);
                 bindings.register_script(&label, document_url.as_ref().map_or("", |url| url.as_str()), false);
                 None
             } else {
@@ -1123,6 +1152,7 @@ impl Engine {
                 inspector.alias_script(&name, &label);
                 crate::console_log::alias(inspector.view_id(), &name, &label);
                 // What its `error` events may say was decided at its fetch.
+                self.note_page_script(id, &name, node_id);
                 bindings.register_script(&name, &label, facts.without_detail);
                 Some(name)
             };

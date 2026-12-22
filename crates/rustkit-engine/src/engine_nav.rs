@@ -747,6 +747,8 @@ impl Engine {
             .get("referrer-policy")
             .and_then(|v| v.to_str().ok())
             .and_then(ReferrerPolicy::parse_header);
+        // Kept past the body, which takes the response.
+        let headers = response.headers.clone();
 
         // A 204 or 205 aborts the navigation (HTML, "process a navigate
         // response"): the document on screen stays and keeps running. It
@@ -897,6 +899,7 @@ impl Engine {
         view.header_referrer_policy = header_referrer_policy;
         view.http_status = Some(status.as_u16());
         view.reset_for_new_document();
+        view.set_csp(page_csp::PageCsp::of_response(&url, &headers, &document));
         // The commit: the interrupt word is this document's from here, and
         // a cancel now stops its script (M3b). Until this, a cancel ends
         // the load at its next await and leaves the shown page's script.
@@ -1036,7 +1039,19 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            let csp = self.views.get(&id).and_then(|view| view.csp.policies().cloned());
+            if let Some(csp) = csp.clone() {
+                let modules = csp.clone();
+                bindings
+                    .set_csp_hooks(
+                        Rc::new(move |directive, url| page_csp::allows(&csp, directive, url)),
+                        Rc::new(move |url, nonce| {
+                            modules.note_script(url, &rustkit_net::csp::ElementFetch { nonce: nonce.into(), ..Default::default() })
+                        }),
+                    )
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
+            let page_policy = FetchPolicy::for_page(url.clone(), csp);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).
@@ -1466,6 +1481,7 @@ impl Engine {
         view.header_referrer_policy = None;
         view.http_status = None;
         view.reset_for_new_document();
+        view.set_csp(Default::default());
         // The commit: the interrupt word is this document's from here (M3b).
         view.control.commit_nav(watch.nav_id);
         console_log::doc("navigation-commit", "url=about:blank status=-");

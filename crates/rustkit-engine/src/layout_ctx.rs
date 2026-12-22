@@ -575,6 +575,8 @@ impl LayoutCtx {
 /// only reads, apart from the three outputs at the end.
 #[derive(Default)]
 pub(crate) struct ViewLayout {
+    /// Which images the document's Content Security Policy lets it show.
+    pub(crate) image_policy: RefCell<crate::page_csp::ImagePolicy>,
     /// Currently focused DOM node.
     pub(crate) focused_node: Cell<Option<rustkit_dom::NodeId>>,
     /// The element the pointer is over and the elements above it (raw

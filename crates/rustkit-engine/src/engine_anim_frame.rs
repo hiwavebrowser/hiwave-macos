@@ -834,6 +834,18 @@ impl Engine {
                 });
             }
         }
+        if let Some(view) = self.views.get(&id) {
+            let policy = view.lay.image_policy.borrow();
+            let refused = |command: &rustkit_layout::DisplayCommand| match command {
+                rustkit_layout::DisplayCommand::BackgroundImage { url, .. } => {
+                    policy.refuses(url, |url| self.lctx.image_manager.response_urls(url))
+                }
+                _ => false,
+            };
+            if dl.commands.iter().any(&refused) {
+                dl.commands.retain(|command| !refused(command));
+            }
+        }
         self.expand_resources(id, &mut dl);
         // An open `<select>` drop-down paints over the page.
         self.append_select_popup(id, &mut dl);

@@ -424,7 +424,13 @@ impl Engine {
     /// [`load_local_web_fonts_from`](Self::load_local_web_fonts_from) for a view's own document.
     pub(crate) fn load_local_web_fonts(&self, id: EngineViewId) -> usize {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
-        let rules = self.view_font_face_rules(id);
+        let mut rules = self.view_font_face_rules(id);
+        if let Some(csp) = self.views.get(&id).and_then(|v| v.csp.context(Default::default())) {
+            rules.retain(|rule| {
+                let url = Url::parse(rule.src.trim_start_matches("url(").trim_matches(|c| matches!(c, '"' | '\'' | ')' | ' ')));
+                !url.is_ok_and(|url| url.scheme() == "data" && csp.check(RequestDestination::Font, &url, false).is_err())
+            });
+        }
         let n = self.load_local_web_fonts_from(base.as_ref(), &rules);
         if n > 0 {
             info!(?id, count = n, "Loaded local web fonts");

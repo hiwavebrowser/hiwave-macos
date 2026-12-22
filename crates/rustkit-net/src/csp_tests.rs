@@ -29,7 +29,7 @@ fn csp(page: &str, headers: &[(&'static str, &str)]) -> Csp {
 }
 
 fn allows(csp: &Csp, directive: FetchDirective, url: &str, redirected: bool, element: &ElementFetch) -> bool {
-    csp.check(directive, &u(url), redirected, element, None).is_ok()
+    csp.check(directive, &u(url), redirected, element).is_ok()
 }
 
 fn report(wrong: Vec<String>, rows: usize) {
@@ -109,6 +109,7 @@ fn nonces_integrity_and_strict_dynamic_answer_as_in_chrome() {
                 _ => String::new(),
             },
             parser_inserted: !by_script,
+            in_force: None,
         };
         let (directive, url) = match kind {
             "worker" => (FetchDirective::Worker, "http://page.test/s.js"),
@@ -191,8 +192,9 @@ fn each_kind_of_request_answers_to_chromes_directives() {
 fn markup_before_a_meta_is_not_held_to_it() {
     let policy = csp("http://page.test/", &[("content-security-policy", "script-src a.test b.test")]);
     policy.add_meta("script-src b.test; sandbox; frame-ancestors 'none'; report-uri /r");
-    let none = ElementFetch::default();
-    let check = |url: &str, in_force| policy.check(FetchDirective::ScriptElem, &u(url), false, &none, in_force).is_ok();
+    let check = |url: &str, in_force| {
+        policy.check(FetchDirective::ScriptElem, &u(url), false, &ElementFetch { in_force, ..Default::default() }).is_ok()
+    };
     assert!(check("http://a.test/", Some(1)));
     assert!(!check("http://a.test/", None));
     assert!(!check("http://c.test/", Some(1)));

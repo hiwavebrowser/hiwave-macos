@@ -41,6 +41,7 @@
     // What stands behind a blob URL for this document (the host's store,
     // which answers only the origin that made it): { bytes, type } or null.
     function blobBehind(url) {
+        if (__rk.cspAllows && !__rk.cspAllows('connect-src', url)) return null;
         var found = __rk.blobGet(__realm, String(url).split('#')[0]);
         return found ? { bytes: new Uint8Array(found[0]), type: found[1] } : null;
     }

@@ -940,7 +940,8 @@
         fetch: function (el, url, inOrder) {
             var s = currentSlot(el);
             var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
-            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
+            var said = function (name) { return String(el.getAttribute && el.getAttribute(name) || ''); };
+            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co), said('nonce'), said('integrity'));
         },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.

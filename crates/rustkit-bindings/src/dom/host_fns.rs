@@ -1026,17 +1026,21 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `inserted_script(id, url, in_order, crossorigin)`: script inserted this element
+    // `inserted_script(id, url, in_order, crossorigin, nonce, integrity)`: script inserted this element
     // with this absolute `src`; `in_order` when it is not async (it runs
     // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
     // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
     let h = reg.host.clone();
     reg.runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
-        4,
+        6,
         Box::new(move |args, caller| {
             if let (Some(JsValue::Number(id)), Some(JsValue::String(url))) = (args.first(), args.get(1)) {
                 let in_order = matches!(args.get(2), Some(JsValue::Boolean(true)));
+                let text = |at: usize| match args.get(at) {
+                    Some(JsValue::String(value)) => value.clone(),
+                    _ => String::new(),
+                };
                 let mut host = h.borrow_mut();
                 // Bounds what a page can park between two engine drains.
                 if host.inserted_scripts.len() < 256 {
@@ -1050,6 +1054,8 @@ pub(crate) fn install(
                             Some(JsValue::String(value)) => Some(value.clone()),
                             _ => None,
                         },
+                        nonce: text(4),
+                        integrity: text(5),
                     });
                 }
             }
