@@ -164,6 +164,17 @@ pub fn js_work_units() -> u64 {
     rustkit_js::work_units()
 }
 
+thread_local! {
+    static WALL_BACKSTOP_STOPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Loads on the calling thread whose scripts were ended by the real-time backstop
+/// (`EngineConfig::script_budget_wall_backstop_ms`) and not by their counted work, so far (take the
+/// difference of two readings). What such a load ran depends on the machine's speed.
+pub fn script_wall_backstop_stops() -> u64 {
+    WALL_BACKSTOP_STOPS.with(std::cell::Cell::get)
+}
+
 /// P4 work counters: bytecode ops run on the calling thread so far (wrapping; take the difference
 /// of two readings), with `RUSTKIT_WORK_COUNTERS=1` in the environment; `None` with it off.
 pub fn js_bytecode_ops() -> Option<u64> {
@@ -324,6 +335,7 @@ pub(crate) fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R
                 let limit = if js.spent_us.get() >= js.limit_us.get() {
                     "work units"
                 } else {
+                    WALL_BACKSTOP_STOPS.with(|n| n.set(n.get().wrapping_add(1)));
                     "wall backstop"
                 };
                 let units = rustkit_js::work_units();

@@ -39,6 +39,12 @@ def is_memory_cut(why) -> bool:
     return bool(why) and MEMORY_CUT in str(why)
 
 
+# The load's scripts used up their real time (`--script-time-limit-ms`): some never started, so the frame is
+# not the page's. Unlike the memory cap it can be the candidate's own slowness, so `pair_verdict` keeps a
+# candidate-only one loud.
+SCRIPT_TIME_CUT = "did not run: script time limit"
+
+
 def cut_reason(capture) -> str | None:
     """Why `capture` (parity-capture's JSON, or a record holding it under `capture` or `rustkit`)
     is not comparable, or None. Older captures without `settle_stats` are comparable. A capture
@@ -46,6 +52,9 @@ def cut_reason(capture) -> str | None:
     if not isinstance(capture, dict):
         return None
     stats = capture.get("settle_stats")
+    if capture.get("cut") == "script_time":
+        err = capture.get("error")
+        return err if isinstance(err, str) and err.startswith(SCRIPT_TIME_CUT) else SCRIPT_TIME_CUT
     if capture.get("cut") == "memory" or (isinstance(stats, dict) and stats.get("cut") == "memory"):
         err = capture.get("error")
         if not (isinstance(err, str) and err.startswith(MEMORY_CUT)):

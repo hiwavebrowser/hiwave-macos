@@ -1243,6 +1243,7 @@ mod script_budget;
 use script_budget::*;
 pub use script_budget::{
     SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
+    script_wall_backstop_stops,
 };
 mod engine_live;
 mod engine_anim_frame;
@@ -2789,7 +2790,9 @@ pub struct EngineConfig {
     /// load's timers count too: on github's live page (2026-11-27) they ran 10 s of mostly native
     /// work, where the 5 s wall-clock budget had stopped them, and lyft's capture then passed the
     /// board's 30 s timeout. 10 s, twice the default budget: above walmart's script time with every
-    /// core busy and the layout memo on (6.2 s), below a capture's timeout.
+    /// core busy and the layout memo on (6.2 s), below a capture's timeout. parity-capture sets 120 s
+    /// and reports a load that meets it as not run (`script_wall_backstop_stops`): at 10 s a small
+    /// slowdown changed which scripts ran. Without `script_budget_unit_ns` (the app) it is not read.
     pub script_budget_wall_backstop_ms: u64,
     /// How far the page's virtual timer clock runs after `load`.
     pub timer_horizon_ms: u64,

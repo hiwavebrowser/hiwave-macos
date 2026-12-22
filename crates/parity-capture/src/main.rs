@@ -123,6 +123,12 @@ struct Args {
     #[arg(long)]
     script_budget_wall: bool,
 
+    /// The most real time a load's scripts may take while their budget is charged in units of work
+    /// (CAPTURE-TIME-LIMIT). Which scripts run is decided by that work; a load that meets this limit
+    /// first lost scripts to the machine's speed, so the capture is `cut`, "did not run", never `ok`.
+    #[arg(long, default_value_t = SCRIPT_TIME_LIMIT_MS)]
+    script_time_limit_ms: u64,
+
     /// The live turn's allowance, in ms (`EngineConfig::live_turn_budget_ms`, 5000 by default): the turn's
     /// whole allowance of script time, so a raised value paces frames differently even when no single
     /// callback is long. A running callback is stopped at 30 s (`LIVE_SCRIPT_STOP_MS`), or at this
@@ -392,6 +398,9 @@ struct CaptureResult {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     display_list_path: Option<String>,
     layout_stats: Option<LayoutStats>,
+    /// With `status` "cut": what cut it. `script_time`: `--script-time-limit-ms`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    cut: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     script_stats: Option<ScriptStats>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -559,6 +568,7 @@ impl CaptureResult {
             layout_path: None,
             display_list_path: None,
             layout_stats: None,
+            cut: None,
             script_stats: None,
             live_stats: None,
             script_navigations: None,
@@ -821,6 +831,11 @@ const STEPPED_SETTLE_MS: u64 = 5_000;
 /// unit, so the budget is set a little below the Windows median: on a median site it allows about
 /// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
 const SCRIPT_WORK_UNIT_NS: u64 = 500;
+
+/// The default of `--script-time-limit-ms`. The engine's own 10 s was met by real sites on the stored
+/// replays (ibm on every run; salesforce took 9.8 to 10.2 s, and its frame changed with which side of
+/// 10 s it fell). Far above those, and still an end for a page whose work is not counted.
+const SCRIPT_TIME_LIMIT_MS: u64 = 120_000;
 
 /// The process's resident memory in bytes, or None where it cannot be read.
 fn resident_bytes() -> Option<u64> {
@@ -1315,7 +1330,13 @@ fn run_capture(args: &Args) -> CaptureResult {
     let sink = wants_events.then(CollectingSink::default);
     let mut inspector: Option<Arc<Inspector>> = None;
     let work_before = rustkit_engine::work_counters();
+    let time_stops = rustkit_engine::script_wall_backstop_stops();
     let mut result = capture(args, sink.as_ref(), &mut inspector);
+    if result.status == "ok" && rustkit_engine::script_wall_backstop_stops() != time_stops {
+        result.cut = Some("script_time".to_string());
+        let why = format!("did not run: script time limit ({} ms of real time)", args.script_time_limit_ms);
+        result = result.failed("cut", why);
+    }
     // The counters as the capture left them, before its final collection when it ran one.
     let work_after = result.work_at_end.take().or_else(rustkit_engine::work_counters);
     if let (Some(before), Some(after)) = (work_before, work_after) {
@@ -3017,6 +3038,7 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     // An explicit --interrupt-scripts is the app's budget whole: wall-clock time.
     if !args.script_budget_wall && !args.interrupt_scripts {
         config.script_budget_unit_ns = Some(SCRIPT_WORK_UNIT_NS);
+        config.script_budget_wall_backstop_ms = args.script_time_limit_ms;
     }
     if let Some(budget) = args.live_turn_budget_ms {
         config.live_turn_budget_ms = budget;
@@ -4876,6 +4898,49 @@ Connection: close
                 "{page}: the second script's fate depended on the first one's real time ({took:?})"
             );
         }
+    }
+
+    /// CAPTURE-TIME-LIMIT: a load whose scripts used up their real time is not a capture of the page: some
+    /// scripts never started, for the machine's speed. It is `cut`, "did not run", and the same page with
+    /// room is `ok`. The script spins for 60 ms by the clock, past a 20 ms limit and far below the default.
+    #[test]
+    fn a_load_that_meets_the_script_time_limit_did_not_run() {
+        use std::io::{Read, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let _ = stream.read(&mut [0u8; 4096]);
+                let body = "<html><body><p>alive</p><script>var t = Date.now(); while (Date.now() - t < 60) {}</script><script>document.title = 'second';</script></body></html>";
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let run = |extra: &[&str]| {
+            // Room for the spin's own loop count: only real time can end this load.
+            let mut args = vec!["parity-capture", "--url", url.as_str(), "--script-budget-ms", "600000"];
+            args.extend_from_slice(extra);
+            run_capture(&Args::try_parse_from(args).unwrap())
+        };
+        let room = run(&[]);
+        assert_eq!((room.status.as_str(), room.cut), ("ok", None), "{:?}", room.error);
+        let cut = run(&["--script-time-limit-ms", "20"]);
+        assert_eq!((cut.status.as_str(), cut.cut.as_deref()), ("cut", Some("script_time")), "{:?}", cut.error);
+        assert!(cut.error.unwrap().starts_with("did not run: script time limit"));
+        assert_eq!(cut.script_stats.unwrap().over_budget, 1);
+    }
+
+    #[test]
+    fn a_captures_script_time_limit_is_far_above_the_engines() {
+        let config = capture_config(&parsed(&[]), None);
+        assert_eq!(config.script_budget_wall_backstop_ms, SCRIPT_TIME_LIMIT_MS);
+        assert_eq!(SCRIPT_TIME_LIMIT_MS, 120_000);
+        assert_eq!(EngineConfig::default().script_budget_wall_backstop_ms, 10_000);
     }
 
     /// A settle cut short must not freeze a page part-way through its own reveal (batch 75's A/B:

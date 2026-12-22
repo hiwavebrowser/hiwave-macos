@@ -922,7 +922,8 @@ def fmt_row(r):
 
 def capture_cut(rk):
     """Why parity-capture ended the capture early, or None: `"memory"` when it passed its memory cap
-    (`--max-rss-mb`, REPLAY-INTERRUPT-DEFAULT), with `"status": "cut"`."""
+    (`--max-rss-mb`, REPLAY-INTERRUPT-DEFAULT), `"script_time"` when the load's scripts used up their
+    real time (`--script-time-limit-ms`), with `"status": "cut"`."""
     if isinstance(rk, dict) and rk.get("status") == "cut":
         return rk.get("cut") or "unknown"
     return None

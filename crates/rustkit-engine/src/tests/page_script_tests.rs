@@ -711,7 +711,8 @@ fn a_budget_charged_in_units_of_work_is_spent_by_the_work_and_backed_by_real_tim
 row.forEach(function () { row.forEach(function () { spun++; document.getElementById('p'); }); });</script>
 <script>var after = true;</script></head><body><p>alive</p></body></html>";
     let port = serve(vec![("/", "text/html", page.to_string())]);
-    let run = |unit_ns: u64, budget_ms: u64, backstop_ms: u64| {
+    let run = |unit_ns: u64, budget_ms: u64, backstop_ms: u64, by_backstop: bool| {
+        let stops = crate::script_wall_backstop_stops();
         let config = EngineConfig {
             script_budget_ms: budget_ms,
             script_budget_unit_ns: Some(unit_ns),
@@ -719,14 +720,16 @@ row.forEach(function () { row.forEach(function () { spun++; document.getElementB
             ..EngineConfig::default()
         };
         let (engine, view, _) = load_timed(config, port);
+        let stopped = crate::script_wall_backstop_stops().wrapping_sub(stops);
+        assert_eq!(stopped, u64::from(by_backstop), "only the backstop's stops are counted, once a load");
         engine.script_log(view).unwrap().iter().map(|r| r.outcome.clone()).collect::<Vec<_>>()
     };
     // About 45,000 units (two per inner callback) at 1 ns: 45 us, inside 1 ms however slow the run.
-    assert_eq!(run(1, 1, 60_000), vec![ScriptOutcome::Ran, ScriptOutcome::Ran]);
+    assert_eq!(run(1, 1, 60_000, false), vec![ScriptOutcome::Ran, ScriptOutcome::Ran]);
     // At 1 ms a unit the first script alone is far past 1 s of budget.
-    assert_eq!(run(1_000_000, 1_000, 60_000), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+    assert_eq!(run(1_000_000, 1_000, 60_000, false), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
     // A backstop of 1 ms of real time is spent by the first script, whatever its units.
-    assert_eq!(run(1, 60_000, 1), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+    assert_eq!(run(1, 60_000, 1, true), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
 }
 
 // CAPTURE-SCRIPT-BUDGET (#1495, Atlas 2026-11-29): charged in units of work, the layouts a

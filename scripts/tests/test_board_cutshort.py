@@ -28,6 +28,7 @@ sys.path.insert(0, str(REPO / "scripts" / "gate"))
 
 import capture_settle  # noqa: E402
 import parse  # noqa: E402
+import realsite_board  # noqa: E402
 import realsite_har  # noqa: E402
 import rs_pair  # noqa: E402
 import stages  # noqa: E402
@@ -37,6 +38,9 @@ CUT = {"turns": 8, "wall_ms": 5775, "max_turn_ms": 2984, "virtual_ms": 100, "cut
 MEMORY = {"status": "cut", "cut": "memory", "rss_mb": 4200, "max_rss_mb": 4096,
           "error": "cut: memory (resident 4200 MB over the 4096 MB cap, --max-rss-mb)",
           "settle_stats": {"cut_short": True, "fell_back": False, "cut": "memory"}}
+# parity-capture's result when the load's scripts used up their real time (CAPTURE-TIME-LIMIT).
+SCRIPT_TIME = {"status": "cut", "cut": "script_time", "error": "did not run: script time limit (120000 ms of real time)",
+               "settle_stats": {"turns": 1, "cut_short": False, "fell_back": False}}
 FULL = {"turns": 108, "wall_ms": 2780, "max_turn_ms": 1917, "virtual_ms": 5000, "cut_short": False, "fell_back": False}
 
 
@@ -109,6 +113,16 @@ class ReplayBoardDiff(unittest.TestCase):
                 verdict, why = realsite_har.compare_dirs(b, c)
                 self.assertEqual(verdict, "not_comparable", why)
                 self.assertIn("cut: memory", why)
+
+    def test_a_capture_past_its_script_time_limit_is_never_compared_as_a_frame(self):
+        want = "did not run: script time limit"
+        for record in (SCRIPT_TIME, {"capture": SCRIPT_TIME}, {"rustkit": SCRIPT_TIME, "cut": "script_time"},
+                       {"status": "cut", "cut": "script_time"}):
+            self.assertIn(want, capture_settle.cut_reason(record) or "")
+        # On the candidate alone it may be the candidate's own slowness: named, never quiet.
+        self.assertEqual(capture_settle.pair_verdict(None, capture_settle.cut_reason(SCRIPT_TIME))[0], "cand_cut")
+        self.assertEqual(capture_settle.pair_verdict(capture_settle.cut_reason(SCRIPT_TIME), None)[0], "not_comparable")
+        self.assertEqual(realsite_board.capture_cut(SCRIPT_TIME), "script_time")
 
     def test_compare_exits_2_when_nothing_could_be_compared(self):
         with tempfile.TemporaryDirectory() as t:
