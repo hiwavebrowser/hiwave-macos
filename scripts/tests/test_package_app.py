@@ -44,6 +44,17 @@ class Version(unittest.TestCase):
         self.assertNotIn("HIWAVE_VERSION", BUILD_SH.replace("bundle.py\" version", ""), "no second version knob")
         self.assertIn('DMG="$OUT/HiWave-$VERSION-arm64.dmg"', BUILD_SH)
 
+    def test_no_shipped_ui_page_names_a_version_of_its_own(self):
+        # Every page the app embeds (include_str! of ui/*.html) shows the version through the
+        # `{{HIWAVE_VERSION}}` badge the app fills in, never a number typed into the page.
+        src = "\n".join(p.read_text() for p in (REPO / "crates/hiwave-app/src").rglob("*.rs"))
+        pages = sorted(set(re.findall(r'include_str!\("ui/([^"]+\.html)"\)', src)))
+        self.assertIn("settings.html", pages)
+        for page in pages:
+            text = (REPO / "crates/hiwave-app/src/ui" / page).read_text()
+            self.assertEqual(re.findall(r"\bv?\d+\.\d+\.\d+\b", text), [], page)
+        self.assertIn("{{HIWAVE_VERSION}}", (REPO / "crates/hiwave-app/src/ui/settings.html").read_text())
+
     def test_a_packaged_build_names_its_commit(self):
         # The About page shows it (crates/hiwave-app/src/about_version.rs); the User-Agent does not.
         self.assertIn("export HIWAVE_BUILD_COMMIT", BUILD_SH)
