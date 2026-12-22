@@ -540,16 +540,15 @@ fn a_shorthand_carrying_a_colour_still_sets_the_line() {
     );
 }
 
+// The shorthand resets what it does not name (Chromium 148 computes `none`);
+// this pinned the opposite.
 #[test]
-fn a_value_naming_no_line_keyword_leaves_the_line_alone() {
+fn a_shorthand_naming_no_line_keyword_resets_the_line() {
     let e = engine();
     let mut s = ComputedStyle::default();
     e.lctx.apply_style_property(&mut s, "text-decoration", "underline");
     e.lctx.apply_style_property(&mut s, "text-decoration", "red");
-    assert!(
-        s.text_decoration_line.underline,
-        "a colour-only value must not clear an already-set line"
-    );
+    assert_eq!(s.text_decoration_line, rustkit_css::TextDecorationLine::NONE);
 }
 
 // flex item properties (#66)

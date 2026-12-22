@@ -22,7 +22,7 @@ const browser = await chromium.launch(getDeterministicLaunchOptions({ requirePin
 const page = await browser.newPage({ viewport: { width: 400, height: 120 }, deviceScaleFactor: 1 });
 let bad = 0;
 for (const c of doc.cases) {
-  await page.setContent(`<!doctype html><style>body{margin:0;color:transparent}*{text-decoration-color:#000}${c.css || ''}</style><body>${c.html}`);
+  await page.setContent(`<!doctype html><style>body{margin:0;color:transparent}*,*::before{text-decoration-color:#000!important}${c.css || ''}</style><body>${c.html}`);
   const shot = (await page.screenshot()).toString('base64');
   const read = await page.evaluate(async ([png, x]) => {
     const image = new Image();
