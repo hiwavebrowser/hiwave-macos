@@ -35,7 +35,7 @@ pub enum CookieSite {
 }
 
 /// What the jar may send to, and keep from, one request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SiteAccess {
     /// Every cookie.
     SameSite,
