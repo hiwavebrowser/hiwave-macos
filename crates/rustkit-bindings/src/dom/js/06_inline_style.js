@@ -497,67 +497,74 @@
     // properties in the pinned Chromium, less the ones parsed but not drawn (NOT_DRAWN there): a yes
     // would send a site down a path it then cannot see. CSS.supports reads it too (`__rk.parsedCssProperty`).
     // A property the engine drops is not here: `'x' in el.style` is how pages test for a feature.
-    var PARSED_CSS = objCreate(null);
-    ('-webkit-appearance -webkit-background-clip -webkit-box-orient -webkit-clip-path -webkit-filter ' +
-     '-webkit-font-smoothing -webkit-line-clamp -webkit-mask -webkit-mask-clip -webkit-mask-image ' +
-     '-webkit-mask-origin -webkit-mask-position -webkit-mask-repeat -webkit-mask-size ' +
-     '-webkit-text-fill-color align-content align-items align-self animation animation-delay ' +
-     'animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name ' +
-     'animation-play-state animation-timing-function appearance aspect-ratio backdrop-filter background ' +
-     'background-clip background-color background-image background-origin background-position ' +
-     'background-repeat background-size block-size border border-block border-block-color ' +
-     'border-block-end border-block-end-color border-block-end-style border-block-end-width ' +
-     'border-block-start border-block-start-color border-block-start-style border-block-start-width ' +
-     'border-block-style border-block-width border-bottom border-bottom-color border-bottom-left-radius ' +
-     'border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-color ' +
-     'border-end-end-radius border-end-start-radius border-inline border-inline-color border-inline-end ' +
-     'border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start ' +
-     'border-inline-start-color border-inline-start-style border-inline-start-width border-inline-style ' +
-     'border-inline-width border-left border-left-color border-left-style border-left-width border-radius ' +
-     'border-right border-right-color border-right-style border-right-width border-spacing ' +
-     'border-start-end-radius border-start-start-radius border-style border-top border-top-color ' +
-     'border-top-left-radius border-top-right-radius border-top-style border-top-width border-width ' +
-     'bottom box-shadow box-sizing clear clip clip-path color column-count column-gap contain container ' +
-     'container-name container-type content cursor display filter flex flex-basis flex-direction ' +
-     'flex-grow flex-shrink flex-wrap float font font-family font-size font-style font-weight ' +
-     'gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end ' +
-     'grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
-     'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +
-     'inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content ' +
-     'justify-items justify-self left letter-spacing line-break line-height margin margin-block ' +
-     'margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
-     'margin-inline-start margin-left margin-right margin-top mask mask-clip mask-image mask-origin ' +
-     'mask-position mask-repeat mask-size max-block-size max-height max-inline-size max-width ' +
-     'min-block-size min-height min-inline-size min-width object-fit object-position opacity order ' +
-     'outline outline-color outline-offset outline-style outline-width overflow overflow-wrap overflow-x ' +
-     'overflow-y padding padding-block padding-block-end padding-block-start padding-bottom ' +
-     'padding-inline padding-inline-end padding-inline-start padding-left padding-right padding-top ' +
-     'place-content place-items place-self pointer-events position right rotate row-gap scale ' +
-     'scrollbar-color scrollbar-width text-align text-decoration text-decoration-color ' +
-     'text-decoration-line text-decoration-style text-overflow text-rendering text-transform top ' +
-     'transform transform-origin transition transition-delay transition-duration transition-property ' +
-     'transition-timing-function translate vertical-align visibility white-space width will-change ' +
-     'word-break word-spacing word-wrap z-index').split(' ').forEach(function (p) { if (p) PARSED_CSS[p] = true; });
-    __rk.parsedCssProperty = function (name) { return PARSED_CSS[name] === true; };
+    var PARSED_LIST =
+        '-webkit-appearance -webkit-background-clip -webkit-box-orient -webkit-clip-path -webkit-filter ' +
+        '-webkit-font-smoothing -webkit-line-clamp -webkit-text-fill-color align-content align-items ' +
+        'align-self animation animation-delay animation-direction animation-duration animation-fill-mode ' +
+        'animation-iteration-count animation-name animation-play-state animation-timing-function appearance ' +
+        'aspect-ratio backdrop-filter background background-clip background-color background-image ' +
+        'background-origin background-position background-repeat background-size block-size border ' +
+        'border-block border-block-color border-block-end border-block-end-color border-block-end-style ' +
+        'border-block-end-width border-block-start border-block-start-color border-block-start-style ' +
+        'border-block-start-width border-block-style border-block-width border-bottom border-bottom-color ' +
+        'border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width ' +
+        'border-collapse border-color border-end-end-radius border-end-start-radius border-inline ' +
+        'border-inline-color border-inline-end border-inline-end-color border-inline-end-style ' +
+        'border-inline-end-width border-inline-start border-inline-start-color border-inline-start-style ' +
+        'border-inline-start-width border-inline-style border-inline-width border-left border-left-color ' +
+        'border-left-style border-left-width border-radius border-right border-right-color ' +
+        'border-right-style border-right-width border-spacing border-start-end-radius ' +
+        'border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
+        'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing ' +
+        'clear clip clip-path color column-count column-gap container container-name container-type content ' +
+        'cursor display fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-grow ' +
+        'flex-shrink flex-wrap float font font-family font-size font-style font-weight gap grid-area ' +
+        'grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end grid-column-start ' +
+        'grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
+        'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +
+        'inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content ' +
+        'justify-items justify-self left letter-spacing line-break line-height margin margin-block ' +
+        'margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
+        'margin-inline-start margin-left margin-right margin-top max-block-size max-height max-inline-size ' +
+        'max-width min-block-size min-height min-inline-size min-width object-fit object-position opacity ' +
+        'order outline outline-color outline-offset outline-style outline-width overflow overflow-wrap ' +
+        'overflow-x overflow-y padding padding-block padding-block-end padding-block-start padding-bottom ' +
+        'padding-inline padding-inline-end padding-inline-start padding-left padding-right padding-top ' +
+        'place-content place-items place-self pointer-events position right rotate row-gap scale ' +
+        'scrollbar-color scrollbar-width stop-color stop-opacity stroke stroke-linecap stroke-linejoin ' +
+        'stroke-opacity stroke-width text-align text-decoration text-decoration-color text-decoration-line ' +
+        'text-decoration-style text-overflow text-rendering text-transform top transform transform-origin ' +
+        'transition transition-delay transition-duration transition-property transition-timing-function ' +
+        'translate vertical-align visibility white-space width will-change word-break word-spacing word-wrap ' +
+        'z-index';
     // Each IDL attribute name of a listed property (CSSOM §6.7.1) -> its dashed name: the camel-cased
     // attribute (`backgroundColor`, `WebkitLineClamp`), the webkit-cased one (`webkitLineClamp`), the
     // dashed one (`background-color`) and `cssFloat`. As in Chromium they are own properties of each
     // declaration (its Proxy's has / getOwnPropertyDescriptor / ownKeys traps, `styleTraps`), listed
-    // camel- or webkit-cased; only `cssFloat` is on the prototype. Reads and writes keep their path.
-    var STYLE_NAMES = objCreate(null), STYLE_OWN = [];
-    Object.keys(PARSED_CSS).forEach(function (d) {
-        var camel = d.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
-        STYLE_NAMES[camel] = d;   // `-webkit-x` gives `WebkitX`
-        if (d.indexOf('-webkit-') === 0) {
-            camel = 'w' + camel.slice(1);
-            STYLE_NAMES[camel] = d;
+    // camel- or webkit-cased; only `cssFloat` is on the prototype. Built on first use, not per realm.
+    var PARSED_CSS = null, STYLE_NAMES = null, STYLE_OWN = null;
+    function styleTables() {
+        if (STYLE_NAMES !== null) return;
+        var parsed = objCreate(null), names = objCreate(null), own = [], list = PARSED_LIST.split(' '), i, d, camel;
+        for (i = 0; i < list.length; i++) {
+            d = list[i];
+            parsed[d] = true;
+            camel = d.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
+            names[camel] = d;   // `-webkit-x` gives `WebkitX`
+            if (d.indexOf('-webkit-') === 0) names[camel = 'w' + camel.slice(1)] = d;
+            if (d.indexOf('-') >= 0) names[d] = d;
+            own.push(camel);
         }
-        if (d.indexOf('-') >= 0) STYLE_NAMES[d] = d;
-        STYLE_OWN.push(camel);
-    });
-    STYLE_OWN.sort();
-    if (PARSED_CSS['float']) STYLE_NAMES.cssFloat = 'float';
-    function styleNameOf(p) { return ownKey(STYLE_NAMES, p) ? STYLE_NAMES[p] : null; }
+        if (parsed['float']) names.cssFloat = 'float';
+        own.sort();
+        PARSED_CSS = parsed; STYLE_OWN = own; STYLE_NAMES = names;
+    }
+    __rk.parsedCssProperty = function (name) { styleTables(); return PARSED_CSS[name] === true; };
+    // The tables have no prototype, so a plain read is safe from a polluted Object.prototype.
+    function styleNameOf(p) { var d = STYLE_NAMES[p]; return d === undefined ? null : d; }
+    // A listed name the page has not taken over on the target: it goes to the declaration even when a
+    // patched prototype answers `in` for it (R1: a data property there turned writes into a define).
+    function styleNamed(t, p) { return STYLE_NAMES[p] !== undefined && p !== 'cssFloat' && !ownKey(t, p); }
     function styleIndex(p) {
         var c0 = strCode(p, 0);
         return c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p) ? +p : -1;
@@ -569,6 +576,8 @@
     // `lazy` (getComputedStyle): a name's descriptor is an accessor, so listing keys reads no value.
     var isExtensible = Object.isExtensible, ownDesc = Reflect.getOwnPropertyDescriptor, ownKeysOf = Reflect.ownKeys;
     function styleTraps(handler, len, item, lazy) {
+        styleTables();
+        handler.named = styleNamed;
         handler.has = function (t, p) {
             if (typeof p === 'string') {
                 if (styleNameOf(p) !== null) return true;
@@ -609,12 +618,16 @@
         Object.defineProperty(target, OWNER, { value: el });
         st = new Proxy(target, styleTraps({
             get: function (t, p) {
-                if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
-                if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
+                if (typeof p !== 'string') return Reflect.get(t, p, st);
+                if (p in t) {
+                    if (STYLE_NAMES[p] === undefined || !styleNamed(t, p)) return Reflect.get(t, p, st);
+                } else if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
                 return t.getPropertyValue(cssName(p));
             },
             set: function (t, p, v) {
-                if (typeof p !== 'string' || p in t) return Reflect.set(t, p, v, st);
+                if (typeof p !== 'string' || (p in t && (STYLE_NAMES[p] === undefined || !styleNamed(t, p)))) {
+                    return Reflect.set(t, p, v, st);
+                }
                 // `setProperty(name, v)` with no priority, without the method call (NATIVE-SETPROPERTY).
                 if (styleNative) styleWrite(t[OWNER], 'set', cssName(p), v == null ? '' : styleString(v), '');
                 else t.setProperty(cssName(p), v);

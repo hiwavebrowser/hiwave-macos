@@ -517,11 +517,11 @@
                 if (c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p)) return names()[+p];
                 // `cssFloat` is on the prototype too (STYLE-IN); read it here as before.
                 if (p === 'cssFloat') return mapOf('style')['float'] || '';
-                if (p in t) return Reflect.get(t, p, r);
+                if (p in t && (STYLE_NAMES[p] === undefined || !styleNamed(t, p))) return Reflect.get(t, p, r);
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
                 return read(n);
             },
-            set: function (t, p) { if (typeof p === 'string' && (styleNameOf(p) !== null || !(p in t))) ro(); return false; }
+            set: function (t, p) { if (typeof p === 'string' && (STYLE_NAMES[p] !== undefined || !(p in t))) ro(); return false; }
         }, function () { return names().length; }, function (t, i) { return names()[i]; }, true));
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {

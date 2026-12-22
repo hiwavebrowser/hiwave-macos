@@ -50,24 +50,24 @@ fn style_declarations_answer_in_as_chrome_does() {
     assert!(gaps <= 20, "the known differences grew to {gaps}");
 }
 
-/// CSS.supports and `in` read one list: a drawn property is supported; one the engine drops, or parses
-/// and does not draw (`perspective`, `mask-mode`), is not.
+/// CSS.supports and `in` read one list: a drawn property is supported (an SVG paint property too); one
+/// the engine drops, or parses and does not draw (`perspective`, masks, `contain`), is not.
 #[test]
 fn css_supports_and_in_agree_on_property_names() {
     let page = cases()["page"].as_str().unwrap().to_string();
     let js = "var s = document.getElementById('d').style; \
-              ['transform', 'background-color', 'float', '-webkit-line-clamp', 'mask-image', \
+              ['transform', 'background-color', 'float', '-webkit-line-clamp', 'fill', 'mask-image', 'contain', \
                '-webkit-transform', 'perspective', 'mask-mode', 'frob'].map(function (n) { \
                  return n + ':' + CSS.supports(n, 'inherit') + '/' + (n in s); }).join(' ')";
     assert_eq!(
         answer(&page, js),
         "transform:true/true background-color:true/true float:true/true -webkit-line-clamp:true/true \
-         mask-image:true/true -webkit-transform:false/false perspective:false/false mask-mode:false/false \
-         frob:false/false"
+         fill:true/true mask-image:false/false contain:false/false -webkit-transform:false/false \
+         perspective:false/false mask-mode:false/false frob:false/false"
     );
 }
 
-/// A property name reads and writes through the prototype's accessor as it did through the Proxy.
+/// Property names read and write through each declaration's Proxy as before STYLE-IN.
 #[test]
 fn property_names_read_and_write_through_every_declaration() {
     let page = cases()["page"].as_str().unwrap().to_string();
@@ -127,6 +127,68 @@ fn listing_computed_keys_reads_no_value() {
               d = Object.getOwnPropertyDescriptor(c, 'color'); \
               [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get(), c.color].join()";
     assert_eq!(answer(&page, js), "true,function,false,true,rgb(0, 0, 255),rgb(0, 0, 255)");
+}
+
+/// R1: a page that takes a property over (defineProperty, configurable or not), patches the prototype,
+/// seals, freezes or derives from a declaration gets no TypeError, on element.style and a rule's .style.
+/// Each sequence runs in strict mode, where a refused write throws. (Chromium: a defined property is
+/// listed once, and two writes past a patched prototype both work.)
+#[test]
+fn pages_that_take_over_declarations_get_no_type_error() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "(function () { 'use strict'; \
+      var out = []; \
+      function t(name, f) { try { out.push(name + '=' + f()); } catch (e) { out.push(name + '=THREW ' + e.name); } } \
+      function fresh(kind) { var d = document.createElement('div'); d.style.color = 'red'; document.body.appendChild(d); \
+        if (kind === 'inline') return d.style; \
+        var st = document.createElement('style'); st.textContent = '.q' + out.length + ' { color: red }'; \
+        document.head.appendChild(st); return st.sheet.cssRules[0].style; } \
+      ['inline', 'rule'].forEach(function (k) { \
+        t(k + ' define-configurable', function () { var s = fresh(k), v = 'x'; \
+          Object.defineProperty(s, 'color', { get: function () { return v; }, set: function (n) { v = n; }, configurable: true, enumerable: true }); \
+          s.color = 'y'; var keys = Object.keys(s); \
+          return [s.color, keys.filter(function (n) { return n === 'color'; }).length, s.hasOwnProperty('color')].join('/'); }); \
+        t(k + ' define-fixed', function () { var s = fresh(k); \
+          Object.defineProperty(s, 'width', { value: '5px', enumerable: true }); \
+          return [s.width, Object.keys(s).filter(function (n) { return n === 'width'; }).length, s.hasOwnProperty('width')].join('/'); }); \
+        t(k + ' sealed', function () { var s = fresh(k); Object.seal(s); s.color = 'blue'; \
+          return [Object.isSealed(s), Object.keys(s).length, s.color].join('/'); }); \
+        t(k + ' frozen', function () { var s = fresh(k); Object.freeze(s); \
+          return [Object.isFrozen(s), Object.keys(s).length, 'color' in s].join('/'); }); \
+        t(k + ' derived', function () { var o = Object.create(fresh(k)); \
+          return ['color' in o, o.hasOwnProperty('color'), Object.keys(o).length, o.color].join('/'); }); \
+      }); \
+      CSSStyleDeclaration.prototype.width = 'proto'; \
+      Object.defineProperty(CSSStyleDeclaration.prototype, 'height', { get: function () { return 'proto'; }, set: function () {}, configurable: true }); \
+      ['inline', 'rule'].forEach(function (k) { \
+        t(k + ' patched-data', function () { var s = fresh(k); s.width = '1px'; s.width = '2px'; \
+          return [s.width, s.hasOwnProperty('width'), Object.keys(s).indexOf('width') >= 0].join('/'); }); \
+        t(k + ' patched-getter', function () { var s = fresh(k); s.height = '3px'; \
+          return [s.height, s.getPropertyValue('height'), Object.keys(s).indexOf('height') >= 0].join('/'); }); \
+      }); \
+      delete CSSStyleDeclaration.prototype.width; delete CSSStyleDeclaration.prototype.height; \
+      return out.join('|'); })()";
+    assert_eq!(
+        answer(&page, js),
+        "inline define-configurable=y/1/true|inline define-fixed=5px/1/true|inline sealed=true/0/blue|\
+         inline frozen=true/0/true|inline derived=true/false/0/red|\
+         rule define-configurable=y/1/true|rule define-fixed=5px/1/true|rule sealed=true/0/blue|\
+         rule frozen=true/0/true|rule derived=true/false/0/red|\
+         inline patched-data=2px/true/true|inline patched-getter=3px/3px/true|\
+         rule patched-data=2px/true/true|rule patched-getter=3px/3px/true"
+    );
+}
+
+/// `env()` and `var()` make any property's value supported, unknown names and `display` too; iOS 11's
+/// `constant()` never is (Chrome 148, as @supports: tools/parity_oracle/css_env_cases.json).
+#[test]
+fn css_supports_takes_env_and_var_and_refuses_constant() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "[CSS.supports('padding', 'env(safe-area-inset-top)'), CSS.supports('padding', 'max(0px, env(safe-area-inset-top))'), \
+              CSS.supports('padding', 'env(nope)'), CSS.supports('display', 'env(nope)'), CSS.supports('display', 'var(--d)'), \
+              CSS.supports('position', 'var(--p, sticky)'), CSS.supports('padding', 'constant(safe-area-inset-top)'), \
+              CSS.supports('(padding: env(safe-area-inset-top))'), CSS.supports('(padding: constant(safe-area-inset-top))')].join()";
+    assert_eq!(answer(&page, js), "true,true,true,true,true,true,false,true,false");
 }
 
 /// Opcodes one execution of `op` costs, net of the empty loop.

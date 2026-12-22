@@ -8,7 +8,7 @@ found no transform property on github.com, and every tween threw).
 
 "Parsed" is what the CSS census means by it (trench/devtools/tools/css_census, `extract_arms`): an arm in
 `apply_style_property(_with_weight)` or `logical_to_physical`, including the names a `_ if f(property)`
-guard arm accepts, kept to the names the pinned Chromium has as CSS properties (value keywords such as
+guard arm accepts, plus the SVG paint properties (`SVG_PAINT_PROPERTIES`, drawn by svg_layout.rs), kept to the names the pinned Chromium has as CSS properties (value keywords such as
 `inherit` are arms too). Chromium's names are in tools/parity_oracle/style_in_cases.json
 (style_in_log.mjs --write).
 
@@ -26,6 +26,12 @@ CASES = REPO / "tools/parity_oracle/style_in_cases.json"
 # claiming them would send a site down a path it then cannot see. Each leaves when the engine draws it.
 NOT_DRAWN = {
     "mask-mode", "mask-composite", "-webkit-mask-mode", "-webkit-mask-composite",  # accepted, not modelled
+    # Masks paint only a background colour through a url() image (paint/background.rs): no gradients,
+    # text, borders or descendants, so a site's mask would not show.
+    "mask", "mask-image", "mask-size", "mask-position", "mask-repeat", "mask-origin", "mask-clip",
+    "-webkit-mask", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position",
+    "-webkit-mask-repeat", "-webkit-mask-origin", "-webkit-mask-clip",
+    "contain",  # only whether the box holds fixed descendants; no size, layout or paint containment
     "perspective", "transform-style",  # a stacking context only; no 3D
     "mix-blend-mode",  # a stacking context only; no blending
     "content-visibility", "view-transition-name",  # a stacking context only
@@ -143,10 +149,18 @@ def engine_arms():
     return arms, unread
 
 
+def svg_paint():
+    """The SVG paint properties an author sheet may set; svg_layout.rs draws them from CSS."""
+    src = (REPO / "crates/rustkit-engine/src/lib.rs").read_text()
+    block = re.search(r"const SVG_PAINT_PROPERTIES: &\[&str\] = &\[([^\]]*)\]", src)
+    assert block, "SVG_PAINT_PROPERTIES not found"
+    return set(re.findall(r'"([a-z-]+)"', block.group(1)))
+
+
 def listed():
     text = INLINE_JS.read_text()
-    block = re.search(r"var PARSED_CSS = objCreate\(null\);\s*\(([\s\S]*?)\)\.split\(' '\)", text)
-    assert block, "PARSED_CSS not found in %s" % INLINE_JS
+    block = re.search(r"var PARSED_LIST =\s*([\s\S]*?);\n", text)
+    assert block, "PARSED_LIST not found in %s" % INLINE_JS
     return set(" ".join(re.findall(r"'([^']*)'", block.group(1))).split())
 
 
@@ -157,7 +171,8 @@ class ParsedProperties(unittest.TestCase):
         arms, unread = engine_arms()
         self.assertEqual(unread, [], "arms the reader cannot follow hide parsed properties")
         self.assertIn("transform", arms)
-        want, have = (arms & chrome) - NOT_DRAWN, listed()
+        self.assertIn("fill", svg_paint())
+        want, have = ((arms | svg_paint()) & chrome) - NOT_DRAWN, listed()
         self.assertEqual(sorted(have - want), [], "listed but not parsed (or not a Chromium property): a faked API")
         self.assertEqual(sorted(want - have), [], "parsed but not listed: pages are told the engine lacks them")
 

@@ -150,18 +150,19 @@
         var target = Object.create(RuleStyle.prototype), st;
         Object.defineProperty(target, DECLS, { value: decls });
         Object.defineProperty(target, RULE, { value: rule });
-        st = new Proxy(target, __rk.styleTraps({
+        var h = __rk.styleTraps({
             get: function (t, p) {
-                if (typeof p !== 'string' || p in t) return Reflect.get(t, p, st);
+                if (typeof p !== 'string' || (p in t && !h.named(t, p))) return Reflect.get(t, p, st);
                 if (/^\d+$/.test(p)) return t.item(Number(p)) || undefined;
                 return t.getPropertyValue(cssName(p));
             },
             set: function (t, p, v) {
-                if (typeof p !== 'string' || p in t) return Reflect.set(t, p, v, st);
+                if (typeof p !== 'string' || (p in t && !h.named(t, p))) return Reflect.set(t, p, v, st);
                 t.setProperty(cssName(p), v);
                 return true;
             }
-        }, function (t) { return t[DECLS].length; }, function (t, i) { return t[DECLS][i].name; }));
+        }, function (t) { return t[DECLS].length; }, function (t, i) { return t[DECLS][i].name; });
+        st = new Proxy(target, h);
         return st;
     }
 
@@ -645,6 +646,10 @@
         if (!parsedCssProperty(prop) || !value || !balanced(value)) return false;
         value = value.toLowerCase();
         if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value)) return true;
+        // Known only at computed-value time, so any property takes them; iOS 11's `constant()` Chrome
+        // never took (Chrome 148, as @supports in rustkit-cssparser: tools/parity_oracle/css_env_cases.json).
+        if (value.indexOf('var(') >= 0 || value.indexOf('env(') >= 0) return true;
+        if (value.indexOf('constant(') >= 0) return false;
         return VALUES[prop] ? VALUES[prop](value) : true;
     }
     // <supports-condition>: not X | X (and X)* | X (or X)*, X in parentheses
