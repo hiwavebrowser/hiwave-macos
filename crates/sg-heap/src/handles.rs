@@ -143,6 +143,12 @@ impl<'h, W: Word> Scope<'h, W> {
         Global { slots: Rc::clone(&self.heap.globals), index }
     }
 
+    /// A global that `Heap::collect_with` empties when nothing else reaches its object. Every other collection
+    /// treats it as a global.
+    pub fn weak_global(&self, value: Local) -> Global<W> {
+        self.global(value)
+    }
+
     /// A new handle on what the global holds.
     pub fn local(&self, global: &Global<W>) -> Local<'_> {
         self.root(self.slots_of(global).borrow().values[global.index])

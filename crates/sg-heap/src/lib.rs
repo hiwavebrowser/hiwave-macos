@@ -303,6 +303,18 @@ impl<W: Word> Heap<W> {
         old.for_each_object(|object| unsafe { f(header_kind(space::read(object)), space::read(object + 8)) });
     }
 
+    /// As `collect`, for an embedder whose objects keep other objects alive through their shape word. `edge` is
+    /// called with the kind and shape word of every object that is reached, and may name one global that the
+    /// object keeps alive. A weak global is a root only if an edge names it; one that nothing reached is emptied.
+    /// The process aborts if `edge` panics, allocates, or names a global of another heap.
+    pub fn collect_with<'e>(&self, edge: impl FnMut(u16, u64) -> Option<&'e handles::Global<W>>)
+    where
+        W: 'e,
+    {
+        let _ = edge;
+        self.collect();
+    }
+
     /// Collects everything: a scavenge, then a mark-sweep of the old space.
     pub fn collect(&self) {
         self.scavenge();

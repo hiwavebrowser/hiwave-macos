@@ -132,3 +132,83 @@ fn every_object_in_every_space_can_be_visited() {
     }));
     assert!(refused.is_err());
 }
+
+/// An object with one slot, a kind and a shape word, and what it took to make it.
+fn tagged<'s>(scope: &'s sg_heap::Scope<W>, kind: u16, meta: u64) -> sg_heap::Local<'s> {
+    let object = scope.alloc(kind, 1).unwrap();
+    scope.set_meta(object, meta);
+    object
+}
+
+#[test]
+fn a_weak_global_holds_its_object_until_a_collection_with_edges() {
+    let heap = small();
+    let (weak, strong) = {
+        let scope = heap.scope();
+        (scope.weak_global(tagged(&scope, 1, 0)), scope.global(tagged(&scope, 1, 0)))
+    };
+    for _ in 0..2 {
+        heap.scavenge();
+        heap.collect();
+        assert_eq!(heap.used_bytes(), 48, "a collection the heap runs for itself keeps both");
+    }
+    heap.collect_with(|_, _| None);
+    assert_eq!(heap.used_bytes(), 24);
+    let scope = heap.scope();
+    assert_eq!(scope.get(scope.local(&weak)), NONE, "the weak global is empty now");
+    assert_eq!(scope.kind(scope.local(&strong)), 1);
+    // An empty weak global can be given something else, and is weak for that too.
+    scope.set_global(&weak, tagged(&scope, 2, 0));
+    drop(scope);
+    heap.collect();
+    assert_eq!(heap.used_bytes(), 48);
+    heap.collect_with(|_, _| None);
+    assert_eq!(heap.used_bytes(), 24);
+}
+
+#[test]
+fn an_edge_from_a_live_object_keeps_a_weak_global() {
+    for promoted in [false, true] {
+        let heap = small();
+        let scope = heap.scope();
+        // `first` is held by a handle. Its shape word names `second`, whose shape word names `third`.
+        let first = tagged(&scope, 5, 1);
+        let [second, third, other] = {
+            let inner = scope.child();
+            let globals = [2, 3, 9].map(|meta| inner.weak_global(tagged(&inner, 5, meta)));
+            if promoted {
+                heap.scavenge();
+                heap.scavenge();
+            }
+            globals
+        };
+        let edge = |kind: u16, meta: u64| {
+            assert_eq!(kind, 5);
+            [(1, &second), (2, &third)].into_iter().find(|edge| edge.0 == meta).map(|edge| edge.1)
+        };
+        heap.collect_with(edge);
+        assert_eq!(heap.used_bytes(), 72, "promoted: {promoted}");
+        let empty = |global| scope.get(scope.local(global)) == NONE;
+        assert_eq!([&second, &third, &other].map(empty), [false, false, true]);
+        assert_eq!((scope.meta(scope.local(&third)), scope.meta(first)), (3, 1));
+        // Without the first object nothing names the second, and without the second nothing names the third.
+        scope.set_meta(first, 0);
+        heap.collect_with(edge);
+        assert_eq!(heap.used_bytes(), 24);
+        assert_eq!([&second, &third].map(empty), [true, true]);
+    }
+}
+
+#[test]
+fn a_slot_a_weak_global_gave_back_is_not_weak_for_the_next_one() {
+    let heap = small();
+    let slots = heap.root_slots();
+    {
+        let scope = heap.scope();
+        drop(scope.weak_global(tagged(&scope, 1, 0)));
+    }
+    let strong = cell(&heap, 4);
+    assert_eq!(heap.root_slots(), slots + 1, "the same slot");
+    heap.collect_with(|_, _| None);
+    assert_eq!(number(&heap, &strong), int(4));
+}
