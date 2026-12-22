@@ -336,7 +336,7 @@ fn a_clear_when_the_key_was_refused_reports_the_saved_cookies() {
     let dir = tempfile::tempdir().unwrap();
     saved_by_an_earlier_run(dir.path());
     let jar = Arc::new(CookieJar::new());
-    let why = CookieProfile::open(&jar, dir.path(), &NoKeychain).err().expect("no key");
+    let why = CookieProfile::open(&jar, dir.path(), &NoKeychain).err().expect("no key").to_string();
     let error = crate::clear_saved(None, Some(&why), dir.path(), FLUSH).err().expect("still on disk");
     assert!(error.contains("key"), "{error}");
     assert_eq!(rows(dir.path()), 1, "left as it was");
@@ -351,7 +351,7 @@ fn a_clear_when_the_file_would_not_open_reports_the_saved_cookies() {
         .execute_batch("INSERT INTO schema_version (version) VALUES (2)")
         .unwrap();
     let jar = Arc::new(CookieJar::new());
-    let why = CookieProfile::open(&jar, dir.path(), &key()).err().expect("a newer schema");
+    let why = CookieProfile::open(&jar, dir.path(), &key()).err().expect("a newer schema").to_string();
     assert!(crate::clear_saved(None, Some(&why), dir.path(), FLUSH).is_err());
 }
 

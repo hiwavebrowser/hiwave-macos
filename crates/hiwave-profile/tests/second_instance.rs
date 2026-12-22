@@ -1,7 +1,7 @@
 //! Two HiWave processes on one profile: the second never writes, clears or deletes the first's
 //! saved cookies, and says why.
 
-use hiwave_profile::{CookieProfile, FixedKey};
+use hiwave_profile::{CookieProfile, FixedKey, OpenFailure};
 use rustkit_http::{CookieJar, CookieSource};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -17,7 +17,7 @@ fn site() -> Url {
     Url::parse("https://example.com/").unwrap()
 }
 
-fn open(dir: &Path) -> (Arc<CookieJar>, Result<CookieProfile, String>) {
+fn open(dir: &Path) -> (Arc<CookieJar>, Result<CookieProfile, OpenFailure>) {
     let jar = Arc::new(CookieJar::new());
     let profile = CookieProfile::open(&jar, dir, &FixedKey([7; 32]));
     (jar, profile)
@@ -57,13 +57,21 @@ impl First {
     }
 }
 
+/// A failed test leaves no child behind.
+impl Drop for First {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn the_second_instance_leaves_the_firsts_cookies_alone() {
     let dir = tempfile::tempdir().unwrap();
     let first = First::start(dir.path());
 
     let (jar, second) = open(dir.path());
-    let why = second.err().expect("the first instance has the file");
+    let why = second.err().expect("the first instance has the file").to_string();
     assert!(why.contains("another HiWave"), "{why}");
     jar.set(&site(), "second=1; Max-Age=3600", CookieSource::Http);
     assert_eq!(jar.header_for(&site(), false).as_deref(), Some("second=1"), "its cookies work in memory");
@@ -86,6 +94,61 @@ fn the_second_instance_does_not_delete_the_file_under_the_first() {
     first.quit();
     hiwave_profile::delete_files(dir.path()).expect("free once the first quit");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// The second instance waits for the first in the background, as the app does after a quick quit
+/// and reopen.
+fn wait_for_the_file(jar: &Arc<CookieJar>, failure: OpenFailure) -> std::sync::mpsc::Receiver<Result<CookieProfile, String>> {
+    let OpenFailure::InUse(waiting) = failure else { panic!("{failure}") };
+    let (tx, rx) = std::sync::mpsc::channel();
+    waiting.take_over_when_free(jar.clone(), Duration::from_millis(20), Default::default(), move |got| {
+        let _ = tx.send(got);
+    });
+    rx
+}
+
+#[test]
+fn the_file_is_taken_over_when_the_first_instance_lets_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = First::start(dir.path());
+    let (jar, second) = open(dir.path());
+    let taken = wait_for_the_file(&jar, second.err().expect("in use"));
+    jar.set(&site(), "second=1; Max-Age=3600", CookieSource::Http);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(taken.try_recv().is_err(), "the first instance still has it");
+    first.quit();
+    let profile = taken.recv_timeout(WAIT).expect("taken over").expect("usable");
+    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("first=1; second=1"), "signed in again");
+    assert!(profile.close(WAIT));
+    let (jar, _profile) = open(dir.path());
+    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("first=1; second=1"), "both were saved");
+}
+
+#[test]
+fn a_first_instance_that_never_lets_go_is_waited_for_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = First::start(dir.path());
+    let (jar, second) = open(dir.path());
+    let taken = wait_for_the_file(&jar, second.err().expect("in use"));
+    jar.set(&site(), "second=1; Max-Age=3600", CookieSource::Http);
+    assert!(taken.recv_timeout(Duration::from_secs(2)).is_err());
+    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("second=1"), "works in memory meanwhile");
+    drop(first);
+}
+
+#[test]
+fn nothing_opens_the_file_while_it_is_being_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, profile) = open(dir.path());
+    jar.set(&site(), "kept=1; Max-Age=3600", CookieSource::Http);
+    assert!(profile.unwrap().close(WAIT));
+    // Another copy is in the middle of its own open or delete.
+    let busy = std::fs::File::open(dir.path()).unwrap();
+    busy.lock().unwrap();
+    hiwave_profile::delete_files(dir.path()).expect_err("waits its turn, then puts the delete off");
+    assert!(matches!(open(dir.path()).1, Err(OpenFailure::InUse(_))));
+    drop(busy);
+    hiwave_profile::delete_files(dir.path()).expect("its turn");
 }
 
 #[test]
