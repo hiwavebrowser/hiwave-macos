@@ -2023,9 +2023,9 @@ fn pages_to_ask(
     let UnifiedContentWebView::RustKit(shown) = &**content;
     match event {
         // Another place in the same document.
-        UserEvent::Navigate(url, _) if only_fragment_differs(webview::IWebContent::get_url(shown), url) => None,
-        UserEvent::GoBack if !webview::IWebContent::can_go_back(shown) => None,
-        UserEvent::GoForward if !webview::IWebContent::can_go_forward(shown) => None,
+        UserEvent::Navigate(url, _) if only_fragment_differs(webview::IWebContent::get_url(&**shown), url) => None,
+        UserEvent::GoBack if !webview::IWebContent::can_go_back(&**shown) => None,
+        UserEvent::GoForward if !webview::IWebContent::can_go_forward(&**shown) => None,
         UserEvent::Navigate(..) | UserEvent::GoBack | UserEvent::GoForward => Some(ask(content, false).into_iter().collect()),
         UserEvent::Reload => Some(ask(content, true).into_iter().collect()),
         UserEvent::CloseTab(id) => {
@@ -4551,7 +4551,7 @@ fn main() {
                             info!("The user stays on the page");
                             // The address bar may show where the page would have gone.
                             let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
-                            if let Some(url) = webview::IWebContent::get_url(view) {
+                            if let Some(url) = webview::IWebContent::get_url(&**view) {
                                 chrome_url(&*chrome_for_events, url.as_str());
                             }
                         }
