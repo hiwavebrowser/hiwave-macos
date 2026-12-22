@@ -55,3 +55,67 @@ fn a_classic_script_in_the_markup_fires_load_or_error() {
         assert_eq!(got, want, "{list}");
     }
 }
+
+/// A page over `/ok.js` (logs `ran`) and a `/missing.js` that is a 404, loaded and given a few turns.
+fn loaded(page: &str) -> (Engine, EngineViewId) {
+    let server = crate::script_net_tests::serve_routes(vec![
+        ("/", "text/html", page.to_string()),
+        ("/ok.js", "text/javascript", "log.push('ran');".to_string()),
+    ]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).expect("loads");
+    for _ in 0..4 {
+        rt.block_on(engine.pump_live(view, 25));
+    }
+    (engine, view)
+}
+
+/// The page's own context: `execute_script` refuses a view whose script engine panicked.
+fn read_log(engine: &Engine, view: EngineViewId) -> String {
+    let bindings = engine.views[&view].doc.bindings.as_ref().expect("bindings");
+    match bindings.evaluate("log.join(' | ')").expect("log") {
+        rustkit_js::JsValue::String(s) => s,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// #2157 R1 and R2. Chrome 148: the document turns interactive before the first deferred script, also when that one is
+/// missing.
+#[test]
+fn a_missing_first_deferred_script_reports_its_error_after_interactive() {
+    let (engine, view) = loaded(
+        "<script>var log = []; document.addEventListener('readystatechange', function () { log.push('state ' + document.readyState); }); \
+         document.addEventListener('DOMContentLoaded', function () { log.push('dcl'); });</script>\
+         <script defer src=/missing.js onerror=\"log.push('error in ' + document.readyState)\"></script>\
+         <script defer src=/ok.js onload=\"log.push('loaded in ' + document.readyState)\"></script><p>x",
+    );
+    assert_eq!(read_log(&engine, view), "state interactive | error in interactive | ran | loaded in interactive | dcl | state complete");
+}
+
+/// Chrome 148: `stop()` in a script's `error` handler ends the parser there, as it does in a script.
+#[test]
+fn stop_in_an_error_handler_ends_the_parser() {
+    let (engine, view) = loaded(
+        "<script>var log = [];</script><script src=/missing.js onerror=\"log.push('error'); stop()\"></script>\
+         <script src=/ok.js onload=\"log.push('loaded')\"></script><script>log.push('inline')</script><p id=after>x",
+    );
+    assert_eq!(read_log(&engine, view), "error");
+}
+
+/// A panic inside a `load` or `error` handler is caught and logged, and no script or handler runs on the page after it.
+#[test]
+fn a_panic_in_a_scripts_event_is_caught_and_ends_the_pages_scripts() {
+    for (first, before) in [("ok", "ran"), ("missing", "")] {
+        timer_turn_tests_hook::PANIC_AT.with(|at| *at.borrow_mut() = Some("script_event"));
+        let (engine, view) = loaded(&format!(
+            "<script>var log = [];</script><script src=/{first}.js onload=\"log.push('loaded')\" onerror=\"log.push('error')\"></script>\
+             <script src=/missing.js onerror=\"log.push('second error')\"></script><script src=/ok.js></script>"
+        ));
+        assert_eq!(read_log(&engine, view), before, "{first}.js");
+        let panics = engine.script_log(view).expect("log").iter();
+        let panics = panics.filter(|r| matches!(r.outcome, ScriptOutcome::EngineFailed(EngineFailure::Panic))).count();
+        assert_eq!(panics, 1, "{first}.js");
+    }
+}

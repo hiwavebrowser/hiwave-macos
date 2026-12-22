@@ -873,6 +873,8 @@ impl Engine {
                     facts.ended(&inspector, &record, None, failed.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
                     if let (true, Some(bindings)) = (failed, slot.as_ref()) {
+                        #[cfg(test)]
+                        timer_turn_tests_hook::at("script_event");
                         let _ = with_script_js(bindings, || bindings.fire_script_event(node_id, "error"));
                         inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
                     }
@@ -1160,6 +1162,8 @@ impl Engine {
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
             if loaded {
+                #[cfg(test)]
+                timer_turn_tests_hook::at("script_event");
                 let _ = with_script_js(bindings, || bindings.fire_script_event(node_id, "load"));
                 inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
             }
