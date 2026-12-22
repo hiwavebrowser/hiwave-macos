@@ -3,6 +3,8 @@
 # JetStream, any A/B or bisect timing). Functional work (merges, builds, crate suites, scripts, campaign, board,
 # pixel compares, WPT, test262, real-window smoke) holds no marker: CI jobs, the Mac seat's builds and the owner's builds
 # run alongside it.
+# gate.smoke (2026-12-21) is an exclusive real window (scripts/gate/smoke.py with SMOKE_WINDOW_EXCLUSIVE=1), not a timed run: new lane jobs and
+# CI jobs wait while it is up, and it waits for gate.busy / gate.handed before it goes up.
 # Around each timed run, source this file and call
 #     gate_timed_begin "<what>"      waits for the machine to be quiet, then puts gate.busy up
 #     gate_timed_watch_start <flag>  ...the run...  gate_timed_watch_stop || <set the run aside and run it again>

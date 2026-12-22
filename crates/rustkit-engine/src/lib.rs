@@ -223,6 +223,25 @@ mod web_storage;
 pub fn close_storage_tab(app_tab: u64) {
     web_storage::close_app_tab(app_tab);
 }
+/// SITE-STORAGE: keep `localStorage` in `dir` across restarts (`None`: memory only). An error
+/// (a damaged or unwritable file) leaves it in memory for this run; the file is not touched.
+pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
+    web_storage::set_dir(dir)
+}
+/// SITE-STORAGE: "clear browsing data" for site data: every `localStorage` area, in memory and
+/// on disk. `Err` when the file could not be cleared; the caller must not report it cleared.
+pub fn clear_site_data() -> Result<(), String> {
+    web_storage::clear_all_local()
+}
+/// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
+/// off). `Err` when they are in use, by this process or another HiWave instance: they stay.
+pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
+    web_storage::delete_dir_files(dir)
+}
+/// SITE-STORAGE: wait (bounded) for queued `localStorage` writes to reach disk, before exit.
+pub fn flush_site_storage() -> bool {
+    web_storage::flush()
+}
 /// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
 #[doc(hidden)]
 pub fn storage_tab_session_areas(app_tab: u64) -> usize {
@@ -509,6 +528,9 @@ mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_event_path_tests.rs"]
 mod window_event_path_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_type_tests.rs"]
+mod document_type_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_open_tests.rs"]
 mod window_open_tests;
@@ -1735,6 +1757,7 @@ mod clip_path_shape_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_global_lexical_tests.rs"]
 mod script_global_lexical_tests;
+use rustkit_net::document_type::DocumentType;
 use rustkit_net::policy::FetchPolicy;
 use rustkit_net::{LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
 pub use rustkit_renderer::RenderStats;
@@ -3422,64 +3445,10 @@ fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
 /// number of frames instead.
 pub(crate) const MAX_FRAME_DEPTH: usize = 16;
 
-/// What a frame's response becomes, by its MIME type (IFR-CT), as Chrome
-/// for Testing 148 renders a same-origin frame's response: only HTML types
-/// are parsed as markup; text and JSON become a text document, an image an
-/// image document, and anything else is downloaded (no document).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FrameDocumentKind {
-    Html,
-    Text,
-    Json,
-    Image,
-    Download,
-}
-
-impl FrameDocumentKind {
-    /// From the response's MIME essence (`type/subtype`, lowercased).
-    fn of(essence: Option<&str>) -> Self {
-        let Some(essence) = essence else {
-            // No type: sniffed as HTML, as a page with none is.
-            return Self::Html;
-        };
-        let (top, sub) = essence.split_once('/').unwrap_or((essence, ""));
-        match (top, sub) {
-            ("text", "html") | ("application", "xhtml+xml") => Self::Html,
-            ("application", "json") => Self::Json,
-            (_, sub) if sub.ends_with("+json") => Self::Json,
-            ("text", _) => Self::Text,
-            ("application", "javascript" | "ecmascript" | "x-javascript") => Self::Text,
-            // An SVG image is shown as an image here (Chrome renders it as
-            // an SVG document; a stated deviation).
-            ("image", _) => Self::Image,
-            _ => Self::Download,
-        }
-    }
-
-    /// The markup the frame's document is parsed from.
-    fn markup(self, body: String, url: &Url) -> String {
-        fn escape(text: &str) -> String {
-            text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        }
-        match self {
-            Self::Html | Self::Download => body,
-            Self::Text => format!(
-                "<html><head></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">{}</pre></body></html>",
-                escape(&body)
-            ),
-            Self::Json => format!(
-                "<html><head></head><body><pre>{}</pre><div class=\"json-formatter-container\"></div></body></html>",
-                escape(&body)
-            ),
-            Self::Image => {
-                let name = url.path_segments().and_then(|mut s| s.next_back()).unwrap_or("").to_string();
-                let src = escape(url.as_str()).replace('"', "&quot;");
-                format!(
-                    "<html><head><title>{}</title></head><body><img style=\"display: block;-webkit-user-select: none;\" src=\"{src}\"></body></html>",
-                    escape(&name)
-                )
-            }
-        }
+impl Engine {
+    /// Whether a page can play `content_type`.
+    pub(crate) fn plays(&self, content_type: &str) -> bool {
+        self.media_backend.is_some() && !media::can_play_type(content_type).is_empty()
     }
 }
 
@@ -5422,6 +5391,11 @@ mod referrer_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
 #[path = "tests/image_loader_routing_tests.rs"]
 mod image_loader_routing_tests;
+
+// The shield's top-level site changes only when a new document replaces the shown one.
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/top_level_commit_tests.rs"]
+mod top_level_commit_tests;
 
 // ── A document that is not UTF-8 (NAV-UTF8-REFUSED, WEB-1000 12-04: vk.com,
 //    vk.ru, netease, userapi). The navigation read the body as strict UTF-8 and

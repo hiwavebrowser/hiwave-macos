@@ -20,7 +20,7 @@
 # Rules, checked every 5 s before a job starts (a running job is never stopped):
 #   - at most AFTERMATH_LANES jobs at once (default 3);
 #   - none starts while a timed run holds or waits for the machine (gate.busy / gate.handed in the sharing dir,
-#     see gate_busy.sh): the lanes drain so the timed run gets its quiet window;
+#     see gate_busy.sh), or while an exclusive real window holds gate.smoke (smoke.py, SMOKE_WINDOW_EXCLUSIVE=1): the lanes drain;
 #   - none starts while the serial runner runs a batch gate (a job named AFTERMATH_LANES_GATE_JOBS, default a-gate*;
 #     LANE-YIELDS-TO-GATE 2026-12-18: lane job orc-1 overlapped gate 256's headless step, the load went to 8 and a
 #     byte-cap test failed). gate.busy does not cover it: a gate holds it only for its timed stages, not its crate
@@ -36,6 +36,10 @@
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
+#
+# When a job ends the runner trims the target it used (*.o files, old test binaries). The hourly sweep (cleanup.py sweep)
+# deletes a target idle for DISK_TARGET_IDLE_MIN that no queued, running or parked job names. To keep one longer:
+# echo "2026-12-22T09:00 why" > <target>/KEEP (12 h at most). AFTERMATH_LANES_CLEANUP=0 turns the trim off.
 #
 # Start it on Aftermath with: nohup bash scripts/gate/aftermath_lanes.sh >/dev/null 2>&1 &
 # Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
@@ -62,9 +66,15 @@ ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $
 # overrides the default.
 export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
-timed_holds() {   # 0 if a live timed run holds or waits for the machine
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export_limits() {   # the shared limits (limits.env) into every job's environment, read again for each job
+  local kv
+  for kv in $(python3 "$HERE/limits.py" 2>>"$L"); do export "${kv?}"; done
+}
+
+timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
-  for m in busy handed; do
+  for m in busy handed smoke; do
     p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$SHARE/gate.$m" 2>/dev/null)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
   done
@@ -132,9 +142,12 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
+  local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
   log "done $n slot $s rc=$rc"
+  # Whatever its result: trim the build folder it used (cleanup.py; its log is $GATE_STATE_DIR/cleanup.log). In the background: the slot is free for the next job at once.
+  [ "${AFTERMATH_LANES_CLEANUP:-1}" = 1 ] && nice -n 10 python3 "$HERE/cleanup.py" job "$n" "$began" >/dev/null 2>>"$L" &
   unset "PID_OF[$s]" "NAME_OF[$s]" "ADOPTED[$s]"
 }
 
@@ -195,6 +208,7 @@ while :; do
       name=$(basename "$next" .cmd)
       mv "$next" "$R/$name.cmd" || { sleep 5; continue; }
       echo "[$(date '+%F %T')] START $name (lane slot $slot)" > "$D/$name.log"
+      export_limits
       LANE_SLOT=$slot nice -n 10 bash "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
       echo "$slot $!" > "$R/$name.pid"
