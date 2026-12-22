@@ -192,19 +192,27 @@ extern "C" fn on_signal(signal: c_int, info: *mut libc::siginfo_t, context: *mut
         Err(_) => {}
     }
     let Some(at) = SIGNALS.iter().position(|(s, _)| *s == signal) else { return };
-    // SAFETY: `install` stored every previous action before this handler was set.
+    // SAFETY: `install` stored every previous action before this handler was set, and an action that
+    // is neither default nor ignore is a function of the type its flags say.
     unsafe {
-        let previous = &*PREVIOUS.0.get();
-        libc::sigaction(signal, previous[at].as_ptr(), std::ptr::null_mut());
-        // A fault happens again when this returns. A signal somebody sent does not: send it on,
-        // to the default action, because Rust's own handler waits for a fault to happen again.
-        // It is blocked until then.
-        const SI_USER: c_int = 0x10001;
-        if signal == libc::SIGABRT || info.is_null() || (*info).si_code == SI_USER || (*info).si_code <= 0 {
-            let default: libc::sigaction = std::mem::zeroed();
-            libc::sigaction(signal, &default, std::ptr::null_mut());
-            libc::raise(signal);
+        let previous = (*PREVIOUS.0.get())[at].assume_init();
+        // Rust's own handler, called here and not put back: it says so when a stack overflowed, and
+        // otherwise returns to let the fault happen again, which a signal somebody sent does not.
+        if previous.sa_sigaction != libc::SIG_DFL && previous.sa_sigaction != libc::SIG_IGN {
+            if previous.sa_flags & libc::SA_SIGINFO != 0 {
+                let handler: extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void) =
+                    std::mem::transmute(previous.sa_sigaction);
+                handler(signal, info, context);
+            } else {
+                let handler: extern "C" fn(c_int) = std::mem::transmute(previous.sa_sigaction);
+                handler(signal);
+            }
         }
+        // The default action ends the process, for a fault and for a sent signal. It is blocked until
+        // this returns.
+        let default: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(signal, &default, std::ptr::null_mut());
+        libc::raise(signal);
     }
 }
 
