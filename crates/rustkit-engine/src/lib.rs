@@ -1361,6 +1361,9 @@ mod sort_comparator_tests;
 #[path = "tests/navigation_release_tests.rs"]
 mod navigation_release_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/navigation_live_count_tests.rs"]
+mod navigation_live_count_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_budget_tests.rs"]
 mod script_budget_tests;
 #[cfg(all(test, feature = "headless"))]
