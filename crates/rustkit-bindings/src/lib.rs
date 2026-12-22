@@ -144,6 +144,8 @@ mod scroll_tests;
 #[cfg(test)]
 mod observers_tests;
 #[cfg(test)]
+mod form_writes_tests;
+#[cfg(test)]
 mod shadow_tests;
 #[cfg(test)]
 mod closed_root_event_path_tests;
@@ -2884,6 +2886,8 @@ impl DomBindings {
         runtime.install_with_host(include_str!("web_cssom.js"))?;
         // Checkedness, selectedness, form/button/label state, Image and Option (web_forms.js).
         runtime.install_with_host(include_str!("web_forms.js"))?;
+        // The setters script writes: selectionStart/End/Direction, setRangeText, select.length, document.body.
+        runtime.install_script(include_str!("web_form_writes.js"))?;
         // execCommand, navigator.clipboard and the user's edit commands over
         // rustkit-dom's TextEditState (dom/editing.js); needs InputEvent.
         let edit = Rc::new(dom::editing::EditContext::default());
