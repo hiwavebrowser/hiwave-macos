@@ -508,6 +508,111 @@ fn run_bytes(fns: &[Vec<u8>], k: &[V], stack: &[Cell<V>]) -> V {
     }
 }
 
+// ---- 8 bytes an instruction: a feedback slot on arithmetic and compares, 32-bit jumps, `undefined` in a new frame ----
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+enum W8 {
+    LoadI { d: u8, i: i32 },
+    LoadK { d: u8, k: u16 },
+    Move { d: u8, a: u8 },
+    Add { d: u8, a: u8, b: u8, fb: u16 },
+    Sub { d: u8, a: u8, b: u8, fb: u16 },
+    Mul { d: u8, a: u8, b: u8, fb: u16 },
+    And { d: u8, a: u8, b: u8, fb: u16 },
+    Shr { d: u8, a: u8, b: u8, fb: u16 },
+    AddI { d: u8, a: u8, i: i8, fb: u16 },
+    JLt { a: u8, b: u8, o: i16, fb: u16 },
+    JGe { a: u8, b: u8, o: i16, fb: u16 },
+    Lt { d: u8, a: u8, b: u8, fb: u16 },
+    JTrue { a: u8, to: u32 },
+    JFalse { a: u8, to: u32 },
+    JZero { a: u8, to: u32 },
+    Loop { to: u32 },
+    Call { d: u8, args: u8, argc: u8, f: u16 },
+    Ret { a: u8 },
+}
+const _: () = assert!(std::mem::size_of::<W8>() == 8);
+fn wide(code: &[Op]) -> Vec<W8> {
+    code.iter().enumerate().map(|(pc, op)| {
+        let fb = pc as u16;
+        let to = |o: isize| off(pc + 1, o) as u32;
+        match *op {
+            LoadI { d, i } => W8::LoadI { d, i: i.into() }, LoadK { d, k } => W8::LoadK { d, k: k.into() }, Move { d, a } => W8::Move { d, a },
+            Add { d, a, b } => W8::Add { d, a, b, fb }, Sub { d, a, b } => W8::Sub { d, a, b, fb }, Mul { d, a, b } => W8::Mul { d, a, b, fb },
+            And { d, a, b } => W8::And { d, a, b, fb }, Shr { d, a, b } => W8::Shr { d, a, b, fb }, AddI { d, a, i } => W8::AddI { d, a, i, fb },
+            JLt { a, b, o } => W8::JLt { a, b, o: o.into(), fb }, JGe { a, b, o } => W8::JGe { a, b, o: o.into(), fb }, Lt { d, a, b } => W8::Lt { d, a, b, fb },
+            JTrue { a, o } => W8::JTrue { a, to: to(o.into()) }, JFalse { a, o } => W8::JFalse { a, to: to(o.into()) }, JZero { a, o } => W8::JZero { a, to: to(o.into()) },
+            Loop { o } => W8::Loop { to: to(o.into()) }, Call { d, f, args } => W8::Call { d, args, argc: 1, f: f.into() }, Ret { a } => W8::Ret { a },
+        }
+    }).collect()
+}
+/// How type feedback is recorded: not at all, on every pass, or only off the int32 path.
+const FB_NONE: u8 = 0;
+const FB_ALWAYS: u8 = 1;
+const FB_NOT_INT: u8 = 2;
+#[inline(never)]
+fn run_wide<const FB: u8, const FILL: bool>(fns: &[Vec<W8>], k: &[V], stack: &[Cell<V>], feedback: &[Vec<Cell<u8>>]) -> V {
+    let (mut f, mut pc, mut base) = (0usize, 0usize, 0usize);
+    let mut code: &[W8] = &fns[0];
+    let mut fbs: &[Cell<u8>] = &feedback[0];
+    let mut r = window(stack, 0);
+    let mut frames: Vec<Frame> = Vec::with_capacity(64);
+    let mut fuel = 4096u32;
+    macro_rules! g { ($a:expr) => { r[$a as usize].get() }; }
+    macro_rules! charge { () => { fuel -= 1; if fuel == 0 { fuel = refuel(); } }; }
+    macro_rules! note { ($fb:expr, $a:expr, $b:expr) => {
+        if FB == FB_ALWAYS {
+            let c = &fbs[$fb as usize];
+            c.set(c.get() | if is_int($a) && is_int($b) { 1 } else { 2 });
+        } else if FB == FB_NOT_INT && !(is_int($a) && is_int($b)) {
+            let c = &fbs[$fb as usize];
+            c.set(c.get() | 2);
+        }
+    }; }
+    macro_rules! bin { ($d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{ let (a, b) = (g!($a), g!($b)); note!($fb, a, b); r[$d as usize].set($f(a, b)) }}; }
+    loop {
+        let op = code[pc];
+        pc += 1;
+        match op {
+            W8::LoadI { d, i } => r[d as usize].set(int(i)),
+            W8::LoadK { d, k: i } => r[d as usize].set(k[i as usize]),
+            W8::Move { d, a } => r[d as usize].set(g!(a)),
+            W8::Add { d, a, b, fb } => bin!(d, a, b, fb, add),
+            W8::Sub { d, a, b, fb } => bin!(d, a, b, fb, sub),
+            W8::Mul { d, a, b, fb } => bin!(d, a, b, fb, mul),
+            W8::And { d, a, b, fb } => bin!(d, a, b, fb, |a, b| int(to_i32(a) & to_i32(b))),
+            W8::Shr { d, a, b, fb } => bin!(d, a, b, fb, |a, b| int(to_i32(a) >> (to_i32(b) & 31))),
+            W8::AddI { d, a, i, fb } => { let a = g!(a); note!(fb, a, int(0)); r[d as usize].set(add(a, int(i.into()))) }
+            W8::JLt { a, b, o, fb } => { let (a, b) = (g!(a), g!(b)); note!(fb, a, b); if lt(a, b) { pc = off(pc, o.into()) } }
+            W8::JGe { a, b, o, fb } => { let (a, b) = (g!(a), g!(b)); note!(fb, a, b); if !lt(a, b) { pc = off(pc, o.into()) } }
+            W8::Lt { d, a, b, fb } => bin!(d, a, b, fb, |a, b| (0xFFF4 << 48) | u64::from(lt(a, b))),
+            W8::JTrue { a, to } => if g!(a) & 1 == 1 { pc = to as usize },
+            W8::JFalse { a, to } => if g!(a) & 1 == 0 { pc = to as usize },
+            W8::JZero { a, to } => if to_i32(g!(a)) == 0 { pc = to as usize },
+            W8::Loop { to } => { charge!(); pc = to as usize }
+            W8::Call { d, args, argc, f: g } => {
+                charge!();
+                frames.push(Frame { f, pc, base, d });
+                (f, pc, base) = (g.into(), 0, base + args as usize);
+                code = &fns[f];
+                fbs = &feedback[f];
+                r = window(stack, base);
+                // Everything the collector may scan holds a value: registers past the arguments start as `undefined`.
+                if FILL { for c in &r[argc as usize..8] { c.set(0xFFF2 << 48); } }
+            }
+            W8::Ret { a } => {
+                let v = g!(a);
+                let Some(fr) = frames.pop() else { return v };
+                (f, pc, base) = (fr.f, fr.pc, fr.base);
+                code = &fns[f];
+                fbs = &feedback[f];
+                r = window(stack, base);
+                r[fr.d as usize].set(v);
+            }
+        }
+    }
+}
+
 // ---- registers plus an accumulator, 4 bytes an instruction ----
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
@@ -726,6 +831,13 @@ fn main() {
         if with_tail { vs.push(("tail calls (safe), fuel", n, Box::new(move || tail::run(black_box(&mut st(w, s)))))); }
         vs.push(("variable-length bytes (safe), fuel", n, Box::new(|| run_bytes(black_box(&by), &p.k, s))));
         vs.push(("accumulator, match, window, fuel", na, Box::new(move || run_acc::<false>(black_box(p), s, &mut 0))));
+        let wd: Vec<Vec<W8>> = p.fns.iter().map(|f| wide(f)).collect();
+        let fb: Vec<Vec<Cell<u8>>> = p.fns.iter().map(|f| vec![Cell::new(0); f.len()]).collect();
+        let (wd, fb) = (&wd[..], &fb[..]);
+        vs.push(("8 bytes, no feedback", n, Box::new(move || run_wide::<FB_NONE, false>(black_box(wd), &p.k, s, fb))));
+        vs.push(("8 bytes, feedback every time", n, Box::new(move || run_wide::<FB_ALWAYS, false>(black_box(wd), &p.k, s, fb))));
+        vs.push(("8 bytes, feedback off the int path", n, Box::new(move || run_wide::<FB_NOT_INT, false>(black_box(wd), &p.k, s, fb))));
+        vs.push(("8 bytes, the same, frames filled", n, Box::new(move || run_wide::<FB_NOT_INT, true>(black_box(wd), &p.k, s, fb))));
         let mut t = vec![vec![]; vs.len()];
         for _ in 0..runs {
             for (i, (label, _, f)) in vs.iter_mut().enumerate() {
