@@ -38,7 +38,8 @@ without running anything.
 64-bit NaN-boxed. A double is stored as itself; every NaN is canonicalized to one quiet NaN before any double
 becomes a Value (arithmetic results, `Float64Array` and `DataView` reads, `Math` builtins, host and bindings
 values), so no double collides with a tagged pattern. The tagged space is the negative quiet-NaN
-range; a tag in the high bits and a 48-bit payload below.
+range (high 16 bits 0xFFF1 to 0xFFFD, skipping 0xFFF8, the default NaN some hardware makes); the tag sits in the
+high 16 bits and a 48-bit payload below. The canonical NaN is the positive quiet NaN 0x7FF8000000000000.
 
 Tags: `int32` (own tag: integer fast paths and, in SG2, elements kinds depend on it), `undefined`, `null`, `bool`,
 `hole`, and heap pointers `string`, `symbol`, `bigint`, `object`. `hole` is internal and never a user value: it marks
