@@ -169,16 +169,14 @@ impl ListFaces {
 
     /// The faces of `cluster` (a character, or a letter and its marks), one entry a character, from
     /// the first face in the list that has all of it: as it stands, or composed into one letter.
-    /// None: the primary has it, or no listed face does.
+    /// None: no listed face does, or it is one character and the primary's.
     pub(crate) fn find(&self, cluster: &[char], primary: &CTFont) -> Option<Vec<ListedGlyph>> {
         let of_web = |face: &Matched| self.glyphs(self.web(face), cluster, |c| webfonts::covers(&face.ranges, c));
         if let Some(found) = self.before.iter().find_map(of_web) {
             return Some(found);
         }
         if let Some(glyphs) = glyphs_in(primary, cluster, |c| self.primary_covers(c)) {
-            // As it stands, the run's usual path draws it.
-            let composed = glyphs.iter().any(|(_, folded)| *folded);
-            return composed.then(|| {
+            return (cluster.len() > 1).then(|| {
                 glyphs.into_iter().map(|(glyph, folded)| ListedGlyph { face: None, glyph, folded, index: 0 }).collect()
             });
         }
