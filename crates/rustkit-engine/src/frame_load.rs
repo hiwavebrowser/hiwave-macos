@@ -237,6 +237,10 @@ impl Engine {
             frame.doc.lay.animations.borrow_mut().clock_ms = child.animation_clock_ms();
             frame.doc.bindings = Some(child);
         }
+        // In the tree before its first request: who asks is worked out from the documents above it.
+        if let Some(view) = self.views.get_mut(&id) {
+            view.frames.insert(request.node, FrameState { view: fid, url: target.clone(), scroll_index: Default::default() });
+        }
         // A fetched document asks for things as itself: its own URL and referrer policy, as a page does.
         let policy = match blank {
             true => policy,
@@ -271,9 +275,6 @@ impl Engine {
         let feed = if was_adopted { None } else { self.fetch_page_scripts(fid, &target, policy) };
         if let Some(frame) = self.views.get_mut(&fid) {
             frame.frame_load = Some(FrameLoad { feed, until, initial: request.initial, quiet: request.quiet });
-        }
-        if let Some(view) = self.views.get_mut(&id) {
-            view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
         }
         self.advance_frame_load(id, request.node, fid).await;
         true
