@@ -5353,6 +5353,10 @@ mod page_script_tests;
 
 
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_align_computed_tests.rs"]
+mod text_align_computed_tests;
+
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
 mod style_share_tests;

@@ -954,11 +954,15 @@ impl layout_ctx::LayoutCtx {
                 // every fixture was a no-op — centered headlines painted
                 // left-aligned and the alignment machinery in rustkit-layout
                 // only ever saw the Left default.
-                style.text_align = match value.trim() {
-                    "center" => rustkit_css::TextAlign::Center,
-                    "right" | "end" => rustkit_css::TextAlign::Right,
+                style.text_align = match value.trim().to_ascii_lowercase().as_str() {
+                    "start" => rustkit_css::TextAlign::Start,
+                    "end" => rustkit_css::TextAlign::End,
+                    "left" | "-webkit-left" => rustkit_css::TextAlign::Left,
+                    "right" | "-webkit-right" => rustkit_css::TextAlign::Right,
+                    "center" | "-webkit-center" => rustkit_css::TextAlign::Center,
                     "justify" => rustkit_css::TextAlign::Justify,
-                    _ => rustkit_css::TextAlign::Left,
+                    // Invalid: the earlier value stays.
+                    _ => return,
                 };
             }
             "border-radius" => {
@@ -1811,6 +1815,7 @@ impl layout_ctx::LayoutCtx {
             // Not inherited either: `initial` and `unset` undo a reset's
             // `* { box-sizing: inherit }`.
             "box-sizing" => style.box_sizing = rustkit_css::BoxSizing::ContentBox,
+            "text-align" => style.text_align = rustkit_css::TextAlign::Start,
             "-webkit-font-smoothing" | "font-smooth" => {
                 style.font_smoothing = rustkit_css::FontSmoothing::Auto
             }
