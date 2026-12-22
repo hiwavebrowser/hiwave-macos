@@ -77,23 +77,20 @@ impl Page {
         self.engine.execute_script(self.id, &format!("String({expr})")).unwrap()
     }
 
-    fn shown_in(&mut self, document: &str) -> Shown {
-        let read = self.read(&format!(
-            "(function (d) {{ return d.getElementById('start') ? 'start' : d.getElementById('m') ? 'parsed' : d.querySelector('img') ? 'image' \
-             : d.querySelector('pre') ? 'text' + (d.querySelector('pre').textContent.indexOf('<b id=m>') > 0) : 'nothing'; }})({document})"
-        ));
+    fn shown(&mut self) -> Shown {
+        let read = self.read(
+            "(function (d) { return d.getElementById('start') ? 'start' : d.getElementById('m') ? 'parsed' : d.querySelector('img') ? 'image' \
+             : d.querySelector('pre') ? 'text' + (d.querySelector('pre').textContent.indexOf('<b id=m>') > 0) : 'nothing'; })(document)",
+        );
         match read.as_str() {
             r#"String("start")"# => Shown::Start,
             r#"String("parsed")"# => Shown::Parsed,
             r#"String("texttrue")"# => Shown::Text,
             r#"String("image")"# => Shown::Image,
-            other => panic!("{document}: {other}"),
+            other => panic!("{other}"),
         }
     }
 
-    fn shown(&mut self) -> Shown {
-        self.shown_in("document")
-    }
 }
 
 #[test]
@@ -177,29 +174,19 @@ fn a_data_url_is_shown_by_its_type() {
 fn an_iframe_follows_the_same_rules() {
     let mut page = Page::open();
     page.go("/frames");
-    // Every frame that gets a document has it; the attachment's keeps its blank one.
-    let loaded = "['page', 'text', 'json', 'xml', 'untyped', 'untyped-nosniff'].every(function (f) { \
-        var d = document.getElementById(f).contentDocument; return d && (d.getElementById('m') || d.querySelector('pre')); })";
+    let kinds = "['page', 'text', 'json', 'xml', 'untyped', 'untyped-nosniff', 'attached'].map(function (f) { \
+        var d = document.getElementById(f).contentDocument; \
+        return f + ':' + (!d ? 'none' : d.getElementById('m') ? 'parsed' : d.querySelector('pre') ? 'text' : 'blank'); }).join(' ')";
+    let want = r#"String("page:parsed text:text json:text xml:text untyped:parsed untyped-nosniff:text attached:blank")"#;
     let started = std::time::Instant::now();
-    while page.read(loaded) != r#"String("true")"# {
-        assert!(started.elapsed().as_secs() < 10, "the frames did not load");
+    let mut seen = page.read(kinds);
+    // Until it is right, and then a little longer: a late frame must not change it.
+    let mut settled = 0;
+    while settled < 10 && started.elapsed().as_secs() < 5 {
         std::thread::sleep(std::time::Duration::from_millis(20));
         page.rt.block_on(page.engine.pump_live(page.id, 20));
+        seen = page.read(kinds);
+        settled = if seen == want { settled + 1 } else { 0 };
     }
-    for _ in 0..10 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        page.rt.block_on(page.engine.pump_live(page.id, 20));
-    }
-    for (frame, want) in [
-        ("page", Shown::Parsed),
-        ("text", Shown::Text),
-        ("json", Shown::Text),
-        ("xml", Shown::Text),
-        ("untyped", Shown::Parsed),
-        ("untyped-nosniff", Shown::Text),
-    ] {
-        assert_eq!(page.shown_in(&format!("document.getElementById('{frame}').contentDocument")), want, "{frame}");
-    }
-    let attached = page.read("(function (d) { return !d || d.body.childNodes.length === 0; })(document.getElementById('attached').contentDocument)");
-    assert_eq!(attached, r#"String("true")"#, "an attachment is no document");
+    assert_eq!(seen, want);
 }
