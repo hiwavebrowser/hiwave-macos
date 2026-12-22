@@ -67,6 +67,8 @@ fn the_sidebars_mode_is_the_saved_one() {
 
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 1280, 700)).expect("view");
+    // The app gives the chrome its bridge; without it the page's script stops half way.
+    engine.set_app_owned(view, true);
     engine.load_html(view, crate::CHROME_HTML).expect("chrome");
     let mut shown = |js: &str| engine.execute_script(view, js).expect("script");
     let read = "document.getElementById('modeSelector').value + '|' + document.getElementById('modeDescription').textContent";
