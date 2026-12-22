@@ -23,7 +23,6 @@
 // fires. A frame with a `sandbox` attribute is left blank the same way: the
 // engine reads the attribute itself when the request below is made
 // (`FrameRequest::sandbox`), nothing here does.
-// `srcdoc` and `name` targeting are not here.
 (function (g) {
     var HOOKS = __rk.domHooks;
     var request = g.__rustkit_frame_request, prebuild = g.__rustkit_frame_prebuild;
@@ -104,8 +103,9 @@
             : typeof n.querySelectorAll === 'function' ? n.querySelectorAll('iframe') : null;
         for (var i = 0; list && i < list.length; i++) f(list[i]);
     }
-    // The URL the frame is to show: its `src` resolved, or about:blank.
+    // The URL the frame is to show: about:srcdoc for a `srcdoc`, its `src` resolved, or about:blank.
     function target(el) {
+        if (getAttr(el, 'srcdoc') !== null) return 'about:srcdoc';
         var src = getAttr(el, 'src');
         if (src === null || trim(src) === '') return 'about:blank';
         try { return new URL_(src, (baseURI ? baseURI(doc) : doc.baseURI) || g.location.href).href; } catch (e) { return 'about:blank'; }
@@ -235,8 +235,11 @@
                 if (op === 'setHTML') each(node, arrived);
                 return;
             }
-            if (op !== 'setAttr' || String(name).length !== 3) return;
-            if (isFrame(node) && isConnected(node) && String(name).toLowerCase() === 'src') navigate(node);
+            if ((op !== 'setAttr' && op !== 'removeAttr') || node.localName !== 'iframe') return;
+            name = String(name).toLowerCase();
+            // `src` counts only when it is set and no `srcdoc` is over it.
+            var goes = name === 'srcdoc' || (name === 'src' && op === 'setAttr' && getAttr(node, 'srcdoc') === null);
+            if (goes && isFrame(node) && isConnected(node)) navigate(node);
         }
     }, null);
 
@@ -274,6 +277,32 @@
             var list = ordered();
             for (var i = 0; i < list.length; i++) if (nameOf(list[i]) === name) return windowOf(list[i]);
             return null;
+        },
+        // Send the frame named `name`, here or below, to `href`; its window keeps until then.
+        goNamed: function (name, href) {
+            var list = ordered(), i;
+            for (i = 0; i < list.length; i++) {
+                if (nameOf(list[i]) === name) return request(HOOKS.nodeId(list[i].el), href, NORMAL) === true;
+            }
+            for (i = 0; i < list.length; i++) {
+                var h = list[i].host;
+                if (h && h.frames && h.frames.goNamed(name, href)) return true;
+            }
+            return false;
+        },
+        below: function (name) {
+            var w = this.named(name), list = w ? [] : ordered();
+            for (var i = 0; !w && i < list.length; i++) {
+                var h = list[i].host;
+                if (h && h.frames) w = h.frames.below(name);
+            }
+            return w;
+        },
+        // The frame named `name` here (node id), for the engine's own targets (a form's); -1 for none.
+        idNamed: function (name) {
+            var list = ordered();
+            for (var i = 0; i < list.length; i++) if (nameOf(list[i]) === name) return HOOKS.nodeId(list[i].el);
+            return -1;
         },
         // `initial`: the document is the blank one of the frame's
         // insertion, whose `load` goes to what was recorded then.
@@ -322,6 +351,16 @@
     // `window.focus()`: the document of this window takes the tree's focus.
     Object.defineProperty(g, 'focus', {
         value: function focus() { __rk.claimFocus(); }, writable: true, enumerable: true, configurable: true
+    });
+
+    // `window.origin` of an `about:` frame is its page's, which it inherits.
+    var originOf = getterOf(g, 'origin');
+    if (originOf) defineOwn(g, 'origin', {
+        get: function () {
+            var el = __rk.frameEl;
+            return el && String(g.location.href).slice(0, 6) === 'about:' ? el.ownerDocument.defaultView.origin : originOf(g);
+        },
+        enumerable: true, configurable: true
     });
 
     var F = g.HTMLIFrameElement && g.HTMLIFrameElement.prototype;

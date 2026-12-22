@@ -2252,7 +2252,8 @@ impl Engine {
             .and_then(|document| document.meta_referrer_policy())
             .and_then(|token| token.parse().ok());
         SubresourceReferrer {
-            url: view.url.clone(),
+            // An `about:blank` or `srcdoc` frame's requests come from its page's URL.
+            url: if view.inherited_base.is_some() { self.origin_url(id) } else { view.url.clone() },
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
         }
     }

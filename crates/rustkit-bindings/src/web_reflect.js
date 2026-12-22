@@ -30,6 +30,8 @@
     // ---- base URL: the document's, or its first <base href>.
     function baseURI() {
         var url = String(g.location && g.location.href || '');
+        // An `about:blank` or `srcdoc` frame's fallback base is its page's (HTML §2.4.3).
+        if (__rk.frameEl && url.slice(0, 6) === 'about:') url = __rk.frameEl.baseURI;
         var base = document.getElementsByTagName('base');
         for (var i = 0; i < base.length; i++) {
             var raw = base[i].getAttribute('href');

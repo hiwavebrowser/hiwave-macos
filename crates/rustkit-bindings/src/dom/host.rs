@@ -483,6 +483,16 @@ impl DomHost {
         node.get_attribute("sandbox").map(str::to_string)
     }
 
+    /// The `srcdoc` attribute of the bound document's node `node`.
+    pub(crate) fn frame_srcdoc(&self, node: usize) -> Option<String> {
+        self.document.as_ref()?.get_node(NodeId::new(node))?.get_attribute("srcdoc").map(str::to_string)
+    }
+
+    /// Whether script asked this document to navigate or to submit a form, and nobody took it yet.
+    pub(crate) fn wants_to_navigate(&self) -> bool {
+        !self.navigation_requests.is_empty() || !self.submit_requests.is_empty()
+    }
+
     /// The bound document's iframes that have a `sandbox` attribute, with
     /// its value, by NodeId.
     pub(crate) fn frames_with_sandbox(&self) -> HashMap<usize, String> {

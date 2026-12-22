@@ -190,6 +190,7 @@ impl Engine {
             }
             (child, document, width, height)
         };
+        let base = if blank { self.views.get(&id).and_then(|v| v.base_url()) } else { None };
         // The iframe's margins are its document's body's (HTML §15.3.6): Blink gives the body the
         // attributes, and so does this, before the document's own scripts.
         for name in ["marginwidth", "marginheight"] {
@@ -214,7 +215,9 @@ impl Engine {
             let _ = child.set_ready_state("loading");
         }
         if let Some(from) = &from {
-            let sent = self.subresource_referrer(id).policy.compute_referrer(from, &target);
+            // A `srcdoc` document's referrer is its page, by the page's own policy.
+            let to = if blank { from } else { &target };
+            let sent = self.subresource_referrer(id).policy.compute_referrer(from, to);
             if let Some(sent) = sent {
                 let _ = child.set_document_referrer(&sent);
             }
@@ -223,6 +226,7 @@ impl Engine {
             frame.framed = true;
             frame.canvases = Some(child.canvas_source());
             frame.doc.url = Some(target.clone());
+            frame.doc.inherited_base = base.clone();
             frame.doc.document = Some(document.clone());
             frame.doc.script_policy = policy.clone();
             frame.announced_viewport = Some((bounds.width, bounds.height));
@@ -249,7 +253,7 @@ impl Engine {
             // The live turn's link check asks for them again.
             Err(e) => debug!(error = %e, "frames: the frame's stylesheets did not start"),
         }
-        let feed = if was_adopted { None } else { self.fetch_page_scripts(fid, &target, policy) };
+        let feed = if was_adopted { None } else { self.fetch_page_scripts(fid, base.as_ref().unwrap_or(&target), policy) };
         if let Some(frame) = self.views.get_mut(&fid) {
             frame.frame_load = Some(FrameLoad { feed, until, initial: request.initial, quiet: request.quiet });
         }
@@ -392,9 +396,7 @@ impl Engine {
         }
         // Its images, and its own frames' loads, come before its `load`.
         let waits = self.views.get(&fid).is_some_and(|v| {
-            let framing = v.frames_nav != v.nav_id && v.document.as_ref().is_some_and(|d| !d.get_elements_by_tag_name("iframe").is_empty());
-            let loading = |f: &FrameState| self.views.get(&f.view).is_some_and(|v| v.frame_load.is_some());
-            !v.live_images.is_empty() || !v.frame_docs.is_empty() || framing || v.frames.values().any(loading)
+            !v.live_images.is_empty() || self.frames_hold_load(fid)
         });
         if waits && !late {
             if let Some(view) = self.views.get_mut(&fid) {

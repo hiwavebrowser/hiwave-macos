@@ -1,0 +1,416 @@
+{
+ "cases": [
+  {
+   "name": "location.href in the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentWindow.eval(\"location.href='/n.html'\")",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "location set by the page",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentWindow.location='/n.html'",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "location.replace",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentWindow.location.replace('/n.html')",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "location.reload",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentWindow.mark+' '+loads.length",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentWindow.mark=1;f.contentWindow.location.reload()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /c.html"
+   ],
+   "expect": "undefined 2"
+  },
+  {
+   "name": "link click",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><a id=a href=/n.html>go</a>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentDocument.getElementById('a').click()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "link to a named frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+o.contentDocument.title",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><a id=a href=/n.html target=other>go</a>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentDocument.getElementById('a').click()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "c n"
+  },
+  {
+   "name": "page link to a frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "var a=document.createElement('a');a.href='/n.html';a.target='ff';document.body.appendChild(a);a.click()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "window.open to a frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "window.open('/n.html','ff')===f.contentWindow",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "form get in the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><form id=m action=/n.html><input name=q value=1></form>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentDocument.getElementById('m').submit()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html?q=1"
+   ],
+   "expect": "nq page /n.html?q=1"
+  },
+  {
+   "name": "form post in the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><form id=m method=post action=/post><input name=q value=1></form>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentDocument.getElementById('m').submit()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "POST /post q=1"
+   ],
+   "expect": "posted page /post"
+  },
+  {
+   "name": "page form posts to a frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "var m=document.createElement('form');m.method='post';m.action='/post';m.target='ff';m.innerHTML='<input name=z value=9>';document.body.appendChild(m);m.submit()",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "POST /post z=9"
+   ],
+   "expect": "posted page /post"
+  },
+  {
+   "name": "fragment",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+f.contentWindow.location.hash+' '+loads.length",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><div id=x>x</div>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentWindow.location.hash='x'",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html"
+   ],
+   "expect": "c #x 1"
+  },
+  {
+   "name": "meta refresh",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentDocument.title+' '+document.title+' '+f.contentWindow.location.pathname+f.contentWindow.location.search",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><meta http-equiv=refresh content='0;url=/n.html'>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "0",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "n page /n.html"
+  },
+  {
+   "name": "same src again",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "f.contentWindow.mark+' '+loads.length",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "f.contentWindow.mark=1;f.src='/c.html'",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /c.html"
+   ],
+   "expect": "undefined 2"
+  },
+  {
+   "name": "contentWindow survives a navigation",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f name=ff src=/c.html onload=\"loads.push(1)\"></iframe><iframe name=other id=o></iframe><script>loads=[]</script>",
+   "read": "(w===f.contentWindow)+' '+w.document.title+' '+(w.document===f.contentDocument)",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/n.html?q=1": "<!doctype html><meta charset=utf-8><title>nq</title>",
+    "/post": "<!doctype html><meta charset=utf-8><title>posted</title>",
+    "/two.html": "<!doctype html><meta charset=utf-8><title>two</title><iframe id=g name=inner src=/c.html></iframe>"
+   },
+   "run": "window.w=f.contentWindow;w.location='/n.html'",
+   "wait": 500,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "expect": "true n true"
+  },
+  {
+   "name": "srcdoc",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f srcdoc=\"<title>s</title><p id=p>hi</p><script>window.me=location.href+' '+document.URL+' '+document.baseURI.replace(/:\\d+/,'')+' '+origin.replace(/:\\d+/,'')+' '+(parent!==self)</script>\"></iframe>",
+   "read": "[f.contentDocument.title,f.contentDocument.getElementById('p').textContent,f.contentWindow.me,f.contentDocument.compatMode,f.contentDocument.referrer.replace(/:\\d+/,'')].join(' ')",
+   "routes": {},
+   "expect": "s hi about:srcdoc about:srcdoc http://127.0.0.1/ http://127.0.0.1 true CSS1Compat http://127.0.0.1/"
+  },
+  {
+   "name": "srcdoc over src",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html srcdoc='<title>s</title>'></iframe>",
+   "read": "f.contentDocument.title",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "expect": "s"
+  },
+  {
+   "name": "srcdoc set and removed",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "log.join(',')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "run": "window.log=[];f.onload=function(){log.push(f.contentDocument.title);if(log.length===1)f.removeAttribute('srcdoc')};f.srcdoc='<title>s</title>'",
+   "expect": "s,c"
+  },
+  {
+   "name": "srcdoc by script",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body>",
+   "read": "got",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "run": "var i=document.createElement('iframe');i.srcdoc='<title>s2</title>';i.onload=function(){window.got=i.contentDocument.title+i.contentWindow.location};document.body.appendChild(i)",
+   "expect": "s2about:srcdoc"
+  },
+  {
+   "name": "a frame inside a srcdoc frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f srcdoc='<title>s</title><iframe id=g src=/c.html></iframe>'></iframe>",
+   "read": "f.contentDocument.getElementById('g').contentDocument.title",
+   "run": "0",
+   "wait": 400,
+   "seen": [
+    "GET /",
+    "GET /c.html"
+   ],
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/d/n.html": "<!doctype html><meta charset=utf-8><title>dn</title>",
+    "/s.js": "window.sran=document.title"
+   },
+   "expect": "c"
+  },
+  {
+   "name": "srcdoc resolves against the page",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><base href=/d/><iframe id=f srcdoc='<title>s</title><script src=/s.js></script><a id=a href=n.html>x</a>'></iframe>",
+   "read": "f.contentWindow.sran+' '+f.contentDocument.getElementById('a').href.replace(/.*:\\d+/,'')",
+   "run": "0",
+   "wait": 400,
+   "seen": [
+    "GET /",
+    "GET /s.js"
+   ],
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/d/n.html": "<!doctype html><meta charset=utf-8><title>dn</title>",
+    "/s.js": "window.sran=document.title"
+   },
+   "expect": "s /d/n.html"
+  },
+  {
+   "name": "srcdoc fetches as the page",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f srcdoc=\"<title>s</title><script>fetch('/n.html').then(function(r){return r.text()}).then(function(t){window.got=/<title>n/.test(t)+' '+localStorage.length+' '+document.cookie})</script>\"></iframe>",
+   "read": "f.contentWindow.got",
+   "run": "0",
+   "wait": 400,
+   "seen": [
+    "GET /",
+    "GET /n.html"
+   ],
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/d/n.html": "<!doctype html><meta charset=utf-8><title>dn</title>",
+    "/s.js": "window.sran=document.title"
+   },
+   "expect": "true 0 "
+  },
+  {
+   "name": "a link to _top from a frame is the page's",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "read": "document.title",
+   "run": "f.contentDocument.getElementById('a').click()",
+   "wait": 400,
+   "seen": [
+    "GET /",
+    "GET /c.html",
+    "GET /n.html"
+   ],
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><a id=a href=/n.html target=_top>x</a>",
+    "/n.html": "<!doctype html><meta charset=utf-8><title>n</title>",
+    "/d/n.html": "<!doctype html><meta charset=utf-8><title>dn</title>",
+    "/s.js": "window.sran=document.title"
+   },
+   "expect": "n"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

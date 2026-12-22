@@ -635,7 +635,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "focusedFrame", "followLink", "formEntries", "fragmentNavigation", "frameEl", "framePending", "frameRounds", "frameUp", "frameWin", "hasCtor", "historyReset", "holdFrame",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "navigateTo", "net", "newTextEvent", "nextTimer", "parseColor",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
@@ -2156,6 +2156,8 @@ pub struct FrameRequest {
     pub node: usize,
     pub url: Option<String>,
     pub sandbox: Option<String>,
+    /// The iframe's `srcdoc`, when that is what it is to show.
+    pub srcdoc: Option<String>,
     pub initial: bool,
     pub quiet: bool,
     /// The page half attached the document's spare child (a pre-built
@@ -2513,6 +2515,10 @@ impl DomBindings {
                         Some(_) => host.borrow().frame_sandbox(node).or(as_parsed),
                         None => None,
                     };
+                    let srcdoc = match url.as_deref() {
+                        Some("about:srcdoc") => Some(host.borrow().frame_srcdoc(node).unwrap_or_default()),
+                        _ => None,
+                    };
                     // 1: the insertion's blank document, heard by nothing;
                     // 2: heard by what the page half recorded.
                     let mode = match args.get(2) {
@@ -2522,7 +2528,7 @@ impl DomBindings {
                     // +4: the page half attached the spare (`prebuilt`).
                     let prebuilt = mode & 4 != 0;
                     let mode = mode & 3;
-                    queue.push(FrameRequest { node, url, sandbox, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
+                    queue.push(FrameRequest { node, url, sandbox, srcdoc, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
                     // Kept: the page half may attach the spare (a refused
                     // request, past the bound, gets none).
                     return JsValue::Boolean(true);
@@ -4994,8 +5000,33 @@ impl DomBindings {
             return false;
         }
         let sandbox = self.dom_host.borrow().frame_sandbox(node);
-        queue.push(FrameRequest { node, url: Some(url.to_string()), sandbox, initial: false, quiet: false, prebuilt: false });
+        queue.push(FrameRequest { node, url: Some(url.to_string()), sandbox, srcdoc: None, initial: false, quiet: false, prebuilt: false });
         true
+    }
+
+    /// Whether the document has an iframe in it: one its `load` waits for, before any was asked for.
+    pub fn has_frames_to_load(&self) -> bool {
+        self.has_frame_requests() || self.document().is_some_and(|d| !d.get_elements_by_tag_name("iframe").is_empty())
+    }
+
+    /// Whether script in this document has asked it to go somewhere (a URL or a form).
+    pub fn wants_to_navigate(&self) -> bool {
+        self.dom_host.borrow().wants_to_navigate()
+    }
+
+    /// Ask this document to go to `url`, as its own script does.
+    pub fn navigate_to(&self, url: &str) {
+        if let Err(e) = self.host_turn("__rk.navigateTo(__a[0], 'link', ''); return null;", &[url]) {
+            tracing::debug!(error = %e, "a navigation from another document of the tree failed");
+        }
+    }
+
+    /// The iframe of this document (by node id) whose frame is named `name`.
+    pub fn frame_named(&self, name: &str) -> Option<usize> {
+        match self.host_turn("return __rk.frames ? __rk.frames.idNamed(__a[0]) : -1;", &[name]) {
+            Ok(JsValue::Number(n)) if n >= 0.0 => Some(n as usize),
+            _ => None,
+        }
     }
 
     /// Where the page's focus is, when it moved since the last call (the

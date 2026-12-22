@@ -269,6 +269,24 @@
     // form control between the target and the link has the click's
     // activation itself, so the link is not followed.
     var OWN_ACTIVATION = /^(button|input|select|textarea)$/;
+    // Another document of the frame tree asks this one to go somewhere (a link or window.open aimed at it).
+    __rk.navigateTo = function (href, kind, policy) { go(new URL(href), kind, policy); };
+    // A navigation aimed at `name` that belongs to another document of the frame tree: done here, true.
+    // `_parent` and `_top` are those documents; a name is a frame's, looked for below this document
+    // first and then in the whole tree (Chrome 148, frame_nav_cases.json).
+    function aimed(name, href, kind, policy) {
+        var t = String(name).toLowerCase(), h = __rk;
+        if (t === '' || t === '_self' || t === '_blank' || !(__rk.frames || __rk.frameUp)) return false;
+        if (t === '_parent' || t === '_top') {
+            if (!h.frameUp) return false;
+            do h = h.frameUp; while (t === '_top' && h.frameUp);
+            h.navigateTo(href, kind, policy);
+            return true;
+        }
+        if (h.frames && h.frames.goNamed(String(name), href)) return true;
+        while (h.frameUp) h = h.frameUp;
+        return !!(h.frames && h.frames.goNamed(String(name), href));
+    }
     __rk.followLink = function (el) {
         var a = el;
         while (a && !(a.nodeType === 1 && (a.localName === 'a' || a.localName === 'area') && a.hasAttribute('href'))) {
@@ -280,6 +298,11 @@
         // Another target is a new tab, which needs a user activation (WINDOW-OPEN).
         // A `_blank` link gives no opener unless `rel=opener`; a named target does,
         // unless `rel` says noopener or noreferrer (Chrome 148).
+        if (where !== '') {
+            var there;
+            try { there = new URL(a.getAttribute('href'), openBase()).href; } catch (e) { return; }
+            if (aimed(a.getAttribute('target'), there, 'link', '')) return;
+        }
         if (where !== '' && !isSelfTarget(where)) {
             var opened;
             try { opened = new URL(a.getAttribute('href'), openBase()).href; } catch (e) { return; }
@@ -364,6 +387,15 @@
         w.self = w.window = w;
         return w;
     }
+    // The window `window.open` aimed at, in the frame tree.
+    function windowNamed(name) {
+        var t = name.toLowerCase();
+        if (t === '_parent') return g.parent;
+        if (t === '_top') return g.top;
+        var h = __rk;
+        while (h.frameUp) h = h.frameUp;
+        return (__rk.frames && __rk.frames.below(name)) || (h.frames && h.frames.below(name)) || null;
+    }
     g.open = function open(url, target, features) {
         var href;
         if (url === undefined || url === null || String(url) === '') href = 'about:blank';
@@ -374,6 +406,7 @@
             }
         }
         var name = target === undefined || target === null || String(target) === '' ? '_blank' : String(target);
+        if (href !== 'about:blank' && aimed(name, href, 'open', '')) return windowNamed(name);
         if (isSelfTarget(name)) {
             if (href !== 'about:blank') go(new URL(href), 'open');
             return g;

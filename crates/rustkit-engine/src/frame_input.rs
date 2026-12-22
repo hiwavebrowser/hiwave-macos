@@ -211,21 +211,6 @@ impl Engine {
         self.scroll_view_with_commit(id, delta_x, delta_y, None, publish)
     }
 
-    /// The frame `node` of view `id` goes to `url`: a link or a form in it was used. The next live turn
-    /// loads it.
-    pub(crate) fn navigate_frame(&mut self, id: EngineViewId, node: usize, url: &str) {
-        // Sent as a GET it would lose its body: a form's POST waits for FRAME-NAV.
-        let post = self.frame_view(id, node).and_then(|f| self.views.get(&f)).is_some_and(|v| v.armed_post.borrow_mut().take().is_some());
-        if post {
-            info!(?id, url = %console_log::brief_place(url), "Form POST in a frame not sent: not supported yet");
-            return;
-        }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
-            bindings.request_frame(node, url);
-        }
-        poke_live_turn();
-    }
-
     /// A key went to `to`, a frame below view `id`: lay out and paint every document above it.
     pub(crate) fn after_frame_key(&mut self, id: EngineViewId, to: EngineViewId) {
         let mut at = to;

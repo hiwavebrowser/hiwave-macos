@@ -197,7 +197,7 @@ impl Engine {
             .views
             .get(&id)
             .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending());
-        if idle {
+        if idle && !self.frames_hold_load(id) {
             self.complete_load_tail(id, nav_id).await;
         }
     }
@@ -582,8 +582,9 @@ impl Engine {
 
     pub(crate) async fn drive_frames(&mut self, id: EngineViewId) {
         let loader = self.loader.clone();
-        let referrer = self.subresource_referrer(id);
-        let (requests, page_url, policy) = {
+        self.take_frame_navigations(id);
+        let page_url = self.origin_url(id);
+        let (requests, policy) = {
             let Some(view) = self.views.get_mut(&id) else { return };
             let Some(parent) = view.doc.live_bindings() else { return };
             let mut stale = Vec::new();
@@ -597,7 +598,7 @@ impl Engine {
                 }
             }
             let requests = parent.take_frame_requests();
-            let out = (requests, view.doc.url.clone(), view.doc.script_policy.clone());
+            let out = (requests, view.doc.script_policy.clone());
             for fid in stale {
                 self.views.remove(&fid);
             }
@@ -658,12 +659,18 @@ impl Engine {
                 continue;
             }
             if blank {
-                let markup = "<html><head></head><body></body></html>".to_string();
-                changed |= self.make_frame(id, request, target, markup, None, policy.clone()).await;
+                // A `srcdoc` with no doctype is in no-quirks mode all the same (HTML §13.2.6.4.1); its
+                // document has a doctype here, which Chrome's has not.
+                let (markup, from) = match &request.srcdoc {
+                    Some(text) if text.trim_start().get(..9).is_some_and(|t| t.eq_ignore_ascii_case("<!doctype")) => (text.clone(), page_url.clone()),
+                    Some(text) => (format!("<!DOCTYPE html>{text}"), page_url.clone()),
+                    None => ("<html><head></head><body></body></html>".to_string(), None),
+                };
+                changed |= self.make_frame(id, request, target, markup, from, policy.clone()).await;
                 continue;
             }
             // Fetched while no turn waits: the document the frame shows stays until the answer is in.
-            let sent = referrer.get_for(target, RequestDestination::Iframe);
+            let sent = self.frame_request(id, request.node, target);
             let from = page_url.clone();
             let work = frame_load::fetch_document(loader.clone(), sent, from);
             let answer: script_net::LiveFuture<Option<frame_load::FrameAnswer>> = match script_net::spawn_on_net(work) {
@@ -1105,7 +1112,10 @@ impl Engine {
             let loading = |f: &&FrameState| self.views.get(&f.view).is_some_and(|v| v.frame_load.is_some());
             view.frame_docs.len() + view.frames.values().filter(loading).count()
         });
-        if asked || resized {
+        let leaving = self.views.get(&id).is_some_and(|v| {
+            v.frames.values().any(|f| self.views.get(&f.view).and_then(|f| f.live_bindings()).is_some_and(|b| b.wants_to_navigate()))
+        });
+        if asked || resized || leaving {
             out.next_timer_ms = Some(0);
         }
         out

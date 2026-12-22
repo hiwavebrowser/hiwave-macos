@@ -1428,7 +1428,9 @@ impl Engine {
             // `load` still fires before this call returns.
             if index == 0
                 && yield_inserted
-                && self.inserted_chain_pending(id, bindings, &loader, &referrer, &inspector)
+                && (self.inserted_chain_pending(id, bindings, &loader, &referrer, &inspector)
+                    // Its frames hold a page's `load` too; live turns load them.
+                    || (self.config.nested_contexts && bindings.has_frames_to_load()))
             {
                 if let Some(watch) = watch {
                     if let Some(view) = self.views.get_mut(&id) {

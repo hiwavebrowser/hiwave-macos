@@ -12,6 +12,10 @@ impl Engine {
             // link gives no opener unless `rel=opener`; a named target does, unless
             // `rel` says noopener or noreferrer (Chrome 148). It used to load here.
             if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
+                if let Some(to) = self.frame_target(id, &target) {
+                    self.send_to_target(id, to, &url);
+                    return None;
+                }
                 if opens_elsewhere(&target) {
                     let opener = opener_for(&target, &rel);
                     if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
@@ -219,6 +223,11 @@ impl Engine {
     /// `window.open`, and links and forms aimed at another target. Popups refused for
     /// want of a user activation are logged here (`Blocked popup`) and not returned.
     pub fn take_open_requests(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
+        // The page's frames ask for tabs too.
+        self.frame_tree(id).into_iter().flat_map(|at| self.take_open_requests_of(at)).collect()
+    }
+
+    fn take_open_requests_of(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
         let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) else {
             return Vec::new();
         };
@@ -265,6 +274,11 @@ impl Engine {
     /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
     pub(crate) fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
         let policy = self.subresource_referrer(id).policy;
+        if let Some(to) = self.frame_target(id, &sub.target) {
+            let url = self.arm_submission(id, sub);
+            self.send_to_target(id, to, &url);
+            return None;
+        }
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
         }

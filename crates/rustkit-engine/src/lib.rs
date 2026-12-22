@@ -248,6 +248,7 @@ pub fn storage_tab_session_areas(app_tab: u64) -> usize {
     web_storage::session_areas_of_app_tab(app_tab)
 }
 mod frame_load;
+mod frame_nav;
 mod frame_input;
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
@@ -343,6 +344,9 @@ mod script_net_t7_tests;
 #[cfg(test)]
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
+#[cfg(test)]
+#[path = "tests/frame_nav_tests.rs"]
+mod frame_nav_tests;
 #[cfg(test)]
 #[path = "tests/frame_size_tests.rs"]
 mod frame_size_tests;
@@ -2058,7 +2062,7 @@ impl DocState {
             }
         }
         let base = match &self.document {
-            Some(document) => document_base_url(document, self.url.as_ref()),
+            Some(document) => document_base_url(document, self.inherited_base.as_ref().or(self.url.as_ref())),
             None => self.url.clone(),
         };
         *self.base_url_cache.borrow_mut() = Some((generation, self.url.clone(), base.clone()));
@@ -2067,6 +2071,8 @@ impl DocState {
 }
 
 struct DocState {
+    /// The base an `about:blank` or `srcdoc` frame inherits from its page.
+    inherited_base: Option<Url>,
     url: Option<Url>,
     /// The document base URL as last worked out ([`DocState::base_url`]), with the
     /// DOM generation and document URL it was worked out for.
@@ -2328,6 +2334,8 @@ struct ViewState {
     frames_sized_at: Option<(u64, u64)>,
     /// The documents of this view's iframes still on their way, by iframe.
     frame_docs: Vec<(usize, rustkit_bindings::FrameRequest, script_net::LiveFuture<Option<frame_load::FrameAnswer>>)>,
+    /// What the navigations asked of this view's frames carry, until the frames' requests are taken.
+    frame_navs: std::cell::RefCell<HashMap<usize, frame_nav::FrameNav>>,
     /// This view is a frame's document that has not fired its `load`: what it waits for (`frame_load.rs`).
     frame_load: Option<frame_load::FrameLoad>,
     /// The frame that has the pointer from a press in it to the release: its iframe and what to take off
@@ -4332,6 +4340,7 @@ impl Engine {
             framed: false,
             frames_sized_at: None,
             frame_docs: Vec::new(),
+            frame_navs: Default::default(),
             frame_load: None,
             pointer_capture: None,
             pointer_frame: None,
@@ -4387,6 +4396,7 @@ impl Engine {
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
+                inherited_base: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),

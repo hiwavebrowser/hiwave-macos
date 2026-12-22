@@ -6,11 +6,11 @@ use super::*;
 use crate::script_net_tests::{serve_byte_routes, serve_routes, Server};
 use std::time::{Duration, Instant};
 
-struct Page {
-    engine: Engine,
-    view: EngineViewId,
-    rt: tokio::runtime::Runtime,
-    server: Server,
+pub(crate) struct Page {
+    pub(crate) engine: Engine,
+    pub(crate) view: EngineViewId,
+    pub(crate) rt: tokio::runtime::Runtime,
+    pub(crate) server: Server,
     other: Server,
 }
 
@@ -23,7 +23,7 @@ fn body(text: &str, other: u16) -> Vec<u8> {
 }
 
 impl Page {
-    fn open(case: &serde_json::Value) -> Self {
+    pub(crate) fn open(case: &serde_json::Value) -> Self {
         let routes = |other: u16| {
             let mut out: Vec<(&'static str, &'static str, Vec<u8>)> = vec![("/", "text/html", body(case["page"].as_str().unwrap(), other))];
             for (path, route) in case["routes"].as_object().unwrap() {
@@ -43,16 +43,17 @@ impl Page {
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
         let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        rt.block_on(engine.load_url(view, url)).expect("load_url");
+        // As the app loads a page: its `load` may be left to the live turns.
+        rt.block_on(engine.load_url_yielding(view, url)).expect("load_url");
         Page { engine, view, rt, server, other }
     }
 
-    fn turn(&mut self) -> LivePump {
+    pub(crate) fn turn(&mut self) -> LivePump {
         self.rt.block_on(self.engine.pump_live(self.view, 20))
     }
 
     /// Turns until nothing is on its way, three times in a row.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         let started = Instant::now();
         let mut idle = 0;
         while idle < 3 && started.elapsed() < Duration::from_secs(10) {
@@ -62,19 +63,14 @@ impl Page {
         }
     }
 
-    fn js(&mut self, script: &str) -> String {
+    pub(crate) fn js(&mut self, script: &str) -> String {
         let got = self.engine.execute_script(self.view, script).unwrap_or_else(|e| format!("threw {e}"));
         got.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&got).to_string()
     }
 }
 
 /// Rows we answer differently, each with why.
-const DIFFERENT: &[(&str, &str)] = &[
-    // The page's own `load` does not wait for its frames (row FRAME-PARENT-LOAD).
-    ("the page's load waits for its frames", "P:dcl|P:load:|C:run|C:dcl|C:load|f:load"),
-    // `window[i]` is FRAME-WINDOWS'.
-    ("cross-realm identity", "false true true true false true [object Window] true"),
-];
+const DIFFERENT: &[(&str, &str)] = &[];
 
 #[test]
 fn a_frames_document_has_what_chrome_gives_it() {
