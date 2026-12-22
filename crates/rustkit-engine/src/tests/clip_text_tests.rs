@@ -130,14 +130,19 @@ fn a_script_that_adds_or_removes_href_makes_and_unmakes_the_link() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
     engine.load_html(view, "<!doctype html><p style='color:red'><a id=t>x</a></p>").expect("load");
+    // The link itself, and the colour its text child is painted in.
     let mut look = |change: &str| {
-        engine
+        let computed = engine
             .execute_script(view, &format!("var t = document.getElementById('t'); {change}; \
                  var s = getComputedStyle(t); s.color + '|' + s.textDecorationLine + '|' + s.cursor"))
-            .expect("script")
+            .expect("script");
+        engine.relayout(view).expect("layout");
+        let list = engine.views[&view].display_list.as_ref().expect("display list");
+        (computed, plain_runs(&list.commands)[0].1)
     };
-    let plain = "String(\"rgb(255, 0, 0)|none|auto\")";
+    let plain = ("String(\"rgb(255, 0, 0)|none|auto\")".to_string(), rustkit_css::Color::from_rgb(255, 0, 0));
+    let link = ("String(\"rgb(0, 0, 238)|underline|pointer\")".to_string(), rustkit_css::Color::from_rgb(0, 0, 238));
     assert_eq!(look(""), plain);
-    assert_eq!(look("t.setAttribute('href', '#')"), "String(\"rgb(0, 0, 238)|underline|pointer\")");
+    assert_eq!(look("t.setAttribute('href', '#')"), link);
     assert_eq!(look("t.removeAttribute('href')"), plain);
 }
