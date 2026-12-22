@@ -425,3 +425,64 @@ impl Shape {
         Rc::new(RefCell::new(keys))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::hash::BuildHasher;
+
+    const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 4 };
+
+    /// A page can give its strings numbers that share their low bits, by interning others in between. A table
+    /// picks the bucket from the low bits of the hash.
+    #[test]
+    fn keys_that_share_their_low_bits_do_not_share_a_bucket() {
+        let build = BuildHasherDefault::<KeyHasher>::default();
+        for shift in [8, 16, 22] {
+            let keys = (0..1024u32).map(|i| PropertyKey::string(i << shift));
+            let buckets: HashSet<u64> = keys.clone().map(|key| build.hash_one(key) & 1023).collect();
+            assert!(buckets.len() > 500, "{} of 1,024 buckets for multiples of 2^{shift}", buckets.len());
+            let steps = keys.map(|key| Step::Add(key, Attributes::DATA));
+            let buckets: HashSet<u64> = steps.map(|step| build.hash_one(step) & 1023).collect();
+            assert!(buckets.len() > 500, "{} of 1,024 buckets for steps, 2^{shift}", buckets.len());
+        }
+    }
+
+    #[test]
+    fn a_sweep_cuts_the_keys_of_dead_shapes_off_a_shared_list() {
+        let mut table = ShapeTable::new();
+        let key = PropertyKey::string;
+        let mut line = vec![table.root(PLAIN)];
+        for k in 0..20 {
+            line.push(table.add(line[k as usize], key(k), Attributes::DATA).unwrap().to);
+        }
+        // How long a shape's list is, and how many keys its map has.
+        let list = |table: &ShapeTable, id: ShapeId| {
+            let keys = table.get(id).keys.borrow();
+            (keys.list.len(), keys.places.len())
+        };
+        assert_eq!(list(&table, line[12]), (20, 20));
+        // Only the shape with 12 keys is in use: the 8 keys after them go with the shapes that had them.
+        assert_eq!(table.sweep(|id| id == line[12]).len(), 8);
+        assert_eq!((list(&table, line[12]), list(&table, line[0])), ((12, 12), (12, 12)));
+        assert_eq!(table.lookup(line[12], key(11)).map(|property| property.slot), Some(SlotIndex::overflow(7)));
+        assert_eq!((table.lookup(line[12], key(12)), table.lookup(line[3], key(3))), (None, None));
+        // The line goes on in the same list.
+        let next = table.add(line[12], key(40), Attributes::DATA).unwrap().to;
+        assert!(Rc::ptr_eq(&table.get(next).keys, &table.get(line[0]).keys));
+        assert_eq!(list(&table, next), (13, 13));
+        assert_eq!(table.lookup(next, key(40)).map(|property| property.slot), Some(SlotIndex::overflow(8)));
+        // A list that is short enough to search one by one has no map, and gets one again when it is long.
+        table.sweep(|id| id == line[5]);
+        assert_eq!(list(&table, line[5]), (5, 0));
+        assert!(table.lookup(line[5], key(4)).is_some() && table.lookup(line[5], key(5)).is_none());
+        let mut id = line[5];
+        for k in 50..60 {
+            id = table.add(id, key(k), Attributes::DATA).unwrap().to;
+        }
+        assert_eq!(list(&table, id), (15, 15));
+        assert!((0..5).chain(50..60).all(|k| table.lookup(id, key(k)).is_some()));
+        assert!(table.lookup(id, key(5)).is_none() && table.lookup(id, key(40)).is_none());
+    }
+}
