@@ -51,4 +51,13 @@ fn line_height_unset_inherits_and_needs_a_viewport_for_vw() {
     engine.load_html(view, html).expect("load");
     let read = engine.execute_script(view, "getComputedStyle(document.getElementById('t')).lineHeight").expect("script");
     assert_eq!(read, "String(\"33px\")");
+
+    // A pseudo-element starts from its element's line height and gets it back.
+    let html = "<!doctype html><style>#t{line-height:33px}#t::before{content:'a';font:12px Arial;line-height:unset}\
+                #t::after{content:'b';font:12px Arial}</style><p id=t>x</p>";
+    engine.load_html(view, html).expect("load");
+    let read = engine
+        .execute_script(view, "['::before','::after'].map(p => getComputedStyle(document.getElementById('t'), p).lineHeight).join()")
+        .expect("script");
+    assert_eq!(read, "String(\"33px,normal\")");
 }
