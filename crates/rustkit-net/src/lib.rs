@@ -2409,6 +2409,65 @@ mod unsafe_method_invalidates_cache_tests {
     }
 }
 
+/// A second Cache-Control line that says `private` or `no-store` must keep the
+/// response out of the cache, the same as if it were on the first line.
+/// Suite: `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cache_control_later_line_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn run(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+    }
+
+    async fn fetch_twice(cache_control: &[&str]) -> (bool, String, String) {
+        let server = MockServer::start().await;
+        let mut response = ResponseTemplate::new(200).set_body_string("secret");
+        for value in cache_control {
+            response = response.append_header("cache-control", *value);
+        }
+        Mock::given(method("GET")).and(path("/account")).respond_with(response).mount(&server).await;
+        let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+        let url = Url::parse(&format!("{}/account", server.uri())).unwrap();
+        let first = loader.fetch(Request::get(url.clone())).await.unwrap();
+        let seen: Vec<&str> = first
+            .headers
+            .get_all("cache-control")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(seen, cache_control, "the response must keep every Cache-Control line");
+        let second = loader.fetch(Request::get(url)).await.unwrap();
+        (
+            second.from_cache,
+            first.text().await.unwrap(),
+            second.text().await.unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_private_directive_on_a_later_cache_control_line_is_fetched_again() {
+        run(async {
+            let (from_cache, first, second) = fetch_twice(&["max-age=600", "private"]).await;
+            assert_eq!(first, "secret");
+            assert_eq!(second, "secret");
+            assert!(!from_cache, "a response marked private on a later Cache-Control line was served from the cache");
+        });
+    }
+
+    #[test]
+    fn a_no_store_directive_on_a_later_cache_control_line_is_fetched_again() {
+        run(async {
+            let (from_cache, first, second) = fetch_twice(&["max-age=600", "no-store"]).await;
+            assert_eq!(first, "secret");
+            assert_eq!(second, "secret");
+            assert!(!from_cache, "a response marked no-store on a later Cache-Control line was served from the cache");
+        });
+    }
+}
+
 #[cfg(test)]
 mod accept_language_tests {
     use super::*;
