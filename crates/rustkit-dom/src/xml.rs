@@ -11,8 +11,10 @@ use std::rc::Rc;
 use crate::{attr_map::AttrMap, Document, Node, NodeType};
 
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
-/// Elements open at once: libxml2's own limit in Chrome.
+/// Elements open at once. Chromium allows 5000.
 const MAX_DEPTH: usize = 2048;
+/// Every element holds its namespace name; the total is limited. An SVG of a million elements needs 26 MB.
+const MAX_NAMESPACE_BYTES: usize = 64 << 20;
 
 /// Where and why the text is not well-formed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +29,15 @@ type Step<T> = Result<T, String>;
 struct Parser<'a> {
     text: &'a str,
     at: usize,
+    /// Character data read and not in the tree yet, with its parent: the DOM has one node for a run of it.
+    pending: Option<(Rc<Node>, String)>,
+    namespace_bytes: usize,
 }
+
+/// The namespaces in scope by prefix.
+type Scope = HashMap<String, String>;
+/// What an element's declarations replaced, to put back at its end.
+type Undo = Vec<(String, Option<String>)>;
 
 /// The first namespace error. Unlike the others it does not stop the parse (libxml2).
 type NamespaceError = Option<(usize, String)>;
@@ -35,8 +45,7 @@ type NamespaceError = Option<(usize, String)>;
 struct Open {
     node: Rc<Node>,
     name: String,
-    /// The prefixes in scope before this element, when it declared any.
-    outer: Option<HashMap<String, String>>,
+    undo: Undo,
 }
 
 impl Document {
@@ -51,12 +60,13 @@ impl Document {
         } else {
             text
         };
-        let mut parser = Parser { text, at: 0 };
+        let mut parser = Parser { text, at: 0, pending: None, namespace_bytes: 0 };
         let mut namespace_error = None;
         let failed = match parser.document(self, parent, &mut namespace_error) {
             Err(message) => Some((parser.at, message)),
             Ok(()) => None,
         };
+        parser.flush_text(self);
         let first = [namespace_error, failed].into_iter().flatten().min_by_key(|(at, _)| *at);
         match first {
             None => Ok(()),
@@ -140,12 +150,23 @@ impl<'a> Parser<'a> {
         Ok(self.take_while(is_name_char))
     }
 
+    fn push_text(&mut self, parent: &Rc<Node>, text: &str) {
+        self.pending.get_or_insert_with(|| (parent.clone(), String::new())).1.push_str(text);
+    }
+
+    /// Put the text read so far in the tree: another kind of node, or an element's end, comes next.
+    fn flush_text(&mut self, doc: &Document) {
+        if let Some((parent, text)) = self.pending.take().filter(|(_, text)| !text.is_empty()) {
+            parent.append_child(doc.create_node(NodeType::Text(text)));
+        }
+    }
+
     fn document(&mut self, doc: &Document, root: &Rc<Node>, namespace_error: &mut NamespaceError) -> Step<()> {
         if self.rest().starts_with("<?xml") && self.rest().get(5..).is_some_and(|r| r.starts_with(is_space)) {
             self.until("?>", "XML declaration")?;
         }
         let mut stack: Vec<Open> = Vec::new();
-        let mut scope: HashMap<String, String> = HashMap::from([("xml".to_string(), XML_NS.to_string())]);
+        let mut scope: Scope = HashMap::from([("xml".to_string(), XML_NS.to_string())]);
         let mut root_seen = false;
         loop {
             let parent = stack.last().map_or(root, |open| &open.node).clone();
@@ -163,19 +184,24 @@ impl<'a> Parser<'a> {
             }
             if self.peek() != Some('<') {
                 let text = self.text_run()?;
-                push_text(doc, &parent, text);
-            } else if self.eat("<!--") {
+                self.push_text(&parent, &text);
+                continue;
+            }
+            if self.eat("<![CDATA[") {
+                if stack.is_empty() {
+                    return Err("StartTag: invalid element name".into());
+                }
+                let data = self.until("]]>", "CData section")?;
+                self.push_text(&parent, data);
+                continue;
+            }
+            self.flush_text(doc);
+            if self.eat("<!--") {
                 let data = self.until("--", "Comment")?;
                 if !self.eat(">") {
                     return Err("Double hyphen within comment".into());
                 }
                 parent.append_child(doc.create_node(NodeType::Comment(data.to_string())));
-            } else if self.eat("<![CDATA[") {
-                if stack.is_empty() {
-                    return Err("StartTag: invalid element name".into());
-                }
-                let data = self.until("]]>", "CData section")?;
-                push_text(doc, &parent, data.to_string());
             } else if self.eat("<?") {
                 let target = self.name()?;
                 if target.eq_ignore_ascii_case("xml") {
@@ -199,9 +225,7 @@ impl<'a> Parser<'a> {
                 if !self.eat(">") {
                     return Err("expected '>'".into());
                 }
-                if let Some(outer) = open.outer {
-                    scope = outer;
-                }
+                restore(&mut scope, open.undo);
             } else {
                 if root_seen && stack.is_empty() {
                     return Err("Extra content at the end of the document".into());
@@ -210,7 +234,7 @@ impl<'a> Parser<'a> {
                 self.at += 1;
                 let name = self.name()?.to_string();
                 let (attributes, empty) = self.attributes()?;
-                let outer = declare(&attributes, &mut scope);
+                let undo = declare(&attributes, &mut scope);
                 let namespace = namespace_of(&name, &scope).unwrap_or_else(|prefix| {
                     namespace_error.get_or_insert((start, format!("Namespace prefix {prefix} on {name} is not defined")));
                     String::new()
@@ -221,6 +245,10 @@ impl<'a> Parser<'a> {
                         return Err(format!("Namespace prefix {prefix} for {attr} on {name} is not defined"));
                     }
                 }
+                self.namespace_bytes = self.namespace_bytes.saturating_add(namespace.len());
+                if self.namespace_bytes > MAX_NAMESPACE_BYTES {
+                    return Err("Namespace names too long for this many elements".into());
+                }
                 let node = doc.create_node(NodeType::Element { tag_name: name.clone(), namespace, attributes });
                 parent.append_child(node.clone());
                 root_seen = true;
@@ -228,9 +256,9 @@ impl<'a> Parser<'a> {
                     if stack.len() >= MAX_DEPTH {
                         return Err(format!("Excessive depth in document: {MAX_DEPTH}"));
                     }
-                    stack.push(Open { node, name, outer });
-                } else if let Some(outer) = outer {
-                    scope = outer;
+                    stack.push(Open { node, name, undo });
+                } else {
+                    restore(&mut scope, undo);
                 }
             }
         }
@@ -391,38 +419,27 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Append `text`, joined to a Text node before it: the DOM has one node for a run of character data.
-fn push_text(doc: &Document, parent: &Rc<Node>, text: String) {
-    if text.is_empty() {
-        return;
-    }
-    let text = match parent.last_child() {
-        Some(last) => match &last.node_type {
-            NodeType::Text(before) => {
-                let joined = format!("{before}{text}");
-                last.remove_from_parent();
-                joined
-            }
-            _ => text,
-        },
-        None => text,
-    };
-    parent.append_child(doc.create_node(NodeType::Text(text)));
-}
-
-/// Bring the element's `xmlns` declarations into `scope`; the scope before them, when there were any.
-fn declare(attributes: &AttrMap, scope: &mut HashMap<String, String>) -> Option<HashMap<String, String>> {
-    let mut outer = None;
+/// Bring the element's `xmlns` declarations into `scope`; what they replaced.
+fn declare(attributes: &AttrMap, scope: &mut Scope) -> Undo {
+    let mut undo = Vec::new();
     for (name, value) in attributes.iter() {
         let prefix = if name == "xmlns" { "" } else if let Some(p) = name.strip_prefix("xmlns:") { p } else { continue };
-        outer.get_or_insert_with(|| scope.clone());
-        scope.insert(prefix.to_string(), value.clone());
+        undo.push((prefix.to_string(), scope.insert(prefix.to_string(), value.clone())));
     }
-    outer
+    undo
+}
+
+fn restore(scope: &mut Scope, undo: Undo) {
+    for (prefix, before) in undo {
+        match before {
+            Some(value) => scope.insert(prefix, value),
+            None => scope.remove(&prefix),
+        };
+    }
 }
 
 /// An element name's namespace (empty: none), or its undeclared prefix.
-fn namespace_of(name: &str, scope: &HashMap<String, String>) -> Result<String, String> {
+fn namespace_of(name: &str, scope: &Scope) -> Result<String, String> {
     match name.split_once(':') {
         None => Ok(scope.get("").cloned().unwrap_or_default()),
         Some((prefix, _)) => scope.get(prefix).cloned().ok_or_else(|| prefix.to_string()),
@@ -430,7 +447,7 @@ fn namespace_of(name: &str, scope: &HashMap<String, String>) -> Result<String, S
 }
 
 /// An attribute's prefix when no declaration in scope names it.
-fn unknown_prefix<'n>(attr: &'n str, scope: &HashMap<String, String>) -> Option<&'n str> {
+fn unknown_prefix<'n>(attr: &'n str, scope: &Scope) -> Option<&'n str> {
     let (prefix, _) = attr.split_once(':')?;
     (prefix != "xmlns" && !scope.contains_key(prefix)).then_some(prefix)
 }
