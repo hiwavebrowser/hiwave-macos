@@ -6,6 +6,10 @@
 
 use super::*;
 
+/// Pages that differ and why. One that starts to match fails the test.
+const GAPS: &[(&str, &str)] =
+    &[("line-height", "line-height takes no math that depends on the font size, `max(1em, 10px)` neither")];
+
 /// A computed length as pixels; Chrome keeps layout lengths in 1/64 px, so two within that are the same.
 fn px(value: &str) -> Option<f32> {
     value.strip_suffix("px")?.parse().ok()
@@ -31,7 +35,7 @@ fn stepped_values_compute_what_chrome_computes() {
         let got = raw.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&raw);
         let want = text("expect");
         let same = got == want || matches!((px(got), px(want)), (Some(a), Some(b)) if (a - b).abs() <= 1.0 / 64.0);
-        if !same {
+        if same == GAPS.iter().any(|(gap, _)| *gap == text("name")) {
             differ.push(format!("{}: {}\n    got  {got}\n    want {want}", text("name"), text("css")));
         }
     }

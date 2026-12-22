@@ -4696,6 +4696,11 @@ pub fn parse_length(value: &str) -> Option<Length> {
         return Some(Length::Px(0.0));
     }
 
+    // Function names, keywords and units in any case: `ROUND(DOWN, 27px, 10PX)`.
+    if value.contains('(') && value.bytes().any(|b| b.is_ascii_uppercase()) {
+        return parse_length(&value.to_ascii_lowercase());
+    }
+
     // Math functions nest at most MATH_MAX_NESTING deep, counting their parentheses too, as in
     // Chrome 148 (100 nested calc() parse, 101 do not; min/max/clamp alike).
     if value.contains('(') && nesting_depth(value) > MATH_MAX_NESTING {
@@ -5121,6 +5126,10 @@ fn parse_stepped(inner: &str, name: &str) -> Option<Length> {
         }
     };
     let [value, step] = <[&str; 2]>::try_from(args).ok()?;
+    // A bare number is no length: `round(20px, 3)` is invalid.
+    if [value, step].iter().any(|a| a.trim().parse::<f32>().is_ok()) {
+        return None;
+    }
     let (value, step) = (parse_math_arg(value)?, parse_math_arg(step)?);
     if let (Length::Px(value), Length::Px(step)) = (&value, &step) {
         return Some(Length::Px(how.apply(*value, *step)));
