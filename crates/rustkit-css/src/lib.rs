@@ -4746,8 +4746,8 @@ fn parse_length_unheld(value: &str) -> Option<Length> {
         return Some(Length::Percent(num));
     }
 
-    // Try plain number (treated as px)
-    if let Ok(num) = value.parse::<f32>() {
+    // Try plain number (treated as px); Rust also reads `infinity` and `nan`.
+    if let Some(num) = value.parse::<f32>().ok().filter(|_| value.ends_with(|c: char| c.is_ascii_digit() || c == '.')) {
         return Some(Length::Px(num));
     }
 
