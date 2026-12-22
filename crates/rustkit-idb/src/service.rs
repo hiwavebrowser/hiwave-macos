@@ -1642,9 +1642,12 @@ mod tests {
     #[test]
     fn invariants_hold_under_random_work_and_injected_failures() {
         let _serial = serial();
+        // How often each case ran: quota refusals, lost transactions, commits, kills, time-outs.
+        let mut hits = [0u32; 5];
         for seed in 1..=16u64 {
-            fuzz_one(seed);
+            fuzz_one(seed, &mut hits);
         }
+        assert!(hits.iter().all(|&n| n > 0), "a case never ran: {hits:?}");
     }
 
     struct Rng(u64);
@@ -1669,7 +1672,7 @@ mod tests {
         lost: bool,
     }
 
-    fn fuzz_one(seed: u64) {
+    fn fuzz_one(seed: u64, hits: &mut [u32; 5]) {
         let root = tempfile::tempdir().unwrap();
         let mut generation = 0;
         let mut dir = root.path().join("g0");
@@ -1750,6 +1753,7 @@ mod tests {
                         a
                     };
                     let refused = answer["e"] == json!("QuotaExceededError");
+                    hits[0] += u32::from(refused && !o.lost);
                     assert!(answer == json!({}) || refused || o.lost, "step {step}: {answer}");
                     assert!(!o.lost || answer["e"].is_string(), "step {step}: a lost transaction took a request");
                 }
@@ -1758,7 +1762,9 @@ mod tests {
                     let Some(o) = open.take() else { continue };
                     let commit = what == 8;
                     let answer = call_in(&realm, FUZZ_P, if commit { "commit" } else { "abort" }, json!({ "txn": o.txn }));
+                    hits[1] += u32::from(o.lost);
                     if commit && !o.lost {
+                        hits[2] += 1;
                         assert_eq!(answer, json!({}), "step {step}");
                         model[o.db] = Some(o.pending);
                     } else if commit {
@@ -1810,6 +1816,7 @@ mod tests {
                         assert!(opened["txn"].is_u64() || opened["e"].is_string(), "{opened}");
                     }
                     generation += 1;
+                    hits[3] += 1;
                     let next = root.path().join(format!("g{generation}"));
                     std::fs::create_dir(&next).unwrap();
                     for f in std::fs::read_dir(&dir).unwrap() {
@@ -1852,6 +1859,7 @@ mod tests {
                         h.wait_override = None;
                     }
                     assert_eq!(opened["e"], json!("UnknownError"), "{opened}");
+                    hits[4] += 1;
                     assert!(host().file_of(&(FUZZ_P.into(), format!("late{step}")), false).unwrap().is_none(), "a timed-out open left a row");
                 }
                 // Close a connection, or the whole realm (a page going away).
