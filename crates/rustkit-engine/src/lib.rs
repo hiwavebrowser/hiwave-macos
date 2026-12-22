@@ -388,6 +388,9 @@ mod inspector_network_tests;
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/parser_script_event_tests.rs"]
+mod parser_script_event_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
