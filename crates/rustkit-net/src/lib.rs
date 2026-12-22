@@ -152,7 +152,7 @@ fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     }))
 }
 
-/// Whether the request may go out at all, and to which URL. Every request passes here, whoever makes it.
+/// Whether the request may go out at all, and to which URL. Every request of a page passes here, whoever makes it.
 fn admit(request: &mut Request) -> Result<(), NetError> {
     // The replay proxy's leg of a request that passed; a navigation, which has no document over it.
     if request.is_replay_proxied || request.destination == RequestDestination::Document {
@@ -221,7 +221,7 @@ fn vet_hop(request: &Request, next: &Url, interceptor: Option<&Interceptor>) -> 
 fn hop_check(
     request: &Request,
     interceptor: Option<&Interceptor>,
-    refused: &Arc<std::sync::OnceLock<NetError>>,
+    refused: &Arc<std::sync::Mutex<Option<NetError>>>,
 ) -> Option<rustkit_http::HopCheck> {
     let cors = cors_hop_check(request);
     if request.destination == RequestDestination::Document {
@@ -237,7 +237,7 @@ fn hop_check(
         let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
         next.map_or(Ok(()), |next| vet_hop(&asked, &next, interceptor.as_ref())).map_err(|why| {
             let text = why.to_string();
-            let _ = refused.set(why);
+            *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             text
         })
     }))
@@ -1297,7 +1297,7 @@ impl ResourceLoader {
             .map(|referrer| std::sync::Arc::new(move |to: &Url| policy.compute_referrer(&referrer, to)) as _);
 
         // Execute request using rustkit-http
-        let refused = Arc::new(std::sync::OnceLock::new());
+        let refused = Arc::new(std::sync::Mutex::new(None));
         let sent = client
             .request_with_hooks(
                 request.method.clone(),
@@ -1315,7 +1315,10 @@ impl ResourceLoader {
         // The check's own reason, not the transport's word for it.
         let http_response = match sent {
             Ok(response) => response,
-            Err(e) => return Err(Arc::into_inner(refused).and_then(|r| r.into_inner()).unwrap_or(NetError::HttpError(e))),
+            Err(e) => {
+                let why = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return Err(why.unwrap_or(NetError::HttpError(e)));
+            }
         };
 
         let url = http_response.url.clone();
@@ -1422,18 +1425,6 @@ impl ResourceLoader {
             redirect_headers: http_response.redirect_headers,
             body: ResponseBody::Full(http_response.body),
         })
-    }
-
-    /// Start a download.
-    pub async fn start_download(
-        &self,
-        url: Url,
-        destination: PathBuf,
-    ) -> Result<DownloadId, NetError> {
-        let request = Request::get(url);
-        self.download_manager
-            .start(request, destination, &self.client)
-            .await
     }
 }
 

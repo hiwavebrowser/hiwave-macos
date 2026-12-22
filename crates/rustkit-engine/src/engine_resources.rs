@@ -1169,8 +1169,12 @@ impl Engine {
         for (_, url) in &backgrounds {
             offscreen.remove(url);
         }
+        let posters = Self::video_posters(document.as_ref(), base_url);
+        for (_, url) in backgrounds.iter().chain(&posters) {
+            image_sets.remove(url);
+        }
         images.extend(backgrounds);
-        images.extend(Self::video_posters(document.as_ref(), base_url));
+        images.extend(posters);
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
         }
