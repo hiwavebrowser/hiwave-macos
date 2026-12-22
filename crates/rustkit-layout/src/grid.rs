@@ -1947,8 +1947,9 @@ fn subgrid_axis_contributions(
     }
 }
 
-/// How many cells of one item are marked: past this no page can tell, and a few items that each
-/// cover a whole grid of the largest size stay cheap.
+/// How many cells of one item are marked, so that items which each cover a grid of the largest
+/// size stay cheap. Of an item over a larger area only the first rows are marked, and a later
+/// auto-placed item can land on the rest of it (in Chrome it goes after it).
 const MARKED_CELLS: usize = 1_000_000;
 
 /// Mark the cells of `rows` by `columns` as taken. A row is only as long as its last taken cell;
@@ -2196,6 +2197,11 @@ fn place_grid_items<'a>(
             (col, row, col_span, row_span)
         };
 
+        // Where the item lands is bounded by how many items there are, not by the limit: a list of
+        // more rows than that is laid out in full. Its span stops at the limit, so spans do not
+        // add up past it.
+        let col_span = col_span.min(GRID_MAX_TRACKS.saturating_sub(col).max(1));
+        let row_span = row_span.min(GRID_MAX_TRACKS.saturating_sub(row).max(1));
         let col_end = col + col_span;
         let row_end = row + row_span;
 
@@ -4514,7 +4520,12 @@ fn layout_grid_pass(
 fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> {
     let style = &layout_box.style;
     let template = &style.grid_template_columns;
-    if !style.display.is_grid() || template.tracks.is_empty() || !template.repeats.is_empty() {
+    if !style.display.is_grid() {
+        return None;
+    }
+    // A counted repeat is tracks like any other; an auto-repeat needs the container's size.
+    let (tracks, auto_repeat) = template.expand_tracks();
+    if tracks.is_empty() || auto_repeat.is_some() {
         return None;
     }
     let items: Vec<&LayoutBox> = layout_box
@@ -4544,11 +4555,11 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
         TrackSize::MinMax(_, high) => matches!(high.as_ref(), TrackSize::Fr(fr) if *fr < 1.0),
         _ => false,
     };
-    if template.tracks.iter().any(|t| outside_the_estimate(&t.size)) {
+    if tracks.iter().any(|t| outside_the_estimate(&t.size)) {
         return None;
     }
 
-    let columns = template.tracks.len();
+    let columns = tracks.len();
     // The largest contribution of the items that auto-placement puts in a
     // column: item i goes to column i mod n.
     // Walked once per column and constraint: a track below asks up to three
@@ -4595,7 +4606,7 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
     // to a narrow float or row instead of overflowing it at 300.
     let mut flexible: Vec<(f32, f32)> = Vec::new();
     let mut fr_size = 0.0f32;
-    for (column, track) in template.tracks.iter().enumerate() {
+    for (column, track) in tracks.iter().enumerate() {
         let sized = |size: &TrackSize, min: bool| -> Option<f32> {
             match size {
                 TrackSize::Px(v) => Some(*v),
@@ -8274,6 +8285,69 @@ mod tests {
             style.grid_row_end = end.clone();
             assert_eq!(placed(style), (1, TRACK_LIMIT, (1, 2), all), "rows {start:?} / {end:?}");
         }
+    }
+
+    #[test]
+    fn spans_of_many_items_do_not_add_up_past_the_track_limit() {
+        const ITEMS: usize = 40;
+        for (flow, column) in [
+            (GridAutoFlow::Row, None),
+            (GridAutoFlow::RowDense, None),
+            (GridAutoFlow::Row, Some(1)),
+            (GridAutoFlow::Column, None),
+            (GridAutoFlow::ColumnDense, None),
+        ] {
+            for span in [TRACK_LIMIT as u32, 900] {
+                let mut style = ComputedStyle::new();
+                if flow.is_row() {
+                    style.grid_row_start = GridLine::Span(span);
+                    style.grid_column_start = column.map_or(GridLine::Auto, GridLine::Number);
+                } else {
+                    style.grid_column_start = GridLine::Span(span);
+                }
+                let children: Vec<LayoutBox> = (0..ITEMS).map(|_| LayoutBox::new(BoxType::Block, style.clone())).collect();
+                let mut grid = GridLayout::new(
+                    &GridTemplate::none(),
+                    &GridTemplate::none(),
+                    &TrackSize::Auto,
+                    &TrackSize::Auto,
+                    0.0,
+                    0.0,
+                    flow,
+                );
+                place_grid_items(&mut grid, &children, &ComputedStyle::new());
+                let most = grid.column_count().max(grid.row_count());
+                assert!(most <= TRACK_LIMIT + ITEMS, "{flow:?} span {span}: {most} tracks");
+            }
+        }
+    }
+
+    /// The limit is on what a style asks for: a list of more items than that keeps a row each.
+    #[test]
+    fn a_long_list_keeps_a_row_for_every_item() {
+        let children: Vec<LayoutBox> =
+            (0..TRACK_LIMIT + 50).map(|_| LayoutBox::new(BoxType::Block, ComputedStyle::new())).collect();
+        let mut grid = GridLayout::new(
+            &GridTemplate::none(),
+            &GridTemplate::none(),
+            &TrackSize::Auto,
+            &TrackSize::Auto,
+            0.0,
+            0.0,
+            GridAutoFlow::Row,
+        );
+        let items = place_grid_items(&mut grid, &children, &ComputedStyle::new());
+        assert_eq!(grid.row_count(), children.len());
+        assert_eq!(items.last().map(|i| i.row_start), Some(children.len() as i32));
+    }
+
+    #[test]
+    fn a_large_counted_repeat_sizes_the_grid_as_its_tracks_would() {
+        let track = || vec![TrackDefinition::simple(TrackSize::Px(2.0))];
+        let mut style = ComputedStyle::new();
+        style.display = Display::Grid;
+        style.grid_template_columns = GridTemplate { repeats: vec![(0, TrackRepeat::Count(300, track()))], ..Default::default() };
+        assert_eq!(own_max_content_width(&LayoutBox::new(BoxType::Block, style)), 600.0);
     }
 
     #[test]
