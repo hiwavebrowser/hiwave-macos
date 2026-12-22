@@ -177,6 +177,13 @@ impl Database {
         Ok(Database { conn, deleted: std::cell::Cell::new(false) })
     }
 
+    /// The database's size in bytes (pages in use), for quota.
+    pub fn size_bytes(&self) -> u64 {
+        let pages: i64 = self.conn.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap_or(0);
+        let size: i64 = self.conn.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap_or(0);
+        (pages.max(0) as u64) * (size.max(0) as u64)
+    }
+
     /// Fold the WAL into the file and empty it, so deleted data leaves the log too (after a delete
     /// commits, and on close). Best effort: a failure leaves the data in the WAL, still private.
     pub fn checkpoint(&self) {
@@ -434,7 +441,7 @@ impl Database {
         let mut out: Vec<IndexRecord> = Vec::new();
         let limit = count.filter(|c| *c > 0).map(|c| c as usize);
         let mut position: Option<(Vec<u8>, Vec<u8>)> = None;
-        while limit.is_none_or(|l| out.len() < l) {
+        while limit.map_or(true, |l| out.len() < l) {
             let step = self.index_step(index_id, range, direction, position.as_ref().map(|(k, p)| (k.as_slice(), p.as_slice())))?;
             let Some(record) = step else { break };
             position = Some((record.0.clone(), record.1.clone()));
