@@ -1,0 +1,745 @@
+{
+ "oracle": "",
+ "source": "Text decorations alone (transparent text). chrome is written by text_decoration_log.mjs --write.",
+ "cases": [
+  {
+   "name": "Helvetica 9px underline",
+   "css": "p{margin:0;font:9px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 11px underline",
+   "css": "p{margin:0;font:11px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 12px underline",
+   "css": "p{margin:0;font:12px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 13px underline",
+   "css": "p{margin:0;font:13px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 14px underline",
+   "css": "p{margin:0;font:14px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 16px underline",
+   "css": "p{margin:0;font:16px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 18px underline",
+   "css": "p{margin:0;font:18px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 20px underline",
+   "css": "p{margin:0;font:20px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 24px underline",
+   "css": "p{margin:0;font:24px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 32px underline",
+   "css": "p{margin:0;font:32px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Helvetica 48px underline",
+   "css": "p{margin:0;font:48px Helvetica;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 9px underline",
+   "css": "p{margin:0;font:9px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 11px underline",
+   "css": "p{margin:0;font:11px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 12px underline",
+   "css": "p{margin:0;font:12px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 13px underline",
+   "css": "p{margin:0;font:13px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 14px underline",
+   "css": "p{margin:0;font:14px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 16px underline",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 18px underline",
+   "css": "p{margin:0;font:18px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 20px underline",
+   "css": "p{margin:0;font:20px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 24px underline",
+   "css": "p{margin:0;font:24px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 32px underline",
+   "css": "p{margin:0;font:32px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 48px underline",
+   "css": "p{margin:0;font:48px Arial;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 9px underline",
+   "css": "p{margin:0;font:9px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 11px underline",
+   "css": "p{margin:0;font:11px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 12px underline",
+   "css": "p{margin:0;font:12px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 13px underline",
+   "css": "p{margin:0;font:13px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 14px underline",
+   "css": "p{margin:0;font:14px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 16px underline",
+   "css": "p{margin:0;font:16px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 18px underline",
+   "css": "p{margin:0;font:18px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 20px underline",
+   "css": "p{margin:0;font:20px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 24px underline",
+   "css": "p{margin:0;font:24px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 32px underline",
+   "css": "p{margin:0;font:32px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Times 48px underline",
+   "css": "p{margin:0;font:48px Times;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 9px underline",
+   "css": "p{margin:0;font:9px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 11px underline",
+   "css": "p{margin:0;font:11px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 12px underline",
+   "css": "p{margin:0;font:12px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 13px underline",
+   "css": "p{margin:0;font:13px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 14px underline",
+   "css": "p{margin:0;font:14px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 16px underline",
+   "css": "p{margin:0;font:16px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 18px underline",
+   "css": "p{margin:0;font:18px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 20px underline",
+   "css": "p{margin:0;font:20px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 24px underline",
+   "css": "p{margin:0;font:24px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 32px underline",
+   "css": "p{margin:0;font:32px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "system-ui 48px underline",
+   "css": "p{margin:0;font:48px system-ui;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 9px underline",
+   "css": "p{margin:0;font:9px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 11px underline",
+   "css": "p{margin:0;font:11px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 12px underline",
+   "css": "p{margin:0;font:12px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 13px underline",
+   "css": "p{margin:0;font:13px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 14px underline",
+   "css": "p{margin:0;font:14px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 16px underline",
+   "css": "p{margin:0;font:16px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 18px underline",
+   "css": "p{margin:0;font:18px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 20px underline",
+   "css": "p{margin:0;font:20px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 24px underline",
+   "css": "p{margin:0;font:24px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 32px underline",
+   "css": "p{margin:0;font:32px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Georgia 48px underline",
+   "css": "p{margin:0;font:48px Georgia;line-height:60px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 11px overline",
+   "css": "p{margin:0;font:11px Arial;line-height:60px;text-decoration:overline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 11px line-through",
+   "css": "p{margin:0;font:11px Arial;line-height:60px;text-decoration:line-through}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 12px overline",
+   "css": "p{margin:0;font:12px Arial;line-height:60px;text-decoration:overline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 12px line-through",
+   "css": "p{margin:0;font:12px Arial;line-height:60px;text-decoration:line-through}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 16px overline",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:overline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 16px line-through",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 24px overline",
+   "css": "p{margin:0;font:24px Arial;line-height:60px;text-decoration:overline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 24px line-through",
+   "css": "p{margin:0;font:24px Arial;line-height:60px;text-decoration:line-through}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 32px overline",
+   "css": "p{margin:0;font:32px Arial;line-height:60px;text-decoration:overline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 32px line-through",
+   "css": "p{margin:0;font:32px Arial;line-height:60px;text-decoration:line-through}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 48px overline",
+   "css": "p{margin:0;font:48px Arial;line-height:60px;text-decoration:overline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "Arial 48px line-through",
+   "css": "p{margin:0;font:48px Arial;line-height:60px;text-decoration:line-through}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 1px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:1px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 1px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:1px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 3px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:3px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 3px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:3px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 0.5px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:0.5px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 0.5px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:0.5px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 2.5px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:2.5px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 2.5px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:2.5px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 5px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:5px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 5px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:5px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness .1em",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:.1em}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness .1em",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:.1em}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness 10%",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:10%}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness 10%",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:10%}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness from-font",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:from-font}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness from-font",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:from-font}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px underline thickness auto",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-decoration-thickness:auto}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "16px line-through thickness auto",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:line-through;text-decoration-thickness:auto}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "the shorthand's thickness",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline 3px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "text-underline-offset 3px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-underline-offset:3px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "text-underline-offset 0",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-underline-offset:0}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "text-underline-offset -2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-underline-offset:-2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "text-underline-offset .2em",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-underline-offset:.2em}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "text-underline-offset 25%",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline;text-underline-offset:25%}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "dotted 1px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline dotted 1px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "dotted 2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline dotted 2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "dotted 4px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline dotted 4px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "dashed 1px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline dashed 1px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "dashed 2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline dashed 2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "dashed 4px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline dashed 4px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "double 1px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline double 1px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "double 2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline double 2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "double 4px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline double 4px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "wavy 1px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline wavy 1px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "wavy 2px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline wavy 2px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "wavy 4px",
+   "css": "p{margin:0;font:16px Arial;line-height:60px;text-decoration:underline wavy 4px}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "a line at a fractional top 0.25",
+   "css": "p{margin:0;padding-top:0.25px;font:12px Arial;line-height:40px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "a line at a fractional top 0.5",
+   "css": "p{margin:0;padding-top:0.5px;font:12px Arial;line-height:40px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "a line at a fractional top 0.75",
+   "css": "p{margin:0;padding-top:0.75px;font:12px Arial;line-height:40px;text-decoration:underline}",
+   "html": "<p>nnnnnnnnnnnnnnnnnnnnnnn</p>",
+   "chrome": null
+  },
+  {
+   "name": "a nested span under a link",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "a nested bold big span",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}b{font-size:32px}",
+   "html": "<p><a><b>nnnnnnnnnnnnnnnnnnnnnnn</b></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "a nested span with text-decoration none",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{text-decoration:none}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "both decorations",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{text-decoration:line-through}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "a block child",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}div{text-decoration:underline}",
+   "html": "<div><p>nnnnnnnnnnnnnnnnnnnnnnn</p></div>",
+   "chrome": null
+  },
+  {
+   "name": "an inline-block child is not decorated",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{display:inline-block}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "an inline-flex child is not decorated",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{display:inline-flex}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "an inline-grid child is not decorated",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{display:inline-grid}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "an inline-table child is not decorated",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{display:inline-table}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "a float is not decorated",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{float:left}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "an absolute box is not decorated",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{position:absolute}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "a relative box is",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}span{position:relative}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "a flex item is",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}a{display:flex}",
+   "html": "<p><a><span>nnnnnnnnnnnnnnnnnnnnnnn</span></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "generated content is",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}a::before{content:'nnnnnnnnnnnnnn'}",
+   "html": "<p><a></a></p>",
+   "chrome": null
+  },
+  {
+   "name": "two spans on one line",
+   "css": "p{margin:0;font:16px Arial;line-height:60px}a{text-decoration:underline}",
+   "html": "<p><a><span>nnn</span><span>nnnnnnnnnnnn</span></a></p>",
+   "chrome": null,
+   "x": 40
+  }
+ ]
+}
