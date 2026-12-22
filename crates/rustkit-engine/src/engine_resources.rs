@@ -2218,6 +2218,23 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            initiator: self.origin_url(id),
+        }
+    }
+
+    /// The URL whose origin view `id`'s document has: its own, or for an `about:` document in a frame that of the
+    /// nearest document above it with one.
+    pub(crate) fn origin_url(&self, id: EngineViewId) -> Option<Url> {
+        let mut at = id;
+        loop {
+            let url = self.views.get(&at)?.url.clone();
+            if url.as_ref().is_some_and(|url| url.scheme() != "about") {
+                return url;
+            }
+            match self.views.iter().find(|(_, view)| view.frames.values().any(|frame| frame.view == at)) {
+                Some((parent, _)) => at = *parent,
+                None => return url,
+            }
         }
     }
 

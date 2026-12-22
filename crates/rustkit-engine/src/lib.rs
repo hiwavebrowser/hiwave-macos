@@ -388,6 +388,9 @@ mod inspector_network_tests;
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/cross_origin_resource_tests.rs"]
+mod cross_origin_resource_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1895,6 +1898,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// Whose origin the requests are made with ([`Request::initiator`]).
+    initiator: Option<Url>,
 }
 
 impl SubresourceReferrer {
@@ -1904,6 +1909,7 @@ impl SubresourceReferrer {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
             .destination(destination);
+        request.initiator = self.initiator.clone();
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,

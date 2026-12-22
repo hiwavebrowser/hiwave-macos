@@ -1094,6 +1094,7 @@ impl FetchPolicy {
         };
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
+        request.initiator = Some(self.page_url.clone());
         request.referrer_policy = hop.referrer_policy;
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
@@ -1159,6 +1160,7 @@ impl FetchPolicy {
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
+        request.initiator = Some(self.page_url.clone());
         request.referrer_policy = hop.referrer_policy;
         let resp = loader
             .fetch_governed_hop(

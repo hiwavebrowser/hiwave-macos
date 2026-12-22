@@ -1,0 +1,248 @@
+{
+ "browser": "148.0.7778.216",
+ "corp": {
+  "none a.site.test img": "load 1",
+  "none a.site.test js": "load",
+  "none a.site.test css": "load",
+  "none a.site.test fetch": "basic",
+  "none b.site.test img": "load 1",
+  "none b.site.test js": "load",
+  "none b.site.test css": "load",
+  "none b.site.test fetch": "opaque",
+  "none other.test img": "load 1",
+  "none other.test js": "load",
+  "none other.test css": "load",
+  "none other.test fetch": "opaque",
+  "same-origin a.site.test img": "load 1",
+  "same-origin a.site.test js": "load",
+  "same-origin a.site.test css": "load",
+  "same-origin a.site.test fetch": "basic",
+  "same-origin b.site.test img": "error",
+  "same-origin b.site.test js": "error",
+  "same-origin b.site.test css": "error",
+  "same-origin b.site.test fetch": "error",
+  "same-origin other.test img": "error",
+  "same-origin other.test js": "error",
+  "same-origin other.test css": "error",
+  "same-origin other.test fetch": "error",
+  "same-site a.site.test img": "load 1",
+  "same-site a.site.test js": "load",
+  "same-site a.site.test css": "load",
+  "same-site a.site.test fetch": "basic",
+  "same-site b.site.test img": "load 1",
+  "same-site b.site.test js": "load",
+  "same-site b.site.test css": "load",
+  "same-site b.site.test fetch": "opaque",
+  "same-site other.test img": "error",
+  "same-site other.test js": "error",
+  "same-site other.test css": "error",
+  "same-site other.test fetch": "error",
+  "cross-origin a.site.test img": "load 1",
+  "cross-origin a.site.test js": "load",
+  "cross-origin a.site.test css": "load",
+  "cross-origin a.site.test fetch": "basic",
+  "cross-origin b.site.test img": "load 1",
+  "cross-origin b.site.test js": "load",
+  "cross-origin b.site.test css": "load",
+  "cross-origin b.site.test fetch": "opaque",
+  "cross-origin other.test img": "load 1",
+  "cross-origin other.test js": "load",
+  "cross-origin other.test css": "load",
+  "cross-origin other.test fetch": "opaque",
+  "upper a.site.test img": "load 1",
+  "upper a.site.test js": "load",
+  "upper a.site.test css": "load",
+  "upper a.site.test fetch": "basic",
+  "upper b.site.test img": "load 1",
+  "upper b.site.test js": "load",
+  "upper b.site.test css": "load",
+  "upper b.site.test fetch": "opaque",
+  "upper other.test img": "load 1",
+  "upper other.test js": "load",
+  "upper other.test css": "load",
+  "upper other.test fetch": "opaque",
+  "bogus a.site.test img": "load 1",
+  "bogus a.site.test js": "load",
+  "bogus a.site.test css": "load",
+  "bogus a.site.test fetch": "basic",
+  "bogus b.site.test img": "load 1",
+  "bogus b.site.test js": "load",
+  "bogus b.site.test css": "load",
+  "bogus b.site.test fetch": "opaque",
+  "bogus other.test img": "load 1",
+  "bogus other.test js": "load",
+  "bogus other.test css": "load",
+  "bogus other.test fetch": "opaque",
+  "list a.site.test img": "load 1",
+  "list a.site.test js": "load",
+  "list a.site.test css": "load",
+  "list a.site.test fetch": "basic",
+  "list b.site.test img": "load 1",
+  "list b.site.test js": "load",
+  "list b.site.test css": "load",
+  "list b.site.test fetch": "opaque",
+  "list other.test img": "load 1",
+  "list other.test js": "load",
+  "list other.test css": "load",
+  "list other.test fetch": "opaque",
+  "two a.site.test img": "load 1",
+  "two a.site.test js": "load",
+  "two a.site.test css": "load",
+  "two a.site.test fetch": "basic",
+  "two b.site.test img": "load 1",
+  "two b.site.test js": "load",
+  "two b.site.test css": "load",
+  "two b.site.test fetch": "opaque",
+  "two other.test img": "load 1",
+  "two other.test js": "load",
+  "two other.test css": "load",
+  "two other.test fetch": "opaque",
+  "padded a.site.test img": "load 1",
+  "padded a.site.test js": "load",
+  "padded a.site.test css": "load",
+  "padded a.site.test fetch": "basic",
+  "padded b.site.test img": "error",
+  "padded b.site.test js": "error",
+  "padded b.site.test css": "error",
+  "padded b.site.test fetch": "error",
+  "padded other.test img": "error",
+  "padded other.test js": "error",
+  "padded other.test css": "error",
+  "padded other.test fetch": "error",
+  "same-origin other.test frame": "load",
+  "same-origin other.test cors": "cors"
+ },
+ "redirect": {
+  "refusing hop, open end": "error",
+  "refusing hop, own end": "error",
+  "own refusing hop, open end": "load 1"
+ },
+ "blank": {
+  "same-origin a.site.test img": "load 1",
+  "same-origin other.test img": "error"
+ },
+ "font": {
+  "own": {
+   "result": "load",
+   "requests": [
+    [
+     "a.site.test",
+     "page",
+     null,
+     "c=1"
+    ]
+   ]
+  },
+  "other": {
+   "result": "error",
+   "requests": [
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "other *": {
+   "result": "load",
+   "requests": [
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "other named": {
+   "result": "load",
+   "requests": [
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "other wrong": {
+   "result": "error",
+   "requests": [
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "other * corp": {
+   "result": "load",
+   "requests": [
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "own to other": {
+   "result": "error",
+   "requests": [
+    [
+     "a.site.test",
+     "page",
+     null,
+     "c=1"
+    ],
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "own to other *": {
+   "result": "load",
+   "requests": [
+    [
+     "a.site.test",
+     "page",
+     null,
+     "c=1"
+    ],
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  },
+  "blank own": {
+   "result": "load",
+   "requests": [
+    [
+     "a.site.test",
+     "page",
+     null,
+     "c=1"
+    ]
+   ]
+  },
+  "blank other *": {
+   "result": "load",
+   "requests": [
+    [
+     "other.test",
+     "page",
+     null,
+     null
+    ]
+   ]
+  }
+ }
+}

@@ -471,9 +471,24 @@ impl Engine {
                     .as_ref()
                     .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
                     .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
-                match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
+                // A web font is a CORS request, whichever origin serves it (CSS Fonts 4 §4.8.2).
+                let request = crate::script_cors::cors_request(
+                    referrer.get_for(url.clone(), RequestDestination::Font),
+                    rustkit_net::CredentialsMode::SameOrigin,
+                );
+                match loader.fetch(request).await {
                     Ok(response) if response.ok() => {
                         let received = guard.map(|g| g.received(&response));
+                        if let Err(why) = crate::script_cors::check(
+                            referrer.initiator.as_ref(),
+                            &response,
+                            rustkit_net::CredentialsMode::SameOrigin,
+                        ) {
+                            if let Some(received) = received {
+                                received.fail(FailureStage::Cors, "CORS refused");
+                            }
+                            return Err(format!("CORS: {why}"));
+                        }
                         match response.bytes().await {
                             Ok(bytes) => {
                                 if let Some(received) = received {

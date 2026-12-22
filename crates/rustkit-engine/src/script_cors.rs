@@ -25,13 +25,13 @@ pub(crate) fn credentials(attr: Option<&str>) -> Option<CredentialsMode> {
 }
 
 /// `request` as a CORS request with `credentials`, carrying its document's `Origin` (the request's
-/// `referrer` is the document; its referrer policy applies only to the `Referer` header). An `Origin`
+/// `initiator`, else its `referrer`, is the document; its referrer policy applies only to the `Referer` header). An `Origin`
 /// already set stays.
 pub(crate) fn cors_request(mut request: Request, credentials: CredentialsMode) -> Request {
     request.mode = Some(rustkit_net::policy::RequestMode::Cors);
     request.credentials = credentials;
     if !request.headers.contains_key(http::header::ORIGIN) {
-        let origin = request.referrer.as_ref().map(|d| d.origin().ascii_serialization());
+        let origin = request.initiator.as_ref().or(request.referrer.as_ref()).map(|d| d.origin().ascii_serialization());
         if let Some(value) = origin.and_then(|o| http::HeaderValue::from_str(&o).ok()) {
             request.headers.insert(http::header::ORIGIN, value);
         }
@@ -39,7 +39,8 @@ pub(crate) fn cors_request(mut request: Request, credentials: CredentialsMode) -
     request
 }
 
-/// The CORS check on a crossorigin script's response, for the document at `document`: `Ok` when it may run.
+/// The CORS check on the response to a crossorigin script or a web font, for the document at `document`: `Ok` when
+/// it may be used.
 ///
 /// Every response of the chain is checked once the request has left the document's origin, each redirect
 /// included (Fetch §4.4, #1967 R2), against the request's `Origin` as that hop sent it: the document's

@@ -31,6 +31,7 @@ pub mod fetch_metadata;
 pub mod har;
 pub mod intercept;
 pub mod policy;
+mod resource_policy;
 pub mod security;
 
 pub use rustkit_http::CookieJar;
@@ -203,6 +204,10 @@ pub enum NetError {
     #[error("Request blocked")]
     Blocked(Option<BlockReason>),
 
+    /// The response's `Cross-Origin-Resource-Policy` keeps it from the document that asked.
+    #[error("refused by its Cross-Origin-Resource-Policy")]
+    ResourcePolicy,
+
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
 
@@ -285,6 +290,9 @@ pub struct Request {
     /// never sent as-is.
     pub referrer: Option<Url>,
     pub referrer_policy: ReferrerPolicy,
+    /// The document whose origin the request is made with: an `about:` frame's page, else the document itself.
+    /// `None` for the app's own requests, which no resource policy keeps from anything.
+    pub initiator: Option<Url>,
     /// Whether this request has already been rewritten to a replay proxy.
     pub is_replay_proxied: bool,
     /// A top-level navigation a document started (`referrer` set) with a user gesture: a link the user
@@ -308,6 +316,7 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
+            initiator: None,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -327,6 +336,7 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
+            initiator: None,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -890,10 +900,15 @@ impl ResourceLoader {
         let mut trace = FetchTrace::begin(&request);
         let began = std::time::Instant::now();
         let recorded = har::recording().then(|| request.clone());
+        // Under replay the request to the proxy is judged by the one it stands for, which has the real URLs.
+        let judged = (request.initiator.is_some() && !request.is_replay_proxied).then(|| request.clone());
         let result = self.fetch_with_inner(request, client, use_cache).await;
         trace.finish(&result);
         if let Some(request) = recorded {
             har::record(&request, &result, began);
+        }
+        if let (Some(request), Ok(response)) = (&judged, &result) {
+            resource_policy::check(request, response)?;
         }
         result
     }

@@ -31,7 +31,12 @@ fn site_host(url: &Url) -> Option<String> {
 
 /// Whether two URLs are the same (schemeful) site.
 pub fn same_site(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme() && site_host(a).is_some() && site_host(a) == site_host(b)
+    a.scheme() == b.scheme() && same_site_any_scheme(a, b)
+}
+
+/// Whether two URLs have one registrable domain, or one host that has none.
+pub fn same_site_any_scheme(a: &Url, b: &Url) -> bool {
+    site_host(a).is_some() && site_host(a) == site_host(b)
 }
 
 /// `Sec-Fetch-Site` for a request from a document at `initiator` to `target`.
