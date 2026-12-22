@@ -219,3 +219,18 @@ fn tokenizer() {
     }
     judge("tokenizer", results);
 }
+
+/// Write the tree of every `.html` file in the folder `HTML_PAGES` to the
+/// folder `HTML_TREES`, to compare with another browser's.
+#[test]
+#[ignore = "a tool: needs HTML_PAGES and HTML_TREES"]
+fn dump_pages() {
+    let (Ok(pages), Ok(trees)) = (std::env::var("HTML_PAGES"), std::env::var("HTML_TREES")) else { return };
+    for path in std::fs::read_dir(pages).unwrap().map(|f| f.unwrap().path()) {
+        if path.extension().is_some_and(|e| e == "html") {
+            let html = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            let out = Path::new(&trees).join(path.file_stem().unwrap()).with_extension("tree");
+            std::fs::write(out, tree_of(html.strip_prefix('\u{feff}').unwrap_or(&html), None, false)).unwrap();
+        }
+    }
+}
