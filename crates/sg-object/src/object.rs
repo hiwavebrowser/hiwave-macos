@@ -222,7 +222,7 @@ impl Objects {
     }
 
     /// If the object with shape `shape` is a prototype and `changed`, kills the cells that covered it.
-    fn touched(&self, shapes: &ShapeTable, shape: ShapeId, changed: bool) {
+    pub(crate) fn touched(&self, shapes: &ShapeTable, shape: ShapeId, changed: bool) {
         if let (true, Some(record)) = (changed, shapes.prototype_record(shape)) {
             self.prototypes.borrow_mut().invalidate(record);
         }

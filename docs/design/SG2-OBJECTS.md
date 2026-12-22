@@ -2,8 +2,8 @@
 
 Status: built in `crates/sg-object`: the shape table (section 2), objects with own properties (section 3),
 dictionary mode (section 4), prototypes with the two lookups (section 5), elements (section 6.1) and the
-operations that check attributes (section 6.2), arrays (section 6.3), and primitives, globals and reserved
-slots (section 6).
+operations that check attributes (section 6.2), arrays (section 6.3), sealing, freezing and a store with
+another receiver (section 6.4), and primitives, globals and reserved slots (section 6).
 Together they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
 comes with the interpreter's own change and is not in the tree yet). Builds on `SG1-VALUES-HEAP.md`.
 
@@ -181,11 +181,40 @@ check nothing. None of them calls a function: a getter or a setter is handed bac
 - Not built: the methods (`push`, `splice`, ...), which are the interpreter's and use these; a species or
   subclass check, which is not this crate's.
 
+### 6.4 Sealing, freezing, and a store with another receiver (built)
+
+`Objects::set_integrity`, `test_integrity`, `Integrity::{Sealed, Frozen}`; `Objects::set_with_receiver`;
+`ShapeTable::set_integrity`, `has_integrity`.
+
+- **Sealing or freezing is one step in the shape tree**, whatever the number of keys: the new shape takes no
+  keys and has its own copy of the key list with every property fixed, and for freezing every value read-only.
+  Objects of one shape get the same sealed shape, so 1,000 frozen objects from one literal still share a shape
+  and their reads still cache. Going key by key with `reconfigure` would make a shape, and a copy of the list,
+  per key. A dictionary is changed in place. Every property keeps its slot.
+- **A read-only value is all a lookup can see of it.** Freezing a prototype kills its cells if it had a writable
+  value, because a store through it was cached on the word that nothing above refuses. Sealing kills none, and
+  neither does freezing what is frozen. A frozen global object's cells go from `Mutable` to `Constant`.
+- **Elements keep attributes only in a dictionary**, so an object with elements gets one, and so does a frozen
+  array even with none (its length cannot change; section 6.3). An object with no elements gets no store.
+- Only the change of the elements can run out of memory, and it goes first: a failure leaves the object as it was.
+- `test_integrity` asks the object as it is, so an object that was closed by hand counts.
+- **`set_with_receiver` is the specification's OrdinarySet**, and `set` is it with the object as its own
+  receiver. The object and its prototypes say whether a setter takes the store or a read-only value refuses it;
+  otherwise the receiver's own property takes the value and keeps its attributes, or is made as plain data. A
+  receiver whose property is an accessor or read-only refuses, and so does one that takes no keys or is not an
+  object. A receiver that is an array is asked through its length like any other store to it.
+- Costs twice what the old `set` did for an object's own writable property: it is found once on the way up and
+  once as the receiver's. That is the slow path; the cached store does not come here. OPEN: skip the second
+  lookup when the receiver is the object, if it shows.
+- The test holds 100 worlds of five objects (a chain of three, a loner and an array) through 40,000 random
+  defines, deletes, seals and assignments, each assignment and seal against the specification's steps read off
+  the objects as they were.
+
 ## 7. Order of work
 
 Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
 records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds; 6. accessor pairs and the
 operations that check attributes; 7. global cells, the fixed shapes of primitives, and reserved slots; 8. the
-array class and its `length`.
+array class and its `length`; 9. sealing, freezing, and a store with another receiver.
 
-Next: 9. freezing and sealing, and an assignment with another receiver.
+Next: 10. a bound on the steps that are not additions, and what else the review of the shape table asked for.

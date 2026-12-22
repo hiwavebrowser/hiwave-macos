@@ -66,6 +66,16 @@ impl Attributes {
         Attributes(self.0 | other.0)
     }
 
+    /// These attributes on a sealed object, or with `frozen` on a frozen one: not configurable, and a frozen
+    /// value is not writable either. An accessor has nothing to write, so its setter still runs.
+    pub(crate) const fn restricted(self, frozen: bool) -> Attributes {
+        let fixed = self.without(Attributes::CONFIGURABLE);
+        if frozen && !self.contains(Attributes::ACCESSOR) {
+            return fixed.without(Attributes::WRITABLE);
+        }
+        fixed
+    }
+
     pub const fn without(self, other: Attributes) -> Attributes {
         Attributes(self.0 & !other.0)
     }
@@ -274,6 +284,9 @@ enum Step {
     Reconfigure(PropertyKey, Attributes),
     SetProto(Option<ProtoId>),
     PreventExtensions,
+    /// Every key at once, so that sealing an object with many keys is one shape and not one for each key.
+    Seal,
+    Freeze,
 }
 
 struct Shape {
@@ -487,8 +500,44 @@ impl ShapeTable {
         self.child(id, Step::PreventExtensions, |parent| Shape { extensible: false, ..parent.copy() })
     }
 
+    /// Whether every property's attributes pass `test`.
+    pub(crate) fn all_attributes(&self, id: ShapeId, test: impl Fn(Attributes) -> bool) -> bool {
+        let shape = self.get(id);
+        match &shape.dictionary {
+            Some(dictionary) => dictionary.entries().all(|(_, attributes, _)| test(attributes)),
+            None => shape.keys.borrow().list[..shape.count as usize].iter().all(|&(_, attributes)| test(attributes)),
+        }
+    }
+
+    /// Whether this is the shape of a sealed object, or with `frozen` of a frozen one: it takes no keys and
+    /// every property is as `set_integrity` would leave it. An object's elements are not the shape's to know.
+    pub fn has_integrity(&self, id: ShapeId, frozen: bool) -> bool {
+        !self.is_extensible(id) && self.all_attributes(id, |attributes| attributes.restricted(frozen) == attributes)
+    }
+
+    /// The shape after `Object.seal`, or with `frozen` after `Object.freeze`: it takes no keys, no property is
+    /// configurable, and for `frozen` no value is writable. Every property keeps its slot. This is one step
+    /// whatever the number of keys, and every object of the shape takes the same one.
+    pub fn set_integrity(&mut self, id: ShapeId, frozen: bool) -> ShapeId {
+        if let Some((shape, mut dictionary)) = self.dictionary(id) {
+            dictionary.list.iter_mut().flatten().for_each(|entry| entry.1 = entry.1.restricted(frozen));
+            (shape.extensible, shape.dictionary) = (false, Some(dictionary));
+            return id;
+        }
+        if self.has_integrity(id, frozen) {
+            return id;
+        }
+        let step = if frozen { Step::Freeze } else { Step::Seal };
+        self.child(id, step, |parent| {
+            let mut keys = parent.keys.borrow().first(parent.count);
+            keys.list.iter_mut().for_each(|entry| entry.1 = entry.1.restricted(frozen));
+            Shape { extensible: false, keys: Rc::new(RefCell::new(keys)), ..parent.copy() }
+        })
+    }
+
     /// A dictionary with this shape's properties, for one object alone. A dictionary changes in place: `add`,
-    /// `reconfigure`, `set_proto`, `prevent_extensions` and `remove` all answer with the id they were given. So its
+    /// `reconfigure`, `set_proto`, `prevent_extensions`, `set_integrity` and `remove` all answer with the id they were
+    /// given. So its
     /// id says nothing about its keys, and a cache must never remember one. Deleting a key leaves the other keys'
     /// slots alone; a later key takes the free slot. A dictionary of a dictionary is itself.
     pub fn to_dictionary(&mut self, id: ShapeId) -> ShapeId {

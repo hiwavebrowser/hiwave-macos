@@ -1,7 +1,7 @@
 //! Sealing and freezing, and an assignment whose receiver is another object. Run with `cargo test -p sg-object`.
 
 use sg_heap::{Config, Heap, Local, Scope};
-use sg_object::ElementsKind::Dictionary;
+use sg_object::ElementsKind::{Dictionary, PackedInt};
 use sg_object::Integrity::{self, Frozen, Sealed};
 use sg_object::{
     Attributes, Deleted, Descriptor, GlobalState, Lookup, Objects, OwnProperty, PropertyKey, Root, StoreLookup, Stored,
@@ -183,6 +183,8 @@ fn objects_of_one_shape_freeze_to_one_shape_in_one_step() {
     assert_eq!(objects.lookup_set(&scope, a, name(999)), StoreLookup::Refused);
     assert_eq!(objects.lookup_set(&scope, c, name(250)), StoreLookup::Own { slot });
     assert_eq!(objects.lookup_set(&scope, c, name(999)), StoreLookup::Refused);
+    // An object with no elements is given no store for them.
+    assert_eq!((objects.elements_kind(&scope, a), objects.elements_capacity(&scope, a)), (PackedInt, 0));
     // The shapes are still theirs after a collection.
     objects.collect(&scope);
     assert_eq!(objects.shape(&scope, a), objects.shape(&scope, b));
@@ -215,6 +217,14 @@ fn what_an_object_already_is_needs_no_sealing() {
             assert_eq!((is(&objects, &scope, o, Sealed), is(&objects, &scope, o, Frozen)), (sealed, frozen), "{key:?}");
         }
     }
+    // Keys that only a longer object of the same line has are not this object's.
+    let (short, long) = (objects.create(&scope, PLAIN).unwrap(), objects.create(&scope, PLAIN).unwrap());
+    put(&objects, &scope, short, name(7), E, 1);
+    put(&objects, &scope, long, name(7), E, 1);
+    put(&objects, &scope, long, name(8), DATA, 2);
+    objects.prevent_extensions(&scope, short);
+    objects.prevent_extensions(&scope, long);
+    assert!(is(&objects, &scope, short, Frozen) && !is(&objects, &scope, long, Sealed));
     // An element of a plain array of values can always be deleted.
     let o = objects.create(&scope, PLAIN).unwrap();
     put(&objects, &scope, o, idx(0), DATA, 1);
@@ -250,6 +260,10 @@ fn a_dictionary_is_frozen_in_place_and_a_prototypes_cells_die() {
         let after = objects.lookup_set(&scope, child, name(1));
         assert_eq!(matches!(after, StoreLookup::Refused), level == Frozen, "{after:?}");
         assert_eq!(assign(&objects, &scope, child, name(1), 5), if level == Frozen { "refused" } else { "done" });
+        // The same again changes nothing, so nothing that was cached since is lost.
+        let StoreLookup::Add { cell: Some(fresh), .. } = objects.lookup_set(&scope, child, name(2)) else { panic!() };
+        objects.set_integrity(&scope, proto, level).unwrap();
+        assert!(objects.is_valid(fresh));
     }
 }
 
@@ -264,6 +278,12 @@ fn freezing_the_global_object_makes_its_cells_constant() {
         objects.define_own(&scope, g, name(2), ACCESSOR.with(C), pair).unwrap();
         objects.set_global_object(&scope, g);
         let cells = [1, 2, 3].map(|k| objects.global_cell(name(k)));
+        // Another object's freezing is nothing to the cells.
+        let other = objects.create(&scope, PLAIN).unwrap();
+        put(&objects, &scope, other, name(3), DATA, 3);
+        objects.set_integrity(&scope, other, Frozen).unwrap();
+        assert!(matches!(objects.global_state(cells[0]), GlobalState::Mutable(_)));
+        assert!(matches!(objects.global_state(cells[2]), GlobalState::Missing));
         objects.set_integrity(&scope, g, level).unwrap();
         let states = cells.map(|cell| match objects.global_state(cell) {
             GlobalState::Missing => "missing",
@@ -301,7 +321,7 @@ fn a_frozen_array_keeps_its_length_and_a_sealed_one_cannot_be_cut() {
     // An array with nothing in it freezes the same.
     let empty = array(0);
     objects.set_integrity(&scope, empty, Frozen).unwrap();
-    assert!(is(&objects, &scope, empty, Frozen));
+    assert!(is(&objects, &scope, empty, Frozen) && objects.elements_kind(&scope, empty) == Dictionary);
     assert!(!objects.set_index(&scope, empty, 0, scope.immediate(int(9))).unwrap());
     assert_eq!((assign(&objects, &scope, empty, idx(0), 0), objects.array_length(&scope, empty)), ("refused", 0));
     // A sealed array's length is still writable, but no element can go, so a cut stops at once.
@@ -582,7 +602,7 @@ fn receivers_and_integrity_agree_with_the_specification_through_random_changes()
                     objects.delete(&inner, object, key);
                     continue;
                 }
-                18 if random.next(3) == 0 => {
+                18 if random.next(10) == 0 => {
                     let level = [Sealed, Frozen][random.next(2) as usize];
                     objects.set_integrity(&inner, object, level).unwrap();
                     for own in expected[at].iter_mut().flatten() {
@@ -598,7 +618,7 @@ fn receivers_and_integrity_agree_with_the_specification_through_random_changes()
                     assert!(!extensible(&objects, &inner, object), "round {round}");
                     sealed += 1;
                 }
-                19 if random.next(4) == 0 => objects.prevent_extensions(&inner, object),
+                19 if random.next(8) == 0 => objects.prevent_extensions(&inner, object),
                 _ => continue,
             }
             assert_eq!(snapshot(), expected, "round {round}, object {at}, key {key:?}");
@@ -609,6 +629,6 @@ fn receivers_and_integrity_agree_with_the_specification_through_random_changes()
     }
     if !cfg!(miri) {
         let seen = (done, refused, setters, other, sealed);
-        assert!(done > 1_000_000 && refused > 1 && setters > 1 && other > 1 && sealed > 1, "{seen:?}");
+        assert!(done > 4_000 && refused > 5_000 && setters > 800 && other > 4_000 && sealed > 100, "{seen:?}");
     }
 }

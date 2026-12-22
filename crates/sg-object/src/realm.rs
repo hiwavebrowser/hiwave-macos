@@ -89,6 +89,17 @@ impl Objects {
         }
     }
 
+    /// The global object's shape changed all its keys at once: every cell follows.
+    pub(crate) fn globals_changed(&self, shapes: &ShapeTable, shape: ShapeId) {
+        let mut realm = self.realm.borrow_mut();
+        if realm.global.as_ref().is_some_and(|(global, _)| *global == shape) {
+            let Realm { names, cells, .. } = &mut *realm;
+            for (&name, &cell) in names.iter() {
+                cells[cell.0 as usize] = state_of(shapes.lookup(shape, name));
+            }
+        }
+    }
+
     /// One load: what a read or a write of the global has to check.
     pub fn global_state(&self, cell: GlobalCell) -> GlobalState {
         self.realm.borrow().cells[cell.0 as usize]

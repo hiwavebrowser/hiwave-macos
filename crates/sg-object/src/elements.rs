@@ -412,6 +412,30 @@ impl Objects {
         reached
     }
 
+    /// Makes every element what `Attributes::restricted` says. Elements that are not a dictionary are left: the
+    /// caller made them one if there were any.
+    pub(crate) fn restrict_elements(&self, scope: &Scope<Value>, object: Local, frozen: bool) {
+        let inner = scope.child();
+        let elements = self.elements(&inner, object);
+        if elements.kind == ElementsKind::Dictionary {
+            for at in 0..elements.len {
+                let (index, attributes) = untag(inner.peek(elements.store, 2 * at));
+                inner.store_immediate(elements.store, 2 * at, tag(index, attributes.restricted(frozen)));
+            }
+        }
+    }
+
+    /// Whether every element's attributes pass `test`. Allocates nothing.
+    pub(crate) fn all_elements(&self, scope: &Scope<Value>, object: Local, test: impl Fn(Attributes) -> bool) -> bool {
+        let inner = scope.child();
+        let elements = self.elements(&inner, object);
+        match elements.kind {
+            ElementsKind::Dictionary => (0..elements.len).all(|at| test(untag(inner.peek(elements.store, 2 * at)).1)),
+            // Every element of an array is plain data.
+            _ => test(Attributes::DATA) || (0..elements.len).all(|i| inner.peek(elements.store, i) == HOLE),
+        }
+    }
+
     /// The indices that have an element, lowest first. In the order of an object's own keys they come before
     /// `own_keys`.
     pub fn own_indices(&self, scope: &Scope<Value>, object: Local) -> Vec<(u32, Attributes)> {

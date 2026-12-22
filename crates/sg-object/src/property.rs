@@ -59,17 +59,6 @@ fn flags(writable: bool, enumerable: bool, configurable: bool, accessor: bool) -
         .fold(Attributes::from_bits(0), |all, (_, flag)| all.with(flag))
 }
 
-/// What `set` does next, decided while looking at one object of the chain.
-enum Step {
-    Up,
-    /// The object's own writable property, with these attributes.
-    Write(Attributes),
-    /// A writable property of a prototype, or nothing anywhere: the object gets its own.
-    Create,
-    Refuse,
-    Call,
-}
-
 impl Objects {
     /// A new pair for an accessor property.
     pub fn pair<'s>(&self, scope: &'s Scope<Value>, get: Local, set: Local) -> Result<Local<'s>, OutOfMemory> {
@@ -274,66 +263,65 @@ impl Objects {
         key: PropertyKey,
         value: Local,
     ) -> Result<Stored<'s>, OutOfMemory> {
+        self.set_with_receiver(scope, object, key, value, Some(object))
+    }
+
+    /// `Reflect.set(object, key, value, receiver)`, the specification's OrdinarySet: `object` and its prototypes
+    /// say whether a setter takes the store or a read-only value refuses it, and otherwise the value goes into
+    /// `receiver`'s own property, which is made if it is not there. `None` is a receiver that is not an
+    /// object: only a setter does anything then. Calls no setter. A store that lands on an array's length cuts
+    /// or grows the array.
+    pub fn set_with_receiver<'s>(
+        &self,
+        scope: &'s Scope<Value>,
+        object: Local,
+        key: PropertyKey,
+        value: Local,
+        receiver: Option<Local>,
+    ) -> Result<Stored<'s>, OutOfMemory> {
         let setter = scope.immediate(Value::undefined());
         let inner = scope.child();
         let at = inner.immediate(Value::undefined());
         inner.assign(at, object);
-        let mut own = true;
-        let step = loop {
+        loop {
             let look = inner.child();
-            let step = match self.held(&look, at, key) {
+            match self.held(&look, at, key) {
                 Some((pair, attributes)) if attributes.contains(ACCESSOR) => {
                     scope.assign(setter, look.load(pair, SET));
-                    Step::Call
+                    return Ok(match scope.get(setter).is_heap_pointer() {
+                        true => Stored::Setter(setter),
+                        false => Stored::Refused,
+                    });
                 }
-                Some((_, attributes)) if !attributes.contains(WRITABLE) => Step::Refuse,
-                Some((_, attributes)) if own => Step::Write(attributes),
-                Some(_) => Step::Create,
+                Some((_, attributes)) if !attributes.contains(WRITABLE) => return Ok(Stored::Refused),
+                Some(_) => break,
                 None => match self.prototype_of(&look, at) {
-                    Some(proto) => {
-                        inner.assign(at, proto);
-                        Step::Up
-                    }
-                    None => Step::Create,
+                    Some(proto) => inner.assign(at, proto),
+                    None => break,
                 },
-            };
-            match step {
-                Step::Up => own = false,
-                step => break step,
             }
-        };
-        let attributes = match step {
-            Step::Call if scope.get(setter).is_heap_pointer() => return Ok(Stored::Setter(setter)),
-            Step::Call | Step::Refuse | Step::Up => return Ok(Stored::Refused),
-            Step::Write(_) if self.is_array_length(&inner, object, key) => {
+        }
+        // A writable value, or nothing anywhere: the receiver's own property decides the rest.
+        let Some(receiver) = receiver else { return Ok(Stored::Refused) };
+        let attributes = match self.held(&inner, receiver, key) {
+            Some((_, attributes)) if attributes.contains(ACCESSOR) || !attributes.contains(WRITABLE) => {
+                return Ok(Stored::Refused);
+            }
+            Some(_) if self.is_array_length(&inner, receiver, key) => {
                 let Some(length) = as_length(scope.get(value)) else { return Ok(Stored::Length) };
-                return Ok(match self.set_array_length(&inner, object, length)? {
+                return Ok(match self.set_array_length(&inner, receiver, length)? {
                     true => Stored::Done,
                     false => Stored::Refused,
                 });
             }
-            Step::Write(attributes) => attributes,
-            Step::Create => Attributes::DATA,
+            Some((_, attributes)) => attributes,
+            None => Attributes::DATA,
         };
-        match self.hold(&inner, object, key, attributes, value) {
+        match self.hold(&inner, receiver, key, attributes, value) {
             Ok(()) => Ok(Stored::Done),
             Err(DefineError::NotExtensible) => Ok(Stored::Refused),
             Err(DefineError::OutOfMemory) => Err(OutOfMemory),
         }
-    }
-
-    /// `Reflect.set(object, key, value, receiver)`: `object` and its prototypes decide whether the store may
-    /// happen and whether a setter takes it, and `receiver` is where the value goes. `None` is a receiver that
-    /// is not an object.
-    pub fn set_with_receiver<'s>(
-        &self,
-        _scope: &'s Scope<Value>,
-        _object: Local,
-        _key: PropertyKey,
-        _value: Local,
-        _receiver: Option<Local>,
-    ) -> Result<Stored<'s>, OutOfMemory> {
-        todo!("SG2 slice 9")
     }
 
     /// Whether any object that is a prototype has ever had an element. While this is `false`, a store to an index
