@@ -1,5 +1,4 @@
-//! A string cut many times, `s = s.slice(n)` as a tokenizer does, holds the original string directly.
-//! Each case runs in a child process.
+//! A slice of a slice holds the original string. Each case runs in a child process.
 //!
 //! Runs in: `cargo test -p rustkit-js --test slice_chain`.
 
@@ -17,7 +16,7 @@ fn cut_a_million_times(step: &str) {
 }
 
 #[test]
-fn a_string_cut_a_million_times_is_freed_without_recursion() {
+fn a_slice_of_a_slice_holds_the_original_string() {
     if let Ok(step) = std::env::var(CHILD) {
         cut_a_million_times(&step);
         return;
@@ -25,7 +24,7 @@ fn a_string_cut_a_million_times_is_freed_without_recursion() {
     let exe = std::env::current_exe().unwrap();
     for step in ["s.slice(1)", "s.substring(1)", "s.slice(0, -1)"] {
         let out = std::process::Command::new(&exe)
-            .args(["--exact", "a_string_cut_a_million_times_is_freed_without_recursion"])
+            .args(["--exact", "a_slice_of_a_slice_holds_the_original_string"])
             .env(CHILD, step)
             .output()
             .unwrap();
