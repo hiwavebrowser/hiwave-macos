@@ -145,11 +145,9 @@ p { margin: 0; white-space: pre; }
 
 /// R1 HOLD 6292996167 (#1738): CJK-only text stays in the subset that covers it. The family has a Latin
 /// subset (Ahem, `U+0000-00FF`) and a CJK subset declared first (`CjkSquare.ttf`: only 漢 and 字, each a
-/// square on a 1.5 em advance, `U+4E00-9FFF`); the run's face comes from its first non-space character, not
-/// from U+0020, so a CJK run is 4 x 30 = 120 px at 20px, as pinned Chrome 148 measures it (page 1 at 400;
+/// square on a 1.5 em advance, `U+4E00-9FFF`); a CJK run is 4 x 30 = 120 px at 20px, as pinned Chrome 148 measures it (page 1 at 400;
 /// page 2, which also has the CJK subset at 700 and no Latin 700, at 400 and 700: 120 px, with "XXXX" at 700
-/// falling to the next family, 53.36 px Helvetica Bold). Mixed runs differ from Chrome both before and after
-/// (a follow-up row). Run by `cargo test -p rustkit-engine --lib --features headless unicode_range_web_font`.
+/// falling to the next family, 53.36 px Helvetica Bold). Run by `cargo test -p rustkit-engine --lib --features headless unicode_range_web_font`.
 #[test]
 fn cjk_only_text_stays_in_the_subset_that_covers_it() {
     const CJK: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/CjkSquare.ttf");
@@ -193,4 +191,42 @@ fn cjk_only_text_stays_in_the_subset_that_covers_it() {
     let p2b = widths(true, 700);
     assert!(near(p2b[0].1, 53.36), "page 2, XXXX at 700: Chrome 53.36 (Helvetica Bold), ours {p2b:?}");
     assert!(near(p2b[1].1, 120.0), "page 2, CJK only at 700: Chrome 120.00 (the CJK 700 subset), ours {p2b:?}");
+}
+
+/// x.com's list starts with an emoji-only family whose font also has a space: it supplied every space,
+/// and the letters fell off the page's own font. Here CjkSquare stands for it. Each character comes
+/// from the first face in the list that covers it, spaces included: 20px Ahem squares, 30px CJK ones.
+#[cfg(target_os = "macos")]
+#[test]
+fn each_character_takes_the_first_face_in_the_list_that_covers_it() {
+    const CJK: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/CjkSquare.ttf");
+    const HTML: &str = "<!doctype html><html><head><meta charset=utf-8><style>
+@font-face { font-family: Han; src: url(/c.ttf); unicode-range: U+4E00-9FFF; }
+@font-face { font-family: Body; src: url(/a.ttf); }
+body { margin: 20px; font: 20px/20px Han, Body, Helvetica; }
+p { margin: 0; white-space: pre; }
+</style></head><body><p>XX XX</p><p>X\u{6F22} \u{5B57}X</p></body></html>";
+    let server = serve_byte_routes(vec![
+        ("/", "text/html", HTML.as_bytes().to_vec()),
+        ("/c.ttf", "font/ttf", CJK.to_vec()),
+        ("/a.ttf", "font/ttf", AHEM.to_vec()),
+    ]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 120 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt().block_on(engine.load_url(view, url)).expect("load page");
+    rt().block_on(engine.pump_live(view, 16));
+    let widths: Vec<f32> = lines(&engine, view).iter().map(|l| l.2).collect();
+    assert_eq!(widths, [100.0, 120.0], "Chrome 148: 100 and 120");
+
+    // Paint draws them there: the second line's 漢 and 字 are ink at 40..70 and 90..120 (the glyph is
+    // a square inside its advance), and nothing is drawn in the 20px space between them.
+    let viewhost_id = engine.views[&view].viewhost_id;
+    let (width, _, rgba) =
+        engine.presenter.as_ref().expect("presenter").read_headless_rgba(viewhost_id).expect("frame");
+    let dark = |x0: usize, x1: usize| {
+        (42..58).flat_map(|y| (x0..x1).map(move |x| (y, x))).filter(|&(y, x)| rgba[(y * width as usize + x) * 4] < 96).count()
+    };
+    assert!(dark(40, 70) > 100 && dark(90, 120) > 100, "ink: {} and {}", dark(40, 70), dark(90, 120));
+    assert_eq!(dark(71, 89), 0, "the space");
 }
