@@ -39,7 +39,17 @@ fn serve() -> u16 {
             std::thread::spawn(move || {
                 let mut head = Vec::new();
                 let mut buf = [0u8; 4096];
-                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                // The body too: a connection closed with some of it unread is reset.
+                loop {
+                    if let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let length = String::from_utf8_lossy(&head[..end])
+                            .lines()
+                            .find_map(|l| l.split_once(": ").filter(|(n, _)| n.eq_ignore_ascii_case("content-length")))
+                            .and_then(|(_, v)| v.trim().parse::<usize>().ok());
+                        if head.len() >= end + 4 + length.unwrap_or(0) {
+                            break;
+                        }
+                    }
                     match stream.read(&mut buf) {
                         Ok(0) | Err(_) => return,
                         Ok(n) => head.extend_from_slice(&buf[..n]),
@@ -207,6 +217,8 @@ fn a_new_tab_is_the_page_that_opened_it() {
     let echo = p.ours("/echo", "");
     for (from, sent) in [(p.other("/tab", echo.as_str()), "lax none plain"), (p.ours("/tab", echo.as_str()), ALL)] {
         p.load(from);
+        // The press is the user activation a new tab needs.
+        p.engine.mouse_down_at_point(p.view, 50.0, 50.0);
         p.engine.click_at_point(p.view, 50.0, 50.0);
         let open = p.engine.take_open_requests(p.view).pop().expect("a tab");
         let own = p.engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");

@@ -2576,6 +2576,7 @@ mod cookies_per_hop_tests {
                 r.mode = Some(policy::RequestMode::Cors);
                 r.destination = RequestDestination::Script;
                 r.credentials = credentials;
+                r.cookie_site = CookieSite::of_documents([Some(&page)]);
                 // No referrer: a loopback page may reach only its own origin (`page_address_policy`), so the
                 // request is its own origin's (A), as a page's at A is.
                 r
@@ -2593,6 +2594,11 @@ mod cookies_per_hop_tests {
             loader.fetch(script(CredentialsMode::Include)).await.expect("use-credentials");
             assert_eq!(cookie(&a).await, ["sid=1", "sid=1"], "the first hop is the page's origin");
             assert_eq!(cookie(&b).await, ["-", "sid=1"], "anonymous: none past the redirect; use-credentials: sent");
+            // A request that does not say who asks sends no cookie of this kind (`CookieSite::Unstated`).
+            let mut unstated = script(CredentialsMode::Include);
+            unstated.cookie_site = CookieSite::default();
+            loader.fetch(unstated).await.expect("unstated");
+            assert_eq!((cookie(&a).await[2].as_str(), cookie(&b).await[2].as_str()), ("-", "-"));
         });
     }
 }
