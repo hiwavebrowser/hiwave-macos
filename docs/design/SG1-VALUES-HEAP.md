@@ -63,7 +63,9 @@ an object header's kind give the pointer tag (object, string, symbol, bigint); t
 
 - Object header: one word. Holds the object's kind/layout id, GC mark bit, forwarding bit, and age. SG2 adds its
   shape pointer as a second header word (reserved now so objects do not change size later). Object literal bytes =
-  header (8) + shape word (8, SG2) + inline slots (8 each). That is the number section 2 gates on.
+  header (8) + shape word (8, SG2) + inline slots (8 each). That is the number section 2 gates on. The heap moves
+  the shape word with its object and never reads it (`Scope::meta`, `set_meta`); `Heap::for_each_meta` visits every
+  object's, which is how SG2 finds the shapes still in use after an old-space collection.
 - Nursery: two semispaces, bump allocation (a pointer compare and add on the fast path), default 1 MB each,
   configurable by flag and by the stress harness. Scavenge is a Cheney copy: roots plus the remembered set
   (section 6), copy live objects to the other semispace; an object that survives two scavenges is promoted. During the copy the
@@ -103,7 +105,8 @@ Moving GC means a Rust reference or raw Value held across an allocation dangles.
   frame popping. A call API therefore has the shape
   `ctx.call(callee, this, args) -> Result<Local<'a>, Exception>` where `'a` is the caller's scope.
 - `Global<T>` (persistent handle): a slot in a separate root table for values that outlive any scope (module
-  records, the realm intrinsics, the identity map of section 7). Freed explicitly or by RAII.
+  records, the realm intrinsics, the identity map of section 7). Freed by RAII; its slot is reused. Built without
+  the type parameter: `Global<W>` holds any value, read with `Scope::local`. One of another heap is refused.
 - Exceptions: a thrown value lives in a rooted `pending_exception` slot of the realm; `Err(Exception)` is a unit
   marker, never a Value payload, so no unrooted Value travels in a `Result`.
 - Borrows: one `CallCtx<'s> { realm, scope }` is passed to natives and to re-entry, so there are not two `&mut`

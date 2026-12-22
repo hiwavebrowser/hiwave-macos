@@ -91,6 +91,24 @@ impl OldSpace {
         Ok((addr, PAGE_WORDS))
     }
 
+    /// Calls `f` with the address of every object, dead ones included until a sweep.
+    pub(crate) fn for_each_object(&self, mut f: impl FnMut(u64)) {
+        self.large.iter().for_each(|space| f(space.start()));
+        for page in &self.pages {
+            let end = page.start() + PAGE_BYTES as u64;
+            let mut at = page.start();
+            while at < end {
+                // SAFETY: `at` is the first word of an object or a free chunk, and they fill the page.
+                let header = unsafe { space::read(at) };
+                if header & FREE == 0 {
+                    f(at);
+                    at += HEADER_WORDS as u64 * 8;
+                }
+                at += header_slots(header) as u64 * 8;
+            }
+        }
+    }
+
     /// Frees every object without a mark and clears the marks. Pages and mappings with nothing left are returned
     /// to the system. `poison` overwrites the freed memory. Returns the bytes of the freed objects.
     pub(crate) fn sweep(&mut self, poison: bool) -> usize {

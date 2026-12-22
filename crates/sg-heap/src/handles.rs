@@ -4,7 +4,9 @@
 //! pointer cannot re-enter the heap from safe code.
 
 use crate::{header_kind, header_slots, Heap, OutOfMemory, Word};
+use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 /// A rooted value: the index of a root slot. It lives as long as the scope that made it.
 #[derive(Clone, Copy)]
@@ -23,7 +25,29 @@ pub struct Scope<'h, W: Word> {
 
 /// A root that lives until it is dropped, for what outlives every scope. It belongs to one heap.
 pub struct Global<W: Word> {
-    word: std::marker::PhantomData<W>,
+    slots: Rc<RefCell<GlobalSlots<W>>>,
+    index: usize,
+}
+
+/// The globals' root slots. A heap and its globals share one, so a global can free its slot when it is dropped.
+pub(crate) struct GlobalSlots<W> {
+    /// Every pointer in here is to a live object of the heap; a free slot holds `EMPTY`.
+    pub(crate) values: Vec<W>,
+    free: Vec<usize>,
+}
+
+impl<W> Default for GlobalSlots<W> {
+    fn default() -> Self {
+        GlobalSlots { values: Vec::new(), free: Vec::new() }
+    }
+}
+
+impl<W: Word> Drop for Global<W> {
+    fn drop(&mut self) {
+        let mut slots = self.slots.borrow_mut();
+        slots.values[self.index] = W::EMPTY;
+        slots.free.push(self.index);
+    }
 }
 
 /// A child scope that can hand one value to its parent.
@@ -106,30 +130,45 @@ impl<'h, W: Word> Scope<'h, W> {
 
     /// A new global holding what `value` holds.
     pub fn global(&self, value: Local) -> Global<W> {
-        let _ = value;
-        Global { word: std::marker::PhantomData }
+        let value = self.get(value);
+        let mut slots = self.heap.globals.borrow_mut();
+        let index = match slots.free.pop() {
+            Some(index) => index,
+            None => {
+                slots.values.push(W::EMPTY);
+                slots.values.len() - 1
+            }
+        };
+        slots.values[index] = value;
+        Global { slots: Rc::clone(&self.heap.globals), index }
     }
 
     /// A new handle on what the global holds.
     pub fn local(&self, global: &Global<W>) -> Local<'_> {
-        let _ = global;
-        self.root(W::EMPTY)
+        self.root(self.slots_of(global).borrow().values[global.index])
     }
 
     /// Makes the global hold what `value` holds.
     pub fn set_global(&self, global: &Global<W>, value: Local) {
-        let _ = (global, value);
+        self.slots_of(global).borrow_mut().values[global.index] = self.get(value);
+    }
+
+    /// The global's slots; panics if it belongs to another heap, whose pointers mean nothing here.
+    fn slots_of<'g>(&self, global: &'g Global<W>) -> &'g RefCell<GlobalSlots<W>> {
+        assert!(Rc::ptr_eq(&global.slots, &self.heap.globals), "a global of another heap");
+        &global.slots
     }
 
     /// The object's second header word. It belongs to the object model: the collector moves it with the object
     /// and never reads it. 0 in a new object.
     pub fn meta(&self, object: Local) -> u64 {
-        let _ = object;
-        0
+        self.heap.meta_of(self.object(object))
     }
 
     pub fn set_meta(&self, object: Local, meta: u64) {
-        let _ = (object, meta);
+        self.heap.header_of(self.object(object));
+        // SAFETY: `header_of` checked that the handle points at a live object; the shape word is its second word.
+        unsafe { crate::space::write(self.object(object) + 8, meta) };
     }
 
     /// Makes `to` hold what `from` holds.

@@ -20,6 +20,7 @@ use old::OldSpace;
 use space::Space;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 /// A 64-bit value the heap can store: an immediate, or a pointer to a heap object.
 ///
@@ -127,6 +128,7 @@ pub struct Heap<W: Word> {
     collect_at: Cell<usize>,
     /// Root slots. Every pointer in here is to a live object of this heap.
     roots: RefCell<Vec<W>>,
+    globals: Rc<RefCell<handles::GlobalSlots<W>>>,
     /// Open scopes; only the innermost may add roots.
     depth: Cell<usize>,
     /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
@@ -148,6 +150,7 @@ impl<W: Word> Heap<W> {
             old: RefCell::default(),
             collect_at: Cell::new(config.first_old_collection_bytes),
             roots: RefCell::new(Vec::new()),
+            globals: Rc::default(),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
             counters: Cell::new(Counters::default()),
@@ -272,13 +275,32 @@ impl<W: Word> Heap<W> {
 
     /// Root slots a collection scans: the open scopes' and the globals'.
     pub fn root_slots(&self) -> usize {
-        self.roots.borrow().len()
+        self.roots.borrow().len() + self.globals.borrow().values.len()
+    }
+
+    /// The second header word of a live object.
+    fn meta_of(&self, object: u64) -> u64 {
+        self.header_of(object);
+        // SAFETY: as in `header_of`; every object has two header words.
+        unsafe { space::read(object + 8) }
     }
 
     /// Calls `f` with the shape word of every object in the heap, dead ones included until they are collected.
     /// Panics if `f` allocates.
-    pub fn for_each_meta(&self, f: impl FnMut(u64)) {
-        let _ = f;
+    pub fn for_each_meta(&self, mut f: impl FnMut(u64)) {
+        // Held for the whole walk, so an allocation from inside `f` panics on its own borrow.
+        let (active, old) = (self.active.borrow(), self.old.borrow());
+        // The nursery is a row of objects from its start: nothing but `bump` moves its top.
+        let mut object = active.start();
+        while object < active.top() {
+            // SAFETY: `object` is the header of an object in the nursery.
+            let header = unsafe { space::read(object) };
+            // SAFETY: its second word.
+            f(unsafe { space::read(object + 8) });
+            object += (HEADER_WORDS + header_slots(header)) as u64 * 8;
+        }
+        // SAFETY: `for_each_object` passes the addresses of objects' headers.
+        old.for_each_object(|object| f(unsafe { space::read(object + 8) }));
     }
 
     /// Collects everything: a scavenge, then a mark-sweep of the old space.
@@ -306,7 +328,7 @@ impl<W: Word> Heap<W> {
     fn mark(&self) -> u64 {
         let mut found: Vec<u64> = Vec::new();
         let mut bytes = 0;
-        for root in self.roots.borrow().iter() {
+        for root in self.roots.borrow().iter().chain(self.globals.borrow().values.iter()) {
             bytes += mark_target(*root, &mut found);
         }
         while let Some(object) = found.pop() {
@@ -351,6 +373,9 @@ impl<W: Word> Heap<W> {
             promoted_bytes: 0,
         };
         for root in self.roots.borrow_mut().iter_mut() {
+            *root = pass.forward(*root);
+        }
+        for root in self.globals.borrow_mut().values.iter_mut() {
             *root = pass.forward(*root);
         }
         let mut remembered = self.remembered.take();
