@@ -93,7 +93,7 @@ const SHELF_HTML: &str = include_str!("ui/shelf.html");
 const NEW_TAB_URL: &str = "hiwave://newtab";
 /// The about page (also the new tab page), its version badge filled in.
 mod about_version;
-use about_version::about_html;
+use about_version::{about_html, settings_html};
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
 const SETTINGS_HTML: &str = include_str!("ui/settings.html");
@@ -204,6 +204,9 @@ enum UserEvent {
     RestoreFirstPage(String),
     /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over.
     SavedCookies(&'static str),
+    /// A tab the app just made goes to its URL, if it is still the one shown (a tab switch can come
+    /// first); otherwise it loads its URL when it is next shown. `window.open` and OPEN-URL.
+    NavigateTab(u64, String, NavInitiator),
     /// OPEN-URL: links from other apps, checked by `external_urls::accepted`. One opens per
     /// event, its navigation queued before the next, so each tab gets its own URL.
     OpenExternalUrls(std::collections::VecDeque<String>),
@@ -789,6 +792,10 @@ fn reconcile_tab_views(
 ) -> Arc<UnifiedContentWebView> {
     let mut views = views.borrow_mut();
     if !views.per_tab() {
+        // A form's POST waiting for a tab closed first goes with it (#2170 R2).
+        if let Ok(s) = state.lock() {
+            views.retain_posts(|tab| s.shell.get_tab(tab).is_some());
+        }
         return views.active_content();
     }
     let Ok(s) = state.lock() else {
@@ -2148,9 +2155,74 @@ fn on_navigate(
     if let Some(tab) = shown {
         views.borrow_mut().mark_loaded(tab);
     }
-    // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB).
-    views.borrow_mut().arm_open_post_for(shown, &url);
+    // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB). The tab is the
+    // shell's active one: the views' own `active_tab` is not kept with one shared view (#2170 R2).
+    let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
+    views.borrow_mut().arm_open_post_for(tab, &url);
     navigate_content(url, initiator, state, content, chrome)
+}
+
+/// WINDOW-OPEN, as the event loop handles a page's `open` request: the tab it makes, if any, and
+/// the form's POST that tab owns from here (`TabViews::note_open_request`).
+#[cfg(target_os = "macos")]
+fn on_open_request(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    opener: &webview_rustkit::RustKitView,
+    open: &rustkit_engine::OpenRequest,
+) -> Option<hiwave_core::types::TabId> {
+    let tab = open_page_tab(state, &open.url);
+    views.borrow_mut().note_open_request(opener, open, tab);
+    tab
+}
+
+/// `UserEvent::NavigateTab`: the new tab loads its URL if it is still the one shown; otherwise it
+/// loads when selected ([`on_show_selected_tab`]), its POST waiting for it.
+#[cfg(target_os = "macos")]
+fn on_navigate_tab(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    tab: u64,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) -> Option<NavOutcome> {
+    if !tab_is_shown(state, tab) {
+        info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
+        return None;
+    }
+    Some(on_navigate(views, url, initiator, state, content, chrome))
+}
+
+/// `UserEvent::ShowSelectedTab` on macOS, both modes: a tab with a live view of its own is shown
+/// as it was (MULTI-VIEW-TABS); a load of the tab takes the form's POST waiting for it.
+#[cfg(target_os = "macos")]
+fn on_show_selected_tab(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    content: &UnifiedContentWebView,
+    chrome: &impl ChromeUi,
+    id: u64,
+) {
+    let tab = hiwave_core::types::TabId(id);
+    if views.borrow().per_tab() {
+        show_selected_tab_view(state, content, chrome, id, |url| {
+            if views.borrow_mut().take_fresh(tab) {
+                views.borrow_mut().arm_open_post_for(Some(tab), url);
+                return false;
+            }
+            show_live_tab(url, state, content, chrome);
+            true
+        });
+        // Each tab's own find bar (section 4.4).
+        chrome_find_bar(chrome, views.borrow().find_state(tab));
+    } else {
+        show_selected_tab_view(state, content, chrome, id, |url| {
+            views.borrow_mut().arm_open_post_for(Some(tab), url);
+            false
+        });
+    }
 }
 
 /// `UserEvent::NewTab` as the event loop handles it: the shown tab's view loads the start page.
@@ -2174,6 +2246,8 @@ fn on_new_tab(
 /// its page in the content view, and the keyboard where Chrome puts it for
 /// that tab: a new tab page's address bar, else the page, with the bar
 /// showing the page's URL and not what was typed in another tab (#1790 R1).
+// The macOS loop uses `on_show_selected_tab`; tests drive the plain load path through this.
+#[cfg(any(test, not(target_os = "macos")))]
 fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
     show_selected_tab_view(state, content, chrome, id, |_| false);
 }
@@ -2867,6 +2941,11 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
 fn open_external_url(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core::types::TabId> {
     let url = external_urls::accepted([url]).pop_front()?;
     open_page_tab(state, &url)
+}
+
+/// Whether `tab` is the active tab: a `NavigateTab` for any other goes nowhere.
+fn tab_is_shown(state: &Arc<Mutex<AppState>>, tab: u64) -> bool {
+    state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0)) == Some(tab)
 }
 
 fn is_new_tab_url(url: &str) -> bool {
@@ -3873,6 +3952,8 @@ fn main() {
     );
 
     // Run the event loop
+    // OPEN-URL: tabs opened for other apps, app-wide (`external_urls::TabBudget`).
+    let mut external_tab_budget = external_urls::TabBudget::default();
     event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = match live_wake.get() {
             Some(at) => ControlFlow::WaitUntil(at),
@@ -4427,12 +4508,11 @@ fn main() {
                                 post = open.post.is_some(),
                                 "Open tab requested"
                             );
-                            let tab = open_page_tab(&state_for_events, &open.url);
-                            tab_views.borrow_mut().note_open_request(view, &open, tab);
-                            if tab.is_some() {
+                            let tab = on_open_request(&tab_views, &state_for_events, view, &open);
+                            if let Some(tab) = tab {
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::Navigate(open.url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, open.url, NavInitiator::Page));
                             }
                         }
                         if let Some((url, from_user)) = view.take_script_navigation() {
@@ -4537,16 +4617,28 @@ fn main() {
             Event::UserEvent(user_event) => {
                 match user_event {
                     UserEvent::OpenExternalUrls(mut urls) => {
+                        if !external_tab_budget.admit(std::time::Instant::now()) {
+                            warn!(dropped = urls.len(), "Too many links from other apps: dropped");
+                            urls.clear();
+                        }
                         if let Some(url) = urls.pop_front() {
-                            if open_external_url(&state_for_events, &url).is_some() {
+                            if let Some(tab) = open_external_url(&state_for_events, &url) {
                                 info!(url = %crate::page_url_for_log(&url), "Opening a link from another app");
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, url, NavInitiator::Page));
                             }
                         }
                         if !urls.is_empty() {
                             let _ = click_proxy.send_event(UserEvent::OpenExternalUrls(urls));
+                        }
+                    }
+                    UserEvent::NavigateTab(tab, url, initiator) => {
+                        #[cfg(target_os = "macos")]
+                        on_navigate_tab(&tab_views, tab, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        #[cfg(not(target_os = "macos"))]
+                        if tab_is_shown(&state_for_events, tab) {
+                            navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                         }
                     }
                     UserEvent::Navigate(url, initiator) => {
@@ -4573,23 +4665,8 @@ fn main() {
                         chrome_for_events.send_state("cookies", serde_json::json!(what).to_string());
                     }
                     UserEvent::ShowSelectedTab(id) => {
-                        // MULTI-VIEW-TABS: a tab with a live view of its own is
-                        // shown as it was; only a new view loads.
                         #[cfg(target_os = "macos")]
-                        if tab_views.borrow().per_tab() {
-                            show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
-                                if tab_views.borrow_mut().take_fresh(hiwave_core::types::TabId(id)) {
-                                    return false;
-                                }
-                                show_live_tab(url, &state_for_events, &content_for_events, &*chrome_for_events);
-                                true
-                            });
-                            // Each tab's own find bar (section 4.4).
-                            let views = tab_views.borrow();
-                            chrome_find_bar(&*chrome_for_events, views.find_state(hiwave_core::types::TabId(id)));
-                        } else {
-                            show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
-                        }
+                        on_show_selected_tab(&tab_views, &state_for_events, &content_for_events, &*chrome_for_events, id);
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
@@ -5222,7 +5299,7 @@ fn main() {
                                     LogicalSize::new(size.width as f64 / scale, size.height as f64 / scale).into()
                                 },
                             };
-                            let settings_webview = rustkit_panel(&settings_win, settings_rect, SETTINGS_HTML, "settings page")
+                            let settings_webview = rustkit_panel(&settings_win, settings_rect, settings_html(), "settings page")
                                 .expect("Failed to create RustKit settings view");
 
                             *settings_guard = Some((settings_win, settings_webview));
@@ -6656,9 +6733,6 @@ fn main() {
                     }
                 }
             }
-            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
-            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
-            // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::Opened { urls } => {
                 // OPEN-URL: queued, not opened here. On a cold launch this can come before the
                 // restored tab's queued navigation, which must reach the restored tab first.
@@ -6668,6 +6742,9 @@ fn main() {
                     let _ = click_proxy.send_event(UserEvent::OpenExternalUrls(accepted));
                 }
             }
+            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
+            // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
                 #[cfg(target_os = "macos")]
