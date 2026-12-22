@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-app"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "block",
  "cocoa 0.25.0",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-core"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-profile"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "aes-gcm",
  "rand 0.8.5",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shell"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "fuzzy-matcher",
  "hiwave-core",
@@ -2670,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shield"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "adblock",
  "dirs",
@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shield-intercept"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "dirs",
  "hiwave-shield",
@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-smoke"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "raw-window-handle",
  "rustkit-compositor",
@@ -2712,7 +2712,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-vault"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -5348,7 +5348,7 @@ dependencies = [
 
 [[package]]
 name = "rustkit-common"
-version = "0.1.0"
+version = "1.7.0"
 dependencies = [
  "backtrace",
  "sys-locale",
