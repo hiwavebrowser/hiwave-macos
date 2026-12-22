@@ -1105,6 +1105,8 @@ impl RustKitView {
         let url = failed.or_else(|| self.current_url.borrow().clone());
         match url {
             Some(u) => {
+                // PAGE-RECOVERY: the error page is `about:blank`; if the page fails again, its address is this.
+                *self.current_url.borrow_mut() = Some(u.clone());
                 self.load_url_blocking(&u);
                 true
             }
