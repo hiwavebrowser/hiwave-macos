@@ -32,6 +32,9 @@ pub mod menu_ids {
     pub const GO_FORWARD: &str = "go_forward";
     pub const FOCUS_URL: &str = "focus_url";
     pub const TOGGLE_INSPECTOR: &str = "toggle_inspector";
+    pub const SETTINGS: &str = "settings";
+    pub const FOCUS_MODE: &str = "focus_mode";
+    pub const SHELVE_TAB: &str = "shelve_tab";
     /// Tab > Tab 1..8 (Cmd+1..8) are `select_tab_1`..`select_tab_8`.
     pub const SELECT_TAB_PREFIX: &str = "select_tab_";
     pub const SELECT_LAST_TAB: &str = "select_last_tab";
@@ -71,6 +74,20 @@ impl MacOSPlatform {
         app_menu
             .append(&PredefinedMenuItem::about(Some("About HiWave"), None))
             .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add About: {}", e)))?;
+
+        app_menu
+            .append(&PredefinedMenuItem::separator())
+            .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add separator: {}", e)))?;
+
+        // Settings (Cmd+,), where every Mac app has it
+        app_menu
+            .append(&MenuItem::with_id(
+                menu_ids::SETTINGS,
+                "Settings…",
+                true,
+                Some(Accelerator::new(Some(Modifiers::META), Code::Comma)),
+            ))
+            .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add Settings: {}", e)))?;
 
         app_menu
             .append(&PredefinedMenuItem::separator())
@@ -182,6 +199,16 @@ impl MacOSPlatform {
             .append(&new_tab_item)
             .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add New Tab: {}", e)))?;
 
+        // Move Tab to Shelf (Cmd+Shift+S): with the page focused the chrome never hears the keys
+        file_menu
+            .append(&MenuItem::with_id(
+                menu_ids::SHELVE_TAB,
+                "Move Tab to Shelf",
+                true,
+                Some(Accelerator::new(Some(Modifiers::META | Modifiers::SHIFT), Code::KeyS)),
+            ))
+            .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add Move Tab to Shelf: {}", e)))?;
+
         // Close Tab (Cmd+W)
         let close_tab_item = MenuItem::with_id(
             menu_ids::CLOSE_TAB,
@@ -263,6 +290,16 @@ impl MacOSPlatform {
         view_menu
             .append(&sidebar_item)
             .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add Toggle Sidebar: {}", e)))?;
+
+        // Focus Mode (Cmd+Shift+F)
+        view_menu
+            .append(&MenuItem::with_id(
+                menu_ids::FOCUS_MODE,
+                "Focus Mode",
+                true,
+                Some(Accelerator::new(Some(Modifiers::META | Modifiers::SHIFT), Code::KeyF)),
+            ))
+            .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add Focus Mode: {}", e)))?;
 
         // Focus URL Bar (Cmd+L)
         let focus_url_item = MenuItem::with_id(

@@ -219,6 +219,8 @@ enum UserEvent {
     SyncWorkspaces,
     SyncDownloads,
     SyncShieldStats,
+    /// Run a script of the app's own in the chrome, and give it the keyboard if it needs it.
+    AskChrome { script: String, keyboard: bool },
     FindInPage {
         query: String,
         case_sensitive: bool,
@@ -1294,7 +1296,23 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
         // Vault is now accessed via Settings
-        "open_vault" => vec![UserEvent::OpenSettings],
+        "open_vault" | "open_settings" => vec![UserEvent::OpenSettings],
+        "toggle_inspector" => vec![UserEvent::ToggleInspector],
+        "shield_toggled" => vec![UserEvent::SyncShieldStats],
+        "workspace_created" => {
+            let id = js_string(result["workspace_id"].as_str().unwrap_or_default());
+            vec![
+                UserEvent::SyncWorkspaces,
+                UserEvent::AskChrome { script: format!("sendIpc('activate_workspace', {{ id: {id} }});"), keyboard: false },
+            ]
+        }
+        "chrome" => match result["script"].as_str() {
+            Some(script) => vec![UserEvent::AskChrome {
+                script: script.to_string(),
+                keyboard: result["keyboard"].as_bool().unwrap_or(false),
+            }],
+            None => Vec::new(),
+        },
         _ => {
             info!("Unhandled action: {}", action);
             Vec::new()
@@ -1962,7 +1980,6 @@ fn chrome_loading(chrome: &impl ChromeUi, loading: bool) {
 /// lexical declaration"): nothing in it ran, and the app's chrome closed
 /// one tab per run. The same holds for any script the app runs on the
 /// chrome: no top-level `const`/`let`/`class`.
-#[cfg(target_os = "macos")]
 const CLOSE_ACTIVE_TAB_JS: &str = "(function () { var activeTab = document.querySelector('.tab.active'); if (activeTab) { sendIpc('close_tab', { id: activeTab.dataset.id }); } })();";
 
 /// Cmd+W: ask the chrome to close its active tab (`CLOSE_ACTIVE_TAB_JS`).
@@ -2596,6 +2613,9 @@ mod page_visibility_tests {
 
 #[cfg(all(test, target_os = "macos"))]
 mod idle_page_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod palette_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod clear_cookies_tests;
@@ -6154,6 +6174,12 @@ fn main() {
                     UserEvent::EvaluateScript(script) => {
                         let _ = chrome_for_events.eval(&script);
                     }
+                    UserEvent::AskChrome { script, keyboard } => {
+                        let _ = chrome_for_events.eval(&script);
+                        if keyboard {
+                            chrome_for_events.take_keyboard();
+                        }
+                    }
                     UserEvent::EvaluateContentScript(script) => {
                         let _ = content_for_events.evaluate_script(&script);
                     }
@@ -6618,8 +6644,16 @@ fn main() {
                     chrome_for_events.take_keyboard();
                 }
                 id if id == menu_ids::COMMAND_PALETTE => {
-                    let _ = chrome_for_events.eval("openCommandPalette();");
-                    chrome_for_events.take_keyboard();
+                    let _ = proxy.send_event(UserEvent::ExpandShelf);
+                }
+                id if id == menu_ids::SETTINGS => {
+                    let _ = proxy.send_event(UserEvent::OpenSettings);
+                }
+                id if id == menu_ids::FOCUS_MODE => {
+                    let _ = chrome_for_events.eval("sendIpc('toggle_focus_mode', {});");
+                }
+                id if id == menu_ids::SHELVE_TAB => {
+                    let _ = chrome_for_events.eval("shelveActiveTab();");
                 }
                 id if id == menu_ids::HISTORY => {
                     let _ = chrome_for_events.eval("toggleHistoryPanel();");

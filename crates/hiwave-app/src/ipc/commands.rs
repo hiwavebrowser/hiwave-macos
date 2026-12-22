@@ -870,12 +870,32 @@ fn handle_search_commands(state: &Arc<Mutex<AppState>>, query: &str) -> IpcRespo
             id: cmd.id.clone(),
             label: cmd.name.clone(),
             category: format!("{:?}", cmd.category),
-            shortcut: cmd.shortcut.clone(),
+            shortcut: cmd.shortcut.as_deref().map(shortcut_label),
             score: (100 - i) as i64, // Approximate score based on ranking
         })
         .collect();
     IpcResponse::success(commands)
 }
+
+/// A shortcut as this platform writes it.
+fn shortcut_label(shortcut: &str) -> String {
+    if cfg!(target_os = "macos") {
+        shortcut.replace("Mod+", "\u{2318}").replace("Shift+", "\u{21E7}").replace("Alt+", "\u{2325}")
+    } else {
+        shortcut.replace("Mod+", "Ctrl+")
+    }
+}
+
+/// Palette commands the chrome already has a control for: its script, and whether it needs the keyboard.
+const CHROME_COMMANDS: &[(&str, &str, bool)] = &[
+    ("close_tab", crate::CLOSE_ACTIVE_TAB_JS, false),
+    ("shelve_tab", "shelveActiveTab();", false),
+    ("find", "openFindModal(); performFind('reset');", true),
+    ("history", "toggleHistoryPanel();", false),
+    ("toggle_sidebar", "toggleSidebar();", false),
+    ("focus_mode", "sendIpc('toggle_focus_mode', {});", false),
+    ("report", "sendIpc('create_tab', { url: 'hiwave://report' });", false),
+];
 
 fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     info!("Execute command: {}", id);
@@ -888,23 +908,6 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
             IpcResponse::Success { .. } => Some(serde_json::json!({ "action": "new_tab" })),
             _ => None,
         },
-        "close_tab" => {
-            // Close the active tab
-            let mut state = state.lock().unwrap();
-            if let Some(tab) = state.shell.get_active_tab() {
-                let tab_id = tab.id;
-                let _ = state.close_tab(tab_id);
-                if let Err(e) = state.save_workspace_state() {
-                    warn!("Failed to persist workspace state: {}", e);
-                }
-                Some(serde_json::json!({
-                    "action": "tab_closed",
-                    "tab_id": tab_id.0.to_string()
-                }))
-            } else {
-                None
-            }
-        }
         "new_workspace" => {
             let mut state = state.lock().unwrap();
             let ws_id = state.shell.create_workspace("New Workspace".to_string());
@@ -916,9 +919,6 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
                 "workspace_id": ws_id.0.to_string()
             }))
         }
-        "focus_mode" => Some(serde_json::json!({
-            "action": "toggle_focus_mode"
-        })),
         "reload" => Some(serde_json::json!({
             "action": "reload"
         })),
@@ -940,7 +940,12 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
         "open_vault" => Some(serde_json::json!({
             "action": "open_vault"
         })),
-        _ => None,
+        "settings" => Some(serde_json::json!({ "action": "open_settings" })),
+        "inspector" => Some(serde_json::json!({ "action": "toggle_inspector" })),
+        _ => CHROME_COMMANDS
+            .iter()
+            .find(|(command, ..)| *command == id)
+            .map(|(_, script, keyboard)| serde_json::json!({ "action": "chrome", "script": script, "keyboard": keyboard })),
     };
 
     if let Some(action) = action {

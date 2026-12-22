@@ -4833,9 +4833,9 @@
             sendIpc('get_shelf', { scope: shelfScope });
         }
 
-        // Open command palette (now just opens find modal)
+        // The command palette is the shelf's page, under the content.
         function openCommandPalette() {
-            openFindModal();
+            sendIpc('expand_shelf');
         }
 
         // Render workspaces in sidebar
@@ -7087,7 +7087,8 @@
         if (rightSidebarSearchBtn) {
             rightSidebarSearchBtn.addEventListener('click', () => {
                 toggleRightSidebar(); // Close the sidebar
-                openCommandPalette();
+                openFindModal();
+                performFind('reset');
             });
         }
 

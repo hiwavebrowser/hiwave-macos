@@ -586,40 +586,36 @@ impl CommandPalette {
         palette
     }
 
+    /// The app runs each of these by its `id` (hiwave-app's `handle_execute_command`). A shortcut is
+    /// shown as written here, with `Mod` for Cmd on macOS and Ctrl elsewhere.
     fn register_defaults(&mut self) {
-        let defaults = vec![
-            Command {
-                id: "new_tab".to_string(),
-                name: "New Tab".to_string(),
-                description: "Open a new tab".to_string(),
-                shortcut: Some("Ctrl+T".to_string()),
-                category: CommandCategory::Tab,
-            },
-            Command {
-                id: "close_tab".to_string(),
-                name: "Close Tab".to_string(),
-                description: "Close the current tab".to_string(),
-                shortcut: Some("Ctrl+W".to_string()),
-                category: CommandCategory::Tab,
-            },
-            Command {
-                id: "new_workspace".to_string(),
-                name: "New Workspace".to_string(),
-                description: "Create a new workspace".to_string(),
-                shortcut: Some("Ctrl+Shift+N".to_string()),
-                category: CommandCategory::Workspace,
-            },
-            Command {
-                id: "focus_mode".to_string(),
-                name: "Toggle Focus Mode".to_string(),
-                description: "Enable or disable focus mode".to_string(),
-                shortcut: Some("Ctrl+Shift+F".to_string()),
-                category: CommandCategory::Focus,
-            },
+        use CommandCategory::{Focus, Navigation, Settings, Tab, Workspace};
+        let defaults = [
+            ("new_tab", "New Tab", "Open a new tab", Some("Mod+T"), Tab),
+            ("close_tab", "Close Tab", "Close the current tab", Some("Mod+W"), Tab),
+            ("shelve_tab", "Move Tab to Shelf", "Close the current tab and keep it on the shelf", Some("Mod+Shift+S"), Tab),
+            ("reload", "Reload Page", "Load the page again", Some("Mod+R"), Navigation),
+            ("go_back", "Back", "Go back in this tab", Some("Mod+["), Navigation),
+            ("go_forward", "Forward", "Go forward in this tab", Some("Mod+]"), Navigation),
+            ("find", "Find on Page", "Search the page for text", Some("Mod+F"), Navigation),
+            ("history", "History", "Show or hide the visit history", None, Navigation),
+            ("new_workspace", "New Workspace", "Create a new workspace", None, Workspace),
+            ("toggle_sidebar", "Toggle Sidebar", "Show or hide the sidebar", Some("Mod+B"), Workspace),
+            ("focus_mode", "Toggle Focus Mode", "Enable or disable focus mode", Some("Mod+Shift+F"), Focus),
+            ("toggle_shield", "Toggle Shield", "Turn ad and tracker blocking on or off", None, Settings),
+            ("report", "Analytics Report", "Open the local analytics report", None, Settings),
+            ("settings", "Settings", "Open Settings", Some("Mod+,"), Settings),
+            ("inspector", "Inspector", "Show or hide the page inspector", Some("Mod+Alt+I"), Settings),
         ];
 
-        for command in defaults {
-            self.register(command);
+        for (id, name, description, shortcut, category) in defaults {
+            self.register(Command {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+                shortcut: shortcut.map(str::to_string),
+                category,
+            });
         }
     }
 
@@ -641,7 +637,7 @@ impl CommandPalette {
         // Sort by score descending
         results.sort_by(|a, b| b.0.cmp(&a.0));
 
-        results.into_iter().map(|(_, cmd)| cmd).take(10).collect()
+        results.into_iter().map(|(_, cmd)| cmd).take(20).collect()
     }
 }
 
