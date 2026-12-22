@@ -15,9 +15,14 @@ const shapes = {
   table: ["<table><tbody><tr><td>", "</td></tr></tbody></table>"],
   mixed: ["<section><div><span>", "</span></div></section>"],
   unclosed: ["<div>", ""],
+  svg: ["<svg>", "</svg>"],
+  svg_group: ["<svg><g>", "</g></svg>"],
+  svg_html: ["<svg><foreignObject><div>", "</div></foreignObject></svg>"],
+  math: ["<math>", "</math>"],
+  math_row: ["<math><mrow>", "</mrow></math>"],
 };
 const counts = { div: [100, 509, 510, 511, 512, 513, 600, 5000], span: [600], bold: [600], list: [300], table: [200],
-  mixed: [250], unclosed: [600] };
+  mixed: [250], unclosed: [600], svg: [600], svg_group: [300], svg_html: [250], math: [600], math_row: [300] };
 const cases = {};
 for (const [shape, [open, close]] of Object.entries(shapes))
   for (const n of counts[shape]) cases[`${shape}_${n}`] = { open, close, n, fragment: false };
@@ -53,6 +58,7 @@ for (const [name, c] of Object.entries(cases)) {
       text_parent_children: text ? text.parentNode.childNodes.length : -1,
       comment_parent_depth: comment ? depthOf(comment.parentElement) : -1,
       after_depth: after ? depthOf(after) : -1,
+      svg_elements: all.filter((e) => e.namespaceURI === "http://www.w3.org/2000/svg").length,
     };
   }, c);
 }
