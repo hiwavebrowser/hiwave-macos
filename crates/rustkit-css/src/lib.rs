@@ -5893,7 +5893,8 @@ mod tests {
         s.apply_webkit_box_display();
         assert_eq!(s.display, Display::InlineBlock);
 
-        // Any one of the three missing: no clamp, display untouched.
+        // Any one of the three missing: no clamp. Without `-webkit-box` the display is untouched;
+        // with it the box is the old flexbox (Chrome 148, css_alias_cases.json).
         for (webkit_box, vertical, count) in [
             (None, true, Some(2)),
             (Some(false), false, Some(2)),
@@ -5908,7 +5909,7 @@ mod tests {
             ) = (webkit_box, vertical, count);
             assert_eq!(s.line_clamp(), None);
             s.apply_webkit_box_display();
-            assert_eq!(s.display, Display::Inline);
+            assert_eq!(s.display, if webkit_box.is_none() { Display::Inline } else { Display::Flex });
         }
     }
 
