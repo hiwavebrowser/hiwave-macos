@@ -1,0 +1,306 @@
+{
+ "oracle": "",
+ "source": "Unitless calc() in line-height, em and % line-height and spacing as inherited lengths, infinity and huge lengths. Pages are synthetic; chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "line-height calc(1.25/.875)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1.25/.875)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(1.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1.5)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(1 + .5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1 + .5)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(calc(1.25/.875))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(calc(1.25/.875))}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height max(1.2, 1.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:max(1.2, 1.5)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height clamp(1, 2, 1.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:clamp(1, 2, 1.5)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(3 * 1.5 / 2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(3 * 1.5 / 2)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(-1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(-1)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(1em + 4px)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1em + 4px)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(150% - 2px)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(150% - 2px)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 1.5em",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:1.5em}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 150%",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:150%}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 2rem",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:2rem}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(1rem + 1vw)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1rem + 1vw)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 24px",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:24px}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 0",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:0}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height -1",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:-1}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height -2px",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:-2px}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height normal",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:normal}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(1px + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1px + 1)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height max(20px, 1em)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:max(20px, 1em)}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 1.5EM",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:1.5EM}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height through a variable",
+   "html": "<!doctype html><style>body{margin:0}#t{--tl:calc(1.25/.875);font-size:14px;line-height:var(--tw-leading,var(--tl))}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "a calc number inherits as a factor",
+   "html": "<!doctype html><style>body{margin:0}#p{font-size:10px;line-height:calc(3/2)} #t{font-size:30px}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 150% inherits as a length",
+   "html": "<!doctype html><style>body{margin:0}#p{font-size:10px;line-height:150%} #t{font-size:30px}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height 1.5em inherits as a length",
+   "html": "<!doctype html><style>body{margin:0}#p{font-size:10px;line-height:1.5em} #t{font-size:30px}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height calc(1em + 5px) inherits as a length",
+   "html": "<!doctype html><style>body{margin:0}#p{font-size:10px;line-height:calc(1em + 5px)} #t{font-size:30px}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height before font-size",
+   "html": "<!doctype html><style>body{margin:0}#t{line-height:150%;font-size:30px}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: normal under a set parent",
+   "html": "<!doctype html><style>body{margin:0}#p{line-height:3} #t{line-height:normal}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "the font shorthand resets line-height",
+   "html": "<!doctype html><style>body{margin:0}#p{line-height:3} #t{font:12px Arial}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\", \"font-size\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "an invalid line-height leaves it inherited",
+   "html": "<!doctype html><style>body{margin:0}#p{line-height:3;font-size:10px} #t{line-height:junk}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "line-height: initial",
+   "html": "<!doctype html><style>body{margin:0}#p{line-height:3} #t{line-height:initial}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "font with calc line-height",
+   "html": "<!doctype html><style>body{margin:0}#t{font:italic 14px/calc(1.25 / .875) Arial}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"font-size\", \"line-height\", \"font-style\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "font with a clamp size",
+   "html": "<!doctype html><style>body{margin:0}#t{font:700 clamp(10px, 1em + 2px, 40px)/1.5 Arial}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"font-size\", \"line-height\", \"font-weight\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "letter-spacing in em inherits as a length",
+   "html": "<!doctype html><style>body{margin:0}#p{font-size:40px;letter-spacing:.1em;word-spacing:.5em} #t{font-size:10px}</style><body><div id=p><div id=t>x</div></div></body>",
+   "expr": "(s=>[\"letter-spacing\", \"word-spacing\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "letter-spacing in em before font-size",
+   "html": "<!doctype html><style>body{margin:0}#t{letter-spacing:.1em;font-size:40px}</style><body><div id=t>x</div></body>",
+   "expr": "(s=>[\"letter-spacing\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "two lines at a calc line-height",
+   "html": "<!doctype html><style>body{margin:0}#t{font:14px Arial;line-height:calc(1.25/.875);width:100px}</style><body><p id=t style='margin:0'>two lines of text wrapped here</p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "max-width calc(infinity * 1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{max-width:calc(infinity * 1px);width:120px;height:9px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "width calc(infinity * 1px) under a max-width",
+   "html": "<!doctype html><style>body{margin:0}#t{width:calc(infinity * 1px);max-width:120px;height:9px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "width calc(1px * infinity) under a max-width in percent",
+   "html": "<!doctype html><style>body{margin:0}#t{width:calc(1px * infinity);max-width:50%;height:9px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "min-width calc(-infinity * 1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{min-width:calc(-infinity * 1px);width:120px;height:9px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "min-height 1e40px under a max-height is the minimum's",
+   "html": "<!doctype html><style>body{margin:0}#t{height:1e40px;max-height:30px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "min(infinity, 100px)",
+   "html": "<!doctype html><style>body{margin:0}#t{width:min(calc(infinity * 1px), 100px);height:9px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "calc(pi * 100px)",
+   "html": "<!doctype html><style>body{margin:0}#t{width:calc(pi * 100px);height:9px}</style><body><div id=t>x</div></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": ""
+  },
+  {
+   "name": "the corner of border-radius calc(infinity * 1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:calc(infinity * 1px)}</style><body><div id=t></div></body>",
+   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
+   "chrome": ""
+  },
+  {
+   "name": "the corner of border-radius 3.40282e38px",
+   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:3.40282e38px}</style><body><div id=t></div></body>",
+   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
+   "chrome": ""
+  },
+  {
+   "name": "the corner of border-radius 1e40px",
+   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:1e40px}</style><body><div id=t></div></body>",
+   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
+   "chrome": ""
+  },
+  {
+   "name": "the corner of border-radius 9999px",
+   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:9999px}</style><body><div id=t></div></body>",
+   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
+   "chrome": ""
+  },
+  {
+   "name": "the corner of border-radius calc(1px * infinity)",
+   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:calc(1px * infinity)}</style><body><div id=t></div></body>",
+   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
+   "chrome": ""
+  },
+  {
+   "name": "the corner of border-radius 0",
+   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:0}</style><body><div id=t></div></body>",
+   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
+   "chrome": ""
+  }
+ ]
+}
