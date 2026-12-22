@@ -49,10 +49,11 @@ pub enum SiteAccess {
     CrossSite,
 }
 
-/// The URL whose site a document's is: a `blob:` document's is its creator's.
+/// The URL whose site a document's is: a `blob:` document's is its creator's. A `blob:` in a `blob:` has none,
+/// without looking further in.
 fn site_url(url: &Url) -> Option<Url> {
     let url = if url.scheme() == "blob" { Url::parse(url.path()).ok()? } else { url.clone() };
-    url.origin().is_tuple().then_some(url)
+    (url.scheme() != "blob" && url.origin().is_tuple()).then_some(url)
 }
 
 fn one_site(a: &Url, b: &Url) -> bool {
