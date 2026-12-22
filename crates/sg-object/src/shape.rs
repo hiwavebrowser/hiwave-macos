@@ -8,6 +8,10 @@ use std::rc::Rc;
 /// The most keys a shape can have; an object with more is a dictionary.
 pub const MAX_PROPERTIES: u32 = 1024;
 
+/// Steps that are not additions (new attributes, another prototype, no more keys, sealing) that a shape can be
+/// away from its root. The next such step answers with a dictionary.
+pub const MAX_CHANGES: u32 = 32;
+
 /// One shape of one `ShapeTable`. An id is used again only after `ShapeTable::sweep` has reported it dead. Two objects
 /// with one id have the same keys, slots, attributes, prototype and class, unless the id is a dictionary's
 /// (`ShapeTable::is_dictionary`), which belongs to one object and changes with it.

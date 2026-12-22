@@ -1,6 +1,8 @@
 //! The shape table's rules. Run with `cargo test -p sg-object`.
 
-use sg_object::{Added, Attributes, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_PROPERTIES};
+use sg_object::{
+    Added, Attributes, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_CHANGES, MAX_PROPERTIES,
+};
 use std::collections::HashMap;
 
 const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 4, reserved: 0 };
@@ -183,6 +185,85 @@ fn misuse_panics() {
     assert!(panics(&mut |t| _ = t.add(one, PropertyKey::index(0).unwrap(), DATA)), "an array index");
     assert!(panics(&mut |t| _ = t.reconfigure(one, key(2), DATA)), "a key it does not have");
     assert!(panics(&mut |t| _ = t.remove(one, key(2))), "a key it does not have");
+    // `WRITABLE` says nothing of an accessor, so no property is both.
+    let both = Attributes::ACCESSOR.with(Attributes::WRITABLE);
+    assert!(panics(&mut |t| _ = t.add(one, key(2), both)), "a writable accessor");
+    assert!(panics(&mut |t| _ = t.reconfigure(one, key(1), both)), "a writable accessor");
+    let own = table.to_dictionary(one);
+    let mut panics = |f: &mut dyn FnMut(&mut ShapeTable)| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut table))).is_err()
+    };
+    assert!(panics(&mut |t| _ = t.add(own, key(2), both)), "a writable accessor in a dictionary");
+    assert!(panics(&mut |t| _ = t.reconfigure(own, key(1), both)), "a writable accessor in a dictionary");
+}
+
+/// One object that changes an attribute back and forth, or its prototype, would otherwise get a new shape each
+/// time, each with its own copy of the keys, and a sweep frees none of them: each is an ancestor of the live one.
+#[test]
+fn steps_that_are_not_additions_end_in_a_dictionary() {
+    let turns: [(&str, fn(&mut ShapeTable, ShapeId, u32) -> ShapeId); 4] = [
+        ("attributes", |t, shape, turn| t.reconfigure(shape, key(5), [READ_ONLY, DATA][turn as usize % 2])),
+        ("prototypes", |t, shape, turn| t.set_proto(shape, Some(ProtoId(1 + turn % 2)))),
+        ("both", |t, shape, turn| match turn % 3 {
+            0 => t.reconfigure(shape, key(turn % 100), [READ_ONLY, DATA][turn as usize / 300 % 2]),
+            1 => t.set_proto(shape, Some(ProtoId(turn))),
+            _ => t.prevent_extensions(shape),
+        }),
+        ("sealing", |t, shape, turn| match turn % 2 {
+            0 => t.reconfigure(shape, key(5), Attributes::WRITABLE),
+            _ => t.set_integrity(shape, turn % 4 == 1),
+        }),
+    ];
+    for (what, turn) in turns {
+        let mut table = ShapeTable::new();
+        let root = table.root(PLAIN);
+        let full = grow(&mut table, root, 0..100);
+        let (before, slots) = (table.len(), properties(&table, full));
+        let mut shape = full;
+        for n in 0..10_000 {
+            let was = (table.is_dictionary(shape), shape);
+            shape = turn(&mut table, shape, n);
+            // Once a dictionary, it is changed in place.
+            assert!(!was.0 || shape == was.1, "{what}");
+        }
+        assert!(table.is_dictionary(shape), "{what}");
+        assert!(table.len() <= before + MAX_CHANGES as usize + 1, "{what}: {} shapes from {before}", table.len());
+        // Every property is where it was, and the shape the object started from is as it was.
+        let now = properties(&table, shape);
+        assert!(now.iter().zip(&slots).all(|(now, was)| (now.0, now.1) == (was.0, was.1)), "{what}");
+        assert_eq!((properties(&table, full), table.is_dictionary(full)), (slots, false), "{what}");
+        // With only the dictionary alive, a sweep frees everything else that the turns made.
+        table.sweep(|id| id == shape);
+        assert_eq!(table.len(), 1, "{what}");
+    }
+}
+
+/// The steps before the limit are shared like any others: objects that change the same way have one shape.
+#[test]
+fn up_to_the_limit_changes_are_shared_and_additions_do_not_count() {
+    let mut table = ShapeTable::new();
+    let root = table.root(PLAIN);
+    let walk = |table: &mut ShapeTable| {
+        let mut shape = grow(table, root, 0..4);
+        for n in 0..MAX_CHANGES {
+            shape = table.reconfigure(shape, key(n % 4), [READ_ONLY, DATA][(n / 4 % 2) as usize]);
+            // An addition after every change: 32 changes and 36 additions.
+            shape = table.add(shape, key(100 + n), DATA).unwrap().to;
+        }
+        shape
+    };
+    let (a, b) = (walk(&mut table), walk(&mut table));
+    assert!(a == b && !table.is_dictionary(a));
+    // More keys are still more shapes of the same line, shared.
+    let (longer, again) = (grow(&mut table, a, [500, 501]), grow(&mut table, b, [500, 501]));
+    assert!(longer == again && !table.is_dictionary(longer));
+    // The next change gives each object a dictionary of its own.
+    let (own, other) = (table.set_proto(longer, Some(ProtoId(9))), table.set_proto(again, Some(ProtoId(9))));
+    assert!(own != other && table.is_dictionary(own) && table.is_dictionary(other));
+    assert_eq!((table.proto(own), table.proto(longer)), (Some(ProtoId(9)), None));
+    // A change that changes nothing is no step, at the limit as before it.
+    assert_eq!(table.set_proto(longer, None), longer);
+    assert_eq!(table.reconfigure(longer, key(500), DATA), longer);
 }
 
 /// What an object really has, kept beside its shape.

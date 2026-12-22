@@ -3,6 +3,7 @@
 use sg_heap::{Config, Heap, Local, Scope};
 use sg_object::{
     Attributes, DefineError, Deleted, Objects, PropertyKey, ProtoId, Root, SlotIndex, KIND_OBJECT, KIND_STORE,
+    MAX_CHANGES,
 };
 use sg_value::Value;
 
@@ -517,4 +518,57 @@ fn a_sweep_frees_a_dead_objects_dictionary() {
     assert_eq!(objects.shape(&scope, again), objects.shape(&scope, plain));
     set(&objects, &scope, again, 5, 5);
     assert_eq!(get(&objects, &scope, kept, 5), None);
+}
+
+/// The bound on steps that are not additions, seen from an object: it gets a dictionary of its own, keeps every
+/// value, and the objects it shared a shape with are not touched.
+#[test]
+fn an_object_that_keeps_changing_gets_a_dictionary_and_the_others_keep_their_shape() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let make = || {
+        let object = objects.create(&scope, PLAIN).unwrap();
+        (1..=6).for_each(|k| set(&objects, &scope, object, k, k));
+        object
+    };
+    let (busy, still) = (make(), make());
+    let shared = objects.shape(&scope, still);
+    assert_eq!(objects.shape(&scope, busy), shared);
+    let protos = [prototype(&objects, &scope), prototype(&objects, &scope)];
+    let before = objects.shapes().len();
+    for turn in 0..200 {
+        let inner = scope.child();
+        let attributes = [READ_ONLY, DATA][turn as usize % 2];
+        objects.define_own(&inner, busy, key(3), attributes, inner.immediate(int(turn))).unwrap();
+        assert!(objects.set_proto(&inner, busy, Some(protos[turn as usize % 2])));
+    }
+    let own = objects.shape(&scope, busy);
+    assert!(objects.shapes().is_dictionary(own));
+    assert!(objects.shapes().len() <= before + MAX_CHANGES as usize + 1, "{} from {before}", objects.shapes().len());
+    assert_eq!(objects.shapes().proto(own), Some(protos[1]));
+    assert_eq!(objects.shapes().lookup(own, key(3)).unwrap().attributes, DATA);
+    let values = |object| [1, 2, 3, 4, 5, 6].map(|k| get(&objects, &scope, object, k).unwrap());
+    assert_eq!(values(busy), [1, 2, 199, 4, 5, 6].map(int));
+    assert_eq!((objects.shape(&scope, still), values(still)), (shared, [1, 2, 3, 4, 5, 6].map(int)));
+    assert_eq!(objects.shapes().proto(shared), None);
+    // It goes on as any dictionary does.
+    set(&objects, &scope, busy, 7, 7);
+    assert_eq!(objects.delete_own(&scope, busy, key(1)), Deleted::Removed);
+    objects.prevent_extensions(&scope, busy);
+    assert_eq!(objects.shape(&scope, busy), own);
+    assert_eq!((get(&objects, &scope, busy, 7), get(&objects, &scope, busy, 1)), (Some(int(7)), None));
+    // After a collection the dictionary is still the object's and the steps on the way to it are gone.
+    objects.collect(&scope);
+    assert_eq!(objects.shapes().len(), before + 1);
+    assert_eq!((values(still), get(&objects, &scope, busy, 3)), ([1, 2, 3, 4, 5, 6].map(int), Some(int(199))));
+}
+
+#[test]
+#[should_panic(expected = "accessor is not writable")]
+fn an_element_cannot_be_a_writable_accessor() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let object = objects.create(&scope, PLAIN).unwrap();
+    let both = Attributes::ACCESSOR.with(Attributes::WRITABLE);
+    _ = objects.define_index(&scope, object, 0, both, scope.immediate(int(1)));
 }
