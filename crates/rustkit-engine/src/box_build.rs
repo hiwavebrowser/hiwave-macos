@@ -1566,7 +1566,7 @@ impl layout_ctx::LayoutCtx {
                 layout_box
                     .children
                     .retain(|c| !matches!(&c.box_type, BoxType::Text(t) if t.is_empty()));
-                Self::wrap_item_text(&mut layout_box);
+                Engine::wrap_item_text(&mut layout_box);
 
                 // CSS 2.1 §17.2.1: anonymous rows, cells and tables around
                 // misparented table boxes among this element's children
