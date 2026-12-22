@@ -39,6 +39,7 @@ from store import Store  # noqa: E402
 
 PARTS = 10
 PARALLEL = 3
+KEEP_FRAMES = False   # a trial (--limit) keeps every frame beside Chrome's, to be looked at
 KEEP_NIGHTS = 14
 JOB = """#!/bin/bash
 # the nightly site and task measurement (queued by scripts/gate/nightly_sites.py)
@@ -136,8 +137,9 @@ def hiwave(binary: Path, url: str, d: Path, chrome: dict) -> dict:
         out["readable"] = len(chrome["words"] & got) / len(chrome["words"]) >= board.READABLE_MIN
     if not loads:
         out["cause"] = cause(res, scripts, why)
-    frame.unlink(missing_ok=True)   # 3 MB a site
-    dl.unlink(missing_ok=True)
+    if not KEEP_FRAMES:
+        frame.unlink(missing_ok=True)   # 3 MB a site
+        dl.unlink(missing_ok=True)
     return out
 
 
@@ -254,6 +256,8 @@ def baseline_line(home: Path) -> str:
 
 
 def run(a) -> int:
+    global KEEP_FRAMES
+    KEEP_FRAMES = a.limit is not None
     store = Store()
     os.environ.setdefault("PARITY_CHROME_PATH", str(store.chrome))
     home = state_dir() / "nightly"
@@ -290,7 +294,8 @@ def run(a) -> int:
     shutil.copy2(binary, last)
     if tk:
         tp.write_text(json.dumps({t["id"]: t["hiwave"].get("pass") is True for t in tk}))
-    shutil.rmtree(out / "sites", ignore_errors=True)
+    if not KEEP_FRAMES:
+        shutil.rmtree(out / "sites", ignore_errors=True)
     binary.unlink()
     for old in sorted(p for p in home.iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\d", p.name))[:-KEEP_NIGHTS]:
         shutil.rmtree(old)
