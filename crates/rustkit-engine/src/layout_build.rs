@@ -137,6 +137,10 @@ impl Engine {
         }
         let (mut out, mut run) = (Vec::new(), Vec::new());
         for child in std::mem::take(&mut parent.children) {
+            // White space alone makes no box in a flexbox, so none between two spans here.
+            if matches!(&child.box_type, BoxType::Text(t) if t.trim_matches([' ', '\t', '\n', '\r']).is_empty()) {
+                continue;
+            }
             if inline(&child) {
                 run.push(child);
             } else {
