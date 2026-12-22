@@ -4796,6 +4796,9 @@ pub struct FontLoader {
     failed: RwLock<std::collections::HashSet<FontCacheKey>>,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
+    /// Each partition's `@font-face` rules by their place in its document's sheets, and a version
+    /// that moves when any of them does.
+    rule_order: RwLock<(u64, HashMap<TopLevelSite, HashMap<FontCacheKey, usize>>)>,
 }
 
 /// The bytes of one fetched face plus the descriptors its rule declared.
@@ -4806,9 +4809,6 @@ struct LoadedFont {
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
-    /// When it was filed: the engine files faces in declaration order, and where two faces of a
-    /// family cover one character the later rule wins.
-    order: u64,
 }
 
 impl FontLoader {
@@ -4818,7 +4818,23 @@ impl FontLoader {
             loaded: RwLock::new(HashMap::new()),
             failed: RwLock::new(std::collections::HashSet::new()),
             pending: RwLock::new(Vec::new()),
+            rule_order: RwLock::default(),
         }
+    }
+
+    /// The faces `partition`'s document declares, in the order its sheets do.
+    pub fn set_rule_order(&self, partition: &TopLevelSite, keys: Vec<FontCacheKey>) {
+        let places: HashMap<FontCacheKey, usize> = keys.into_iter().enumerate().map(|(i, k)| (k, i)).collect();
+        let mut order = self.rule_order.write().unwrap();
+        if order.1.get(partition) != Some(&places) {
+            order.0 += 1;
+            order.1.insert(partition.clone(), places);
+        }
+    }
+
+    /// Changes whenever [`Self::set_rule_order`] changed an order.
+    pub fn rule_order_version(&self) -> u64 {
+        self.rule_order.read().unwrap().0
     }
 
     /// Queue a `@font-face` rule for loading in a given partition.
@@ -4856,10 +4872,6 @@ impl FontLoader {
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
-            order: {
-                static FILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                FILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            },
         };
         self.failed.write().unwrap().remove(&key);
         self.loaded.write().unwrap().insert(key, entry);
@@ -4889,8 +4901,16 @@ impl FontLoader {
             .iter()
             .filter(|(k, _)| k.partition == *partition)
             .collect();
-        // Declaration order, the same across relayouts (HashMap order is neither).
-        faces.sort_by_key(|(_, f)| f.order);
+        // The rules' own order, whatever order their files arrived in; a face no rule names (another
+        // document's) first. Where two faces of a family cover one character the later rule wins.
+        // Ties go by identity: HashMap order would move the set between relayouts.
+        let order = self.rule_order.read().unwrap();
+        let places = order.1.get(partition);
+        let place = |key: &FontCacheKey| places.and_then(|p| p.get(key).copied()).map_or(0, |i| i + 1);
+        faces.sort_by(|(a, _), (b, _)| {
+            (place(a), &a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(place(b), &b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
+        });
         faces
             .into_iter()
             .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
@@ -5677,7 +5697,17 @@ mod tests {
             loader.insert_loaded(FontCacheKey::new(site.clone(), &face(name, "/x.ttf")), vec![]);
         }
         let names: Vec<String> = loader.faces_for(&site).into_iter().map(|f| f.family).collect();
-        assert_eq!(names, vec!["Zeta", "Alpha", "Mid"], "declaration order: a later rule wins an overlap");
+        assert_eq!(names, vec!["Alpha", "Mid", "Zeta"]);
+        // The sheet's order, not the order the files arrived in.
+        let keys = ["Mid", "Zeta", "Alpha"].map(|n| FontCacheKey::new(site.clone(), &face(n, "/x.ttf")));
+        let before = loader.rule_order_version();
+        loader.set_rule_order(&site, keys.to_vec());
+        let names = || loader.faces_for(&site).into_iter().map(|f| f.family).collect::<Vec<_>>();
+        assert_eq!(names(), vec!["Mid", "Zeta", "Alpha"]);
+        let after = loader.rule_order_version();
+        assert_ne!(after, before, "the installed set's tag moves with it");
+        loader.set_rule_order(&site, keys.to_vec());
+        assert_eq!(loader.rule_order_version(), after, "the same order again is no change");
     }
 
     #[test]
