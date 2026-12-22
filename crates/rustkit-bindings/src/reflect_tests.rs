@@ -139,14 +139,19 @@ fn existing_members_are_not_overridden() {
     assert_eq!(ev(&b, "[document.getElementById('a').href, document.getElementById('s').src].join()"), "https://example.test/p,https://example.test/app.js");
 }
 
-/// `form.method` from script (Chrome 148): the attribute, any keyword read back in lower case, `get` for the rest.
+/// The submission attributes of forms, buttons and inputs set by script, as in Chrome 148
+/// (tools/parity_oracle/form_reflect_cases.json).
 #[test]
-fn a_forms_method_can_be_set() {
-    let b = bound();
-    assert_eq!(
-        ev(&b, "var n = document.createElement('form'), r = [n.method]; \
-                ['post', 'POST', 'dialog', 'x', ''].forEach(function (v) { n.method = v; r.push(n.getAttribute('method') + '>' + n.method); }); \
-                (function () { 'use strict'; n.method = 'post'; })(); r.push(n.method); r.join(' ')"),
-        "get post>post POST>post dialog>dialog x>get >get post"
-    );
+fn the_submission_attributes_can_be_set_by_script() {
+    let case: serde_json::Value = serde_json::from_str(include_str!("../../../tools/parity_oracle/form_reflect_cases.json")).unwrap();
+    let lines = |key: &str| case[key].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    b.set_location(&url::Url::parse("http://127.0.0.1/").unwrap()).unwrap();
+    let got = ev(&b, &lines("read").join("\n"));
+    let got: Vec<&str> = got.split('\n').collect();
+    let want: Vec<String> = lines("expect").iter().map(|l| l.replace(":PORT", "")).collect();
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    let wrong: Vec<String> = want.iter().zip(&got).filter(|(w, g)| w != *g).map(|(w, g)| format!("Chrome {w}\nours   {g}")).collect();
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
