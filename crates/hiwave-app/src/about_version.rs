@@ -31,10 +31,19 @@ pub(crate) fn label(version: &str, commit: Option<&str>) -> String {
 /// captured with; the app never shows it.
 const SETTINGS_BADGE: &str = "HiWave v0.1.0";
 
+/// Settings nothing reads yet: there is one theme, and no weekly report is made. Their rows stay in
+/// settings.html, which its Chrome baseline was captured with, and are not shown.
+const HIDE_UNCONNECTED: &str = "<script>['theme', 'analyticsWeeklyReport', 'analyticsReportDay'].forEach(function (id) { \
+     document.getElementById(id).closest('.setting-row').style.display = 'none'; });</script>";
+
 /// The Settings page with the version that runs in its footer.
 pub(crate) fn settings_html() -> &'static str {
     static PAGE: LazyLock<String> =
-        LazyLock::new(|| crate::SETTINGS_HTML.replace(SETTINGS_BADGE, &format!("HiWave {}", label(env!("CARGO_PKG_VERSION"), build_commit()))));
+        LazyLock::new(|| {
+            crate::SETTINGS_HTML
+                .replace(SETTINGS_BADGE, &format!("HiWave {}", label(env!("CARGO_PKG_VERSION"), build_commit())))
+                .replace("</body>", &format!("{HIDE_UNCONNECTED}</body>"))
+        });
     PAGE.as_str()
 }
 

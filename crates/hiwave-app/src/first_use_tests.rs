@@ -80,4 +80,13 @@ fn settings_names_the_version_that_runs() {
     let page = crate::about_version::settings_html();
     assert!(page.contains(&format!("HiWave v{}", env!("CARGO_PKG_VERSION"))));
     assert!(!page.contains("v0.1.0"));
+
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds::new(0, 0, 720, 680)).expect("view");
+    engine.load_html(view, page).expect("settings");
+    let shown = engine
+        .execute_script(view, "['theme', 'analyticsWeeklyReport', 'analyticsReportDay', 'newTabUrl'].map(function (id) { \
+            return document.getElementById(id).getBoundingClientRect().height > 0; }).join()")
+        .expect("script");
+    assert!(shown.contains("false,false,false,true"), "a setting nothing reads is hidden: {shown}");
 }
