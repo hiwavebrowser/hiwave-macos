@@ -124,6 +124,11 @@ impl Interpolation {
         Some(Interpolation { space, method })
     }
 
+    /// Whether the space is a polar one.
+    pub fn has_hue(&self) -> bool {
+        self.space.hue_index().is_some()
+    }
+
     /// Whether this is what the painter does by itself.
     pub fn is_srgb(&self) -> bool {
         self.space == Space::Srgb

@@ -45,8 +45,9 @@ pub(crate) fn parse_gradient(value: &str) -> Option<rustkit_css::Gradient> {
 /// that the colours between the declared ones follow `how`.
 fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interpolation) -> rustkit_css::Gradient {
     use rustkit_css::{ColorStop, StopPosition};
-    /// Pieces per pair of stops: enough that a full turn of hue is smooth.
-    const PIECES: usize = 32;
+    // Pieces per pair of stops. A hue turns a corner every 60 degrees, and a
+    // piece that spans one cuts it off.
+    let pieces: usize = if how.has_hue() { 128 } else { 32 };
     let stops = match &mut gradient {
         rustkit_css::Gradient::Linear(g) => &mut g.stops,
         rustkit_css::Gradient::Radial(g) => &mut g.stops,
@@ -81,7 +82,7 @@ fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interp
             stop.position = place.map(StopPosition::Percent);
         }
     }
-    let mut out = Vec::with_capacity(stops.len() * PIECES);
+    let mut out = Vec::with_capacity(stops.len() * pieces);
     for pair in stops.windows(2) {
         let (a, b) = (&pair[0], &pair[1]);
         out.push(a.clone());
@@ -96,10 +97,10 @@ fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interp
             // pair stays joined in sRGB.
             _ => None,
         };
-        for i in 1..PIECES {
+        for i in 1..pieces {
             // Closer together at the ends, where a dark channel leaves zero
             // steeply.
-            let t = (1.0 - (std::f32::consts::PI * i as f32 / PIECES as f32).cos()) / 2.0;
+            let t = (1.0 - (std::f32::consts::PI * i as f32 / pieces as f32).cos()) / 2.0;
             if let Some(position) = between(t) {
                 out.push(ColorStop { color: how.mix(a.color, b.color, t as f64), position: Some(position) });
             }
