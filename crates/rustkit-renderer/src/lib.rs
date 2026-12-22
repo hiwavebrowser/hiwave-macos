@@ -6839,6 +6839,12 @@ impl Renderer {
         self.upload_image(&mask_texture_key(url), width, height, &mask_alpha_rgba(rgba_data))
     }
 
+    /// How many textures the image cache holds, and their bytes.
+    pub fn uploaded_images(&self) -> (usize, usize) {
+        let textures = &self.texture_cache.textures;
+        (textures.len(), textures.values().map(|t| t.texture.width() as usize * t.texture.height() as usize * 4).sum())
+    }
+
     /// Whether the mask texture for `url` is uploaded.
     pub fn has_mask_image(&self, url: &str) -> bool {
         self.texture_cache.contains(&mask_texture_key(url))
@@ -6853,12 +6859,6 @@ impl Renderer {
     pub fn remove_image(&mut self, url: &str) {
         self.texture_cache.remove(url);
         self.forget_canvases(|k| k != url);
-    }
-
-    /// How many textures the image cache holds, and their bytes.
-    pub fn uploaded_images(&self) -> (usize, usize) {
-        let textures = &self.texture_cache.textures;
-        (textures.len(), textures.values().map(|t| t.texture.width() as usize * t.texture.height() as usize * 4).sum())
     }
 
     /// Drop the uploaded images whose key `keep` rejects.
