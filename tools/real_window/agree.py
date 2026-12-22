@@ -451,7 +451,13 @@ class Agree(driver.Driver):
         to = "http://127.0.0.1:9/bravo.html" if q.get("fail") == "refused" else u("bravo", host=host, **q)
         if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}))):
             # A page that fails or is empty: an error page, a blank one or what came of it, but never the old page.
-            self.watch(c, "go", self.click_page, ("blank", "bravo") if q.get("empty") or q.get("fail") else "bravo")
+            odd = q.get("empty") or q.get("fail")
+            out = self.watch(c, "go", self.click_page, ("blank", "bravo") if odd else "bravo")
+            if odd:     # what stands there in the end, in words, and whether Back leaves it
+                self.capture(c, "end")
+                r = subprocess.run([str(self.ocr), str(self.out / (c + ".end.png"))], capture_output=True, text=True)
+                out["end_words"] = [w["t"] for w in json.loads(r.stdout.splitlines()[0])["words"]][:30]
+                self.watch(c, "back", self.back, "alpha")
 
     def heard(self, path, since):
         return [at for at, what in list(self.pages.log) if what == path and at >= since]
