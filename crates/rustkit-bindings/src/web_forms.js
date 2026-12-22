@@ -415,17 +415,15 @@
     getter(Form, 'elements', function () { return collection(listedOf(this)); });
     getter(Form, 'length', function () { return listedOf(this).length; });
     reflectBool(Form, 'noValidate', 'novalidate');
-    // Statically validate constraints: every invalid control gets its
-    // `invalid` event, so no short-circuit.
-    function validate(form) {
-        var ok = listedOf(form).reduce(function (ok, el) {
-            return (typeof el.checkValidity === 'function' ? el.checkValidity() : true) && ok;
-        }, true);
+    // Statically validate constraints: every invalid control gets its `invalid` event, so no short-circuit.
+    // With `report`, the first one no listener answered for is focused and shows its message.
+    function validate(form, report) {
+        var own = __rk.validity.check(listedOf(form), report);
         // Form-associated custom elements are listed too (web_components.js).
-        return (__rk.customForm ? __rk.customForm.checkValidity(form) : true) && ok;
+        return (__rk.customForm ? __rk.customForm.report(form, report && !own.shown) : true) && own.ok;
     }
-    Form.checkValidity = function () { return validate(this); };
-    Form.reportValidity = Form.checkValidity;
+    Form.checkValidity = function () { return validate(this, false); };
+    Form.reportValidity = function () { return validate(this, true); };
     function isSubmitButton(el) {
         if (!el || typeof el.localName !== 'string') return false;
         if (el.localName === 'button') return el.type === 'submit';
@@ -442,7 +440,7 @@
     function submit(form, submitter) {
         if (!form.isConnected) return;
         var noValidate = form.noValidate || (submitter !== null && submitter.hasAttribute('formnovalidate'));
-        if (!noValidate && !validate(form)) return;
+        if (!noValidate && !validate(form, true)) return;
         // The engine's event (trusted, as Chrome's is whoever asked for the
         // submission), dispatched as the engine dispatches.
         var e = __rk.make('Event', 'submit', { bubbles: true, cancelable: true });
@@ -560,6 +558,17 @@
         if (v === null) return '';
         try { return new g.URL(v, g.location.href).href; } catch (e) { return v; }
     }, function (v) { this.setAttribute('src', v); });
+
+    // For web_validity.js.
+    __rk.formState = {
+        checked: isChecked,
+        radios: radioGroup,
+        options: optionsOf,
+        selected: function (option, select) {
+            var s = states(select, false);
+            return !!s.v[s.opts.indexOf(option)];
+        }
+    };
 
     // ---- named constructors (HTML §4.8.3, §4.10.10). The made elements
     // are ordinary ones: `src` goes through the img element's attribute.

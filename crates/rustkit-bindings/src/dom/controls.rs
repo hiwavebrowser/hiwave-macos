@@ -47,10 +47,12 @@ pub(super) fn control_value(host: &mut DomHost, args: &[JsValue]) -> (JsValue, D
                 v.chars().filter(|c| !matches!(c, '\r' | '\n')).collect()
             };
             host.values.insert(raw, v.clone());
+            host.user_edited.remove(&raw);
             v
         }
         Some(JsValue::Null) => {
             host.values.remove(&raw);
+            host.user_edited.remove(&raw);
             default()
         }
         _ => {

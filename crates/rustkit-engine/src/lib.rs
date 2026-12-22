@@ -140,6 +140,7 @@ mod select_popup_engine;
 #[cfg(test)]
 #[path = "tests/select_popup_engine_tests.rs"]
 mod select_popup_engine_tests;
+mod validity_bubble;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/validity_bubble_tests.rs"]
 mod validity_bubble_tests;
@@ -2631,6 +2632,7 @@ impl ViewState {
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
         self.lay.select_popup.borrow_mut().take();
+        self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
         self.lay.select_popup_opening_press.set(false);
         self.lay.element_scrolls.borrow_mut().clear();

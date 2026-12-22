@@ -289,6 +289,16 @@ pub enum BindingError {
     InvalidArgument(String),
 }
 
+/// A control that must show its validation message ([`DomBindings::take_validity_report`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidityReport {
+    /// The control's raw NodeId.
+    pub node: usize,
+    pub message: String,
+    /// Its `title`, when what it breaks is its `pattern`; else empty.
+    pub hint: String,
+}
+
 /// An external classic script that script inserted
 /// ([`DomBindings::take_inserted_scripts`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2896,6 +2906,9 @@ impl DomBindings {
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
         web_scroll::install(&mut *runtime, &scroll, &dom_host, &dirty)?;
+        // Constraint validation: validity, checkValidity, reportValidity (web_validity.js); needs web_forms.js
+        // and scrollIntoView.
+        runtime.install_with_host(include_str!("web_validity.js"))?;
         // canvas.getContext('2d'), CanvasRenderingContext2D and canvas.width/height,
         // recorded by rustkit-canvas for the engine to paint (web_canvas.js).
         let canvases = web_canvas::SharedCanvases::default();
@@ -3252,6 +3265,21 @@ impl DomBindings {
     /// a control from these, when it flushes `take_dirty`.
     pub fn take_checked_writes(&self) -> Vec<(usize, Option<bool>)> {
         self.dom_host.borrow_mut().take_checked_writes()
+    }
+
+    /// The control `reportValidity()` or a stopped submission focused last since the last call, with the
+    /// message to show at it.
+    pub fn take_validity_report(&self) -> Option<ValidityReport> {
+        self.dom_host.borrow_mut().take_validity_report()
+    }
+
+    /// The message the control `node` would show now: empty once it is valid.
+    pub fn validation_message(&self, node: usize) -> String {
+        let source = format!("return __rk.validationMessage({node});");
+        match self.runtime.borrow_mut().evaluate_host_turn(&source, &[]) {
+            Ok(JsValue::String(message)) => message,
+            _ => String::new(),
+        }
     }
 
     /// The forms whose `submit` event ran uncancelled since the last call,

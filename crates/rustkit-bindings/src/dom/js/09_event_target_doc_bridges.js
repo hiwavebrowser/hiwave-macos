@@ -918,6 +918,21 @@
         setImplicitSubmit: function (f) { implicitSubmit = f; },
         setPickOption: function (f) { pickOption = f; }
     };
+    // For web_validity.js, which deletes it.
+    g.__rkValidityInternals = {
+        dispatch: function (target, event) { return dispatchTo(target, event); },
+        value: function (el) { return controlValue(el); },
+        // Whether the user's typing, not script or the markup, last made the control's value.
+        userEdited: function (el) {
+            var s = currentSlot(el);
+            return !!s && N.userEdited(s.gen, s.id) === true;
+        },
+        // Show `message`, and `hint` under it, at the control.
+        report: function (el, message, hint) {
+            var s = currentSlot(el);
+            if (s) N.reportValidity(s.gen, s.id, String(message), String(hint || ''));
+        }
+    };
     // window.stop(): drops the navigations script has asked for and stops the load (the engine
     // takes the flag). The script goes on running. Defined over web_platform.js's no-op.
     Object.defineProperty(g, 'stop', { value: function stop() {

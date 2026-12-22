@@ -99,6 +99,15 @@ pub(crate) fn viewport_rect_of(root: &LayoutBox, node: usize, window_scroll: (f3
     Some(if fixed { (b, r) } else { (b, Rect::new(r.x - window_scroll.0, r.y - window_scroll.1, r.width, r.height)) })
 }
 
+/// What is drawn over the page: the validation message, then an open drop-down.
+fn overlay_commands(view: &ViewState) -> Vec<rustkit_layout::DisplayCommand> {
+    let mut commands = Engine::validity_bubble_commands(view);
+    if let Some(popup) = view.lay.select_popup.borrow().as_ref() {
+        commands.extend(popup.commands());
+    }
+    commands
+}
+
 impl Engine {
     /// Whether a drop-down is open in the view.
     pub fn select_popup_open(&self, id: EngineViewId) -> bool {
@@ -288,7 +297,7 @@ impl Engine {
         let painted = view.lay.select_popup_painted.get();
         let keep = list.commands.len().saturating_sub(painted);
         list.commands.truncate(keep);
-        let commands = view.lay.select_popup.borrow().as_ref().map(SelectPopup::commands).unwrap_or_default();
+        let commands = overlay_commands(view);
         view.lay.select_popup_painted.set(commands.len());
         list.commands.extend(commands);
         view.display_list = Some(Arc::new(list));
@@ -305,7 +314,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return;
         };
-        let commands = view.lay.select_popup.borrow().as_ref().map(SelectPopup::commands).unwrap_or_default();
+        let commands = overlay_commands(view);
         view.lay.select_popup_painted.set(commands.len());
         list.commands.extend(commands);
     }

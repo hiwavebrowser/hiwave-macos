@@ -175,6 +175,7 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let laid = self.flush_script_dom_writes_and_follow(id, trigger);
         self.drop_forced_tree(id);
+        self.follow_validity_report(id);
         laid
     }
 

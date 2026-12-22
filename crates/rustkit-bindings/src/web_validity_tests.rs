@@ -47,3 +47,58 @@ fn every_control_has_chromes_flags_and_message() {
     }
     assert!(differ.is_empty(), "{} of {} differ:\n{}", differ.len(), cases.len(), differ.join("\n"));
 }
+
+/// form_report_cft148.json, `typed`: only what the user typed is too short or too long.
+#[test]
+fn lengths_count_only_what_the_user_typed() {
+    let b = bound("<input minlength=5 maxlength=6>");
+    let read = "(function () { var el = document.querySelector('input'), v = el.validity; \
+                return [v.tooShort, v.tooLong, v.valid, el.validationMessage].join(); })()";
+    let node = match b.evaluate("var el = document.querySelector('input'); el.value = 'abc'; el.validity.valid").unwrap() {
+        JsValue::Boolean(true) => b.document().unwrap().get_elements_by_tag_name("input")[0].id.raw(),
+        other => panic!("{other:?}"),
+    };
+    b.sync_control_value(node, "abc".into());
+    let short = "Please lengthen this text to 5 characters or more (you are currently using 3 characters).";
+    assert_eq!(ev(&b, read), format!("true,false,false,{short}"));
+    assert_eq!(b.validation_message(node), short);
+    b.sync_control_value(node, "a".into());
+    assert!(ev(&b, read).ends_with("(you are currently using 1 character)."));
+    b.sync_control_value(node, "abcdefgh".into());
+    assert_eq!(
+        ev(&b, read),
+        "false,true,false,Please shorten this text to 6 characters or less (you are currently using 8 characters)."
+    );
+    b.evaluate("el.value = 'abc'").unwrap();
+    assert_eq!(ev(&b, read), "false,false,true,");
+}
+
+#[test]
+fn a_report_reaches_the_engine_with_its_message_and_a_check_does_not() {
+    let b = bound("<form id=f><input id=a pattern=x value=y title='One x'><input id=b required></form>");
+    let id = |name: &str| b.document().unwrap().get_element_by_id(name).unwrap().id.raw();
+    b.evaluate("f.checkValidity()").unwrap();
+    assert_eq!(b.take_validity_report(), None);
+    b.evaluate("f.reportValidity()").unwrap();
+    let report = b.take_validity_report().expect("a report");
+    assert_eq!((report.node, report.message.as_str(), report.hint.as_str()), (id("a"), "Please match the requested format.", "One x"));
+    assert_eq!(ev(&b, "document.activeElement.id"), "a");
+    b.evaluate("a.oninvalid = function (e) { e.preventDefault(); }; f.requestSubmit()").unwrap();
+    let report = b.take_validity_report().expect("a report");
+    assert_eq!((report.node, report.message.as_str(), report.hint.as_str()), (id("b"), "Please fill out this field.", ""));
+    assert!(b.take_submit_requests().is_empty());
+    b.evaluate("document.getElementById('b').setCustomValidity('Taken'); document.getElementById('b').reportValidity()").unwrap();
+    assert_eq!(b.take_validity_report().map(|r| r.message).as_deref(), Some("Taken"));
+}
+
+#[test]
+fn a_pages_own_methods_and_value_do_not_answer_for_the_browser() {
+    let b = bound("<form id=f><input id=a required></form>");
+    b.evaluate(
+        "a.checkValidity = function () { return true; }; \
+         Object.defineProperty(a, 'value', { get: function () { return 'x'; } }); f.requestSubmit()",
+    )
+    .unwrap();
+    assert!(b.take_submit_requests().is_empty());
+    assert!(b.take_validity_report().is_some());
+}

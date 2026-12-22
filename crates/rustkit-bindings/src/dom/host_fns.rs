@@ -990,6 +990,23 @@ pub(crate) fn install(
         }),
     )?;
 
+    // `user_edited(gen, id)`: whether the user, not script or the markup, last changed the control's value.
+    reg.with_host("__rustkit_dom_user_edited", 2, |h, args| {
+        let host = h.borrow();
+        JsValue::Boolean(host.node(args).is_some_and(|node| host.user_edited.contains(&node.id.raw())))
+    })?;
+
+    // `report_validity(gen, id, message, hint)`: the control shows its validation message.
+    reg.with_host("__rustkit_dom_report_validity", 4, |h, args| {
+        let mut host = h.borrow_mut();
+        let node = host.node(args).map(|node| node.id.raw());
+        if let (Some(node), Some(message)) = (node, string_arg(args, 2)) {
+            let hint = string_arg(args, 3).unwrap_or_default().to_string();
+            host.validity_report = Some(crate::ValidityReport { node, message: message.to_string(), hint });
+        }
+        JsValue::Null
+    })?;
+
     // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
     reg.with_host("__rustkit_dom_stop", 0, |h, _| {
         h.borrow_mut().stop_script_navigations();
