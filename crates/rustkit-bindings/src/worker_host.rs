@@ -606,6 +606,7 @@ mod cap_tests {
             let (reply, _reply_rx) = mpsc_channel();
             let (inject, from) = mpsc_channel();
             let handle = Handle {
+                woken: Arc::new(AtomicBool::new(false)),
                 to,
                 reply,
                 from,
