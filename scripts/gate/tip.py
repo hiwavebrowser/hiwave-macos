@@ -31,13 +31,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import config  # noqa: E402
+import limits  # noqa: E402
 import parse  # noqa: E402
 import stages  # noqa: E402
 from store import Store  # noqa: E402
 
 REPO_SLUG = "hiwavebrowser/hiwave-macos"
 SLOTS = {22: "night", 13: "day", 1: "periodic"}   # periodic: the stress nightly and the full real window x2
-DISK_FLOOR_GB = 120        # a run grows its target by up to 40 GB
 TARGET_MAX_GB = 60         # past this the target is dropped and built again
 MIN_GAP_H = 8              # a gate holds the lane jobs: no gate this soon after a night one, no day gate after any
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
@@ -305,8 +305,9 @@ def run_locked(day: bool, post: bool, at: dict) -> int:
         say("target over %d GB: dropped, this run builds from cold" % TARGET_MAX_GB)
         shutil.rmtree(target)
     free = shutil.disk_usage(wt).free >> 30
-    if free < DISK_FLOOR_GB:
-        raise RuntimeError("%d GB free, needs %d" % (free, DISK_FLOOR_GB))
+    floor = limits.get("DISK_GATE_MIN_GB")
+    if free < floor:
+        raise RuntimeError("%d GB free, needs %d" % (free, floor))
     number = int(time.strftime("%y%m%d%H"))
     good, base = st["good"], st["good_sha"]
     rd = store.run_dir(number)

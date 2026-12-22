@@ -288,7 +288,7 @@ class Run(unittest.TestCase):
             return mock.Mock(returncode=0)
         env = {"GATE_STATE_DIR": d, "GATE_ARTIFACT_DIR": d + "/artifacts", "HIWAVE_GATE_STORE": str(root)}
         with mock.patch.dict(os.environ, env), mock.patch.object(tip, "git", lambda wt, *a: C if a[0] == "rev-parse" else ""), \
-                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip, "DISK_FLOOR_GB", 0), \
+                mock.patch.object(tip.subprocess, "run", fake_run), mock.patch.object(tip.limits, "get", lambda k: 0), \
                 mock.patch.object(tip, "post_status", lambda sha, state, desc, context="tip-gate": posts.append((state, desc))):
             tip.run(False, True)
         return posts, banked, json.loads((root / "tip.json").read_text())
