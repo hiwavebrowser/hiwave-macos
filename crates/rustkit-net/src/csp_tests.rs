@@ -219,7 +219,8 @@ mod loading {
 
     fn script(server: &MockServer, at: &str, policy: &str) -> Request {
         let page = u(&server.uri());
-        let mut request = Request::get(page.join(at).unwrap()).destination(RequestDestination::Script).referrer(page.clone());
+        // No referrer: the cache keeps nothing a page of a private address asked for.
+        let mut request = Request::get(page.join(at).unwrap()).destination(RequestDestination::Script);
         request.csp = Some(CspContext::new(Arc::new(csp(page.as_str(), &[("content-security-policy", policy)]))));
         request
     }

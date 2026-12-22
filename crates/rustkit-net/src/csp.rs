@@ -329,7 +329,8 @@ fn is_own_origin(page: &Url, url: &Url) -> bool {
         _ => false,
     };
     let (own, asked) = (page.port_or_known_default(), url.port_or_known_default());
-    scheme && (own == asked || (own == Some(80) && asked == Some(443)))
+    let secured = page.scheme() == "http" && matches!(url.scheme(), "https" | "wss");
+    scheme && (own == asked || (secured && own == Some(80) && asked == Some(443)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -428,9 +429,9 @@ impl Source {
         let upgraded = scheme != url.scheme();
         let port_ok = match port {
             Port::Any => true,
-            Port::Number(80) if upgraded && asked == Some(443) => true,
-            // A source upgraded by its scheme has to be upgraded by its port too.
-            Port::Number(n) => asked == Some(*n) && !(upgraded && *n == 80),
+            // The secure form of a source is at the secure form of its port.
+            Port::Number(n) if upgraded => matches!(n, 80 | 443) && asked == Some(443),
+            Port::Number(n) => asked == Some(*n),
             Port::Default => asked == Some(if matches!(url.scheme(), "https" | "wss") { 443 } else { 80 }),
         };
         let path_ok = redirected || path.is_empty() || {

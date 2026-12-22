@@ -318,7 +318,7 @@ pub struct Node {
     /// connected one's name or content changes; never cleared by a removal.
     meta_referrer: Cell<u8>,
     /// On a Document node only: who hears of a Content Security Policy `<meta>` that joins its head.
-    csp_sink: RefCell<Option<Rc<dyn Fn(&str)>>>,
+    csp_sink: RefCell<Option<CspSink>>,
 }
 
 thread_local! {
@@ -688,7 +688,7 @@ impl Node {
         let mut pending = vec![inserted.clone()];
         while let Some(node) = pending.pop() {
             if let Some(content) = meta_csp(&node) {
-                sink(content);
+                (sink.0)(content);
             }
             pending.extend(node.children.borrow().iter().rev().cloned());
         }
@@ -853,6 +853,16 @@ pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
             REFERRER_POLICY_TOKENS.iter().copied().find(|t| *t == value)
         }
         _ => None,
+    }
+}
+
+/// Who hears of the policies a document's `<meta>`s bring ([`Document::on_meta_csp`]).
+#[derive(Clone)]
+struct CspSink(Rc<dyn Fn(&str)>);
+
+impl std::fmt::Debug for CspSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CspSink")
     }
 }
 
@@ -1672,7 +1682,7 @@ impl Document {
 
     /// Call `sink` with each Content Security Policy that a `<meta>` brings from now on.
     pub fn on_meta_csp(&self, sink: impl Fn(&str) + 'static) {
-        *self.root.csp_sink.borrow_mut() = Some(Rc::new(sink));
+        *self.root.csp_sink.borrow_mut() = Some(CspSink(Rc::new(sink)));
     }
 
     /// The document's `<meta name=referrer>` policy (META-REFERRER-STICKY): the one set last, when a
