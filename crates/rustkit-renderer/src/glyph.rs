@@ -571,8 +571,10 @@ pub struct GlyphCache {
     resets: u64,
 }
 
-/// The largest glyph the atlas takes, in px a side. 256 cut a 130px heading's letters on a Retina
-/// display (260 device px).
+/// The largest glyph the atlas takes, in px a side.
+#[cfg(target_os = "macos")]
+const MAX_GLYPH_PX: u32 = rustkit_text::macos::MAX_GLYPH_SIDE;
+#[cfg(not(target_os = "macos"))]
 const MAX_GLYPH_PX: u32 = 1000;
 
 /// A glyph's bitmap of `bytes` per px, cut to what the atlas takes.

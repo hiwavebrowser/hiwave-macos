@@ -84,6 +84,7 @@ impl Engine {
         // IPC path, a toolbar's `history.back()`): a W-gate entry, so a
         // listener that spins without writing to the DOM is still seen.
         let _hold = wgate::hold("script");
+        self.enter_scale(id);
         let doc = &mut self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?.doc;
 
         let retired = doc.script_retired;

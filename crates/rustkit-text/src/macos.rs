@@ -1368,6 +1368,11 @@ pub fn smooth_behavior_of(plain: &[u8], smoothed: &[u8]) -> SmoothBehavior {
     behavior
 }
 
+/// The largest side of a glyph's bitmap, on either axis: what the renderer's atlas keeps of one. In
+/// device px: a 130 px heading on a Retina display is 260. The atlas (2048 a side) holds four of the
+/// largest; past that it starts over, as for any page with more glyphs than fit.
+pub const MAX_GLYPH_SIDE: u32 = 1000;
+
 /// The coverage mask (`width * height` bytes, top row first) of `glyph` of
 /// `font_ref` drawn at `origin` (CG coordinates, bottom-left origin).
 ///

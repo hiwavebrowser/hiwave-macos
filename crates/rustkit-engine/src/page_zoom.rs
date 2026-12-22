@@ -133,6 +133,14 @@ impl Engine {
         })
     }
 
+    /// [`Self::enter_zoom`] for a turn of the view's script, which reads the pixel ratio and media
+    /// queries of the thread: another view of it may have run last.
+    pub(crate) fn enter_scale(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            rustkit_css::device_scale::set(view.device_scale());
+        }
+    }
+
     /// Make this view's zoom the one layout and media queries on this thread use, and give its
     /// viewport in CSS px.
     pub(crate) fn enter_zoom(&self, id: EngineViewId, bounds: Bounds) -> (f32, f32) {

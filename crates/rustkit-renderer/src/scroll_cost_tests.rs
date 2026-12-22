@@ -310,6 +310,36 @@ fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
     }
 }
 
+/// A Retina display (#2182): a scrolled frame copies to device px only what it brings into view, and
+/// is the frame a renderer that keeps nothing draws.
+#[test]
+fn a_scaled_scroll_scales_only_what_comes_into_view() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut list = rustkit_layout::DisplayList::new();
+    for i in 0..2_000 {
+        list.commands.push(fill(0.0, i as f32 * 20.0, 200.0, 12.0, Color::new((i % 200) as u8, 90, 10, 1.0)));
+        list.commands.push(text("row", 5.0, i as f32 * 20.0, Color::BLACK));
+    }
+    let list = Arc::new(list);
+    let (mut kept, mut fresh) = (renderer(&gpu), renderer(&gpu));
+    kept.set_scale(2.0);
+    fresh.set_scale(2.0);
+    let mut scaled = Vec::new();
+    for y in [0.0, 0.0, 40.0, 40.0, 20_000.0, 40.0] {
+        let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
+        kept.set_scroll_offset((0.0, y));
+        kept.execute_retained(&list, &[], &view).unwrap();
+        scaled.push(kept.last_frame_stats().scaled);
+        assert!(read_frame(&gpu, &texture) == draw(&gpu, &mut fresh, &list.commands, (0.0, y)), "at {y}");
+    }
+    assert!(scaled[0] > 0 && scaled[0] < 2_000, "the first frame scales what it shows: {scaled:?}");
+    assert_eq!((scaled[1], scaled[3], scaled[5]), (0, 0, 0), "nothing new to show: {scaled:?}");
+    assert!(scaled[2] <= scaled[0], "{scaled:?}");
+}
+
 #[test]
 fn clipped_quad_runs_keep_the_triangles_and_paint_order_of_individual_polygons() {
     let Some(gpu) = gpu() else {

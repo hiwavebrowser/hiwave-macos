@@ -271,3 +271,36 @@ fn chrome_148_at_every_zoom() {
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// Two views of one thread at different scales: each page's script sees its own.
+#[test]
+fn a_views_script_reads_its_own_pixel_ratio() {
+    let (mut engine, view, server, rt) = load(PAGE);
+    engine.set_view_backing(view, 2.0).unwrap();
+    let other = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).unwrap();
+    rt.block_on(engine.load_url(other, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
+    let ask = "[devicePixelRatio, matchMedia('(resolution:2dppx)').matches, matchMedia('(resolution:1dppx)').matches]";
+    for _ in 0..2 {
+        assert_eq!(read(&mut engine, view, ask), "2,true,false");
+        assert_eq!(read(&mut engine, other, ask), "1,false,true");
+    }
+}
+
+/// A 200px heading on a Retina display: its letters are 400 device px of font, more than the 256
+/// the glyph atlas used to keep of one, and none of their right or bottom is missing.
+#[test]
+fn a_large_heading_is_whole_on_a_retina_display() {
+    let page = "<!doctype html><style>body{margin:0}h1{margin:0;font:200px/1.2 Arial}</style><h1>H</h1>";
+    let (mut engine, view, _server, _rt) = load(page);
+    engine.set_view_backing(view, 2.0).unwrap();
+    engine.render_view(view).unwrap();
+    let (w, h, rgba) = sized_pixels(&mut engine, view);
+    let ink = |x: usize, y: usize| rgba[(y * w + x) * 4] < 128;
+    let rows: Vec<usize> = (0..h).filter(|&y| (0..w).any(|x| ink(x, y))).collect();
+    let (top, bottom) = (rows[0], rows[rows.len() - 1]);
+    // Arial's capitals are 0.716em tall; its H is about 0.56em from stem to stem.
+    assert!((275..=297).contains(&(bottom - top + 1)), "{top}..={bottom}");
+    let across: Vec<usize> = (0..w).filter(|&x| ink(x, bottom)).collect();
+    let span = across[across.len() - 1] - across[0] + 1;
+    assert!((210..=245).contains(&span), "the feet span {span} px");
+}

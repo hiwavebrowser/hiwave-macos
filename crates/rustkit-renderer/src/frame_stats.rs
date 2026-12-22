@@ -18,6 +18,9 @@ pub struct FrameStats {
     pub culled: u64,
     /// Of the culled commands, those skipped in runs by the window scroll index.
     pub indexed_skipped: u64,
+    /// Commands copied to device px for this frame (0 at a scale of 1, and for what the last frames of
+    /// the same list drew already).
+    pub scaled: u64,
     /// The window scroll index was built for this list during this draw.
     pub index_rebuilt: bool,
     /// Solid fills that reached the glyph-overlap check with glyphs batched.

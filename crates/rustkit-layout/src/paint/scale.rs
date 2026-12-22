@@ -9,14 +9,13 @@ use rustkit_css::{ColorStop, Gradient, RadialSize, StickyRule, StopPosition};
 use std::sync::Arc;
 
 pub fn scale_commands(commands: &[DisplayCommand], zoom: f32) -> Vec<DisplayCommand> {
-    commands
-        .iter()
-        .map(|command| {
-            let mut command = command.clone();
-            scale(&mut command, zoom);
-            command
-        })
-        .collect()
+    commands.iter().map(|command| scale_command(command, zoom)).collect()
+}
+
+pub fn scale_command(command: &DisplayCommand, zoom: f32) -> DisplayCommand {
+    let mut command = command.clone();
+    scale(&mut command, zoom);
+    command
 }
 
 fn px(z: f32, values: &mut [&mut f32]) {

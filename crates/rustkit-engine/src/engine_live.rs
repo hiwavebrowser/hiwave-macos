@@ -583,6 +583,7 @@ impl Engine {
     pub(crate) async fn drive_frames(&mut self, id: EngineViewId) {
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);
+        self.enter_scale(id);
         let (requests, page_url, policy) = {
             let Some(view) = self.views.get_mut(&id) else { return };
             let Some(parent) = view.doc.live_bindings() else { return };
@@ -665,6 +666,8 @@ impl Engine {
             // it is the blank document plus what script wrote into it since
             // the insertion, and `document.write` already ran those scripts.
             let was_adopted = adopted.is_some();
+            // After the waits above, before the child is told its size and pixel ratio.
+            self.enter_scale(id);
             let (child, document, target, width, height) = if let Some((child, (width, height))) = adopted {
                 let document = child.document();
                 let held = parent_of(self, id).is_some_and(|parent| parent.frame_holds_window(request.node));
@@ -1149,6 +1152,7 @@ impl Engine {
     }
 
     pub(crate) async fn pump_live_on_turns(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        self.enter_scale(id);
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their

@@ -57,6 +57,7 @@ pub mod dither;
 mod canvas_gpu;
 pub use canvas_gpu::{CanvasReplay, CANVAS_OVER_CAP_LIMIT, CANVAS_SCRATCH_BUDGET, CANVAS_TEXTURE_BUDGET, CANVAS_VERTEX_CAP};
 mod cull;
+mod scaled_list;
 mod scroll_index;
 pub use scroll_index::ScrollIndex;
 mod shadow_blur;
@@ -652,6 +653,8 @@ pub struct Renderer {
     /// address is its replacement's and the length the edited list's, what was presented.
     last_list: (usize, usize),
     scroll_index: ScrollIndex,
+    /// The list being drawn, in device px (`set_scale`).
+    scaled: scaled_list::ScaledList,
     /// Counters of the frame being drawn (see `FrameStats`).
     stats: FrameStats,
     submits: frame_stats::SubmitCounter,
@@ -968,6 +971,7 @@ impl Renderer {
             window_sticky_outside_fixed: (0.0, 0.0),
             last_list: (0, 0),
             scroll_index: ScrollIndex::window(),
+            scaled: Default::default(),
             stats: FrameStats::default(),
             submits: Default::default(),
             arena_bytes: Default::default(),
@@ -1567,7 +1571,7 @@ impl Renderer {
         overlay: &[DisplayCommand],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
-        self.execute_parts(commands, &[commands, overlay], 0, false, target)
+        self.execute_parts(None, commands, &[commands, overlay], 0, false, target)
     }
 
     /// Window scroll retains the same page across frames. Keep the page's
@@ -1593,7 +1597,7 @@ impl Renderer {
                 let rebuilt = !indexed && self.scroll_index.tracks(base);
                 let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
                 parts.push(overlay);
-                let drawn = self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+                let drawn = self.execute_parts(Some(base), &base.commands, &parts, skipped, rebuilt, target);
                 // What was presented is the edit: its replacement and the whole list's length, not
                 // the base list it was drawn around.
                 self.last_list = (replacement.as_ptr() as usize, commands.len());
@@ -1605,18 +1609,21 @@ impl Renderer {
         // to the top, use the same index as the preceding frames.
         let indexed = self.scroll_index.tracks(list);
         if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed && self.scale == 1.0) {
-            return self.execute_with_overlay(commands, overlay, target);
+            return self.execute_parts(Some(list), commands, &[commands, overlay], 0, false, target);
         }
         let height = self.css_viewport_height();
         let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, height);
         let index_rebuilt = !indexed && self.scroll_index.tracks(list);
         let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
         parts.push(overlay);
-        self.execute_parts(commands, &parts, skipped, index_rebuilt, target)
+        self.execute_parts(Some(list), commands, &parts, skipped, index_rebuilt, target)
     }
 
+    /// Draw `parts` of `commands` (with overlays and edits that are not). At a scale, what is a run of
+    /// `list` is drawn from its kept device-px copy and the rest is scaled for this frame.
     fn execute_parts(
         &mut self,
+        list: Option<&Arc<rustkit_layout::DisplayList>>,
         commands: &[DisplayCommand],
         parts: &[&[DisplayCommand]],
         skipped: usize,
@@ -1625,15 +1632,43 @@ impl Renderer {
     ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
         self.drawn_scroll = (self.scroll_offset.0 * self.scale, self.scroll_offset.1 * self.scale);
-        let scaled: Vec<Vec<DisplayCommand>>;
-        let scaled_parts: Vec<&[DisplayCommand]>;
-        let parts = if self.scale == 1.0 {
-            parts
-        } else {
-            scaled = parts.iter().map(|part| rustkit_layout::scale_commands(part, self.scale)).collect();
-            scaled_parts = scaled.iter().map(Vec::as_slice).collect();
-            &scaled_parts[..]
-        };
+        if self.scale == 1.0 {
+            return self.draw_parts(parts, skipped, index_rebuilt, 0, target);
+        }
+        let mut kept = std::mem::take(&mut self.scaled);
+        let list = list.filter(|list| kept.hold(list, self.scale));
+        let mut scaled = 0;
+        // Each part: a run of the kept copy, or its own.
+        let device: Vec<Result<std::ops::Range<usize>, Vec<DisplayCommand>>> = parts
+            .iter()
+            .map(|part| match list.and_then(|list| scaled_list::run_of(&list.commands, part)) {
+                Some(run) => {
+                    scaled += kept.fill(commands, run.clone());
+                    Ok(run)
+                }
+                None => {
+                    scaled += part.len() as u64;
+                    Err(rustkit_layout::scale_commands(part, self.scale))
+                }
+            })
+            .collect();
+        let parts: Vec<&[DisplayCommand]> =
+            device.iter().map(|part| part.as_ref().map_or_else(|own| own.as_slice(), |run| kept.run(run.clone()))).collect();
+        let drawn = self.draw_parts(&parts, skipped, index_rebuilt, scaled, target);
+        drop(parts);
+        self.scaled = kept;
+        drawn
+    }
+
+    /// `parts` in device px, in one frame. `scaled` commands were scaled for it.
+    fn draw_parts(
+        &mut self,
+        parts: &[&[DisplayCommand]],
+        skipped: usize,
+        index_rebuilt: bool,
+        scaled: u64,
+        target: &wgpu::TextureView,
+    ) -> Result<(), RendererError> {
         let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
@@ -1656,6 +1691,7 @@ impl Renderer {
             index_rebuilt,
             rebuilds,
             per_pass,
+            scaled,
             ..FrameStats::default()
         };
         self.stats = fresh_stats(0, false);
@@ -1830,6 +1866,7 @@ impl Renderer {
                     index_rebuilt: self.stats.index_rebuilt,
                     rebuilds: self.stats.rebuilds,
                     per_pass: self.stats.per_pass,
+                    scaled: self.stats.scaled,
                     ..FrameStats::default()
                 };
                 (self.window_sticky, self.window_sticky_outer, self.window_sticky_outside_fixed) = sticky;
