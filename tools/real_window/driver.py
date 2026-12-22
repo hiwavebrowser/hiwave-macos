@@ -1622,6 +1622,7 @@ class Driver:
 
     def dl2_open(self, c, link, chrome_js=None):
         """A fresh app on dl2_link.html, whose whole page is the one link `link` (JSON: href, download, target, blob)."""
+        self.close_page()   # one app at a time: they would share the profile
         page = "dl2_link.html?" + urllib.parse.quote(json.dumps(link))
         env = {"HIWAVE_RUSTKIT_CHROME_EVAL": chrome_js} if chrome_js else None
         if not self.open_page(c, page, env=env):
@@ -1676,7 +1677,8 @@ class Driver:
             if link.get("target"):
                 time.sleep(2)
                 urls = tab_urls(json.loads(self.app.state_file.read_text())["shell"])
-                self.expect(c, "no tab is left for the file", not any("dl1_file" in u for u in urls), str(urls))
+                self.expect(c, "no tab is left for the file",
+                            [urllib.parse.urlparse(u).path for u in urls] == ["/dl2_link.html"], str(urls))
                 self.capture(c, "new-tab")
 
     def dl2_ends(self):
@@ -1703,7 +1705,12 @@ class Driver:
         folder = self.dl2_open(c, slow)
         self.dl2_wait("in_progress")
         proc = self.app.proc
-        self.hw("menu", proc.pid, "HiWave", "Quit HiWave")
+        # The item names the running program: "Quit HiWave" in the app bundle, the binary's name here.
+        _, menu = self.hw("menu", proc.pid, "HiWave", "?")
+        quit_item = next((i for i in menu.get("items", []) if i.startswith("Quit")), None)
+        code, pressed = self.hw("menu", proc.pid, "HiWave", quit_item or "Quit HiWave")
+        self.expect(c, "the menu's Quit was pressed while the file arrives", code == 0 and
+                    self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], "%s %s" % (pressed, self.names(folder)))
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
