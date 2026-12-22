@@ -3,10 +3,32 @@
 #![cfg(feature = "headless")]
 
 use super::*;
-use crate::canvas_context_tests::serve_with_redirects;
+use std::io::{Read, Write};
 
 const PNG: &[u8] = include_bytes!("../../../../docs/diagnostics/2026-11-16/frame_canvas_shape.png");
 const SVG: &[u8] = include_bytes!("../../../../docs/diagnostics/2026-11-16/frame_canvas_shape.svg");
+
+type Route = (&'static str, &'static str, &'static [u8]);
+
+/// Serves `routes` (path, type, body) on loopback; returns the port.
+fn serve(routes: &'static [Route]) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let asked = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_string();
+            let found = routes.iter().find(|(path, ..)| *path == asked);
+            let (status, kind, body) = found.map_or((404, "text/plain", &b""[..]), |(_, kind, body)| (200, *kind, *body));
+            let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        }
+    });
+    port
+}
 
 fn load(engine: &mut Engine, view: EngineViewId, url: &str) {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -21,16 +43,13 @@ fn load(engine: &mut Engine, view: EngineViewId, url: &str) {
 
 #[test]
 fn a_page_keeps_the_images_of_its_own_site_only() {
-    let html = |body: &str| body.as_bytes().to_vec();
-    let port = serve_with_redirects(|_| {
-        vec![
-            ("/one".into(), 200, String::new(), "text/html", html("<img src=/a.png><img src=/a.svg>")),
-            ("/two".into(), 200, String::new(), "text/html", html("<p>two</p>")),
-            ("/framed".into(), 200, String::new(), "text/html", html("<iframe src=/one></iframe>")),
-            ("/a.png".into(), 200, String::new(), "image/png", PNG.to_vec()),
-            ("/a.svg".into(), 200, String::new(), "image/svg+xml", SVG.to_vec()),
-        ]
-    });
+    let port = serve(&[
+        ("/one", "text/html", b"<img src=/a.png><img src=/a.svg>"),
+        ("/two", "text/html", b"<p>two</p>"),
+        ("/framed", "text/html", b"<iframe src=/one></iframe>"),
+        ("/a.png", "image/png", PNG),
+        ("/a.svg", "image/svg+xml", SVG),
+    ]);
     let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
     let mut engine = Engine::new(config).expect("engine");
     let bounds = Bounds { x: 0, y: 0, width: 400, height: 300 };
