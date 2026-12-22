@@ -347,6 +347,8 @@ fn next_var_finds_only_real_var_calls() {
     assert_eq!(next_var("/* var(--a) */ 1px"), None);
     assert_eq!(next_var("my-var(--a)"), None);
     assert_eq!(next_var("calc(1px + var(--a))"), Some(11));
+    assert_eq!(next_var("max(1px, Env(safe-area-inset-top))"), Some(9));
+    assert_eq!(next_var("my-env(a)"), None);
 }
 
 /// R1 on #1929: a size keyword substituted by `var()` takes the same size as the keyword written directly.

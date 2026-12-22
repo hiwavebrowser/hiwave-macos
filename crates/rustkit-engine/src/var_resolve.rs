@@ -178,15 +178,26 @@ pub(crate) fn css_syntax(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     })
 }
 
+/// An environment variable's value (CSS Environment Variables 1), or `None` for a name that has none. A desktop
+/// window has no notch or keyboard over the page: the safe-area insets are 0, whatever `viewport-fit` says.
+/// Names are case-sensitive.
+fn env_value(name: &str) -> Option<&'static str> {
+    match name {
+        "safe-area-inset-top" | "safe-area-inset-right" | "safe-area-inset-bottom" | "safe-area-inset-left" => Some("0px"),
+        _ => None,
+    }
+}
+
+/// Where the next `var()` or `env()` call starts.
 pub(crate) fn next_var(value: &str) -> Option<usize> {
     // The cheap byte test first (the old `contains("var(")`, without its case): most values with a `(` (`rgb()`,
     // `calc()`, `url()`) have no `var(` and skip the tokenizer scan below.
-    if !value.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"var(")) {
+    let call = |w: &[u8]| w.eq_ignore_ascii_case(b"var(") || w.eq_ignore_ascii_case(b"env(");
+    if !value.as_bytes().windows(4).any(call) {
         return None;
     }
     css_syntax(value).find_map(|(at, byte)| {
-        if !matches!(byte, b'v' | b'V') || !value.get(at..)?.get(..4)?.eq_ignore_ascii_case("var(")
-        {
+        if !matches!(byte, b'v' | b'V' | b'e' | b'E') || !call(value.as_bytes().get(at..)?.get(..4)?) {
             return None;
         }
         let ident =
@@ -202,7 +213,7 @@ pub(crate) fn next_var(value: &str) -> Option<usize> {
 /// of 5000 custom properties; past roughly that it stops answering in any useful time.
 pub(crate) const VAR_MAX_NESTING: usize = 10_000;
 
-/// Left-to-right `var()` substitution. The text a substitution produces is
+/// Left-to-right `var()` and `env()` substitution. The text a substitution produces is
 /// already fully resolved and never re-scanned. The raw source cache
 /// records active references. Each local declaration has its own
 /// byte limit. A separate work bound covers raw expansion even when
@@ -470,6 +481,14 @@ pub(crate) fn substitute_css_vars<'v>(
             break;
         };
         top.rest = tail;
+        if call.as_bytes().first().is_some_and(|b| b.eq_ignore_ascii_case(&b'e')) {
+            // The name may be followed by indices, which no variable here has.
+            match env_value(name) {
+                Some(value) => splice(top, value, &mut budget, true),
+                None => fall_back(&mut frames, fallback),
+            }
+            continue;
+        }
         if let Some(resolver) = local.as_deref_mut() {
             accept(
                 &mut frames,
