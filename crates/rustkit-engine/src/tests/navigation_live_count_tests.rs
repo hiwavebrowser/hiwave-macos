@@ -45,6 +45,10 @@ fn left_alive(holder: &str, mid_load: bool) -> (i64, i64) {
     let held = if mid_load { "<script src='/gate-parser.js'></script>" } else { "" };
     let page = format!("<html><head></head><body><p>one</p><script>{holder}</script>{held}</body></html>");
     let server = serve_routes(vec![("/", "text/html", page), ("/next", "text/html", NEXT.into())]);
+    // The last case's engine is dropped; what its page left on the collector's heap goes now.
+    for _ in 0..2 {
+        boa_gc::force_collect();
+    }
     let before = (on_this_thread(What::Document), on_this_thread(What::Realm));
     let config = EngineConfig {
         script_budget_ms: 200,
@@ -74,6 +78,22 @@ fn left_alive(holder: &str, mid_load: bool) -> (i64, i64) {
     }
     rt.block_on(engine.pump_live(view, 16));
     (on_this_thread(What::Document) - before.0, on_this_thread(What::Realm) - before.1)
+}
+
+/// The counts see a page that is kept: without it, a count stuck at one would pass every case.
+#[test]
+fn a_page_someone_keeps_is_counted() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    let before = on_this_thread(What::Document);
+    engine.load_html(view, NEXT).expect("first load");
+    let kept = engine.views[&view].document.clone();
+    engine.load_html(view, NEXT).expect("next load");
+    boa_gc::force_collect();
+    assert_eq!(on_this_thread(What::Document) - before, 2, "the page shown and the page kept");
+    drop(kept);
+    boa_gc::force_collect();
+    assert_eq!(on_this_thread(What::Document) - before, 1);
 }
 
 fn one_page_is_alive(mid_load: bool) {
