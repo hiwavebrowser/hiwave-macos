@@ -661,6 +661,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
     "formState", "makeValidity", "validationMessage", "validity",
+    "isShown",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state

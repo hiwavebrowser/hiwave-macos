@@ -328,6 +328,13 @@
         if (editable !== null && /^(|true|plaintext-only)$/i.test(editable)) return true;
         return el.hasAttribute('tabindex') && !isNaN(parseInt(el.getAttribute('tabindex'), 10));
     }
+    // Whether the page shows `el`: only then can it take the focus (HTML "being rendered", and visible). `focus()`
+    // does not ask yet; web_validity.js does. Before the first layout nothing has a box, so nothing is ruled out.
+    __rk.isShown = function (el) {
+        if (!rectsOf.call(el).length) return !rectsOf.call(g.document.documentElement).length;
+        return g.getComputedStyle(el).visibility === 'visible';
+    };
+    var rectsOf = g.Element.prototype.getClientRects;
     function current() { return focused && inDocument(focused) ? focused : null; }
     var EventCtor = g.Event, dispatchNow = g.EventTarget.prototype.dispatchEvent;
     // The engine's focus events: built with the constructor of install

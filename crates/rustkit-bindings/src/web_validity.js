@@ -262,18 +262,11 @@
         var root = el.getRootNode();
         return !!root && root.activeElement === el;
     }
-    // Whether the page shows `el`. A control it does not show cannot take the focus in Chrome; `focus()` here does
-    // not ask yet. Before the first layout nothing has a box, so nothing is ruled out.
-    var rectsOf = g.Element.prototype.getClientRects, computed = g.getComputedStyle;
-    function shown(el) {
-        if (!rectsOf.call(el).length) return !rectsOf.call(g.document.documentElement).length;
-        return computed.call(g, el).visibility === 'visible';
-    }
     // Show `message` at the first of `els` that takes the focus.
     function show(els, messageOf) {
         for (var i = 0; i < els.length; i++) {
             var el = els[i];
-            if (!el.isConnected || !shown(el)) continue;
+            if (!el.isConnected || !__rk.isShown(el)) continue;
             if (!focused(el)) focusOf.call(el);
             if (!focused(el)) continue;
             var box = el.getBoundingClientRect();
