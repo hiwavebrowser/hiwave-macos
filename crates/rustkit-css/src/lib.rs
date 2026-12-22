@@ -2411,6 +2411,17 @@ pub enum TextDecorationStyle {
     Wavy,
 }
 
+/// One element's decoration as its descendants' text draws it (css-text-decor-3
+/// §2.1: decorations propagate, they do not inherit).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppliedDecoration {
+    pub line: TextDecorationLine,
+    pub style: TextDecorationStyle,
+    pub color: Color,
+    pub thickness: Length,
+    pub underline_offset: Length,
+}
+
 /// Font stretch values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FontStretch {
@@ -3234,6 +3245,8 @@ impl ComputedStyle {
         self.text_decoration_color = from.text_decoration_color;
         self.text_decoration_style = from.text_decoration_style;
         self.text_decoration_thickness = from.text_decoration_thickness.clone();
+        self.text_underline_offset = from.text_underline_offset.clone();
+        self.ancestor_decorations = from.ancestor_decorations.clone();
         self.webkit_text_fill_color = from.webkit_text_fill_color;
         self.box_shadows = from.box_shadows.clone();
         self.outline = from.outline.clone();
@@ -3312,6 +3325,8 @@ impl ComputedStyle {
             && self.text_decoration_color == other.text_decoration_color
             && self.text_decoration_style == other.text_decoration_style
             && self.text_decoration_thickness == other.text_decoration_thickness
+            && self.text_underline_offset == other.text_underline_offset
+            && self.ancestor_decorations == other.ancestor_decorations
             && self.webkit_text_fill_color == other.webkit_text_fill_color
             && self.box_shadows == other.box_shadows
             && self.outline == other.outline
@@ -3447,6 +3462,11 @@ pub struct ComputedStyle {
     pub text_decoration_color: Option<Color>,
     pub text_decoration_style: TextDecorationStyle,
     pub text_decoration_thickness: Length,
+    /// `text-underline-offset`; `Auto` is the initial value. Inherited.
+    pub text_underline_offset: Length,
+    /// The decorations of this element's ancestors that reach its text,
+    /// outermost first; its own are the four fields above. Not a property.
+    pub ancestor_decorations: Option<std::sync::Arc<Vec<AppliedDecoration>>>,
     pub text_transform: TextTransform,
     pub white_space: WhiteSpace,
     pub word_break: WordBreak,
@@ -3865,6 +3885,7 @@ impl ComputedStyle {
             text_decoration_line: TextDecorationLine::NONE,
             text_decoration_color: None,
             text_decoration_thickness: Length::Auto,
+            text_underline_offset: Length::Auto,
             // Flexbox item defaults
             flex_shrink: 1.0, // Default is 1, not 0
             // Width/height defaults to auto (fill available space)
@@ -3895,6 +3916,31 @@ impl ComputedStyle {
             object_position_offset: (0.0, 0.0),
             ..Default::default()
         }
+    }
+
+    /// Take the decorations `parent` hands down. They stop at a box that is
+    /// not part of the parent's text: a float, an absolutely positioned box
+    /// or an atomic inline (css-text-decor-3 §2.1). Run once `display`,
+    /// `position` and `float` are final.
+    pub fn take_ancestor_decorations(&mut self, parent: &ComputedStyle) {
+        let stops = self.float != Float::None
+            || matches!(self.position, Position::Absolute | Position::Fixed)
+            || self.display.is_atomic_inline();
+        self.ancestor_decorations = match &parent.ancestor_decorations {
+            _ if stops => None,
+            inherited if parent.text_decoration_line == TextDecorationLine::NONE => inherited.clone(),
+            inherited => {
+                let mut all = inherited.as_deref().cloned().unwrap_or_default();
+                all.push(AppliedDecoration {
+                    line: parent.text_decoration_line,
+                    style: parent.text_decoration_style,
+                    color: parent.text_decoration_color.unwrap_or(parent.color),
+                    thickness: parent.text_decoration_thickness.clone(),
+                    underline_offset: parent.text_underline_offset.clone(),
+                });
+                Some(std::sync::Arc::new(all))
+            }
+        };
     }
 
     /// Create style with inheritance from parent.
@@ -3953,6 +3999,7 @@ impl ComputedStyle {
             text_decoration_color: None,
             text_decoration_style: TextDecorationStyle::Solid,
             text_decoration_thickness: Length::Auto,
+            text_underline_offset: Length::Auto,
 
             // Non-inherited get defaults
             ..Default::default()

@@ -1327,37 +1327,49 @@ impl layout_ctx::LayoutCtx {
                     style.z_index_declared = false;
                 }
             }
+            // `<line> || <style> || <color> || <thickness>` (css-text-decor-4
+            // §2.5). The shorthand resets the parts it does not name; one it
+            // cannot read drops the declaration.
             "text-decoration" | "text-decoration-line" => {
-                // `text-decoration` is a shorthand and may carry a colour and
-                // a style as well as the line. Only the line is read here; a
-                // value naming no line keyword at all (a colour on its own)
-                // leaves the existing line alone instead of clearing it
-                // (hiwave-windows #64).
                 let mut line = rustkit_css::TextDecorationLine::NONE;
-                let mut saw_line_keyword = false;
-                for part in value.split_whitespace() {
-                    match part.to_lowercase().as_str() {
-                        "underline" => {
-                            line.underline = true;
-                            saw_line_keyword = true;
+                let (mut decoration_style, mut color, mut thickness) = (None, None, None);
+                for part in split_top_level_whitespace(value) {
+                    let lower = part.to_ascii_lowercase();
+                    match lower.as_str() {
+                        "underline" => line.underline = true,
+                        "overline" => line.overline = true,
+                        "line-through" => line.line_through = true,
+                        "none" | "blink" => {}
+                        _ if property == "text-decoration-line" => return,
+                        lower => {
+                            if let Some(s) = decoration_style_keyword(lower) {
+                                decoration_style = Some(s);
+                            } else if let Some(t) = decoration_thickness(lower) {
+                                thickness = Some(t);
+                            } else if let Some(c) = parse_color(lower) {
+                                color = Some(c);
+                            } else if !is_unresolved_color(lower) {
+                                return;
+                            }
                         }
-                        "overline" => {
-                            line.overline = true;
-                            saw_line_keyword = true;
-                        }
-                        "line-through" => {
-                            line.line_through = true;
-                            saw_line_keyword = true;
-                        }
-                        "none" => {
-                            line = rustkit_css::TextDecorationLine::NONE;
-                            saw_line_keyword = true;
-                        }
-                        _ => {}
                     }
                 }
-                if saw_line_keyword {
-                    style.text_decoration_line = line;
+                style.text_decoration_line = line;
+                if property == "text-decoration" {
+                    style.text_decoration_style = decoration_style.unwrap_or_default();
+                    style.text_decoration_color = color;
+                    style.text_decoration_thickness = thickness.unwrap_or(rustkit_css::Length::Auto);
+                }
+            }
+            "text-decoration-thickness" => {
+                if let Some(thickness) = decoration_thickness(&value.to_ascii_lowercase()) {
+                    style.text_decoration_thickness = thickness;
+                }
+            }
+            "text-underline-offset" => {
+                let value = value.to_ascii_lowercase();
+                if let Some(offset) = parse_length(&value).filter(|_| value != "fit-content") {
+                    style.text_underline_offset = offset;
                 }
             }
             "text-decoration-color" => {
@@ -1366,14 +1378,9 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "text-decoration-style" => {
-                style.text_decoration_style = match value.trim().to_lowercase().as_str() {
-                    "solid" => rustkit_css::TextDecorationStyle::Solid,
-                    "double" => rustkit_css::TextDecorationStyle::Double,
-                    "dotted" => rustkit_css::TextDecorationStyle::Dotted,
-                    "dashed" => rustkit_css::TextDecorationStyle::Dashed,
-                    "wavy" => rustkit_css::TextDecorationStyle::Wavy,
-                    _ => rustkit_css::TextDecorationStyle::Solid,
-                };
+                if let Some(s) = decoration_style_keyword(&value.to_ascii_lowercase()) {
+                    style.text_decoration_style = s;
+                }
             }
             "letter-spacing" => {
                 if let Some(length) = parse_length(value) {
@@ -1909,5 +1916,27 @@ impl layout_ctx::LayoutCtx {
                 // Unknown property, do nothing
             }
         }
+    }
+}
+
+fn decoration_style_keyword(value: &str) -> Option<rustkit_css::TextDecorationStyle> {
+    Some(match value {
+        "solid" => rustkit_css::TextDecorationStyle::Solid,
+        "double" => rustkit_css::TextDecorationStyle::Double,
+        "dotted" => rustkit_css::TextDecorationStyle::Dotted,
+        "dashed" => rustkit_css::TextDecorationStyle::Dashed,
+        "wavy" => rustkit_css::TextDecorationStyle::Wavy,
+        _ => return None,
+    })
+}
+
+/// `auto | from-font | <length-percentage>`; `from-font` is drawn as `auto`,
+/// and a percentage is of the font size.
+fn decoration_thickness(value: &str) -> Option<rustkit_css::Length> {
+    match value {
+        "from-font" => Some(rustkit_css::Length::Auto),
+        "fit-content" => None,
+        _ if value != "0" && value.parse::<f32>().is_ok() => None,
+        _ => parse_length(value),
     }
 }

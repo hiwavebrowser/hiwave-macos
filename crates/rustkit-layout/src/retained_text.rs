@@ -194,6 +194,7 @@ impl RetainedText {
             || d.underline
             || d.overline
             || d.line_through
+            || s.ancestor_decorations.is_some()
             || s.background_clip == rustkit_css::BackgroundClip::Text
             || style_spacing_px(s, size) != (0.0, 0.0)
             || generation != rustkit_text::webfonts::generation()

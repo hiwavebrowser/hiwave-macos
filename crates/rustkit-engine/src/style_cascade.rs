@@ -82,6 +82,7 @@ impl layout_ctx::LayoutCtx {
             {
                 style.line_height = parent.line_height;
             }
+            style.take_ancestor_decorations(parent);
         }
     }
 
@@ -160,6 +161,7 @@ impl layout_ctx::LayoutCtx {
             style.line_break = parent.line_break;
             style.text_transform = parent.text_transform;
             style.font_smoothing = parent.font_smoothing;
+            style.text_underline_offset = parent.text_underline_offset.clone();
             style.text_rendering_geometric_precision = parent.text_rendering_geometric_precision;
             style.visibility = parent.visibility;
             style.pointer_events = parent.pointer_events;

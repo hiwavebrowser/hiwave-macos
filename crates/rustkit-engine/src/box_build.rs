@@ -1636,6 +1636,10 @@ impl layout_ctx::LayoutCtx {
                         s.text_align = parent.text_align;
                         s.text_decoration_line = parent.text_decoration_line;
                         s.text_decoration_color = parent.text_decoration_color;
+                        s.text_decoration_style = parent.text_decoration_style;
+                        s.text_decoration_thickness = parent.text_decoration_thickness.clone();
+                        s.ancestor_decorations = parent.ancestor_decorations.clone();
+                        s.text_underline_offset = parent.text_underline_offset.clone();
                         s.letter_spacing = parent.letter_spacing.clone();
                         s.word_spacing = parent.word_spacing.clone();
                         s.text_transform = parent.text_transform;
@@ -2080,6 +2084,7 @@ impl layout_ctx::LayoutCtx {
             pseudo_style.line_break = parent.line_break;
             pseudo_style.text_transform = parent.text_transform;
             pseudo_style.font_smoothing = parent.font_smoothing;
+            pseudo_style.text_underline_offset = parent.text_underline_offset.clone();
             pseudo_style.text_rendering_geometric_precision =
                 parent.text_rendering_geometric_precision;
             pseudo_style.visibility = parent.visibility;
@@ -2189,6 +2194,9 @@ impl layout_ctx::LayoutCtx {
         };
         // TX2, as for an element.
         pseudo_style.apply_fixed_font_default(parent);
+        if let Some(parent) = parent {
+            pseudo_style.take_ancestor_decorations(parent);
+        }
 
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);
