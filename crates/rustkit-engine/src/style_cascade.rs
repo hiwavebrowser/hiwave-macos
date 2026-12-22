@@ -353,6 +353,13 @@ impl layout_ctx::LayoutCtx {
                 if tag_name == "textarea" {
                     style.font_family = "monospace".to_string();
                 }
+                // html.css: `text-align: start` (a button's: `center`), `letter-spacing` and
+                // `word-spacing: normal`, `text-transform: none`: none is taken from the parent.
+                style.text_align =
+                    if button_like { rustkit_css::TextAlign::Center } else { rustkit_css::TextAlign::Left };
+                style.letter_spacing = rustkit_css::Length::Zero;
+                style.word_spacing = rustkit_css::Length::Zero;
+                style.text_transform = rustkit_css::TextTransform::None;
                 // html.css: `input[type=checkbox] { margin: 3px 3px 3px 4px }`,
                 // `input[type=radio] { margin: 3px 3px 0px 5px }` (Chromium
                 // 148 computes exactly these; ua_control_margin_tests).

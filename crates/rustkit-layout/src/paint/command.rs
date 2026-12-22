@@ -423,6 +423,8 @@ pub enum DisplayCommand {
         /// The value's letter-spacing, word-spacing and text-transform; the
         /// caret and selection indices stay in `value`'s characters.
         spacing: crate::forms::TextInputSpacing,
+        /// The pitch of a text area's lines, px; 0 is the font's own.
+        line_height: f32,
     },
     /// Draw a list box (`<select>` with `size > 1` or `multiple`): one row
     /// per option inside the frame, the selected rows highlighted, rows past
@@ -444,7 +446,17 @@ pub enum DisplayCommand {
     /// Draw a button.
     Button {
         rect: Rect,
+        /// The label's lines as layout wrapped them, joined with `\n`.
         label: String,
+        /// The content box the lines are placed in: centred down, and across by `align`
+        /// (0 start, 0.5 centre, 1 end). A line wider than it starts at its start.
+        content: Rect,
+        align: f32,
+        line_height: f32,
+        /// `overflow` is not `visible`: the lines are cut at the padding edge.
+        clip: bool,
+        /// Letter- and word-spacing (the label is already transformed).
+        spacing: crate::forms::TextInputSpacing,
         font_size: f32,
         text_color: Color,
         background_color: Color,

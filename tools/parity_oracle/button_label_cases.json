@@ -1,0 +1,120 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "auto",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:133:21[18.0:13.0:117.1]"
+  },
+  {
+   "name": "w80",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:51 b:10:10:80:51[30.0:13.0:40.0][33.0:28.0:34.1][32.2:43.0:35.6]"
+  },
+  {
+   "name": "w80-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;text-align:left}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:51 b:10:10:80:51[18.0:13.0:40.0][18.0:28.0:34.1][18.0:43.0:35.6]"
+  },
+  {
+   "name": "w80-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;text-align:right}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:51 b:10:10:80:51[42.0:13.0:40.0][47.9:28.0:34.1][46.4:43.0:35.6]"
+  },
+  {
+   "name": "w200-left",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:200px;text-align:left}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:200:21[18.0:13.0:117.1]"
+  },
+  {
+   "name": "w200",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:200px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:200:21[51.5:13.0:117.1]"
+  },
+  {
+   "name": "w200-pad",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:200px;text-align:left;padding:4px 20px;border:2px solid}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:27 b:10:10:200:27[32.0:16.0:117.1]"
+  },
+  {
+   "name": "parent-right",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{text-align:right}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:157:10:133:21[164.9:13.0:117.1]"
+  },
+  {
+   "name": "inherit-align",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{text-align:right}#b{width:200px;text-align:inherit}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:90:10:200:21[164.9:13.0:117.1]"
+  },
+  {
+   "name": "nowrap-over",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;white-space:nowrap}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:80:21[18.0:13.0:117.1]"
+  },
+  {
+   "name": "nowrap-hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;white-space:nowrap;overflow:hidden}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:80:21[18.0:13.0:117.1]"
+  },
+  {
+   "name": "maxw-hidden",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{max-width:90px;overflow:hidden;white-space:nowrap}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:90:21[18.0:13.0:117.1]"
+  },
+  {
+   "name": "tall",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;height:100px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:100 b:10:10:80:100[30.0:37.5:40.0][33.0:52.5:34.1][32.2:67.5:35.6]"
+  },
+  {
+   "name": "short",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;height:24px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:49 b:10:10:80:24[30.0:13.0:40.0][33.0:28.0:34.1][32.2:43.0:35.6]"
+  },
+  {
+   "name": "lh",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px;line-height:30px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:96 b:10:10:80:96[30.0:20.0:40.0][33.0:50.0:34.1][32.2:80.0:35.6]"
+  },
+  {
+   "name": "long-word",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:40px}</style></head><body><div id=c><button id=b>Unbreakable</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:40:21[18.0:13.0:75.6]"
+  },
+  {
+   "name": "flex-stretch",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;width:90px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:90:36 b:10:10:90:36[35.0:13.0:40.0][18.3:28.0:73.3]"
+  },
+  {
+   "name": "flex-shrunk",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:flex;width:120px}#b{min-width:0}#d{flex:none;width:60px}</style></head><body><div id=c><button id=b>A label which wraps</button><div id=d></div></div></body></html>",
+   "chrome_boxes": "c:10:10:120:51 b:10:10:60:51[20.0:13.0:40.0][23.0:28.0:34.1][22.2:43.0:35.6] d:70:10:60:51"
+  },
+  {
+   "name": "block-w100",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{display:block;width:100%}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:280:21[91.5:13.0:117.1]"
+  },
+  {
+   "name": "input-button",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#b{width:80px}</style></head><body><div id=c><input type=button id=b value='A label which wraps'></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:80:21"
+  },
+  {
+   "name": "letter-spacing-parent",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{letter-spacing:3px;text-transform:uppercase}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:280:21 b:10:10:133:21[18.0:13.0:117.1]"
+  },
+  {
+   "name": "grid",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}#c{display:grid;width:80px}</style></head><body><div id=c><button id=b>A label which wraps</button></div></body></html>",
+   "chrome_boxes": "c:10:10:80:51 b:10:10:80:51[30.0:13.0:40.0][33.0:28.0:34.1][32.2:43.0:35.6]"
+  }
+ ],
+ "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var f = function (r) { return [r.left, r.top, r.width, r.height].map(Math.round).join(':'); }; var out = e.id + ':' + f(e.getBoundingClientRect()); for (var n = e.firstChild; n && e.tagName === 'BUTTON'; n = n.nextSibling) { if (n.nodeType !== 3) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + r.left.toFixed(1) + ':' + r.top.toFixed(1) + ':' + r.width.toFixed(1) + ']'; }).join(''); } return out; }).join(' ')",
+ "chrome": "148.0.7778.216"
+}

@@ -224,6 +224,67 @@ pub fn calculate_selection_rects(
     selection_rects_by(&chars, start, end, origin_x, top, line_height, &width)
 }
 
+/// One line of a text area: the drawn characters `[start, end)` are on it and the next line
+/// starts at `next`, one past a line break, or at `end` where the text wrapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlLine {
+    pub start: usize,
+    pub end: usize,
+    pub next: usize,
+}
+
+/// The lines a text area's drawn text takes in a content box `width` px wide, as Chrome's
+/// `white-space: pre-wrap; overflow-wrap: break-word` wraps it: breaks are kept, spaces at a
+/// line's end hang, and a word wider than the box is cut. `advances` has one entry per
+/// character. Never empty.
+pub fn text_area_lines(shown: &str, advances: &[f32], width: f32) -> Vec<ControlLine> {
+    let chars: Vec<char> = shown.chars().collect();
+    let mut may_break = vec![false; chars.len() + 1];
+    let offsets = rustkit_text::line_break::LineBreaker::default_rules().break_offsets(shown);
+    let mut offsets = offsets.into_iter().peekable();
+    for (i, (byte, _)) in shown.char_indices().enumerate() {
+        while offsets.next_if(|&o| o < byte).is_some() {}
+        may_break[i] = offsets.peek() == Some(&byte);
+    }
+    let mut lines = Vec::new();
+    let mut start = 0;
+    loop {
+        let paragraph_end = chars[start..].iter().position(|&c| c == '\n').map_or(chars.len(), |p| start + p);
+        loop {
+            let (mut x, mut i, mut last_break) = (0.0f32, start, None);
+            while i < paragraph_end {
+                if i > start && may_break[i] {
+                    last_break = Some(i);
+                }
+                let advance = advances.get(i).copied().unwrap_or(0.0);
+                if chars[i] != ' ' && i > start && x + advance > width + 0.01 {
+                    break;
+                }
+                x += advance;
+                i += 1;
+            }
+            if i >= paragraph_end {
+                break;
+            }
+            let end = last_break.unwrap_or(i);
+            lines.push(ControlLine { start, end, next: end });
+            start = end;
+        }
+        let next = (paragraph_end + 1).min(chars.len());
+        lines.push(ControlLine { start, end: paragraph_end, next });
+        if paragraph_end == chars.len() {
+            return lines;
+        }
+        start = next;
+    }
+}
+
+/// The line of `lines` that drawn character `index` (a caret) is on. At a wrap it is the start
+/// of the later line.
+pub fn text_area_line_of(lines: &[ControlLine], index: usize) -> usize {
+    lines.iter().rposition(|l| l.start <= index).unwrap_or(0)
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many advances `value_index_at` has read on this thread: the
@@ -241,7 +302,6 @@ thread_local! {
 /// and a caret never lands inside a cluster. A point past the end of the
 /// line is its end.
 pub fn value_index_at(value: &str, starts: &[usize], advances: &[f32], line: usize, dx: f32) -> usize {
-    use unicode_segmentation::UnicodeSegmentation;
     let chars: Vec<char> = value.chars().collect();
     let mut line_start = 0usize;
     for _ in 0..line {
@@ -251,6 +311,29 @@ pub fn value_index_at(value: &str, starts: &[usize], advances: &[f32], line: usi
         }
     }
     let line_end = chars[line_start..].iter().position(|&c| c == '\n').map_or(chars.len(), |p| line_start + p);
+    value_index_between(value, starts, advances, (line_start, line_end), dx)
+}
+
+/// `value_index_at` on one line of a text area (`text_area_lines`). A line that wrapped ends
+/// before its last character: the place after it is the next line's start.
+pub fn value_index_in_line(value: &str, starts: &[usize], advances: &[f32], line: &ControlLine, dx: f32) -> usize {
+    let wrapped = line.next == line.end && line.end < advances.len();
+    let last = if wrapped { line.end.saturating_sub(1).max(line.start) } else { line.end };
+    let first = starts.partition_point(|&s| s < line.start);
+    let end = starts.partition_point(|&s| s <= last).saturating_sub(1).max(first);
+    value_index_between(value, starts, advances, (first, end), dx)
+}
+
+/// The caret index nearest to `dx` among characters `line_start..=line_end` of `value`, which
+/// are drawn from x 0.
+fn value_index_between(
+    value: &str,
+    starts: &[usize],
+    advances: &[f32],
+    (line_start, line_end): (usize, usize),
+    dx: f32,
+) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
     let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len()).min(advances.len());
     // The line's drawn advances, summed once: `x[k]` is the x of drawn
     // character `first + k` from the line's start.
@@ -667,6 +750,31 @@ mod tests {
     /// re-summed the line from its start for every candidate boundary: on a
     /// 20,000-character value one hit took ~0.97 s in a debug build, and a
     /// drag runs one per mouse move. The answers stay the nearest boundary.
+    /// CONTROL-TEXT: ten px a character. Spaces hang, a break is kept, a long word is cut, and
+    /// a caret at a wrap is on the later line.
+    #[test]
+    fn a_text_area_wraps_as_pre_wrap_with_break_word() {
+        let lines = |text: &str, width: f32| -> Vec<String> {
+            let advances = vec![10.0; text.chars().count()];
+            text_area_lines(text, &advances, width).iter().map(|l| text.chars().skip(l.start).take(l.end - l.start).collect()).collect()
+        };
+        assert_eq!(lines("", 50.0), [""]);
+        assert_eq!(lines("one two", 70.0), ["one two"]);
+        assert_eq!(lines("one two", 60.0), ["one ", "two"]);
+        assert_eq!(lines("one   two", 40.0), ["one   ", "two"]);
+        assert_eq!(lines("a\n\nb\n", 50.0), ["a", "", "b", ""]);
+        assert_eq!(lines("abcdefg hi", 30.0), ["abc", "def", "g ", "hi"]);
+        assert_eq!(lines("ab", 0.0), ["a", "b"]);
+        let text = "one two\nthree";
+        let advances = vec![10.0; text.chars().count()];
+        let area = text_area_lines(text, &advances, 60.0);
+        assert_eq!((0..=13).map(|i| text_area_line_of(&area, i)).collect::<Vec<_>>(), [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
+        let starts: Vec<usize> = (0..=13).collect();
+        let at = |line: usize, dx: f32| value_index_in_line(text, &starts, &advances, &area[line], dx);
+        assert_eq!([at(0, 0.0), at(0, 21.0), at(0, 500.0)], [0, 2, 3]);
+        assert_eq!([at(1, 0.0), at(1, 500.0), at(2, 9.0), at(2, 500.0)], [4, 7, 9, 13]);
+    }
+
     #[test]
     fn a_hit_test_reads_each_advance_a_bounded_number_of_times() {
         let n = 2000;

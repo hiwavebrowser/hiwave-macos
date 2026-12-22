@@ -130,6 +130,9 @@ mod box_splice_style_tests;
 #[cfg(test)]
 #[path = "tests/button_background_tests.rs"]
 mod button_background_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_label_tests.rs"]
+mod button_label_tests;
 #[cfg(test)]
 #[path = "tests/text_transform_layout_tests.rs"]
 mod text_transform_layout_tests;
