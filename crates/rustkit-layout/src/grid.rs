@@ -2357,6 +2357,7 @@ fn layout_grid_pass(
     lent_rows: Option<LentTracks>,
     row_floors: &[f32],
 ) -> GridPassReport {
+    let _width = crate::positioned::AbsposWidth::inside(container);
     let style = &container.style;
 
     // Skip if not a grid container

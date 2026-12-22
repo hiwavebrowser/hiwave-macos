@@ -1,4 +1,5 @@
 use crate::inline_layout::SeamEdge;
+use crate::positioned::AbsposWidth;
 use crate::{
     count_layout_visit, count_margin_walk, establishes_bfc, flex, grid, incremental,
     is_inline_level_oof, is_margin_collapsible_through, layout_memo, line_advance, multicol,
@@ -63,7 +64,10 @@ impl LayoutBox {
     ) {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
-        self.layout_flow_box(containing_block, margin_context, float_context, None, false);
+        {
+            let _width = AbsposWidth::set((self.viewport.1 > 0.0).then_some(containing_block.content.width));
+            self.layout_flow_box(containing_block, margin_context, float_context, None, false);
+        }
         self.reanchor_to_initial_containing_block(containing_block);
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
@@ -1103,6 +1107,7 @@ impl LayoutBox {
         definite_height: Option<f32>,
         mut collapse: Option<(&mut MarginCollapseContext, &mut FloatContext, bool)>,
     ) {
+        let _width = AbsposWidth::inside(self);
         if self.style.display.is_table() {
             return table::layout_table_contents(self);
         }
@@ -1194,7 +1199,6 @@ impl LayoutBox {
 
         // PRE-WRAP-NEWLINE-AT-INLINE-END: the inline before this child ended with a preserved
         // newline, so this child starts the next line box (`inline_ends_with_preserved_newline`).
-        let holds_absolute = self.is_abspos_containing_block();
         let mut break_after_inline = false;
         for (i, child) in self.children.iter_mut().enumerate() {
             if std::mem::take(&mut break_after_inline) {
@@ -1251,10 +1255,8 @@ impl LayoutBox {
                 // below the line), past the floats that narrow the line. The
                 // line's `text-align` moves it with the line (CH2.B25b).
                 let mut cb = self.dimensions.clone();
-                // A containing block hands down the width of its padding box, so the re-anchor
-                // need not lay the child out again.
-                if child.position == Position::Absolute && holds_absolute {
-                    cb.content.width = self.dimensions.padding_box().width;
+                if child.position == Position::Absolute {
+                    cb.content.width = AbsposWidth::get().unwrap_or(cb.content.width);
                 }
                 cb.content.height = cursor_y
                     + collapse

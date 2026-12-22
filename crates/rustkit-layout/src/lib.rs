@@ -997,6 +997,8 @@ thread_local! {
     /// A root layout reads it before and after: a tree that placed none
     /// has none to re-anchor, and skips that walk (`reanchor_fixed_boxes`).
     pub(crate) static FIXED_BOXES_PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The width of the containing block of an absolute box met now (`positioned::AbsposWidth`).
+    pub(crate) static ABSPOS_WIDTH: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
 

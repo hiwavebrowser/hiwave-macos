@@ -270,19 +270,25 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     // grows the box to contain them), so it is part of the key only for a subtree that holds a
     // float. A flex item is not a formatting root in the block pre-pass and is one in the flex
     // pass: keyed on it unconditionally, the two passes never shared a result.
-    fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool) {
+    // `escapes`: an absolute box whose containing block is outside takes that block's width.
+    fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool, escapes: &mut bool, held: bool) {
+        let held = held || b.is_abspos_containing_block();
         b.children.len().hash(h);
         for c in &b.children {
             c.percent_height_is_auto.hash(h);
             c.context_floats.is_some().hash(h);
             roots.push(c.formatting_root);
             *floats |= c.float != Float::None;
-            walk(c, h, roots, floats);
+            *escapes |= c.position == Position::Absolute && !held;
+            walk(c, h, roots, floats, escapes, held);
         }
     }
     let mut h = crate::hashers::fingerprint_hasher();
-    let (mut roots, mut floats) = (Vec::new(), false);
-    walk(b, &mut h, &mut roots, &mut floats);
+    let (mut roots, mut floats, mut escapes) = (Vec::new(), false, false);
+    walk(b, &mut h, &mut roots, &mut floats, &mut escapes, false);
+    if escapes {
+        crate::positioned::AbsposWidth::get().map(f32::to_bits).hash(&mut h);
+    }
     floats.hash(&mut h);
     if floats {
         b.formatting_root.hash(&mut h);
