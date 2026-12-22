@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn initial_resets_one_longhand_or_all() {
         let mut m = applied(&[("mask-image", "url(a.svg)"), ("mask-size", "4px")]);
-        m.reset("-webkit-mask-size");
+        m.copy("-webkit-mask-size", &Mask::default());
         assert!(m.sizes.is_empty());
         assert!(m.has_image());
         m.copy("mask", &Mask::default());
