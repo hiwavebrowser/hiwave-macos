@@ -6,348 +6,435 @@
  "cases": [
   {
    "name": "sub-sup",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>H<sub id=a>2</sub>O x<sup id=b>2</sup> <small id=d>small</small></div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>H<sub id=a>2</sub>O x<sup id=b>2</sup> <small id=d>small</small></div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:25.5[14.3][14.3] a:[20.5] b:[10.0] d:[16.3] z:45.5:18.0[45.5]"
   },
   {
    "name": "sup-lh1",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{line-height:1}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{line-height:1}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:21.3[13.3][13.3] a:[9.0] z:41.3:18.0[41.3]"
   },
   {
    "name": "sup-lh0",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{line-height:0}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{line-height:0}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[5.7] z:38.0:18.0[38.0]"
   },
   {
    "name": "sup-lh24",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:24px}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:24px}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:29.3[18.3][18.3] a:[14.0] z:49.3:18.0[49.3]"
   },
   {
    "name": "sup-link",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>text<sup id=a><a id=b href=x>[1]</a></sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>text<sup id=a><a id=b href=x>[1]</a></sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.3[14.3][14.3] a: b:[10.0] z:42.3:18.0[42.3]"
   },
   {
    "name": "link-sup",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c><a id=b href=x>text<sup id=a>1</sup></a> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c><a id=b href=x>text<sup id=a>1</sup></a> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.3[14.3] b:[14.3] a:[10.0] z:42.3:18.0[42.3]"
   },
   {
    "name": "sup-relative-reset",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{position:relative;top:-.5em;vertical-align:baseline;font-size:75%;line-height:0}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}sup{position:relative;top:-.5em;vertical-align:baseline;font-size:75%;line-height:0}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[7.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "inline-middle",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:middle}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:middle}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.8[16.0][16.0] a:[16.8] z:50.8:18.0[50.8]"
   },
   {
    "name": "small-middle",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[14.3] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-middle",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[15.2][15.2] a:10.0:30.0 z:50.0:18.0[50.0]"
   },
   {
    "name": "ibtext-middle",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.8[10.0][10.0] a:[10.8] z:38.8:18.0[38.8]"
   },
   {
    "name": "img-middle",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:middle;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[10.2][10.2] a:10.0:20.0 z:40.0:18.0[40.0]"
   },
   {
    "name": "inline-text-top",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:text-top}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:text-top}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:36.0[16.0][16.0] a:[22.0] z:56.0:18.0[56.0]"
   },
   {
    "name": "small-text-top",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[10.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-text-top",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[10.0][10.0] a:10.0:30.0 z:50.0:18.0[50.0]"
   },
   {
    "name": "ibtext-text-top",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[10.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "img-text-top",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-top;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[10.0][10.0] a:10.0:20.0 z:40.0:18.0[40.0]"
   },
   {
    "name": "inline-text-bottom",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:text-bottom}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:text-bottom}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:37.0[23.0][23.0] a:[16.0] z:57.0:18.0[57.0]"
   },
   {
    "name": "small-text-bottom",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[16.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-text-bottom",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:31.0[23.0][23.0] a:10.0:30.0 z:51.0:18.0[51.0]"
   },
   {
    "name": "ibtext-text-bottom",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:19.0[11.0][11.0] a:[10.0] z:39.0:18.0[39.0]"
   },
   {
    "name": "img-text-bottom",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:text-bottom;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:21.0[13.0][13.0] a:10.0:20.0 z:41.0:18.0[41.0]"
   },
   {
    "name": "inline-super",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:super}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:super}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:36.3[22.3][22.3] a:[16.0] z:56.3:18.0[56.3]"
   },
   {
    "name": "small-super",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:19.3[11.3][11.3] a:[10.0] z:39.3:18.0[39.3]"
   },
   {
    "name": "ib-super",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:40.3[32.3][32.3] a:10.0:30.0 z:60.3:18.0[60.3]"
   },
   {
    "name": "ibtext-super",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:24.3[16.3][16.3] a:[10.0] z:44.3:18.0[44.3]"
   },
   {
    "name": "img-super",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.3[22.3][22.3] a:10.0:20.0 z:50.3:18.0[50.3]"
   },
   {
    "name": "inline-sub",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:sub}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:sub}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.2[16.0][16.0] a:[20.2] z:54.2:18.0[54.2]"
   },
   {
    "name": "small-sub",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.2[10.0][10.0] a:[19.2] z:40.2:18.0[40.2]"
   },
   {
    "name": "ib-sub",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[21.8][21.8] a:10.0:30.0 z:50.0:18.0[50.0]"
   },
   {
    "name": "ibtext-sub",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.2[10.0][10.0] a:[14.2] z:42.2:18.0[42.2]"
   },
   {
    "name": "img-sub",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:sub;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[11.8][11.8] a:10.0:20.0 z:40.0:18.0[40.0]"
   },
   {
    "name": "inline-4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:4px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:4px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.0[20.0][20.0] a:[16.0] z:54.0:18.0[54.0]"
   },
   {
    "name": "small-4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[11.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:38.0[30.0][30.0] a:10.0:30.0 z:58.0:18.0[58.0]"
   },
   {
    "name": "ibtext-4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.0[14.0][14.0] a:[10.0] z:42.0:18.0[42.0]"
   },
   {
    "name": "img-4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:4px;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:28.0[20.0][20.0] a:10.0:20.0 z:48.0:18.0[48.0]"
   },
   {
    "name": "inline--4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-4px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-4px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.0[16.0][16.0] a:[20.0] z:54.0:18.0[54.0]"
   },
   {
    "name": "small--4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[10.0][10.0] a:[19.0] z:40.0:18.0[40.0]"
   },
   {
    "name": "ib--4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[22.0][22.0] a:10.0:30.0 z:50.0:18.0[50.0]"
   },
   {
    "name": "ibtext--4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.0[10.0][10.0] a:[14.0] z:42.0:18.0[42.0]"
   },
   {
    "name": "img--4px",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-4px;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[12.0][12.0] a:10.0:20.0 z:40.0:18.0[40.0]"
   },
   {
    "name": "inline-0.5em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0.5em}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0.5em}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:38.0[24.0][24.0] a:[16.0] z:58.0:18.0[58.0]"
   },
   {
    "name": "small-0.5em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[10.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-0.5em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:42.0[34.0][34.0] a:10.0:30.0 z:62.0:18.0[62.0]"
   },
   {
    "name": "ibtext-0.5em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:26.0[18.0][18.0] a:[10.0] z:46.0:18.0[46.0]"
   },
   {
    "name": "img-0.5em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.5em;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:32.0[24.0][24.0] a:10.0:20.0 z:52.0:18.0[52.0]"
   },
   {
    "name": "inline--0.25em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-0.25em}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-0.25em}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.0[16.0][16.0] a:[20.0] z:54.0:18.0[54.0]"
   },
   {
    "name": "small--0.25em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.5[10.0][10.0] a:[17.5] z:38.5:18.0[38.5]"
   },
   {
    "name": "ib--0.25em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[22.0][22.0] a:10.0:30.0 z:50.0:18.0[50.0]"
   },
   {
    "name": "ibtext--0.25em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.0[10.0][10.0] a:[14.0] z:42.0:18.0[42.0]"
   },
   {
    "name": "img--0.25em",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-0.25em;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[12.0][12.0] a:10.0:20.0 z:40.0:18.0[40.0]"
   },
   {
    "name": "inline-50%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:50%}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:50%}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:45.0[31.0][31.0] a:[16.0] z:65.0:18.0[65.0]"
   },
   {
    "name": "small-50%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.5[10.5][10.5] a:[10.0] z:38.5:18.0[38.5]"
   },
   {
    "name": "ib-50%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:43.0[35.0][35.0] a:10.0:30.0 z:63.0:18.0[63.0]"
   },
   {
    "name": "ibtext-50%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:27.0[19.0][19.0] a:[10.0] z:47.0:18.0[47.0]"
   },
   {
    "name": "img-50%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:50%;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:33.0[25.0][25.0] a:10.0:20.0 z:53.0:18.0[53.0]"
   },
   {
    "name": "inline--25%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-25%}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:-25%}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:37.5[16.0][16.0] a:[23.5] z:57.5:18.0[57.5]"
   },
   {
    "name": "small--25%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.8[10.0][10.0] a:[17.8] z:38.8:18.0[38.8]"
   },
   {
    "name": "ib--25%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[21.5][21.5] a:10.0:30.0 z:50.0:18.0[50.0]"
   },
   {
    "name": "ibtext--25%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.5[10.0][10.0] a:[14.5] z:42.5:18.0[42.5]"
   },
   {
    "name": "img--25%",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:-25%;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:20.0[11.5][11.5] a:10.0:20.0 z:40.0:18.0[40.0]"
   },
   {
    "name": "inline-0.25rem",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0.25rem}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0.25rem}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.0[20.0][20.0] a:[16.0] z:54.0:18.0[54.0]"
   },
   {
    "name": "small-0.25rem",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[11.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-0.25rem",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:38.0[30.0][30.0] a:10.0:30.0 z:58.0:18.0[58.0]"
   },
   {
    "name": "ibtext-0.25rem",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.0[14.0][14.0] a:[10.0] z:42.0:18.0[42.0]"
   },
   {
    "name": "img-0.25rem",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0.25rem;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:28.0[20.0][20.0] a:10.0:20.0 z:48.0:18.0[48.0]"
   },
   {
    "name": "inline-0",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:0}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[16.0][16.0] a:[16.0] z:50.0:18.0[50.0]"
   },
   {
    "name": "small-0",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[15.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-0",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.0[26.0][26.0] a:10.0:30.0 z:54.0:18.0[54.0]"
   },
   {
    "name": "ibtext-0",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[10.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "img-0",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:0;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:24.0[16.0][16.0] a:10.0:20.0 z:44.0:18.0[44.0]"
   },
   {
    "name": "inline-baseline",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:baseline}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{line-height:30px}#a{vertical-align:baseline}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[16.0][16.0] a:[16.0] z:50.0:18.0[50.0]"
   },
   {
    "name": "small-baseline",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;font-size:10px}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[15.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "ib-baseline",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;display:inline-block;width:20px;height:30px}</style></head><body><div id=c>a<b id=a></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:34.0[26.0][26.0] a:10.0:30.0 z:54.0:18.0[54.0]"
   },
   {
    "name": "ibtext-baseline",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;display:inline-block}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] a:[10.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "img-baseline",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:baseline;width:20px;height:20px}</style></head><body><div id=c>a<img id=a src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"/>'> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:24.0[16.0][16.0] a:10.0:20.0 z:44.0:18.0[44.0]"
   },
   {
    "name": "invalid",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;vertical-align:bogus}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{vertical-align:super;vertical-align:bogus}</style></head><body><div id=c>a<b id=a>mid</b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:24.3[16.3][16.3] a:[10.0] z:44.3:18.0[44.3]"
   },
   {
    "name": "inherit",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#p{vertical-align:super}#a{vertical-align:inherit}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#p{vertical-align:super}#a{vertical-align:inherit}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.7[22.7][22.7] p:[16.3] a:[10.0] z:50.7:18.0[50.7]"
   },
   {
    "name": "nested-raise",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#p{vertical-align:6px}#a{vertical-align:6px}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#p{vertical-align:6px}#a{vertical-align:6px}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:30.0[22.0][22.0] p:[16.0] a:[10.0] z:50.0:18.0[50.0]"
   },
   {
    "name": "nested-font",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{font-size:10px}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{font-size:10px}</style></head><body><div id=c>a<b id=p>x<i id=a>y</i></b> b</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:18.0[10.0][10.0] p:[10.0] a:[15.0] z:38.0:18.0[38.0]"
   },
   {
    "name": "price",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{font-size:12px;vertical-align:super}#p{font-size:28px}#d{font-size:12px;vertical-align:super}</style></head><body><div id=c><span id=p><b id=a>$</b>19<b id=d>99</b></span></div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#a{font-size:12px;vertical-align:super}#p{font-size:28px}#d{font-size:12px;vertical-align:super}</style></head><body><div id=c><span id=p><b id=a>$</b>19<b id=d>99</b></span></div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:32.0 p:[10.0] a:[13.7] d:[13.7] z:52.0:18.0[52.0]"
   },
   {
    "name": "wrapped-end",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>several words that go over the line and then a note<sup id=a>1</sup></div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>several words that go over the line and then a note<sup id=a>1</sup></div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:40.3[10.0][32.3] a:[28.0] z:60.3:18.0[60.3]"
   },
   {
    "name": "wrapped-mid",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>a note<sup id=a>1</sup> and then several words that go over the end of the line and wrap</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}</style></head><body><div id=c>a note<sup id=a>1</sup> and then several words that go over the end of the line and wrap</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:40.3[14.3][14.3][32.3] a:[10.0] z:60.3:18.0[60.3]"
   },
   {
    "name": "center",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{text-align:center}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{text-align:center}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.3[14.3][14.3] a:[10.0] z:42.3:18.0[42.3]"
   },
   {
    "name": "nowrap",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{white-space:nowrap}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>"
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:280px;margin:10px}i,u,s,b{font-style:normal;text-decoration:none;font-weight:400}#c{white-space:nowrap}</style></head><body><div id=c>text<sup id=a>1</sup> more</div><div id=z>after</div></body></html>",
+   "chrome_boxes": "c:10.0:22.3[14.3][14.3] a:[10.0] z:42.3:18.0[42.3]"
   }
  ],
- "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var out = e.id + ':'; var b = e.getBoundingClientRect(); if (e.id === 'c' || e.id === 'z' || !e.firstChild) out += b.top.toFixed(1) + ':' + b.height.toFixed(1); for (var n = e.firstChild; n; n = n.nextSibling) { if (n.nodeType !== 3 || !n.data.trim()) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + r.top.toFixed(1) + ']'; }).join(''); } return out; }).join(' ')"
+ "expr": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var out = e.id + ':'; var b = e.getBoundingClientRect(); if (e.id === 'c' || e.id === 'z' || !e.firstChild) out += b.top.toFixed(1) + ':' + b.height.toFixed(1); for (var n = e.firstChild; n; n = n.nextSibling) { if (n.nodeType !== 3 || !n.data.trim()) continue; var g = document.createRange(); g.selectNodeContents(n); out += Array.prototype.map.call(g.getClientRects(), function (r) { return '[' + r.top.toFixed(1) + ']'; }).join(''); } return out; }).join(' ')",
+ "chrome": "148.0.7778.216"
 }
