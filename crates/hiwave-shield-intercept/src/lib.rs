@@ -366,11 +366,12 @@ fn dest_to_shield(dest: RequestDestination) -> hiwave_shield::ResourceType {
     use hiwave_shield::ResourceType as R;
     match dest {
         RequestDestination::Document => R::Document,
+        RequestDestination::Iframe => R::Subdocument,
         RequestDestination::Style => R::Stylesheet,
         RequestDestination::Script => R::Script,
         RequestDestination::Image => R::Image,
         RequestDestination::Font => R::Font,
-        RequestDestination::Other | RequestDestination::Iframe => R::Other,
+        RequestDestination::Other => R::Other,
         RequestDestination::Video | RequestDestination::Audio => R::Media,
         // Filter lists key script requests on `$xmlhttprequest`; fetch() is
         // the same class of request.
@@ -688,8 +689,8 @@ mod tests {
             eprintln!("NOTE: no cached EasyList: this run proves the defaults-only fallback, not the union");
         }
         assert!(ask("https://doubleclick.net/pagead.js", R::Script).is_some(), "the bare floor host is blocked");
-        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Other).is_none(), "a captcha frame is allowed");
-        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Other).is_none(), "the reCAPTCHA anchor is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/aframe", R::Subdocument).is_none(), "a captcha frame is allowed");
+        assert!(ask("https://www.google.com/recaptcha/api2/anchor?k=1", R::Subdocument).is_none(), "the reCAPTCHA anchor is allowed");
         assert!(ask("https://hcaptcha.com/1/api.js", R::Script).is_none(), "hCaptcha is allowed");
         assert!(ask("https://connect.facebook.net/en_US/sdk.js", R::Script).is_none(), "the Facebook SDK is allowed");
         assert!(ask("https://news.example/app.js", R::Script).is_none(), "a first-party script is allowed");
