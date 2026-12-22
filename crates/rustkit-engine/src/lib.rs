@@ -1560,9 +1560,6 @@ mod border_shorthand_no_style_tests;
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
-#[path = "tests/grid_track_lengths_tests.rs"]
-mod grid_track_lengths_tests;
-#[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -5572,6 +5569,9 @@ mod walk_smalls_tests;
 #[cfg(test)]
 #[path = "tests/grid_item_child_abspos_tests.rs"]
 mod grid_item_child_abspos_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_track_lengths_tests.rs"]
+mod grid_track_lengths_tests;
 
 // Needs a headless view: `cargo test -p rustkit-engine --features headless`.
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
