@@ -92,7 +92,7 @@ const SHELF_HTML: &str = include_str!("ui/shelf.html");
 const NEW_TAB_URL: &str = "hiwave://newtab";
 /// The about page (also the new tab page), its version badge filled in.
 mod about_version;
-use about_version::about_html;
+use about_version::{about_html, settings_html};
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
 const SETTINGS_HTML: &str = include_str!("ui/settings.html");
@@ -5151,7 +5151,7 @@ fn main() {
                                     LogicalSize::new(size.width as f64 / scale, size.height as f64 / scale).into()
                                 },
                             };
-                            let settings_webview = rustkit_panel(&settings_win, settings_rect, SETTINGS_HTML, "settings page")
+                            let settings_webview = rustkit_panel(&settings_win, settings_rect, settings_html(), "settings page")
                                 .expect("Failed to create RustKit settings view");
 
                             *settings_guard = Some((settings_win, settings_webview));
