@@ -356,7 +356,12 @@ impl layout_ctx::LayoutCtx {
                     if let Some(lh) = &parts.line_height {
                         self.apply_style_property(style, "line-height", lh);
                     }
-                    self.apply_style_property(style, "font-family", &parts.family);
+                    // The options start over (the shorthand resets them); only the stretch can be
+                    // given in it.
+                    style.font_family = parse_font_family_list(&parts.family);
+                    if let Some(stretch) = parts.prefix.iter().find_map(|t| rustkit_css::font_stretch_percent(t)) {
+                        style.update_font_options(|o| o.stretch = stretch);
+                    }
                 }
             }
             "font-size" => {
@@ -417,7 +422,22 @@ impl layout_ctx::LayoutCtx {
                 // Each family on its own (`parse_font_family_list`): a quoted generic keeps its
                 // quotes, so `is_generic_monospace` and the chain do not take "monospace" (a family
                 // name, #1053 R1; CfT 148 sizes it 16px) for the generic.
-                style.font_family = parse_font_family_list(value);
+                style.set_font_families(&parse_font_family_list(value));
+            }
+            "font-variation-settings" => {
+                if let Some(variations) = rustkit_css::font_options::parse_font_variation_settings(value) {
+                    style.update_font_options(|o| o.variations = variations);
+                }
+            }
+            "font-optical-sizing" => match value.trim().to_ascii_lowercase().as_str() {
+                "auto" => style.update_font_options(|o| o.optical_sizing = true),
+                "none" => style.update_font_options(|o| o.optical_sizing = false),
+                _ => {}
+            },
+            "font-stretch" | "font-width" => {
+                if let Some(stretch) = rustkit_css::font_stretch_percent(value) {
+                    style.update_font_options(|o| o.stretch = stretch);
+                }
             }
             "font-style" => {
                 if value == "italic" {
@@ -1821,7 +1841,10 @@ impl layout_ctx::LayoutCtx {
             "font-size" => style.set_font_size_keyword(4),
             "font-weight" => style.font_weight = rustkit_css::FontWeight::NORMAL,
             "font-style" => style.font_style = rustkit_css::FontStyle::Normal,
-            "font-family" => style.font_family = rustkit_css::INITIAL_FONT_FAMILY.to_string(),
+            "font-family" => style.set_font_families(rustkit_css::INITIAL_FONT_FAMILY),
+            "font-variation-settings" => style.update_font_options(|o| o.variations.clear()),
+            "font-optical-sizing" => style.update_font_options(|o| o.optical_sizing = true),
+            "font-stretch" | "font-width" => style.update_font_options(|o| o.stretch = 100.0),
             "line-height" => style.line_height = rustkit_css::LineHeight::Normal,
             // A shorthand resets all four sides (it reset only the top, so
             // `padding: 5px; padding: var(--missing)` kept 5px on three).

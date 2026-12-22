@@ -1546,13 +1546,25 @@ impl Engine {
             }
             "color" => style.color = parent.color,
             "opacity" => style.opacity = parent.opacity,
-            "font-family" => style.font_family = parent.font_family.clone(),
+            "font-family" => style.set_font_families(parent.font_families()),
+            "font-variation-settings" => {
+                let variations = parent.font_options().variations;
+                style.update_font_options(|o| o.variations = variations);
+            }
+            "font-optical-sizing" => {
+                let auto = parent.font_options().optical_sizing;
+                style.update_font_options(|o| o.optical_sizing = auto);
+            }
             "font-size" => {
                 style.copy_font_size_from(parent);
             }
             "font-weight" => style.font_weight = parent.font_weight,
             "font-style" => style.font_style = parent.font_style,
-            "font-stretch" => style.font_stretch = parent.font_stretch,
+            "font-stretch" | "font-width" => {
+                style.font_stretch = parent.font_stretch;
+                let stretch = parent.font_options().stretch;
+                style.update_font_options(|o| o.stretch = stretch);
+            }
             "line-height" => style.line_height = parent.line_height,
             "font" => {
                 style.font_family = parent.font_family.clone();

@@ -9,7 +9,7 @@
 use crate::text::{FontFamilyChain, TextShaper};
 use core_text::font::CTFont;
 use rustkit_text::webfonts::{self, Matched};
-use rustkit_text::GlyphFace;
+use rustkit_text::{FaceRequest, GlyphFace};
 use std::sync::Arc;
 
 /// One face beside the primary that this run has asked for.
@@ -40,8 +40,7 @@ pub(crate) struct ListedGlyph {
 pub(crate) struct ListFaces<'a> {
     chain: &'a FontFamilyChain,
     size: f32,
-    weight: u16,
-    italic: bool,
+    request: FaceRequest,
     /// The primary's place in the chain, None when no family of it resolved.
     primary: Option<usize>,
     primary_ranges: Option<Arc<[(u32, u32)]>>,
@@ -58,14 +57,12 @@ impl<'a> ListFaces<'a> {
         chain: &'a FontFamilyChain,
         primary: Option<usize>,
         size: f32,
-        weight: u16,
-        italic: bool,
+        request: FaceRequest,
     ) -> Self {
         let mut lists = Self {
             chain,
             size,
-            weight,
-            italic,
+            request,
             primary,
             primary_ranges: None,
             before: Vec::new(),
@@ -79,7 +76,7 @@ impl<'a> ListFaces<'a> {
             if primary.is_some_and(|p| i > p) {
                 break;
             }
-            let Some(matched) = webfonts::matched(family, weight, italic) else { continue };
+            let Some(matched) = webfonts::matched(family, &lists.request) else { continue };
             for face in matched {
                 if primary != Some(i) {
                     lists.before.push(face);
@@ -134,7 +131,7 @@ impl<'a> ListFaces<'a> {
             if self.primary.map_or(false, |p| i <= p) {
                 continue;
             }
-            let web = webfonts::matched(family, self.weight, self.italic);
+            let web = webfonts::matched(family, &self.request);
             for face in web.iter().flatten().filter(|f| webfonts::covers(&f.ranges, ch)) {
                 if let Some(found) = self.web_glyph(face, ch) {
                     return Some(found);
@@ -142,7 +139,7 @@ impl<'a> ListFaces<'a> {
             }
             if web.is_none() {
                 let index = self.index_of(Source::Installed(i), |lists| {
-                    TextShaper::create_ct_font_with_traits(family, lists.size, lists.weight, lists.italic).ok()
+                    TextShaper::create_ct_font_with_traits(family, lists.size, &lists.request).ok()
                 });
                 if let Some(found) = self.glyph_in(index, ch) {
                     return Some(found);
@@ -174,14 +171,14 @@ impl<'a> ListFaces<'a> {
     }
 
     fn glyph_in(&mut self, index: usize, ch: char) -> Option<ListedGlyph> {
-        let (size, weight, italic) = (self.size, self.weight, self.italic);
+        let (size, weight, italic) = (self.size, self.request.weight, self.request.italic);
         let face = &mut self.faces[index];
         let font = face.font.as_ref()?;
         let glyph = rustkit_text::macos::glyph_for(font, ch)?;
-        let web = match face.source {
+        let web = self.request.face_key(match face.source {
             Source::Web(id) => id,
             Source::Installed(_) => 0,
-        };
+        });
         let named = *face
             .named
             .get_or_insert_with(|| rustkit_text::macos::intern_listed_face(font, size, web, weight, italic));

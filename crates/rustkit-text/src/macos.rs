@@ -13,6 +13,7 @@ use foreign_types_shared::ForeignType;
 use thiserror::Error;
 
 use crate::{GlyphFace, Variation};
+use rustkit_css::font_options::FontOptions;
 
 /// Errors that can occur in text shaping
 #[derive(Error, Debug)]
@@ -1043,6 +1044,58 @@ pub fn named_font(name: &str, size: f64) -> Option<CTFont> {
     }
 }
 
+/// An installed font with `request`'s font options (a web face's are set by the registry).
+pub fn with_font_options(font: CTFont, request: &crate::FaceRequest) -> CTFont {
+    let Some(options) = request.options.as_ref().filter(|o| !o.variations.is_empty()) else { return font };
+    let Some(axes) = font.get_variation_axes() else { return font };
+    let size = font.pt_size() as f32;
+    // A new variation dictionary replaces the whole old one: keep what the font has (the system
+    // font's weight is one of its axes).
+    let mut variations = current_variations(&font);
+    if axes.is_empty() {
+        return font;
+    }
+    for (tag, value) in &options.variations {
+        let tag = u32::from_be_bytes(*tag);
+        variations.retain(|(t, _)| *t != tag);
+        variations.push((tag, *value));
+    }
+    crate::webfonts::with_variations(font, size, &variations)
+}
+
+/// The axis values `font` is at, those at their default left out.
+fn current_variations(font: &CTFont) -> Vec<(u32, f32)> {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    extern "C" {
+        fn CTFontCopyVariation(font: core_text::font::CTFontRef) -> CFDictionaryRef;
+    }
+    // SAFETY: `font` is live; the result follows the create rule and is null for a font with no
+    // variation set. Core Text's keys and values are CFNumbers.
+    let variation: CFDictionary<CFNumber, CFType> = unsafe {
+        let raw = CTFontCopyVariation(font.as_concrete_TypeRef());
+        if raw.is_null() {
+            return Vec::new();
+        }
+        CFDictionary::wrap_under_create_rule(raw)
+    };
+    let (keys, values) = variation.get_keys_and_values();
+    keys.iter()
+        .zip(values)
+        .filter_map(|(&key, value)| {
+            // SAFETY: borrowed from `variation`, which outlives this.
+            let (key, value) = unsafe {
+                (
+                    CFNumber::wrap_under_get_rule(key as core_foundation::number::CFNumberRef),
+                    CFNumber::wrap_under_get_rule(value as core_foundation::number::CFNumberRef),
+                )
+            };
+            Some((key.to_i64()? as u32, value.to_f64()? as f32))
+        })
+        .collect()
+}
+
 /// Create a CTFont with the specified family and size.
 ///
 /// `family` may be a raw CSS font-family LIST ("system-ui, -apple-system,
@@ -1052,6 +1105,8 @@ pub fn named_font(name: &str, size: f64) -> Option<CTFont> {
 /// painted Helvetica for every styled page regardless of the author's fonts.
 pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
     count_css_list_resolution();
+    let request = crate::FaceRequest::in_list(family, 400, false);
+    let family = FontOptions::strip(family);
     for fam in family.split(',') {
         let fam = fam.trim().trim_matches('"').trim_matches('\'');
         if fam.is_empty() {
@@ -1059,7 +1114,7 @@ pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
         }
         // A face the document itself registered (@font-face) outranks every
         // platform lookup: the family name may exist nowhere else.
-        if let Some(font) = crate::webfonts::lookup(fam, 400, false, size as f32) {
+        if let Some(font) = crate::webfonts::lookup(fam, &request, size as f32) {
             return Ok(font);
         }
         let lower = fam.to_ascii_lowercase();
@@ -1068,16 +1123,13 @@ pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
             continue;
         }
         if is_system_family(&lower) {
-            return Ok(font::new_ui_font_for_language(
-                font::kCTFontSystemFontType,
-                size,
-                None,
-            ));
+            let font = font::new_ui_font_for_language(font::kCTFontSystemFontType, size, None);
+            return Ok(with_font_options(font, &request));
         }
         let mapped = map_generic(&lower, fam);
         let name = if mapped.is_empty() { fam } else { mapped };
         if let Some(f) = named_font(name, size) {
-            return Ok(f);
+            return Ok(with_font_options(f, &request));
         }
     }
     // Nothing in the list exists here: Chrome's default (standard) font,
@@ -1097,6 +1149,8 @@ fn create_font_with_traits(
     italic: bool,
 ) -> Result<CTFont, TextError> {
     count_css_list_resolution();
+    let request = crate::FaceRequest::in_list(family, weight, italic);
+    let family = FontOptions::strip(family);
     for fam in family.split(',') {
         let fam = fam.trim().trim_matches('"').trim_matches('\'');
         if fam.is_empty() {
@@ -1104,7 +1158,7 @@ fn create_font_with_traits(
         }
         // Document-registered face first (see create_font); the registry
         // picks the nearest declared weight/style itself.
-        if let Some(font) = crate::webfonts::lookup(fam, weight, italic, size as f32) {
+        if let Some(font) = crate::webfonts::lookup(fam, &request, size as f32) {
             return Ok(font);
         }
         let lower = fam.to_ascii_lowercase();
@@ -1121,11 +1175,12 @@ fn create_font_with_traits(
             // An italic system family is the system font's italic (before,
             // it fell through to the name guesses and on to the default
             // serif: Times-Italic where layout measured SF).
-            return Ok(if italic {
+            let font = if italic {
                 create_system_italic_with_weight(size, weight)
             } else {
                 create_system_font_with_weight(size, weight)
-            });
+            };
+            return Ok(with_font_options(font, &request));
         }
 
         let mapped = map_generic(&lower, fam);
@@ -1135,7 +1190,7 @@ fn create_font_with_traits(
         // the installed faces); the name guesses below are the fallback
         // for PostScript-name inputs ("HelveticaNeue-Light").
         if let Some(f) = family_face(base, size, weight, italic) {
-            return Ok(f);
+            return Ok(with_font_options(f, &request));
         }
 
         let mut variants: Vec<String> = Vec::new();

@@ -152,3 +152,31 @@ fn the_other_axes_follow_the_size_and_the_rule() {
     assert_eq!(em("opsz-40", (100.0, 100.0), "o", 40.0), [1.26]);
     assert_eq!(em("wdth-75", (75.0, 75.0), "d", 20.0), [0.75]);
 }
+
+/// `font-variation-settings` sets any axis and has the last word over the weight; `font-stretch` and
+/// `font-optical-sizing` reach their axes; and text at one setting is never answered with another's.
+#[test]
+fn the_font_options_set_the_axes() {
+    use rustkit_css::font_options::FontOptions;
+    let face = WebFontFace {
+        range: webfonts::FaceRange::new(900, (50.0, 200.0), None),
+        ..face("Var", VAR, &[])
+    };
+    assert_eq!(webfonts::install("var-options", &[face]), 1);
+    let em = |options: FontOptions, text: &str, weight: u16, size: f32| -> Vec<f32> {
+        let chain = FontFamilyChain::from_css_value(&options.append_to("Var, serif"));
+        let run = TextShaper::new()
+            .shape(text, &chain, FontWeight(weight), FontStyle::Normal, FontStretch::Normal, size)
+            .expect("shapes");
+        run.glyphs.iter().map(|g| (g.advance / size * 1000.0).round() / 1000.0).collect()
+    };
+    let set = |variations: &[([u8; 4], f32)]| FontOptions { variations: variations.to_vec(), ..Default::default() };
+    assert_eq!(em(FontOptions::default(), "wg", 700, 20.0), [1.3, 1.0]);
+    assert_eq!(em(set(&[(*b"wght", 900.0)]), "wg", 700, 20.0), [1.5, 1.0]);
+    assert_eq!(em(set(&[(*b"GRAD", 100.0)]), "wg", 700, 20.0), [1.3, 1.1], "the weight stays");
+    assert_eq!(em(set(&[(*b"opsz", 144.0)]), "o", 400, 20.0), [2.3]);
+    assert_eq!(em(FontOptions { optical_sizing: false, ..Default::default() }, "o", 400, 40.0), [1.0]);
+    assert_eq!(em(FontOptions { stretch: 150.0, ..Default::default() }, "d", 400, 20.0), [1.5]);
+    assert_eq!(em(FontOptions::default(), "wg", 700, 20.0), [1.3, 1.0]);
+    webfonts::clear();
+}
