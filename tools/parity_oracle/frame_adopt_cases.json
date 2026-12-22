@@ -1,0 +1,265 @@
+{
+ "cases": [
+  {
+   "name": "append from the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var r=home.appendChild(n);got=[r===n,n.ownerDocument===document,b.ownerDocument===document,document.getElementById('b')===b,d.getElementById('n'),n.parentNode===home,n.isConnected,n.offsetWidth,d.body.children.length].join(' ')",
+   "read": "String(got)",
+   "expect": "true true true true  true true 33 1"
+  },
+  {
+   "name": "which window's class it is",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');home.appendChild(n);got=[n instanceof HTMLElement,n instanceof w.HTMLElement,Object.getPrototypeOf(n)===w.HTMLDivElement.prototype,b instanceof HTMLElement].join(' ')",
+   "read": "String(got)",
+   "expect": "false true true false"
+  },
+  {
+   "name": "which window's class a child wrapped later is",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');home.appendChild(n);var i=document.getElementById('i');got=[i instanceof HTMLElement,i instanceof w.HTMLElement,n.lastChild===i].join(' ')",
+   "read": "String(got)",
+   "expect": "true false true"
+  },
+  {
+   "name": "append into the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,e=document.createElement('section');e.textContent='t';e.x=7;var r=d.body.appendChild(e);got=[r===e,e.ownerDocument===d,d.querySelector('section')===e,e.x,e instanceof HTMLElement,e.getRootNode()===d].join(' ')",
+   "read": "String(got)",
+   "expect": "true true true 7 true true"
+  },
+  {
+   "name": "there and back",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');n.x=1;home.appendChild(n);d.body.appendChild(n);got=[n.ownerDocument===d,d.getElementById('n')===n,n.x,n.firstChild===b,document.getElementById('n')].join(' ')",
+   "read": "String(got)",
+   "expect": "true true 1 true "
+  },
+  {
+   "name": "listeners and handlers",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var L=[];n.addEventListener('click',function(e){L.push('n:'+(e.target===b)+':'+(e.view===window)+':'+(this===n))});b.onclick=function(e){L.push('b:'+(e.currentTarget===b))};document.addEventListener('click',function(e){L.push('page:'+(e.target===b))});d.addEventListener('click',function(){L.push('frame')});home.appendChild(n);b.click();got=L.join(' ')",
+   "read": "String(got)",
+   "expect": "b:true n:true:true:true page:true"
+  },
+  {
+   "name": "an inline handler",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,e=d.createElement('div');e.setAttribute('onclick','window.hit=(window===parent)');d.body.appendChild(e);document.body.appendChild(e);e.click();got=[window.hit,f.contentWindow.hit].join(' ')",
+   "read": "String(got)",
+   "expect": "true "
+  },
+  {
+   "name": "form state",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var i=d.getElementById('i');i.value='typed';i.setSelectionRange(1,3);home.appendChild(n);got=[i.value,i.defaultValue,document.getElementById('i').value,i.selectionStart,i.selectionEnd].join(' ')",
+   "read": "String(got)",
+   "expect": "typed v typed 1 3"
+  },
+  {
+   "name": "insertBefore and replaceChild",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var q=d.getElementById('after'),z=document.createElement('i');home.appendChild(z);home.insertBefore(n,z);home.replaceChild(q,z);got=[home.innerHTML.length>0,home.lastChild===q,q.ownerDocument===document,home.firstChild===n].join(' ')",
+   "read": "String(got)",
+   "expect": "true true true true"
+  },
+  {
+   "name": "append() and a fragment",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var fr=d.createDocumentFragment();fr.append(d.createElement('u'),'text');home.append(n,fr,'s');got=[home.childNodes.length,home.childNodes[1].localName,fr.childNodes.length,home.childNodes[1].ownerDocument===document,fr.ownerDocument===d].join(' ')",
+   "read": "String(got)",
+   "expect": "4 u 0 true true"
+  },
+  {
+   "name": "adoptNode and importNode",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var a=document.adoptNode(n),im=document.importNode(d.getElementById('after'),true);got=[a===n,n.ownerDocument===document,n.parentNode,n.isConnected,im.ownerDocument===document,im!==d.getElementById('after'),im.textContent,im instanceof HTMLElement].join(' ')",
+   "read": "String(got)",
+   "expect": "true true  false true true after true"
+  },
+  {
+   "name": "live lists",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var A=d.getElementsByTagName('b'),B=document.getElementsByTagName('b'),K=d.getElementsByClassName('k'),ch=n.childNodes,q=d.querySelectorAll('b');home.appendChild(n);got=[A.length,B.length,B[0]===b,K.length,ch.length,ch[0]===b,q.length,q[0]===b].join(' ')",
+   "read": "String(got)",
+   "expect": "0 1 true 0 2 true 1 true"
+  },
+  {
+   "name": "a range in the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var r=d.createRange();r.setStart(b.firstChild,1);r.setEnd(d.getElementById('after').firstChild,2);home.appendChild(n);got=[r.startContainer.nodeName,r.startOffset,r.endContainer.nodeName,r.endOffset].join(' ')",
+   "read": "String(got)",
+   "expect": "BODY 0 #text 2"
+  },
+  {
+   "name": "a range wholly inside what moves",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var r=d.createRange();r.selectNodeContents(b);home.appendChild(n);got=[r.startContainer.nodeName,r.startOffset,r.endOffset,r.commonAncestorContainer===d.body].join(' ')",
+   "read": "String(got)",
+   "expect": "BODY 0 0 true"
+  },
+  {
+   "name": "mutation observers",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var L=[];new MutationObserver(function(m){m.forEach(function(x){L.push('F-'+x.removedNodes.length+'+'+x.addedNodes.length)})}).observe(d.body,{childList:true});new MutationObserver(function(m){m.forEach(function(x){L.push('P-'+x.removedNodes.length+'+'+x.addedNodes.length+':'+(x.addedNodes[0]===n))})}).observe(home,{childList:true});new MutationObserver(function(m){L.push('n:'+m[0].attributeName)}).observe(n,{attributes:true});home.appendChild(n);n.setAttribute('z',1);window.L=L",
+   "read": "L.join(' ')",
+   "expect": "F-1+0 P-0+1:true n:z"
+  },
+  {
+   "name": "a custom element",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><script>L=[];customElements.define('x-a',class extends HTMLElement{connectedCallback(){L.push('connected:'+(this.ownerDocument===document))}disconnectedCallback(){L.push('disconnected:'+(this.ownerDocument===document))}adoptedCallback(a,b){L.push('adopted:'+(a===document)+':'+(b===parent.document))}hello(){return 'hi'+this.children.length}})</script><x-a><s>k</s></x-a></body>"
+   },
+   "run": "var d=f.contentDocument,e=d.querySelector('x-a');f.contentWindow.L.length=0;document.body.appendChild(e);got=f.contentWindow.L.join(' ')+' '+e.hello()+' '+(e.ownerDocument===document)+' '+e.querySelector('s').textContent",
+   "read": "String(got)",
+   "expect": "disconnected:false adopted:true:true connected:false hi1 true k"
+  },
+  {
+   "name": "the page's own definition does not apply",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "customElements.define('x-b',class extends HTMLElement{connectedCallback(){window.n=1}});var e=f.contentDocument.createElement('x-b');document.body.appendChild(e);var g=document.createElement('x-b');f.contentDocument.body.appendChild(g);got=[window.n,e.matches(':defined'),g.matches(':defined'),e instanceof HTMLElement].join(' ')",
+   "read": "String(got)",
+   "expect": "1 true true true"
+  },
+  {
+   "name": "a shadow tree",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var s=n.attachShadow({mode:'open'});s.innerHTML='<em id=q>s</em><slot></slot>';var q=s.firstChild;home.appendChild(n);got=[n.shadowRoot===s,s.host===n,s.getElementById('q')===q,q.ownerDocument===document,q.offsetWidth>0].join(' ')",
+   "read": "String(got)",
+   "expect": "true true true true true"
+  },
+  {
+   "name": "a script that has run does not run again",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "window.runs=0;f.contentWindow.runs=0;var d=f.contentDocument,s=d.createElement('script');s.textContent='runs++';d.body.appendChild(s);document.body.appendChild(s);got=[runs,f.contentWindow.runs].join(' ')",
+   "read": "String(got)",
+   "expect": "0 1"
+  },
+  {
+   "name": "a script that has not run runs in the page",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "window.runs=0;f.contentWindow.runs=0;var s=f.contentDocument.createElement('script');s.textContent='runs++';document.body.appendChild(s);got=[runs,f.contentWindow.runs].join(' ')",
+   "read": "String(got)",
+   "expect": "1 0"
+  },
+  {
+   "name": "a style element",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,s=d.createElement('style');s.textContent='#home{width:77px}';d.head.appendChild(s);document.head.appendChild(s);got=[document.getElementById('home').offsetWidth,document.styleSheets.length,d.styleSheets.length,s.sheet===document.styleSheets[0]].join(' ')",
+   "read": "String(got)",
+   "expect": "77 1 0 true"
+  },
+  {
+   "name": "a canvas",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,c=d.createElement('canvas');c.width=c.height=4;var x=c.getContext('2d');x.fillStyle='#f00';x.fillRect(0,0,4,4);document.body.appendChild(c);got=[c.getContext('2d')===x,x.getImageData(1,1,1,1).data.join(',')].join(' ')",
+   "read": "String(got)",
+   "expect": "true 255,0,0,255"
+  },
+  {
+   "name": "the frame goes, the node stays",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');home.appendChild(n);f.remove();n.appendChild(document.createElement('hr'));n.className='z';got=[n.isConnected,n.children.length,document.querySelector('.z')===n,n.offsetWidth,b.textContent].join(' ')",
+   "read": "String(got)",
+   "expect": "true 3 true 33 x"
+  },
+  {
+   "name": "focus",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');var i=d.getElementById('i');i.focus();var was=d.activeElement===i;home.appendChild(n);got=[was,d.activeElement===i,document.activeElement===i].join(' ')",
+   "read": "String(got)",
+   "expect": "true false false"
+  },
+  {
+   "name": "errors",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,L=[];function t(g){try{g();L.push('ok')}catch(e){L.push(e.name)}}t(function(){document.body.appendChild(d)});t(function(){document.adoptNode(d)});t(function(){document.body.insertBefore(document.createElement('i'),d.body.firstChild)});t(function(){d.body.removeChild(document.body)});t(function(){d.getElementById('b').appendChild(d.getElementById('n'))});got=L.join(' ')",
+   "read": "String(got)",
+   "expect": "HierarchyRequestError NotSupportedError NotFoundError NotFoundError HierarchyRequestError"
+  },
+  {
+   "name": "compare and contains",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><div id=home></div>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><body><div id=n class=k style='width:33px'><b id=b>x</b><input id=i value=v></div><p id=after>after</p></body>"
+   },
+   "run": "var d=f.contentDocument,w=f.contentWindow,n=d.getElementById('n'),b=d.getElementById('b'),home=document.getElementById('home');got=[document.body.contains(b),document.contains(d.body),!!(document.body.compareDocumentPosition(b)&1),b.isEqualNode(b.cloneNode(true)),document.importNode(b,true).isEqualNode(b)].join(' ')",
+   "read": "String(got)",
+   "expect": "false false true true true"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

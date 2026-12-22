@@ -260,6 +260,9 @@ pub use work_counters::{work_counters, work_counters_final_collection, WorkCount
 #[path = "tests/send_bounds_tests.rs"]
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_adoption_tests.rs"]
+mod frame_adoption_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/frame_commit_tests.rs"]
 mod frame_commit_tests;
 #[cfg(all(test, feature = "headless"))]
