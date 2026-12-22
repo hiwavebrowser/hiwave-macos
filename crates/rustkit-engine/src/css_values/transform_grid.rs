@@ -872,9 +872,9 @@ pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
     if value.starts_with("minmax(") {
         if let Some(close) = find_matching_paren(&value[7..]) {
             let content = &value[7..7 + close];
-            if let Some(comma) = content.find(',') {
-                let min_str = content[..comma].trim();
-                let max_str = content[comma + 1..].trim();
+            // The comma between the two, not one inside a `min()` or `clamp()`.
+            if let [min_str, max_str] = split_by_comma(content)[..] {
+                let (min_str, max_str) = (min_str.trim(), max_str.trim());
                 // `minmax()` takes breadths (CSS Grid 1 §7.2.1): another `minmax()` or a
                 // `fit-content()` inside it does not parse (Chrome 148 alike).
                 let track_fn = |s: &str| s.starts_with("minmax(") || s.starts_with("fit-content(");
