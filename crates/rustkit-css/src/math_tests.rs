@@ -190,6 +190,7 @@ fn a_range_refuses_what_is_written_and_clamps_what_is_worked_out() {
     assert_eq!(parse_integer_value("calc(-2.5)"), Some(-2));
     assert_eq!(parse_integer_value("2.5"), None);
     assert_eq!(parse_integer_value("calc(infinity)"), Some(i32::MAX));
+}
 
 /// Dividing is one rounding, not a multiplication by a rounded third: a grid of
 /// three columns must not come out a hair wider than its container.
