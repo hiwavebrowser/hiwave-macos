@@ -1683,9 +1683,9 @@ mod tests {
         let mut model: Vec<Option<BTreeMap<u32, usize>>> = vec![None, None, None];
         let mut conns: BTreeMap<usize, (u64, i64)> = BTreeMap::new();
         let mut open: Option<Open> = None;
-        host().quota_override = Some(640 << 10);
+        host().quota_override = Some(320 << 10);
         let name = |i: usize| format!("d{i}");
-        for step in 0..160 {
+        for step in 0..240 {
             let what = rng.below(16);
             match what {
                 // Open (making it if needed) a database that has no connection.
@@ -1744,7 +1744,7 @@ mod tests {
                         }
                         a
                     } else {
-                        let len = 1 + rng.below(48 << 10) as usize;
+                        let len = 1 + rng.below(64 << 10) as usize;
                         let put = json!({ "txn": o.txn, "store": store, "key": ["n", k.to_string()], "value": "v".repeat(len) });
                         let a = call_in(&realm, FUZZ_P, "put", put);
                         if a == json!({}) {
@@ -1810,6 +1810,9 @@ mod tests {
                 }
                 // A kill: the files as they are now become the next run's profile.
                 12 => {
+                    if rng.below(4) != 0 {
+                        continue;
+                    }
                     if rng.below(2) == 0 && open.is_none() {
                         // Killed during the first upgrade of a new database.
                         let opened = call_in(&realm, FUZZ_P, "open", json!({ "name": format!("new{step}"), "version": 1 }));
