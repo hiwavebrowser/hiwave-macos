@@ -33,12 +33,21 @@ pub struct Global<W: Word> {
 pub(crate) struct GlobalSlots<W> {
     /// Every pointer in here is to a live object of the heap; a free slot holds `EMPTY`.
     pub(crate) values: Vec<W>,
+    /// Which slots `Heap::collect_with` may empty.
+    pub(crate) weak: Vec<bool>,
     free: Vec<usize>,
 }
 
 impl<W> Default for GlobalSlots<W> {
     fn default() -> Self {
-        GlobalSlots { values: Vec::new(), free: Vec::new() }
+        GlobalSlots { values: Vec::new(), weak: Vec::new(), free: Vec::new() }
+    }
+}
+
+impl<W: Word> Global<W> {
+    /// The global's slot, if it is one of `slots`.
+    pub(crate) fn index_in(&self, slots: &Rc<RefCell<GlobalSlots<W>>>) -> Option<usize> {
+        Rc::ptr_eq(&self.slots, slots).then_some(self.index)
     }
 }
 
@@ -130,23 +139,28 @@ impl<'h, W: Word> Scope<'h, W> {
 
     /// A new global holding what `value` holds.
     pub fn global(&self, value: Local) -> Global<W> {
+        self.new_global(value, false)
+    }
+
+    /// A global that `Heap::collect_with` empties when nothing else reaches its object. Every other collection
+    /// treats it as a global.
+    pub fn weak_global(&self, value: Local) -> Global<W> {
+        self.new_global(value, true)
+    }
+
+    fn new_global(&self, value: Local, weak: bool) -> Global<W> {
         let value = self.get(value);
         let mut slots = self.heap.globals.borrow_mut();
         let index = match slots.free.pop() {
             Some(index) => index,
             None => {
                 slots.values.push(W::EMPTY);
+                slots.weak.push(false);
                 slots.values.len() - 1
             }
         };
-        slots.values[index] = value;
+        (slots.values[index], slots.weak[index]) = (value, weak);
         Global { slots: Rc::clone(&self.heap.globals), index }
-    }
-
-    /// A global that `Heap::collect_with` empties when nothing else reaches its object. Every other collection
-    /// treats it as a global.
-    pub fn weak_global(&self, value: Local) -> Global<W> {
-        self.global(value)
     }
 
     /// A new handle on what the global holds.

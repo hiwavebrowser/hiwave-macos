@@ -187,13 +187,24 @@ fn an_edge_from_a_live_object_keeps_a_weak_global() {
             [(1, &second), (2, &third)].into_iter().find(|edge| edge.0 == meta).map(|edge| edge.1)
         };
         heap.collect_with(edge);
+        // A young object that only a weak global held is unreachable now, and goes with the next scavenge.
+        assert_eq!(heap.used_bytes(), if promoted { 72 } else { 96 });
+        heap.scavenge();
         assert_eq!(heap.used_bytes(), 72, "promoted: {promoted}");
-        let empty = |global| scope.get(scope.local(global)) == NONE;
+        // Looked at through a scope of its own: a handle left behind would keep the object.
+        let empty = |global| {
+            let inner = scope.child();
+            inner.get(inner.local(global)) == NONE
+        };
         assert_eq!([&second, &third, &other].map(empty), [false, false, true]);
-        assert_eq!((scope.meta(scope.local(&third)), scope.meta(first)), (3, 1));
+        {
+            let inner = scope.child();
+            assert_eq!((inner.meta(inner.local(&third)), inner.meta(first)), (3, 1));
+        }
         // Without the first object nothing names the second, and without the second nothing names the third.
         scope.set_meta(first, 0);
         heap.collect_with(edge);
+        heap.scavenge();
         assert_eq!(heap.used_bytes(), 24);
         assert_eq!([&second, &third].map(empty), [true, true]);
     }

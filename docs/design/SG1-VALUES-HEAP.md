@@ -107,6 +107,10 @@ Moving GC means a Rust reference or raw Value held across an allocation dangles.
 - `Global<T>` (persistent handle): a slot in a separate root table for values that outlive any scope (module
   records, the realm intrinsics, the identity map of section 7). Freed by RAII; its slot is reused. Built without
   the type parameter: `Global<W>` holds any value, read with `Scope::local`. One of another heap is refused.
+- Weak globals and edges (built): the shape table is not in the heap, so an object's prototype is an edge the heap
+  cannot see. `Heap::collect_with(edge)` asks the embedder, for each object it reaches, for one global that the
+  object keeps alive, and empties every weak global (`Scope::weak_global`) that nothing reached. The heap's own
+  collections treat a weak global as a root, so only a collection the embedder runs frees a prototype.
 - Exceptions: a thrown value lives in a rooted `pending_exception` slot of the realm; `Err(Exception)` is a unit
   marker, never a Value payload, so no unrooted Value travels in a `Result`.
 - Borrows: one `CallCtx<'s> { realm, scope }` is passed to natives and to re-entry, so there are not two `&mut`
