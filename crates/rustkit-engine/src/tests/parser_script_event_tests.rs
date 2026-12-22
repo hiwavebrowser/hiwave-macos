@@ -104,14 +104,17 @@ fn stop_in_an_error_handler_ends_the_parser() {
     assert_eq!(read_log(&engine, view), "error");
 }
 
-/// A panic inside a `load` or `error` handler is caught and logged, and no script or handler runs on the page after it.
+/// A panic inside a `load` or `error` handler is caught and logged, and no script or handler, a `readystatechange`
+/// one included, runs on the page after it.
 #[test]
 fn a_panic_in_a_scripts_event_is_caught_and_ends_the_pages_scripts() {
     for (first, before) in [("ok", "ran"), ("missing", "")] {
         timer_turn_tests_hook::PANIC_AT.with(|at| *at.borrow_mut() = Some("script_event"));
         let (engine, view) = loaded(&format!(
-            "<script>var log = [];</script><script src=/{first}.js onload=\"log.push('loaded')\" onerror=\"log.push('error')\"></script>\
-             <script src=/missing.js onerror=\"log.push('second error')\"></script><script src=/ok.js></script>"
+            "<script>var log = []; document.addEventListener('readystatechange', function () {{ log.push('state ' + document.readyState); }});</script>\
+             <script src=/{first}.js onload=\"log.push('loaded')\" onerror=\"log.push('error')\"></script>\
+             <script src=/missing.js onerror=\"log.push('second error')\"></script><script src=/ok.js></script>\
+             <script defer src=/ok.js></script><script type=module src=/missing.js onerror=\"log.push('module error')\"></script>"
         ));
         assert_eq!(read_log(&engine, view), before, "{first}.js");
         let panics = engine.script_log(view).expect("log").iter();
