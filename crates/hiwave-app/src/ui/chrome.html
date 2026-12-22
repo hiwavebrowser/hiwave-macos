@@ -5502,8 +5502,6 @@
         function showShieldPanel() {
             const panel = document.getElementById('shieldPanel');
             if (!panel || shieldPanelOpen) return;
-            hideDownloadsPanel();
-            hideHistoryPanel();
             renderShieldPanel();
             expandChromePanel();
             panel.classList.remove('hidden');
@@ -5632,11 +5630,20 @@
 
         let chromePanelOpenCount = 0;
 
+        function hideChromePanels() {
+            hideShieldPanel();
+            hideDownloadsPanel();
+            hideHistoryPanel();
+        }
+
         function expandChromePanel() {
             if (chromePanelOpenCount === 0) {
                 sendIpc('expand_chrome');
             }
+            // Count the new panel before closing the previous one. Switching
+            // panels keeps the chrome expanded without another window resize.
             chromePanelOpenCount += 1;
+            hideChromePanels();
         }
 
         function collapseChromePanel() {
@@ -5650,11 +5657,8 @@
         }
 
         function showDownloadsPanel() {
-            if (!downloadsPanel) return;
-            hideHistoryPanel();
-            if (!downloadsPanelOpen) {
-                expandChromePanel();
-            }
+            if (!downloadsPanel || downloadsPanelOpen) return;
+            expandChromePanel();
             downloadsPanel.classList.remove('hidden');
             downloadsPanelOpen = true;
         }
@@ -5676,11 +5680,8 @@
         }
 
         function showHistoryPanel() {
-            if (!historyPanel) return;
-            hideDownloadsPanel();
-            if (!historyPanelOpen) {
-                expandChromePanel();
-            }
+            if (!historyPanel || historyPanelOpen) return;
+            expandChromePanel();
             historyPanel.classList.remove('hidden');
             historyPanelOpen = true;
             if (historySearch) {
@@ -7117,6 +7118,7 @@
         if (toolbarMenuBtn) {
             toolbarMenuBtn.addEventListener('click', (event) => {
                 event.stopPropagation();
+                hideChromePanels();
                 toggleRightSidebar();
             });
         }
