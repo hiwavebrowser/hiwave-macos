@@ -286,6 +286,9 @@ mod dialogs_tests;
 #[path = "tests/nav_initiator_metadata_tests.rs"]
 mod nav_initiator_metadata_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/cookie_site_tests.rs"]
+mod cookie_site_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;

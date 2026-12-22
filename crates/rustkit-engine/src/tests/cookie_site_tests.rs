@@ -1,0 +1,167 @@
+//! `SameSite` cookies on top-level loads, by who started them (Chrome 148: tools/parity_oracle/samesite_cases.json).
+//!
+//! One loopback server is two sites, `127.0.0.1` (ours, which holds the cookies) and `localhost` (the other).
+//! `/set` sets one cookie of each kind; `/echo` answers with the names it was sent. Runs in the engine headless
+//! lib suite.
+
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+const BLOCK: &str = "display:block;width:400px;height:300px;margin:0";
+const KINDS: &str = "Set-Cookie: strict=1; SameSite=Strict; Path=/\r\nSet-Cookie: lax=1; SameSite=Lax; Path=/\r\n\
+    Set-Cookie: none=1; SameSite=None; Secure; Path=/\r\nSet-Cookie: plain=1; Path=/\r\n";
+const ALL: &str = "lax none plain strict";
+
+fn body(path: &str, target: &str, cookies: &str) -> String {
+    let html = match path {
+        "/link" => format!(r#"<a href="{target}" style="{BLOCK}">l</a>"#),
+        "/noref" => format!(r#"<a href="{target}" rel=noreferrer style="{BLOCK}">l</a>"#),
+        "/tab" => format!(r#"<a href="{target}" target=_blank style="{BLOCK}">l</a>"#),
+        "/get" => format!(r#"<form action="{target}"><button style="{BLOCK}">s</button></form>"#),
+        "/post" => format!(r#"<form method=post action="{target}"><button style="{BLOCK}">s</button></form>"#),
+        "/script" => format!("<script>location.href = '{target}';</script>"),
+        "/refresh" => format!(r#"<meta http-equiv=refresh content="0;url={target}">"#),
+        _ => format!("<pre id=r>{cookies}</pre>"),
+    };
+    format!("<!doctype html><body style=\"margin:0\">{html}")
+}
+
+fn serve() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let url = Url::parse(&format!("http://x{}", head.split_whitespace().nth(1).unwrap_or("/"))).unwrap();
+                let target = url.query_pairs().find(|(k, _)| k == "to").map(|(_, v)| v.to_string()).unwrap_or_default();
+                let mut names: Vec<&str> = head
+                    .lines()
+                    .find_map(|l| l.split_once(": ").filter(|(n, _)| n.eq_ignore_ascii_case("cookie")))
+                    .map(|(_, v)| v.split("; ").filter_map(|c| c.split('=').next()).collect())
+                    .unwrap_or_default();
+                names.sort();
+                let (status, extra) = match url.path() {
+                    "/302" => ("302 Found", format!("location: {target}\r\n")),
+                    "/307" => ("307 Temporary Redirect", format!("location: {target}\r\n")),
+                    "/set" => ("200 OK", KINDS.to_string()),
+                    _ => ("200 OK", String::new()),
+                };
+                let body = body(url.path(), &target, &names.join(" "));
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncache-control: no-store\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    port
+}
+
+struct Probe {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    port: u16,
+}
+
+impl Probe {
+    /// A view whose jar holds our site's cookies.
+    fn new() -> Self {
+        let port = serve();
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut probe = Probe { engine, view, rt, port };
+        probe.load(probe.ours("/set", ""));
+        probe
+    }
+    fn at(&self, host: &str, path: &str, to: &str) -> Url {
+        Url::parse_with_params(&format!("http://{host}:{}{path}", self.port), (!to.is_empty()).then_some(("to", to))).unwrap()
+    }
+    fn ours(&self, path: &str, to: &str) -> Url {
+        self.at("127.0.0.1", path, to)
+    }
+    fn other(&self, path: &str, to: &str) -> Url {
+        self.at("localhost", path, to)
+    }
+    fn load(&mut self, url: Url) {
+        self.rt.block_on(self.engine.load_url(self.view, url)).expect("loads");
+    }
+    /// The navigation the page at `from` asks for, clicking its link or button when it has one.
+    fn asked(&mut self, from: Url) -> Url {
+        self.load(from);
+        let clicked = self.engine.click_at_point(self.view, 50.0, 50.0).navigate;
+        for _ in 0..200 {
+            let asked = clicked.clone().or_else(|| self.engine.take_script_navigation(self.view));
+            if let Some(url) = asked {
+                return Url::parse(&url).unwrap();
+            }
+            self.rt.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            let _ = self.rt.block_on(self.engine.pump_live_real(self.view, 10));
+        }
+        panic!("the page asked for no navigation");
+    }
+    fn follow(&mut self, from: Url) -> String {
+        let url = self.asked(from);
+        self.load(url);
+        self.sent()
+    }
+    /// The cookies `/echo` was sent.
+    fn sent(&mut self) -> String {
+        self.engine
+            .execute_script(self.view, "document.getElementById('r').textContent")
+            .expect("reads")
+            .trim_matches('"')
+            .to_string()
+    }
+}
+
+#[test]
+fn a_typed_address_and_our_own_pages_send_every_cookie() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    p.load(echo.clone());
+    assert_eq!(p.sent(), ALL, "typed");
+    for path in ["/link", "/noref", "/get", "/post", "/script", "/refresh"] {
+        let from = p.ours(path, echo.as_str());
+        assert_eq!(p.follow(from), ALL, "{path}");
+    }
+}
+
+#[test]
+fn another_sites_page_sends_all_but_strict_with_a_get() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    for path in ["/link", "/noref", "/get", "/script", "/refresh"] {
+        let from = p.other(path, echo.as_str());
+        assert_eq!(p.follow(from), "lax none plain", "{path}");
+    }
+}
+
+#[test]
+fn another_sites_form_post_sends_none_and_a_new_plain_cookie() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    let from = p.other("/post", echo.as_str());
+    assert_eq!(p.follow(from), "none plain");
+    // A 307 posts again; a 302 turns the POST into a GET.
+    let (again, get) = (p.other("/307", echo.as_str()), p.other("/302", echo.as_str()));
+    let from = p.other("/post", again.as_str());
+    assert_eq!(p.follow(from), "none plain", "307");
+    let from = p.other("/post", get.as_str());
+    assert_eq!(p.follow(from), "lax none plain", "302");
+}
