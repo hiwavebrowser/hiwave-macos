@@ -3344,6 +3344,12 @@ impl DomBindings {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// The bytes and type behind a `blob:` URL this document may read, for the engine's image and stylesheet loads.
+    pub fn blob_url_record(&self, url: &str) -> Option<(Vec<u8>, String)> {
+        let runtime = self.runtime.borrow();
+        runtime.blob_record(self.runtime.realm, url)
+    }
+
     /// The external classic scripts script inserted since the last call,
     /// oldest first. The engine fetches each and runs it as that element's
     /// script ([`Self::set_current_script`], then [`Self::fire_script_event`]).

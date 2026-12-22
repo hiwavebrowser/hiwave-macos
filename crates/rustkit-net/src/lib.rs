@@ -723,6 +723,8 @@ pub struct ResourceLoader {
     interceptor: Option<Arc<RwLock<RequestInterceptor>>>,
     download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
+    /// The bytes behind `blob:` URLs about to be fetched ([`ResourceLoader::lend_blob`]).
+    blobs: std::sync::Mutex<HashMap<String, (String, Bytes)>>,
 }
 
 impl ResourceLoader {
@@ -759,7 +761,16 @@ impl ResourceLoader {
             interceptor: interceptor.map(|i| Arc::new(RwLock::new(i))),
             download_manager: Arc::new(DownloadManager::new()),
             cache: Arc::new(MemoryCache::new()),
+            blobs: Default::default(),
         })
+    }
+
+    /// Give the next fetch of the `blob:` URL `url` its bytes and type. The page's blob store lives with its script, which
+    /// the loader cannot reach, so the caller reads the store as it starts the fetch.
+    pub fn lend_blob(&self, url: &Url, content_type: String, bytes: Vec<u8>) {
+        if let Ok(mut blobs) = self.blobs.lock() {
+            blobs.insert(url.to_string(), (content_type, Bytes::from(bytes)));
+        }
     }
     
     /// Get a reference to the memory cache.
@@ -913,8 +924,14 @@ impl ResourceLoader {
         // the replay proxy and the interceptor: a `data:` URL is not a
         // request, so the shield never sees one (it logged "Failed to create
         // request" for each of reddit's `data:` scripts) and cannot block it.
-        if request.url.scheme() == "data" {
-            let (content_type, body) = decode_data_url(request.url.as_str())?;
+        if matches!(request.url.scheme(), "data" | "blob") {
+            let (content_type, body) = if request.url.scheme() == "data" {
+                let (content_type, body) = decode_data_url(request.url.as_str())?;
+                (content_type, Bytes::from(body))
+            } else {
+                let lent = self.blobs.lock().ok().and_then(|mut blobs| blobs.remove(request.url.as_str()));
+                lent.ok_or_else(|| NetError::RequestFailed("no blob behind this URL".into()))?
+            };
             let mut headers = HeaderMap::new();
             if let Ok(v) = HeaderValue::try_from(content_type.as_str()) {
                 headers.insert(HeaderName::from_static("content-type"), v);
@@ -930,7 +947,7 @@ impl ResourceLoader {
                 encoded_body_size: None,
                 redirect_chain: Vec::new(),
                 redirect_headers: Vec::new(),
-                body: ResponseBody::Full(Bytes::from(body)),
+                body: ResponseBody::Full(body),
             });
         }
 

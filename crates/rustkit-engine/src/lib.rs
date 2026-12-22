@@ -385,6 +385,9 @@ mod console_file_tests;
 #[path = "tests/inspector_network_tests.rs"]
 mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_loader_tests.rs"]
+mod blob_loader_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]

@@ -2605,6 +2605,19 @@ impl JsRuntime {
         }
     }
 
+    /// [`Self::blob_bytes`] with the Blob's type.
+    pub fn blob_record(&self, realm: RealmId, url: &str) -> Option<(Vec<u8>, String)> {
+        let bytes = self.blob_bytes(realm, url)?;
+        #[cfg(feature = "boa")]
+        let kind = {
+            let name = url.split('#').next().unwrap_or(url);
+            self.blobs.borrow().get(realm.0, name).map(|record| record.kind.clone()).unwrap_or_default()
+        };
+        #[cfg(not(feature = "boa"))]
+        let kind = String::new();
+        Some((bytes, kind))
+    }
+
     /// The origin of the document in `realm` (`null` for an opaque one),
     /// as the embedder knows it. Blob URLs made there carry it, and only
     /// documents of it reach them. A realm never told is opaque.
