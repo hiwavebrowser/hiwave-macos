@@ -194,8 +194,13 @@ impl InterceptHandler for ShieldInterceptHandler {
         // Privacy pin 2026-09-29: interception happens BEFORE bytes; the
         // census counts every attempt per destination so "blocked" is a
         // measured quantity, not an inference from failures.
+        self.census.attempted(request.destination);
+        self.intercept_hop(request)
+    }
+
+    /// The verdict, which a redirect's target gets without being counted as another attempt.
+    fn intercept_hop(&self, request: &Request) -> InterceptAction {
         let dest = request.destination;
-        self.census.attempted(dest);
 
         // Global kill-switch (debugging): HIWAVE_SHIELD_OFF=1 wins over
         // everything, read once per process.
@@ -712,6 +717,19 @@ mod tests {
         let census = handler.census_snapshot();
         assert_eq!(census[2].0, 1, "attempts still counted while disabled");
         assert_eq!(census[2].1, 0);
+    }
+
+    /// A redirect's target gets the same verdict as a request, and the census counts the request once.
+    #[test]
+    fn a_redirect_hop_is_judged_but_is_no_new_attempt() {
+        let handler = ShieldInterceptHandler::new();
+        let page = Some("https://news.example/");
+        let ask = |url: &str| test_request_with(url, RequestDestination::Image, page);
+        assert!(matches!(handler.intercept(&ask("https://news.example/out?to=ad")), InterceptAction::Allow));
+        assert!(matches!(handler.intercept_hop(&ask("https://news.example/again")), InterceptAction::Allow));
+        assert!(matches!(handler.intercept_hop(&ask("https://doubleclick.net/pixel.gif")), InterceptAction::BlockedBy(_)));
+        assert_eq!(handler.census_snapshot()[3], (1, 1));
+        assert_eq!(handler.blocked_count(), 1);
     }
 
     /// SHIELD-SETTING-UNWIRED: the switch a view's handler is built with is the Settings switch, so

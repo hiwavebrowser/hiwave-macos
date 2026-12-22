@@ -35,6 +35,12 @@ pub struct BlockReason {
 pub trait InterceptHandler: Send + Sync {
     /// Called for each request. Return the action to take.
     fn intercept(&self, request: &Request) -> InterceptAction;
+
+    /// Called for each URL a redirect leads a request on to, with the request as it now stands. The same
+    /// question; a handler that counts requests overrides this, since it is not a new one.
+    fn intercept_hop(&self, request: &Request) -> InterceptAction {
+        self.intercept(request)
+    }
 }
 
 /// URL pattern for matching.
@@ -211,7 +217,7 @@ impl RequestInterceptor {
 
     /// Intercept a request.
     pub async fn intercept(&self, request: &Request) -> InterceptAction {
-        self.decide(request)
+        self.decide(request, false)
     }
 
     /// Whether a request that is under way may go on to `next`, where a redirect leads: the same question as
@@ -220,19 +226,19 @@ impl RequestInterceptor {
     pub(crate) fn permits_hop(&self, request: &Request, next: &Url) -> Result<(), Option<BlockReason>> {
         let mut hop = request.clone();
         hop.url = next.clone();
-        match self.decide(&hop) {
+        match self.decide(&hop, true) {
             InterceptAction::Allow => Ok(()),
             InterceptAction::BlockedBy(reason) => Err(Some(reason)),
             InterceptAction::Block | InterceptAction::Redirect(_) | InterceptAction::Modify(_) => Err(None),
         }
     }
 
-    fn decide(&self, request: &Request) -> InterceptAction {
+    fn decide(&self, request: &Request, hop: bool) -> InterceptAction {
         trace!(url = %crate::origin_for_log(&request.url), "Intercepting request");
 
         // Check custom handlers first
         for handler in &self.handlers {
-            let action = handler.intercept(request);
+            let action = if hop { handler.intercept_hop(request) } else { handler.intercept(request) };
             match action {
                 InterceptAction::Allow => continue,
                 other => {
