@@ -2189,7 +2189,7 @@ impl layout_ctx::LayoutCtx {
         };
         // TX2, as for an element.
         pseudo_style.apply_fixed_font_default(parent);
-        absolutize_text_lengths(&mut pseudo_style);
+        style_cascade::absolutize_text_lengths(&mut pseudo_style);
 
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);
