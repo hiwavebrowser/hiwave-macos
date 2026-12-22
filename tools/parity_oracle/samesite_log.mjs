@@ -140,6 +140,8 @@ Object.assign(sends, {
   'link in a frame on another site to the top': inFrame('a.test', 'b.test', '<a id=l target=_top href="' + B() + '">l</a>', f => f.click('#l')),
   'link in another site\'s frame on our page to the top': inFrame('b.test', 'a.test', '<a id=l target=_top href="' + B() + '">l</a>', f => f.click('#l')),
   'other site\'s frame on our page navigates itself here': inFrame('b.test', 'a.test', '<a id=l href="' + B() + '">l</a>', f => f.click('#l')),
+  'our page sends a frame inside another site\'s frame here': async p => { await p.goto(page('b.test', frame(page('a.test', frame(page('b.test', '')))))); seen = []; await p.evaluate("frames[0].frames[0].location = '" + B() + "'; 0"); await settle(p); },
+  'our page sends another site\'s frame here': async p => { await p.goto(page('b.test', frame(page('a.test', '')))); seen = []; await p.evaluate("frames[0].location = '" + B() + "'; 0"); await settle(p); },
   'link on a sandboxed page of our own': async p => { await p.goto(page('b.test', '<iframe sandbox="allow-top-navigation" srcdoc="' + ('<a id=l target=_top href="' + B() + '">l</a>').replaceAll('"', '&quot;') + '"></iframe>')); seen = []; await p.frames()[1].click('#l'); await settle(p); },
   'link on a blob page of our own': async p => { await p.goto(page('b.test', '')); await p.evaluate(h => { location.href = URL.createObjectURL(new Blob([h], { type: 'text/html' })); }, '<a id=l href="' + B() + '">l</a>'); await settle(p); seen = []; await p.click('#l'); await settle(p); },
 });

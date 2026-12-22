@@ -49,6 +49,21 @@ fn a_document_needs_every_document_above_it_to_be_ours() {
     assert_eq!(CookieSite::of_documents([Some(&u(B)), None]).access(&u(B), &Method::GET), SiteAccess::CrossSite);
 }
 
+#[test]
+fn a_frames_document_needs_its_holders_and_its_asker_to_be_ours() {
+    const A: &str = "https://a.test/";
+    let access = |holders: &[&str], asker: Option<&str>| {
+        let holders: Vec<Url> = holders.iter().map(|s| u(s)).collect();
+        CookieSite::of_frame(holders.iter().map(Some), asker.map(u).as_ref()).access(&u(B), &Method::GET)
+    };
+    assert_eq!(access(&[B], Some(B)), SiteAccess::SameSite, "src on our page");
+    assert_eq!(access(&[B], Some(A)), SiteAccess::CrossSite, "another site's frame on our page goes to our site");
+    assert_eq!(access(&[B, A], Some(B)), SiteAccess::CrossSite, "our page sends a frame inside another site's");
+    assert_eq!(access(&[A], Some(B)), SiteAccess::CrossSite, "our frame on another site's page");
+    assert_eq!(access(&[B], Some("data:text/html,x")), SiteAccess::CrossSite, "an opaque asker");
+    assert_eq!(access(&[B], None), SiteAccess::CrossSite, "an unknown asker");
+}
+
 fn kinds(jar: &CookieJar, url: &str, access: SiteAccess) {
     for c in ["strict=1; SameSite=Strict", "lax=1; SameSite=lax", "none=1; SameSite=None; Secure", "plain=1", "odd=1; SameSite=banana", "insecure=1; SameSite=None"] {
         jar.set(&u(url), c, CookieSource::Http, access);

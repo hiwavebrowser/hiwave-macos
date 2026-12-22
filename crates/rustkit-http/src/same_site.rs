@@ -77,6 +77,16 @@ impl CookieSite {
         Self::Document { top: top.filter(|_| one), from }
     }
 
+    /// A frame's own document. `holders` are the documents above the frame, from the top page down; `asker` is the
+    /// document that sent the frame there: its parent for `src`, itself for its own link, form or script. Both
+    /// must be ours: an asker of our site does not make a frame inside another site's ours.
+    pub fn of_frame<'a>(holders: impl IntoIterator<Item = Option<&'a Url>>, asker: Option<&Url>) -> Self {
+        match Self::of_documents(holders) {
+            Self::Document { top, .. } => Self::Document { top, from: asker.and_then(site_url) },
+            other => other,
+        }
+    }
+
     /// The access of the hop that sends `method` to `url`.
     pub fn access(&self, url: &Url, method: &Method) -> SiteAccess {
         match self {
