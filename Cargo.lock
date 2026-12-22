@@ -5491,9 +5491,11 @@ name = "rustkit-idb"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.14.5",
+ "rusqlite",
  "rustkit-common",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
