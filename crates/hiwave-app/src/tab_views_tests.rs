@@ -615,6 +615,35 @@ fn with_the_flag_off_a_minimised_window_hides_its_page() {
     assert!(shown >= 30, "restored, the 10 ms interval ran only {shown} times in 1 s");
 }
 
+/// VT2 (R2 on #2128): a page whose window was resized while it was hidden is shown at the new
+/// size: the first frame after showing is laid out for it, not for the old one.
+#[test]
+fn a_page_resized_while_hidden_shows_at_its_new_size() {
+    let (a, b) = (TabId(9200), TabId(9201));
+    let mut views = TabViews::new(true, Some(a), make(Mode::ContentThread));
+    load(&views.active_content(), &page("A"));
+    views.mark_loaded(a);
+    let page_a = views.active_content();
+    let deadline = Instant::now() + WAIT;
+    while rk(&page_a).published_size_for_test() != Some((800, 600)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(rk(&page_a).published_size_for_test(), Some((800, 600)));
+    assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
+    read_until(&page_a, "document.hidden", |h| h == "true");
+    rk(&page_a).set_bounds_internal(Bounds::new(0, 0, 1000, 700)).expect("resize");
+    std::thread::sleep(Duration::from_millis(300));
+    let published = rk(&page_a).published_frame_for_test();
+
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while rk(&page_a).published_frame_for_test() == published && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(rk(&page_a).published_frame_for_test(), published, "shown, a frame within 500 ms");
+    assert_eq!(rk(&page_a).published_size_for_test(), Some((1000, 700)), "the first shown frame is at the new size");
+}
+
 fn page_a_compose(page_a: &UnifiedContentWebView) {
     let view = rk(page_a);
     view.read_for_test("document.getElementById('f').focus()");

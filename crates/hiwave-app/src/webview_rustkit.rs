@@ -768,6 +768,14 @@ impl RustKitView {
         self.latest_commit.borrow().as_ref().map(|c| (c.nav_generation, c.generation))
     }
 
+    /// The viewport the newest published frame was laid out for, in CSS pixels (tests: VT2's
+    /// first frame after showing a page that was resized while hidden).
+    #[cfg(test)]
+    pub(crate) fn published_size_for_test(&self) -> Option<(u32, u32)> {
+        self.harvest();
+        self.latest_commit.borrow().as_ref().map(|c| c.laid_out_for)
+    }
+
     /// [`Self::headless_content`] on `builder`: the app's content builder
     /// with a test's own budget and stop (#1612: the H19 pins check the stop
     /// logic at 2 s, not the wall-clock 30 s).

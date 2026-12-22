@@ -2139,6 +2139,49 @@ class Driver:
                     bool(ipc) and "zzqa3" in ipc.group(1), ipc.group(1) if ipc else "no navigate")
         self.expect(c, "the page did not hear the typed text", not self.fixture.seen("beacon?a3-key-z", mark))
 
+    def vt_minimise_restore(self):
+        """VT2 (R2 on #2128), view per tab off (the default app): a minimised window's page is hidden as in Chrome 148 (timers on 1 s wakes, no animation frame, a fetch still completes); restored, a frame comes at once and timers run at full rate."""
+        c = "vt_minimise_restore"
+        if not self.open_page(c, "vt_minimise.html"):
+            return
+        if not self.can_input:
+            return self.not_run(c, "minimise and restore", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+        self.expect(c, "the page's script ran", self.fixture.wait("beacon?vtmin-ready", 10, self.since))
+        time.sleep(1.0)
+        self.hid_guard(("minimize", pid))
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 1)
+        self.expect(c, "the window minimised", code == 0, json.dumps(out))
+        self.expect(c, "minimised, the page heard visibilitychange (hidden)",
+                    self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+        self.expect(c, "a fetch made while minimised completed while hidden",
+                    self.fixture.wait("beacon?vtmin-net-done-hidden", 5, mark))
+        time.sleep(3.0)
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 0)
+        self.expect(c, "the window was restored", code == 0, json.dumps(out))
+        self.hw("activate", pid)
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        def got(prefix):
+            rows = self.fixture.seen("beacon?vtmin-" + prefix, mark)
+            return rows[0].split("beacon?vtmin-" + prefix, 1)[1] if rows else None
+        shown = got("visible-")
+        m = re.match(r"ticks=(\d+)-frames=(\d+)-ms=(\d+)", shown or "")
+        self.expect(c, "restored, the page heard visibilitychange (visible)", bool(m), shown or "no beacon")
+        if m:
+            ticks, frames, ms = map(int, m.groups())
+            # Chrome 148, a silent hidden tab: a 10 ms interval ran 1-3 times a second, no frame.
+            self.expect(c, "minimised, a 10 ms interval ran on 1 s wakes", ticks <= 3 * (ms // 1000 + 1),
+                        "%d runs in %d ms" % (ticks, ms))
+            self.expect(c, "minimised, no animation frame ran", frames == 0, "%d frames" % frames)
+        frame = got("frame-ms=")
+        self.expect_timed(c, "restored, an animation frame ran", 500, frame is not None,
+                          int(frame) if frame and frame.isdigit() else None, frame or "")
+        after = got("after-ticks=")
+        self.expect(c, "restored, the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
     def n1_cmd_t_typed_url(self):
         """NEWTAB-URL-NO-LOAD: with the keyboard on the page, Cmd+T opens a tab whose address bar has the keyboard (Chrome 148: the omnibox is focused), so a URL typed with no click loads."""
         c = "n1_cmd_t_typed_url"
@@ -3901,7 +3944,7 @@ class Driver:
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
-              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "a3_resize", "e12_input_select_all", "e4_contextmenu",
+              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "vt_minimise_restore", "a3_resize", "e12_input_select_all", "e4_contextmenu",
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",

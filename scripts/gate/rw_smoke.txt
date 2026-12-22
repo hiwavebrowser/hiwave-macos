@@ -14,3 +14,4 @@ h2              the page hears resize when the window and side panel change widt
 e4_contextmenu  a right-click opens the page's context menu (the chrome/page split over the page)
 e9_redirect     a redirect loads its target in the window (network + navigation path)
 h19_spin        a long script keeps the window responsive (spin, frame delivery while busy)
+vt_minimise_restore  a minimised window's page is hidden and throttled, and restored paints at once (default app change, #2128)
