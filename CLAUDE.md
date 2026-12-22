@@ -223,12 +223,14 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
     app startup on every full batch; the full set runs nightly only, or with
     `rw_set = "full"`
 12. the real-site pair (RS-PAIR) only when `scripts/gate/rs_pair.py need`
-    says so. It is report-only: a loss is read, and never blocks a batch
+    says so. Only a site that stops loading on replay, or a broken
+    instrument, blocks a batch; any other loss is read
 
 The tip gate (`scripts/gate/tip.py`) runs these stages, except RS-PAIR, on
 develop's tip every night at 22:30, and again in the early afternoon without
-the campaign and board (skipped on 2026-12-22 only). It skips a run when
-develop has not moved or a gate ended within 8 hours. `docs/CHECKS.md`
+the campaign and board (skipped on 2026-12-22 only). The night run is
+skipped only when develop has not moved since the last night run; the
+afternoon run also when any gate ended within 8 hours. `docs/CHECKS.md`
 records what each check catches and costs.
 
 Rules of the gate:
