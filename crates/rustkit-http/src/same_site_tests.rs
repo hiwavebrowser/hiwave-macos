@@ -46,6 +46,8 @@ fn a_document_needs_every_document_above_it_to_be_ours() {
     for chain in [&["https://a.test/"][..], &["https://a.test/", B], &[B, "https://a.test/"], &[B, "https://a.test/", B], &[B, "data:text/html,x"], &["about:blank"], &[]] {
         assert_eq!(access(chain), SiteAccess::CrossSite, "{chain:?}");
     }
+    assert_eq!(documents(&[B, "https://a.test/"]).top_page(), Some(&u(B)), "the page is known past another site's");
+    assert_eq!(documents(&["data:text/html,x", B]).top_page(), None);
     assert_eq!(CookieSite::of_documents([Some(&u(B)), None]).access(&u(B), &Method::GET), SiteAccess::CrossSite);
 }
 
