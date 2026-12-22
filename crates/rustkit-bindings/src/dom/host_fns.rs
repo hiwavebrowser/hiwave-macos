@@ -233,6 +233,16 @@ pub(crate) fn install(
         JsValue::Undefined
     })?;
 
+    // `__rustkit_dom_document_write(op, text)`: `DomHost::document_write`.
+    reg.with_host_dirty("__rustkit_dom_document_write", 2, |h, d, args| {
+        let op = string_arg(args, 0).unwrap_or("");
+        let answer = h.borrow_mut().document_write(op, string_arg(args, 1).unwrap_or(""));
+        if op == "next" {
+            d.mark(DomDirty::Style, "write", crate::Logged::No);
+        }
+        answer
+    })?;
+
     reg.with_host("__rustkit_dom_root", 2, |h, args| {
         let host = h.borrow();
         let Some(document) = args.first().and_then(|g| host.document_for(g)) else {

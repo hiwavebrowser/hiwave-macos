@@ -113,18 +113,17 @@ fn a_script_that_throws_does_not_stop_the_later_scripts() {
     assert!(!outcomes[1].1 && !outcomes[2].1, "{log:?}");
 }
 
-/// `document.write` in an early script: what it does is unchanged by when
-/// the scripts run. Today the document is parsed before any script runs,
-/// so the write does not reach the tree.
+/// `document.write` in an early script reaches the tree before the scripts
+/// after it run (document_write_tests.rs has the rest).
 #[test]
-fn document_write_in_an_early_script_is_unchanged() {
+fn document_write_in_an_early_script_reaches_the_later_ones() {
     let page = r#"<!doctype html><body><p id="main">main</p>
 <script>window.order = ['i1']; document.write('<p id="written">w</p>');</script>
 <script src="/e2.js"></script>
 <script>order.push('i3:' + (document.getElementById('written') ? 'written' : 'none') + ':' + (document.getElementById('main') ? 'main' : 'gone'));</script>"#;
     let fixture = serve(vec![("/page", html(page)), ("/e2.js", slow_js("order.push('e2');", 300))]);
     let (mut engine, view) = load_engine(&fixture, "/page");
-    assert_eq!(read(&mut engine, view, "order.join(',')"), "i1,e2,i3:none:main");
+    assert_eq!(read(&mut engine, view, "order.join(',')"), "i1,e2,i3:written:main");
 }
 
 /// A classic script whose fetch fails is logged in its place in the

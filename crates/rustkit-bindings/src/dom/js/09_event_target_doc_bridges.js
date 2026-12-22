@@ -952,7 +952,14 @@
         },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.
-        current: function (el) { var was = currentScript; currentScript = el; return was; }
+        current: function (el) { var was = currentScript; currentScript = el; return was; },
+        // `document.write` (dom/written.rs): "next" answers the script
+        // element the parser is at the end of.
+        write: function (op, text) {
+            var r = N.documentWrite(op, text);
+            return op === 'next' && typeof r === 'number' ? wrap(r) : r;
+        },
+        idOf: function (el) { var s = currentSlot(el); return s ? s.id : -1; }
     };
     // web_cssom.js publishes constructed-sheet text through this. The
     // wrapper's slot is private to this closure.

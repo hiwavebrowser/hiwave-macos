@@ -253,6 +253,14 @@ impl Tokenizer {
         }
     }
 
+    /// Take back the input not read yet.
+    pub fn take_unread(&mut self) -> String {
+        let unread = self.input.split_off(self.pos);
+        self.input.clear();
+        self.pos = 0;
+        unread
+    }
+
     /// No more input will come.
     pub fn end(&mut self) {
         self.ended = true;

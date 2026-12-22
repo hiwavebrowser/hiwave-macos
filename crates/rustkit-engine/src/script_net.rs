@@ -1419,7 +1419,12 @@ impl InsertedScripts {
         self.has_jobs()
     }
 
-    fn has_ready(&self) -> bool {
+    /// The script of element `node` is queued or its fetch is out.
+    pub(crate) fn holds(&self, node: usize) -> bool {
+        lock_board(&self.board).jobs.iter().any(|job| job.node == node)
+    }
+
+    pub(crate) fn has_ready(&self) -> bool {
         let board = lock_board(&self.board);
         !board.owed.is_empty() || next_ready_index(&board.jobs).is_some()
     }
@@ -1439,7 +1444,7 @@ impl InsertedScripts {
         Some(board.jobs.remove(index))
     }
 
-    fn notify(&self) -> Arc<tokio::sync::Notify> {
+    pub(crate) fn notify(&self) -> Arc<tokio::sync::Notify> {
         lock_board(&self.board).notify.clone()
     }
 }

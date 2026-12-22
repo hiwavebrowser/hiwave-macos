@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+mod written;
 
 pub use events::{
     AddEventListenerOptions, DomEvent, Event, EventDispatcher, EventId, EventListenerCallback,
@@ -33,6 +34,7 @@ pub use images::{
 };
 pub use attr_map::AttrMap;
 pub use rustkit_html::{FragmentContext, Namespace, ParseOptions, QuirksMode};
+pub use written::DocumentWriter;
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
 
 use rustkit_html::foreign;
@@ -953,11 +955,13 @@ pub fn style_element_text(element: &Node) -> String {
 }
 
 /// Sink that parses HTML into nodes of a Document.
-struct DocumentSink<'a> {
-    doc: &'a Document,
+struct DocumentSink<D: std::ops::Deref<Target = Document>> {
+    doc: D,
     /// What the parser's document is: the Document's root, or the node that
     /// holds a fragment (or a `DOMParser` document) while it is made.
     root: Rc<Node>,
+    /// It parses the Document's own markup, which nothing else holds yet.
+    page: bool,
     /// The declarative shadow roots attached.
     shadow_roots: Vec<Rc<Node>>,
     /// Attributes from a second `<html>`/`<body>` start tag (HTML
@@ -970,9 +974,10 @@ struct DocumentSink<'a> {
     attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
 }
 
-impl<'a> DocumentSink<'a> {
-    fn new(doc: &'a Document, root: Rc<Node>) -> Self {
-        Self { doc, root, shadow_roots: Vec::new(), attr_merges: Vec::new() }
+impl<D: std::ops::Deref<Target = Document>> DocumentSink<D> {
+    fn new(doc: D, root: Rc<Node>) -> Self {
+        let page = Rc::ptr_eq(&root, &doc.root);
+        Self { doc, root, page, shadow_roots: Vec::new(), attr_merges: Vec::new() }
     }
 
     /// What is left once the parser has ended.
@@ -1028,7 +1033,7 @@ impl<'a> DocumentSink<'a> {
     }
 
     fn create_node(&mut self, node_type: NodeType) -> Rc<Node> {
-        if Rc::ptr_eq(&self.root, &self.doc.root) {
+        if self.page {
             // A page's nodes are in its tree by the bindings' first sweep.
             self.doc.new_node(node_type)
         } else {
@@ -1045,7 +1050,7 @@ impl<'a> DocumentSink<'a> {
     }
 }
 
-impl rustkit_html::TreeSink for DocumentSink<'_> {
+impl<D: std::ops::Deref<Target = Document>> rustkit_html::TreeSink for DocumentSink<D> {
     type NodeId = Rc<Node>;
 
     fn document(&mut self) -> Rc<Node> {
@@ -1062,7 +1067,7 @@ impl rustkit_html::TreeSink for DocumentSink<'_> {
     }
 
     fn set_quirks_mode(&mut self, mode: QuirksMode) {
-        if Rc::ptr_eq(&self.root, &self.doc.root) {
+        if self.page {
             self.doc.quirks_mode.set(mode);
         }
     }

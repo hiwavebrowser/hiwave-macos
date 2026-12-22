@@ -15,8 +15,11 @@
 // Only elements script created are prepared (`createElement`, an HTML
 // `createElementNS`, or a copy of one not yet started): the parser's scripts
 // ran (or were skipped) with the load, and `innerHTML` never runs scripts.
-// Each element is prepared once. Not here (stated): inline module scripts and
-// `document.write`.
+// Each element is prepared once. Not here (stated): inline module scripts.
+//
+// `document.write` is here too: a script the parser inserted writes into the
+// parser's input (dom/written.rs), and a script it writes runs when the
+// parser reaches its end tag.
 (function (g) {
     var internals = g.__rkScriptInternals;
     delete g.__rkScriptInternals;
@@ -95,6 +98,63 @@
             set: function (v) { if (this[FORCE] === true) this[FORCE] = false; asyncIdl.set.call(this, v); },
             enumerable: asyncIdl.enumerable,
             configurable: true
+        });
+    }
+
+    // Run the script the parser is at. Answers false when the parser waits
+    // for it: a classic script with a `src`, which the engine fetches and runs.
+    function runWritten(el) {
+        var k = kind(el), src = el.getAttribute('src');
+        if (!k || (k === 'classic' && el.hasAttribute('nomodule'))) return true;
+        if (src !== null) {
+            var url;
+            try { url = new URL_(src, g.document.baseURI || g.location.href).href; } catch (e) { url = null; }
+            if (!url || src === '') { fire(el, 'error'); return true; }
+            if (k === 'module') {
+                import(url).then(function () { fire(el, 'load'); }, function () { fire(el, 'error'); });
+                return true;
+            }
+            internals.fetch(el, url, false);
+            // A deferred one runs when it is in, as an `async` one does.
+            if (el.hasAttribute('async') || el.hasAttribute('defer')) return true;
+            internals.write('wait', String(internals.idOf(el)));
+            return false;
+        }
+        if (k === 'module') return true;
+        var was = internals.current(el);
+        try {
+            var text = '' + el.textContent;
+            __rk.runDocumentScript(text);
+        } catch (e) {
+            try { __rk.reportError(e); } catch (_) {}
+        } finally {
+            internals.current(was);
+        }
+        return true;
+    }
+    // Parse what is written, running the scripts in it as they end.
+    function parseWritten() {
+        for (var el; (el = internals.write('next', '')) && typeof el === 'object';) {
+            if (!runWritten(el)) return;
+            internals.write('left', '');
+        }
+    }
+    __rk.parseWritten = parseWritten;
+    var DP = g.Document && g.Document.prototype;
+    if (DP) {
+        // What the bootstrap put on the page's document.
+        delete g.document.write;
+        delete g.document.writeln;
+        var write = function (parts, end) {
+            for (var i = 0, text = ''; i < parts.length; i++) text += String(parts[i]);
+            if (internals.write('write', text + end) === true) parseWritten();
+            else if (__rk.unsupported) __rk.unsupported('document.write', 'a write when the parser is not at a script');
+        };
+        [['write', ''], ['writeln', '\n']].forEach(function (m) {
+            Object.defineProperty(DP, m[0], {
+                value: { [m[0]]: function () { write(arguments, m[1]); } }[m[0]],
+                writable: true, configurable: true, enumerable: true
+            });
         });
     }
 

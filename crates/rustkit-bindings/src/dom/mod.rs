@@ -34,6 +34,7 @@ mod node_info;
 mod query;
 mod serialize;
 mod shadow;
+mod written;
 mod types;
 
 pub use dirty_reach::{inline_size_change, paint_property_reads, var_use_reads};

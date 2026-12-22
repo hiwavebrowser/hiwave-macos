@@ -16,7 +16,7 @@ pub mod tree_builder;
 
 pub use foreign::Namespace;
 pub use tokenizer::TagAttrs;
-pub use tree_builder::{FragmentContext, QuirksMode};
+pub use tree_builder::{FragmentContext, OpenElement, QuirksMode, TreeBuilder};
 
 /// How a document or fragment is parsed.
 #[derive(Debug, Clone, Copy, Default)]

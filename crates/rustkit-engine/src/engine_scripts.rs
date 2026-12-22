@@ -648,6 +648,73 @@ impl Engine {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())).unwrap_or_default()
     }
 
+    /// The `<script src>`s a parser-inserted script wrote (`document.write`), each fetched and
+    /// run before the parser goes on: a later script of the page finds what they made. Then the
+    /// parser is past the script.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_written_scripts(
+        &mut self,
+        id: EngineViewId,
+        feed: &mut ScriptFeed,
+        watch: Option<&NavWatch>,
+        serve: &mut Option<&mut ServeFn<'_>>,
+        slot: &mut Option<DomBindings>,
+        log: &mut Vec<ScriptRecord>,
+        poisoned: &Cell<bool>,
+        loader: &Arc<ResourceLoader>,
+        referrer: &SubresourceReferrer,
+        inspector: &Arc<Inspector>,
+    ) {
+        let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
+        while let Some(bindings) = slot.as_ref() {
+            let waited_for = match bindings.written_script_waited_for() {
+                (None, false) => break,
+                (waited_for, _) => waited_for,
+            };
+            let Some(inserted) = self.views.get(&id).map(|view| view.live_inserted.clone()) else { break };
+            if nav_cancel::cancelled(watch)
+                || poisoned.get()
+                || script_js_exhausted()
+                || tokio::time::Instant::now() >= deadline
+            {
+                break;
+            }
+            let ran = waited_for.is_none();
+            if !ran {
+                let found = script_net::drive_at_most_one(bindings, loader, referrer, inspector, &inserted, true);
+                if Self::absorb_inserted_pump(log, inspector, found, &inserted) {
+                    poisoned.set(true);
+                    break;
+                }
+            }
+            // Off the queue, it ran or its fetch failed: on with what follows it.
+            if ran || waited_for.is_some_and(|script| !inserted.holds(script)) {
+                let (went_on, _) = with_script_js(bindings, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.continue_writing(waited_for)))
+                });
+                if went_on.is_err() {
+                    poisoned.set(true);
+                }
+                continue;
+            }
+            if inserted.has_ready() {
+                continue;
+            }
+            let notify = inserted.notify();
+            let arrived = async move {
+                tokio::select! {
+                    _ = notify.notified() => {}
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(LIVE_FRAME_MS)) => {}
+                }
+            };
+            feed.alongside(arrived).await;
+            feed.alongside(self.lend_at_safe_point(id, watch, serve, slot, log, poisoned)).await;
+        }
+        if let Some(bindings) = slot.as_ref() {
+            bindings.end_parser_script();
+        }
+    }
+
     pub(crate) async fn run_page_scripts_with(
         &mut self,
         id: EngineViewId,
@@ -1131,7 +1198,10 @@ impl Engine {
                 let name = external.as_deref().unwrap_or(label);
                 // `document.currentScript` is this element while it runs.
                 let _ = bindings.set_current_script(Some(node_id));
-                let evaluate = || bindings.evaluate_named(&text, name).map(|_| ()).map_err(strip);
+                let evaluate = || {
+                    let evaluate = || bindings.evaluate_named(&text, name).map(|_| ()).map_err(strip);
+                    if parser_blocking { bindings.as_parser_script(node_id, evaluate) } else { evaluate() }
+                };
                 let result = match view_document.as_deref() {
                     Some(doc) if parser_blocking => bindings.with_parser_sheets(doc, &feed.parser_sheets, position, evaluate),
                     _ => evaluate(),
@@ -1146,6 +1216,13 @@ impl Engine {
             // attribute) is this script's in the Inspector; the script log
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+            if parser_blocking {
+                self.run_written_scripts(id, feed, watch, &mut serve, slot, log, poisoned, &loader, &referrer, &inspector).await;
+            }
+            let Some(bindings) = slot.as_ref() else {
+                cancel_rest(feed, &mut rest);
+                return;
+            };
             // `window.stop()` in this script: the parser stops where it is. What follows the
             // script in the document was never parsed (Chrome 148), no later parser script runs.
             // The page itself goes on: this script, its timers and its handlers are not stopped.

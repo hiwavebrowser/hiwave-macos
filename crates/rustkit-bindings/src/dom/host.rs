@@ -189,6 +189,8 @@ pub(crate) struct DomHost {
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
     pub(super) inserted_scripts: Vec<crate::InsertedScript>,
+    /// `document.write` (written.rs).
+    pub(super) writing: super::written::Writing,
     /// HTML §4.12.3 template contents: each `<template>`'s content
     /// fragment, by the template's NodeId (see `adopt_template_contents`).
     pub(super) templates: RefCell<HashMap<usize, Rc<Node>>>,
@@ -350,6 +352,7 @@ impl DomHost {
         self.submit_frames.clear();
         self.taken_initiators = (None, None);
         self.inserted_scripts.clear();
+        self.writing = Default::default();
         self.image_writes.get_mut().clear();
         self.image_loading.get_mut().clear();
         self.generation

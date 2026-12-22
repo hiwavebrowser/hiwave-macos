@@ -418,6 +418,9 @@ mod frame_rate_tests;
 #[path = "tests/live_clock_tests.rs"]
 mod live_clock_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_write_tests.rs"]
+mod document_write_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_stream_tests.rs"]
 mod script_stream_tests;
 #[cfg(all(test, feature = "headless"))]

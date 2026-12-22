@@ -263,9 +263,23 @@ fn doctype_mode(name: Option<&str>, public_id: Option<&str>, system_id: Option<&
     }
 }
 
+/// An element that is open where a parse goes on (`TreeBuilder::resume`).
+pub struct OpenElement<N> {
+    pub node: N,
+    pub name: String,
+    pub namespace: Namespace,
+    pub attrs: Vec<(String, String)>,
+}
+
 /// HTML tree builder.
 pub struct TreeBuilder<S: TreeSink> {
     sink: S,
+    tokenizer: Tokenizer,
+    /// The script whose end tag was the last token.
+    ended_script: Option<S::NodeId>,
+    /// A resumed parse in a document that has a body: opened, not made, when
+    /// the head is left.
+    body: Option<S::NodeId>,
     mode: Mode,
     /// The mode "text" and "in table text" go back to.
     original_mode: Mode,
@@ -298,6 +312,9 @@ impl<S: TreeSink> TreeBuilder<S> {
     pub fn new(sink: S, options: ParseOptions) -> Self {
         Self {
             sink,
+            tokenizer: Tokenizer::streaming(),
+            ended_script: None,
+            body: None,
             mode: Mode::Initial,
             original_mode: Mode::InBody,
             open: Vec::new(),
@@ -342,23 +359,113 @@ impl<S: TreeSink> TreeBuilder<S> {
         builder
     }
 
-    /// Parse `html` to its end.
-    pub fn parse(mut self, html: &str) -> S {
-        let mut tokenizer = Tokenizer::new(html);
-        if let (Some(state), Some(context)) = (self.next_state.take(), &self.fragment) {
-            tokenizer.set_state(state);
-            tokenizer.set_last_start_tag(&context.name);
-        }
-        while let Some(token) = tokenizer.next_token(self.adjusted_current_is_foreign()) {
-            let done = token == Token::Eof;
-            self.accept(token);
-            if let Some(state) = self.next_state.take() {
-                tokenizer.set_state(state);
+    /// A tree builder that goes on in a document already built, inside
+    /// `open` (the `html` element first): what `document.write` parses with.
+    /// `body` is the document's body when it is not among them.
+    pub fn resume(
+        sink: S,
+        open: Vec<OpenElement<S::NodeId>>,
+        head: Option<S::NodeId>,
+        body: Option<S::NodeId>,
+        quirks: QuirksMode,
+        options: ParseOptions,
+    ) -> Self {
+        let mut builder = Self::new(sink, options);
+        builder.head = head;
+        builder.body = body;
+        builder.quirks_mode = quirks;
+        builder.frameset_ok = false;
+        for OpenElement { node, name, namespace, attrs } in open {
+            if namespace == Namespace::Html {
+                match name.as_str() {
+                    "a" | "b" | "big" | "code" | "em" | "font" | "i" | "nobr" | "s" | "small" | "strike" | "strong"
+                    | "tt" | "u" => {
+                        builder.active.push(Formatting::Element { node: node.clone(), name: name.clone(), attrs });
+                    }
+                    "applet" | "marquee" | "object" | "td" | "th" | "caption" => builder.active.push(Formatting::Marker),
+                    "form" => builder.form = Some(node.clone()),
+                    _ => {}
+                }
             }
-            if done {
+            let class = classify(&name, namespace, false);
+            builder.open.push(Open { node, name, namespace, class });
+        }
+        builder.reset_insertion_mode();
+        builder
+    }
+
+    pub fn tokenizer(&mut self) -> &mut Tokenizer {
+        &mut self.tokenizer
+    }
+
+    pub fn sink(&mut self) -> &mut S {
+        &mut self.sink
+    }
+
+    /// The open elements, outermost first.
+    pub fn open_nodes(&self) -> Vec<S::NodeId> {
+        self.open.iter().map(|e| e.node.clone()).collect()
+    }
+
+    /// Close the elements at the end of the stack that any next block closes
+    /// (`p`, `li` and the like).
+    pub fn close_implied(&mut self) {
+        self.generate_implied_end_tags("");
+    }
+
+    /// Parse the input there is, up to the end tag of a script, which is
+    /// answered. `None` when the input is used up.
+    pub fn run(&mut self) -> Option<S::NodeId> {
+        self.ended_script = None;
+        while self.step() {
+            if self.ended_script.is_some() {
                 break;
             }
         }
+        self.flush_text();
+        self.ended_script.take()
+    }
+
+    /// The end of a resumed parse: the text still waiting for more input goes
+    /// in. The document goes on after it, so nothing is closed.
+    pub fn end_resumed(&mut self) {
+        self.tokenizer.end();
+        loop {
+            let foreign = self.adjusted_current_is_foreign();
+            match self.tokenizer.next_token(foreign) {
+                Some(Token::Eof) | None => break,
+                Some(token) => self.accept(token),
+            }
+        }
+        if self.mode == Mode::InTableText {
+            let text = std::mem::take(&mut self.table_text);
+            self.mode = self.original_mode;
+            self.insert_table_text(text);
+        }
+        self.flush_text();
+    }
+
+    /// Process one token. False at the end, and when the token is not whole.
+    fn step(&mut self) -> bool {
+        let foreign = self.adjusted_current_is_foreign();
+        let Some(token) = self.tokenizer.next_token(foreign) else { return false };
+        let more = token != Token::Eof;
+        self.accept(token);
+        if let Some(state) = self.next_state.take() {
+            self.tokenizer.set_state(state);
+        }
+        more
+    }
+
+    /// Parse `html` to its end.
+    pub fn parse(mut self, html: &str) -> S {
+        self.tokenizer.feed(html);
+        self.tokenizer.end();
+        if let (Some(state), Some(context)) = (self.next_state.take(), &self.fragment) {
+            self.tokenizer.set_state(state);
+            self.tokenizer.set_last_start_tag(&context.name);
+        }
+        while self.step() {}
         self.flush_text();
         self.sink
     }
@@ -1078,7 +1185,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                 match tag.name.as_str() {
                     "html" => return self.start_in_body(tag),
                     "body" => {
-                        self.insert_html(tag);
+                        self.open_body(tag.attrs.into_vec());
                         self.frameset_ok = false;
                         self.mode = Mode::InBody;
                         return;
@@ -1123,8 +1230,18 @@ impl<S: TreeSink> TreeBuilder<S> {
             },
             Token::Eof => token,
         };
-        self.insert_implied("body");
+        self.open_body(Vec::new());
         self.again_in(Mode::InBody, token);
+    }
+
+    fn open_body(&mut self, attrs: Vec<(String, String)>) {
+        let Some(node) = self.body.take() else {
+            self.open_element("body".to_string(), Namespace::Html, attrs);
+            return;
+        };
+        self.sink.add_attrs_if_missing(&node, attrs);
+        let class = classify("body", Namespace::Html, false);
+        self.open.push(Open { node, name: "body".to_string(), namespace: Namespace::Html, class });
     }
 
     fn in_body(&mut self, token: Token) {
@@ -1496,7 +1613,9 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.again_in(self.original_mode, Token::Eof);
             }
             _ => {
-                self.pop();
+                if let Some(entry) = self.open.pop().filter(|e| e.is("script")) {
+                    self.ended_script = Some(entry.node);
+                }
                 self.mode = self.original_mode;
             }
         }
@@ -1595,12 +1714,16 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
         let text = std::mem::take(&mut self.table_text);
         self.mode = self.original_mode;
+        self.insert_table_text(text);
+        self.process(token);
+    }
+
+    fn insert_table_text(&mut self, text: String) {
         if text.chars().all(is_space) {
             self.insert_text(&text);
         } else {
             self.foster(Token::Characters(text));
         }
-        self.process(token);
     }
 
     fn in_caption(&mut self, token: Token) {

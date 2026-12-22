@@ -3346,6 +3346,46 @@ impl DomBindings {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// Run `script`, the code of the parser-inserted classic script `node`, so that
+    /// `document.write` in it writes into the document after it. The caller then fetches and
+    /// runs the scripts [`Self::written_script_waited_for`] names, one at a time, calls
+    /// [`Self::continue_writing`] after each, and ends with [`Self::end_parser_script`].
+    pub fn as_parser_script<R>(&self, node: usize, script: impl FnOnce() -> R) -> R {
+        self.dom_host.borrow_mut().begin_parser_script(node);
+        let result = script();
+        self.dom_host.borrow_mut().pause_parser_script();
+        result
+    }
+
+    /// The `<script src>` (by node id) a parser-inserted script wrote that the parser waits
+    /// for, among the inserted scripts ([`Self::take_inserted_scripts`]); and whether one has
+    /// run that the parser has yet to go on behind.
+    pub fn written_script_waited_for(&self) -> (Option<usize>, bool) {
+        self.dom_host.borrow().written_script_waited_for()
+    }
+
+    /// The script the parser waited for has run, or `failed` (it never will): parse on
+    /// behind it.
+    pub fn continue_writing(&self, failed: Option<usize>) -> Result<(), BindingError> {
+        if !self.dom_host.borrow_mut().go_on_writing(failed) {
+            return Ok(());
+        }
+        let went_on = self.runtime.borrow_mut().evaluate_host_turn("return __rk.parseWritten();", &[]);
+        self.dom_host.borrow_mut().pause_parser_script();
+        went_on?;
+        Ok(())
+    }
+
+    /// The parser goes on past the script: what it wrote is in the document for good. Whether
+    /// it wrote anything.
+    pub fn end_parser_script(&self) -> bool {
+        let wrote = self.dom_host.borrow_mut().end_parser_script();
+        if wrote {
+            self.dirty.mark(DomDirty::Style, "write", Logged::No);
+        }
+        wrote
+    }
+
     /// The external classic scripts script inserted since the last call,
     /// oldest first. The engine fetches each and runs it as that element's
     /// script ([`Self::set_current_script`], then [`Self::fire_script_event`]).
@@ -4661,6 +4701,10 @@ impl DomBindings {
     /// Name the `<script>` element being run, as `document.currentScript`
     /// sees it; `None` between scripts. `node` is the element's raw NodeId.
     pub fn set_current_script(&self, node: Option<usize>) -> Result<(), BindingError> {
+        match node {
+            Some(id) => self.dom_host.borrow_mut().script_starts(id),
+            None => self.dom_host.borrow_mut().pause_parser_script(),
+        }
         let script = match node {
             Some(id) => format!("return __rk.setCurrentScript({id});"),
             None => "return __rk.setCurrentScript(null);".to_string(),

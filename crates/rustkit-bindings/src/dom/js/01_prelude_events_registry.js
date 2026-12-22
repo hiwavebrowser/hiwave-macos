@@ -18,13 +18,14 @@
         cssControl: __rustkit_dom_css_control, animated: __rustkit_dom_animated,
         styleRead: __rustkit_style_read, styleWrite: __rustkit_style_write,
         handle: __rustkit_dom_handle, sweep: __rustkit_dom_sweep,
-        treeRoot: __rustkit_dom_tree_root, noteDetached: __rustkit_dom_note_detached
+        treeRoot: __rustkit_dom_tree_root, noteDetached: __rustkit_dom_note_detached,
+        documentWrite: __rustkit_dom_document_write
     };
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
     ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'indeterminate', 'submit', 'navigate', 'stop',
         'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
-        'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
+        'handle', 'sweep', 'tree_root', 'note_detached', 'document_write'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
     });
     // The DOM's dirty flag (a native registered as a global), for
