@@ -91,3 +91,33 @@ fn a_bodys_computed_background_is_transparent() {
     let read = engine.execute_script(view, "getComputedStyle(document.body).backgroundColor").expect("script");
     assert_eq!(read, "String(\"rgba(0, 0, 0, 0)\")");
 }
+
+/// Chromium's pixels for the same kinds of page, scrolled or not
+/// (`tools/parity_oracle/canvas_background_cases.json`). Not measured until the
+/// file's `oracle` names a Chromium: nothing is compared before that.
+#[test]
+fn the_canvas_matches_chromium() {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/parity_oracle/canvas_background_cases.json")).expect("cases");
+    if doc["oracle"] == "" {
+        eprintln!("NOT MEASURED: canvas_background_cases.json has no Chromium answers yet");
+        return;
+    }
+    let mut wrong = Vec::new();
+    for case in doc["cases"].as_array().expect("cases") {
+        let name = case["name"].as_str().expect("name");
+        let (mut engine, view) = load(case["html"].as_str().expect("html"));
+        let scroll = case["scroll"].as_f64().expect("scroll") as f32;
+        if scroll > 0.0 {
+            engine.scroll_view(view, 0.0, -scroll).expect("scroll");
+        }
+        let ours = serde_json::json!(pixels(&mut engine, view));
+        // `color-scheme` is not read: with no background the canvas is white
+        // here whatever Chromium does. This fails when it starts to be read.
+        let want = if name.starts_with("color-scheme:") { serde_json::json!([WHITE; 3]) } else { case["chrome"].clone() };
+        if ours != want {
+            wrong.push(format!("{name}: want {want}, ours {ours}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
