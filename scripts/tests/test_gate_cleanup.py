@@ -195,25 +195,96 @@ class Budget(Bed):
                 mock.patch.object(cleanup, "free_gb", lambda: self.free):
             return cleanup.sweep_targets(most, want, dry)
 
-    def test_the_least_recently_used_idle_folders_go_until_the_rest_fits(self):
-        a, b, c, d = (self.target(n + "-target", age=h * 3600) for n, h in (("a", 9), ("b", 4), ("c", 2), ("d", 7)))
+    def test_outside_artifacts_the_least_recently_used_go_until_the_rest_fits_and_only_after_twelve_hours(self):
+        a, b, c, d = (self.target("../wts/%s/target" % n, age=h * 3600) for n, h in (("a", 40), ("b", 14), ("c", 5), ("d", 30)))
         self.assertEqual(self.sweep(most=2), 2048)
         self.assertEqual([t.exists() for t in (a, b, c, d)], [False, True, True, False])
-        self.assertIn("budget: build folders hold 4 of 2 GB", self.log())
+        self.assertEqual(self.sweep(most=0), 1024)
+        self.assertEqual([t.exists() for t in (b, c)], [False, True])   # 5 h: a pause in hand work
 
     def test_low_free_space_counts_even_within_the_budget(self):
-        t = self.target("a-target", age=7200)
+        t = self.target("../wts/a/target", age=20 * 3600)
+        self.sweep(most=99, want=200)
+        self.assertTrue(t.exists())
         self.free = 150
         self.sweep(most=99, want=200)
         self.assertFalse(t.exists())
         self.assertIn("OVER BUDGET", self.log())   # nothing more to free, and it says so
+
+    def test_a_checkout_built_into_its_own_root_is_never_a_target(self):
+        for mark in (".git", "Cargo.toml"):
+            t = self.target("co" + mark, age=99 * 3600)
+            (t / mark).write_text("gitdir: x")
+            (t / "main.rs").write_text("unpushed work")
+            self.assertEqual(cleanup.targets(), [])
+            self.assertFalse(cleanup.delete(t, "x"))
+            self.sweep(most=0)
+            self.assertTrue((t / "main.rs").exists())
+        inner = self.target("co.git/target", age=99 * 3600)   # its own target folder still is one
+        self.assertEqual(cleanup.targets(), [inner])
+
+    def test_one_failure_is_logged_and_everything_else_still_runs(self):
+        s = self.d / "store"
+        (s / "runs/batch5/bins").mkdir(parents=True)
+        (s / "tip.json").write_text('{"good": 1}')
+        os.utime(s / "runs/batch5", (1000, 1000))
+        bad, good = self.target("bad-target", age=7200), self.target("good-target", age=7200)
+        real = cleanup.shutil.rmtree
+
+        def rmtree(p, **k):
+            if "bad-target" in str(p) or "bins" in str(p):
+                if not k.get("ignore_errors"):
+                    raise PermissionError(p)
+                return
+            real(p, **k)
+        with mock.patch.object(cleanup, "in_use", lambda t: None), mock.patch.object(cleanup.shutil, "rmtree", rmtree):
+            self.assertEqual(cleanup.sweep(), 1)
+        self.assertFalse(good.exists())
+        self.assertNotRegex(self.log(), r"DELETED \d+ MB .*bad-target")   # it is still there, renamed
+        self.assertIn("bad-target could not be deleted whole", self.log())
+        self.assertIn("SWEEP FAILED in 2 places", self.log())
+        self.assertIn("Last sweep: SWEEP FAILED", cleanup.daily_line())
+        left = [p for p in self.a.iterdir() if cleanup.LEFT.search(p.name)]
+        self.assertEqual(len(left), 1)
+        left[0].rename(self.a / "bad-target.deleting-999999")   # the process that did it is gone
+        with mock.patch.object(cleanup, "in_use", lambda t: None):
+            self.assertEqual(cleanup.sweep(), 0)
+        self.assertEqual([p.name for p in self.a.iterdir()], [])
+        self.assertNotIn("SWEEP FAILED", cleanup.daily_line())
+
+    def test_a_target_its_job_removes_meanwhile_is_no_failure(self):
+        t = self.target("x-target", age=7200)
+        self.assertGreater(cleanup.last_used(self.a / "never-there"), time.time() - 5)   # unreadable: in use
+
+        def gone(target):
+            cleanup.shutil.rmtree(target)
+        with mock.patch.object(cleanup, "in_use", gone):
+            self.assertEqual(cleanup.sweep(), 0)
+        self.assertFalse(t.exists())
+
+    def test_without_its_keep_list_no_build_folder_is_touched(self):
+        t = self.target("x-target", age=7200)
+        with mock.patch.object(cleanup, "in_use", lambda t: None), mock.patch.object(cleanup, "kept_names", side_effect=RuntimeError("no keep list")):
+            self.assertEqual(cleanup.sweep(), 1)
+        self.assertTrue(is_whole(t))
+
+    def test_a_sweep_that_hangs_ends_itself_and_says_so(self):
+        with mock.patch.object(cleanup, "SWEEP_LIMIT_S", 1), mock.patch.object(cleanup, "sweep_targets", lambda *a: time.sleep(20)):
+            self.assertEqual(cleanup.sweep(), 1)
+        self.assertIn("time limit", self.log())
+
+    def test_the_daily_line_says_when_the_cleanup_has_stopped_working(self):
+        self.assertIn("no sweep has ever finished", cleanup.daily_line())
+        cleanup.log("SWEEP OK: 0 MB, 9 GB free now")
+        self.assertNotIn("NOT WORKING", cleanup.daily_line())
+        self.assertIn("the last good sweep was 5 h ago", cleanup.daily_line(time.time() + 5 * 3600 + 60))
 
     def test_never_deletes_a_running_queued_kept_fresh_or_busy_folder_however_far_over(self):
         ts = {n: self.target(n + "-target", age=9 * 3600) for n in ("run", "queued", "keep", "busy")}
         ts["fresh"] = self.target("fresh-target")
         ts["standing"] = self.target("periodic-wt/target", age=9 * 3600)
         ts["owner"] = self.target("../wts/hiwave-macos/target", age=9 * 3600)
-        gone = self.target("../wts/old/target", age=9 * 3600)
+        gone = self.target("../wts/old/target", age=13 * 3600)
         self.job("running", "r", "cargo t --target-dir $GATE_ARTIFACT_DIR/run-target\n")
         self.job("queued", "q", "T=$GATE_ARTIFACT_DIR/queued-target\n")
         (ts["keep"] / "KEEP").write_text((datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes") + " x")
@@ -224,7 +295,7 @@ class Budget(Bed):
 
     def test_a_dry_run_deletes_nothing(self):
         t = self.target("a-target", age=7200)
-        self.assertEqual(self.sweep(most=0, dry=True), 1024)
+        self.assertEqual(self.sweep(most=0, want=2000, dry=True), 1024)
         self.assertTrue(t.exists())
         self.assertEqual(self.log(), "")
 
@@ -252,7 +323,8 @@ class Budget(Bed):
     def test_without_the_tip_gates_base_no_baseline_is_judged(self):
         (self.d / "store/bank/batch5").mkdir(parents=True)
         os.utime(self.d / "store/bank/batch5", (1000, 1000))
-        self.assertEqual(cleanup.sweep_store(False), 0)
+        self.assertEqual(cleanup.sweep(), 1)
+        self.assertIn("FAILED gate store", self.log())
         self.assertTrue((self.d / "store/bank/batch5").exists())
 
     def test_old_job_logs_go_and_the_daily_line_adds_it_up(self):
@@ -262,6 +334,7 @@ class Budget(Bed):
             os.utime(f, (time.time() - a * 86400,) * 2)
         cleanup.sweep_logs(False)
         self.assertEqual([p.name for p in (self.q / "done").iterdir()], ["new.log"])
+        cleanup.log("SWEEP OK: x")
         cleanup.log("DELETED 3072 MB /x (y)")
         cleanup.log("j: trimmed 1024 MB (3 files) from /x; kept for z")
         (self.d / "cleanup.log").write_text("[2020-01-01 00:00:00] DELETED 99999 MB /old (y)\n" + self.log())
