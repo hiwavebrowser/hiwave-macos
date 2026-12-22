@@ -1,0 +1,295 @@
+{
+ "comment": "A rest element after a nested pattern in object destructuring.",
+ "cases": [
+  {
+   "name": "literal key, object pattern, var",
+   "js": "(function () { var k = 'a'; var { a: { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, object pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ a: { x }, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, object pattern, assignment",
+   "js": "(function () { var x, rest; ({ a: { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, object pattern, default, var",
+   "js": "(function () { var k = 'a'; var { a: { x } = {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, object pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ a: { x } = {}, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, object pattern, default, assignment",
+   "js": "(function () { var x, rest; ({ a: { x } = {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, array pattern, var",
+   "js": "(function () { var k = 'a'; var { a: [x], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, array pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ a: [x], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, array pattern, assignment",
+   "js": "(function () { var x, rest; ({ a: [x], ...rest } = { a: [1], b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, array pattern, default, var",
+   "js": "(function () { var k = 'a'; var { a: [x] = [], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, array pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ a: [x] = [], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "literal key, array pattern, default, assignment",
+   "js": "(function () { var x, rest; ({ a: [x] = [], ...rest } = { a: [1], b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, object pattern, var",
+   "js": "(function () { var k = 'a'; var { 'a': { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, object pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ 'a': { x }, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, object pattern, assignment",
+   "js": "(function () { var x, rest; ({ 'a': { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, object pattern, default, var",
+   "js": "(function () { var k = 'a'; var { 'a': { x } = {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, object pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ 'a': { x } = {}, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, object pattern, default, assignment",
+   "js": "(function () { var x, rest; ({ 'a': { x } = {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, array pattern, var",
+   "js": "(function () { var k = 'a'; var { 'a': [x], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, array pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ 'a': [x], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, array pattern, assignment",
+   "js": "(function () { var x, rest; ({ 'a': [x], ...rest } = { a: [1], b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, array pattern, default, var",
+   "js": "(function () { var k = 'a'; var { 'a': [x] = [], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, array pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ 'a': [x] = [], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "string key, array pattern, default, assignment",
+   "js": "(function () { var x, rest; ({ 'a': [x] = [], ...rest } = { a: [1], b: 2, c: 3 }); return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, object pattern, var",
+   "js": "(function () { var k = 'a'; var { [k]: { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, object pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ [k]: { x }, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, object pattern, default, var",
+   "js": "(function () { var k = 'a'; var { [k]: { x } = {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, object pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ [k]: { x } = {}, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, array pattern, var",
+   "js": "(function () { var k = 'a'; var { [k]: [x], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, array pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ [k]: [x], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, array pattern, default, var",
+   "js": "(function () { var k = 'a'; var { [k]: [x] = [], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed key, array pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ [k]: [x] = [], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, object pattern, var",
+   "js": "(function () { var k = 'a'; var { ['' + k]: { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, object pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ ['' + k]: { x }, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, object pattern, default, var",
+   "js": "(function () { var k = 'a'; var { ['' + k]: { x } = {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, object pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ ['' + k]: { x } = {}, ...rest }) { return JSON.stringify([x, rest]); })({ a: { x: 1 }, b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, array pattern, var",
+   "js": "(function () { var k = 'a'; var { ['' + k]: [x], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, array pattern, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ ['' + k]: [x], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, array pattern, default, var",
+   "js": "(function () { var k = 'a'; var { ['' + k]: [x] = [], ...rest } = { a: [1], b: 2, c: 3 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "computed expression key, array pattern, default, parameter",
+   "js": "(function () { var k = 'a'; return (function ({ ['' + k]: [x] = [], ...rest }) { return JSON.stringify([x, rest]); })({ a: [1], b: 2, c: 3 }); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "default used",
+   "js": "(function () { var { a: { x } = { x: 7 }, ...rest } = { b: 2 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[7,{\"b\":2}]"
+  },
+  {
+   "name": "number key",
+   "js": "(function () { var { 1: { x }, ...rest } = { 1: { x: 1 }, b: 2 }; return JSON.stringify([x, rest]); })()",
+   "chrome": "[1,{\"b\":2}]"
+  },
+  {
+   "name": "symbol key",
+   "js": "(function () { var s = Symbol(), { [s]: { x }, ...rest } = { [s]: { x: 1 }, b: 2 }; return x + ' ' + Object.getOwnPropertySymbols(rest).length + JSON.stringify(rest); })()",
+   "chrome": "1 0{\"b\":2}"
+  },
+  {
+   "name": "key converted once",
+   "js": "(function () { var n = 0, k = { toString() { n++; return 'a'; } }; var { [k]: { x }, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, rest, n]); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3},1]"
+  },
+  {
+   "name": "two levels",
+   "js": "(function () { var { a: { b: { x }, ...r1 }, ...r2 } = { a: { b: { x: 1 }, c: 2 }, d: 3 }; return JSON.stringify([x, r1, r2]); })()",
+   "chrome": "[1,{\"c\":2},{\"d\":3}]"
+  },
+  {
+   "name": "names and patterns mixed",
+   "js": "(function () { var { p, a: { x }, q: [y], z: w, ...rest } = { p: 1, a: { x: 2 }, q: [3], z: 4, m: 5 }; return JSON.stringify([p, x, y, w, rest]); })()",
+   "chrome": "[1,2,3,4,{\"m\":5}]"
+  },
+  {
+   "name": "for of",
+   "js": "(function () { var o = []; for (const { a: { x }, ...rest } of [{ a: { x: 1 }, b: 2, c: 3 }, { a: { x: 1 }, b: 2, c: 3 }]) o.push(x, rest); return JSON.stringify(o); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3},1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "for of, assignment head",
+   "js": "(function () { var o = [], x, rest; for ({ a: { x }, ...rest } of [{ a: { x: 1 }, b: 2, c: 3 }, { a: { x: 1 }, b: 2, c: 3 }]) o.push(x, rest); return JSON.stringify(o); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3},1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "for of, array pattern and default",
+   "js": "(function () { var o = []; for (let { a: [x] = [5], ...rest } of [{ a: [1], b: 2, c: 3 }, { b: 2 }]) o.push(x, rest); return JSON.stringify(o); })()",
+   "chrome": "[1,{\"b\":2,\"c\":3},5,{\"b\":2}]"
+  },
+  {
+   "name": "number and symbol keys, assignment",
+   "js": "(function () { var s = Symbol(), x, y, rest; ({ 1: [x], a: { y }, ...rest } = { 1: [1], a: { y: 2 }, [s]: 3, b: 4 }); return JSON.stringify([x, y, rest]) + Object.getOwnPropertySymbols(rest).length; })()",
+   "chrome": "[1,2,{\"b\":4}]1"
+  },
+  {
+   "name": "arrow parameter",
+   "js": "(function () { return JSON.stringify([{ a: { x: 1 }, b: 2, c: 3 }].map(({ a: { x }, ...rest }) => rest)); })()",
+   "chrome": "[{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "catch",
+   "js": "(function () { try { throw { a: { x: 1 }, b: 2, c: 3 }; } catch ({ a: { x }, ...rest }) { return JSON.stringify([x, rest]); } })()",
+   "chrome": "[1,{\"b\":2,\"c\":3}]"
+  },
+  {
+   "name": "rest into a property",
+   "js": "(function () { var o = {}, x; ({ a: { x }, ...o.p } = { a: { x: 1 }, b: 2, c: 3 }); return JSON.stringify([x, o]); })()",
+   "chrome": "[1,{\"p\":{\"b\":2,\"c\":3}}]"
+  },
+  {
+   "name": "rest into an element",
+   "js": "(function () { var o = [], x; ({ a: [x], ...o[1] } = { a: [1], b: 2, c: 3 }); return JSON.stringify([x, o]); })()",
+   "chrome": "[1,[null,{\"b\":2,\"c\":3}]]"
+  },
+  {
+   "name": "an empty pattern",
+   "js": "(function () { var { a: {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify(rest); })()",
+   "chrome": "{\"b\":2,\"c\":3}"
+  },
+  {
+   "name": "the getter runs once",
+   "js": "(function () { var n = 0, { a: { x }, ...rest } = { get a() { n++; return { x: 1 }; }, b: 2 }; return JSON.stringify([x, rest, n]); })()",
+   "chrome": "[1,{\"b\":2},1]"
+  },
+  {
+   "name": "a proxy sees the same calls",
+   "js": "(function () { var log = [], { a: { x }, ...rest } = new Proxy({ a: { x: 1 }, b: 2, c: 3 }, { get(t, k) { log.push('get ' + String(k)); return t[k]; }, ownKeys(t) { log.push('keys'); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor(t, k) { log.push('own ' + k); return Reflect.getOwnPropertyDescriptor(t, k); } }); return log.join(); })()",
+   "chrome": "get a,keys,own b,get b,own c,get c"
+  },
+  {
+   "name": "without a rest, nothing changes",
+   "js": "(function () { var k = 'a', { a: { x }, [k]: { x: y } } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify([x, y]); })()",
+   "chrome": "[1,1]"
+  }
+ ]
+}
