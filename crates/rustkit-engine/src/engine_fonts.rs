@@ -401,7 +401,9 @@ impl Engine {
         rules: &[rustkit_css::FontFaceRule],
     ) -> usize {
         let partition = Self::font_partition(base);
-        let key_of = |rule| rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule));
+        let key_of = |rule: &rustkit_css::FontFaceRule| {
+            rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule))
+        };
         self.lctx.font_loader.set_rule_order(&partition, rules.iter().map(key_of).collect());
         let mut loaded = 0;
         for rule in rules {
