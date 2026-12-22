@@ -417,7 +417,7 @@
         focusevent: 'FocusEvent', hashchangeevent: 'HashChangeEvent', htmlevents: 'Event',
         keyboardevent: 'KeyboardEvent', messageevent: 'MessageEvent', mouseevent: 'MouseEvent',
         mouseevents: 'MouseEvent', storageevent: 'StorageEvent', svgevents: 'Event',
-        textevent: 'TextEvent', touchevent: 'TouchEvent', uievent: 'UIEvent', uievents: 'UIEvent'
+        textevent: 'TextEvent', uievent: 'UIEvent', uievents: 'UIEvent'
     };
     Document.prototype.createEvent = function (name) {
         var C = g[EVENT_INTERFACES[String(name).toLowerCase()]];
