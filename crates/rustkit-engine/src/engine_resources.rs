@@ -712,6 +712,7 @@ impl Engine {
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
+        self.lend_blobs(id, &urls);
         let fetches = urls
             .into_iter()
             .map(|url| {
@@ -862,6 +863,8 @@ impl Engine {
         };
         let inspector = view.inspector.clone();
         let page = view.url.clone();
+        let unseen = |link: &&SheetLink| !view.sheet_urls_seen.contains(&link.url);
+        self.lend_blobs(id, links.iter().chain(preloads.iter()).filter(unseen).map(|link| &link.url));
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -1073,6 +1076,16 @@ impl Engine {
         Ok(self.keep_fetched_images(id, fetched))
     }
 
+    /// Hand the loader the bytes of each `blob:` URL about to be fetched, from the page's blob store.
+    pub(crate) fn lend_blobs<'u>(&self, id: EngineViewId, urls: impl IntoIterator<Item = &'u Url>) {
+        let Some(bindings) = self.views.get(&id).and_then(|view| view.doc.bindings.as_ref()) else { return };
+        for url in urls.into_iter().filter(|url| url.scheme() == "blob") {
+            if let Some((bytes, kind)) = bindings.blob_url_record(url.as_str()) {
+                self.loader.lend_blob(url, kind, bytes);
+            }
+        }
+    }
+
     /// The first part of an image pass, which waits for nothing: find the
     /// images the document shows, record them as attempted, and sort out
     /// what there is to fetch. `None`: the view has no document.
@@ -1232,6 +1245,8 @@ impl Engine {
                 }
             }
         }
+
+        self.lend_blobs(id, pending.iter().chain(&svg_urls));
 
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         let now = tokio::time::Instant::now();
