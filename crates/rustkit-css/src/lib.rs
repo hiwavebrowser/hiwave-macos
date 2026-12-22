@@ -3810,6 +3810,12 @@ impl ComputedStyle {
         self.justify_content = self.webkit_box_pack;
     }
 
+    /// Whether children of this box are blockified: a flex or grid container's items. A
+    /// `-webkit-box` leaves its inline children inline, in anonymous items (Chrome 148).
+    pub fn blockifies_children(&self) -> bool {
+        self.display.is_grid() || self.display.is_flex() && !self.is_webkit_flexbox()
+    }
+
     /// Whether this is a `-webkit-box` laid out as a flex container.
     pub fn is_webkit_flexbox(&self) -> bool {
         self.webkit_box.is_some() && self.line_clamp().is_none()

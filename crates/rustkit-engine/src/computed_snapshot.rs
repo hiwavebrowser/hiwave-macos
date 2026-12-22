@@ -901,7 +901,7 @@ impl layout_ctx::LayoutCtx {
             if out_of_flow {
                 child_style.float = rustkit_css::Float::None;
             }
-            let is_item = style.display.is_flex() || style.display.is_grid();
+            let is_item = style.blockifies_children();
             if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
                 child_style.display = child_style.display.blockified();
             }
