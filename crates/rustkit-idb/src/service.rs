@@ -1070,6 +1070,7 @@ mod tests {
         assert_eq!(opened["old"], json!(0));
         let store = call(&realm, "createStore", json!({ "txn": txn, "name": "s" }))["id"].as_i64().unwrap();
         let other = call(&realm, "createStore", json!({ "txn": txn, "name": "o" }))["id"].as_i64().unwrap();
+        let other_index = call(&realm, "createIndex", json!({ "txn": txn, "store": other, "name": "oi", "keyPath": "\"x\"" }))["id"].as_i64().unwrap();
         call(&realm, "put", json!({ "txn": txn, "store": store, "key": ["n", "1"], "value": "v" }));
         assert_eq!(call(&realm, "commit", json!({ "txn": txn })), json!({}));
 
@@ -1086,6 +1087,9 @@ mod tests {
         assert_eq!(call(&realm, "start", json!({ "txn": rw }))["running"], json!(true));
         assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": other, "key": ["n", "2"], "value": "x" }))["e"], json!("NotFoundError"));
         assert_eq!(call(&realm, "deleteStore", json!({ "txn": rw, "store": store }))["e"], json!("InvalidStateError"));
+        // A put on "s" may not add entries to an index of "o", outside the scope.
+        let stray = json!({ "txn": rw, "store": store, "key": ["n", "9"], "value": "x", "indexKeys": [[other_index, [["n", "1"]]]] });
+        assert_eq!(call(&realm, "put", stray)["e"], json!("NotFoundError"));
         assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "2"], "value": "x" })), json!({}));
 
         // Quota: a put past the site's bytes, or a value past the limit, is refused.
