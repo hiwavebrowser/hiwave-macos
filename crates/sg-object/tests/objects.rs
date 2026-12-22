@@ -1,7 +1,9 @@
 //! Objects on the heap: values by key, through collections. Run with `cargo test -p sg-object`.
 
 use sg_heap::{Config, Heap, Local, Scope};
-use sg_object::{Attributes, DefineError, Deleted, Objects, PropertyKey, ProtoId, Root, SlotIndex, KIND_OBJECT};
+use sg_object::{
+    Attributes, DefineError, Deleted, Objects, PropertyKey, ProtoId, Root, SlotIndex, KIND_OBJECT, KIND_STORE,
+};
 use sg_value::Value;
 
 const PLAIN: Root = Root { proto: None, class: 0, inline_slots: 2 };
@@ -177,6 +179,50 @@ fn deleting_the_newest_key_steps_back_and_lets_go_of_the_value() {
 }
 
 #[test]
+fn an_array_longer_than_the_shape_needs_is_kept() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let object = objects.create(&scope, PLAIN).unwrap();
+    (0..7).for_each(|k| set(&objects, &scope, object, k, k));
+    assert_eq!(objects.overflow_len(&scope, object), 8);
+    (3..7).rev().for_each(|k| assert_eq!(objects.delete_own(&scope, object, key(k)), Deleted::Removed));
+    // One key is in the array now. A shape with up to four there asks for an array of four.
+    let allocations = heap.counters().allocations;
+    (3..7).for_each(|k| set(&objects, &scope, object, k, k + 10));
+    assert_eq!((objects.overflow_len(&scope, object), heap.counters().allocations), (8, allocations));
+    let values: Vec<_> = (0..7).map(|k| get(&objects, &scope, object, k)).collect();
+    assert_eq!(values, [0, 1, 2, 13, 14, 15, 16].map(|v| Some(int(v))));
+}
+
+#[test]
+fn the_other_half_of_the_shape_word_is_left_alone() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let object = objects.create(&scope, PLAIN).unwrap();
+    // The elements kind will live in the high half.
+    scope.set_meta(object, scope.meta(object) | 5 << 32);
+    set(&objects, &scope, object, 0, 1);
+    set(&objects, &scope, object, 1, 1);
+    objects.delete_own(&scope, object, key(1));
+    objects.prevent_extensions(&scope, object);
+    objects.set_proto(&scope, object, Some(ProtoId(1)));
+    let shape = objects.shape(&scope, object);
+    assert_eq!(scope.meta(object), 5 << 32 | u64::from(shape.to_bits()));
+    assert_eq!(objects.shapes().property_count(shape), 1);
+}
+
+#[test]
+fn only_an_object_with_a_shape_has_one() {
+    let (heap, objects) = (stressed(), Objects::new());
+    let scope = heap.scope();
+    let object = objects.create(&scope, PLAIN).unwrap();
+    let array = scope.alloc(KIND_STORE, 1).unwrap();
+    scope.set_meta(array, scope.meta(object));
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| objects.shape(&scope, array)));
+    assert!(refused.is_err());
+}
+
+#[test]
 fn an_object_that_takes_no_new_keys_still_takes_new_values() {
     let (heap, objects) = (stressed(), Objects::new());
     let scope = heap.scope();
@@ -258,6 +304,9 @@ fn a_sweep_frees_the_shapes_of_dead_objects_only() {
         objects.shape(&inner, dead)
     };
     let young = objects.create(&scope, Root { class: 7, ..PLAIN }).unwrap();
+    // Something that is not an object with a shape, whose second word happens to look like the dead shape's id.
+    let array = scope.alloc(KIND_STORE, 1).unwrap();
+    scope.set_meta(array, u64::from(old.to_bits()));
     let live = [kept, big, young].map(|object| objects.shape(&scope, object));
     let before = objects.shapes().len();
     assert_eq!(objects.sweep_shapes(&heap), [], "dead but not collected: its shape stays");

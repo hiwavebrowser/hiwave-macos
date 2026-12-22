@@ -1,8 +1,9 @@
 //! sg-object: shapes, elements kinds and property storage (SG2).
 //!
-//! So far: property keys and the shape table. A shape says which own properties an object has, where each value is
-//! stored, its prototype, its class and whether it can grow. Objects built the same way share one, so a cache that
-//! remembers a shape can skip the lookup. Array indices are elements and never appear in a shape.
+//! So far: property keys, the shape table, and objects on the heap with their own properties. A shape says which
+//! own properties an object has, where each value is stored, its prototype, its class and whether it can grow.
+//! Objects built the same way share one, so a cache that remembers a shape can skip the lookup. Array indices are
+//! elements and never appear in a shape. Not yet: dictionary mode, prototype lookups, elements, accessors.
 #![forbid(unsafe_code)]
 
 mod key;

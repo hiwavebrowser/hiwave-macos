@@ -6040,6 +6040,10 @@ dependencies = [
 [[package]]
 name = "sg-object"
 version = "0.1.0"
+dependencies = [
+ "sg-heap",
+ "sg-value",
+]
 
 [[package]]
 name = "sg-value"

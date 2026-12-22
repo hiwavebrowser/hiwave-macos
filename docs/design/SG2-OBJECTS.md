@@ -1,7 +1,8 @@
 # SG2: shapes and objects (design)
 
-Status: the shape table is built (`crates/sg-object`, section 2). Sections 3 to 6 are decisions for the slices that
-follow; they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
+Status: the shape table (section 2) and objects with own properties (section 3) are built in `crates/sg-object`.
+Sections 4 to 6 are decisions for the slices that follow; they answer the requests in `SG3-INTERPRETER.md` section
+7.1. Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -24,8 +25,9 @@ forbids unsafe code; everything that touches memory goes through `sg-heap`'s han
 - Deleting the newest key steps back to the parent shape. Any other delete, or more than 1,024 keys, makes the object
   a dictionary (section 4).
 - `sweep(is_live)` frees every shape that no live object has and no live shape was made from, and returns the ids.
-  Ids are reused after that, so whoever caches an id clears those entries before script runs again. The heap calls it
-  after an old-space collection; a scavenge never frees a shape.
+  Ids are reused after that, so whoever caches an id clears those entries before script runs again. Nothing frees
+  a shape behind the caller's back: `Objects::sweep_shapes` walks the heap for the shapes in use, and is called
+  after `Heap::collect`. A collection the heap starts on its own frees objects and no shapes.
 
 ## 3. The object header
 
@@ -33,9 +35,13 @@ SG1 reserved the second header word. Its low 32 bits are the `ShapeId`, the next
 gives the interpreter both. The elements kind is beside the shape, not in it: putting it in would multiply the
 transition tree by the number of kinds.
 
-Slots: an object's inline slots come first, then one slot for the overflow array and one for the elements array
-(both ordinary heap objects). `load` and `store` on an existing slot never allocate; adding a key allocates only
-when `Added.grows` says the overflow array must be replaced by a longer one.
+Slots (built): slot 0 is the overflow array, slot 1 the elements array, and the inline slots follow, so inline slot
+i is heap slot 2 + i whatever the shape. Both arrays are heap objects of kind `KIND_STORE`, with slots and no shape.
+`Objects::load` and `store` on an existing slot never allocate. `define_own` allocates only when the overflow array
+is too short, which `Added.grows` predicts; an array that deleted keys left longer than the shape needs is kept, so
+an array is never shorter than `overflow_capacity` of the object's shape. If that allocation fails the object is
+unchanged. `define_own` and `delete_own` are storage only: whether the old attributes allow the change is the
+caller's question (the ordinary-object methods of a later slice).
 
 ## 4. Dictionary mode
 
