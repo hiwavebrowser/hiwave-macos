@@ -904,6 +904,9 @@ pub struct JsRuntime {
     /// (`__rk.netSync`), shared by every realm of this runtime.
     #[cfg(feature = "boa")]
     sync_net: SyncNet,
+    /// The same for each other realm, by realm: a frame's requests are its own document's.
+    #[cfg(feature = "boa")]
+    realm_sync_nets: Vec<Option<SyncNet>>,
     /// DIALOGS: the embedder's handler for an alert, confirm or prompt
     /// (`__rk.modal`), shared by every realm of this runtime.
     #[cfg(feature = "boa")]
@@ -1058,6 +1061,7 @@ impl JsRuntime {
             host,
             #[cfg(feature = "boa")]
             realm_hosts: vec![None],
+            realm_sync_nets: vec![None],
             #[cfg(feature = "boa")]
             host_fns: std::collections::HashMap::new(),
             #[cfg(feature = "boa")]
@@ -1103,7 +1107,11 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.deadline, &mut self.context);
+            // Its own slot, with the page's handler until it is given one.
+            let handler = self.sync_net.borrow().clone();
+            let sync_net: SyncNet = std::rc::Rc::new(std::cell::RefCell::new(handler));
+            self.realm_sync_nets.push(Some(sync_net.clone()));
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &sync_net, &self.modal, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -1195,6 +1203,9 @@ impl JsRuntime {
             self.wasm.remove(&realm.0);
             if let Some(host) = self.realm_hosts.get_mut(realm.0) {
                 *host = None;
+            }
+            if let Some(slot) = self.realm_sync_nets.get_mut(realm.0) {
+                *slot = None;
             }
             // Its compiled host scripts, which hold it.
             self.host_fns.remove(&realm.0);
@@ -2545,13 +2556,14 @@ impl JsRuntime {
         let _ = handler;
     }
 
-    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request, in every
-    /// realm of this runtime: it takes the bridge's request JSON and returns the answer's JSON,
+    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request in the entered
+    /// realm (one made later starts with the main realm's): it takes the bridge's request JSON and returns the answer's JSON,
     /// blocking. `None` removes it (`netSync` then returns `null`).
     pub fn set_sync_net_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str) -> String>>) {
         #[cfg(feature = "boa")]
         {
-            *self.sync_net.borrow_mut() = handler;
+            let slot = self.realm_sync_nets.get(self.current_realm.0).cloned().flatten();
+            *slot.as_ref().unwrap_or(&self.sync_net).borrow_mut() = handler;
         }
         #[cfg(not(feature = "boa"))]
         let _ = handler;

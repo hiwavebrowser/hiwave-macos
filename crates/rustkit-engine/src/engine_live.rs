@@ -767,6 +767,9 @@ impl Engine {
         child.inherit_origin_from(parent);
         // Script reads the spare's storage inside the insertion: the page's, as in Chrome.
         self.share_site_data(id, None, &child, &blank);
+        if let Some(policy) = view.doc.script_policy.clone() {
+            self.answer_sync_requests(&child, policy, view.inspector.clone());
+        }
         match parent.offer_spare(child) {
             Ok(true) => {
                 debug!(target: "frames_spare", outcome = "built");

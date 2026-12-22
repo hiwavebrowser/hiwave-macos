@@ -1063,15 +1063,8 @@ impl Engine {
                 bindings
                     .enable_net_bridge()
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
-                // SYNC-XHR: synchronous requests (this page's and its frames', which share its
-                // runtime) go through the same policy, loader and Inspector, answered while the
-                // page's script waits.
                 if let Some(policy) = script_policy.clone() {
-                    let loader = self.loader.clone();
-                    let inspector = inspector.clone();
-                    bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
-                    })));
+                    self.answer_sync_requests(&bindings, policy, inspector.clone());
                 }
             }
 
