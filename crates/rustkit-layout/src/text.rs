@@ -3066,7 +3066,7 @@ impl TextShaper {
                 for (i, &c) in text_chars.iter().enumerate() {
                     let has_glyph = glyph_ids[unit] != 0;
                     unit += c.len_utf16();
-                    let found = Self::listed_glyph(&mut lists, c, has_glyph);
+                    let found = Self::listed_glyph(&mut lists, c, text_chars.get(i + 1).copied(), has_glyph);
                     if found.is_some() && listed.is_empty() {
                         listed.resize(text_chars.len(), None);
                     }
