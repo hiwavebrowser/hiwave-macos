@@ -16,10 +16,10 @@ fn text_shadow_computes() {
 /// `(kind, x offset, y offset, red, blur)` of each text command, from the text itself (the last).
 fn painted(style: &str) -> Vec<(&'static str, f32, f32, u8, f32)> {
     let engine = Engine::new(EngineConfig::default()).expect("engine");
-    let html = format!("<!doctype html><style>body{{margin:0;font:20px Arial;color:rgb(7, 7, 7);{style}}}</style>MMM");
+    let html = format!("<!doctype html><style>body{{margin:0;font:20px Arial;color:rgb(7, 7, 7);{style}}}</style><div>MMM</div>");
     let document = Rc::new(Document::parse_html(&html).expect("parse"));
     let mut layout = engine.build_layout_from_document(&document, &[]);
-    layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 600.0), ..Default::default() });
+    layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 0.0), ..Default::default() });
     let runs: Vec<_> = DisplayList::build(&layout)
         .commands
         .iter()
