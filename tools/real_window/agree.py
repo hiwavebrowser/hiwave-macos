@@ -464,7 +464,8 @@ class Agree(driver.Driver):
         end = time.time() + 4
         while time.time() < end and not self.heard("/started", t0):
             time.sleep(0.02)
-        time.sleep(0.35)
+        while time.time() < end and (time.time() - t0 < 0.5 or self.heard("/tick", time.time() - 0.3)):
+            time.sleep(0.02)    # stuck: 300 ms without a tick
         do = {"typed": lambda: self.type_address(next_), "back": self.back, "tab": self.next_tab}[how]
 
         def needs():
