@@ -18,6 +18,10 @@ pub enum Key {
     Array(Vec<Key>),
 }
 
+/// The deepest array nesting a key may have (Chrome's limit, 2000): deeper is a DataError, so a
+/// page cannot overflow the stack with a key nested 10^5 deep.
+pub const MAX_DEPTH: usize = 2000;
+
 const NUMBER: u8 = 0x10;
 const DATE: u8 = 0x20;
 const STRING: u8 = 0x30;
@@ -83,10 +87,25 @@ impl Key {
         }
     }
 
-    /// The key [`Self::encode`] made. `None` for bytes it did not make.
+    /// The key [`Self::encode`] made. `None` for bytes it did not make, or nested deeper than
+    /// [`MAX_DEPTH`].
     pub fn decode(bytes: &[u8]) -> Option<Key> {
-        let (key, rest) = decode_one(bytes)?;
+        let (key, rest) = decode_one(bytes, 0)?;
         rest.is_empty().then_some(key)
+    }
+
+    /// How deeply arrays nest (0 for a non-array). Not recursive, so any key can be measured;
+    /// build keys only up to [`MAX_DEPTH`], since encoding and comparing recurse.
+    pub fn depth(&self) -> usize {
+        let mut deepest = 0;
+        let mut stack = vec![(self, 0usize)];
+        while let Some((key, depth)) = stack.pop() {
+            if let Key::Array(items) = key {
+                deepest = deepest.max(depth + 1);
+                stack.extend(items.iter().map(|item| (item, depth + 1)));
+            }
+        }
+        deepest
     }
 }
 
@@ -133,7 +152,7 @@ fn unstuff(mut bytes: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     }
 }
 
-fn decode_one(bytes: &[u8]) -> Option<(Key, &[u8])> {
+fn decode_one(bytes: &[u8], depth: usize) -> Option<(Key, &[u8])> {
     let (&tag, rest) = bytes.split_first()?;
     match tag {
         NUMBER | DATE => {
@@ -155,6 +174,9 @@ fn decode_one(bytes: &[u8]) -> Option<(Key, &[u8])> {
             Some((Key::Binary(content), rest))
         }
         ARRAY => {
+            if depth >= MAX_DEPTH {
+                return None;
+            }
             let mut items = Vec::new();
             let mut rest = rest;
             loop {
@@ -162,7 +184,7 @@ fn decode_one(bytes: &[u8]) -> Option<(Key, &[u8])> {
                 if next == END {
                     return Some((Key::Array(items), after));
                 }
-                let (item, after) = decode_one(rest)?;
+                let (item, after) = decode_one(rest, depth + 1)?;
                 items.push(item);
                 rest = after;
             }
@@ -282,5 +304,30 @@ mod tests {
         assert_eq!(Key::number(-0.0).unwrap().encode(), Key::number(0.0).unwrap().encode());
         assert!(Key::decode(&[0x99]).is_none(), "bytes it did not make");
         assert!(Key::decode(&[STRING, 0x61]).is_none(), "an unterminated string");
+    }
+
+    #[test]
+    fn keys_nest_at_most_max_depth() {
+        let mut key = Key::Number(1.0);
+        for _ in 0..MAX_DEPTH {
+            key = Key::Array(vec![key]);
+        }
+        assert_eq!(key.depth(), MAX_DEPTH);
+        assert!(Key::decode(&key.encode()).is_some());
+        // One deeper: refused on decode; measuring it does not recurse.
+        let mut bytes = vec![ARRAY];
+        bytes.extend(key.encode());
+        bytes.push(END);
+        assert!(Key::decode(&bytes).is_none());
+        let mut deep = Key::Number(1.0);
+        for _ in 0..200_000 {
+            deep = Key::Array(vec![deep]);
+        }
+        assert_eq!(deep.depth(), 200_000);
+        // Dropping a deep key recurses too: take it apart from the top first.
+        let mut at = deep;
+        while let Key::Array(mut items) = at {
+            at = items.pop().unwrap_or(Key::Number(0.0));
+        }
     }
 }

@@ -31,6 +31,7 @@
 pub mod backend;
 pub mod key;
 pub mod schedule;
+pub mod service;
 
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};

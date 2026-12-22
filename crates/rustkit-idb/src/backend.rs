@@ -2,9 +2,12 @@
 //! records and index entries. Keys are stored as [`crate::key::Key::encode`] bytes, so SQLite's
 //! BLOB order is key order; values are structured-clone strings, opaque here.
 //!
-//! An IndexedDB transaction is one SQLite transaction ([`Database::begin`] .. [`Database::commit`]
-//! or [`Database::rollback`]), so an abort restores records, key generators, the schema and the
-//! version together. Evaluating key paths needs the value, so the caller (the bindings) computes
+//! A read-write or versionchange IndexedDB transaction is one SQLite transaction
+//! ([`Database::begin`] .. [`Database::commit`] or [`Database::rollback`]), so an abort restores
+//! records, key generators, the schema and the version together. A read-only one opens none: the
+//! connection is shared, so a reader's COMMIT would commit a writer's half-done work. The
+//! scheduler keeps readers off any store a running writer has in scope, so they still read a
+//! stable snapshot. Values are text: the bindings' structured-clone format (binary as hex). Evaluating key paths needs the value, so the caller (the bindings) computes
 //! index keys and passes them in; this layer checks uniqueness and keeps entries in step with
 //! records.
 
@@ -118,19 +121,40 @@ pub type IndexRecord = (Vec<u8>, Vec<u8>, String);
 
 pub struct Database {
     conn: Connection,
+    /// A delete ran since the last commit: checkpoint after it, so the freed pages leave the WAL.
+    deleted: std::cell::Cell<bool>,
 }
 
 impl Database {
-    /// Open (or create) the database file. The caller makes the directory private first.
+    /// Open (or create) the database file, readable only by the user. The exclusive lock is
+    /// held while it is open: a second open (another instance) fails, and WAL needs no `-shm`.
     pub fn open(path: &Path) -> Result<Database> {
+        let io = |e: std::io::Error| IdbError::Storage(e.to_string());
+        if let Some(dir) = path.parent() {
+            rustkit_storage::private_dir(dir).map_err(io)?;
+        }
+        rustkit_storage::private_file(path).map_err(io)?;
         let conn = Connection::open(path)?;
+        conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        Self::init(conn, true)
+    }
+
+    /// A database that lives only as long as this value (a private window, or another instance
+    /// holds the profile).
+    pub fn open_in_memory() -> Result<Database> {
+        Self::init(Connection::open_in_memory()?, false)
+    }
+
+    fn init(conn: Connection, wal: bool) -> Result<Database> {
         conn.busy_timeout(std::time::Duration::from_secs(2))?;
         conn.pragma_update(None, "secure_delete", "ON")?;
         let schema: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if schema > SCHEMA_VERSION {
             return Err(IdbError::Storage(format!("schema {schema} is newer than this build's {SCHEMA_VERSION}")));
         }
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        if wal {
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+        }
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
              INSERT OR IGNORE INTO meta (name, value) VALUES ('version', 0);
@@ -150,22 +174,33 @@ impl Database {
              CREATE INDEX IF NOT EXISTS index_records_by_primary ON index_records (index_id, primary_key);
              PRAGMA user_version = 1;",
         )?;
-        Ok(Database { conn })
+        Ok(Database { conn, deleted: std::cell::Cell::new(false) })
     }
 
-    /// Start an IndexedDB transaction. A writer takes the write lock at once.
-    pub fn begin(&self, write: bool) -> Result<()> {
-        self.conn.execute_batch(if write { "BEGIN IMMEDIATE" } else { "BEGIN DEFERRED" })?;
+    /// Fold the WAL into the file and empty it, so deleted data leaves the log too (after a delete
+    /// commits, and on close). Best effort: a failure leaves the data in the WAL, still private.
+    pub fn checkpoint(&self) {
+        let _ = self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
+    }
+
+    /// Start a read-write or versionchange transaction (read-only ones open none).
+    pub fn begin(&self) -> Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.deleted.set(false);
         Ok(())
     }
 
     pub fn commit(&self) -> Result<()> {
         self.conn.execute_batch("COMMIT")?;
+        if self.deleted.replace(false) {
+            self.checkpoint();
+        }
         Ok(())
     }
 
     /// Abort: data, key generators, schema and version all go back.
     pub fn rollback(&self) -> Result<()> {
+        self.deleted.set(false);
         self.conn.execute_batch("ROLLBACK")?;
         Ok(())
     }
@@ -214,6 +249,7 @@ impl Database {
     }
 
     pub fn delete_store(&self, store_id: i64) -> Result<()> {
+        self.deleted.set(true);
         self.conn.execute(
             "DELETE FROM index_records WHERE index_id IN (SELECT id FROM indexes WHERE store_id = ?1)",
             [store_id],
@@ -239,6 +275,7 @@ impl Database {
     }
 
     pub fn delete_index(&self, index_id: i64) -> Result<()> {
+        self.deleted.set(true);
         self.conn.execute("DELETE FROM index_records WHERE index_id = ?1", [index_id])?;
         self.conn.execute("DELETE FROM indexes WHERE id = ?1", [index_id])?;
         Ok(())
@@ -305,6 +342,9 @@ impl Database {
         if exists && no_overwrite {
             return Err(IdbError::Constraint("the object store has this key".into()));
         }
+        if exists {
+            self.deleted.set(true);
+        }
         self.delete_index_entries_of(store_id, key)?;
         self.conn.execute(
             "INSERT OR REPLACE INTO records (store_id, key, value) VALUES (?1, ?2, ?3)",
@@ -355,6 +395,7 @@ impl Database {
 
     /// Delete the records in `range`, and their index entries.
     pub fn delete(&self, store_id: i64, range: &Range) -> Result<()> {
+        self.deleted.set(true);
         let mut args = Vec::new();
         let condition = range.sql("key", &mut args);
         let entries = format!(
@@ -375,6 +416,21 @@ impl Database {
     /// `direction`; a unique direction keeps the first record of each index key (the lowest
     /// primary key, in both directions).
     pub fn index_get_all(&self, index_id: i64, range: &Range, count: Option<u32>, direction: Direction) -> Result<Vec<IndexRecord>> {
+        if matches!(direction, Direction::Next | Direction::Prev) {
+            let mut args = Vec::new();
+            let condition = range.sql("i.key", &mut args);
+            let order = if direction.forward() { "ASC" } else { "DESC" };
+            let limit = count.filter(|c| *c > 0).map_or(-1, i64::from);
+            let sql = format!(
+                "SELECT i.key, i.primary_key, r.value FROM index_records i \
+                 JOIN indexes x ON x.id = i.index_id \
+                 JOIN records r ON r.store_id = x.store_id AND r.key = i.primary_key \
+                 WHERE i.index_id = {index_id} AND {condition} ORDER BY i.key {order}, i.primary_key {order} LIMIT {limit}"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            return Ok(rows.collect::<rusqlite::Result<_>>()?);
+        }
         let mut out: Vec<IndexRecord> = Vec::new();
         let limit = count.filter(|c| *c > 0).map(|c| c as usize);
         let mut position: Option<(Vec<u8>, Vec<u8>)> = None;
@@ -482,6 +538,12 @@ impl Database {
     }
 }
 
+impl Drop for Database {
+    fn drop(&mut self) {
+        self.checkpoint();
+    }
+}
+
 fn tighter_lower(lower: &Option<(Vec<u8>, bool)>, after: &[u8]) -> (Vec<u8>, bool) {
     match lower {
         Some((bound, open)) if bound.as_slice() > after => (bound.clone(), *open),
@@ -496,15 +558,29 @@ fn tighter_upper(upper: &Option<(Vec<u8>, bool)>, after: &[u8]) -> (Vec<u8>, boo
     }
 }
 
-/// Delete a database's file and its side files (`deleteDatabase`). Call with no connection open.
-pub fn delete_database(path: &Path) -> std::io::Result<()> {
+/// Delete a database's file and its side files (`deleteDatabase`, clearing site data). Refused
+/// while any connection has it open, in this process or another: unlinking an open file would
+/// report it gone while the data lives on through that descriptor. Drop the [`Database`] first.
+pub fn delete_database(path: &Path) -> Result<()> {
+    if path.exists() {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.busy_timeout(std::time::Duration::ZERO)?;
+        conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        // Takes the file's exclusive lock, which an open Database holds.
+        // A damaged file can still go; only a held lock refuses.
+        if let Err(rusqlite::Error::SqliteFailure(e, _)) = conn.execute_batch("BEGIN EXCLUSIVE; COMMIT;") {
+            if matches!(e.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) {
+                return Err(IdbError::Storage("the database is still open".into()));
+            }
+        }
+    }
     for side in ["", "-wal", "-shm", "-journal"] {
         let mut p = path.as_os_str().to_owned();
         p.push(side);
         match std::fs::remove_file(std::path::PathBuf::from(p)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+            Err(e) => return Err(IdbError::Storage(e.to_string())),
         }
     }
     Ok(())
@@ -532,13 +608,13 @@ mod tests {
     #[test]
     fn an_aborted_upgrade_restores_version_schema_records_and_generator() {
         let (_dir, db) = open();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         db.set_version(1).unwrap();
         let kept = db.create_store("kept", None, true).unwrap();
         db.put(kept, &n(db.generate_key(kept).unwrap()), "\"a\"", &[], true).unwrap();
         db.commit().unwrap();
 
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         db.set_version(2).unwrap();
         db.create_store("added", None, false).unwrap();
         db.delete_store(kept).unwrap();
@@ -549,10 +625,10 @@ mod tests {
         assert_eq!(names, ["kept"]);
         assert_eq!(db.count(kept, &Range::default()).unwrap(), 1);
 
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         assert_eq!(db.generate_key(kept).unwrap(), 2.0);
         db.rollback().unwrap();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         assert_eq!(db.generate_key(kept).unwrap(), 2.0, "an aborted transaction gives its generated keys back");
         db.commit().unwrap();
     }
@@ -560,7 +636,7 @@ mod tests {
     #[test]
     fn records_come_back_in_key_order_and_ranges_bound_them() {
         let (_dir, db) = open();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         let store = db.create_store("s", None, false).unwrap();
         for (key, value) in [(s("b"), "1"), (n(10.0), "2"), (n(-1.0), "3"), (s("a"), "4"), (n(2.0), "5")] {
             db.put(store, &key, value, &[], false).unwrap();
@@ -581,7 +657,7 @@ mod tests {
     #[test]
     fn add_refuses_a_taken_key_and_a_unique_index_refuses_a_taken_index_key_atomically() {
         let (_dir, db) = open();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         let store = db.create_store("people", Some("\"id\""), false).unwrap();
         let by_email = db.create_index(store, "email", "\"email\"", true, false).unwrap();
         db.put(store, &n(1.0), "{1}", &[(by_email, vec![s("x@a")])], true).unwrap();
@@ -598,7 +674,7 @@ mod tests {
     #[test]
     fn index_cursors_walk_index_key_then_primary_key_and_unique_directions_keep_the_lowest_primary_key() {
         let (_dir, db) = open();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         let store = db.create_store("s", None, false).unwrap();
         let tag = db.create_index(store, "tag", "\"tag\"", false, true).unwrap();
         db.put(store, &n(1.0), "one", &[(tag, vec![s("x"), s("y")])], false).unwrap();
@@ -622,7 +698,7 @@ mod tests {
     #[test]
     fn store_cursors_step_past_their_position_within_the_range() {
         let (_dir, db) = open();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         let store = db.create_store("s", None, false).unwrap();
         for k in 1..=5 {
             db.put(store, &n(k as f64), &k.to_string(), &[], false).unwrap();
@@ -641,7 +717,7 @@ mod tests {
     #[test]
     fn an_explicit_numeric_key_moves_the_generator_past_it() {
         let (_dir, db) = open();
-        db.begin(true).unwrap();
+        db.begin().unwrap();
         let store = db.create_store("s", None, true).unwrap();
         assert_eq!(db.generate_key(store).unwrap(), 1.0);
         db.note_explicit_key(store, 10.5).unwrap();
@@ -650,6 +726,76 @@ mod tests {
         assert_eq!(db.generate_key(store).unwrap(), 12.0, "a lower key does not move it back");
         db.note_explicit_key(store, 1e300).unwrap();
         assert_eq!(db.generate_key(store), Err(IdbError::GeneratorExhausted));
+        db.commit().unwrap();
+    }
+
+    #[test]
+    fn a_reader_beside_a_disjoint_writer_that_aborts_sees_neither_its_work_nor_a_commit_of_it() {
+        let (_dir, db) = open();
+        db.begin().unwrap();
+        let a = db.create_store("a", None, false).unwrap();
+        let b = db.create_store("b", None, false).unwrap();
+        db.put(b, &n(1.0), "\"old\"", &[], false).unwrap();
+        db.commit().unwrap();
+        // Writer on "a" runs; a reader of "b" runs beside it, opening no SQLite transaction.
+        db.begin().unwrap();
+        db.put(a, &n(1.0), "\"half\"", &[], false).unwrap();
+        assert_eq!(db.get(b, &Range::only(n(1.0))).unwrap().map(|r| r.1).as_deref(), Some("\"old\""));
+        // The writer aborts: its record is gone, so nothing the reader did committed it.
+        db.rollback().unwrap();
+        assert_eq!(db.count(a, &Range::default()).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_file_is_private_locked_and_has_no_shm() {
+        let (dir, db) = open();
+        db.begin().unwrap();
+        db.create_store("s", None, false).unwrap();
+        db.commit().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let mut shm = path.as_os_str().to_owned();
+        shm.push("-shm");
+        assert!(!std::path::PathBuf::from(shm).exists(), "exclusive locking keeps the WAL index in memory");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(Database::open(&path).is_err(), "a second open fails while the first holds the lock");
+        assert!(delete_database(&path).is_err(), "an open database is not deleted");
+        assert!(path.exists());
+        drop(db);
+        delete_database(&path).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_commit_that_deleted_empties_the_wal() {
+        let (dir, db) = open();
+        db.begin().unwrap();
+        let s = db.create_store("s", None, false).unwrap();
+        db.put(s, &n(1.0), &"x".repeat(100_000), &[], false).unwrap();
+        db.commit().unwrap();
+        db.begin().unwrap();
+        db.delete(s, &Range::default()).unwrap();
+        db.commit().unwrap();
+        let wal = std::fs::metadata(dir.path().join("db.sqlite-wal")).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(wal, 0);
+    }
+
+    #[test]
+    fn index_get_all_in_one_query_keeps_key_then_primary_order() {
+        let (_dir, db) = open();
+        db.begin().unwrap();
+        let s = db.create_store("s", None, false).unwrap();
+        let i = db.create_index(s, "i", "\"x\"", false, false).unwrap();
+        for (k, ik) in [(1.0, 2.0), (2.0, 1.0), (3.0, 2.0)] {
+            db.put(s, &n(k), &k.to_string(), &[(i, vec![n(ik)])], false).unwrap();
+        }
+        let next: Vec<String> = db.index_get_all(i, &Range::default(), None, Direction::Next).unwrap().into_iter().map(|r| r.2).collect();
+        assert_eq!(next, ["2", "1", "3"]);
+        let prev: Vec<String> = db.index_get_all(i, &Range::default(), Some(2), Direction::Prev).unwrap().into_iter().map(|r| r.2).collect();
+        assert_eq!(prev, ["3", "1"]);
         db.commit().unwrap();
     }
 }

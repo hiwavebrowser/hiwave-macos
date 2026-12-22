@@ -9,6 +9,8 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 # RustKit crates
 rustkit-common = { path = "../rustkit-common" }
+# Private files and dirs (0700/0600), shared with localStorage.
+rustkit-storage = { path = "../rustkit-storage" }
 
 # Core
 thiserror = "1.0"
