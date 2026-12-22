@@ -4500,8 +4500,8 @@ pub fn parse_color(value: &str) -> Option<Color> {
     // color-mix(), lab(), oklch(), color(), and relative colours; then
     // rgb() / rgba() / hsl() / hsla(), comma or space syntax
     let lower = value.to_ascii_lowercase();
-    if let Some(wide) = color_space::parse_wide(&lower) {
-        return Some(wide.to_color());
+    if color_space::is_wide(&lower) {
+        return color_space::parse_wide(&lower).map(color_space::Wide::to_color);
     }
     if lower.starts_with("hwb(") {
         return color_fn::parse_hwb(&lower);

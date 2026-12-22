@@ -165,7 +165,13 @@ impl Wide {
     /// Any colour, keeping what is outside sRGB.
     fn parse(value: &str) -> Option<Wide> {
         let value = value.trim();
-        parse_wide(value).or_else(|| parse_color(value).map(Wide::from))
+        // One reading per level: trying both on a value that is wrong deep
+        // inside takes time exponential in its depth.
+        if is_wide(value) {
+            let _depth = crate::ColorDepth::enter()?;
+            return parse_wide(value);
+        }
+        parse_color(value).map(Wide::from)
     }
 
     pub(crate) fn to_color(self) -> Color {
@@ -182,9 +188,20 @@ impl Wide {
     }
 }
 
-/// The colours [`parse_color`] reads through this module: `color-mix()`,
-/// the wide functions, and any function in its relative form. `value` is
-/// lowercase; `None` for anything else.
+/// Whether [`parse_color`] reads a lowercase colour through this module:
+/// `color-mix()`, the wide functions, and any function in its relative form.
+pub(crate) fn is_wide(value: &str) -> bool {
+    value.split_once('(').is_some_and(|(name, inner)| match name {
+        "color-mix" | "lab" | "lch" | "oklab" | "oklch" | "color" => true,
+        "rgb" | "rgba" | "hsl" | "hsla" | "hwb" => color_fn::strip_comments(inner)
+            .trim_start()
+            .strip_prefix("from")
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace)),
+        _ => false,
+    })
+}
+
+/// Parse a colour [`is_wide`] names; `None` when it is invalid.
 pub(crate) fn parse_wide(value: &str) -> Option<Wide> {
     let (name, rest) = value.split_once('(')?;
     let inner = rest.strip_suffix(')').unwrap_or(rest);
