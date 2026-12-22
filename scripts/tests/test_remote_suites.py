@@ -226,12 +226,30 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(e.exception.code, 2)
         self.assertIn("--mac-reason", err.getvalue())
 
-    def test_only_the_named_ubuntu_font_tests_are_set_aside(self):
-        known = sorted(rs.UBUNTU_CANNOT_JUDGE["rustkit-layout"])[:2]
-        job = "rustkit-layout"
-        for failing, system, want in ((known, "Linux", 0), (known + ["mine"], "Linux", 1), (known, "macOS", 1)):
-            code, text = self.run_main(["b", job], {job: log((HEAD, failing), job=job, crate=job, system=system)})
-            self.assertEqual(code, want, text)
+    def test_only_the_listed_tests_are_set_aside_on_ubuntu(self):
+        for job in ("rustkit-layout", "rustkit-engine"):
+            known = sorted(t for t, always in rs.not_judged()[job].items() if always)[:2]
+            for failing, system, want in ((known, "Linux", 0), (known + ["mine"], "Linux", 1), (known, "macOS", 1)):
+                code, text = self.run_main(["b", job], {job: log((HEAD, failing), job=job, crate=job, system=system)})
+                self.assertEqual(code, want, text)
+            self.assertNotIn("LISTED BUT PASSED", text)
+        # Another crate's test of the same name is not excused.
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, known))})
+        self.assertEqual(code, 1, text)
+
+    def test_a_listed_test_that_passes_is_named_so_the_list_shrinks(self):
+        job, tests = "rustkit-layout", rs.not_judged()["rustkit-layout"]
+        steady, flaky = (next(t for t, always in tests.items() if always is want) for want in (True, False))
+        for system, named in (("Linux", True), ("macOS", False)):
+            code, text = self.run_main(["b", job], {job: log((HEAD, []), job=job, crate=job, system=system,
+                                                             ran=("t", steady, flaky))})
+            self.assertEqual(code, 0, text)
+            self.assertEqual("ubuntu_not_judged.txt: %s\n" % steady in text, named, text)
+
+    def test_the_list_is_well_formed(self):
+        lines = [line.split() for line in rs.NOT_JUDGED.read_text().splitlines() if line and not line.startswith("#")]
+        self.assertTrue(all(len(w) == 2 or (len(w) == 3 and w[2] == "sometimes") for w in lines), lines)
+        self.assertEqual(len({tuple(w[:2]) for w in lines}), len(lines), "a test is listed twice")
 
 
 if __name__ == "__main__":

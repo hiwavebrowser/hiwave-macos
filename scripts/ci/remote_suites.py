@@ -31,26 +31,21 @@ ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features
         "rustkit-flight": "--features enabled"}
 MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
        "rustkit-media", "parity-capture"}
-# Tests that fail on ubuntu, on a develop that is green on macOS (measured 2026-12-21). Reported apart
-# and not counted: ubuntu cannot judge them. By their names it is the fonts; a_system_face_is_probed_off_the_layout_thread
-# fails only in some runs, cause unknown. Tests under cfg(macos) do not exist there at all. Use <crate>@mac.
-UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
-    "inline_float_tests::a_long_first_run_keeps_its_last_line_open_for_the_next_sibling",
-    "inline_float_tests::a_selects_baseline_is_its_centred_text_line_not_its_bottom_less_the_descent",
-    "inline_float_tests::bare_control_widths_match_chrome",
-    "inline_float_tests::justified_wrapped_lines_fill_the_container_except_the_last",
-    "paint_list_tests::one_declared_side_does_not_drop_the_ua_part_of_the_other_sides",
-    "paint_list_tests::test_a_styled_drop_down_composes_its_arrow_well_with_author_padding",
-    "paint_list_tests::test_an_emoji_label_lifts_a_styled_buttons_line",
-    "paint_list_tests::test_negative_half_leading_inline_keeps_the_line_baseline",
-    "text::tests::apple_system_is_an_unknown_family_as_in_chrome",
-    "text::tests::the_initial_family_is_chromes_default_font",
-    "text_relayout_memo_tests::each_key_field_changed_alone_misses_and_answers_as_uncached",
-    "word_shape_cache_tests::a_run_longer_than_core_text_kerns_is_shaped_whole",
-    "word_shape_cache_tests::a_system_face_is_probed_off_the_layout_thread",
-    "word_shape_cache_tests::a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts",
-    "word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words",
-}}
+# Tests ubuntu cannot judge; the file says why. Reported apart and not counted. Tests under cfg(macos) do not exist
+# there at all. Use <crate>@mac.
+NOT_JUDGED = Path(__file__).with_name("ubuntu_not_judged.txt")
+
+
+def not_judged():
+    """{crate: {test: fails on every run?}} from NOT_JUDGED: `<crate> <test> [sometimes]` a line, # comments."""
+    out = {}
+    for line in NOT_JUDGED.read_text(encoding="utf-8").splitlines():
+        words = line.split("#")[0].split()
+        if words:
+            out.setdefault(words[0], {})[words[1]] = words[2:] != ["sometimes"]
+    return out
+
+
 DRAWS = {"rustkit-engine", "parity-capture"}  # need a (software) GPU on ubuntu
 MAX_QUEUED, MAX_BRANCH_QUEUED, AUDIT_WAIT_MIN = 10, 2, 3
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
@@ -170,10 +165,10 @@ def cancel_replaced(label, key, new):
 def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
-    skip = set()
+    skip = {}
     if "##RS os Linux" in text:
         crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
-        skip = UBUNTU_CANNOT_JUDGE.get(crate.group(1), set())
+        skip = not_judged().get(crate.group(1), {})
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -185,6 +180,7 @@ def parse(text):
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
         # Only when every failure is a named test: a crash or an abort beside them is still RED.
         r["unjudged"] = [n for n in r["names"] if n in skip]
+        r["listed_passes"] = sorted(n for n in re.findall(r"(?m)^test (\S+) \.\.\. ok$", body) if skip.get(n))
         r["names"] = [n for n in r["names"] if n not in skip]
         complete = r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
         if r["test_rc"] and r["unjudged"] and not r["names"] and complete:
@@ -241,6 +237,8 @@ def report(name, text, run, want, show):
         if r["unjudged"]:
             print("    NOT JUDGED: %d tests that also fail on ubuntu on a green develop; use @mac for them" %
                   len(r["unjudged"]))
+        if r["listed_passes"]:
+            print("    LISTED BUT PASSED, take off scripts/ci/%s: %s" % (NOT_JUDGED.name, " ".join(r["listed_passes"])))
         for d in r["detail"][:show]:
             print("    | " + d.replace("\n", "\n    | "))
         if len(r["detail"]) > show:
