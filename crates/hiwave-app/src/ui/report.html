@@ -830,25 +830,22 @@ Taking back control of my attention with @HiWaveBrowser
             document.getElementById('shareModal').classList.remove('active');
         }
 
-        function copyShareText() {
-            copyToClipboard(currentShareText);
+        async function copyShareText() {
+            if (!await copyToClipboard(currentShareText)) {
+                alert('The stats could not be copied. Select the text and press Cmd+C.');
+                return;
+            }
             closeShareModal();
             alert('Stats copied to clipboard! Ready to share on X/Twitter, LinkedIn, etc.');
         }
 
-        // Clipboard helper with fallback for WebView
-        function copyToClipboard(text) {
+        // Whether the text is on the clipboard now.
+        async function copyToClipboard(text) {
             try {
-                // Try modern API first
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(text).catch(() => {
-                        fallbackCopy(text);
-                    });
-                } else {
-                    fallbackCopy(text);
-                }
+                await navigator.clipboard.writeText(text);
+                return true;
             } catch (err) {
-                fallbackCopy(text);
+                return fallbackCopy(text);
             }
         }
 
@@ -866,13 +863,15 @@ Taking back control of my attention with @HiWaveBrowser
             textarea.focus();
             textarea.select();
 
+            let copied = false;
             try {
-                document.execCommand('copy');
+                copied = document.execCommand('copy');
             } catch (err) {
                 console.error('Fallback copy failed:', err);
             }
 
             document.body.removeChild(textarea);
+            return copied;
         }
 
         async function resetAnalytics() {

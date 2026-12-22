@@ -1004,6 +1004,18 @@
             el.textContent = message;
         }
 
+        // How a change the app was asked for ended. `done` is shown only for an answer that says
+        // `success: true`; anything else is `failed`, with the app's reason.
+        function showResult(el, data, done, failed) {
+            if (data.success !== true) {
+                showStatus(el, 'error', failed + ': ' + (data.error || 'HiWave did not say why'));
+                return false;
+            }
+            showStatus(el, 'success', done);
+            setTimeout(() => { if (el.textContent === done) hideStatus(el); }, 3000);
+            return true;
+        }
+
         function hideStatus(el) {
             el.className = 'status';
         }
@@ -1578,14 +1590,10 @@
                     elements.importBtn.disabled = false;
                     elements.importBtn.textContent = 'Import';
 
-                    if (data.error) {
-                        showStatus(elements.importStatus, 'error', data.error);
-                        return;
-                    }
-
                     const stats = data.stats || {};
-                    showStatus(elements.importStatus, 'success',
-                        `Imported ${stats.workspaces_created || 0} workspaces with ${stats.tabs_created || 0} tabs`
+                    showResult(elements.importStatus, data,
+                        `Imported ${stats.workspaces_created || 0} workspaces with ${stats.tabs_created || 0} tabs`,
+                        'Import'
                     );
                     break;
 
@@ -1643,14 +1651,11 @@
                     elements.importDataBtn.disabled = false;
                     elements.importDataBtn.textContent = 'Import from File';
 
-                    if (data.error) {
-                        showStatus(elements.backupStatus, 'error', data.error);
-                        return;
-                    }
-
-                    showStatus(elements.backupStatus, 'success',
-                        `Imported ${data.workspaces_created || 0} workspaces, ${data.tabs_created || 0} tabs`
+                    showResult(elements.backupStatus, data,
+                        `Imported ${data.workspaces_created || 0} workspaces, ${data.tabs_created || 0} tabs`,
+                        'Import'
                     );
+                    loadSettings();
                     break;
 
                 case 'clear_data_result':
@@ -1681,27 +1686,19 @@
                     break;
 
                 case 'cellar_restore_result':
-                    if (data.error) {
-                        showStatus(elements.cellarStatus, 'error', data.error);
-                    } else {
-                        showStatus(elements.cellarStatus, 'success', 'Item restored to shelf');
-                        setTimeout(() => hideStatus(elements.cellarStatus), 2000);
-                        loadCellar(); // Refresh the list
-                    }
+                    showResult(elements.cellarStatus, data, 'Item restored to shelf', 'Restore');
+                    loadCellar(); // Refresh the list
                     break;
 
                 case 'cellar_cleared':
                     elements.clearCellarBtn.disabled = true;
                     elements.clearCellarBtn.textContent = 'Clear Cellar';
-                    if (data.success === false) {
+                    if (!showResult(elements.cellarStatus, data, 'Cellar cleared', 'Could not clear the cellar')) {
                         elements.clearCellarBtn.disabled = false;
-                        showStatus(elements.cellarStatus, 'error', 'Could not clear the cellar: ' + (data.error || 'unknown error'));
                         break;
                     }
                     cellarItems = [];
                     renderCellar();
-                    showStatus(elements.cellarStatus, 'success', 'Cellar cleared');
-                    setTimeout(() => hideStatus(elements.cellarStatus), 2000);
                     break;
 
                 // Analytics IPC responses
@@ -1712,19 +1709,16 @@
                     break;
 
                 case 'analytics_settings_updated':
-                    showStatus(elements.analyticsStatus, 'success', 'Settings saved');
-                    setTimeout(() => hideStatus(elements.analyticsStatus), 2000);
+                    if (!showResult(elements.analyticsStatus, data, 'Settings saved', 'Settings not saved')) {
+                        // Show what is in force, not what was asked.
+                        loadAnalyticsSettings();
+                    }
                     break;
 
                 case 'analytics_data_cleared':
                     elements.clearAnalyticsBtn.disabled = false;
                     elements.clearAnalyticsBtn.textContent = 'Clear All Data';
-                    if (data.success === false) {
-                        showStatus(elements.analyticsStatus, 'error', 'Could not clear analytics data: ' + (data.error || 'unknown error'));
-                        break;
-                    }
-                    showStatus(elements.analyticsStatus, 'success', 'All analytics data cleared');
-                    setTimeout(() => hideStatus(elements.analyticsStatus), 3000);
+                    showResult(elements.analyticsStatus, data, 'All analytics data cleared', 'Could not clear analytics data');
                     break;
 
                 case 'analytics_export_result':
@@ -1754,6 +1748,11 @@
                 case 'focus_config_saved':
                     // Silently acknowledge save
                     console.log('Focus config saved');
+                    break;
+
+                case 'focus_config_error':
+                    showResult(elements.backupStatus, data, '', 'Focus settings not saved');
+                    loadFocusConfig();
                     break;
 
                 case 'focus_blocklist_updated':
@@ -1816,9 +1815,11 @@
                     break;
 
                 case 'credential_deleted':
-                    if (data.success) {
-                        loadCredentials();
+                    if (!data.success) {
+                        elements.addCredentialStatus.textContent = 'Not deleted: ' + (data.error || 'HiWave did not say why');
+                        elements.addCredentialStatus.style.color = 'var(--error)';
                     }
+                    loadCredentials();
                     break;
             }
         });

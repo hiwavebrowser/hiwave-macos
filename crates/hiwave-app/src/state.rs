@@ -1029,7 +1029,9 @@ impl AppState {
                     // Close all existing tabs in this workspace
                     let tabs: Vec<_> = self.shell.list_tabs(Some(id)).iter().map(|t| t.id).collect();
                     for tab_id in tabs {
-                        let _ = self.close_tab(tab_id);
+                        if let Err(e) = self.close_tab(tab_id) {
+                            errors.push(format!("A tab in '{}' was not replaced: {}", ws_export.name, e));
+                        }
                     }
                 }
                 id
@@ -1062,8 +1064,9 @@ impl AppState {
                     last_visited: Some(Self::current_timestamp_secs()),
                 };
 
-                if self.shell.create_tab(tab).is_ok() {
-                    tabs_created += 1;
+                match self.shell.create_tab(tab) {
+                    Ok(_) => tabs_created += 1,
+                    Err(e) => errors.push(format!("'{}' was not opened: {}", tab_export.url, e)),
                 }
             }
         }

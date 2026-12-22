@@ -1572,27 +1572,30 @@
                 selectedElement = path;
             }
 
-            function copyText(text) {
+            // Whether the text is on the clipboard now.
+            async function copyText(text) {
                 const fallback = () => {
+                    let copied = false;
                     const area = document.createElement('textarea');
                     area.value = text;
                     document.body.appendChild(area);
                     area.select();
-                    try { document.execCommand('copy'); } catch (e) {}
+                    try { copied = document.execCommand('copy'); } catch (e) {}
                     area.remove();
+                    return copied;
                 };
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(text).catch(fallback);
-                } else {
-                    fallback();
+                try {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                } catch (e) {
+                    return fallback();
                 }
             }
 
             const copyDetailsBtn = document.getElementById('copy-details-btn');
-            copyDetailsBtn.addEventListener('click', () => {
+            copyDetailsBtn.addEventListener('click', async () => {
                 if (!detailsText) return;
-                copyText(detailsText);
-                copyDetailsBtn.textContent = 'Copied';
+                copyDetailsBtn.textContent = await copyText(detailsText) ? 'Copied' : 'Not copied';
                 setTimeout(() => { copyDetailsBtn.textContent = 'Copy details'; }, 1200);
             });
 

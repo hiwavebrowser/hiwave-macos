@@ -73,6 +73,7 @@ mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
 mod chrome_state;
+mod settings_replies;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
@@ -5249,81 +5250,20 @@ fn main() {
                             }
                         };
 
-                        if bookmarks.is_empty() {
-                            let result_json = serde_json::json!({
-                                "type": "import_result",
-                                "stats": {
-                                    "workspaces_created": 0,
-                                    "tabs_created": 0,
-                                },
-                                "message": "No bookmarks found to import"
-                            }).to_string();
-                            if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
-                                let script = format!("window.postMessage({}, '*');", result_json);
-                                let _ = settings_wv.eval(&script);
-                            }
-                            return;
-                        }
-
                         // Convert to workspaces
                         let config = import::converter::ConversionConfig::for_browser(browser_type);
                         let result = import::converter::convert_to_workspaces(bookmarks, &config);
 
                         // Add workspaces and tabs
-                        let mut state = state.lock().unwrap();
-                        let mut workspaces_created = 0;
-                        let mut tabs_created = 0;
-
-                        for import_ws in &result.workspaces {
-                            let ws_id = state.shell.create_workspace(import_ws.name.clone());
-                            workspaces_created += 1;
-
-                            for tab in &import_ws.tabs {
-                                let parsed_url = url::Url::parse(&tab.url)
-                                    .unwrap_or_else(|_| url::Url::parse("about:blank").unwrap());
-
-                                let tab_info = hiwave_core::types::TabInfo {
-                                    id: hiwave_core::types::TabId::new(),
-                                    url: parsed_url,
-                                    title: Some(tab.title.clone()),
-                                    favicon: None,
-                                    workspace_id: ws_id,
-                                    suspended: false,
-                                    loading: false,
-                                    locked: false,
-                                    last_visited: None,
-                                };
-
-                                if state.shell.create_tab(tab_info).is_ok() {
-                                    tabs_created += 1;
-                                }
-                            }
-                        }
-
-                        // Save state
-                        if let Err(e) = state.save_workspace_state() {
-                            warn!("Failed to save state after import: {}", e);
-                        }
-
-                        // Update UI
+                        let answer = settings_replies::import_bookmarks(&mut state.lock().unwrap(), &result.workspaces);
                         let _ = proxy.send_event(UserEvent::SyncWorkspaces);
-
-                        let result_json = serde_json::json!({
-                            "type": "import_result",
-                            "stats": {
-                                "workspaces_created": workspaces_created,
-                                "tabs_created": tabs_created,
-                            }
-                        }).to_string();
-
-                        drop(state); // Release lock before accessing settings window
+                        let result_json = answer.to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
                             let _ = settings_wv.eval(&script);
                         }
-
-                        info!("Import complete: {} workspaces, {} tabs", workspaces_created, tabs_created);
+                        info!(result = %answer, "Bookmark import ended");
                     }
                     UserEvent::ImportBookmarksResult(json) => {
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
@@ -5499,28 +5439,12 @@ fn main() {
                         }
                     }
                     UserEvent::ImportStateData { data, replace } => {
-                        let result_json = match serde_json::from_str::<crate::state::HiWaveExport>(&data) {
-                            Ok(import_data) => {
-                                let mut state = state_for_events.lock().unwrap();
-                                match state.import_data(&import_data, replace) {
-                                    Ok(result) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "success": result.success,
-                                        "workspaces_created": result.workspaces_created,
-                                        "tabs_created": result.tabs_created,
-                                        "errors": result.errors
-                                    }),
-                                    Err(e) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "error": e.to_string()
-                                    }),
-                                }
-                            }
-                            Err(e) => serde_json::json!({
-                                "type": "import_data_result",
-                                "error": format!("Invalid import format: {}", e)
-                            }),
-                        }.to_string();
+                        let result_json =
+                            settings_replies::import_backup(&mut state_for_events.lock().unwrap(), &data, replace).to_string();
+                        // What came in shows now, not after a restart.
+                        for sync in [UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::SyncShelf(ShelfScope::Workspace)] {
+                            let _ = click_proxy.send_event(sync);
+                        }
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -5637,30 +5561,9 @@ fn main() {
                         }
                     }
                     UserEvent::RestoreFromCellar { id } => {
-                        let mut state = state_for_events.lock().unwrap();
-                        let result_json = match state.restore_from_cellar(&id) {
-                            Some(shelf_item) => {
-                                let _ = state.save_workspace_state();
-                                info!("Restored item from cellar: {}", id);
-                                serde_json::json!({
-                                    "type": "cellar_restore_result",
-                                    "restored": true,
-                                    "item": {
-                                        "id": shelf_item.id,
-                                        "url": shelf_item.url,
-                                        "title": shelf_item.title,
-                                        "workspace": shelf_item.workspace,
-                                    }
-                                })
-                            }
-                            None => {
-                                serde_json::json!({
-                                    "type": "cellar_restore_result",
-                                    "error": format!("Cellar item not found: {}", id)
-                                })
-                            }
-                        }.to_string();
-                        drop(state);
+                        let result_json =
+                            settings_replies::restore_from_cellar(&mut state_for_events.lock().unwrap(), &id).to_string();
+                        let _ = click_proxy.send_event(UserEvent::SyncShelf(ShelfScope::Workspace));
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -6083,13 +5986,16 @@ fn main() {
                         let auto_shelf_days = state.user_settings.auto_shelf_days;
                         let mode = state.user_settings.default_mode.clone();
 
-                        // Get active workspace
-                        let active_ws = state.shell.get_active_workspace().map(|ws| ws.id);
+                        let tabs_with_decay = state
+                            .shell
+                            .get_active_workspace()
+                            .map(|ws| state.shell.tabs_with_decay(Some(ws.id), decay_days));
+                        // Before the Zen part below, which locks again: with no active workspace
+                        // the lock was still held there.
+                        drop(state);
 
                         // Calculate decay info for tabs in active workspace
-                        if let Some(ws_id) = active_ws {
-                            let tabs_with_decay = state.shell.tabs_with_decay(Some(ws_id), decay_days);
-
+                        if let Some(tabs_with_decay) = tabs_with_decay {
                             // Build decay info JSON
                             let decay_info: Vec<serde_json::Value> = tabs_with_decay
                                 .iter()
@@ -6101,8 +6007,6 @@ fn main() {
                                     })
                                 })
                                 .collect();
-
-                            drop(state);
 
                             // Send decay updates to chrome UI
                             let update_json = serde_json::json!({
