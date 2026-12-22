@@ -131,7 +131,12 @@ impl layout_ctx::LayoutCtx {
             "unset" => {
                 // For inherited properties (color, font-*), skip (keeps inherited value)
                 // For non-inherited properties, apply initial
-                if is_inherited_property(property) {
+                if property == "line-height" {
+                    // Undeclared again: `resolve_computed_values` inherits it.
+                    style.line_height = rustkit_css::LineHeight::Normal;
+                    style.line_height_declared = false;
+                    return;
+                } else if is_inherited_property(property) {
                     return;
                 } else {
                     self.apply_initial_value(style, property);
@@ -1747,8 +1752,15 @@ impl layout_ctx::LayoutCtx {
         }
         let length = parse_length(value)?;
         let root = rustkit_css::root_font_px();
-        let (vw, vh) = self.building_viewport().unwrap_or((0.0, 0.0));
-        let line_height = match length.to_calc_sum() {
+        let sum = length.to_calc_sum();
+        let (vw, vh) = match (self.building_viewport(), &sum) {
+            (Some(viewport), _) => viewport,
+            // No viewport to resolve against (ad-hoc builds): only a sum with
+            // no viewport unit has a value.
+            (None, Some(s)) if [s.vw, s.vh, s.vmin, s.vmax] == [0.0; 4] => (0.0, 0.0),
+            (None, _) => return None,
+        };
+        let line_height = match sum {
             Some(sum) => {
                 let em = sum.em + sum.percent / 100.0;
                 // What is left resolves without the element's font.
