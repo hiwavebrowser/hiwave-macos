@@ -314,22 +314,21 @@ impl ShapeTable {
         })
     }
 
-    /// The shape after adding `key`. `None` when there are too many for a shape. Panics if the shape is not
-    /// extensible or the key is an array index. The shape must not have the key: the caller has just looked it
-    /// up, so this is checked in debug builds only.
+    /// The shape after adding `key`. `None` when there are too many for a shape. Panics if the shape has the key or
+    /// is not extensible, or if the key is an array index.
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         assert!(key.as_index().is_none(), "an array index is an element");
-        debug_assert!(self.lookup(id, key).is_none(), "the shape has this key");
         let shape = self.get(id);
         assert!(shape.extensible, "the shape is not extensible");
         let (root, count) = (shape.root, shape.count);
         if count == MAX_PROPERTIES {
             return None;
         }
-        let to = self.child(id, Step::Add(key, attributes), |parent| Shape {
-            count: count + 1,
-            keys: parent.keys_with(key, attributes),
-            ..parent.copy()
+        let to = self.child(id, Step::Add(key, attributes), |parent| {
+            // Looked up only when the step is new: a step that is there was checked when it was made, and
+            // following one is what an object literal does every time it runs.
+            assert!(parent.keys.borrow().find(key, parent.count).is_none(), "the shape has this key");
+            Shape { count: count + 1, keys: parent.keys_with(key, attributes), ..parent.copy() }
         });
         let grows = root.overflow_capacity(count) != root.overflow_capacity(count + 1);
         Some(Added { to, slot: root.slot(count), grows })
