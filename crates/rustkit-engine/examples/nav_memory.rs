@@ -7,7 +7,7 @@
 //! one JSON object a line.
 //!
 //! `cargo run --profile parity -p rustkit-engine --example nav_memory --features live-counts --
-//!  --proxy http://127.0.0.1:8765 --mode idle|midload|script --navs 60 URL...`
+//!  --proxy http://127.0.0.1:8765 --mode idle|midload|script --navs 60 [--stacks FILE] URL...`
 
 use rustkit_engine::{
     ContentThread, EngineBuilder, LoadState, PageCmd, PageEvent, WindowSurface, LIVE_SCRIPT_STOP_MS, LIVE_TIMER_HORIZON_MS,
@@ -120,7 +120,7 @@ impl Run {
 
 fn main() {
     let (mut proxy, mut mode, mut navs, mut urls) = (None, "idle".to_string(), 60usize, Vec::new());
-    let (mut leave_ms, mut idle_s) = (400u64, 30u64);
+    let (mut leave_ms, mut idle_s, mut stacks) = (400u64, 30u64, None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
@@ -128,6 +128,7 @@ fn main() {
             "--proxy" => proxy = Some(Url::parse(&value()).expect("proxy URL")),
             "--mode" => mode = value(),
             "--navs" => navs = value().parse().expect("number"),
+            "--stacks" => stacks = Some(value()),
             "--leave-ms" => leave_ms = value().parse().expect("number"),
             "--idle-s" => idle_s = value().parse().expect("number"),
             url => urls.push(Url::parse(url).expect("page URL")),
@@ -181,6 +182,14 @@ fn main() {
     run.turns_for(Duration::from_secs(2));
     run.report("blank", navs, false);
     run.report("blank_collected", navs, true);
+    // Every live block by the stack that made it. Needs `MallocStackLogging=1` in the environment
+    // and a binary signed with `com.apple.security.get-task-allow`.
+    if let Some(path) = stacks {
+        let out = std::fs::File::create(path).expect("stacks file");
+        let pid = std::process::id().to_string();
+        let done = std::process::Command::new("malloc_history").args([pid.as_str(), "-allBySize"]).stdout(out).status();
+        eprintln!("malloc_history: {done:?}");
+    }
     // SAFETY: a null zone asks for all zones, 0 for as much as they can give back.
     unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     run.report("blank_relieved", navs, false);
