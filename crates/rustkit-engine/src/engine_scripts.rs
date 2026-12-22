@@ -654,6 +654,39 @@ impl Engine {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())).unwrap_or_default()
     }
 
+    /// `window.stop()` in a parser-made script, or in its `load` or `error` handler: the parser stops where it is. What
+    /// follows the script in the document was never parsed (Chrome 148), no later parser script runs. The page itself goes
+    /// on: this script, its timers and its handlers are not stopped. True when the rest of the scripts do not run.
+    fn stop_parser_after(
+        &mut self,
+        id: EngineViewId,
+        bindings: &DomBindings,
+        document: Option<&Document>,
+        node_id: usize,
+        parser_blocking: bool,
+    ) -> bool {
+        if !bindings.take_stop_request() {
+            return false;
+        }
+        // Chrome 148: a stopped document never fires DOMContentLoaded or load.
+        bindings.mark_parser_stopped();
+        // What was in flight AT the stop() call is let go: the images script had written
+        // the `src` of then, which no fetch has started for. A write after the call (the
+        // same script, a timer, a later script) loads.
+        self.release_stopped_images(id, bindings.take_stopped_image_writes());
+        if !parser_blocking {
+            return false;
+        }
+        let mut at = document.and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id)));
+        while let Some(node) = at {
+            while let Some(next) = node.next_sibling() {
+                next.remove_from_parent();
+            }
+            at = node.parent();
+        }
+        true
+    }
+
     pub(crate) async fn run_page_scripts_with(
         &mut self,
         id: EngineViewId,
@@ -739,6 +772,20 @@ impl Engine {
                 .strip_prefix("JS error: Execution error: ")
                 .map(str::to_string)
                 .unwrap_or(message)
+        };
+
+        // A script's `load` or `error` at its element, under the same guard as a script: a handler the budget stopped
+        // or a panic is the record given back, and after a panic nothing is fired.
+        let hear = |bindings: &DomBindings, node_id: usize, event: &str, source: &str| {
+            if poisoned.get() {
+                return None;
+            }
+            let record = run(bindings, source.to_string(), 0, &|_| {
+                #[cfg(test)]
+                timer_turn_tests_hook::at("script_event");
+                bindings.fire_script_event(node_id, event).map_err(strip)
+            });
+            matches!(record.outcome, ScriptOutcome::OverBudget | ScriptOutcome::EngineFailed(_)).then_some(record)
         };
 
         // Import maps (inline only, as the spec has it) are read before any
@@ -858,6 +905,18 @@ impl Engine {
             // Only a parser-blocking script (classic, no `defer`, no `async`) runs while the parser
             // still has a document to cut: `stop()` from any other finds it finished (Chrome 148).
             let parser_blocking = !is_module && matches!(&result, Ok((ScriptTiming::Classic, _)));
+            // The parser is done once the classic scripts have run: the
+            // deferred and module scripts (and the async ones this load runs
+            // after them) see `interactive` (HTML §13.2.7 "the end"; Chrome
+            // for Testing 148 fires `readystatechange` before the first of
+            // them). The DOMContentLoaded step's own update is then a no-op.
+            if let (false, true, Some(bindings)) = (parsing_ended, feed.entries[position].2 >= 1, slot.as_ref()) {
+                parsing_ended = true;
+                // A stop() a handler made before this point has made the document `complete`.
+                if !bindings.consume_stop() {
+                    let _ = bindings.set_ready_state("interactive");
+                }
+            }
             let source = match result {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
@@ -870,13 +929,17 @@ impl Engine {
                     );
                     let source = label.clone();
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
+                    let failed = failed && !poisoned.get();
                     facts.ended(&inspector, &record, None, failed.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
                     if let (true, Some(bindings)) = (failed, slot.as_ref()) {
-                        #[cfg(test)]
-                        timer_turn_tests_hook::at("script_event");
-                        let _ = with_script_js(bindings, || bindings.fire_script_event(node_id, "error"));
+                        log.extend(hear(bindings, node_id, "error", &source));
                         inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+                        let blocking = feed.entries[position].2 == 0;
+                        if self.stop_parser_after(id, bindings, view_document.as_deref(), node_id, blocking) {
+                            cancel_rest(feed, &mut rest);
+                            break;
+                        }
                     }
                     continue;
                 }
@@ -899,23 +962,12 @@ impl Engine {
                 cancel_rest(feed, &mut rest);
                 return;
             }
-            // The parser is done once the classic scripts have run: the
-            // deferred and module scripts (and the async ones this load runs
-            // after them) see `interactive` (HTML §13.2.7 "the end"; Chrome
-            // for Testing 148 fires `readystatechange` before the first of
-            // them). The DOMContentLoaded step's own update is then a no-op.
-            if !parsing_ended && feed.entries[position].2 >= 1 {
-                parsing_ended = true;
-                // A stop() a handler made before this point has made the document `complete`.
-                if !bindings.consume_stop() {
-                    let _ = bindings.set_ready_state("interactive");
-                }
-            }
             let text = match source {
                 Ok(text) => text,
                 Err(outcome) => {
                     // A module script that could not be fetched: logged, and
                     // its element hears `error`.
+                    let source_label = label.clone();
                     let record = ScriptRecord {
                         source: label,
                         bytes: 0,
@@ -924,7 +976,7 @@ impl Engine {
                     };
                     facts.ended(&inspector, &record, None, Some("error"));
                     log.push(record);
-                    let _ = bindings.fire_script_event(node_id, "error");
+                    log.extend(hear(bindings, node_id, "error", &source_label));
                     continue;
                 }
             };
@@ -1162,34 +1214,12 @@ impl Engine {
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
             if loaded {
-                #[cfg(test)]
-                timer_turn_tests_hook::at("script_event");
-                let _ = with_script_js(bindings, || bindings.fire_script_event(node_id, "load"));
+                log.extend(hear(bindings, node_id, "load", &source));
                 inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
             }
-            // `window.stop()` in this script: the parser stops where it is. What follows the
-            // script in the document was never parsed (Chrome 148), no later parser script runs.
-            // The page itself goes on: this script, its timers and its handlers are not stopped.
-            if bindings.take_stop_request() {
-                // Chrome 148: a stopped document never fires DOMContentLoaded or load.
-                bindings.mark_parser_stopped();
-                // What was in flight AT the stop() call is let go: the images script had written
-                // the `src` of then, which no fetch has started for. A write after the call (the
-                // same script, a timer, a later script) loads.
-                self.release_stopped_images(id, bindings.take_stopped_image_writes());
-                if parser_blocking {
-                    if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
-                        let mut at = Some(script);
-                        while let Some(node) = at {
-                            while let Some(next) = node.next_sibling() {
-                                next.remove_from_parent();
-                            }
-                            at = node.parent();
-                        }
-                    }
-                    cancel_rest(feed, &mut rest);
-                    break;
-                }
+            if self.stop_parser_after(id, bindings, view_document.as_deref(), node_id, parser_blocking) {
+                cancel_rest(feed, &mut rest);
+                break;
             }
         }
         // The last script (or a promise reaction it queued, drained with
