@@ -2,7 +2,8 @@
 
 Status: built in `crates/sg-object`: the shape table (section 2), objects with own properties (section 3),
 dictionary mode (section 4), prototypes with the two lookups (section 5), elements (section 6.1) and the
-operations that check attributes (section 6.2), and primitives, globals and reserved slots (section 6).
+operations that check attributes (section 6.2), arrays (section 6.3), and primitives, globals and reserved
+slots (section 6).
 Together they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
@@ -119,7 +120,7 @@ Built: `Objects::primitive_shape`, `lookup_get_from`; `set_global_object`, `glob
   then dictionary. It says what is known of the elements and only ever becomes less exact. Storing a double in an
   int32 array, or leaving an index out, changes the kind and copies nothing, because every kind stores a `Value`.
   OPEN: raw doubles, if SG6 wants them.
-- An array's length (one past the highest index stored) is the shape word of the elements array. Slots past it hold
+- The elements' length (one past the highest index stored) is the shape word of the elements array. Slots past it hold
   nothing that counts. A hole inside it is the `hole` value of SG1 section 3; `get_index` reports it as absent and
   the caller goes up the prototypes. A delete leaves a hole, also at the end.
 - A store past the end grows the array to one and a half times what is needed, plus 16. A store 1,024 or more past
@@ -133,7 +134,7 @@ Built: `Objects::primitive_shape`, `lookup_get_from`; `set_global_object`, `glob
   `Objects::any_prototype_has_elements` says: the flag goes up the first time an object that is a prototype gets
   an element, or an object that has elements becomes a prototype, and never comes down. From then on `set_index`
   leaves every new index to `set` (section 6.2), so a `true` from it is always the whole assignment.
-- Not built: an array's `length` property and cutting an array short; they come with the array class.
+- An array's own `length` (section 6.3) can be more than the elements array's, never less.
 
 ### 6.2 Properties as script sees them (built)
 
@@ -153,10 +154,36 @@ check nothing. None of them calls a function: a getter or a setter is handed bac
 - OPEN: `set` and `get` walk the chain object by object for an index, and `set` for a name too. That is the slow
   path by design; if a profile shows it, names can use the shape walk `lookup_set` already has.
 
+### 6.3 Arrays (built)
+
+`Objects::create_array`, `is_array`, `array_length`, `set_array_length`; `CLASS_ARRAY`; `Stored::Length`.
+
+- An array is an object whose root has `CLASS_ARRAY`, made by `create_array` only. So no array shares a shape
+  with an object that is not one, and what a cache learns for a shape is true of arrays or of none.
+- **The length is an ordinary own property**: writable, not enumerable, not configurable, the first property the
+  array gets and therefore in the first slot, which must be in the object. It holds a number, an int32 when it
+  fits. A read needs nothing special: `lookup_get` answers `Own` with that slot, and `arr.length` caches by shape
+  like `obj.x`. Every array has it under the same key, which the first `create_array` fixes.
+- **A store to it is not ordinary**, so `lookup_set` answers `Uncacheable` for it. `set` and `define_property` do
+  what the specification's ArraySetLength does: a greater length is just written (nothing is allocated and the
+  new indices are absent); a lesser one deletes the elements from the top down, and stops just past one that
+  cannot be deleted. The value has to be a length already. `set` hands anything else back as `Stored::Length`,
+  because the conversion can run script or throw; `define_property` panics.
+- **An element at or past the length raises it**, in both `set_index` and `define_index`, so the two can never
+  disagree. In an array of values `set_index` appends with one more write than for an object.
+- **A length that cannot change** takes no element at or past it. Only the long way asks, so making the length
+  read-only also makes the elements a dictionary, which `set_index` always declines. OPEN: a frozen or
+  fixed-length array is slow; give it a bit in the header if that shows.
+- The test holds 150 arrays against a transcription of the specification through 45,000 random stores, defines,
+  deletes and lengths.
+- Not built: the methods (`push`, `splice`, ...), which are the interpreter's and use these; a species or
+  subclass check, which is not this crate's.
+
 ## 7. Order of work
 
 Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
 records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds; 6. accessor pairs and the
-operations that check attributes; 7. global cells, the fixed shapes of primitives, and reserved slots.
+operations that check attributes; 7. global cells, the fixed shapes of primitives, and reserved slots; 8. the
+array class and its `length`.
 
-Next: 8. the array class and its `length`; 9. freezing and sealing, and an assignment with another receiver.
+Next: 9. freezing and sealing, and an assignment with another receiver.

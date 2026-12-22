@@ -41,7 +41,7 @@ pub enum StoreLookup {
     /// The store does nothing: a read-only property, own or inherited, or a new key on an object that takes
     /// none. Strict code throws. Not for a cache.
     Refused,
-    /// Nothing a cache may keep: use `Objects::define_own` after the caller's own checks.
+    /// Nothing a cache may keep: an index, a dictionary, an array's length. Use `Objects::set`.
     Uncacheable,
 }
 

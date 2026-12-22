@@ -9,7 +9,8 @@
 //! Elements are stored by index beside the shape, with a kind in the object's header that says what they hold.
 //! `define_property`, `set` and `delete` are what script's own operations do, with the attributes checked.
 //! A realm has one global object with a cell per name, and a pinned shape for each kind of primitive.
-//! Not yet: arrays' `length`, freezing, an assignment with another receiver.
+//! An array's `length` is an own property that follows its elements and cuts them.
+//! Not yet: freezing, an assignment with another receiver.
 #![forbid(unsafe_code)]
 
 mod array;

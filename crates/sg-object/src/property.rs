@@ -2,6 +2,7 @@
 //! assignment, `delete`, and the order of its keys. Nothing here calls a function: a getter or a setter is handed
 //! back for the caller to call.
 
+use crate::array::as_length;
 use crate::{Attributes, DefineError, Objects, PropertyKey};
 use sg_heap::{Local, OutOfMemory, Scope, OBJECT};
 use sg_value::{Kind, Value};
@@ -126,10 +127,28 @@ impl Objects {
         })
     }
 
-    /// `Object.defineProperty` on an ordinary object. `false` is a refusal, and the object is as it was.
-    /// `same_string` is asked whether two different strings, or two different bigints, are the same value; it is
-    /// not asked anything else. Panics for a descriptor that is both data and accessor.
+    /// `Object.defineProperty` on an ordinary object or an array. `false` is a refusal, and the object is as it
+    /// was; except that an array's length that was to be made less stops just past an element that cannot be
+    /// deleted, and is then also read-only if the descriptor said so. `same_string` is asked whether two
+    /// different strings, or two different bigints, are the same value; it is not asked anything else. Panics
+    /// for a descriptor that is both data and accessor, and for a value of an array's length that is not a whole
+    /// number from 0 to 2^32 - 1: the caller converts it, which can run script or throw.
     pub fn define_property(
+        &self,
+        scope: &Scope<Value>,
+        object: Local,
+        key: PropertyKey,
+        descriptor: Descriptor,
+        same_string: impl FnOnce(Local, Local) -> bool,
+    ) -> Result<bool, OutOfMemory> {
+        match self.is_array_length(scope, object, key) {
+            true => self.define_length(scope, object, key, descriptor),
+            false => self.define_ordinary(scope, object, key, descriptor, same_string),
+        }
+    }
+
+    /// The specification's ValidateAndApplyPropertyDescriptor.
+    pub(crate) fn define_ordinary(
         &self,
         scope: &Scope<Value>,
         object: Local,
@@ -247,7 +266,7 @@ impl Objects {
     }
 
     /// `object[key] = value` with the object itself as the receiver: the object's own property, or the nearest
-    /// prototype's, decides. Calls no setter.
+    /// prototype's, decides. Calls no setter. A store to an array's length cuts or grows the array.
     pub fn set<'s>(
         &self,
         scope: &'s Scope<Value>,
@@ -286,6 +305,13 @@ impl Objects {
         let attributes = match step {
             Step::Call if scope.get(setter).is_heap_pointer() => return Ok(Stored::Setter(setter)),
             Step::Call | Step::Refuse | Step::Up => return Ok(Stored::Refused),
+            Step::Write(_) if self.is_array_length(&inner, object, key) => {
+                let Some(length) = as_length(scope.get(value)) else { return Ok(Stored::Length) };
+                return Ok(match self.set_array_length(&inner, object, length)? {
+                    true => Stored::Done,
+                    false => Stored::Refused,
+                });
+            }
             Step::Write(attributes) => attributes,
             Step::Create => Attributes::DATA,
         };

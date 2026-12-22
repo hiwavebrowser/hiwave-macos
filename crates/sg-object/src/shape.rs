@@ -339,6 +339,11 @@ impl ShapeTable {
         self.get(id).root.class
     }
 
+    /// The slot of the first property an object with this shape got.
+    pub(crate) fn first_slot(&self, id: ShapeId) -> SlotIndex {
+        self.get(id).root.slot(0)
+    }
+
     pub fn is_extensible(&self, id: ShapeId) -> bool {
         self.get(id).extensible
     }

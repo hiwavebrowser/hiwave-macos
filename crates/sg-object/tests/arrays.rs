@@ -311,6 +311,9 @@ fn a_store_to_the_length_is_never_cached_and_takes_only_a_length() {
         assert_eq!(len(&objects, &scope, a), length);
         assert_eq!(objects.get_own(&scope, a, LENGTH).map(|(value, _)| scope.get(value)), Some(int(length)));
     }
+    let double = Descriptor { value: Some(scope.immediate(Value::from_f64(2.0))), ..Descriptor::default() };
+    assert!(define_length(&objects, &scope, a, double));
+    assert_eq!(objects.get_own(&scope, a, LENGTH).map(|(value, _)| scope.get(value)), Some(int(2)));
     assert_eq!(assign_length(&objects, &scope, a, Value::from_f64(4_294_967_295.0)), "done");
     assert_eq!((len(&objects, &scope, a), indices(&objects, &scope, a)), (u32::MAX, vec![]));
 }
@@ -423,6 +426,9 @@ struct Model {
     length: u32,
     writable: bool,
     extensible: bool,
+    /// How many cuts stopped at an element, and how many elements a length that cannot change kept out.
+    stops: u32,
+    kept_out: u32,
 }
 
 impl Model {
@@ -433,7 +439,7 @@ impl Model {
                 break;
             }
             if !attributes.contains(CONFIGURABLE) {
-                self.length = index + 1;
+                (self.length, self.stops) = (index + 1, self.stops + 1);
                 return false;
             }
             self.elements.remove(&index);
@@ -474,6 +480,7 @@ impl Model {
     /// `Object.defineProperty(array, index, { value, writable, enumerable: true, configurable })`.
     fn define(&mut self, index: u32, value: u32, attributes: Attributes) -> bool {
         if index >= self.length && !self.writable {
+            self.kept_out += 1;
             return false;
         }
         match self.elements.get(&index) {
@@ -516,7 +523,9 @@ impl Model {
     }
 }
 
-/// 150 arrays each go through 300 random stores, defines, deletes and lengths, held against the model.
+/// 150 arrays each go through 300 random stores, defines, deletes and lengths, held against the model. Every
+/// other one is tame: its indices are near the start and its elements plain data, so that it stays an array of
+/// values, where a store goes the short way.
 #[test]
 fn arrays_agree_with_the_specification_through_random_changes() {
     let stress = if cfg!(miri) { 1 } else { 11 };
@@ -525,18 +534,22 @@ fn arrays_agree_with_the_specification_through_random_changes() {
     let scope = heap.scope();
     let (arrays, rounds) = if cfg!(miri) { (4, 80) } else { (150, 300) };
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
-    // Refusals of each sort, cuts that stopped early, and arrays that ended as each kind.
-    let (mut refused, mut stopped, mut fixed, mut sparse, mut dense) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    // Refusals, cuts that stopped early, elements kept out, lengths made read-only, and arrays of each kind.
+    let (mut refused, mut stops, mut kept_out, mut fixed, mut sparse, mut dense) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
     for number in 0..arrays {
         let outer = scope.child();
         let a = array(&objects, &outer, 0);
-        let mut model = Model { elements: BTreeMap::new(), length: 0, writable: true, extensible: true };
+        let tame = number % 2 == 0;
+        let mut model =
+            Model { elements: BTreeMap::new(), length: 0, writable: true, extensible: true, stops: 0, kept_out: 0 };
         for round in 0..rounds {
             let inner = outer.child();
-            let (index, value) = (random.index(), number * 1_000 + round);
+            let value = number * 1_000 + round;
+            let index = if tame { random.next(24) } else { random.index() };
             let length = match random.next(10) {
+                0 if tame => random.next(200),
                 0 => random.next(4_000),
-                1 => u32::MAX - random.next(3),
+                1 if !tame => u32::MAX - random.next(3),
                 _ => random.next(28),
             };
             // A length as the int32 it is when it fits, or as a double.
@@ -547,7 +560,7 @@ fn arrays_agree_with_the_specification_through_random_changes() {
             let (did, expected) = match random.next(40) {
                 0..=17 => (assign(&objects, &inner, a, index, int(value)), model.assign(index, value)),
                 18..=24 => {
-                    let (writable, configurable) = (random.next(5) != 0, random.next(5) != 0);
+                    let (writable, configurable) = (tame || random.next(5) != 0, tame || random.next(5) != 0);
                     let descriptor = Descriptor {
                         value: Some(inner.immediate(int(value))),
                         writable: Some(writable),
@@ -569,7 +582,7 @@ fn arrays_agree_with_the_specification_through_random_changes() {
                     (said == "done", model.assign_length(length))
                 }
                 36..=37 => (objects.set_array_length(&inner, a, length).unwrap(), model.assign_length(length)),
-                38 if round > rounds / 2 && random.next(4) == 0 => {
+                38 if !tame && round > rounds / 2 && random.next(4) == 0 => {
                     let fix = Descriptor {
                         value: Some(inner.immediate(number_of(length))),
                         writable: Some(false),
@@ -577,7 +590,7 @@ fn arrays_agree_with_the_specification_through_random_changes() {
                     };
                     (define_length(&objects, &inner, a, fix), model.fix_length(length))
                 }
-                39 if random.next(6) == 0 => {
+                39 if round > rounds / 2 && random.next(6) == 0 => {
                     objects.prevent_extensions(&inner, a);
                     model.extensible = false;
                     (true, true)
@@ -587,7 +600,6 @@ fn arrays_agree_with_the_specification_through_random_changes() {
             let what = format!("array {number}, round {round}, index {index}, length {length}");
             assert_eq!(did, expected, "{what}");
             refused += u32::from(!did);
-            stopped += u32::from(!did && model.writable && model.elements.len() > 1 && length < model.length);
             assert_eq!(len(&objects, &inner, a), model.length, "{what}");
             assert_eq!(length_is_writable(&objects, &inner, a), model.writable, "{what}");
             assert!(u64::from(objects.elements_len(&inner, a)) <= u64::from(model.length), "{what}");
@@ -604,14 +616,14 @@ fn arrays_agree_with_the_specification_through_random_changes() {
                 listed.iter().for_each(|&(index, _)| assert_eq!(own(index), modelled(index), "{what}"));
             }
         }
-        fixed += u32::from(!model.writable);
+        (stops, kept_out, fixed) = (stops + model.stops, kept_out + model.kept_out, fixed + u32::from(!model.writable));
         match objects.elements_kind(&outer, a) {
             Dictionary => sparse += 1,
             _ => dense += 1,
         }
     }
     if !cfg!(miri) {
-        let seen = (refused, stopped, fixed, sparse, dense);
-        assert!(refused > 1 && stopped > 1 && fixed > 1 && sparse > 1 && dense > 1, "{seen:?}");
+        let seen = (refused, stops, kept_out, fixed, sparse, dense);
+        assert!(refused > 3_000 && stops > 500 && kept_out > 50 && fixed > 15 && sparse > 50 && dense > 50, "{seen:?}");
     }
 }

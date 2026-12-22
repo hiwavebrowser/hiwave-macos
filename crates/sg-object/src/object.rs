@@ -2,6 +2,7 @@
 
 use crate::prototypes::{Prototypes, Record};
 use crate::realm::Realm;
+use crate::CLASS_ARRAY;
 use crate::{
     Attributes, Found, Lookup, Property, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, StoreLookup,
     ValidityCell,
@@ -20,7 +21,8 @@ pub const KIND_STORE: u16 = OBJECT | 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefineError {
     OutOfMemory,
-    /// The key is new and the object takes no new keys.
+    /// The key is new and the object takes no new keys, or it is an index at or past the length of an array
+    /// whose length cannot change.
     NotExtensible,
 }
 
@@ -57,8 +59,14 @@ impl Objects {
     }
 
     /// A new object with no properties. `root.proto` is a number from `as_prototype`, which is good for as long
-    /// as that object is alive: ask for it when it is needed and do not keep it. Panics if the prototype is gone.
+    /// as that object is alive: ask for it when it is needed and do not keep it. Panics if the prototype is gone,
+    /// and for the class of arrays.
     pub fn create<'s>(&self, scope: &'s Scope<Value>, root: Root) -> Result<Local<'s>, OutOfMemory> {
+        assert!(root.class != CLASS_ARRAY, "an array is made by create_array");
+        self.create_with(scope, root)
+    }
+
+    pub(crate) fn create_with<'s>(&self, scope: &'s Scope<Value>, root: Root) -> Result<Local<'s>, OutOfMemory> {
         if let Some(proto) = root.proto {
             self.prototypes.borrow().get(proto);
         }
@@ -376,6 +384,10 @@ impl Objects {
         let mut shapes = self.shapes.borrow_mut();
         let mut prototypes = self.prototypes.borrow_mut();
         if key.as_index().is_some() || shapes.is_dictionary(shape) {
+            return StoreLookup::Uncacheable;
+        }
+        // A store to an array's length does more than fill a slot.
+        if shapes.class(shape) == CLASS_ARRAY && self.realm.borrow().length_key == Some(key) {
             return StoreLookup::Uncacheable;
         }
         let is_accessor = |property: Property| property.attributes.contains(Attributes::ACCESSOR);

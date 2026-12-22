@@ -35,6 +35,8 @@ pub(crate) struct Realm {
     pub(crate) names: HashMap<PropertyKey, GlobalCell>,
     /// Shapes that no object has and that are kept, each with the prototype it names.
     pub(crate) pinned: Vec<(ShapeId, Global<Value>)>,
+    /// The key every array has its length under, from the first array that was made.
+    pub(crate) length_key: Option<PropertyKey>,
 }
 
 fn state_of(property: Option<Property>) -> GlobalState {

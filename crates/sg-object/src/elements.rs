@@ -8,7 +8,8 @@ use sg_value::{Kind, Value};
 pub const MAX_GAP: u32 = 1024;
 
 /// What an object's elements are known to hold. It is in the object's header beside the shape id, and it only
-/// ever moves down this list. Whatever the kind, an element is stored as a `Value`.
+/// ever moves down this list. Whatever the kind, an element is stored as a `Value`. "The length" here is
+/// `Objects::elements_len`; an array's own length can be more, and there is nothing between the two.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ElementsKind {
@@ -277,6 +278,7 @@ impl Objects {
         inner.store(store, index, value);
         inner.set_meta(store, u64::from(index) + 1);
         self.set_elements_kind(&inner, object, elements.kind.with(stored, index > elements.len));
+        self.raise_length(&inner, object, index);
         Ok(true)
     }
 
@@ -307,7 +309,9 @@ impl Objects {
         let mut elements = self.elements(&inner, object);
         let at = match self.search(&inner, &elements, index) {
             Ok(at) => at,
-            Err(_) if !self.takes_element(&inner, object) => return Err(DefineError::NotExtensible),
+            Err(_) if !self.takes_element(&inner, object) || !self.length_admits(&inner, object, index) => {
+                return Err(DefineError::NotExtensible);
+            }
             Err(at) => {
                 if 2 * elements.len == elements.slots {
                     let pairs = elements.len + elements.len / 2 + 4;
@@ -326,11 +330,12 @@ impl Objects {
         };
         inner.store_immediate(elements.store, 2 * at, tag(index, attributes));
         inner.store(elements.store, 2 * at + 1, value);
+        self.raise_length(&inner, object, index);
         Ok(())
     }
 
     /// Makes the elements a dictionary with room for one more than it has. If there is no memory nothing changes.
-    fn elements_to_dictionary(&self, scope: &Scope<Value>, object: Local) -> Result<(), OutOfMemory> {
+    pub(crate) fn elements_to_dictionary(&self, scope: &Scope<Value>, object: Local) -> Result<(), OutOfMemory> {
         let inner = scope.child();
         let elements = self.elements(&inner, object);
         let present = |i: &u32| inner.peek(elements.store, *i) != HOLE;
@@ -373,6 +378,38 @@ impl Objects {
         let holey = ElementsKind::from_bits(elements.kind as u8 | 1).expect("an array's kind");
         self.set_elements_kind(&inner, object, holey);
         Deleted::Removed
+    }
+
+    /// Removes every element at `length` and above, highest first, and lets go of their values. It stops at one
+    /// that is not configurable. Answers `length`, or one past the element it stopped at. Never allocates.
+    pub(crate) fn cut_elements(&self, scope: &Scope<Value>, object: Local, length: u32) -> u32 {
+        let inner = scope.child();
+        let elements = self.elements(&inner, object);
+        if elements.kind != ElementsKind::Dictionary {
+            // Every element of an array can be deleted. The kind stays: it never says less than is true.
+            if length < elements.len {
+                (length..elements.len).for_each(|gone| inner.store_immediate(elements.store, gone, Value::undefined()));
+                inner.set_meta(elements.store, u64::from(length));
+            }
+            return length;
+        }
+        let (mut count, mut reached) = (elements.len, length);
+        while count > 0 {
+            let (index, attributes) = untag(inner.peek(elements.store, 2 * count - 2));
+            if index < length {
+                break;
+            }
+            if !attributes.contains(Attributes::CONFIGURABLE) {
+                reached = index + 1;
+                break;
+            }
+            for slot in [2 * count - 2, 2 * count - 1] {
+                inner.store_immediate(elements.store, slot, Value::undefined());
+            }
+            count -= 1;
+        }
+        inner.set_meta(elements.store, u64::from(count));
+        reached
     }
 
     /// The indices that have an element, lowest first. In the order of an object's own keys they come before
