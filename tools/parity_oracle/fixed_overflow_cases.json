@@ -1,0 +1,45 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "cases": [
+  {
+   "name": "body-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=b></div><p>x</p></body></html>"
+  },
+  {
+   "name": "nested",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p><div id=b></div></div></body></html>"
+  },
+  {
+   "name": "clipped",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p style='overflow:hidden;height:50px'><div id=b></div></div></body></html>"
+  },
+  {
+   "name": "in-scroller",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p style='overflow:auto;height:50px;width:100px'><div id=b></div>x</div></body></html>"
+  },
+  {
+   "name": "in-transform",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p style='transform:translateX(0);height:50px'><div id=b></div></div></body></html>"
+  },
+  {
+   "name": "in-transform-scroller",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p style='overflow:auto;height:50px;width:100px'><div style='transform:translateX(0)'><div id=b></div>x</div></div></body></html>"
+  },
+  {
+   "name": "transformed-scroller",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p style='transform:translateX(0);overflow:auto;height:50px;width:100px'><div id=b></div>x</div></body></html>"
+  },
+  {
+   "name": "child-of-fixed",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}</style></head><body><div id=p style='position:fixed;left:0;top:0;width:10px;height:10px'><div style='width:1000px;height:1000px'></div></div></body></html>"
+  },
+  {
+   "name": "absolute-counts",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#b{position:fixed;left:700px;top:500px;width:200px;height:300px}#b{position:absolute}</style></head><body><div id=p><div id=b></div></div></body></html>"
+  }
+ ],
+ "expr": "[document.documentElement, document.body, document.getElementById('p')].map(function (e) { return e ? e.scrollWidth + 'x' + e.scrollHeight : '-'; }).join(' ')"
+}
