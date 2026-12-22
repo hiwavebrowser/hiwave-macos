@@ -23,7 +23,7 @@
 // fires. A frame with a `sandbox` attribute is left blank the same way: the
 // engine reads the attribute itself when the request below is made
 // (`FrameRequest::sandbox`), nothing here does.
-// `srcdoc`, `name` targeting and `window.frames[i]` are not here.
+// `srcdoc` and `name` targeting are not here.
 (function (g) {
     var HOOKS = __rk.domHooks;
     var request = g.__rustkit_frame_request, prebuild = g.__rustkit_frame_prebuild;
@@ -52,7 +52,41 @@
         exec = uncurry(RegExp.prototype.exec), round = Math.round, toFloat = parseFloat, toInt = parseInt;
     var frames = create(null); // node id -> { el, win }
     function isConnected(n) { return connected ? connected(n) : n.isConnected; }
-    function record(el) { var r = create(null); r.el = el; r.win = null; return r; }
+    function record(el) { var r = create(null); r.el = el; r.win = null; r.name = null; return r; }
+
+    // `window.length`, `window[i]` and the frames' names (HTML §7.2.2.2 and
+    // .3; Chrome 148, frame_window_cases.json): this document's frames in tree
+    // order. The indices are own properties, as many as there are frames.
+    var defineOwn = Object.defineProperty, shown = 0;
+    function ordered() {
+        var list = HOOKS.byTag('iframe'), out = [];
+        for (var i = 0; i < list.length; i++) {
+            var r = frames[HOOKS.nodeId(list[i])];
+            if (r && isConnected(r.el)) out[out.length] = r;
+        }
+        return out;
+    }
+    function windowOf(r) { attach(r.el); return r.win; }
+    function indexGetter(i) { return function () { var r = ordered()[i]; return r ? windowOf(r) : undefined; }; }
+    function reindex() {
+        var n = 0;
+        for (var id in frames) n++;
+        for (; shown < n; shown++) {
+            defineOwn(g, String(shown), { get: indexGetter(shown), enumerable: true, configurable: true });
+        }
+        while (shown > n) delete g[String(--shown)];
+    }
+    defineOwn(g, 'length', {
+        get: function () { return shown; },
+        set: function (v) { defineOwn(g, 'length', { value: v, writable: true, enumerable: true, configurable: true }); },
+        enumerable: true, configurable: true
+    });
+    // A frame's name is its iframe's `name` when it goes in; from then on it is
+    // the frame's own `window.name`.
+    function nameOf(r) {
+        if (r.win) return String(r.win.name);
+        return r.name === null ? (getAttr(r.el, 'name') || '') : r.name;
+    }
 
     function isFrame(n) {
         return n != null && n.nodeType === 1 && n.localName === 'iframe';
@@ -99,7 +133,10 @@
         var id = HOOKS.nodeId(el);
         if (id < 0) return;
         var url = target(el), mode = NORMAL;
+        var old = frames[id];
         frames[id] = record(el);
+        frames[id].name = old && old.name !== null ? (old.win ? String(old.win.name) : old.name) : (getAttr(el, 'name') || '');
+        if (!old) reindex();
         // A later `src` leaves the record: the blank request made before
         // it is still to be answered.
         if ((inserted || parsed) && url === 'about:blank' && HOOKS.loadSnapshot) {
@@ -125,15 +162,26 @@
             var s = spare;
             spare = null;
             r.win = s.win;
+            r.win.name = r.name;
             s.become(g, __rk.realTop, el);
         }
         return r;
     }
+    // The window of a frame that left: closed, with no parent (Chrome 148).
+    function left(r) {
+        if (!r.win) return;
+        try {
+            defineOwn(r.win, 'closed', { value: true, enumerable: true, configurable: true });
+            defineOwn(r.win, 'parent', { value: null, writable: true, enumerable: true, configurable: true });
+        } catch (e) {}
+    }
     function gone(el) {
         var id = HOOKS.nodeId(el);
         if (id < 0 || !frames[id]) return;
+        left(frames[id]);
         delete frames[id];
         delete heardAt[id];
+        reindex();
         request(id, null);
     }
 
@@ -149,8 +197,9 @@
     // The frames whose element is no longer in the document have left.
     function sweep() {
         for (var id in frames) {
-            if (!isConnected(frames[id].el)) { delete frames[id]; delete heardAt[id]; request(+id, null); }
+            if (!isConnected(frames[id].el)) { left(frames[id]); delete frames[id]; delete heardAt[id]; request(+id, null); }
         }
+        reindex();
     }
     // A frame a script put in, if it is in the document (one function, not one per insert).
     function goIn(f) { if (isConnected(f)) navigate(f, true); }
@@ -206,9 +255,17 @@
             var r = frames[id];
             if (!r) return null;
             r.win = win;
+            if (win && r.name) win.name = r.name;
             var h = create(null);
             h.up = g; h.el = r.el; h.top = null;
             return h;
+        },
+        // The window of the first frame, in tree order, whose name is `name`.
+        named: function (name) {
+            if (!shown || name === '') return null;
+            var list = ordered();
+            for (var i = 0; i < list.length; i++) if (nameOf(list[i]) === name) return windowOf(list[i]);
+            return null;
         },
         // `initial`: the document is the blank one of the frame's
         // insertion, whose `load` goes to what was recorded then.
