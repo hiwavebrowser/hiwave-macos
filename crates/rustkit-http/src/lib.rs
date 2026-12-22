@@ -23,6 +23,9 @@ use tracing::{debug, trace, warn};
 use url::Url;
 
 mod addr;
+mod body_stream;
+#[cfg(test)]
+mod body_stream_tests;
 pub mod cookies;
 pub mod fetch_site;
 #[cfg(test)]
@@ -32,6 +35,7 @@ mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
+pub use body_stream::BodyStream;
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
@@ -273,8 +277,10 @@ pub struct Response {
     pub version: Version,
     /// Response headers.
     pub headers: HeaderMap,
-    /// Response body.
+    /// Response body; empty when it is `stream`.
     pub body: Bytes,
+    /// The body still arriving, for a client made with [`Client::with_streamed_body`].
+    pub stream: Option<BodyStream>,
     /// Final URL (after redirects).
     pub url: Url,
     /// Body bytes as they came over the wire, before any
@@ -554,6 +560,8 @@ pub struct Client {
     address_policy: AddressPolicy,
     resolver: Arc<dyn Resolve>,
     max_body: Option<usize>,
+    /// Hand the body over as it arrives ([`Response::stream`]).
+    stream_body: bool,
     /// Where `Set-Cookie` goes and `Cookie` comes from, at every hop; `None`
     /// sends and keeps no cookies.
     cookies: Option<Arc<CookieJar>>,
@@ -593,6 +601,7 @@ impl Client {
             address_policy: AddressPolicy::default(),
             resolver: Arc::new(SystemResolver),
             max_body: None,
+            stream_body: false,
             cookies: None,
             tls_connector: Arc::new(std::sync::Mutex::new(None)),
         })
@@ -707,6 +716,15 @@ impl Client {
         self
     }
 
+    /// The same client, answering with the head of a response and its body as it arrives
+    /// ([`Response::stream`]). `head_timeout` bounds the wait for each hop's head; the body has no
+    /// time limit and no size limit (the reader's to set).
+    pub fn with_streamed_body(mut self, head_timeout: Duration) -> Self {
+        self.stream_body = true;
+        self.config.timeout = head_timeout;
+        self
+    }
+
     /// Resolve `host`, vet every address, connect to a vetted one.
     async fn connect(&self, host: &str, port: u16) -> Result<TcpStream, HttpError> {
         addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await
@@ -798,6 +816,14 @@ impl Client {
             }
         }
 
+        if self.stream_body && !headers.contains_key(http::header::ACCEPT_ENCODING) {
+            let accept = match accept_encoding_for(&url) {
+                ACCEPT_ENCODING => body_stream::ACCEPT_ENCODING_STREAMED,
+                plain => plain,
+            };
+            headers.insert(http::header::ACCEPT_ENCODING, HeaderValue::from_static(accept));
+        }
+
         // Connect with timeout
         let response = timeout(self.config.timeout, async {
             match scheme {
@@ -853,6 +879,7 @@ impl Client {
             version: response.version,
             headers: response.headers,
             body: response.body,
+            stream: response.stream,
             url,
             encoded_body_size: response.encoded_len,
             redirect_chain: Vec::new(),
@@ -955,6 +982,21 @@ impl Client {
         }
 
         let mut recv = response.into_body();
+        if self.stream_body {
+            let stream = if response_has_no_body(method, status) {
+                BodyStream::empty()
+            } else {
+                BodyStream::h2(recv, &mut response_headers, self.max_body)
+            };
+            return Ok(RawResponse {
+                status,
+                version: Version::HTTP_2,
+                headers: response_headers,
+                body: Bytes::new(),
+                stream: Some(stream),
+                encoded_len: 0,
+            });
+        }
         let mut collected: Vec<u8> = Vec::new();
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
@@ -974,6 +1016,7 @@ impl Client {
             version: Version::HTTP_2,
             headers: response_headers,
             body,
+            stream: None,
             encoded_len,
         })
     }
@@ -1005,7 +1048,7 @@ impl Client {
         body: &Option<Bytes>,
     ) -> Result<RawResponse, HttpError>
     where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let (reader, mut writer) = tokio::io::split(stream);
         let mut reader = BufReader::new(reader);
@@ -1175,6 +1218,21 @@ image/avif,image/webp,*/*;q=0.8",
         // (RFC 9112 §6.3): reading on would wait forever on a keep-alive
         // connection (vk's adblock HEAD probe: 301 + chunked, no body).
         // Its headers are kept as sent, so no decoding either.
+        if self.stream_body {
+            let stream = if response_has_no_body(method, status) {
+                BodyStream::empty()
+            } else {
+                BodyStream::h1(Box::new(reader), &mut response_headers, self.max_body)
+            };
+            return Ok(RawResponse {
+                status,
+                version,
+                headers: response_headers,
+                body: Bytes::new(),
+                stream: Some(stream),
+                encoded_len: 0,
+            });
+        }
         let (body, encoded_len) = if response_has_no_body(method, status) {
             (Bytes::new(), 0)
         } else {
@@ -1190,6 +1248,7 @@ image/avif,image/webp,*/*;q=0.8",
             version,
             headers: response_headers,
             body,
+            stream: None,
             encoded_len,
         })
     }
@@ -1207,6 +1266,7 @@ struct RawResponse {
     version: Version,
     headers: HeaderMap,
     body: Bytes,
+    stream: Option<BodyStream>,
     /// Body length before `Content-Encoding` was undone.
     encoded_len: u64,
 }
@@ -2325,6 +2385,7 @@ mod tests {
             version: Version::HTTP_11,
             headers,
             body: Bytes::from("Hello"),
+            stream: None,
             url: Url::parse("https://example.com").unwrap(),
             encoded_body_size: 5,
             redirect_chain: Vec::new(),
