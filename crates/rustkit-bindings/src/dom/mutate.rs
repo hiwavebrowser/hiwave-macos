@@ -485,14 +485,14 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
     }
 }
 
+/// Does this node, or anything under it, own a sheet (`<style>`, `<link rel=stylesheet>`).
+fn holds_sheet_owner(node: &Rc<Node>) -> bool {
+    node.is_sheet_owner() || node.children().iter().any(holds_sheet_owner)
+}
+
 /// The per-node record a `write` op makes (the `MutationLog`), read before
 /// the write so `class` and `id` keep their old value. `None` for an op
 /// that writes no connected data (creation, clone) or an unknown node.
-fn holds_sheet_owner(node: &Rc<Node>) -> bool {
-    matches!(node.tag_name().map(str::to_ascii_lowercase).as_deref(), Some("style" | "link"))
-        || node.children().iter().any(holds_sheet_owner)
-}
-
 pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
     let node = host.node_at(args, 2)?;
     let record = |kind, attr: Option<String>, old: Option<String>| MutationRecord {
@@ -527,8 +527,8 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
         }
         ("setText", NodeType::Text(_) | NodeType::Comment(_)) => Some(record(MutationKind::Text, None, None)),
         // The element's children are replaced.
-        // A write that replaces every child says in `old` when it takes a `<style>` or `<link>` away: the
-        // old children are gone by flush time, and a sheet leaving body restyles the whole page.
+        // A write that replaces every child says in `old` when it takes a `<style>` or `<link rel=stylesheet>`
+        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page.
         ("setText" | "setHTML" | "setInnerText", _) => {
             let held_sheet = node.children().iter().any(holds_sheet_owner);
             Some(record(MutationKind::ChildList, None, held_sheet.then(|| "sheet".to_string())))
