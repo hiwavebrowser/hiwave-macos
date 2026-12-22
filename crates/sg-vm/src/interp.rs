@@ -663,18 +663,6 @@ impl<S: Store> Vm<S> {
                     return Err(self.error(ErrorKind::Reference, "Super constructor may only be called once"));
                 }
             }
-            Op::DerivedResult { d, a, this } => {
-                let v = get!(a);
-                if v.is_object() {
-                    set!(d, v);
-                } else if !v.is_undefined() {
-                    return Err(self.error(ErrorKind::Type, "Derived constructors may only return object or undefined"));
-                } else if get!(this).kind() == Kind::Hole {
-                    return Err(self.error(ErrorKind::Reference, "Must call super constructor before returning from derived constructor"));
-                } else {
-                    set!(d, get!(this));
-                }
-            }
             Op::Class { f, proto } => {
                 let (f, proto) = (&r[usize::from(f)], &r[usize::from(proto)]);
                 ok!(store.define_data(proto, names::CONSTRUCTOR, Attrs::HIDDEN, f));
@@ -1097,15 +1085,31 @@ impl<S: Store> Vm<S> {
                             None => break 'op self.error(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
                     }
-                    Op::Return { .. } | Op::ReturnUndefined {} => {
-                        let mut v = if let Op::Return { a } = *op { get!(a) } else { S::V::undefined() };
-                        // A constructor that extends returns through `DerivedResult`, so always an object.
-                        if constructing && !v.is_object() {
+                    Op::Return { .. } | Op::ReturnUndefined {} | Op::ReturnDerived { .. } => {
+                        let mut v = match *op {
+                            Op::Return { a } | Op::ReturnDerived { a, .. } => get!(a),
+                            _ => S::V::undefined(),
+                        };
+                        // What a constructor that extends may not return. It is thrown once the frame is gone.
+                        let mut refused = None;
+                        if let Op::ReturnDerived { this, .. } = *op {
+                            if v.is_object() {
+                            } else if !v.is_undefined() {
+                                refused = Some((ErrorKind::Type, "Derived constructors may only return object or undefined"));
+                            } else if get!(this).kind() == Kind::Hole {
+                                refused = Some((ErrorKind::Reference, "Must call super constructor before returning from derived constructor"));
+                            } else {
+                                v = get!(this);
+                            }
+                        } else if constructing && !v.is_object() {
                             v = get!(1u8);
                         }
                         let Some(caller) = frames.pop() else {
                             leave!();
-                            return Ok(v);
+                            return match refused {
+                                Some((kind, message)) => Err(self.error(kind, message)),
+                                None => Ok(v),
+                            };
                         };
                         (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                         store.set_top(top);
@@ -1113,6 +1117,9 @@ impl<S: Store> Vm<S> {
                         code = &at.f.code;
                         feedback = &at.feedback;
                         r = window(registers, base);
+                        if let Some((kind, message)) = refused {
+                            break 'op self.error(kind, message);
+                        }
                         set!(caller.d, v);
                     }
                     Op::Throw { a } => {
@@ -1148,7 +1155,7 @@ impl<S: Store> Vm<S> {
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
-                    | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::DerivedResult { .. } | Op::SetProto { .. } | Op::Push { .. }
+                    | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

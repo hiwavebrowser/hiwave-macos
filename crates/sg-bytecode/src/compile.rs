@@ -1107,8 +1107,7 @@ impl<'a> Body<'a, '_> {
             None => self.undefined(v),
         }
         self.get(i, b.place, this)?;
-        self.asm.emit(Op::DerivedResult { d: v, a: v, this });
-        self.asm.emit(Op::Return { a: v });
+        self.asm.emit(Op::ReturnDerived { a: v, this });
         self.free(v);
         Ok(())
     }

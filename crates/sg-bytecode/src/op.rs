@@ -210,6 +210,10 @@ ops! {
     /// Calls the function at `w` with `this` at `w + 1` and `argc` arguments after it.
     Call { d: W, w: Window, argc: Argc, fb: Fb }
     Return { a: R }
+    /// `Return` from a constructor that extends: an object as it is, `this` for `undefined` (a `ReferenceError` if
+    /// that is still the hole, `super(...)` never having run), and a `TypeError` for anything else. The error is
+    /// thrown where the constructor was called from: no handler of its own sees it.
+    ReturnDerived { a: R, this: R }
     ReturnUndefined { }
     Throw { a: R }
     /// The `TypeError` of an assignment to constant `name`.
@@ -277,9 +281,6 @@ ops! {
     ConstructList { d: W, f: R, t: R, list: R }
     /// The `ReferenceError` of a second `super(...)`: `a` is `this`, which must still be the hole.
     CheckUnbound { a: R }
-    /// What a constructor that extends returns for `a`: an object as it is, `this` for `undefined` (a
-    /// `ReferenceError` if `super(...)` never ran), and a `TypeError` for anything else.
-    DerivedResult { d: W, a: R, this: R }
     /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
     /// getter, 2 a setter (none of which are enumerable), 3 a field.
     DefineMember { o: R, k: R, a: R, kind: Int8 }
@@ -325,7 +326,7 @@ impl Op {
     pub fn ends_flow(self) -> bool {
         matches!(
             self,
-            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
+            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnDerived { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
         )
     }
 }
