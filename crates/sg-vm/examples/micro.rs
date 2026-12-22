@@ -2,7 +2,7 @@
 //! and milliseconds for a report. `cargo run --release -p sg-vm --example micro`.
 use sg_bytecode::compile;
 use sg_vm::model::Model;
-use sg_vm::{Program, Vm};
+use sg_vm::Vm;
 use std::time::Instant;
 
 const WORKLOADS: [(&str, &str); 5] = [
@@ -20,11 +20,11 @@ fn main() {
     for (name, source) in WORKLOADS {
         let main = compile(source, 1 << 20).expect("compiles");
         let run = |count: bool| {
-            let mut vm = Vm::new(Model::new(1 << 16, 0)).expect("room");
-            let program = Program::load(&vm.store, &main).expect("verifies");
+            let vm = Vm::new(Model::new(1 << 16, 0)).expect("room");
+            let program = vm.load(&main).expect("verifies");
             let at = Instant::now();
-            if count { vm.run_counting(&program) } else { vm.run(&program) }.expect("runs");
-            (at.elapsed().as_secs_f64() * 1e3, vm.counts)
+            if count { vm.run_counting(program) } else { vm.run(program) }.expect("runs");
+            (at.elapsed().as_secs_f64() * 1e3, vm.counts())
         };
         let ops: u64 = run(true).1.ops.iter().sum();
         let mut ms: Vec<f64> = (0..11).map(|_| run(false).0).collect();

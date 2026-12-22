@@ -17,7 +17,9 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     let name = if f.name.is_empty() { "-" } else { &f.name };
     write!(out, "function {} params {} length {} near {} far {} feedback {}", name.replace(char::is_whitespace, "_"), f.params, f.length, f.near, f.far, f.feedback)?;
     out.write_str(if f.flags.strict { " strict" } else { "" })?;
-    out.write_str(if f.flags.arrow { " arrow\n" } else { "\n" })?;
+    out.write_str(if f.flags.arrow { " arrow" } else { "" })?;
+    out.write_str(if f.flags.this { " this" } else { "" })?;
+    out.write_str(if f.flags.method { " method\n" } else { "\n" })?;
     for (pc, op) in f.code.iter().enumerate() {
         write!(out, "{pc:>4}: {}", op.name())?;
         let mut line = String::new();
@@ -93,6 +95,8 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
                 "feedback" => f.feedback = words.next()?.parse().ok()?,
                 "strict" => f.flags.strict = true,
                 "arrow" => f.flags.arrow = true,
+                "this" => f.flags.this = true,
+                "method" => f.flags.method = true,
                 _ => return None,
             }
         }

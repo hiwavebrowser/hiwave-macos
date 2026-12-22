@@ -234,6 +234,39 @@ ops! {
     DeclareVar { name: Name }
     DeclareFunction { name: Name, a: R }
 
+    // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
+    /// A new object whose prototype is `Object.prototype`.
+    NewObject { d: W }
+    NewArray { d: W }
+    GetProp { d: W, o: R, name: Name, fb: Fb }
+    /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
+    SetProp { o: R, name: Name, a: R, fb: Fb }
+    GetElem { d: W, o: R, k: R, fb: Fb }
+    SetElem { o: R, k: R, a: R, fb: Fb }
+    /// A literal's `name: a`: an own data property, whatever the prototypes hold.
+    DefineProp { o: R, name: Name, a: R, fb: Fb }
+    DefineElem { o: R, k: R, a: R }
+    /// A literal's `get k() {}` and `set k(v) {}`.
+    DefineGetter { o: R, k: R, a: R }
+    DefineSetter { o: R, k: R, a: R }
+    /// A literal's `__proto__: a`: sets the prototype if `a` is an object or `null`.
+    SetProto { o: R, a: R }
+    /// Appends to an array literal.
+    Push { o: R, a: R }
+    /// An array literal's missing element.
+    PushHole { o: R }
+    DeleteProp { d: W, o: R, name: Name }
+    DeleteElem { d: W, o: R, k: R }
+    /// `k in o`.
+    In { d: W, k: R, o: R }
+    InstanceOf { d: W, a: R, b: R }
+    /// `new`: as `Call`, with `this` made from the function's `prototype`. The `this` register of the window is free.
+    Construct { d: W, w: Window, argc: Argc, fb: Fb }
+    /// A key as the property operations will use it, when an expression's key is used twice (`o[k] += 1`).
+    ToKey { d: W, a: R }
+    /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
+    CheckObject { a: R }
+
     /// `debugger;`
     Debugger { }
 }

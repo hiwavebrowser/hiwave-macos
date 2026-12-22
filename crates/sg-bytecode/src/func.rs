@@ -34,6 +34,11 @@ pub struct Flags {
     pub strict: bool,
     /// Has no `this` of its own and cannot be constructed.
     pub arrow: bool,
+    /// Reads `this`, itself or in an arrow function inside it. Sloppy code that does gets its `this` made an object
+    /// on entry.
+    pub this: bool,
+    /// A method or accessor of a literal or class: it cannot be constructed.
+    pub method: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`.

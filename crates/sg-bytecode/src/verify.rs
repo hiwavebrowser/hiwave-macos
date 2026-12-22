@@ -72,7 +72,7 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
         let in_code = (0..f.code.len() as i64).contains(&target);
         need(in_code && forward != matches!(op, Op::Loop { .. }), Fault::Jump);
     }
-    if let Op::Call { w, argc, .. } = op {
+    if let Op::Call { w, argc, .. } | Op::Construct { w, argc, .. } = op {
         need(usize::from(w) + 2 + usize::from(argc) <= usize::from(f.near), Fault::Register);
     }
     fault

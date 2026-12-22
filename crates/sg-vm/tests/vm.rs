@@ -1,7 +1,7 @@
 //! The interpreter alone, over assembled code: what a program cannot show. Run by `cargo test -p sg-vm`.
 use sg_bytecode::{assemble, compile, Function};
 use sg_vm::model::{Model, Value};
-use sg_vm::{number_to_string, string_to_number, to_int32, Halt, Program, Seen, Store, Vm, Word, FUEL};
+use sg_vm::{number_to_string, string_to_number, to_int32, Halt, Seen, Store, Vm, Word, FUEL};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -13,9 +13,9 @@ fn vm(stress: u32) -> Vm<Model> {
 fn run_text(text: &str, nested: Vec<Function>) -> Result<Value, Halt> {
     let mut f = assemble(text).expect("assembles");
     f.functions = nested.into_iter().map(Rc::new).collect();
-    let mut vm = vm(1);
-    let program = Program::load(&vm.store, &Rc::new(f)).expect("verifies");
-    vm.run(&program)
+    let vm = vm(1);
+    let program = vm.load(&Rc::new(f)).expect("verifies");
+    vm.run(program)
 }
 
 #[test]
@@ -39,16 +39,16 @@ fn registers_above_a_call_window_stay_valid_across_a_collection_in_the_callee() 
     let main = "function main near 8 feedback 1\n0: LoadConst r5, k0\n1: ToStr r5, r5\n2: AddInt r5, r5, 1, fb0\n3: Closure r2, f0, r0\n4: Call r2, r2, 0, fb0\n5: AddInt r6, r5, 2, fb0\n6: Throw r6\nk0: \"s\"";
     let mut f = assemble(main).unwrap();
     f.functions = vec![Rc::new(callee)];
-    let mut vm = vm(1);
-    let program = Program::load(&vm.store, &Rc::new(f)).unwrap();
-    assert_eq!(vm.run(&program), Err(Halt::Throw));
+    let vm = vm(1);
+    let program = vm.load(&Rc::new(f)).unwrap();
+    assert_eq!(vm.run(program), Err(Halt::Throw));
     let thrown = vm.store.take_pending();
     assert_eq!(vm.store.with_string(thrown, String::from_utf16_lossy), "s12");
 }
 
-fn start(source: &str, stress: u32) -> (Vm<Model>, Program) {
+fn start(source: &str, stress: u32) -> (Vm<Model>, u32) {
     let vm = vm(stress);
-    let program = Program::load(&vm.store, &compile(source, 1 << 20).expect("compiles")).expect("the compiler's code verifies");
+    let program = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("the compiler's code verifies");
     (vm, program)
 }
 
@@ -64,43 +64,42 @@ fn an_endless_loop_and_endless_calls_stop_at_the_interrupt_word_and_nothing_catc
         for value in [7, u64::MAX] {
             let (mut vm, program) = start(source, 0);
             vm.set_interrupt(Arc::new(AtomicU64::new(value)), 7);
-            assert_eq!(vm.run(&program), Err(Halt::Interrupted), "{source}");
-            assert_eq!(vm.counts.units, u64::from(FUEL), "stopped at the first look");
-            assert!(vm.output.is_empty());
+            assert_eq!(vm.run(program), Err(Halt::Interrupted), "{source}");
+            assert_eq!(vm.counts().units, u64::from(FUEL), "stopped at the first look");
+            assert!(vm.output().is_empty());
         }
     }
     let (mut vm, program) = start("for (var i = 0; i < 10000; i++) {} print(i);", 0);
     let word = Arc::new(AtomicU64::new(6));
     vm.set_interrupt(word.clone(), 7);
-    assert!(vm.run(&program).is_ok(), "another turn's stop is not this one's");
+    assert!(vm.run(program).is_ok(), "another turn's stop is not this one's");
     word.store(0, Ordering::Relaxed);
-    assert_eq!(vm.output, ["10000"]);
+    assert_eq!(vm.output(), ["10000"]);
 }
 
 #[test]
 fn units_count_back_edges_and_calls() {
-    let (mut vm, program) = start("function f() {} for (var i = 0; i < 5000; i++) f();", 0);
-    vm.run_counting(&program).unwrap();
-    assert_eq!((vm.counts.units, vm.counts.calls), (10_000, 5000));
+    let (vm, program) = start("function f() {} for (var i = 0; i < 5000; i++) f();", 0);
+    vm.run_counting(program).unwrap();
+    assert_eq!((vm.counts().units, vm.counts().calls), (10_000, 5000));
     let loops = sg_bytecode::Op::NAMES.iter().position(|n| *n == "Loop").unwrap();
-    assert_eq!(vm.counts.ops[loops], 5000);
+    assert_eq!(vm.counts().ops[loops], 5000);
 }
 
 #[test]
 fn recursion_without_end_is_a_range_error_the_program_can_catch() {
-    let (mut vm, program) = start("function f() { return f(); } try { f(); } catch (e) { print(typeof e); } f();", 1);
-    assert_eq!(vm.run(&program), Err(Halt::Throw));
-    assert_eq!(vm.output, ["object"]);
-    let e = vm.store.take_pending();
-    assert_eq!(vm.store.error_name(e).as_deref(), Some("RangeError"));
+    let (vm, program) = start("function f() { return f(); } try { f(); } catch (e) { print(typeof e); } f();", 1);
+    assert_eq!(vm.run(program), Err(Halt::Throw));
+    assert_eq!(vm.output(), ["object"]);
+    assert_eq!(vm.thrown_name().as_deref(), Some("RangeError"));
 }
 
 #[test]
 fn feedback_records_what_is_not_int32() {
     let seen = |args: &str| {
-        let (mut vm, program) = start(&format!("function f(a, b) {{ return a * b; }} f({args});"), 0);
-        vm.run(&program).unwrap();
-        program.seen("f", 0).unwrap()
+        let (vm, program) = start(&format!("function f(a, b) {{ return a * b; }} f({args});"), 0);
+        vm.run(program).unwrap();
+        vm.seen("f", 0).unwrap()
     };
     assert_eq!(seen("2, 3"), Seen(0));
     assert_eq!(seen("65536, 65536"), Seen(Seen::DOUBLE), "an int32 overflow");
@@ -112,9 +111,9 @@ fn feedback_records_what_is_not_int32() {
 
 #[test]
 fn garbage_is_collected_and_live_strings_are_not() {
-    let (mut vm, program) = start("var s = 'x'; for (var i = 0; i < 300000; i++) { s = 'a' + i; } print(s);", 0);
-    vm.run(&program).unwrap();
-    assert_eq!(vm.output, ["a299999"]);
+    let (vm, program) = start("var s = 'x'; for (var i = 0; i < 300000; i++) { s = 'a' + i; } print(s);", 0);
+    vm.run(program).unwrap();
+    assert_eq!(vm.output(), ["a299999"]);
     assert!(vm.store.allocations() > 300_000 && vm.store.collections() > 2);
     assert!(vm.store.live() < 100_000, "{} live", vm.store.live());
 }

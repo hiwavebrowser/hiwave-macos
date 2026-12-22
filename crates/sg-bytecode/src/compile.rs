@@ -7,14 +7,16 @@ use crate::func::{Flags, Function};
 use crate::op::{Imm, Op};
 use crate::NEAR;
 use boa_ast::declaration::{Binding, LexicalDeclaration, Variable};
-use boa_ast::expression::literal::{LiteralKind, TemplateElement};
+use boa_ast::expression::access::{PropertyAccess, PropertyAccessField, SimplePropertyAccess};
+use boa_ast::expression::literal::{ArrayLiteral, LiteralKind, ObjectLiteral, PropertyDefinition, TemplateElement};
 use boa_ast::expression::operator::assign::{AssignOp, AssignTarget};
 use boa_ast::expression::operator::binary::{ArithmeticOp, BinaryOp, BitwiseOp, LogicalOp, RelationalOp};
 use boa_ast::expression::operator::unary::UnaryOp;
 use boa_ast::expression::operator::update::{UpdateOp, UpdateTarget};
 use boa_ast::expression::operator::{Assign, Binary, Update};
-use boa_ast::expression::{Call, Identifier};
+use boa_ast::expression::{Call, Identifier, Optional, OptionalOperationKind};
 use boa_ast::function::{FormalParameterList, FunctionBody, FunctionDeclaration};
+use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{bound_names, lexically_declared_names, var_declared_names, var_scoped_declarations, VarScopedDeclaration};
 use boa_ast::scope::{FunctionScopes, Scope};
 use boa_ast::statement::iteration::ForLoopInitializer;
@@ -61,7 +63,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
     let unit = Unit { interner: &interner };
     let mut chain = Vec::new();
-    unit.function(&mut chain, String::new(), Flags { strict, arrow: false }, 0, 0, |f| {
+    unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         if !strict {
             for name in var_declared_names(&script) {
                 let name = f.name(name)?;
@@ -213,6 +215,15 @@ struct Body<'a, 'b> {
     pending: HashSet<Sym>,
     /// Inside a `switch`, where compiling past a declaration does not mean running it.
     jumped_over: bool,
+    /// `this` is read here or in an arrow function inside.
+    uses_this: bool,
+}
+
+/// A property of an object: both in registers, or the name a constant.
+#[derive(Clone, Copy)]
+enum Ref {
+    Named(u8, u16),
+    Keyed(u8, u8),
 }
 
 /// Locals past this many registers go to far registers, so expressions keep room.
@@ -235,11 +246,12 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                pending: HashSet::new(), jumped_over: false,
+                pending: HashSet::new(), jumped_over: false, uses_this: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
-            let Body { asm, near, far, try_, retry, .. } = f;
+            let Body { asm, near, far, try_, retry, uses_this, .. } = f;
+            let flags = Flags { this: uses_this, ..flags };
             chain.truncate(scopes);
             attempt = try_;
             done?;
@@ -271,6 +283,10 @@ fn may_assign(e: &Expression) -> bool {
         Expression::Unary(u) => may_assign(u.target()),
         Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
         Expression::Call(c) => may_assign(c.function()) || c.args().iter().any(may_assign),
+        Expression::New(n) => may_assign(n.constructor()) || n.arguments().iter().any(may_assign),
+        Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+            may_assign(p.target()) || matches!(p.field(), PropertyAccessField::Expr(e) if may_assign(e))
+        }
         _ => true,
     }
 }
@@ -279,7 +295,8 @@ fn may_assign(e: &Expression) -> bool {
 fn writes_last(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) => true,
+        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) | Expression::New(_) | Expression::This(_) => true,
+        Expression::PropertyAccess(PropertyAccess::Simple(_)) => true,
         Expression::Parenthesized(p) => writes_last(p.expression()),
         Expression::Binary(b) => !matches!(b.op(), BinaryOp::Logical(_) | BinaryOp::Comma),
         _ => false,
@@ -566,12 +583,12 @@ impl<'a> Body<'a, '_> {
         if d.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(Some(d.name().sym()), false, false, d.parameters(), d.body(), d.scopes(), None, r)
+        self.closure(Some(d.name().sym()), false, false, false, d.parameters(), d.body(), d.scopes(), None, r)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn closure(
-        &mut self, name: Option<Sym>, named: bool, arrow: bool, params: &FormalParameterList, body: &FunctionBody,
+        &mut self, name: Option<Sym>, named: bool, arrow: bool, method: bool, params: &FormalParameterList, body: &FunctionBody,
         scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
     ) -> R {
         let index = self.next_nested;
@@ -580,9 +597,13 @@ impl<'a> Body<'a, '_> {
             let text = name.map(|n| self.unit.text(n)).unwrap_or_default();
             let strict = self.flags.strict || body.strict();
             let self_name = name.filter(|_| named);
-            let f = nested(self.unit, self.chain, text, Flags { strict, arrow }, self_name, params, body, scopes, name_scope)?;
+            let flags = Flags { strict, arrow, method, this: false };
+            let f = nested(self.unit, self.chain, text, flags, self_name, params, body, scopes, name_scope)?;
             self.try_.nested.push(f);
         }
+        // An arrow function's `this` is this function's.
+        let inner = self.try_.nested[index].flags;
+        self.uses_this |= inner.arrow && inner.this;
         let f = self.asm.function(self.try_.nested[index].clone())?;
         let env = self.env();
         self.asm.emit(Op::Closure { d, f, env });
@@ -1086,9 +1107,7 @@ impl<'a> Body<'a, '_> {
                 self.read(id.sym(), Some(d))?;
             }
             Expression::This(_) => {
-                if !self.flags.strict {
-                    return unsupported("this in sloppy code");
-                }
+                self.uses_this = true;
                 self.asm.emit(Op::Move { d, a: 1 });
             }
             Expression::Literal(l) => self.literal(l.kind(), d)?,
@@ -1096,13 +1115,13 @@ impl<'a> Body<'a, '_> {
                 if f.contains_direct_eval() {
                     return unsupported("direct eval");
                 }
-                self.closure(f.name().map(Identifier::sym), f.has_binding_identifier(), false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)?;
+                self.closure(f.name().map(Identifier::sym), f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)?;
             }
             Expression::ArrowFunction(f) => {
                 if f.contains_direct_eval() {
                     return unsupported("direct eval");
                 }
-                self.closure(f.name().map(Identifier::sym), false, true, f.parameters(), f.body(), f.scopes(), None, d)?;
+                self.closure(f.name().map(Identifier::sym), false, true, false, f.parameters(), f.body(), f.scopes(), None, d)?;
             }
             Expression::TemplateLiteral(t) => self.template(t.elements(), d)?,
             Expression::Unary(u) => self.unary(u.op(), u.target(), d)?,
@@ -1121,12 +1140,28 @@ impl<'a> Body<'a, '_> {
                 self.asm.bind(end);
             }
             Expression::Call(c) => self.call(c, d)?,
-            Expression::PropertyAccess(_) | Expression::Optional(_) => return unsupported("property"),
-            Expression::ArrayLiteral(_) => return unsupported("array literal"),
-            Expression::ObjectLiteral(_) => return unsupported("object literal"),
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+                let r = self.reference(p, false, false)?;
+                self.load(r, d)?;
+            }
+            Expression::PropertyAccess(_) => return unsupported("class"),
+            Expression::Optional(o) => self.optional(o, d)?,
+            Expression::ArrayLiteral(a) => self.array_literal(a, d)?,
+            Expression::ObjectLiteral(o) => self.object_literal(o, d)?,
             Expression::RegExpLiteral(_) => return unsupported("regular expression"),
             Expression::ClassExpression(_) => return unsupported("class"),
-            Expression::New(_) | Expression::NewTarget(_) => return unsupported("new"),
+            Expression::New(n) => {
+                let w = self.temp()?;
+                self.expr_to(n.constructor(), w)?;
+                // The window's `this`, which the call fills in.
+                self.temp()?;
+                let argc = self.arguments(n.arguments())?;
+                let at = n.call().span().start();
+                self.asm.position(at.line_number(), at.column_number());
+                let fb = self.asm.feedback()?;
+                self.asm.emit(Op::Construct { d, w, argc, fb });
+            }
+            Expression::NewTarget(_) => return unsupported("new.target"),
             Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
             _ => return unsupported("expression"),
         }
@@ -1189,7 +1224,25 @@ impl<'a> Body<'a, '_> {
                 self.undefined(d);
                 return Ok(());
             }
-            UnaryOp::Delete => return unsupported("delete"),
+            UnaryOp::Delete => {
+                let mut inner = e;
+                while let Expression::Parenthesized(p) = inner {
+                    inner = p.expression();
+                }
+                match inner {
+                    Expression::PropertyAccess(PropertyAccess::Simple(p)) => match self.reference(p, false, false)? {
+                        Ref::Named(o, name) => self.asm.emit(Op::DeleteProp { d, o, name }),
+                        Ref::Keyed(o, k) => self.asm.emit(Op::DeleteElem { d, o, k }),
+                    },
+                    Expression::PropertyAccess(_) => return unsupported("class"),
+                    Expression::Identifier(_) => return unsupported("delete of a name"),
+                    _ => {
+                        self.effect(e)?;
+                        self.asm.emit(Op::LoadImm { d, v: Imm::True });
+                    }
+                }
+                return Ok(());
+            }
             UnaryOp::TypeOf => {
                 let mut inner = e;
                 while let Expression::Parenthesized(p) = inner {
@@ -1229,10 +1282,26 @@ impl<'a> Body<'a, '_> {
     }
 
     fn update(&mut self, u: &Update, d: Option<u8>) -> R {
-        let UpdateTarget::Identifier(id) = u.target() else { return unsupported("property") };
         let up = matches!(u.op(), UpdateOp::IncrementPost | UpdateOp::IncrementPre);
         let post = matches!(u.op(), UpdateOp::IncrementPost | UpdateOp::DecrementPost);
         let step = |d, a, fb| if up { Op::Inc { d, a, fb } } else { Op::Dec { d, a, fb } };
+        let id = match u.target() {
+            UpdateTarget::Identifier(id) => id,
+            UpdateTarget::PropertyAccess(PropertyAccess::Simple(p)) => {
+                let r = self.reference(p, false, true)?;
+                let mut a = self.temp()?;
+                self.load(r, a)?;
+                let fb = self.asm.feedback()?;
+                if let (true, Some(d)) = (post, d) {
+                    self.asm.emit(Op::ToNumeric { d, a });
+                    a = d;
+                }
+                let t = if let (false, Some(d)) = (post, d) { d } else { self.temp()? };
+                self.asm.emit(step(t, a, fb));
+                return self.store(r, t);
+            }
+            UpdateTarget::PropertyAccess(_) => return unsupported("class"),
+        };
         let name = id.sym();
         let mut a = self.read(name, None)?;
         let fb = self.asm.feedback()?;
@@ -1254,6 +1323,10 @@ impl<'a> Body<'a, '_> {
     }
 
     fn arithmetic(&mut self, op: BinaryOp, d: u8, a: u8, b: u8) -> R {
+        if let BinaryOp::Relational(op @ (RelationalOp::In | RelationalOp::InstanceOf)) = op {
+            self.asm.emit(if op == RelationalOp::In { Op::In { d, k: a, o: b } } else { Op::InstanceOf { d, a, b } });
+            return Ok(());
+        }
         let fb = self.asm.feedback()?;
         self.asm.emit(match op {
             BinaryOp::Arithmetic(op) => match op {
@@ -1281,8 +1354,7 @@ impl<'a> Body<'a, '_> {
                 RelationalOp::LessThanOrEqual => Op::Le { d, a, b, fb },
                 RelationalOp::GreaterThan => Op::Gt { d, a, b, fb },
                 RelationalOp::GreaterThanOrEqual => Op::Ge { d, a, b, fb },
-                RelationalOp::In => return unsupported("in"),
-                RelationalOp::InstanceOf => return unsupported("instanceof"),
+                RelationalOp::In | RelationalOp::InstanceOf => unreachable!("answered above"),
             },
             BinaryOp::Logical(_) | BinaryOp::Comma => return unsupported("operator"),
         });
@@ -1334,7 +1406,8 @@ impl<'a> Body<'a, '_> {
     fn assign(&mut self, a: &Assign, d: Option<u8>) -> R {
         let name = match a.lhs() {
             AssignTarget::Identifier(id) => id.sym(),
-            AssignTarget::Access(_) => return unsupported("property"),
+            AssignTarget::Access(PropertyAccess::Simple(p)) => return self.assign_property(p, a, d),
+            AssignTarget::Access(_) => return unsupported("class"),
             AssignTarget::Pattern(_) => return unsupported("destructuring"),
         };
         let op = match a.op() {
@@ -1365,18 +1438,7 @@ impl<'a> Body<'a, '_> {
                 self.asm.bind(end);
                 return Ok(());
             }
-            AssignOp::Add => BinaryOp::Arithmetic(ArithmeticOp::Add),
-            AssignOp::Sub => BinaryOp::Arithmetic(ArithmeticOp::Sub),
-            AssignOp::Mul => BinaryOp::Arithmetic(ArithmeticOp::Mul),
-            AssignOp::Div => BinaryOp::Arithmetic(ArithmeticOp::Div),
-            AssignOp::Mod => BinaryOp::Arithmetic(ArithmeticOp::Mod),
-            AssignOp::Exp => BinaryOp::Arithmetic(ArithmeticOp::Exp),
-            AssignOp::And => BinaryOp::Bitwise(BitwiseOp::And),
-            AssignOp::Or => BinaryOp::Bitwise(BitwiseOp::Or),
-            AssignOp::Xor => BinaryOp::Bitwise(BitwiseOp::Xor),
-            AssignOp::Shl => BinaryOp::Bitwise(BitwiseOp::Shl),
-            AssignOp::Shr => BinaryOp::Bitwise(BitwiseOp::Shr),
-            AssignOp::Ushr => BinaryOp::Bitwise(BitwiseOp::UShr),
+            op => compound(op),
         };
         let mut old = self.read(name, None)?;
         if may_assign(a.rhs()) && matches!(self.find(name), Some((_, Bound { place: Place::Near(_), .. }))) {
@@ -1393,26 +1455,273 @@ impl<'a> Body<'a, '_> {
     }
 
     fn call(&mut self, c: &Call, d: u8) -> R {
-        match c.function() {
-            Expression::Identifier(id) if self.unit.text(id.sym()) == "eval" => return unsupported("direct eval"),
-            Expression::PropertyAccess(_) | Expression::Optional(_) => return unsupported("property"),
-            _ => {}
+        let (w, this) = (self.temp()?, self.temp()?);
+        let mut function = c.function();
+        while let Expression::Parenthesized(p) = function {
+            function = p.expression();
         }
-        let w = self.temp()?;
-        self.expr_to(c.function(), w)?;
-        let this = self.temp()?;
-        self.undefined(this);
-        for e in c.args() {
+        match function {
+            Expression::Identifier(id) if self.unit.text(id.sym()) == "eval" => return unsupported("direct eval"),
+            // A method: `this` is the object the function was read from.
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+                self.expr_to(p.target(), this)?;
+                self.member(p.field(), this, w)?;
+            }
+            Expression::PropertyAccess(_) => return unsupported("class"),
+            f => {
+                self.expr_to(f, w)?;
+                self.undefined(this);
+            }
+        }
+        let argc = self.arguments(c.args())?;
+        let at = c.span().start();
+        self.asm.position(at.line_number(), at.column_number());
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::Call { d, w, argc, fb });
+        Ok(())
+    }
+
+    /// `d = o.field`, with any register the key needs free again afterwards.
+    fn member(&mut self, field: &PropertyAccessField, o: u8, d: u8) -> R {
+        let top = self.top;
+        let r = match field {
+            PropertyAccessField::Const(id) => Ref::Named(o, self.name(id.sym())?),
+            PropertyAccessField::Expr(e) => {
+                let k = self.temp()?;
+                self.expr_to(e, k)?;
+                Ref::Keyed(o, k)
+            }
+        };
+        self.load(r, d)?;
+        self.top = top;
+        Ok(())
+    }
+
+    /// Evaluates a call's arguments into the registers after its window's `this`, and returns how many.
+    fn arguments(&mut self, args: &[Expression]) -> R<u8> {
+        for e in args {
             if matches!(e, Expression::Spread(_)) {
                 return unsupported("spread");
             }
             let r = self.temp()?;
             self.expr_to(e, r)?;
         }
-        let at = c.span().start();
-        self.asm.position(at.line_number(), at.column_number());
-        let (argc, fb) = (c.args().len() as u8, self.asm.feedback()?);
-        self.asm.emit(Op::Call { d, w, argc, fb });
+        u8::try_from(args.len()).map_err(|_| CompileError::TooLarge)
+    }
+
+    // ---- properties ----
+
+    /// As `expr`, in a register that keeps its value whatever is evaluated next, when `risky` says that could assign.
+    fn held(&mut self, e: &Expression, risky: bool) -> R<u8> {
+        let mut inner = e;
+        while let Expression::Parenthesized(p) = inner {
+            inner = p.expression();
+        }
+        if risky && matches!(inner, Expression::Identifier(_)) {
+            let d = self.temp()?;
+            self.expr_to(e, d)?;
+            return Ok(d);
+        }
+        self.expr(e)
+    }
+
+    /// Evaluates the object and key of a property access. `risky`: something evaluated before it is used may assign
+    /// to variables. `twice`: it is read and then written, so its key is converted once here.
+    fn reference(&mut self, p: &SimplePropertyAccess, risky: bool, twice: bool) -> R<Ref> {
+        match p.field() {
+            PropertyAccessField::Const(id) => Ok(Ref::Named(self.held(p.target(), risky)?, self.name(id.sym())?)),
+            PropertyAccessField::Expr(e) => {
+                let o = self.held(p.target(), risky || may_assign(e))?;
+                let mut k = self.held(e, risky)?;
+                if twice {
+                    let t = self.temp()?;
+                    self.asm.emit(Op::CheckObject { a: o });
+                    self.asm.emit(Op::ToKey { d: t, a: k });
+                    k = t;
+                }
+                Ok(Ref::Keyed(o, k))
+            }
+        }
+    }
+
+    fn load(&mut self, r: Ref, d: u8) -> R {
+        let fb = self.asm.feedback()?;
+        self.asm.emit(match r {
+            Ref::Named(o, name) => Op::GetProp { d, o, name, fb },
+            Ref::Keyed(o, k) => Op::GetElem { d, o, k, fb },
+        });
+        Ok(())
+    }
+
+    fn store(&mut self, r: Ref, a: u8) -> R {
+        let fb = self.asm.feedback()?;
+        self.asm.emit(match r {
+            Ref::Named(o, name) => Op::SetProp { o, name, a, fb },
+            Ref::Keyed(o, k) => Op::SetElem { o, k, a, fb },
+        });
+        Ok(())
+    }
+
+    fn assign_property(&mut self, p: &SimplePropertyAccess, a: &Assign, d: Option<u8>) -> R {
+        let risky = may_assign(a.rhs());
+        match a.op() {
+            AssignOp::Assign => {
+                let r = self.reference(p, risky, false)?;
+                let t = self.or_temp(d)?;
+                self.expr_to(a.rhs(), t)?;
+                self.store(r, t)
+            }
+            AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
+                let r = self.reference(p, risky, true)?;
+                let t = self.or_temp(d)?;
+                let end = self.asm.label();
+                self.load(r, t)?;
+                let op = match a.op() {
+                    AssignOp::BoolAnd => LogicalOp::And,
+                    AssignOp::BoolOr => LogicalOp::Or,
+                    _ => LogicalOp::Coalesce,
+                };
+                self.short_circuit(op, t, end);
+                self.expr_to(a.rhs(), t)?;
+                self.store(r, t)?;
+                self.asm.bind(end);
+                Ok(())
+            }
+            op => {
+                let r = self.reference(p, risky, true)?;
+                let old = self.temp()?;
+                self.load(r, old)?;
+                let t = self.or_temp(d)?;
+                self.arithmetic_with(compound(op), t, old, a.rhs())?;
+                self.store(r, t)
+            }
+        }
+    }
+
+    /// `a?.b`, `a?.[k]` and `a?.()`: `undefined` as soon as a link marked optional finds `undefined` or `null`.
+    fn optional(&mut self, o: &Optional, d: u8) -> R {
+        // A call window: the value so far, and the object it was read from.
+        let (v, this) = (self.temp()?, self.temp()?);
+        let (short, end) = (self.asm.label(), self.asm.label());
+        let mut target = o.target();
+        while let Expression::Parenthesized(p) = target {
+            target = p.expression();
+        }
+        match target {
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+                self.expr_to(p.target(), this)?;
+                self.member(p.field(), this, v)?;
+            }
+            Expression::PropertyAccess(_) => return unsupported("class"),
+            e => {
+                self.expr_to(e, v)?;
+                self.undefined(this);
+            }
+        }
+        for link in o.chain() {
+            if link.shorted() {
+                self.asm.jump(Op::JumpNullish { a: v, to: 0 }, short);
+            }
+            match link.kind() {
+                OptionalOperationKind::SimplePropertyAccess { field } => {
+                    self.asm.emit(Op::Move { d: this, a: v });
+                    self.member(field, this, v)?;
+                }
+                OptionalOperationKind::PrivatePropertyAccess { .. } => return unsupported("class"),
+                OptionalOperationKind::Call { args } => {
+                    let top = self.top;
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                    self.top = top;
+                    self.undefined(this);
+                }
+            }
+        }
+        self.asm.emit(Op::Move { d, a: v });
+        self.asm.jump(Op::Jump { to: 0 }, end);
+        self.asm.bind(short);
+        self.undefined(d);
+        self.asm.bind(end);
+        Ok(())
+    }
+
+    fn array_literal(&mut self, a: &ArrayLiteral, d: u8) -> R {
+        self.asm.emit(Op::NewArray { d });
+        for element in a.as_ref() {
+            match element {
+                None => self.asm.emit(Op::PushHole { o: d }),
+                Some(Expression::Spread(_)) => return unsupported("spread"),
+                Some(e) => {
+                    let top = self.top;
+                    let v = self.expr(e)?;
+                    self.asm.emit(Op::Push { o: d, a: v });
+                    self.top = top;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn object_literal(&mut self, o: &ObjectLiteral, d: u8) -> R {
+        self.asm.emit(Op::NewObject { d });
+        for property in o.properties() {
+            let top = self.top;
+            match property {
+                PropertyDefinition::IdentifierReference(id) => {
+                    let a = self.read(id.sym(), None)?;
+                    let (name, fb) = (self.name(id.sym())?, self.asm.feedback()?);
+                    self.asm.emit(Op::DefineProp { o: d, name, a, fb });
+                }
+                PropertyDefinition::Property(PropertyName::Literal(id), e) if self.unit.text(id.sym()) == "__proto__" => {
+                    let a = self.expr(e)?;
+                    self.asm.emit(Op::SetProto { o: d, a });
+                }
+                PropertyDefinition::Property(PropertyName::Literal(id), e) => {
+                    let a = self.temp()?;
+                    self.expr_to(e, a)?;
+                    let (name, fb) = (self.name(id.sym())?, self.asm.feedback()?);
+                    self.asm.emit(Op::DefineProp { o: d, name, a, fb });
+                }
+                PropertyDefinition::Property(PropertyName::Computed(key), e) => {
+                    let (k, a) = (self.temp()?, self.temp()?);
+                    self.expr_to(key, k)?;
+                    self.asm.emit(Op::ToKey { d: k, a: k });
+                    self.expr_to(e, a)?;
+                    self.asm.emit(Op::DefineElem { o: d, k, a });
+                }
+                PropertyDefinition::MethodDefinition(m) => {
+                    if m.contains_direct_eval() {
+                        return unsupported("direct eval");
+                    }
+                    match m.kind() {
+                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
+                        MethodDefinitionKind::Generator => return unsupported("generator"),
+                        MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => return unsupported("async function"),
+                    }
+                    let (k, a) = (self.temp()?, self.temp()?);
+                    match m.name() {
+                        PropertyName::Literal(id) => {
+                            let name = self.name(id.sym())?;
+                            self.asm.emit(Op::LoadConst { d: k, k: name });
+                        }
+                        PropertyName::Computed(key) => {
+                            self.expr_to(key, k)?;
+                            self.asm.emit(Op::ToKey { d: k, a: k });
+                        }
+                    }
+                    self.closure(m.name().literal().map(|id| id.sym()), false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
+                    self.asm.emit(match m.kind() {
+                        MethodDefinitionKind::Get => Op::DefineGetter { o: d, k, a },
+                        MethodDefinitionKind::Set => Op::DefineSetter { o: d, k, a },
+                        _ => Op::DefineElem { o: d, k, a },
+                    });
+                }
+                PropertyDefinition::SpreadObject(_) => return unsupported("spread"),
+                PropertyDefinition::CoverInitializedName(..) => return unsupported("expression"),
+            }
+            self.top = top;
+        }
         Ok(())
     }
 
@@ -1488,6 +1797,25 @@ impl<'a> Body<'a, '_> {
         };
         self.asm.jump(op, target);
         Ok(())
+    }
+}
+
+/// The operator a compound assignment applies.
+fn compound(op: AssignOp) -> BinaryOp {
+    match op {
+        AssignOp::Add => BinaryOp::Arithmetic(ArithmeticOp::Add),
+        AssignOp::Sub => BinaryOp::Arithmetic(ArithmeticOp::Sub),
+        AssignOp::Mul => BinaryOp::Arithmetic(ArithmeticOp::Mul),
+        AssignOp::Div => BinaryOp::Arithmetic(ArithmeticOp::Div),
+        AssignOp::Mod => BinaryOp::Arithmetic(ArithmeticOp::Mod),
+        AssignOp::Exp => BinaryOp::Arithmetic(ArithmeticOp::Exp),
+        AssignOp::And => BinaryOp::Bitwise(BitwiseOp::And),
+        AssignOp::Or => BinaryOp::Bitwise(BitwiseOp::Or),
+        AssignOp::Xor => BinaryOp::Bitwise(BitwiseOp::Xor),
+        AssignOp::Shl => BinaryOp::Bitwise(BitwiseOp::Shl),
+        AssignOp::Shr => BinaryOp::Bitwise(BitwiseOp::Shr),
+        AssignOp::Ushr => BinaryOp::Bitwise(BitwiseOp::UShr),
+        AssignOp::Assign | AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => unreachable!("not arithmetic"),
     }
 }
 

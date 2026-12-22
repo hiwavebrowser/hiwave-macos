@@ -2,7 +2,10 @@
 //!
 //! An object's address is a number that is never used twice: each collection renumbers the live objects above every
 //! address given out before. Using a value the collector did not rewrite is therefore caught, not wrong.
-use crate::store::{Callable, ErrorKind, Kind, OutOfMemory, Store, Word};
+//!
+//! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
+//! heap's, and it is here to be right, not fast.
+use crate::store::{names, Attrs, Callable, Class, Key, Kind, OutOfMemory, Own, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -65,13 +68,52 @@ impl Word for Value {
     }
 }
 
-#[derive(Clone)]
+struct Prop {
+    key: Key,
+    attrs: Attrs,
+    /// The value, or the getter.
+    value: Value,
+    setter: Value,
+}
+
+enum Code {
+    None,
+    Script { code: u32, env: Value, this: Option<Value> },
+    Native(u32),
+}
+
+struct Obj {
+    proto: Value,
+    class: Class,
+    extensible: bool,
+    /// Indices from 0 with the attributes an assignment gives; a hole is a missing one.
+    elements: Vec<Value>,
+    /// Every other property, in the order added.
+    props: Vec<Prop>,
+    slots: Vec<Value>,
+    code: Code,
+    /// An array's `length` and whether it can be written.
+    length: u32,
+    length_writable: bool,
+}
+
 enum Object {
     String(Rc<[u16]>),
-    Function { code: u32, env: Value, this: Option<Value> },
-    Native(u32),
-    Error(ErrorKind, #[allow(dead_code)] Rc<str>),
     Env { outer: Value, slots: Box<[Value]> },
+    Obj(Box<Obj>),
+    /// Taken by the collector.
+    Moved,
+}
+
+/// A named property of the global object.
+struct Global {
+    atom: u32,
+    present: bool,
+    attrs: Attrs,
+    value: Value,
+    setter: Value,
+    /// When it was last added: the order `own_keys` gives.
+    stamp: u64,
 }
 
 #[derive(Default)]
@@ -79,9 +121,11 @@ struct Heap {
     objects: Vec<Object>,
     /// The address of `objects[0]`.
     base: u64,
-    pinned: Vec<Value>,
-    globals: Vec<Value>,
-    names: HashMap<Vec<u16>, u32>,
+    atoms: Vec<Value>,
+    atom_numbers: HashMap<Rc<[u16]>, u32>,
+    globals: Vec<Global>,
+    global_numbers: HashMap<u32, u32>,
+    stamp: u64,
     allocations: u64,
     collections: u64,
     /// Collect when there are this many objects.
@@ -99,13 +143,18 @@ pub struct Model {
 impl Model {
     /// `stress`: collect before every Nth allocation; 0 is only when the heap has grown.
     pub fn new(registers: usize, stress: u32) -> Self {
-        Model {
+        let model = Model {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
             pending: Cell::new(Value::undefined()),
             heap: RefCell::new(Heap { limit: 1 << 16, ..Heap::default() }),
             stress,
+        };
+        for (i, text) in names::TEXTS.iter().enumerate() {
+            let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
+            assert_eq!(atom as usize, i);
         }
+        model
     }
 
     pub fn collections(&self) -> u64 {
@@ -123,7 +172,7 @@ impl Model {
     fn collect(&self) {
         let mut heap = self.heap.borrow_mut();
         let heap = &mut *heap;
-        let old = std::mem::take(&mut heap.objects);
+        let mut old = std::mem::take(&mut heap.objects);
         let old_base = heap.base;
         heap.base += old.len() as u64;
         heap.collections += 1;
@@ -136,7 +185,7 @@ impl Model {
             }
             let i = index(v, old_base, old.len());
             let to = *moved[i].get_or_insert_with(|| {
-                new.push(old[i].clone());
+                new.push(std::mem::replace(&mut old[i], Object::Moved));
                 base + new.len() as u64 - 1
             });
             Value(v.0 & !PAYLOAD | to)
@@ -144,22 +193,34 @@ impl Model {
         for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
             cell.set(forward(cell.get(), &mut new));
         }
-        for v in heap.pinned.iter_mut().chain(&mut heap.globals) {
+        for v in &mut heap.atoms {
             *v = forward(*v, &mut new);
+        }
+        for g in &mut heap.globals {
+            g.value = forward(g.value, &mut new);
+            g.setter = forward(g.setter, &mut new);
         }
         let mut scanned = 0;
         while scanned < new.len() {
-            let mut object = new[scanned].clone();
+            let mut object = std::mem::replace(&mut new[scanned], Object::Moved);
             match &mut object {
-                Object::Function { env, this, .. } => {
-                    *env = forward(*env, &mut new);
-                    *this = this.map(|v| forward(v, &mut new));
-                }
                 Object::Env { outer, slots } => {
                     *outer = forward(*outer, &mut new);
                     slots.iter_mut().for_each(|v| *v = forward(*v, &mut new));
                 }
-                Object::String(_) | Object::Native(_) | Object::Error(..) => {}
+                Object::Obj(o) => {
+                    o.proto = forward(o.proto, &mut new);
+                    o.elements.iter_mut().chain(&mut o.slots).for_each(|v| *v = forward(*v, &mut new));
+                    for p in &mut o.props {
+                        p.value = forward(p.value, &mut new);
+                        p.setter = forward(p.setter, &mut new);
+                    }
+                    if let Code::Script { env, this, .. } = &mut o.code {
+                        *env = forward(*env, &mut new);
+                        *this = this.map(|v| forward(v, &mut new));
+                    }
+                }
+                Object::String(_) | Object::Moved => {}
             }
             new[scanned] = object;
             scanned += 1;
@@ -187,6 +248,20 @@ impl Model {
         heap.objects.push(object);
         Ok(tagged(tag, address))
     }
+
+    fn object(&self, proto: Value, class: Class, slots: u8, code: Code) -> Object {
+        Object::Obj(Box::new(Obj {
+            proto,
+            class,
+            extensible: true,
+            elements: Vec::new(),
+            props: Vec::new(),
+            slots: vec![Value::undefined(); slots.into()],
+            code,
+            length: 0,
+            length_writable: true,
+        }))
+    }
 }
 
 fn index(v: Value, base: u64, len: usize) -> usize {
@@ -202,11 +277,29 @@ impl Heap {
         &self.objects[index(v, self.base, self.objects.len())]
     }
 
+    fn obj(&self, v: Value) -> &Obj {
+        match self.object(v) {
+            Object::Obj(o) => o,
+            _ => panic!("not an object"),
+        }
+    }
+
+    fn obj_mut(&mut self, v: Value) -> &mut Obj {
+        let i = index(v, self.base, self.objects.len());
+        match &mut self.objects[i] {
+            Object::Obj(o) => o,
+            _ => panic!("not an object"),
+        }
+    }
+
     /// The environment `v` holds or stands for.
     fn env(&self, v: Value) -> Value {
         match v.kind() {
             Kind::Object => match self.object(v) {
-                Object::Function { env, .. } => *env,
+                Object::Obj(o) => match o.code {
+                    Code::Script { env, .. } => env,
+                    _ => panic!("not an environment"),
+                },
                 _ => v,
             },
             _ => v,
@@ -218,6 +311,65 @@ impl Heap {
             Object::Env { outer, .. } => *outer,
             _ => panic!("not an environment"),
         })
+    }
+
+    /// The global a named key of the global object is, if it has ever been asked for.
+    fn global_of(&self, object: &Obj, key: Key) -> Option<usize> {
+        match key {
+            Key::Name(atom) if object.class == Class::Global => Some(self.global_numbers.get(&atom).map_or(usize::MAX, |g| *g as usize)),
+            _ => None,
+        }
+    }
+
+    fn global_number(&mut self, atom: u32) -> u32 {
+        if let Some(&g) = self.global_numbers.get(&atom) {
+            return g;
+        }
+        let g = self.globals.len() as u32;
+        self.globals.push(Global { atom, present: false, attrs: Attrs::NONE, value: Value::hole(), setter: Value::undefined(), stamp: 0 });
+        self.global_numbers.insert(atom, g);
+        g
+    }
+
+    fn define(&mut self, object: Value, key: Key, attrs: Attrs, value: Value, setter: Value) {
+        if self.global_of(self.obj(object), key).is_some() {
+            let Key::Name(atom) = key else { unreachable!() };
+            let g = self.global_number(atom) as usize;
+            self.stamp += 1;
+            let stamp = self.stamp;
+            let g = &mut self.globals[g];
+            if !g.present {
+                g.stamp = stamp;
+            }
+            (g.present, g.attrs, g.value, g.setter) = (true, attrs, value, setter);
+            return;
+        }
+        let o = self.obj_mut(object);
+        if let Key::Index(i) = key {
+            let i = i as usize;
+            let listed = o.props.iter().any(|p| p.key == key);
+            if attrs == Attrs::DATA && !listed && i <= o.elements.len() {
+                if i == o.elements.len() {
+                    o.elements.push(value);
+                } else {
+                    o.elements[i] = value;
+                }
+                if o.class == Class::Array {
+                    o.length = o.length.max(i as u32 + 1);
+                }
+                return;
+            }
+            if i < o.elements.len() {
+                o.elements[i] = Value::hole();
+            }
+            if o.class == Class::Array {
+                o.length = o.length.max(i as u32 + 1);
+            }
+        }
+        match o.props.iter_mut().find(|p| p.key == key) {
+            Some(p) => (p.attrs, p.value, p.setter) = (attrs, value, setter),
+            None => o.props.push(Prop { key, attrs, value, setter }),
+        }
     }
 }
 
@@ -236,28 +388,12 @@ impl Store for Model {
         self.top.set(top);
     }
 
+    fn top(&self) -> usize {
+        self.top.get()
+    }
+
     fn new_string(&self, units: &[u16]) -> Result<Value, OutOfMemory> {
         self.alloc(STRING, |_| Object::String(units.into()))
-    }
-
-    fn new_function(&self, code: u32, env: &Cell<Value>, this: Option<&Cell<Value>>) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |h| Object::Function { code, env: h.env(env.get()), this: this.map(Cell::get) })
-    }
-
-    fn new_native(&self, native: u32) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |_| Object::Native(native))
-    }
-
-    fn new_error(&self, kind: ErrorKind, message: &str) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |_| Object::Error(kind, message.into()))
-    }
-
-    fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |h| Object::Env { outer: h.env(outer.get()), slots: vec![Value::hole(); slots.into()].into() })
-    }
-
-    fn copy_env(&self, env: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |h| h.object(env.get()).clone())
     }
 
     fn with_string<R>(&self, string: Value, f: impl FnOnce(&[u16]) -> R) -> R {
@@ -268,25 +404,31 @@ impl Store for Model {
         f(&units)
     }
 
-    fn callable(&self, object: Value) -> Option<Callable<Value>> {
-        if object.kind() != Kind::Object {
-            return None;
+    fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
+        if let Some(&atom) = self.heap.borrow().atom_numbers.get(units) {
+            return Ok(atom);
         }
-        match self.heap.borrow().object(object) {
-            Object::Function { code, this, .. } => Some(Callable::Script { code: *code, this: *this }),
-            Object::Native(n) => Some(Callable::Native(*n)),
-            _ => None,
-        }
+        let v = self.new_string(units)?;
+        let mut heap = self.heap.borrow_mut();
+        heap.atoms.push(v);
+        let atom = heap.atoms.len() as u32 - 1;
+        heap.atom_numbers.insert(units.into(), atom);
+        Ok(atom)
     }
 
-    fn error_name(&self, object: Value) -> Option<String> {
-        if object.kind() != Kind::Object {
-            return None;
-        }
-        match self.heap.borrow().object(object) {
-            Object::Error(kind, _) => Some(kind.name().to_owned()),
-            _ => None,
-        }
+    fn atom(&self, atom: u32) -> Value {
+        self.heap.borrow().atoms[atom as usize]
+    }
+
+    fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |h| Object::Env { outer: h.env(outer.get()), slots: vec![Value::hole(); slots.into()].into() })
+    }
+
+    fn copy_env(&self, env: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |h| match h.object(env.get()) {
+            Object::Env { outer, slots } => Object::Env { outer: *outer, slots: slots.clone() },
+            _ => panic!("not an environment"),
+        })
     }
 
     fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value {
@@ -307,35 +449,193 @@ impl Store for Model {
         }
     }
 
-    fn pin_string(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
-        let v = self.new_string(units)?;
-        let mut heap = self.heap.borrow_mut();
-        heap.pinned.push(v);
-        Ok(heap.pinned.len() as u32 - 1)
+    fn new_function(&self, code: u32, env: &Cell<Value>, this: Option<&Cell<Value>>, proto: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |h| {
+            self.object(proto.get(), Class::Function, 0, Code::Script { code, env: h.env(env.get()), this: this.map(Cell::get) })
+        })
     }
 
-    fn pinned(&self, string: u32) -> Value {
-        self.heap.borrow().pinned[string as usize]
+    fn new_native(&self, native: u32, proto: &Cell<Value>, slots: u8) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |_| self.object(proto.get(), Class::Function, slots, Code::Native(native)))
     }
 
-    fn global(&self, name: &[u16]) -> u32 {
-        let mut heap = self.heap.borrow_mut();
-        let heap = &mut *heap;
-        if let Some(&g) = heap.names.get(name) {
-            return g;
+    fn callable(&self, object: Value) -> Option<Callable<Value>> {
+        if object.kind() != Kind::Object {
+            return None;
         }
-        let g = heap.globals.len() as u32;
-        heap.globals.push(Value::hole());
-        heap.names.insert(name.to_vec(), g);
-        g
+        match self.heap.borrow().object(object) {
+            Object::Obj(o) => match o.code {
+                Code::Script { code, this, .. } => Some(Callable::Script { code, this }),
+                Code::Native(n) => Some(Callable::Native(n)),
+                Code::None => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn new_object(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |_| self.object(proto.get(), class, slots, Code::None))
+    }
+
+    fn class(&self, object: Value) -> Class {
+        self.heap.borrow().obj(object).class
+    }
+
+    fn slot(&self, object: Value, slot: u8) -> Value {
+        self.heap.borrow().obj(object).slots[usize::from(slot)]
+    }
+
+    fn set_slot(&self, object: Value, slot: u8, value: Value) {
+        self.heap.borrow_mut().obj_mut(object).slots[usize::from(slot)] = value;
+    }
+
+    fn proto(&self, object: Value) -> Value {
+        self.heap.borrow().obj(object).proto
+    }
+
+    fn set_proto(&self, object: Value, proto: Value) {
+        self.heap.borrow_mut().obj_mut(object).proto = proto;
+    }
+
+    fn extensible(&self, object: Value) -> bool {
+        self.heap.borrow().obj(object).extensible
+    }
+
+    fn prevent_extensions(&self, object: Value) {
+        self.heap.borrow_mut().obj_mut(object).extensible = false;
+    }
+
+    fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
+        let heap = self.heap.borrow();
+        let o = heap.obj(object);
+        if let Some(g) = heap.global_of(o, key) {
+            let g = heap.globals.get(g).filter(|g| g.present)?;
+            return Some(Own { attrs: g.attrs, value: g.value, setter: g.setter });
+        }
+        if o.class == Class::Array && key == names::LENGTH {
+            let attrs = if o.length_writable { Attrs::WRITABLE } else { Attrs::NONE };
+            return Some(Own { attrs, value: Value::number(o.length.into()), setter: Value::undefined() });
+        }
+        if let Key::Index(i) = key {
+            if let Some(&value) = o.elements.get(i as usize).filter(|v| v.kind() != Kind::Hole) {
+                return Some(Own { attrs: Attrs::DATA, value, setter: Value::undefined() });
+            }
+        }
+        o.props.iter().find(|p| p.key == key).map(|p| Own { attrs: p.attrs, value: p.value, setter: p.setter })
+    }
+
+    fn define_data(&self, object: &Cell<Value>, key: Key, attrs: Attrs, value: &Cell<Value>) -> Result<(), OutOfMemory> {
+        debug_assert!(!attrs.accessor());
+        self.heap.borrow_mut().define(object.get(), key, attrs, value.get(), Value::undefined());
+        Ok(())
+    }
+
+    fn define_accessor(&self, object: &Cell<Value>, key: Key, attrs: Attrs, getter: &Cell<Value>, setter: &Cell<Value>) -> Result<(), OutOfMemory> {
+        debug_assert!(attrs.accessor());
+        self.heap.borrow_mut().define(object.get(), key, attrs, getter.get(), setter.get());
+        Ok(())
+    }
+
+    fn put(&self, object: Value, key: Key, value: Value) {
+        let mut heap = self.heap.borrow_mut();
+        if let Some(g) = heap.global_of(heap.obj(object), key) {
+            heap.globals[g].value = value;
+            return;
+        }
+        let o = heap.obj_mut(object);
+        if let Key::Index(i) = key {
+            if let Some(slot) = o.elements.get_mut(i as usize).filter(|v| v.kind() != Kind::Hole) {
+                *slot = value;
+                return;
+            }
+        }
+        o.props.iter_mut().find(|p| p.key == key).expect("put is for a property the object has").value = value;
+    }
+
+    fn remove(&self, object: Value, key: Key) {
+        let mut heap = self.heap.borrow_mut();
+        if let Some(g) = heap.global_of(heap.obj(object), key) {
+            if let Some(g) = heap.globals.get_mut(g) {
+                (g.present, g.value, g.setter) = (false, Value::hole(), Value::undefined());
+            }
+            return;
+        }
+        let o = heap.obj_mut(object);
+        if let Key::Index(i) = key {
+            if let Some(slot) = o.elements.get_mut(i as usize) {
+                *slot = Value::hole();
+                while o.elements.last().is_some_and(|v| v.kind() == Kind::Hole) {
+                    o.elements.pop();
+                }
+            }
+        }
+        o.props.retain(|p| p.key != key);
+    }
+
+    fn own_keys(&self, object: Value, out: &mut Vec<Key>) {
+        let heap = self.heap.borrow();
+        let o = heap.obj(object);
+        let start = out.len();
+        out.extend(o.elements.iter().enumerate().filter(|(_, v)| v.kind() != Kind::Hole).map(|(i, _)| Key::Index(i as u32)));
+        out.extend(o.props.iter().map(|p| p.key).filter(|k| matches!(k, Key::Index(_))));
+        out[start..].sort_unstable();
+        if o.class == Class::Array {
+            out.push(names::LENGTH);
+        }
+        if o.class == Class::Global {
+            let mut globals: Vec<&Global> = heap.globals.iter().filter(|g| g.present).collect();
+            globals.sort_unstable_by_key(|g| g.stamp);
+            out.extend(globals.into_iter().map(|g| Key::Name(g.atom)));
+        }
+        out.extend(o.props.iter().map(|p| p.key).filter(|k| matches!(k, Key::Name(_))));
+        out.extend(o.props.iter().map(|p| p.key).filter(|k| matches!(k, Key::Symbol(_))));
+    }
+
+    fn length(&self, array: Value) -> u32 {
+        self.heap.borrow().obj(array).length
+    }
+
+    fn set_length(&self, array: Value, length: u32) {
+        let mut heap = self.heap.borrow_mut();
+        let o = heap.obj_mut(array);
+        o.length = length;
+        o.elements.truncate(length as usize);
+        o.props.retain(|p| !matches!(p.key, Key::Index(i) if i >= length));
+        while o.elements.last().is_some_and(|v| v.kind() == Kind::Hole) {
+            o.elements.pop();
+        }
+    }
+
+    fn length_writable(&self, array: Value) -> bool {
+        self.heap.borrow().obj(array).length_writable
+    }
+
+    fn freeze_length(&self, array: Value) {
+        self.heap.borrow_mut().obj_mut(array).length_writable = false;
+    }
+
+    fn global(&self, atom: u32) -> u32 {
+        self.heap.borrow_mut().global_number(atom)
     }
 
     fn global_get(&self, global: u32) -> Value {
-        self.heap.borrow().globals[global as usize]
+        let heap = self.heap.borrow();
+        let g = &heap.globals[global as usize];
+        if g.present && !g.attrs.accessor() {
+            g.value
+        } else {
+            Value::hole()
+        }
     }
 
-    fn global_set(&self, global: u32, value: Value) {
-        self.heap.borrow_mut().globals[global as usize] = value;
+    fn global_put(&self, global: u32, value: Value) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let g = &mut heap.globals[global as usize];
+        let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
+        if plain {
+            g.value = value;
+        }
+        plain
     }
 
     fn set_pending(&self, value: Value) {

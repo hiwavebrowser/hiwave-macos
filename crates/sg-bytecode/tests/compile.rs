@@ -52,6 +52,6 @@ fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
-    assert_eq!(error("({})"), CompileError::Unsupported("object literal"));
+    assert_eq!(error("class A {}"), CompileError::Unsupported("class"));
     assert_eq!(error("function f() { return arguments; }"), CompileError::Unsupported("arguments"));
 }

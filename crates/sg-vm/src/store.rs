@@ -1,4 +1,4 @@
-//! What the interpreter asks of values and of the heap.
+//! What the interpreter asks of values, of the heap and of the object model.
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,18 @@ pub trait Word: Copy {
             Self::from_f64(d)
         }
     }
+
+    fn is_object(self) -> bool {
+        self.kind() == Kind::Object
+    }
+
+    fn is_undefined(self) -> bool {
+        self.kind() == Kind::Undefined
+    }
+
+    fn is_nullish(self) -> bool {
+        matches!(self.kind(), Kind::Undefined | Kind::Null)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,19 +57,139 @@ pub struct OutOfMemory;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
+    Error,
     Type,
     Reference,
     Range,
+    Syntax,
+    Eval,
+    Uri,
 }
 
 impl ErrorKind {
+    pub const ALL: [ErrorKind; 7] =
+        [ErrorKind::Error, ErrorKind::Type, ErrorKind::Reference, ErrorKind::Range, ErrorKind::Syntax, ErrorKind::Eval, ErrorKind::Uri];
+
     pub fn name(self) -> &'static str {
         match self {
+            ErrorKind::Error => "Error",
             ErrorKind::Type => "TypeError",
             ErrorKind::Reference => "ReferenceError",
             ErrorKind::Range => "RangeError",
+            ErrorKind::Syntax => "SyntaxError",
+            ErrorKind::Eval => "EvalError",
+            ErrorKind::Uri => "URIError",
         }
     }
+}
+
+/// What names a property: an array index (below 2^32 - 1), an interned string that is not one, or a symbol. Compared
+/// by its bits; a collection never changes it. The shape of SG2's `PropertyKey`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Key {
+    Index(u32),
+    /// The string's number from [`Store::intern`].
+    Name(u32),
+    /// The symbol's number from [`Store::symbol_key`].
+    Symbol(u32),
+}
+
+impl Key {
+    /// The key a string names: an index when it is the decimal form of one.
+    pub fn of_units(units: &[u16], intern: impl FnOnce(&[u16]) -> Result<u32, OutOfMemory>) -> Result<Key, OutOfMemory> {
+        match index_of(units) {
+            Some(i) => Ok(Key::Index(i)),
+            None => intern(units).map(Key::Name),
+        }
+    }
+}
+
+/// The array index `units` is the canonical decimal form of.
+pub fn index_of(units: &[u16]) -> Option<u32> {
+    let digit = |u: u16| u.checked_sub(48).filter(|d| *d < 10).map(u64::from);
+    match units {
+        [] => None,
+        [one] => digit(*one).map(|d| d as u32),
+        [first, ..] if units.len() <= 10 && *first != 48 => {
+            let n = units.iter().try_fold(0u64, |n, u| Some(n * 10 + digit(*u)?))?;
+            u32::try_from(n).ok().filter(|i| *i != u32::MAX)
+        }
+        _ => None,
+    }
+}
+
+/// A property's attributes, as SG2 keeps them in a shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attrs(pub u8);
+
+impl Attrs {
+    pub const NONE: Attrs = Attrs(0);
+    pub const WRITABLE: Attrs = Attrs(1);
+    pub const ENUMERABLE: Attrs = Attrs(2);
+    pub const CONFIGURABLE: Attrs = Attrs(4);
+    /// The property is a getter and setter pair.
+    pub const ACCESSOR: Attrs = Attrs(8);
+    /// What an assignment or an object literal makes.
+    pub const DATA: Attrs = Attrs(7);
+    /// What a built-in method is: writable and configurable, not enumerable.
+    pub const HIDDEN: Attrs = Attrs(5);
+
+    pub const fn has(self, other: Attrs) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn with(self, other: Attrs) -> Attrs {
+        Attrs(self.0 | other.0)
+    }
+
+    pub const fn without(self, other: Attrs) -> Attrs {
+        Attrs(self.0 & !other.0)
+    }
+
+    pub const fn writable(self) -> bool {
+        self.has(Attrs::WRITABLE)
+    }
+
+    pub const fn enumerable(self) -> bool {
+        self.has(Attrs::ENUMERABLE)
+    }
+
+    pub const fn configurable(self) -> bool {
+        self.has(Attrs::CONFIGURABLE)
+    }
+
+    pub const fn accessor(self) -> bool {
+        self.has(Attrs::ACCESSOR)
+    }
+}
+
+/// An own property: a data property's value, or an accessor's getter in `value` and its setter (either may be
+/// `undefined`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Own<V> {
+    pub attrs: Attrs,
+    pub value: V,
+    pub setter: V,
+}
+
+/// What sort of object it is: what its internal slots mean and which exotic behaviour it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Class {
+    Ordinary,
+    /// Has a `length` that follows its indices.
+    Array,
+    Function,
+    Error,
+    /// The wrappers: slot 0 is the primitive.
+    Boolean,
+    Number,
+    String,
+    Symbol,
+    BigInt,
+    Arguments,
+    /// The global object: its named properties are the globals.
+    Global,
 }
 
 /// What calling an object runs.
@@ -66,6 +198,53 @@ pub enum Callable<V> {
     /// Function `code` of the program. An arrow function brings the `this` it was created with.
     Script { code: u32, this: Option<V> },
     Native(u32),
+}
+
+macro_rules! names {
+    ($($id:ident = $text:literal,)*) => {
+        /// The property names the engine itself uses. Every store interns them first, in this order, so these are
+        /// their keys in every heap.
+        pub mod names {
+            use super::Key;
+            #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+            enum Number { $($id),* }
+            $(pub const $id: Key = Key::Name(Number::$id as u32);)*
+            pub const TEXTS: &[&str] = &[$($text),*];
+        }
+    };
+}
+
+names! {
+    LENGTH = "length",
+    PROTOTYPE = "prototype",
+    CONSTRUCTOR = "constructor",
+    NAME = "name",
+    MESSAGE = "message",
+    TO_STRING = "toString",
+    VALUE_OF = "valueOf",
+    GET = "get",
+    SET = "set",
+    VALUE = "value",
+    WRITABLE = "writable",
+    ENUMERABLE = "enumerable",
+    CONFIGURABLE = "configurable",
+    EMPTY = "",
+    UNDEFINED = "undefined",
+    NAN = "NaN",
+    INFINITY = "Infinity",
+    GLOBAL_THIS = "globalThis",
+    PRINT = "print",
+    CALLEE = "callee",
+    DONE = "done",
+    NEXT = "next",
+    RETURN = "return",
+    THROW = "throw",
+    PROTO = "__proto__",
+    STACK = "stack",
+    CAUSE = "cause",
+    INDEX = "index",
+    INPUT = "input",
+    JOIN = "join",
 }
 
 /// The heap and object model as the interpreter sees them.
@@ -79,32 +258,63 @@ pub trait Store {
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
     fn set_top(&self, top: usize);
+    fn top(&self) -> usize;
 
     fn new_string(&self, units: &[u16]) -> Result<Self::V, OutOfMemory>;
-    /// `env` holds an environment, or a function that stands for the one it closed over.
-    fn new_function(&self, code: u32, env: &Cell<Self::V>, this: Option<&Cell<Self::V>>) -> Result<Self::V, OutOfMemory>;
-    fn new_native(&self, native: u32) -> Result<Self::V, OutOfMemory>;
-    fn new_error(&self, kind: ErrorKind, message: &str) -> Result<Self::V, OutOfMemory>;
-    /// `slots` holes inside `outer` (as `env` above).
-    fn new_env(&self, outer: &Cell<Self::V>, slots: u16) -> Result<Self::V, OutOfMemory>;
-    fn copy_env(&self, env: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
-
     /// Reads a string's code units.
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
-    fn callable(&self, object: Self::V) -> Option<Callable<Self::V>>;
-    /// The `name` of an error object.
-    fn error_name(&self, object: Self::V) -> Option<String>;
+    /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
+    /// index may be interned, but it is never a [`Key::Name`].
+    fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
+    /// The string with this number.
+    fn atom(&self, atom: u32) -> Self::V;
+
+    /// `slots` holes inside `outer`: an environment, or a function that stands for the one it closed over.
+    fn new_env(&self, outer: &Cell<Self::V>, slots: u16) -> Result<Self::V, OutOfMemory>;
+    fn copy_env(&self, env: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     fn env_get(&self, env: Self::V, depth: u8, slot: u16) -> Self::V;
     fn env_set(&self, env: Self::V, depth: u8, slot: u16, value: Self::V);
 
-    /// Keeps a string for good (a constant of loaded code) and returns its number.
-    fn pin_string(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
-    fn pinned(&self, string: u32) -> Self::V;
+    /// A function object with no properties. `env` as for [`Store::new_env`].
+    fn new_function(&self, code: u32, env: &Cell<Self::V>, this: Option<&Cell<Self::V>>, proto: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// A function object that runs native code, with `slots` internal slots of `undefined`.
+    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory>;
+    fn callable(&self, object: Self::V) -> Option<Callable<Self::V>>;
 
-    /// The number of the global called `name`; its value is the hole until something defines it.
-    fn global(&self, name: &[u16]) -> u32;
+    /// An object with no properties and `slots` internal slots of `undefined`. `proto` holds an object or `null`.
+    fn new_object(&self, proto: &Cell<Self::V>, class: Class, slots: u8) -> Result<Self::V, OutOfMemory>;
+    fn class(&self, object: Self::V) -> Class;
+    fn slot(&self, object: Self::V, slot: u8) -> Self::V;
+    fn set_slot(&self, object: Self::V, slot: u8, value: Self::V);
+    /// An object or `null`.
+    fn proto(&self, object: Self::V) -> Self::V;
+    fn set_proto(&self, object: Self::V, proto: Self::V);
+    fn extensible(&self, object: Self::V) -> bool;
+    fn prevent_extensions(&self, object: Self::V);
+    /// The own property as stored. An array's `length` is one; what a string wrapper adds is the caller's business.
+    fn own(&self, object: Self::V, key: Key) -> Option<Own<Self::V>>;
+    /// Adds a data property or replaces whatever the key held, whatever the object's state: the caller has checked.
+    fn define_data(&self, object: &Cell<Self::V>, key: Key, attrs: Attrs, value: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// As `define_data`, for a getter and setter (`attrs` has `ACCESSOR`).
+    fn define_accessor(&self, object: &Cell<Self::V>, key: Key, attrs: Attrs, getter: &Cell<Self::V>, setter: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// Changes the value of a data property the object has.
+    fn put(&self, object: Self::V, key: Key, value: Self::V);
+    fn remove(&self, object: Self::V, key: Key);
+    /// Indices in order, then names and then symbols, each as they were added.
+    fn own_keys(&self, object: Self::V, out: &mut Vec<Key>);
+    /// An array's `length`.
+    fn length(&self, array: Self::V) -> u32;
+    /// Sets it, and forgets every index at or above it.
+    fn set_length(&self, array: Self::V, length: u32);
+    fn length_writable(&self, array: Self::V) -> bool;
+    fn freeze_length(&self, array: Self::V);
+
+    /// The number of the global named by this interned string; its value is the hole until something defines it.
+    fn global(&self, atom: u32) -> u32;
+    /// The value, or the hole when the global is missing or is not a plain data property.
     fn global_get(&self, global: u32) -> Self::V;
-    fn global_set(&self, global: u32, value: Self::V);
+    /// Stores into a global that exists as a writable data property; `false` otherwise, and nothing is stored.
+    fn global_put(&self, global: u32, value: Self::V) -> bool;
 
     /// The exception on its way to a handler.
     fn set_pending(&self, value: Self::V);

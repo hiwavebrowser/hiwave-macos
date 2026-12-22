@@ -1,0 +1,819 @@
+//! What the language's operations mean on objects: the internal methods, the conversions that can run a program's
+//! code, and the operators' slow paths.
+//!
+//! Arguments that must survive a call into the program are registers (`&Cell`). A plain value is used at once, or
+//! rooted first.
+use crate::interp::{intrinsic, primitive_number, primitive_units, Failure, Halt, Hint, Relation, Vm, RESERVE};
+use crate::scope::Scope;
+use crate::store::{index_of, names, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
+use std::cell::Cell;
+
+type R<T> = Result<T, Halt>;
+
+/// The fields of a property descriptor that are present.
+#[derive(Clone, Copy)]
+pub(crate) struct Descriptor<'a, V> {
+    pub(crate) value: Option<&'a Cell<V>>,
+    pub(crate) getter: Option<&'a Cell<V>>,
+    pub(crate) setter: Option<&'a Cell<V>>,
+    pub(crate) writable: Option<bool>,
+    pub(crate) enumerable: Option<bool>,
+    pub(crate) configurable: Option<bool>,
+}
+
+impl<V> Descriptor<'_, V> {
+    fn is_accessor(&self) -> bool {
+        self.getter.is_some() || self.setter.is_some()
+    }
+
+    fn is_data(&self) -> bool {
+        self.value.is_some() || self.writable.is_some()
+    }
+}
+
+impl<S: Store> Vm<S> {
+    fn registers(&self) -> &[Cell<S::V>] {
+        self.store.registers()
+    }
+
+    /// Takes the pending exception and says what it calls itself: its `name`, when it is an object that is not a
+    /// function and the name is a string.
+    pub fn thrown_name(&self) -> Option<String> {
+        let cx = Scope::open(self);
+        let thrown = cx.root(self.store.take_pending()).ok()?;
+        if !cx.is_object(thrown) || cx.is_callable(thrown) {
+            return None;
+        }
+        match cx.get(thrown, names::NAME) {
+            Ok(name) if cx.is_string(name) => Some(String::from_utf16_lossy(&cx.units(name))),
+            Ok(_) => None,
+            Err(_) => {
+                self.store.take_pending();
+                None
+            }
+        }
+    }
+
+    // ---- calls ----
+
+    /// `Call(function, this, args)`. `function` is used at once.
+    pub(crate) fn call(&self, function: S::V, this: &Cell<S::V>, args: &[&Cell<S::V>]) -> R<S::V> {
+        let registers = self.registers();
+        let base = self.store.top();
+        if base + 2 + args.len() + 4 * RESERVE > registers.len() {
+            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        registers[base].set(function);
+        registers[base + 1].set(this.get());
+        for (i, a) in args.iter().enumerate() {
+            registers[base + 2 + i].set(a.get());
+        }
+        self.store.set_top(base + 2 + args.len());
+        let result = self.call_window(base, args.len(), false);
+        self.store.set_top(base);
+        result
+    }
+
+    // ---- own properties ----
+
+    /// The code unit a string wrapper has at an index key.
+    fn string_unit(&self, object: S::V, key: Key) -> Option<u16> {
+        let Key::Index(i) = key else { return None };
+        self.store.with_string(self.store.slot(object, 0), |s| s.get(i as usize).copied())
+    }
+
+    /// `[[GetOwnProperty]]` without what must be made: a string wrapper's characters are the caller's to add.
+    fn own_stored(&self, object: S::V, key: Key) -> Option<Own<S::V>> {
+        if self.store.class(object) == Class::String && key == names::LENGTH {
+            let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
+            return Some(Own { attrs: Attrs::NONE, value: S::V::number(length as f64), setter: S::V::undefined() });
+        }
+        self.store.own(object, key)
+    }
+
+    fn is_string_index(&self, object: S::V, key: Key) -> bool {
+        self.store.class(object) == Class::String && self.string_unit(object, key).is_some()
+    }
+
+    /// `[[GetOwnProperty]]`. May allocate (a string wrapper's character), so the object is a register.
+    pub(crate) fn own_property(&self, object: &Cell<S::V>, key: Key) -> R<Option<Own<S::V>>> {
+        let o = object.get();
+        if self.store.class(o) == Class::String {
+            if let Some(unit) = self.string_unit(o, key) {
+                let value = self.store.new_string(&[unit]).map_err(OutOfMemory::halt)?;
+                return Ok(Some(Own { attrs: Attrs::ENUMERABLE, value, setter: S::V::undefined() }));
+            }
+        }
+        Ok(self.own_stored(o, key))
+    }
+
+    /// `[[OwnPropertyKeys]]`.
+    pub(crate) fn own_keys(&self, object: &Cell<S::V>) -> R<Vec<Key>> {
+        let o = object.get();
+        let mut keys = Vec::new();
+        if self.store.class(o) == Class::String {
+            let length = self.store.with_string(self.store.slot(o, 0), <[u16]>::len);
+            keys.extend((0..length as u32).map(Key::Index));
+            let mut stored = Vec::new();
+            self.store.own_keys(o, &mut stored);
+            let indices = stored.iter().take_while(|k| matches!(k, Key::Index(_))).count();
+            keys.extend(&stored[..indices]);
+            keys.push(names::LENGTH);
+            keys.extend(&stored[indices..]);
+        } else {
+            self.store.own_keys(o, &mut keys);
+        }
+        Ok(keys)
+    }
+
+    // ---- get ----
+
+    /// `[[Get]]` from `object` and its prototypes, with `receiver` as the `this` of a getter.
+    pub(crate) fn get_from(&self, object: S::V, key: Key, receiver: &Cell<S::V>) -> R<S::V> {
+        let mut o = object;
+        loop {
+            if self.store.class(o) == Class::String {
+                if let Some(unit) = self.string_unit(o, key) {
+                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                }
+            }
+            match self.own_stored(o, key) {
+                Some(p) if !p.attrs.accessor() => return Ok(p.value),
+                Some(p) if p.value.is_undefined() => return Ok(S::V::undefined()),
+                Some(p) => return self.call(p.value, receiver, &[]),
+                None => {
+                    o = self.store.proto(o);
+                    if !o.is_object() {
+                        return Ok(S::V::undefined());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The prototype a primitive's properties come from.
+    fn primitive_proto(&self, kind: Kind) -> Option<usize> {
+        Some(match kind {
+            Kind::String => intrinsic::STRING_PROTO,
+            Kind::Int32 | Kind::Double => intrinsic::NUMBER_PROTO,
+            Kind::Bool => intrinsic::BOOLEAN_PROTO,
+            Kind::Symbol => intrinsic::SYMBOL_PROTO,
+            Kind::BigInt => intrinsic::BIGINT_PROTO,
+            Kind::Object | Kind::Undefined | Kind::Null | Kind::Hole => return None,
+        })
+    }
+
+    /// `GetV`: a property of any value.
+    #[inline(never)]
+    pub(crate) fn get(&self, base: &Cell<S::V>, key: Key) -> R<S::V> {
+        let v = base.get();
+        if v.is_object() {
+            return self.get_from(v, key, base);
+        }
+        if v.kind() == Kind::String {
+            if key == names::LENGTH {
+                return Ok(S::V::number(self.store.with_string(v, <[u16]>::len) as f64));
+            }
+            if let Key::Index(i) = key {
+                if let Some(unit) = self.store.with_string(v, |s| s.get(i as usize).copied()) {
+                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                }
+            }
+        }
+        match self.primitive_proto(v.kind()) {
+            Some(proto) => self.get_from(self.registers()[proto].get(), key, base),
+            None => Err(self.error(ErrorKind::Type, &format!("Cannot read properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
+        }
+    }
+
+    /// `o[k]`: the object is checked before the key is converted.
+    #[inline(never)]
+    pub(crate) fn get_element(&self, base: &Cell<S::V>, key: &Cell<S::V>) -> R<S::V> {
+        if base.get().is_nullish() {
+            return Err(self.error(ErrorKind::Type, &format!("Cannot read properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+        }
+        let key = self.to_key(key)?;
+        self.get(base, key)
+    }
+
+    // ---- has ----
+
+    /// `[[HasProperty]]`.
+    #[inline(never)]
+    pub(crate) fn has(&self, object: S::V, key: Key) -> R<bool> {
+        let mut o = object;
+        loop {
+            if self.is_string_index(o, key) || self.own_stored(o, key).is_some() {
+                return Ok(true);
+            }
+            o = self.store.proto(o);
+            if !o.is_object() {
+                return Ok(false);
+            }
+        }
+    }
+
+    // ---- set ----
+
+    /// `[[Set]]` on an object: `false` when the assignment cannot be made.
+    pub(crate) fn set(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, receiver: &Cell<S::V>) -> R<bool> {
+        let mut o = object.get();
+        let own = o.bits() == receiver.get().bits();
+        let mut first = true;
+        loop {
+            if self.is_string_index(o, key) {
+                return Ok(false);
+            }
+            match self.own_stored(o, key) {
+                Some(p) if p.attrs.accessor() => {
+                    if p.setter.is_undefined() {
+                        return Ok(false);
+                    }
+                    self.call(p.setter, receiver, &[value])?;
+                    return Ok(true);
+                }
+                Some(p) if !p.attrs.writable() => return Ok(false),
+                Some(_) if own && first => return self.put_own(receiver, key, value),
+                Some(_) => break,
+                None => {
+                    o = self.store.proto(o);
+                    first = false;
+                    if !o.is_object() {
+                        break;
+                    }
+                }
+            }
+        }
+        // A writable data property up the chain, or none: the receiver gets its own.
+        let r = receiver.get();
+        if !r.is_object() {
+            return Ok(false);
+        }
+        if self.is_string_index(r, key) {
+            return Ok(false);
+        }
+        match self.own_stored(r, key) {
+            Some(p) if p.attrs.accessor() || !p.attrs.writable() => Ok(false),
+            Some(_) => self.put_own(receiver, key, value),
+            None => self.create_data(receiver, key, value),
+        }
+    }
+
+    /// Stores into a writable data property the object has.
+    fn put_own(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> R<bool> {
+        let o = object.get();
+        if self.store.class(o) == Class::Array && key == names::LENGTH {
+            return self.set_array_length(object, value);
+        }
+        self.store.put(o, key, value.get());
+        Ok(true)
+    }
+
+    /// `CreateDataProperty`: a new own property as an assignment makes it.
+    pub(crate) fn create_data(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> R<bool> {
+        let o = object.get();
+        if self.is_string_index(o, key) {
+            return Ok(false);
+        }
+        match self.own_stored(o, key) {
+            Some(p) if !p.attrs.configurable() => return Ok(false),
+            Some(_) => {}
+            None if !self.store.extensible(o) => return Ok(false),
+            None => {}
+        }
+        if self.store.class(o) == Class::Array {
+            if key == names::LENGTH {
+                return Ok(false);
+            }
+            if let Key::Index(i) = key {
+                if i >= self.store.length(o) && !self.store.length_writable(o) {
+                    return Ok(false);
+                }
+            }
+        }
+        self.store.define_data(object, key, Attrs::DATA, value).map_err(OutOfMemory::halt)?;
+        Ok(true)
+    }
+
+    /// An array's `length = value`.
+    fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
+        let number = match primitive_number(&self.store, value.get()) {
+            Some(d) => d,
+            None => self.to_number(value)?,
+        };
+        let length = number as u32;
+        if f64::from(length) != number {
+            return Err(self.error(ErrorKind::Range, "Invalid array length"));
+        }
+        let a = array.get();
+        if length == self.store.length(a) {
+            return Ok(true);
+        }
+        if !self.store.length_writable(a) {
+            return Ok(false);
+        }
+        // Elements go from the top down, and the first that cannot be deleted stops it.
+        let mut keys = Vec::new();
+        self.store.own_keys(a, &mut keys);
+        let mut stop = length;
+        for key in keys.iter().rev() {
+            let Key::Index(i) = *key else { continue };
+            if i < length {
+                break;
+            }
+            if self.store.own(a, *key).is_some_and(|p| !p.attrs.configurable()) {
+                stop = i + 1;
+                break;
+            }
+        }
+        self.store.set_length(a, stop);
+        Ok(stop == length)
+    }
+
+    /// An assignment to a property of any value. In strict code one that cannot be made throws.
+    #[inline(never)]
+    pub(crate) fn assign(&self, base: &Cell<S::V>, key: Key, value: &Cell<S::V>, strict: bool) -> R<()> {
+        let v = base.get();
+        let done = if v.is_object() {
+            self.set(base, key, value, base)?
+        } else {
+            match self.primitive_proto(v.kind()) {
+                None => {
+                    return Err(self.error(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" })));
+                }
+                Some(proto) => {
+                    let own = v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len())));
+                    !own && self.set(&self.registers()[proto], key, value, base)?
+                }
+            }
+        };
+        if !done && strict {
+            return Err(self.error(ErrorKind::Type, "Cannot assign to a read-only property"));
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(crate) fn set_element(&self, base: &Cell<S::V>, key: &Cell<S::V>, value: &Cell<S::V>, strict: bool) -> R<()> {
+        if base.get().is_nullish() {
+            return Err(self.error(ErrorKind::Type, &format!("Cannot set properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+        }
+        let key = self.to_key(key)?;
+        self.assign(base, key, value, strict)
+    }
+
+    // ---- delete ----
+
+    /// `[[Delete]]`.
+    pub(crate) fn delete(&self, object: &Cell<S::V>, key: Key) -> R<bool> {
+        let o = object.get();
+        if self.is_string_index(o, key) {
+            return Ok(false);
+        }
+        match self.own_stored(o, key) {
+            None => Ok(true),
+            Some(p) if !p.attrs.configurable() => Ok(false),
+            Some(_) => {
+                self.store.remove(o, key);
+                Ok(true)
+            }
+        }
+    }
+
+    /// The `delete` operator on any value.
+    #[inline(never)]
+    pub(crate) fn delete_from(&self, base: &Cell<S::V>, key: Key, strict: bool) -> R<bool> {
+        let v = base.get();
+        let done = if v.is_object() {
+            self.delete(base, key)?
+        } else if v.is_nullish() {
+            return Err(self.error(ErrorKind::Type, "Cannot convert undefined or null to object"));
+        } else {
+            // A primitive's own properties are a string's length and characters.
+            !(v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len()))))
+        };
+        if !done && strict {
+            return Err(self.error(ErrorKind::Type, "Cannot delete a property that is not configurable"));
+        }
+        Ok(done)
+    }
+
+    // ---- define ----
+
+    /// A literal's getter or setter: the other half of an accessor already there is kept.
+    #[inline(never)]
+    pub(crate) fn define_half(&self, object: &Cell<S::V>, key: Key, function: &Cell<S::V>, getter: bool) -> R<()> {
+        let cx = Scope::open(self);
+        let other = match self.store.own(object.get(), key) {
+            Some(p) if p.attrs.accessor() => cx.root(if getter { p.setter } else { p.value })?,
+            _ => cx.undefined(),
+        };
+        let other = cx.cell(other)?;
+        let (get, set) = if getter { (function, other) } else { (other, function) };
+        let attrs = Attrs::ACCESSOR.with(Attrs::ENUMERABLE).with(Attrs::CONFIGURABLE);
+        self.store.define_accessor(object, key, attrs, get, set).map_err(OutOfMemory::halt)
+    }
+
+    /// `[[DefineOwnProperty]]`: `ValidateAndApplyPropertyDescriptor`, with what arrays add.
+    pub(crate) fn define_own(&self, object: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        let o = object.get();
+        let class = self.store.class(o);
+        if class == Class::Array && key == names::LENGTH {
+            return self.define_array_length(object, desc);
+        }
+        if class == Class::String && (key == names::LENGTH || self.string_unit(o, key).is_some()) {
+            // Fixed: only a description of what is there is accepted.
+            let same_value = match (desc.value, self.own_property(object, key)?) {
+                (Some(v), Some(p)) => self.same_value(v.get(), p.value),
+                _ => true,
+            };
+            let index = key != names::LENGTH;
+            return Ok(!desc.is_accessor() && desc.configurable != Some(true) && desc.enumerable.is_none_or(|e| e == index) && desc.writable != Some(true) && same_value);
+        }
+        let cx = Scope::open(self);
+        let undefined = cx.cell(cx.undefined())?;
+        let Some(current) = self.store.own(o, key) else {
+            if !self.store.extensible(o) {
+                return Ok(false);
+            }
+            if class == Class::Array {
+                if let Key::Index(i) = key {
+                    if i >= self.store.length(o) && !self.store.length_writable(o) {
+                        return Ok(false);
+                    }
+                }
+            }
+            let mut attrs = Attrs::NONE;
+            for (on, bit) in [(desc.enumerable, Attrs::ENUMERABLE), (desc.configurable, Attrs::CONFIGURABLE)] {
+                if on == Some(true) {
+                    attrs = attrs.with(bit);
+                }
+            }
+            if desc.is_accessor() {
+                let done = self.store.define_accessor(object, key, attrs.with(Attrs::ACCESSOR), desc.getter.unwrap_or(undefined), desc.setter.unwrap_or(undefined));
+                done.map_err(OutOfMemory::halt)?;
+            } else {
+                if desc.writable == Some(true) {
+                    attrs = attrs.with(Attrs::WRITABLE);
+                }
+                self.store.define_data(object, key, attrs, desc.value.unwrap_or(undefined)).map_err(OutOfMemory::halt)?;
+            }
+            return Ok(true);
+        };
+        let was = current.attrs;
+        if !was.configurable() {
+            if desc.configurable == Some(true) || desc.enumerable.is_some_and(|e| e != was.enumerable()) {
+                return Ok(false);
+            }
+            if desc.is_accessor() != was.accessor() && (desc.is_accessor() || desc.is_data()) {
+                return Ok(false);
+            }
+            if was.accessor() {
+                let differs = |given: Option<&Cell<S::V>>, has: S::V| given.is_some_and(|g| g.get().bits() != has.bits());
+                if differs(desc.getter, current.value) || differs(desc.setter, current.setter) {
+                    return Ok(false);
+                }
+            } else if !was.writable() {
+                if desc.writable == Some(true) || desc.value.is_some_and(|v| !self.same_value(v.get(), current.value)) {
+                    return Ok(false);
+                }
+            }
+        }
+        let mut attrs = was;
+        for (on, bit) in [(desc.enumerable, Attrs::ENUMERABLE), (desc.configurable, Attrs::CONFIGURABLE)] {
+            match on {
+                Some(true) => attrs = attrs.with(bit),
+                Some(false) => attrs = attrs.without(bit),
+                None => {}
+            }
+        }
+        // The halves and the value that stay are rooted before anything is stored.
+        let (kept_value, kept_setter) = (cx.root(current.value)?, cx.root(current.setter)?);
+        let (kept_value, kept_setter) = (cx.cell(kept_value)?, cx.cell(kept_setter)?);
+        if desc.is_accessor() {
+            let attrs = attrs.with(Attrs::ACCESSOR).without(Attrs::WRITABLE);
+            let (getter, setter) = if was.accessor() {
+                (desc.getter.unwrap_or(kept_value), desc.setter.unwrap_or(kept_setter))
+            } else {
+                (desc.getter.unwrap_or(undefined), desc.setter.unwrap_or(undefined))
+            };
+            self.store.define_accessor(object, key, attrs, getter, setter).map_err(OutOfMemory::halt)?;
+        } else if desc.is_data() && was.accessor() {
+            let mut attrs = attrs.without(Attrs::ACCESSOR);
+            if desc.writable == Some(true) {
+                attrs = attrs.with(Attrs::WRITABLE);
+            }
+            self.store.define_data(object, key, attrs, desc.value.unwrap_or(undefined)).map_err(OutOfMemory::halt)?;
+        } else if was.accessor() {
+            self.store.define_accessor(object, key, attrs, kept_value, kept_setter).map_err(OutOfMemory::halt)?;
+        } else {
+            match desc.writable {
+                Some(true) => attrs = attrs.with(Attrs::WRITABLE),
+                Some(false) => attrs = attrs.without(Attrs::WRITABLE),
+                None => {}
+            }
+            self.store.define_data(object, key, attrs, desc.value.unwrap_or(kept_value)).map_err(OutOfMemory::halt)?;
+        }
+        Ok(true)
+    }
+
+    fn define_array_length(&self, array: &Cell<S::V>, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        if desc.is_accessor() || desc.configurable == Some(true) || desc.enumerable == Some(true) {
+            // The value is still converted first, as the specification orders it.
+            if let Some(v) = desc.value {
+                self.array_length_of(v)?;
+            }
+            return Ok(false);
+        }
+        let mut done = true;
+        if let Some(v) = desc.value {
+            let length = self.array_length_of(v)?;
+            let a = array.get();
+            if length != self.store.length(a) {
+                if !self.store.length_writable(a) {
+                    return Ok(false);
+                }
+                let cx = Scope::open(self);
+                let number = cx.cell(cx.number(length.into()))?;
+                done = self.set_array_length(array, number)?;
+            }
+        }
+        match desc.writable {
+            Some(true) if !self.store.length_writable(array.get()) => return Ok(false),
+            Some(false) => self.store.freeze_length(array.get()),
+            _ => {}
+        }
+        Ok(done)
+    }
+
+    /// `ToUint32(v)`, which must equal `ToNumber(v)`.
+    fn array_length_of(&self, value: &Cell<S::V>) -> R<u32> {
+        let length = crate::convert::to_int32(self.to_number(value)?) as u32;
+        let number = self.to_number(value)?;
+        if f64::from(length) != number {
+            return Err(self.error(ErrorKind::Range, "Invalid array length"));
+        }
+        Ok(length)
+    }
+
+    // ---- conversions ----
+
+    /// `SameValue`.
+    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> bool {
+        let number = |v: S::V| matches!(v.kind(), Kind::Int32 | Kind::Double);
+        if number(a) && number(b) {
+            let (x, y) = (primitive_number(&self.store, a).unwrap_or(f64::NAN), primitive_number(&self.store, b).unwrap_or(f64::NAN));
+            return x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan();
+        }
+        if a.kind() == Kind::String && b.kind() == Kind::String {
+            return self.store.with_string(a, |a| self.store.with_string(b, |b| a == b));
+        }
+        a.bits() == b.bits()
+    }
+
+    /// `ToPrimitive` of an object.
+    #[inline(never)]
+    pub(crate) fn to_primitive(&self, value: &Cell<S::V>, hint: Hint) -> R<S::V> {
+        if !value.get().is_object() {
+            return Ok(value.get());
+        }
+        let order = if hint == Hint::String { [names::TO_STRING, names::VALUE_OF] } else { [names::VALUE_OF, names::TO_STRING] };
+        for name in order {
+            let method = self.get(value, name)?;
+            if self.store.callable(method).is_some() {
+                let result = self.call(method, value, &[])?;
+                if !result.is_object() {
+                    return Ok(result);
+                }
+            }
+        }
+        Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"))
+    }
+
+    /// `ToNumber`.
+    pub(crate) fn to_number(&self, value: &Cell<S::V>) -> R<f64> {
+        let v = self.to_primitive(value, Hint::Number)?;
+        match primitive_number(&self.store, v) {
+            Some(d) => Ok(d),
+            None if v.kind() == Kind::Symbol => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a number")),
+            None => Err(self.error(ErrorKind::Type, "Cannot convert a BigInt value to a number")),
+        }
+    }
+
+    /// `ToString`, as code units.
+    pub(crate) fn to_units(&self, value: &Cell<S::V>) -> R<Vec<u16>> {
+        let v = self.to_primitive(value, Hint::String)?;
+        match primitive_units(&self.store, v) {
+            Some(units) => Ok(units),
+            None => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a string")),
+        }
+    }
+
+    /// `ToString`, as a string value.
+    pub(crate) fn to_string(&self, value: &Cell<S::V>) -> R<S::V> {
+        if value.get().kind() == Kind::String {
+            return Ok(value.get());
+        }
+        let v = self.to_primitive(value, Hint::String)?;
+        if v.kind() == Kind::String {
+            return Ok(v);
+        }
+        match primitive_units(&self.store, v) {
+            Some(units) => self.store.new_string(&units).map_err(OutOfMemory::halt),
+            None => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a string")),
+        }
+    }
+
+    /// `ToObject`.
+    #[inline(never)]
+    pub(crate) fn to_object(&self, value: &Cell<S::V>) -> R<S::V> {
+        let v = value.get();
+        let (proto, class) = match v.kind() {
+            Kind::Object => return Ok(v),
+            Kind::String => (intrinsic::STRING_PROTO, Class::String),
+            Kind::Int32 | Kind::Double => (intrinsic::NUMBER_PROTO, Class::Number),
+            Kind::Bool => (intrinsic::BOOLEAN_PROTO, Class::Boolean),
+            Kind::Symbol => (intrinsic::SYMBOL_PROTO, Class::Symbol),
+            Kind::BigInt => (intrinsic::BIGINT_PROTO, Class::BigInt),
+            Kind::Undefined | Kind::Null | Kind::Hole => return Err(self.error(ErrorKind::Type, "Cannot convert undefined or null to object")),
+        };
+        let object = self.store.new_object(&self.registers()[proto], class, 1).map_err(OutOfMemory::halt)?;
+        self.store.set_slot(object, 0, value.get());
+        Ok(object)
+    }
+
+    /// `ToPropertyKey`.
+    #[inline(never)]
+    pub(crate) fn to_key(&self, value: &Cell<S::V>) -> R<Key> {
+        let v = value.get();
+        if let Some(i) = v.as_int32() {
+            if i >= 0 {
+                return Ok(Key::Index(i as u32));
+            }
+        }
+        let units = match v.kind() {
+            Kind::String => self.store.with_string(v, <[u16]>::to_vec),
+            Kind::Symbol => return Err(Halt::Unsupported("symbol")),
+            _ => self.to_units(value)?,
+        };
+        match index_of(&units) {
+            Some(i) => Ok(Key::Index(i)),
+            None => self.store.intern(&units).map(Key::Name).map_err(OutOfMemory::halt),
+        }
+    }
+
+    // ---- operators ----
+
+    /// A number from any value. `value` is used at once.
+    #[inline(never)]
+    pub(crate) fn number_of(&self, value: S::V) -> R<f64> {
+        match primitive_number(&self.store, value) {
+            Some(d) => Ok(d),
+            None => {
+                let cx = Scope::open(self);
+                self.to_number(cx.cell(cx.root(value)?)?)
+            }
+        }
+    }
+
+    /// `ToString` of any value, as a string value.
+    #[inline(never)]
+    pub(crate) fn string_of(&self, value: S::V) -> R<S::V> {
+        let cx = Scope::open(self);
+        self.to_string(cx.cell(cx.root(value)?)?)
+    }
+
+    /// The operands of an arithmetic operator that are not both numbers already, as numbers: the left one first.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn numbers(&self, a: S::V, b: S::V) -> R<(f64, f64)> {
+        if let (Some(x), Some(y)) = (primitive_number(&self.store, a), primitive_number(&self.store, b)) {
+            return Ok((x, y));
+        }
+        let cx = Scope::open(self);
+        let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
+        let x = self.to_number(a)?;
+        Ok((x, self.to_number(b)?))
+    }
+
+    /// `+` when either side is a string or an object.
+    #[inline(never)]
+    pub(crate) fn add_values(&self, a: S::V, b: S::V) -> R<S::V> {
+        let cx = Scope::open(self);
+        let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
+        if a.get().is_object() {
+            a.set(self.to_primitive(a, Hint::Default)?);
+        }
+        if b.get().is_object() {
+            b.set(self.to_primitive(b, Hint::Default)?);
+        }
+        if a.get().kind() != Kind::String && b.get().kind() != Kind::String {
+            let x = self.to_number(a)?;
+            return Ok(S::V::number(x + self.to_number(b)?));
+        }
+        let mut units = self.to_units(a)?;
+        units.extend(self.to_units(b)?);
+        self.store.new_string(&units).map_err(OutOfMemory::halt)
+    }
+
+    /// `<`, `<=`, `>` and `>=` on values that are not both numbers. The left side is converted first.
+    #[inline(never)]
+    pub(crate) fn relation(&self, a: S::V, b: S::V, relation: Relation) -> R<bool> {
+        let cx = Scope::open(self);
+        let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
+        if a.get().is_object() {
+            a.set(self.to_primitive(a, Hint::Number)?);
+        }
+        if b.get().is_object() {
+            b.set(self.to_primitive(b, Hint::Number)?);
+        }
+        if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
+            return Ok(self.store.with_string(a.get(), |x| {
+                self.store.with_string(b.get(), |y| match relation {
+                    Relation::Less => x < y,
+                    Relation::LessEqual => x <= y,
+                    Relation::Greater => x > y,
+                    Relation::GreaterEqual => x >= y,
+                })
+            }));
+        }
+        let x = self.to_number(a)?;
+        let y = self.to_number(b)?;
+        Ok(match relation {
+            Relation::Less => x < y,
+            Relation::LessEqual => x <= y,
+            Relation::Greater => x > y,
+            Relation::GreaterEqual => x >= y,
+        })
+    }
+
+    /// `===`.
+    #[inline(never)]
+    pub(crate) fn strict_equal(&self, a: S::V, b: S::V) -> R<bool> {
+        let number = |v: S::V| matches!(v.kind(), Kind::Int32 | Kind::Double);
+        if number(a) && number(b) {
+            return Ok(primitive_number(&self.store, a) == primitive_number(&self.store, b));
+        }
+        if a.kind() == Kind::String && b.kind() == Kind::String {
+            return Ok(a.bits() == b.bits() || self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
+        }
+        Ok(a.bits() == b.bits())
+    }
+
+    /// `==`.
+    #[inline(never)]
+    pub(crate) fn loose_equal(&self, a: S::V, b: S::V) -> R<bool> {
+        let (x, y) = (a.kind(), b.kind());
+        let nullish = |k| matches!(k, Kind::Undefined | Kind::Null);
+        if nullish(x) || nullish(y) {
+            return Ok(nullish(x) && nullish(y));
+        }
+        if x == y || x == Kind::Int32 && y == Kind::Double || x == Kind::Double && y == Kind::Int32 {
+            return self.strict_equal(a, b);
+        }
+        if x == Kind::Object || y == Kind::Object {
+            // An object against a primitive: the object becomes one, and the comparison starts again.
+            let cx = Scope::open(self);
+            let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
+            let object = if x == Kind::Object { a } else { b };
+            object.set(self.to_primitive(object, Hint::Default)?);
+            return self.loose_equal(a.get(), b.get());
+        }
+        if x == Kind::Symbol || y == Kind::Symbol {
+            return Ok(false);
+        }
+        // Different types of primitive are compared as numbers.
+        Ok(primitive_number(&self.store, a) == primitive_number(&self.store, b))
+    }
+
+    /// `a instanceof b`.
+    #[inline(never)]
+    pub(crate) fn instance_of(&self, a: &Cell<S::V>, b: &Cell<S::V>) -> R<bool> {
+        if !b.get().is_object() {
+            return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+        }
+        if self.store.callable(b.get()).is_none() {
+            return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));
+        }
+        self.ordinary_has_instance(b, a)
+    }
+
+    /// `OrdinaryHasInstance(constructor, value)`.
+    pub(crate) fn ordinary_has_instance(&self, constructor: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
+        if self.store.callable(constructor.get()).is_none() || !value.get().is_object() {
+            return Ok(false);
+        }
+        let proto = self.get(constructor, names::PROTOTYPE)?;
+        if !proto.is_object() {
+            return Err(self.error(ErrorKind::Type, "Function has non-object prototype in instanceof check"));
+        }
+        let mut o = self.store.proto(value.get());
+        while o.is_object() {
+            if o.bits() == proto.bits() {
+                return Ok(true);
+            }
+            o = self.store.proto(o);
+        }
+        Ok(false)
+    }
+}

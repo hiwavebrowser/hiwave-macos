@@ -1,0 +1,585 @@
+//! Rooted values for native code: what the built-in library and the runtime's own slow paths are written with.
+//!
+//! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
+//! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
+//! allocation: [`Scope::peek`] is for tests of kind and for numbers.
+use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
+use crate::runtime::Descriptor;
+use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use std::cell::Cell;
+use std::marker::PhantomData;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Repr {
+    /// A register.
+    Slot(u32),
+    Undefined,
+    Null,
+    Bool(bool),
+    Int(i32),
+    Double(f64),
+}
+
+/// A value that stays valid while its scope lives: a rooted register, or a value that needs no root.
+#[derive(Clone, Copy, Debug)]
+pub struct Local<'s> {
+    repr: Repr,
+    scope: PhantomData<&'s ()>,
+}
+
+impl<'s> Local<'s> {
+    const fn new(repr: Repr) -> Self {
+        Local { repr, scope: PhantomData }
+    }
+
+    pub const fn undefined() -> Self {
+        Local::new(Repr::Undefined)
+    }
+}
+
+/// What a native function was called with. The values are the caller's registers.
+#[derive(Clone, Copy)]
+pub struct Args<'s> {
+    window: u32,
+    len: u32,
+    construct: bool,
+    scope: PhantomData<&'s ()>,
+}
+
+impl<'s> Args<'s> {
+    pub(crate) fn new(window: usize, len: usize, construct: bool) -> Self {
+        Args { window: window as u32, len: len as u32, construct, scope: PhantomData }
+    }
+
+    /// The function being called: where a bound function or a resolver keeps its state.
+    pub fn callee(&self) -> Local<'s> {
+        Local::new(Repr::Slot(self.window))
+    }
+
+    /// `this`. When constructing it is not meaningful.
+    pub fn this(&self) -> Local<'s> {
+        Local::new(Repr::Slot(self.window + 1))
+    }
+
+    /// `new.target` when called by `new`.
+    pub fn new_target(&self) -> Option<Local<'s>> {
+        self.construct.then(|| self.callee())
+    }
+
+    /// Arguments passed, however many the function declares.
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Argument `i`, or `undefined` past the last.
+    pub fn get(&self, i: usize) -> Local<'s> {
+        if i < self.len as usize {
+            Local::new(Repr::Slot(self.window + 2 + i as u32))
+        } else {
+            Local::undefined()
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Local<'s>> + '_ {
+        (0..self.len()).map(|i| self.get(i))
+    }
+}
+
+/// A property descriptor: the fields that are present.
+#[derive(Clone, Copy, Default)]
+pub struct Property<'s> {
+    pub value: Option<Local<'s>>,
+    pub getter: Option<Local<'s>>,
+    pub setter: Option<Local<'s>>,
+    pub writable: Option<bool>,
+    pub enumerable: Option<bool>,
+    pub configurable: Option<bool>,
+}
+
+/// Roots made through it live until it is dropped. Only the innermost open scope may make them.
+pub struct Scope<'v, S: Store> {
+    vm: &'v Vm<S>,
+    base: usize,
+    depth: u32,
+}
+
+impl<S: Store> Drop for Scope<'_, S> {
+    fn drop(&mut self) {
+        self.vm.store.set_top(self.base);
+        self.vm.scopes.set(self.depth - 1);
+    }
+}
+
+type R<T> = Result<T, Halt>;
+
+impl<'v, S: Store> Scope<'v, S> {
+    pub(crate) fn open(vm: &'v Vm<S>) -> Self {
+        let depth = vm.scopes.get() + 1;
+        vm.scopes.set(depth);
+        Scope { vm, base: vm.store.top(), depth }
+    }
+
+    /// A scope inside this one, for a loop's body: its roots are released each time round.
+    pub fn child(&self) -> Scope<'v, S> {
+        Scope::open(self.vm)
+    }
+
+    pub fn vm(&self) -> &'v Vm<S> {
+        self.vm
+    }
+
+    fn store(&self) -> &'v S {
+        &self.vm.store
+    }
+
+    // ---- roots ----
+
+    /// Roots a value just read from the heap or a register, before anything can move it.
+    pub(crate) fn root(&self, value: S::V) -> R<Local<'_>> {
+        assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
+        let registers = self.store().registers();
+        let top = self.store().top();
+        if top >= registers.len() {
+            return Err(Halt::Unsupported("the register stack is full"));
+        }
+        registers[top].set(value);
+        self.store().set_top(top + 1);
+        Ok(Local::new(Repr::Slot(top as u32)))
+    }
+
+    /// One of the realm's own objects (see [`intrinsic`]).
+    pub fn at(&self, intrinsic: usize) -> Local<'_> {
+        debug_assert!(intrinsic < intrinsic::FLOOR);
+        Local::new(Repr::Slot(intrinsic as u32))
+    }
+
+    /// The register a local is, making one for a value that had none.
+    pub(crate) fn cell(&self, local: Local) -> R<&'v Cell<S::V>> {
+        let slot = match local.repr {
+            Repr::Slot(slot) => slot,
+            _ => match self.root(self.peek(local))?.repr {
+                Repr::Slot(slot) => slot,
+                _ => unreachable!("a root is a register"),
+            },
+        };
+        Ok(&self.store().registers()[slot as usize])
+    }
+
+    /// The value now. One that points into the heap is stale after the next allocation.
+    pub fn peek(&self, local: Local) -> S::V {
+        match local.repr {
+            Repr::Slot(slot) => self.store().registers()[slot as usize].get(),
+            Repr::Undefined => S::V::undefined(),
+            Repr::Null => S::V::null(),
+            Repr::Bool(b) => S::V::bool(b),
+            Repr::Int(i) => S::V::int32(i),
+            Repr::Double(d) => S::V::number(d),
+        }
+    }
+
+    /// Makes the register `to` hold what `from` holds. `to` must be a root of this scope's own making.
+    pub fn assign(&self, to: Local, from: Local) {
+        let Repr::Slot(slot) = to.repr else { panic!("not a register") };
+        debug_assert!(slot as usize >= intrinsic::FLOOR);
+        self.store().registers()[slot as usize].set(self.peek(from));
+    }
+
+    // ---- values ----
+
+    pub fn undefined(&self) -> Local<'_> {
+        Local::undefined()
+    }
+
+    pub fn null(&self) -> Local<'_> {
+        Local::new(Repr::Null)
+    }
+
+    pub fn boolean(&self, b: bool) -> Local<'_> {
+        Local::new(Repr::Bool(b))
+    }
+
+    pub fn int(&self, i: i32) -> Local<'_> {
+        Local::new(Repr::Int(i))
+    }
+
+    pub fn number(&self, d: f64) -> Local<'_> {
+        let i = d as i32;
+        if f64::from(i) == d && !(i == 0 && d.is_sign_negative()) {
+            Local::new(Repr::Int(i))
+        } else {
+            Local::new(Repr::Double(d))
+        }
+    }
+
+    pub fn string(&self, s: &str) -> R<Local<'_>> {
+        self.string_units(&utf16(s))
+    }
+
+    pub fn string_units(&self, units: &[u16]) -> R<Local<'_>> {
+        let v = self.store().new_string(units).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
+    pub fn kind(&self, local: Local) -> Kind {
+        self.peek(local).kind()
+    }
+
+    pub fn is_object(&self, local: Local) -> bool {
+        self.peek(local).is_object()
+    }
+
+    pub fn is_undefined(&self, local: Local) -> bool {
+        self.peek(local).is_undefined()
+    }
+
+    pub fn is_nullish(&self, local: Local) -> bool {
+        self.peek(local).is_nullish()
+    }
+
+    pub fn is_callable(&self, local: Local) -> bool {
+        self.store().callable(self.peek(local)).is_some()
+    }
+
+    pub fn is_string(&self, local: Local) -> bool {
+        self.kind(local) == Kind::String
+    }
+
+    /// Whether both are the same value by bits: the same object, the same number form. Not `===`.
+    pub fn same(&self, a: Local, b: Local) -> bool {
+        self.peek(a).bits() == self.peek(b).bits()
+    }
+
+    /// A string's code units. Panics if it is not a string.
+    pub fn units(&self, string: Local) -> Vec<u16> {
+        self.store().with_string(self.peek(string), <[u16]>::to_vec)
+    }
+
+    pub fn class(&self, object: Local) -> Class {
+        self.store().class(self.peek(object))
+    }
+
+    // ---- keys ----
+
+    /// The key for a name, interning it.
+    pub fn key(&self, name: &str) -> R<Key> {
+        let units = utf16(name);
+        Key::of_units(&units, |u| self.store().intern(u)).map_err(OutOfMemory::halt)
+    }
+
+    /// `ToPropertyKey`.
+    pub fn to_key(&self, value: Local) -> R<Key> {
+        self.vm.to_key(self.cell(value)?)
+    }
+
+    /// The key as a value: a string, or the symbol.
+    pub fn key_value(&self, key: Key) -> R<Local<'_>> {
+        match key {
+            Key::Name(atom) => self.root(self.store().atom(atom)),
+            Key::Index(i) => self.string(&i.to_string()),
+            Key::Symbol(_) => Err(Halt::Unsupported("symbol")),
+        }
+    }
+
+    // ---- objects ----
+
+    /// A new object whose prototype is `Object.prototype`.
+    pub fn object(&self) -> R<Local<'_>> {
+        self.object_with(self.at(intrinsic::OBJECT_PROTO), Class::Ordinary, 0)
+    }
+
+    /// A new object. `proto` is an object or `null`.
+    pub fn object_with(&self, proto: Local, class: Class, slots: u8) -> R<Local<'_>> {
+        let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
+    pub fn array(&self) -> R<Local<'_>> {
+        self.object_with(self.at(intrinsic::ARRAY_PROTO), Class::Array, 0)
+    }
+
+    /// An array of these values.
+    pub fn array_of(&self, values: &[Local]) -> R<Local<'_>> {
+        let array = self.array()?;
+        for (i, v) in values.iter().enumerate() {
+            self.define(array, Key::Index(i as u32), *v, Attrs::DATA)?;
+        }
+        Ok(array)
+    }
+
+    pub fn slot(&self, object: Local, slot: u8) -> R<Local<'_>> {
+        self.root(self.store().slot(self.peek(object), slot))
+    }
+
+    pub fn set_slot(&self, object: Local, slot: u8, value: Local) {
+        self.store().set_slot(self.peek(object), slot, self.peek(value));
+    }
+
+    /// The prototype: an object or `null`.
+    pub fn proto(&self, object: Local) -> R<Local<'_>> {
+        self.root(self.store().proto(self.peek(object)))
+    }
+
+    /// `[[Get]]`, on any value: a primitive's properties come from its prototype.
+    pub fn get(&self, object: Local, key: Key) -> R<Local<'_>> {
+        let v = self.vm.get(self.cell(object)?, key)?;
+        self.root(v)
+    }
+
+    pub fn get_named(&self, object: Local, name: &str) -> R<Local<'_>> {
+        self.get(object, self.key(name)?)
+    }
+
+    /// `Set(object, key, value, true)`: an assignment that throws when it cannot be made.
+    pub fn set(&self, object: Local, key: Key, value: Local) -> R<()> {
+        self.vm.assign(self.cell(object)?, key, self.cell(value)?, true)
+    }
+
+    /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
+    /// builds: nothing is checked.
+    pub fn define(&self, object: Local, key: Key, value: Local, attrs: Attrs) -> R<()> {
+        self.store().define_data(self.cell(object)?, key, attrs, self.cell(value)?).map_err(OutOfMemory::halt)
+    }
+
+    /// As `define`, for a getter and a setter; either may be `undefined`.
+    pub fn define_accessor(&self, object: Local, key: Key, getter: Local, setter: Local, attrs: Attrs) -> R<()> {
+        let attrs = attrs.with(Attrs::ACCESSOR).without(Attrs::WRITABLE);
+        self.store().define_accessor(self.cell(object)?, key, attrs, self.cell(getter)?, self.cell(setter)?).map_err(OutOfMemory::halt)
+    }
+
+    /// `[[DefineOwnProperty]]`: `false` when the object refuses.
+    pub fn define_own(&self, object: Local, key: Key, property: &Property) -> R<bool> {
+        let cell = |local: Option<Local>| local.map(|l| self.cell(l)).transpose();
+        let desc = Descriptor {
+            value: cell(property.value)?,
+            getter: cell(property.getter)?,
+            setter: cell(property.setter)?,
+            writable: property.writable,
+            enumerable: property.enumerable,
+            configurable: property.configurable,
+        };
+        self.vm.define_own(self.cell(object)?, key, &desc)
+    }
+
+    /// `SameValue`.
+    pub fn same_value(&self, a: Local, b: Local) -> bool {
+        self.vm.same_value(self.peek(a), self.peek(b))
+    }
+
+    /// `IsStrictlyEqual`.
+    pub fn strict_equal(&self, a: Local, b: Local) -> bool {
+        self.vm.strict_equal(self.peek(a), self.peek(b)).unwrap_or(false)
+    }
+
+    /// `CreateDataProperty`: `false` when the object refuses.
+    pub fn create(&self, object: Local, key: Key, value: Local) -> R<bool> {
+        self.vm.create_data(self.cell(object)?, key, self.cell(value)?)
+    }
+
+    /// `HasProperty`.
+    pub fn has(&self, object: Local, key: Key) -> R<bool> {
+        self.vm.has(self.peek(object), key)
+    }
+
+    pub fn has_own(&self, object: Local, key: Key) -> R<bool> {
+        Ok(self.vm.own_property(self.cell(object)?, key)?.is_some())
+    }
+
+    /// `[[GetOwnProperty]]`: the attributes, the value or getter, and the setter.
+    pub fn own(&self, object: Local, key: Key) -> R<Option<(Attrs, Local<'_>, Local<'_>)>> {
+        let Some(p) = self.vm.own_property(self.cell(object)?, key)? else { return Ok(None) };
+        // Both are read before either is rooted, and rooting does not allocate.
+        Ok(Some((p.attrs, self.root(p.value)?, self.root(p.setter)?)))
+    }
+
+    /// `[[Delete]]`.
+    pub fn delete(&self, object: Local, key: Key) -> R<bool> {
+        self.vm.delete(self.cell(object)?, key)
+    }
+
+    /// `[[OwnPropertyKeys]]`.
+    pub fn own_keys(&self, object: Local) -> R<Vec<Key>> {
+        self.vm.own_keys(self.cell(object)?)
+    }
+
+    // ---- functions ----
+
+    /// A function in native code, not a constructor.
+    pub fn function(&self, name: &str, length: u32, function: NativeFn<S>) -> R<Local<'_>> {
+        self.function_with(name, length, function, false, self.at(intrinsic::FUNCTION_PROTO))
+    }
+
+    /// A function in native code that `new` may call.
+    pub fn constructor(&self, name: &str, length: u32, function: NativeFn<S>) -> R<Local<'_>> {
+        self.function_with(name, length, function, true, self.at(intrinsic::FUNCTION_PROTO))
+    }
+
+    pub(crate) fn function_with(&self, name: &str, length: u32, function: NativeFn<S>, constructor: bool, proto: Local) -> R<Local<'_>> {
+        let n = self.vm.native(function, constructor);
+        let v = self.store().new_native(n, self.cell(proto)?, 0).map_err(OutOfMemory::halt)?;
+        let f = self.root(v)?;
+        self.define(f, crate::store::names::LENGTH, self.number(length.into()), Attrs::CONFIGURABLE)?;
+        self.define(f, crate::store::names::NAME, self.string(name)?, Attrs::CONFIGURABLE)?;
+        Ok(f)
+    }
+
+    /// Defines a method as built-in ones are: writable and configurable, not enumerable.
+    pub fn method(&self, object: Local, name: &str, length: u32, function: NativeFn<S>) -> R<()> {
+        let scope = self.child();
+        let f = scope.function(name, length, function)?;
+        scope.define(object, scope.key(name)?, f, Attrs::HIDDEN)
+    }
+
+    /// `Call(function, this, args)`.
+    pub fn call(&self, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke(function, this, args, false)
+    }
+
+    /// `Construct(function, args)`.
+    pub fn construct(&self, function: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke(function, Local::undefined(), args, true)
+    }
+
+    fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {
+        assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
+        self.charge(1)?;
+        let registers = self.store().registers();
+        let base = self.store().top();
+        if base + 2 + args.len() + 4 * RESERVE > registers.len() {
+            return Err(self.vm.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        registers[base].set(self.peek(function));
+        registers[base + 1].set(self.peek(this));
+        for (i, a) in args.iter().enumerate() {
+            registers[base + 2 + i].set(self.peek(*a));
+        }
+        self.store().set_top(base + 2 + args.len());
+        match self.vm.call_window(base, args.len(), construct) {
+            Ok(v) => {
+                registers[base].set(v);
+                self.store().set_top(base + 1);
+                Ok(Local::new(Repr::Slot(base as u32)))
+            }
+            Err(halt) => {
+                self.store().set_top(base);
+                Err(halt)
+            }
+        }
+    }
+
+    /// Spends `units` of the budget between looks at the interrupt word: a native loop calls this as it goes, so that
+    /// the browser can stop it.
+    pub fn charge(&self, units: u32) -> R<()> {
+        let fuel = self.vm.fuel.get();
+        if fuel > units {
+            self.vm.fuel.set(fuel - units);
+            return Ok(());
+        }
+        self.vm.fuel.set(FUEL);
+        if self.vm.stopped() {
+            return Err(Halt::Interrupted);
+        }
+        Ok(())
+    }
+
+    // ---- conversions ----
+
+    pub fn to_boolean(&self, value: Local) -> bool {
+        crate::interp::truthy(self.store(), self.peek(value))
+    }
+
+    /// `ToNumber`.
+    pub fn to_number(&self, value: Local) -> R<f64> {
+        match crate::interp::primitive_number(self.store(), self.peek(value)) {
+            Some(d) => Ok(d),
+            None => self.vm.to_number(self.cell(value)?),
+        }
+    }
+
+    /// `ToIntegerOrInfinity`.
+    pub fn to_integer(&self, value: Local) -> R<f64> {
+        let d = self.to_number(value)?;
+        Ok(if d.is_nan() { 0.0 } else { d.trunc() + 0.0 })
+    }
+
+    pub fn to_int32(&self, value: Local) -> R<i32> {
+        Ok(crate::convert::to_int32(self.to_number(value)?))
+    }
+
+    pub fn to_uint32(&self, value: Local) -> R<u32> {
+        Ok(self.to_int32(value)? as u32)
+    }
+
+    /// `ToLength`.
+    pub fn to_length(&self, value: Local) -> R<u64> {
+        let d = self.to_integer(value)?;
+        Ok(if d <= 0.0 { 0 } else { d.min(9_007_199_254_740_991.0) as u64 })
+    }
+
+    /// `ToString`, as a string value.
+    pub fn to_string<'s>(&'s self, value: Local<'s>) -> R<Local<'s>> {
+        if self.is_string(value) {
+            return Ok(value);
+        }
+        let v = self.vm.to_string(self.cell(value)?)?;
+        self.root(v)
+    }
+
+    /// `ToString`, as code units.
+    pub fn to_units(&self, value: Local) -> R<Vec<u16>> {
+        match crate::interp::primitive_units(self.store(), self.peek(value)) {
+            Some(units) => Ok(units),
+            None => self.vm.to_units(self.cell(value)?),
+        }
+    }
+
+    pub fn to_object<'s>(&'s self, value: Local<'s>) -> R<Local<'s>> {
+        if self.is_object(value) {
+            return Ok(value);
+        }
+        let v = self.vm.to_object(self.cell(value)?)?;
+        self.root(v)
+    }
+
+    pub fn to_primitive<'s>(&'s self, value: Local<'s>, hint: Hint) -> R<Local<'s>> {
+        if !self.is_object(value) {
+            return Ok(value);
+        }
+        let v = self.vm.to_primitive(self.cell(value)?, hint)?;
+        self.root(v)
+    }
+
+    /// `typeof`.
+    pub fn type_of(&self, value: Local) -> &'static str {
+        crate::interp::type_of(self.store(), self.peek(value))
+    }
+
+    // ---- errors ----
+
+    /// Throws `value`: returns what the native function must return.
+    pub fn throw(&self, value: Local) -> Halt {
+        self.store().set_pending(self.peek(value));
+        Halt::Throw
+    }
+
+    /// Throws a new error of `kind`.
+    pub fn error(&self, kind: ErrorKind, message: &str) -> Halt {
+        self.vm.error(kind, message)
+    }
+
+    pub fn type_error(&self, message: &str) -> Halt {
+        self.vm.error(ErrorKind::Type, message)
+    }
+
+    pub fn range_error(&self, message: &str) -> Halt {
+        self.vm.error(ErrorKind::Range, message)
+    }
+
+    /// The exception a call just failed with (`Err(Halt::Throw)`), taken so that the native code can go on.
+    pub fn caught(&self) -> R<Local<'_>> {
+        self.root(self.store().take_pending())
+    }
+}
