@@ -934,9 +934,7 @@ impl layout_ctx::LayoutCtx {
             "vertical-align" => {
                 // Sixth parsed-but-never-applied property found this week
                 // (text-align, background-clip, inheritance, bold system
-                // font, control font — now this). Slice C reads Baseline
-                // and Middle; other values parse and fall through to
-                // baseline behavior at layout (documented subset).
+                // font, control font — now this).
                 style.vertical_align = match value.trim() {
                     "middle" => rustkit_css::VerticalAlign::Middle,
                     "top" => rustkit_css::VerticalAlign::Top,
@@ -945,7 +943,18 @@ impl layout_ctx::LayoutCtx {
                     "text-bottom" => rustkit_css::VerticalAlign::TextBottom,
                     "sub" => rustkit_css::VerticalAlign::Sub,
                     "super" => rustkit_css::VerticalAlign::Super,
-                    _ => rustkit_css::VerticalAlign::Baseline,
+                    "baseline" => rustkit_css::VerticalAlign::Baseline,
+                    // A length or percentage raises the box; anything else is invalid.
+                    value => match parse_length(value) {
+                        Some(rustkit_css::Length::Px(px)) => rustkit_css::VerticalAlign::Length(px),
+                        Some(rustkit_css::Length::Zero) => rustkit_css::VerticalAlign::Length(0.0),
+                        Some(rustkit_css::Length::Rem(rem)) => {
+                            rustkit_css::VerticalAlign::Length(rem * rustkit_css::root_font_px())
+                        }
+                        Some(rustkit_css::Length::Em(em)) => rustkit_css::VerticalAlign::Em(em),
+                        Some(rustkit_css::Length::Percent(p)) => rustkit_css::VerticalAlign::Percent(p),
+                        _ => style.vertical_align,
+                    },
                 };
             }
             "text-align" => {

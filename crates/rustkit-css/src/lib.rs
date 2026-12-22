@@ -2531,7 +2531,12 @@ pub enum VerticalAlign {
     Middle,
     Bottom,
     TextBottom,
+    /// Raised by this many px.
     Length(f32),
+    /// Raised by this many of the box's own font sizes.
+    Em(f32),
+    /// Raised by this percentage of the box's own line height.
+    Percent(f32),
 }
 
 /// Writing mode.

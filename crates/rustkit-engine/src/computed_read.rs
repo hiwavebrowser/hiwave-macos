@@ -853,6 +853,8 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     match s.vertical_align {
         css::VerticalAlign::Baseline => {}
         css::VerticalAlign::Length(p) => row("vertical-align", &css_px(p)),
+        css::VerticalAlign::Em(e) => row("vertical-align", &css_px(e * font_px)),
+        css::VerticalAlign::Percent(p) => row("vertical-align", &format!("{}%", numf(p))),
         other => row("vertical-align", &keyword(other)),
     }
     if s.text_overflow != css::TextOverflow::Clip {

@@ -1432,6 +1432,9 @@ mod vector_clip_tests;
 #[path = "tests/vertical_align_text_top_tests.rs"]
 mod vertical_align_text_top_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_vertical_align_tests.rs"]
+mod inline_vertical_align_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/form_control_decoration_tests.rs"]
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]

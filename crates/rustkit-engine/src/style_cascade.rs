@@ -391,13 +391,13 @@ impl layout_ctx::LayoutCtx {
                 style.display = rustkit_css::Display::Inline;
                 // `font-size: smaller` (Chrome UA): x 1/1.2 of the parent.
                 style.set_font_size_length(rustkit_css::Length::Em(1.0 / 1.2));
-                                                                 // vertical-align: sub (not implemented)
+                style.vertical_align = rustkit_css::VerticalAlign::Sub;
             }
             "sup" => {
                 style.display = rustkit_css::Display::Inline;
                 // `font-size: smaller` (Chrome UA): x 1/1.2 of the parent.
                 style.set_font_size_length(rustkit_css::Length::Em(1.0 / 1.2));
-                                                                 // vertical-align: super (not implemented)
+                style.vertical_align = rustkit_css::VerticalAlign::Super;
             }
             // Code and preformatted
             "pre" => {
