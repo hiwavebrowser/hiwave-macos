@@ -52,6 +52,21 @@ fn start(source: &str, stress: u32) -> (Vm<Model>, u32) {
     (vm, program)
 }
 
+/// A conversion calls `valueOf` with no `Call` instruction and no loop. Work done only that way must still come to
+/// the interrupt word: here each call makes two more, 20,000 in all, and none of them runs a back-edge.
+#[test]
+fn work_done_only_through_conversions_stops_at_the_interrupt_word() {
+    let source = "var n = 0; var o = {valueOf: function() { n = n + 1; if (n > 20000) return 0; try { +o; } catch (e) {} try { +o; } catch (e) {} return 0; }}; +o; print(n);";
+    let (vm, program) = start(source, 0);
+    assert!(vm.run(program).is_ok(), "with no interrupt it ends");
+    let calls: u64 = vm.output()[0].parse().expect("a count");
+    assert!(calls > 20000 && u64::from(FUEL) < 20000, "and makes more calls than one budget holds: {calls}");
+    let (mut vm, program) = start(source, 0);
+    vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
+    assert_eq!(vm.run(program), Err(Halt::Interrupted));
+    assert!(vm.output().is_empty());
+}
+
 #[test]
 fn an_endless_loop_and_endless_calls_stop_at_the_interrupt_word_and_nothing_catches_it() {
     for source in [

@@ -213,6 +213,8 @@ const OBJECTS: &[&str] = &[
     "function tree(d) { return d ? {l: tree(d - 1), r: tree(d - 1), d} : null; } function count(t) { return t ? 1 + count(t.l) + count(t.r) : 0; } var t = tree(8); print(count(t), t.l.r.d, t.l.l.l.l.l.l.l.l);",
     "var o = {}; for (var i = 0; i < 200; i++) o['k' + i] = 'v' + i; var s = ''; for (var i = 0; i < 200; i += 37) s += o['k' + i]; for (var i = 0; i < 200; i += 2) delete o['k' + i]; print(s, 'k0' in o, 'k1' in o, o.k199, o.k198);",
     "var words = []; for (var i = 0; i < 300; i++) words[i] = {w: 'w' + i % 7, n: i}; var counts = {}; for (var i = 0; i < words.length; i++) { var w = words[i].w; counts[w] = (counts[w] || 0) + 1; } print(counts.w0, counts.w6, counts.w7);",
+    "var a = {b: function() { return this === a; }}; print((a.b)(), (a?.b)(), a.b?.(), (a.b)?.(), a?.b?.(), (a?.b)?.(), ((a.b))(), ((a?.b))?.()); \
+     var n = null; print((n?.b)?.(), n?.b(), n?.b?.()); var k = 'b'; print((a[k])(), (a?.[k])(), (a?.[k])?.());",
 ];
 
 #[test]
@@ -446,6 +448,29 @@ const BUILTINS: &[&str] = &[
     "var words = ['pear', 'fig', 'apple', 'kiwi', 'fig']; var counts = {}; words.forEach(function(w) { counts[w] = (counts[w] || 0) + 1; }); var keys = Object.keys(counts).sort(); \
      print(keys.join(), keys.map(function(k) { return k + '=' + counts[k]; }).join('&'), Object.entries(counts).filter(function(e) { return e[1] > 1; })[0][0], Object.values(counts).reduce(function(a, b) { return a + b; }), \
      words.indexOf('fig'), words.lastIndexOf('fig'), words.slice().sort(function(a, b) { return a.length - b.length; }).join());",
+    // What every function inherits and may not be asked: `caller` and `arguments` are one function that throws.
+    "function t(label, f) { try { print(label, '' + f()); } catch (e) { print(label, 'threw', e instanceof TypeError); } } function sloppy() {} function strict() { 'use strict'; } \
+     t('sloppy.caller', function() { return sloppy.caller; }); t('sloppy.arguments', function() { return sloppy.arguments; }); t('strict.caller', function() { return strict.caller; }); \
+     t('strict.arguments', function() { return strict.arguments; }); t('bound.caller', function() { return sloppy.bind(null).caller; }); t('arrow.caller', function() { return (() => 1).caller; }); \
+     t('set sloppy.caller', function() { sloppy.caller = 1; return sloppy.caller; }); t('set strict.arguments', function() { strict.arguments = 1; return 'no throw'; }); \
+     t('native.caller', function() { return [].push.caller; }); t('proto.caller', function() { return Function.prototype.caller; }); \
+     var d = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'), a = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); \
+     print(typeof d.get, d.get === d.set, d.enumerable, d.configurable, d.get === a.get, a.get === a.set, a.enumerable, a.configurable); \
+     print(Object.isFrozen(d.get), Object.isExtensible(d.get), d.get.name === '', d.get.length, Object.getOwnPropertyNames(d.get).sort().join(), Object.getPrototypeOf(d.get) === Function.prototype); \
+     var ld = Object.getOwnPropertyDescriptor(d.get, 'length'), nd = Object.getOwnPropertyDescriptor(d.get, 'name'); print(ld.writable, ld.configurable, ld.enumerable, nd.writable, nd.configurable, nd.value === ''); \
+     print(sloppy.hasOwnProperty('caller'), strict.hasOwnProperty('caller'), sloppy.hasOwnProperty('arguments'), 'caller' in sloppy, 'arguments' in strict); \
+     try { d.get(); } catch (e) { print(e instanceof TypeError, e.constructor === TypeError); } try { new d.get(); } catch (e) { print(e instanceof TypeError); } \
+     try { d.get.call(1, 2); } catch (e) { print(e instanceof TypeError); }",
+    // The names every built object owns are the fork's, whether built or only marked.
+    "function names(label, o) { print(label + ': ' + Object.getOwnPropertyNames(o).sort().join()); } names('Object', Object); names('Object.prototype', Object.prototype); \
+     names('Function.prototype', Function.prototype); names('Error', Error); names('Error.prototype', Error.prototype); names('TypeError', TypeError); names('TypeError.prototype', TypeError.prototype); \
+     names('RangeError', RangeError); names('EvalError.prototype', EvalError.prototype); names('Array', Array); names('Array.prototype', Array.prototype); names('fn', function f(a, b) {}); \
+     names('strict fn', function() { 'use strict'; }); names('arrow', () => 1); names('bound', (function() {}).bind(null)); names('error', new Error('m')); names('array', [1]); \
+     names('method', {m() {}}.m); names('getter', Object.getOwnPropertyDescriptor({get g() { return 1; }}, 'g').get); names('native', [].push); names('object', {});",
+    "print(Error.isError(new Error('a')), Error.isError(new TypeError), Error.isError(Object.create(Error.prototype)), Error.isError({}), Error.isError(), Error.isError(1), Error.isError('Error'), \
+     Error.isError(Error), Error.isError(null), Error.isError.length, Error.isError.name, Error.hasOwnProperty('isError'), TypeError.hasOwnProperty('isError'), TypeError.isError(new Error)); \
+     var d = Object.getOwnPropertyDescriptor(Error, 'isError'); print(d.writable, d.enumerable, d.configurable); function Sub() {} Sub.prototype = new Error; print(Error.isError(new Sub)); \
+     try { new Error.isError(1); } catch (e) { print(e instanceof TypeError); }",
 ];
 
 #[test]
@@ -487,6 +512,10 @@ const NOT_BUILT: &[&str] = &[
     "print((function() { return 1; }).toString().length > 0);",
     "var a = [1]; a.constructor = {}; print(a.map(function(v) { return v; }).length);",
     "var o = {valueOf: Number.prototype.valueOf};",
+    "var e = new Error('m'); print(typeof e.stack);",
+    "print('stack' in Error.prototype, typeof Object.getOwnPropertyDescriptor(Error.prototype, 'stack'));",
+    "print(typeof console);",
+    "print(typeof TypedArray);",
 ];
 
 #[test]
@@ -511,6 +540,25 @@ fn what_the_library_lacks_stops_the_program_instead_of_answering() {
 
 /// The fork is wrong here (it throws a `ReferenceError`), so V8's answer is the pin: a body `var` named as a parameter
 /// is a new binding that starts with the parameter's value when there are default expressions.
+/// How deep a program may nest before the parser runs out of stack is the build's, not the language's: an
+/// unoptimised parser gives up many levels before the fork does. Past that point there is no answer to give.
+#[test]
+fn a_program_nested_deeper_than_this_build_reads_is_not_answered() {
+    let bad = on_script_thread(|| {
+        let mut bad = Vec::new();
+        for depth in [8, 40, 100, 400] {
+            let source = format!("{}print('in');{}", "(function() {".repeat(depth), "})();".repeat(depth));
+            let fork = BoaEngine::new().expect("engine").run(&source).render();
+            match SgEngine::new().try_run(&source) {
+                Ok(outcome) if outcome.render() != fork => bad.push(format!("depth {depth}: the fork says {fork:?}, and here {:?}\n", outcome.render())),
+                Ok(_) | Err(_) => {}
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{}", bad.concat());
+}
+
 #[test]
 fn a_var_named_as_a_parameter_beside_a_default_answers_as_v8_does() {
     let got = on_script_thread(|| {
