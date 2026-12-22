@@ -142,3 +142,23 @@ fn a_slow_frame_does_not_hold_the_page() {
     assert!(engine.execute_script(view, "window.loaded").unwrap().contains('1'), "the frame never loaded");
     println!("longest turn {longest:?}");
 }
+
+/// A frame that comes or changes paints the page again and does not lay it out: its layout has the
+/// iframe's box already.
+#[test]
+fn a_new_frame_does_not_lay_the_page_out_again() {
+    let case = serde_json::json!({
+        "page": "<!doctype html><body><p>page</p></body>",
+        "routes": {"/c.html": "<!doctype html><body>c</body>"},
+    });
+    let mut page = Page::open(&case);
+    page.settle();
+    let layouts = |page: &Page| page.engine.relayout_stats(page.view).unwrap().relayouts;
+    page.js("for (var i = 0; i < 5; i++) { var f = document.createElement('iframe'); f.src = '/c.html'; document.body.appendChild(f); } 1");
+    let before = layouts(&page);
+    page.settle();
+    assert_eq!(page.js("String(Array.from(document.querySelectorAll('iframe')).map(function (f) { return f.contentDocument.body.textContent; }).join(''))"), "ccccc");
+    let after = layouts(&page);
+    // The insertion itself was laid out inside `js`.
+    assert_eq!(after - before, 0, "five frames' documents laid the page out {} times", after - before);
+}

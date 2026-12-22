@@ -670,7 +670,9 @@ impl Engine {
         }
         changed |= self.take_frame_documents(id, &policy).await;
         changed |= self.advance_frame_loads(id).await;
-        if changed {
+        // Nothing in the page is laid out by what its frames show: its paint is all that changed
+        // (microsoft.com, replayed: 45 relayouts a load, 14 with frames off).
+        if changed && !matches!(self.repaint_over_layout(id), Ok(true)) {
             if let Err(e) = self.relayout_for(id, RelayoutCause::Timer) {
                 debug!(error = %e, "frames: the parent's layout after a frame change failed");
             }
