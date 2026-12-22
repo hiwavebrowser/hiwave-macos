@@ -1011,3 +1011,51 @@ fn a_cell_in_a_short_row_leaves_the_missing_slots_empty() {
         cell_at(&t, 3, (0.0, 20.0, 50.0, 20.0));
     }
 }
+
+/// `depth` tables, each the only content of the one cell of the table around it; the innermost
+/// cell holds a `w`×`h` block.
+fn nested_tables(depth: usize, w: f32, h: f32) -> LayoutBox {
+    let mut inner = block(w, h);
+    for _ in 0..depth {
+        inner = table(vec![row(vec![bx(Display::TableCell, vec![inner])])]);
+    }
+    inner
+}
+
+/// A cell asks what is inside it for a smallest and a widest width. A table nested in the cell
+/// answers both from one measurement of its columns; asked twice, it measured twice, and so did
+/// every table inside it: the work doubled with each level (6 tables: 720 measurements, 12:
+/// 49,068; 20 took seconds). Now a table is measured twice for itself and twice for each table
+/// around it (once when that one is sized, once when it is laid out), in each of the two layouts
+/// `layout` runs.
+#[test]
+fn nested_tables_are_measured_no_more_than_the_square_of_their_depth() {
+    let measures = |depth: usize| {
+        let before = crate::table::column_measures_for_test();
+        let laid = layout(nested_tables(depth, 30.0, 10.0), 800.0);
+        for t in &laid {
+            close(t.dimensions.content.width, 30.0, "the outermost table is as wide as the block");
+        }
+        crate::table::column_measures_for_test() - before
+    };
+    let twice_for_each_pair = |depth: u64| 2 * 2 * (depth * (depth + 1) / 2);
+    for depth in [6, 12, 48, 1] {
+        let measured = measures(depth as usize);
+        assert!(measured <= twice_for_each_pair(depth), "{depth} nested tables: {measured} column measurements");
+    }
+}
+
+/// The widths a nested table reports are the same whichever way they are asked for: the outer
+/// table's columns come out as they did.
+#[test]
+fn a_table_nested_three_deep_sizes_every_level_from_its_content() {
+    let inner = table(vec![row(vec![flexible_cell(20.0, 3), cell(40.0, 10.0)])]);
+    let middle = table(vec![row(vec![bx(Display::TableCell, vec![inner]), cell(15.0, 10.0)])]);
+    let outer = table(vec![row(vec![bx(Display::TableCell, vec![middle])])]);
+    for t in layout(outer.clone(), 800.0) {
+        close(t.dimensions.content.width, 115.0, "room for everything: 3 x 20 + 40 + 15");
+    }
+    for t in layout(outer, 80.0) {
+        close(t.dimensions.content.width, 80.0, "narrow: the three pieces wrap, 20 + 40 + 15 fits");
+    }
+}

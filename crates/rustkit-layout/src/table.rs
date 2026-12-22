@@ -441,6 +441,17 @@ fn cell_widths(cell: &LayoutBox) -> (f32, f32, Option<f32>) {
     }
 }
 
+thread_local! {
+    /// How many times a table's columns were measured on this thread (tests).
+    static COLUMN_MEASURES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of times a table's columns were measured on this thread, for tests.
+#[doc(hidden)]
+pub fn column_measures_for_test() -> u64 {
+    COLUMN_MEASURES.with(|n| n.get())
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Column {
     min: f32,
@@ -501,6 +512,7 @@ fn distribute(widths: &mut [f32], cols: &[usize], weight: impl Fn(usize) -> f32,
 /// columns first, widen what they span in proportion to the columns'
 /// maximum widths (CSS Tables 3 §3.9.2's distribution).
 fn measure_columns(t: &LayoutBox, grid: &Grid, hs: f32) -> Vec<Column> {
+    COLUMN_MEASURES.with(|n| n.set(n.get() + 1));
     let mut cols = vec![Column::default(); grid.cols];
     let mut fixed_w = vec![None::<f32>; grid.cols];
     for (c, w) in column_widths_from_cols(t).into_iter().enumerate() {
