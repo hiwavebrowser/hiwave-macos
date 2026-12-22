@@ -1,0 +1,501 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "block: min above",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "column item: min above",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "row item: min above",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "abspos: min above",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "inline-block: min above",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "block: min below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:100px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "column item: min below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:200px;min-height:100px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "row item: min below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:200px;min-height:100px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "abspos: min below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:200px;min-height:100px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "inline-block: min below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:200px;min-height:100px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "block: max below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;max-height:150px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    150,
+    150
+   ]
+  },
+  {
+   "name": "column item: max below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:200px;max-height:150px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    150,
+    150
+   ]
+  },
+  {
+   "name": "row item: max below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:200px;max-height:150px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    150,
+    150
+   ]
+  },
+  {
+   "name": "abspos: max below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:200px;max-height:150px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    150,
+    150
+   ]
+  },
+  {
+   "name": "inline-block: max below",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:200px;max-height:150px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    150,
+    150
+   ]
+  },
+  {
+   "name": "block: min over max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:180px;max-height:120px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    180,
+    180
+   ]
+  },
+  {
+   "name": "column item: min over max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:200px;min-height:180px;max-height:120px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    180,
+    180
+   ]
+  },
+  {
+   "name": "row item: min over max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:200px;min-height:180px;max-height:120px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    180,
+    180
+   ]
+  },
+  {
+   "name": "abspos: min over max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:200px;min-height:180px;max-height:120px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    180,
+    180
+   ]
+  },
+  {
+   "name": "inline-block: min over max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:200px;min-height:180px;max-height:120px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    180,
+    180
+   ]
+  },
+  {
+   "name": "block: calc and vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:calc(100vh - 180px);min-height:690px;max-height:1200px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    690,
+    690
+   ]
+  },
+  {
+   "name": "column item: calc and vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:calc(100vh - 180px);min-height:690px;max-height:1200px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    690,
+    690
+   ]
+  },
+  {
+   "name": "row item: calc and vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:calc(100vh - 180px);min-height:690px;max-height:1200px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    690,
+    690
+   ]
+  },
+  {
+   "name": "abspos: calc and vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:calc(100vh - 180px);min-height:690px;max-height:1200px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    690,
+    690
+   ]
+  },
+  {
+   "name": "inline-block: calc and vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:calc(100vh - 180px);min-height:690px;max-height:1200px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    690,
+    690
+   ]
+  },
+  {
+   "name": "block: max in vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:900px;max-height:50vh\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    400,
+    400
+   ]
+  },
+  {
+   "name": "column item: max in vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:900px;max-height:50vh\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    400,
+    400
+   ]
+  },
+  {
+   "name": "row item: max in vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:900px;max-height:50vh\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    400,
+    400
+   ]
+  },
+  {
+   "name": "abspos: max in vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:900px;max-height:50vh\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    400,
+    400
+   ]
+  },
+  {
+   "name": "inline-block: max in vh",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:900px;max-height:50vh\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    400,
+    400
+   ]
+  },
+  {
+   "name": "block: padding, border-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:300px;padding:10px 0;border-top:5px solid\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    275,
+    300
+   ]
+  },
+  {
+   "name": "column item: padding, border-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:200px;min-height:300px;padding:10px 0;border-top:5px solid\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    275,
+    300
+   ]
+  },
+  {
+   "name": "row item: padding, border-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:200px;min-height:300px;padding:10px 0;border-top:5px solid\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    275,
+    300
+   ]
+  },
+  {
+   "name": "abspos: padding, border-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:200px;min-height:300px;padding:10px 0;border-top:5px solid\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    275,
+    300
+   ]
+  },
+  {
+   "name": "inline-block: padding, border-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:200px;min-height:300px;padding:10px 0;border-top:5px solid\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    275,
+    300
+   ]
+  },
+  {
+   "name": "block: padding, content-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"box-sizing:content-box;height:200px;min-height:300px;padding:10px 0\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    320
+   ]
+  },
+  {
+   "name": "column item: padding, content-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"box-sizing:content-box;height:200px;min-height:300px;padding:10px 0\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    300,
+    320
+   ]
+  },
+  {
+   "name": "row item: padding, content-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;box-sizing:content-box;height:200px;min-height:300px;padding:10px 0\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    300,
+    320
+   ]
+  },
+  {
+   "name": "abspos: padding, content-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;box-sizing:content-box;height:200px;min-height:300px;padding:10px 0\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    320
+   ]
+  },
+  {
+   "name": "inline-block: padding, content-box",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;box-sizing:content-box;height:200px;min-height:300px;padding:10px 0\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    320
+   ]
+  },
+  {
+   "name": "block: auto height",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    0,
+    300
+   ]
+  },
+  {
+   "name": "column item: auto height",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"min-height:300px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    0,
+    300
+   ]
+  },
+  {
+   "name": "row item: auto height",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;min-height:300px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    0,
+    300
+   ]
+  },
+  {
+   "name": "abspos: auto height",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    0,
+    300
+   ]
+  },
+  {
+   "name": "inline-block: auto height",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    0,
+    300
+   ]
+  },
+  {
+   "name": "block: auto height, max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"max-height:50px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "column item: auto height, max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"max-height:50px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "row item: auto height, max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;max-height:50px\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "abspos: auto height, max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;max-height:50px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "inline-block: auto height, max",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;max-height:50px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "block: percent min of auto",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:50%\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "column item: percent min of auto",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;flex-direction:column\"><div style=\"height:200px;min-height:50%\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "row item: percent min of auto",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;align-items:flex-start\"><div style=\"width:100px;height:200px;min-height:50%\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "abspos: percent min of auto",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"position:absolute;width:100px;height:200px;min-height:50%\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    400,
+    400
+   ]
+  },
+  {
+   "name": "inline-block: percent min of auto",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:inline-block;width:100px;height:200px;min-height:50%\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "half",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:300px\"><div id=k style=\"height:50%\"></div></div>",
+   "expect": [
+    150,
+    300
+   ]
+  },
+  {
+   "name": "two deep",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:300px\"><div style=\"height:100%\"><div id=k style=\"height:50%\"></div></div></div>",
+   "expect": [
+    150,
+    300
+   ]
+  },
+  {
+   "name": "clamped percentage",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:400px\"><div style=\"height:25%;min-height:50%\"><div id=k style=\"height:100%\"></div></div></div>",
+   "expect": [
+    200,
+    200
+   ]
+  },
+  {
+   "name": "calc child",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:300px\"><div id=k style=\"height:calc(100% - 20px)\"></div></div>",
+   "expect": [
+    280,
+    300
+   ]
+  },
+  {
+   "name": "grid container",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:grid;height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "flex container",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"display:flex;height:200px;min-height:300px\"><div id=k style=\"height:100%\"></div></div>",
+   "expect": [
+    300,
+    300
+   ]
+  },
+  {
+   "name": "image",
+   "html": "<!doctype html><style>*{box-sizing:border-box}body{margin:0}</style><div style=\"height:200px;min-height:300px\"><img id=k style=\"height:100%;width:50px\" src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'/>\"></div>",
+   "expect": [
+    300,
+    300
+   ]
+  }
+ ]
+}

@@ -505,6 +505,18 @@ impl LayoutBox {
         } else {
             specified
         };
+        // The box's own `max-height` and `min-height` move its height before a percentage child
+        // reads it (Chrome 148: `height: 200px; min-height: 300px` gives a `height: 100%` child
+        // 300). As in `calculate_block_height`: min wins, both name what `box-sizing` says.
+        let base = (base_is_definite || containing_block_height > 0.0).then_some(containing_block_height);
+        let edges = self.dimensions.padding.vertical() + self.dimensions.border_with_gutter().vertical();
+        let bound = |l: &Length, fallback: f32| {
+            let px = self.resolve_height_bound(l, fallback, base);
+            if px.is_finite() && px > 0.0 { self.content_size_for_box_sizing(px, edges) } else { px }
+        };
+        let content = content
+            .min(bound(&self.style.max_height, f32::INFINITY))
+            .max(bound(&self.style.min_height, 0.0));
         // Defensive, and measured to be exactly that: every consumer of this
         // base runs through `calculate_block_height`, whose min-height pass
         // floors a negative content height at 0 anyway, so no assertion can
@@ -689,7 +701,7 @@ impl LayoutBox {
         }
 
         // Apply min-height constraint (also respects box-sizing)
-        let min_height_raw = self.resolve_viewport_height_bound(&self.style.min_height, 0.0);
+        let min_height_raw = self.resolve_height_bound(&self.style.min_height, 0.0, percent_base);
         let min_height = if min_height_raw > 0.0 {
             self.content_size_for_box_sizing(min_height_raw, padding_border_height)
         } else {
@@ -701,7 +713,7 @@ impl LayoutBox {
 
         // Apply max-height constraint (also respects box-sizing)
         let max_height_raw =
-            self.resolve_viewport_height_bound(&self.style.max_height, f32::INFINITY);
+            self.resolve_height_bound(&self.style.max_height, f32::INFINITY, percent_base);
         let max_height = if max_height_raw < f32::INFINITY {
             self.content_size_for_box_sizing(max_height_raw, padding_border_height)
         } else {
@@ -791,18 +803,19 @@ impl LayoutBox {
         }
     }
 
-    /// Resolve a `min-height` or `max-height` length against the viewport height.
-    fn resolve_viewport_height_bound(&self, length: &Length, fallback: f32) -> f32 {
+    /// Resolve a `min-height` or `max-height` length. A percentage is of the containing block's
+    /// definite height, `percent_base`; of a content-sized one it is no bound (`fallback`); with
+    /// no base known the viewport stands in, as for `height`.
+    fn resolve_height_bound(&self, length: &Length, fallback: f32, percent_base: Option<f32>) -> f32 {
+        if crate::flex::has_percentage(length) {
+            if self.percent_height_is_auto {
+                return fallback;
+            }
+            return self.length_to_px(length, percent_base.unwrap_or(self.viewport.1));
+        }
         match *length {
             Length::Px(px) => px,
             Length::Vh(vh) => vh / 100.0 * self.viewport.1,
-            Length::Percent(pct) => pct / 100.0 * self.viewport.1,
-            // Same basis as the `Percent` arm above, deliberately: a `calc()`
-            // is a length, so it must not resolve against a different
-            // reference from the bare percentage sitting next to it. (That
-            // basis is `self.viewport.1` rather than `percent_base` here —
-            // a pre-existing inconsistency with the height arm, left as it is
-            // so this change carries one rule and not two.)
             Length::Calc(_)
             | Length::Em(_)
             | Length::Rem(_)

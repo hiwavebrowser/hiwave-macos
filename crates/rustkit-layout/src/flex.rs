@@ -290,6 +290,8 @@ fn inner_main_from_spec(container: &LayoutBox, raw: f32) -> f32 {
 fn definite_inner_main_size(container: &LayoutBox) -> Option<f32> {
     definite_height_px(container, &container.style.height)
         .map(|v| inner_main_from_spec(container, v))
+        // Its own limits clamp it before its items flex into it (css-flexbox-1 §9.2 step 4).
+        .map(|v| v.min(max_inner_main_size(container)).max(min_inner_main_size(container)))
 }
 
 /// Whether a length has a percentage anywhere in it.
@@ -683,11 +685,16 @@ fn layout_flex_container_at_run(
         };
         match spec_px {
             Some(v) => {
-                if container.style.box_sizing == rustkit_css::BoxSizing::BorderBox {
-                    Some((v - pb).max(0.0))
+                let inner = if container.style.box_sizing == rustkit_css::BoxSizing::BorderBox {
+                    (v - pb).max(0.0)
                 } else {
-                    Some(v)
-                }
+                    v
+                };
+                // A height is clamped by the row's own limits before its line takes it.
+                Some(match cross_axis {
+                    Axis::Vertical => inner.min(row_cross_clamp.1).max(row_cross_clamp.0),
+                    Axis::Horizontal => inner,
+                })
             }
             // `container_box` is the container's OWN content box on every
             // production path (see `layout_flex_container`): the block pass,
@@ -1090,7 +1097,9 @@ fn layout_flex_container_at_run(
                     let flexed = percent_child
                         && main_axis == Axis::Vertical
                         && !item.main_size_from_content
-                        && style_definite_inner_main.or(inset_inner_main).is_some();
+                        // Or the item's own height is definite, whatever the column's is.
+                        && (style_definite_inner_main.or(inset_inner_main).is_some()
+                            || definite_height_px(item.layout_box, &item.layout_box.style.height).is_some());
                     let fixed_by_flex = stretch_target
                         .or(flexed.then_some(item.layout_box.dimensions.content.height));
                     // A percentage cross size that step 3 resolved is definite
