@@ -1084,7 +1084,6 @@ pub(crate) fn root_scrollbar_overlay(
     viewport: (f32, f32),
     scroll: (f32, f32),
     max: (f32, f32),
-    zoom: f32,
 ) -> Option<Arc<[rustkit_layout::DisplayCommand]>> {
     use rustkit_layout::DisplayCommand;
     let root = layout?;
@@ -1101,9 +1100,6 @@ pub(crate) fn root_scrollbar_overlay(
     );
     commands.insert(0, DisplayCommand::PushViewportFixed);
     commands.push(DisplayCommand::PopViewportFixed);
-    if zoom != 1.0 {
-        commands = rustkit_layout::scale_commands(&commands, zoom);
-    }
     Some(commands.into())
 }
 

@@ -328,14 +328,10 @@ impl Engine {
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
-                list: page_zoom::to_device(
-                    &mut zoomed,
-                    devtools::with_highlight(
-                        view.display_list.clone(),
-                        view.layout.as_deref(),
-                        view.devtools_highlight,
-                    ),
-                    zoom,
+                list: devtools::with_highlight(
+                    view.display_list.clone(),
+                    view.layout.as_deref(),
+                    view.devtools_highlight,
                 ),
                 zoom,
                 backing: view.backing,
@@ -349,7 +345,6 @@ impl Engine {
                     view.laid_with.as_ref().map_or((0.0, 0.0), |w| w.size),
                     view.scroll_offset,
                     view.max_scroll_offset,
-                    zoom,
                 ),
                 scroll_offset: page_zoom::scale_point(view.scroll_offset, zoom),
                 max_scroll_offset: page_zoom::scale_point(view.max_scroll_offset, zoom),
@@ -372,7 +367,6 @@ impl Engine {
                 // Filled below when the commit is a frame to draw.
                 page_work: None,
             };
-            view.zoomed_list = zoomed;
             let log = frame_log::enabled().then(|| (view.app_owned, view.url.clone()));
             (view.viewhost_id, view.headless_bounds.is_some(), commit, log)
         };
