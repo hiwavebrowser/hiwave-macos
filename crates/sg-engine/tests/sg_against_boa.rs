@@ -682,6 +682,71 @@ fn new_target_answers_as_the_fork_does() {
     same(NEW_TARGET.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// Classes without `extends`: declarations and expressions, the constructor, methods, accessors and static members,
+/// computed keys, the two bindings of the name, fields, static fields and static blocks, and what a class is named.
+/// Chrome for Testing 148.0.7778.216 answers all of these as the fork does.
+const CLASSES: &[&str] = &[
+    "class A { constructor(x) { this.x = x; } get() { return this.x; } } var a = new A(3); print(typeof A, a.x, a.get(), a instanceof A, a.constructor === A, A.prototype.constructor === A, Object.getPrototypeOf(a) === A.prototype, Object.getPrototypeOf(A) === Function.prototype, A.name, A.length);",
+    "class A { m() {} } try { A(); } catch (e) { print(e.name); } try { A.call({}); } catch (e) { print(e.name); } try { A.apply(new A(), []); } catch (e) { print(e.name); } try { new A.prototype.m(); } catch (e) { print(e.name); } var B = A.bind(null); try { B(); } catch (e) { print(e.name); } print(new B() instanceof A);",
+    "class A { constructor(a, b) {} m(x) {} static s(x, y, z) {} get g() { return 1; } set g(v) {} } var names = Object.getOwnPropertyNames; print(names(A).join(), '|', names(A.prototype).join(), '|', Object.keys(A).length, Object.keys(A.prototype).length, '|', names(new A()).length); for (var k in new A()) print('seen', k);",
+    "class A { m() {} static s() {} get g() { return 1; } } var d = Object.getOwnPropertyDescriptor; var p = d(A, 'prototype'); var m = d(A.prototype, 'm'); var c = d(A.prototype, 'constructor'); var s = d(A, 's'); var g = d(A.prototype, 'g'); print([p.writable, p.enumerable, p.configurable].join(), [m.writable, m.enumerable, m.configurable].join(), [c.writable, c.enumerable, c.configurable].join(), [s.writable, s.enumerable, s.configurable].join(), [typeof g.get, g.set, g.enumerable, g.configurable].join());",
+    "class A { m() {} get g() { return 1; } set g(v) {} static s() {} static get t() { return 2; } } var d = Object.getOwnPropertyDescriptor; var g = d(A.prototype, 'g'); print(A.prototype.m.name, g.get.name, g.set.name, A.s.name, d(A, 't').get.name, A.prototype.m.length, g.set.length, typeof A.prototype.m.prototype, typeof A.s.prototype, Object.getOwnPropertyNames(A.prototype.m).join());",
+    "class A { static make(x) { return new this(x); } static who() { return this === A; } constructor(x) { this.x = x; } } print(A.make(7).x, A.who(), typeof A.make, 'make' in A.prototype, (0, A.who)());",
+    "class A { constructor() { this.v = 1; } get twice() { return this.v * 2; } set twice(x) { this.v = x / 2; } static get kind() { return 'k'; } static set kind(x) { A.last = x; } } var a = new A(); a.twice = 10; A.kind = 'z'; print(a.v, a.twice, A.kind, A.last);",
+    "var log = []; var key = function (k) { log.push(k); return k; }; class A { [key('a')]() { return 1; } static [key('b')]() { return 2; } get [key('c')]() { return 3; } [key('d') + 1]() { return 4; } } var a = new A(); print(log.join(), a.a(), A.b(), a.c, a.d1(), a.a.name, A.b.name, Object.getOwnPropertyDescriptor(A.prototype, 'c').get.name, a.d1.name);",
+    "var A = class { m() { return 1; } }; var B = class Named { who() { return Named; } }; var b = new B(); print(A.name, B.name, typeof Named, b.who() === B, new A().m(), (class {}).name === '', (class X {}).name);",
+    "var B = class Named { set() { Named = 1; } get() { return typeof Named; } }; var b = new B(); try { b.set(); } catch (e) { print(e.name); } print(b.get(), B.name);",
+    "class A { set() { A = 5; } } try { new A().set(); } catch (e) { print(e.name); } print(typeof A); A = 7; print(A);",
+    "try { new A(); } catch (e) { print(e.name); } class A {} print(typeof A); { try { B; } catch (e) { print(e.name); } class B {} print(typeof B); } print(typeof B);",
+    "function f() { try { return typeof C; } catch (e) { return e.name; } class C {} } print(f()); function g() { class C { m() { return 1; } } return new C().m(); } print(g(), typeof C);",
+    "class A { m() { return this; } static s() { return this; } } var m = new A().m; var s = A.s; print(m(), s(), (function () { return typeof this; })());",
+    "class A { a = 1; b = this.a + 1; c; ['d' + 1] = 4; 'e f' = 5; 6 = 6; } var a = new A(); print(Object.getOwnPropertyNames(a).join(), a.a, a.b, a.c, a.d1, a['e f'], a[6], 'a' in A.prototype, Object.keys(a).length);",
+    "class A { x = 1; constructor(y = this.x) { this.order = Object.getOwnPropertyNames(this).join(); this.y = y; this.x = 2; } } var a = new A(); print(a.order, a.x, a.y, Object.getOwnPropertyNames(a).join());",
+    "var n = 0; class A { id = ++n; f = () => this.id; g = function () { return this; }; } var a = new A(); var b = new A(); var f = a.f; var g = a.g; print(a.id, b.id, f(), b.f(), g(), a.f.name, a.g.name, a.f === b.f);",
+    "var log = []; class A { [(log.push('k1'), 'p')] = log.push('v1'); static [(log.push('k2'), 'q')] = log.push('s'); [(log.push('k3'), 'r')] = log.push('v3'); } print(log.join()); new A(); new A(); print(log.join(), A.q);",
+    "class A { static a = 1; static b = this.a + 1; static c = A.b + 1; static f = () => this; static n; } print(A.a, A.b, A.c, A.f() === A, A.n, Object.getOwnPropertyNames(A).join(), Object.keys(A).join());",
+    "class A { static count = 0; static { this.count = 5; A.viaName = typeof A; var local = 1; this.local = typeof local; } static after = this.count + 1; static { this.last = A.after; } } print(A.count, A.viaName, A.local, A.after, A.last, typeof local);",
+    "class A { set x(v) { print('setter ran'); } } class B { x = 1; } Object.setPrototypeOf(B.prototype, A.prototype); var b = new B(); print(b.x, Object.getOwnPropertyDescriptor(b, 'x').enumerable, Object.getOwnPropertyDescriptor(b, 'x').writable);",
+    "class A { constructor() { return { other: 1 }; } } class B { constructor() { return 5; } } class C { constructor() { this.t = new.target === C; } } print(new A().other, new A() instanceof A, new B() instanceof B, new C().t);",
+    "class A { m() { return 1; } m() { return 2; } get v() { return 1; } v() { return 3; } static s() { return 1; } static get s() { return 4; } } var a = new A(); print(a.m(), typeof a.v, a.v(), A.s, Object.getOwnPropertyNames(A.prototype).join());",
+    "class A { static name = 'own'; } class B { static name() { return 1; } } class C { static length = 9; } class D { static get name() { return 'got'; } } print(A.name, typeof B.name, C.length, D.name, Object.getOwnPropertyNames(A).join(), Object.getOwnPropertyNames(B).join(), Object.getOwnPropertyDescriptor(A, 'name').writable, Object.getOwnPropertyDescriptor(A, 'name').enumerable);",
+    "var o = { C: class {}, D: class Inner {}, ['E' + 1]: class {}, F: class { static name = 'mine'; } }; var x; x = class {}; var y = [class {}][0]; print(o.C.name, o.D.name, o.E1.name, o.F.name, x.name, y.name === '', Object.getOwnPropertyNames(y).join());",
+    "class A { f = function () {}; a = () => 1; c = class {}; n = function named() {}; ['k' + 1] = function () {}; static s = function () {}; static ['t' + 1] = () => 1; } var a = new A(); print(a.f.name, a.a.name, a.c.name, a.n.name, a.k1.name, A.s.name, A.t1.name);",
+    "var made = []; for (var i = 0; i < 3; i++) { made.push(class { static id = i; get() { return i; } }); } print(made[0].id, made[2].id, new made[1]().get(), made[0] === made[1], made[0].prototype === made[1].prototype);",
+    "class A { constructor() { this.args = arguments.length; } m() { return arguments[1]; } static s(a, b = a + 1) { return [a, b, arguments.length].join(); } } print(new A(1, 2, 3).args, new A().m(1, 2), A.s(1), A.s(1, 5));",
+    "class Counter { count = 0; inc() { this.count++; return this; } static from(n) { var c = new Counter(); c.count = n; return c; } get next() { return this.count + 1; } } var c = Counter.from(5).inc().inc(); print(c.count, c.next, new Counter().inc().count, c instanceof Counter);",
+    "class A { 'quoted name'() { return 1; } 42() { return 2; } 1.5() { return 3; } static 'x y'() { return 4; } get 7() { return 5; } } var a = new A(); print(a['quoted name'](), a[42](), a[1.5](), A['x y'](), a[7], a[42].name, Object.getOwnPropertyNames(A.prototype).join());",
+    "class A { static make() { return class B { tag() { return [typeof A, typeof B].join(); } }; } } var B = A.make(); print(new B().tag(), B.name, A.make() === B, typeof B.prototype.tag);",
+    "class A { constructor() { this.self = () => this; this.t = () => new.target; } } var a = new A(); print(a.self() === a, a.t() === A);",
+    "class A { m() { 'use strict'; x_undeclared = 1; } n() { return delete Object.prototype; } } try { new A().m(); } catch (e) { print(e.name); } try { print(new A().n()); } catch (e) { print(e.name); }",
+    "class A { static ['proto' + 'type']() {} } print('not reached');",
+    "class A { static ['proto' + 'type'] = 1; } print('not reached');",
+    "class A { x = 1; static f(o) { return new A(); } } A.prototype.y = 2; var a = new A(); print(a.hasOwnProperty('x'), a.hasOwnProperty('y'), a.y, Object.prototype.toString.call(a), Object.prototype.toString.call(A), String(Object.getPrototypeOf(A.prototype) === Object.prototype));",
+    "var C = class { static me = this; inner = class { static owner = 1; }; }; print(C.me === C, new C().inner.name, new C().inner === new C().inner);",
+    "class A { x = this.y; y = 1; z = (() => this.y)(); } var a = new A(); print(a.x, a.y, a.z, Object.getOwnPropertyNames(a).join());",
+    "class A { static x = 1; static { try { undefinedName; } catch (e) { this.caught = e.name; } } static y = (function () { return typeof this; })(); } print(A.x, A.caught, A.y);",
+    "class A { constructor() { this.a = 1; } } var a1 = new A(); A.prototype.late = function () { return this.a; }; A.prototype.constructor = null; var a2 = new A(); print(a1.late(), a2.late(), a2.constructor, Object.getPrototypeOf(a2) === A.prototype); A.prototype = {}; print(Object.getPrototypeOf(new A()) === Object.getPrototypeOf(a1));",
+    "switch (1) { case 0: class A {} case 1: try { print(typeof A); } catch (e) { print(e.name); } } var f = function () { return class {}; }; print(f().name === '', f() === f());",
+    "class A { ['constructor']() { return 'method'; } } var a = new A(); print(typeof A.prototype.constructor, a.constructor(), A.prototype.constructor === A, Object.getOwnPropertyNames(A.prototype).join());",
+    "var t = typeof class {}; var u = new (class { v = 8; })().v; var w = (class { static s = 3; }).s; print(t, u, w, new class { constructor(x) { this.x = x; } }(4).x);",
+];
+
+#[test]
+fn classes_answer_as_the_fork_does() {
+    same(CLASSES.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// A static field cannot be defined on a class that a static block froze. The fork defines nothing and goes on;
+/// Chrome for Testing 148.0.7778.216 throws.
+#[test]
+fn a_static_field_on_a_frozen_class_throws() {
+    let got = on_script_thread(|| {
+        let source = "class A { static { Object.freeze(this); } static x = 1; } print('not reached');";
+        SgEngine::new().try_run(source).map(|o| o.render())
+    });
+    assert_eq!(got.as_deref(), Ok("# throw TypeError\n"));
+}
+
 /// The order an object's properties come in: every built-in object's own names, the global object's (the built-in
 /// globals, then `print`, then the program's functions and its `var`s as written), and what `for-in` and
 /// `Object.keys` make of a built-in property turned enumerable. The order is the fork's; Chrome keeps a function's
