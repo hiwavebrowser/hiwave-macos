@@ -2820,7 +2820,7 @@ pub struct EngineConfig {
     pub script_network_rounds: u32,
     /// Same-origin `<iframe>` documents (nested browsing contexts, Stage 2
     /// of docs/diagnostics/2026-11-11/nested-browsing-contexts-plan.md).
-    /// Off by default: an iframe stays an empty box with `contentWindow`
+    /// On by default. Off, an iframe stays an empty box with `contentWindow`
     /// null, as before.
     pub nested_contexts: bool,
     /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md). Off
@@ -2927,9 +2927,8 @@ impl Default for EngineConfig {
             subresource_budget_ms: 8_000,
             script_network_enabled: true,
             script_network_rounds: 8,
-            // Off unless `HIWAVE_NESTED_CONTEXTS=1`: the switch for trying
-            // frames in a built app or parity-capture before the flip.
-            nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
+            // On unless `HIWAVE_NESTED_CONTEXTS=0`, the way back.
+            nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() != Some("0"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             frame_spares: true,
             replay_proxy: None,

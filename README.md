@@ -26,9 +26,9 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 ## What it does not do
 
 - **No DRM.** Encrypted Media Extensions are out of scope.
-- **No embedded frames by default.** An `<iframe>` is laid out as an empty
-  box and its document is not loaded. `HIWAVE_NESTED_CONTEXTS=1` loads
-  same-origin frames, for testing only.
+- **No embedded frames from other sites.** An `<iframe>` of the page's own
+  origin loads. One of another origin, or with a `sandbox` attribute, is an
+  empty box. `HIWAVE_NESTED_CONTEXTS=0` turns frames off.
 - **No WebAssembly by default.** `HIWAVE_WEBASSEMBLY=1` turns it on. It runs
   on an interpreter (wasmi).
 - **No JIT.** JavaScript runs in Boa's bytecode interpreter. This is the
@@ -112,7 +112,7 @@ Build features of `hiwave-app`:
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
 Runtime switches (environment variables): `HIWAVE_CONTENT_THREAD=0`,
-`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`.
+`HIWAVE_NESTED_CONTEXTS=0`, `HIWAVE_WEBASSEMBLY=1`.
 
 ## Tests
 
