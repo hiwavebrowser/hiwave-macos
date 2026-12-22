@@ -255,9 +255,10 @@ fn a_blank_frames_font_faces_follow_its_page() {
     let font = std::env::temp_dir().join(format!("rk-frame-font-{}.ttf", std::process::id()));
     std::fs::write(&font, include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf")).unwrap();
     let path = font.display().to_string();
+    let hex: String = include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf").iter().map(|b| format!("{b:02x}")).collect();
     let case = serde_json::json!({
         "page": "<!doctype html><body><iframe id=f></iframe></body>",
-        "routes": {},
+        "routes": {"/ahem.ttf": ["font/ttf", format!("hex:{hex}")]},
     });
     let mut page = Page::open(&case);
     page.settle();
@@ -277,6 +278,9 @@ fn a_blank_frames_font_faces_follow_its_page() {
     };
     for (n, frame) in ["f", "f.contentDocument.getElementById('g')"].into_iter().enumerate() {
         let missing = width(&mut page, frame, &format!("m{n}"), "/none.ttf");
+        // One the page may load works there too, relative to the page: Ahem's four glyphs are 20 px each.
+        assert_eq!(width(&mut page, frame, &format!("p{n}"), "/ahem.ttf"), "80", "{frame}");
+        assert_ne!(missing, "80");
         for (k, src) in [format!("file://{path}"), path.clone()].into_iter().enumerate() {
             assert_eq!(width(&mut page, frame, &format!("a{n}{k}"), &src), missing, "{frame} {k}");
         }
