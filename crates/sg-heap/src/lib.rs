@@ -285,9 +285,9 @@ impl<W: Word> Heap<W> {
         unsafe { space::read(object + 8) }
     }
 
-    /// Calls `f` with the shape word of every object in the heap, dead ones included until they are collected.
-    /// Panics if `f` allocates.
-    pub fn for_each_meta(&self, mut f: impl FnMut(u64)) {
+    /// Calls `f` with the kind and the shape word of every object in the heap, dead ones included until they are
+    /// collected. Panics if `f` allocates.
+    pub fn for_each_meta(&self, mut f: impl FnMut(u16, u64)) {
         // Held for the whole walk, so an allocation from inside `f` panics on its own borrow.
         let (active, old) = (self.active.borrow(), self.old.borrow());
         // The nursery is a row of objects from its start: nothing but `bump` moves its top.
@@ -296,11 +296,11 @@ impl<W: Word> Heap<W> {
             // SAFETY: `object` is the header of an object in the nursery.
             let header = unsafe { space::read(object) };
             // SAFETY: its second word.
-            f(unsafe { space::read(object + 8) });
+            f(header_kind(header), unsafe { space::read(object + 8) });
             object += (HEADER_WORDS + header_slots(header)) as u64 * 8;
         }
-        // SAFETY: `for_each_object` passes the addresses of objects' headers.
-        old.for_each_object(|object| f(unsafe { space::read(object + 8) }));
+        // SAFETY: `for_each_object` passes the addresses of objects' headers, which have two words.
+        old.for_each_object(|object| unsafe { f(header_kind(space::read(object)), space::read(object + 8)) });
     }
 
     /// Collects everything: a scavenge, then a mark-sweep of the old space.
