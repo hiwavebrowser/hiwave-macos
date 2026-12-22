@@ -40,7 +40,7 @@ fn stopped(slow: &'static str, value: u64, after: &'static str) -> Option<(bool,
 }
 
 /// One for each way the matcher spends time.
-const SLOW: [(&str, &str); 13] = [
+const SLOW: [(&str, &str); 17] = [
     ("nested loops", "/^(a+)+$/.test('a'.repeat(42) + '!')"),
     ("a UTF-16 input", "/^(a+)+$/.test('a'.repeat(42) + '\\u4e2d')"),
     ("the u flag", "/^(a+)+$/u.test('a'.repeat(42) + '\\u{1f600}')"),
@@ -54,6 +54,10 @@ const SLOW: [(&str, &str); 13] = [
     ("inside a negative lookahead", "/^(?!(a+)+$)/.test('a'.repeat(42) + '!')"),
     ("inside a lookbehind", "/(?<=^(a+)+)!/.test('b' + 'a'.repeat(42) + '!')"),
     ("long runs from every start", "/a*a*b/.test('a'.repeat(100000))"),
+    ("runs below their minimum", "/a{999999}/.test('a'.repeat(999998))"),
+    ("lazy runs below their minimum", "/a{999999,}?/.test('a'.repeat(999998))"),
+    ("runs below their minimum, backwards", "/(?<=a{999999})b?/.test('a'.repeat(999998))"),
+    ("many short matches without exec", "(RegExp.prototype.exec = undefined, 'a'.repeat(1000000).split(/b/))"),
 ];
 
 #[test]
