@@ -5905,7 +5905,7 @@ fn size_grid_tracks_filling(
         let infinite_tracks: Vec<usize> = tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| !t.is_flexible && (t.growth_limit == f32::INFINITY || t.stretches))
+            .filter(|(_, t)| !t.is_flexible && (t.growth_limit == f32::INFINITY || (t.stretches && !t.collapsed)))
             .map(|(i, _)| i)
             .collect();
 
