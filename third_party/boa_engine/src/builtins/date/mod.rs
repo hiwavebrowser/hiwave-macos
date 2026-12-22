@@ -37,6 +37,7 @@ use crate::builtins::intl::date_time_format::{
     FormatDefaults, FormatType, create_date_time_format, format_timestamp_with_dtf,
 };
 
+mod formats;
 pub(crate) mod utils;
 
 #[cfg(test)]

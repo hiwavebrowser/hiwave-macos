@@ -744,7 +744,7 @@ pub(super) fn pad_six(t: u32, output: &mut [u8; 6]) -> JsStr<'_> {
 
 /// Parse a date string according to the steps specified in [`Date.parse`][spec].
 ///
-/// We parse three different formats:
+/// We parse three different formats, then the ones in `formats.rs`:
 /// - The [`Date Time String Format`][spec-format] specified in the spec: `YYYY-MM-DDTHH:mm:ss.sssZ`.
 ///   The fraction may be any number of digits (the first three are the
 ///   milliseconds). The offset may be `Z`, `+HH:MM`, `+HHMM`, or `+HH`, and
@@ -755,6 +755,11 @@ pub(super) fn pad_six(t: u32, output: &mut [u8; 6]) -> JsStr<'_> {
 /// [spec]: https://tc39.es/ecma262/#sec-date.parse
 /// [spec-format]: https://tc39.es/ecma262/#sec-date-time-string-format
 pub(super) fn parse_date(date: &JsString, hooks: &dyn HostHooks) -> Option<i64> {
+    // HIWAVE PATCH (date-parse-formats): what the three formats do not cover.
+    parse_known(date, hooks).or_else(|| super::formats::parse(&date.to_vec(), hooks))
+}
+
+fn parse_known(date: &JsString, hooks: &dyn HostHooks) -> Option<i64> {
     // All characters must be ASCII so we can return early if we find a non-ASCII character.
     let owned_js_str = date.as_str();
     let date = match owned_js_str.variant() {
