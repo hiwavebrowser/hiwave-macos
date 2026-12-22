@@ -149,7 +149,7 @@ impl Page {
             self.turn();
         }
     }
-    fn turn(&mut self) -> LiveTurn {
+    fn turn(&mut self) -> LivePump {
         let turn = self.rt.block_on(self.engine.pump_live(self.view, 16));
         std::thread::sleep(Duration::from_millis(3));
         turn
