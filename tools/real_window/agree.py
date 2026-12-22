@@ -38,6 +38,8 @@ BLANK_NOTE_MS = 300
 
 def page_html(name: str, q: dict) -> str:
     """One flat-coloured page: its whole area is a link to `to`; `busy` keeps its script working in 200 ms slices."""
+    if q.get("empty"):
+        return "<!doctype html><html><head><title>-</title></head><body></body></html>"
     rgb = "rgb(%d,%d,%d)" % PAGES[name]
     to = q.get("to", "")
     go = "location.href=%s" % json.dumps(to) if q.get("how") == "location" else (
@@ -56,7 +58,8 @@ def page_html(name: str, q: dict) -> str:
 
 class Pages:
     """/alpha.html?wait=ms (before the headers) &stall=ms (headers and half the body, then a pause) &css=ms (a slow
-    stylesheet) &busy=1 &to=<url> &how=location|open."""
+    stylesheet) &busy=1 &to=<url> &how=location|open
+    &empty=1 (nothing to draw)."""
 
     def __init__(self):
         srv = self
@@ -400,7 +403,11 @@ class Agree(driver.Driver):
         u = self.pages.url
         to = u("bravo", host=host, **q)
         if self.open_url(c, u("alpha", to=to, how=how, **({"busy": 1} if busy else {}))):
-            self.watch(c, "go", self.click_page, "bravo")
+            self.watch(c, "go", self.click_page, "blank" if q.get("empty") else "bravo")
+
+    def empty(self):
+        """The next page has an empty body: the old page must still go."""
+        self.link_case("empty", empty=1)
 
     def link(self):
         """A link to a page the server answers after 1.5 s."""
@@ -578,7 +585,7 @@ class Agree(driver.Driver):
         self.leave("tab")
 
     LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
-    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "busy_link", "typed", "history", "tabs", "opened"]
+    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "busy_link", "typed", "history", "tabs", "opened"]
 
 
 def main():
