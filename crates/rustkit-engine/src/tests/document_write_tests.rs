@@ -57,7 +57,7 @@ fn written_scripts_nest() {
 
 #[test]
 fn a_written_script_that_cannot_be_fetched_does_not_stop_the_page() {
-    let page = "<!doctype html><body><script>window.log = []; document.write('<script src=\"/gone.js\" onerror=\"log.push(1)\"><\\/script><b id=b></b>');</script>\
+    let page = "<!doctype html><body><script>window.log = []; document.write('<script src=\"http://127.0.0.1:1/gone.js\" onerror=\"log.push(1)\"><\\/script><b id=b></b>');</script>\
                 <script>log.push(!!document.getElementById('b'));</script>";
     assert_eq!(load(page, vec![], "log.join()"), "1,true");
 }
