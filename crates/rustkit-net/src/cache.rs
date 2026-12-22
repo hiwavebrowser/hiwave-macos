@@ -81,9 +81,10 @@ pub struct CacheKey {
     pub url: String,
     /// Request method (only GET is cacheable).
     pub method: String,
-    /// The top-level page's site ([`rustkit_http::fetch_site::site`]): what one site loaded is not another's.
+    /// The top-level page's site, marked for a frame of another site ([`rustkit_http::fetch_site::framed_site`]):
+    /// what one site loaded is not another's.
     pub site: String,
-    /// Whether the request carried the site's cookies.
+    /// Whether the request's credentials mode sends cookies. Which ones depends on `site` too.
     pub cookies: bool,
 }
 

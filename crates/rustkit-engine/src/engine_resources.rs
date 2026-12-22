@@ -2213,12 +2213,13 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
-            site: self.top_site(id),
+            site: self.cache_site(id),
         }
     }
 
-    /// The site of the top-level page view `id` belongs to; `None` when that page has none (`about:`, `file:`).
-    pub(crate) fn top_site(&self, id: EngineViewId) -> Option<String> {
+    /// What view `id`'s loads are cached under: the site of the top-level page it belongs to, marked for a frame of
+    /// another site (`fetch_site::framed_site`); `None` when that page has none (`about:`, `file:`).
+    pub(crate) fn cache_site(&self, id: EngineViewId) -> Option<String> {
         let view = self.views.get(&id)?;
         match &view.framed_in {
             Some(site) => site.clone(),

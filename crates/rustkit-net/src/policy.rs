@@ -554,7 +554,13 @@ impl FetchPolicy {
         }
     }
 
-    /// For a frame's policy: `site`, the top-level page's, in place of the frame's own ([`Request::cache_site`]).
+    /// What its requests are cached under.
+    pub fn cache_site(&self) -> Option<&str> {
+        self.cache_site.as_deref()
+    }
+
+    /// For a frame's policy: `site`, the top-level page's (`fetch_site::framed_site`), in place of the frame's own
+    /// ([`Request::cache_site`]).
     pub fn with_cache_site(mut self, site: Option<String>) -> Self {
         self.cache_site = site;
         self

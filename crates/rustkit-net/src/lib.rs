@@ -2506,7 +2506,7 @@ mod cache_partition_tests {
         let (_server, loader, url) = server().await;
         let get = |site: &str| Request::get(url.clone()).cached_for(site);
         for from_cache in [false, true] {
-            for site in ["https://a.test", "https://b.test", "http://a.test"] {
+            for site in ["https://a.test", "https://b.test", "http://a.test", "https://a.test cross-site frame"] {
                 assert_eq!(hit(&loader, get(site)).await, from_cache, "{site}");
             }
             let mut bare = get("https://a.test");

@@ -331,7 +331,7 @@ impl Engine {
     /// ([`Self::top_site`]), so a frame's faces are filed under its page; the
     /// opaque bucket for inline/about:/file: content.
     pub(crate) fn font_site(&self, id: EngineViewId) -> rustkit_layout::TopLevelSite {
-        self.top_site(id)
+        self.cache_site(id)
             .map_or_else(rustkit_layout::TopLevelSite::opaque, |site| rustkit_layout::TopLevelSite::from_site(&site))
     }
 

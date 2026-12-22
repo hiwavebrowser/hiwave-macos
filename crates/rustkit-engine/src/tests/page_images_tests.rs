@@ -93,6 +93,16 @@ fn a_page_keeps_the_images_of_its_own_site_only() {
     assert!(Rc::ptr_eq(&engine.images_of(view), &engine.images_of(frames[0])));
     assert!(images.iter().all(|url| engine.images_of(view).holds(url)));
     assert_eq!(engine.font_site(view), engine.font_site(frames[0]));
+    // And so is what its scripts load.
+    let policy = engine.views[&frames[0]].script_policy.clone().expect("the frame's policy");
+    assert_eq!(policy.cache_site(), Some("http://127.0.0.1"));
+    assert_eq!(engine.cache_site(frames[0]).as_deref(), policy.cache_site());
+
+    // A frame of another site would not share its page's images.
+    let page = engine.images_of(view);
+    let of = |site: &str| page.for_frame(&engine.lctx.image_manager, &Some(site.to_string()));
+    assert!(Rc::ptr_eq(&page, &of("http://127.0.0.1")));
+    assert!(!of("http://127.0.0.1 cross-site frame").holds(&images[0]));
 }
 
 /// Two sites that show one image each load it, once: the second page of a site has it from the site's store.

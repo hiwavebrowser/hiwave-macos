@@ -1,9 +1,9 @@
 //! The images one page has: every fetched image its document and its frames' documents show.
 //!
 //! The image cache is divided by site, as the network cache is (`Request::cache_site`): a top-level page has a
-//! store of its own, its frames share it, and it goes on to the view's next document only when that is of the
-//! same site. What a page can see of an image (its size, its pixels in a canvas, how soon it is there) then
-//! comes from what this site asked for itself.
+//! store of its own, its frames of the same site share it, and it goes on to the view's next document only when
+//! that is of the same site. What a page can see of an image (its size, its pixels in a canvas, how soon it is
+//! there) then comes from what this site asked for itself.
 //!
 //! An inline `<svg>` and a `data:` SVG are keyed by their own content and stay in `LayoutCtx::svg_cache`.
 
@@ -48,6 +48,16 @@ impl PageImages {
             serial: NEXT.fetch_add(1, Ordering::Relaxed),
             svg_changes: Cell::new(0),
         })
+    }
+
+    /// The store of a frame whose loads are cached under `site`: the page's own, or for a frame of another site one of
+    /// its own. (No document of another site loads in a frame yet. A page's frame commit names the page's images
+    /// only, so whoever brings such frames has to add theirs to it: until then their images would not be drawn.)
+    pub(crate) fn for_frame(self: &Rc<Self>, decoder: &ImageManager, site: &Option<String>) -> Rc<Self> {
+        match self.site == *site {
+            true => self.clone(),
+            false => Self::new(decoder, site.clone()),
+        }
     }
 
     pub(crate) fn svgs(&self) -> Ref<'_, HashMap<String, SvgDocument>> {
@@ -126,7 +136,7 @@ impl Engine {
     /// else starts empty. A frame has its page's store for as long as it lives.
     pub(crate) fn settle_page_images(&self, id: EngineViewId) {
         let Some(view) = self.views.get(&id).filter(|view| view.framed_in.is_none()) else { return };
-        let site = self.top_site(id);
+        let site = self.cache_site(id);
         let held = self.lctx.images_for(&view.lay);
         let referrer = self.subresource_referrer(id);
         let kept = site.is_some()

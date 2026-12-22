@@ -682,7 +682,9 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let fetched = loader.fetch(referrer.get_for(target.clone(), RequestDestination::Iframe)).await;
+                let mut request = referrer.get_for(target.clone(), RequestDestination::Iframe);
+                request.cache_site = rustkit_http::fetch_site::framed_site(request.cache_site.as_deref(), &target);
+                let fetched = loader.fetch(request).await;
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
@@ -770,7 +772,8 @@ impl Engine {
             child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
             // put in its page's store, as for a top-level page.
-            let images = self.images_of(id);
+            let frame_site = rustkit_http::fetch_site::framed_site(self.cache_site(id).as_deref(), &target);
+            let images = self.images_of(id).for_frame(&self.lctx.image_manager, &frame_site);
             child.set_canvas_image_loader(Some(canvas_paint::image_loader(&images, self.lctx.canvas_svgs.clone())));
             if let Some(frame) = self.views.get(&fid) {
                 *frame.lay.images.borrow_mut() = Some(images);
@@ -793,9 +796,8 @@ impl Engine {
                 child.set_view_control(Some(control));
             }
             self.attach_editing(fid, &child);
-            let page_site = self.top_site(id);
             if let Some(frame) = self.views.get_mut(&fid) {
-                frame.framed_in = Some(page_site);
+                frame.framed_in = Some(frame_site);
                 frame.canvases = Some(child.canvas_source());
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());

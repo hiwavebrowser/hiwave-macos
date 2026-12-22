@@ -2312,7 +2312,7 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
-    /// For a frame's view: the site of the top-level page it is in, from before the frame loads anything.
+    /// For a frame's view: what its loads are cached under (`fetch_site::framed_site`), from before it loads anything.
     framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
