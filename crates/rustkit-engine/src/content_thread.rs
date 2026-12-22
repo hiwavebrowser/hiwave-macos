@@ -1158,8 +1158,8 @@ mod tests {
     fn a_navigation_does_not_wait_for_the_pages_synchronous_request() {
         let (base, log) = serve_waiting_page(25_000);
         let page = page();
-        let first = page.navigate(Url::parse(&format!("{base}/")).unwrap());
-        wait_complete(&page, first);
+        // The load runs the page's timer, so the request holds the load too.
+        page.navigate(Url::parse(&format!("{base}/")).unwrap());
         assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
         let asked = Instant::now();
         let next = page.navigate(Url::parse(&format!("{base}/next")).unwrap());
@@ -1172,8 +1172,8 @@ mod tests {
     fn stop_ends_a_synchronous_request_and_the_script_that_made_it() {
         let (base, log) = serve_waiting_page(25_000);
         let page = page();
-        let first = page.navigate(Url::parse(&format!("{base}/")).unwrap());
-        wait_complete(&page, first);
+        // The load runs the page's timer, so the request holds the load too.
+        page.navigate(Url::parse(&format!("{base}/")).unwrap());
         assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
         page.stop();
         let mut said = page.eval("window.said");
