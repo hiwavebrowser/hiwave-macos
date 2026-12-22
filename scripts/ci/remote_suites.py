@@ -25,8 +25,26 @@ WORKFLOW = "remote-suites.yml"
 ARGS = {"rustkit-engine": "--features headless --lib", "hiwave-app": "--features rustkit",
         "rustkit-flight": "--features enabled"}
 MAC = {"hiwave-app", "hiwave-smoke", "rustkit-text", "rustkit-renderer", "rustkit-viewhost", "rustkit-compositor",
-       "rustkit-media", "parity-capture",
-       "rustkit-layout"}  # layout builds on ubuntu too, but 15 tests there fail on its fonts
+       "rustkit-media", "parity-capture"}
+# Tests that fail on ubuntu for its fonts, on a develop that is green on macOS (measured 2026-12-21). Reported apart
+# and not counted: ubuntu cannot judge them. Tests under cfg(macos) do not exist there at all. Use <crate>@mac.
+UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
+    "inline_float_tests::a_long_first_run_keeps_its_last_line_open_for_the_next_sibling",
+    "inline_float_tests::a_selects_baseline_is_its_centred_text_line_not_its_bottom_less_the_descent",
+    "inline_float_tests::bare_control_widths_match_chrome",
+    "inline_float_tests::justified_wrapped_lines_fill_the_container_except_the_last",
+    "paint_list_tests::one_declared_side_does_not_drop_the_ua_part_of_the_other_sides",
+    "paint_list_tests::test_a_styled_drop_down_composes_its_arrow_well_with_author_padding",
+    "paint_list_tests::test_an_emoji_label_lifts_a_styled_buttons_line",
+    "paint_list_tests::test_negative_half_leading_inline_keeps_the_line_baseline",
+    "text::tests::apple_system_is_an_unknown_family_as_in_chrome",
+    "text::tests::the_initial_family_is_chromes_default_font",
+    "text_relayout_memo_tests::each_key_field_changed_alone_misses_and_answers_as_uncached",
+    "word_shape_cache_tests::a_run_longer_than_core_text_kerns_is_shaped_whole",
+    "word_shape_cache_tests::a_system_face_is_probed_off_the_layout_thread",
+    "word_shape_cache_tests::a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts",
+    "word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words",
+}}
 POLL_S = 30  # every worker shares one API quota
 
 
@@ -54,6 +72,10 @@ def item(spec):
 def parse(text):
     """[{commit, build_rc, build_s, test_rc, test_s, passed, failed, ignored, names, detail}] per tested commit."""
     out = []
+    skip = set()
+    if "##RS os Linux" in text:
+        crate = re.search(r"(?m)^##RS os Linux crate (\S+)", text)
+        skip = UBUNTU_CANNOT_JUDGE.get(crate.group(1), set())
     for part in re.split(r"(?m)^##RS commit ", text)[1:]:
         head, _, body = part.partition("\n")
         r = {"commit": head.split()[0], "seed": head.split()[-1], "build_rc": None, "test_rc": None, "build_s": 0,
@@ -63,11 +85,18 @@ def parse(text):
         sums = re.findall(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", body)
         r["passed"], r["failed"], r["ignored"] = (sum(int(x[i]) for x in sums) for i in range(3))
         r["names"] = sorted(set(re.findall(r"(?m)^test (\S+)(?: - .*)? \.\.\. FAILED", body)))
+        # Only when every failure is a named test: a crash or an abort beside them is still RED.
+        r["unjudged"] = [n for n in r["names"] if n in skip]
+        r["names"] = [n for n in r["names"] if n not in skip]
+        complete = r["failed"] == len(r["unjudged"]) and "process didn't exit successfully" not in body
+        if r["test_rc"] and r["unjudged"] and not r["names"] and complete:
+            r["test_rc"] = 0
         blocks = re.findall(r"(?ms)^---- .*? ----\n.*?(?=^---- |^failures:$)", body)
+        blocks = [b for b in blocks if b.split()[1] not in skip]
         if r["build_rc"]:
             blocks = re.findall(r"(?ms)^error.*?(?=^$|^##RS)", body)
         elif r["test_rc"] and not blocks:  # aborted, crashed or did not compile a doctest
-            blocks = ["\n".join(body.splitlines()[-40:])]
+            blocks = ["\n".join(body.splitlines()[-25:])]
         r["detail"] = ["\n".join(b.rstrip().splitlines()[:25]) for b in blocks]
         out.append(r)
     return out
@@ -93,6 +122,9 @@ def report(name, runs, red, show):
             "" if r["seed"] != "none" else ", cold"))
         for n in r["names"]:
             print("    FAILED " + n)
+        if r["unjudged"]:
+            print("    NOT JUDGED: %d tests fail on ubuntu's fonts even on a green develop; use @mac for them" %
+                  len(r["unjudged"]))
         for d in r["detail"][:show]:
             print("    | " + d.replace("\n", "\n    | "))
         if len(r["detail"]) > show:

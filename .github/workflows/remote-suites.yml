@@ -82,6 +82,7 @@ jobs:
             git ls-files -z | xargs -0 touch -h -t "$OLD"
             while IFS= read -r -d '' f; do [ ! -e "$f" ] || touch "$f"; done < "$RUNNER_TEMP/changed"
           fi
+          echo "##RS os $RUNNER_OS crate $CRATE" | tee -a "$log"
           read -ra args <<< "$ARGS"; read -ra filter <<< "$FILTER"
           for c in $RED "$SHA"; do
             git checkout -q --detach "$c"
