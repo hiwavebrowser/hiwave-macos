@@ -532,6 +532,7 @@ fn layout_flex_container_at_run(
     let row_cross_clamp = (min_inner_main_size(container), max_inner_main_size(container));
 
     let style = &container.style;
+    let webkit_box = style.is_webkit_flexbox();
 
     // 1. Determine main/cross axes
     let direction = style.flex_direction;
@@ -783,6 +784,7 @@ fn layout_flex_container_at_run(
             main_is_definite,
             container_cross_size,
             definite_inner_cross,
+            webkit_box,
         );
         aspect_ratio_flex_base(
             &mut item,
@@ -1857,6 +1859,7 @@ pub(crate) fn place_static_position_children(
     let reverse_cross = container.style.flex_wrap == FlexWrap::WrapReverse;
     let container_align_items = container.style.align_items;
     let container_justify = container.style.justify_content;
+    let webkit_box = container.style.is_webkit_flexbox();
     for child in &mut container.children {
         if !matches!(
             child.style.position,
@@ -1913,7 +1916,11 @@ pub(crate) fn place_static_position_children(
         };
 
         let free_cross = used_inner_cross - outer_cross;
-        let align = resolved_align(child.style.align_self, container_align_items);
+        let align = if webkit_box {
+            container_align_items
+        } else {
+            resolved_align(child.style.align_self, container_align_items)
+        };
         let cross_start = match align {
             // A static-position box is not stretched by `stretch`, and
             // `baseline` has no line to sit on: both align to cross-start.
@@ -1970,13 +1977,21 @@ fn create_flex_item<'a>(
     main_is_definite: bool,
     container_cross: f32,
     definite_inner_cross: Option<f32>,
+    webkit_box: bool,
 ) -> FlexItem<'a> {
     // Extract all values from style first to avoid borrow conflicts
-    let order = layout_box.style.order;
-    let flex_grow = layout_box.style.flex_grow;
-    let flex_shrink = layout_box.style.flex_shrink;
     let flex_basis_value = layout_box.style.flex_basis;
-    let align_self = layout_box.style.align_self;
+    // An item of a `display: -webkit-box` flexes and orders by the old properties alone, is
+    // aligned by its container alone, and has no automatic minimum (Chrome 148,
+    // css_alias_cases.json); `flex-basis` still applies.
+    let (order, flex_grow, flex_shrink, align_self) = if webkit_box {
+        let s = &layout_box.style;
+        let flex = s.webkit_box_flex.max(0.0);
+        (s.webkit_box_ordinal.min(i32::MAX as u32) as i32, flex, flex, AlignSelf::Auto)
+    } else {
+        let s = &layout_box.style;
+        (s.order, s.flex_grow, s.flex_shrink, s.align_self)
+    };
 
     // Get margins
     let (main_margin_start, main_margin_end, cross_margin_start, cross_margin_end) = match main_axis
@@ -2172,7 +2187,7 @@ fn create_flex_item<'a>(
             Axis::Vertical => &layout_box.style.min_height,
         },
         rustkit_css::Length::Auto
-    );
+    ) && !webkit_box;
     let main_overflow_is_visible = matches!(
         match main_axis {
             Axis::Horizontal => layout_box.style.overflow_x,

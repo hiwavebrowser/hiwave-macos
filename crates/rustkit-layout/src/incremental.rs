@@ -908,6 +908,7 @@ fn column_item_holds(c: &LayoutBox, n: &LayoutBox) -> bool {
     use rustkit_css::{AlignItems, AlignSelf, FlexBasis, FlexDirection, FlexWrap};
     let cs = &c.style;
     if cs.display != Display::Flex
+        || cs.webkit_box.is_some()
         || !matches!(cs.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
         || cs.flex_wrap != FlexWrap::NoWrap
         || c.float != Float::None

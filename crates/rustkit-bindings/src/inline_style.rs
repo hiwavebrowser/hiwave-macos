@@ -37,11 +37,12 @@ pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(js_space)
 }
 
-/// CSS custom property names are case-sensitive at every CSSOM boundary.
+/// The property a name at a CSSOM boundary stands for: lowercased, an alias (`-webkit-transform`)
+/// resolved. CSS custom property names are case-sensitive.
 pub(crate) fn property_name(name: &str) -> Cow<'_, str> {
     let name = js_trim(name);
-    if name.starts_with("--") {
-        Cow::Borrowed(name)
+    if name.is_ascii() || name.starts_with("--") {
+        rustkit_css::canonical_property(name)
     } else {
         Cow::Owned(name.to_lowercase())
     }
@@ -201,6 +202,7 @@ pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
         let Some((name, value)) = piece.split_once(':') else {
             continue;
         };
+        let written = js_trim(name);
         let name = property_name(name).into_owned();
         let value: Vec<char> = css_trim_value(value).chars().collect();
         let (value, important) = match important_bang(&value) {
@@ -217,6 +219,10 @@ pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
         if name.is_empty() || value.is_empty() || has_bad_url(&value) {
             continue;
         }
+        let value = match rustkit_css::alias_value(written, &value) {
+            Cow::Owned(v) => v,
+            Cow::Borrowed(_) => value,
+        };
         all.push(Decl { name, value, important });
     }
     // Where each name is last: the declarations kept, in the order of their last occurrence.
@@ -309,8 +315,9 @@ pub(crate) fn reads_back_as_itself(decls: &[Decl]) -> bool {
 /// to write (`serialize_decls`), or `None` when the attribute is not written. An empty value is a
 /// `removeProperty`; a value holding a bad url changes nothing; so does the declaration it already has.
 pub(crate) fn set_property(decls: &[Decl], name: &str, value: &str, priority: &str) -> Option<Vec<Decl>> {
+    let value = rustkit_css::alias_value(js_trim(name), css_trim_value(value));
+    let value = value.as_ref();
     let name = property_name(name);
-    let value = css_trim_value(value);
     if value.is_empty() {
         return remove_property(decls, &name).1;
     }

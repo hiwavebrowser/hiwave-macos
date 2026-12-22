@@ -90,10 +90,11 @@
             if (i < 0) return;
             var name = d.slice(0, i).trim(), value = d.slice(i + 1).trim(), important = false;
             if (!name) return;
-            if (name.slice(0, 2) !== '--') name = name.toLowerCase();
+            var written = name.slice(0, 2) === '--' ? name : name.toLowerCase();
+            name = __rk.cssCanonicalName(written);
             var m = /\s*!\s*important\s*$/i.exec(value);
             if (m) { important = true; value = value.slice(0, m.index); }
-            setDecl(out, name, value, important);
+            setDecl(out, name, __rk.cssAliasValue(written, value), important);
         });
         return out;
     }
@@ -107,13 +108,17 @@
     // ---- CSSStyleDeclaration for a rule (camelCase access through a Proxy,
     // as for element.style).
     var DECLS = Symbol('rustkit.cssom.decls'), RULE = Symbol('rustkit.cssom.rule');
-    function cssName(p) { return p === 'cssFloat' ? 'float' : p.slice(0, 2) === '--' ? p : p.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); }); }
+    function cssName(p) {
+        if (p === 'cssFloat') return 'float';
+        if (p.slice(0, 2) === '--') return p;
+        return p.replace(/^webkit(?=[A-Z])/, 'Webkit').replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); });
+    }
     var Decl = g.CSSStyleDeclaration;
     function RuleStyle() { illegal(); }
     RuleStyle.prototype = Object.create(Decl ? Decl.prototype : Object.prototype);
     function findDecl(st, name) {
         name = String(name);
-        if (name.slice(0, 2) !== '--') name = name.toLowerCase();
+        if (name.slice(0, 2) !== '--') name = __rk.cssCanonicalName(name.toLowerCase());
         var ds = st[DECLS];
         for (var i = 0; i < ds.length; i++) if (ds[i].name === name) return ds[i];
         return null;
@@ -125,7 +130,8 @@
         setProperty: function (n, v, prio) {
             n = cssName(String(n));
             if (v == null || String(v) === '') return this.removeProperty(n);
-            setDecl(this[DECLS], n.slice(0, 2) === '--' ? n : n.toLowerCase(), String(v).trim(),
+            if (n.slice(0, 2) !== '--') n = n.toLowerCase();
+            setDecl(this[DECLS], __rk.cssCanonicalName(n), __rk.cssAliasValue(n, String(v).trim()),
                 String(prio || '').toLowerCase() === 'important');
             touched(this);
         },
@@ -675,7 +681,7 @@
         prop = String(prop).trim();
         value = String(value).trim();
         if (prop.slice(0, 2) === '--') return prop.length > 2 && balanced(value);
-        prop = prop.toLowerCase();
+        prop = __rk.cssCanonicalName(prop.toLowerCase());
         if (!PROPS[prop] || !value || !balanced(value)) return false;
         value = value.toLowerCase();
         if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value)) return true;

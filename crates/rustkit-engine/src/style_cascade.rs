@@ -1034,7 +1034,7 @@ impl layout_ctx::LayoutCtx {
         // name one of them pays for the walk.
         let parent_flow = parent_style.map(|p| p.logical_flow).unwrap_or_default();
         let inline_flow = inline_decls.iter().any(|d| {
-            d.split_once(':').is_some_and(|(p, _)| is_flow_property(&p.trim().to_ascii_lowercase()))
+            d.split_once(':').is_some_and(|(p, _)| is_flow_property(&rustkit_css::canonical_property(p.trim())))
         });
         if inline_flow
             || rules_for(false).iter().chain(rules_for(true).iter()).any(|(rule, _, _)| rule.declares_flow)
@@ -1066,11 +1066,9 @@ impl layout_ctx::LayoutCtx {
                     continue;
                 }
                 for declaration in &inline_decls {
-                    if let Some((property, value)) = declaration.split_once(':') {
-                        let property = property.trim().to_ascii_lowercase();
-                        let (value, important) = split_important(value.trim());
+                    if let Some((property, value, important)) = inline_declaration(declaration) {
                         if important == important_pass && is_flow_property(&property) {
-                            let value = self.resolve_css_variables_or_invalid(value, css_vars);
+                            let value = self.resolve_css_variables_or_invalid(&value, css_vars);
                             seed_logical_flow(&mut style, parent_flow, &property, value.as_deref());
                         }
                     }
@@ -1196,7 +1194,7 @@ impl layout_ctx::LayoutCtx {
         zero_width_of_borderless_sides(&mut style);
 
         // Needs all three line-clamp properties, whatever their order.
-        style.apply_line_clamp_display();
+        style.apply_webkit_box_display();
 
         style.settle_animation_opacity(stylesheets);
 
@@ -1262,14 +1260,13 @@ impl layout_ctx::LayoutCtx {
         important_pass: bool,
     ) {
         for declaration in rustkit_css::split_declaration_list(style_attr) {
-            if let Some((property, value)) = declaration.split_once(':') {
-                let (value, important) = split_important(value.trim());
+            if let Some((property, value, important)) = inline_declaration(&declaration) {
                 if important != important_pass {
                     continue;
                 }
                 records.push(DeclarationRecord {
-                    property: property.trim().to_lowercase(),
-                    value: self.resolve_css_variables(value, css_vars),
+                    property: property.into_owned(),
+                    value: self.resolve_css_variables(&value, css_vars),
                     selector: "style=".to_string(),
                     // An inline declaration outranks any selector; CSS gives
                     // it a specificity above (1,0,0) rather than a tuple.
@@ -1282,6 +1279,15 @@ impl layout_ctx::LayoutCtx {
             }
         }
     }
+}
+
+/// One declaration of a `style` attribute: its property (an alias resolved, as the stylesheet parser
+/// does), its value and whether it is `!important`.
+fn inline_declaration(text: &str) -> Option<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>, bool)> {
+    let (name, value) = text.split_once(':')?;
+    let name = name.trim();
+    let (value, important) = split_important(value.trim());
+    Some((rustkit_css::canonical_property(name), rustkit_css::alias_value(name, value), important))
 }
 
 impl Engine {
@@ -1382,16 +1388,14 @@ impl layout_ctx::LayoutCtx {
         important_pass: bool,
     ) {
         for declaration in rustkit_css::split_declaration_list(style_attr) {
-            if let Some((property, value)) = declaration.split_once(':') {
-                let property = property.trim().to_lowercase();
-                let (value, important) = split_important(value.trim());
+            if let Some((property, value, important)) = inline_declaration(&declaration) {
                 if important != important_pass || property.starts_with("--") {
                     // `--*` are already in `css_vars` (the cascade's first pass).
                     continue;
                 }
                 // Resolve CSS variables in the value; an unresolvable `var()`
                 // makes the declaration `unset` (CSS Variables 1 §3).
-                let Some(resolved_value) = self.resolve_declaration(&property, value, css_vars)
+                let Some(resolved_value) = self.resolve_declaration(&property, &value, css_vars)
                 else {
                     self.apply_invalid_at_computed_value_time(style, parent_style, &property);
                     continue;
@@ -1494,10 +1498,9 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
                 for declaration in ch.inline {
-                    if let Some((property, value)) = declaration.split_once(':') {
-                        let (value, is_important) = split_important(value.trim());
+                    if let Some((property, value, is_important)) = inline_declaration(declaration) {
                         if is_important == important {
-                            apply(&property.trim().to_ascii_lowercase(), value);
+                            apply(&property, &value);
                         }
                     }
                 }

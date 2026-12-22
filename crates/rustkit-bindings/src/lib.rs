@@ -110,6 +110,8 @@ mod attr_write_cost_tests;
 mod style_set_cost_tests;
 #[cfg(test)]
 mod native_style_tests;
+#[cfg(test)]
+mod css_alias_tests;
 mod inline_style;
 #[cfg(test)]
 mod style_write_cost_tests;
