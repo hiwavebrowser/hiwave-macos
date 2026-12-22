@@ -18,6 +18,14 @@ impl ShapeId {
         self.0.get()
     }
 
+    /// From an object's header; `None` for 0, which no shape has. The id is only as good as where it came from.
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        match NonZeroU32::new(bits) {
+            Some(bits) => Some(ShapeId(bits)),
+            None => None,
+        }
+    }
+
     fn at(self) -> usize {
         self.0.get() as usize - 1
     }

@@ -6,7 +6,9 @@
 #![forbid(unsafe_code)]
 
 mod key;
+mod object;
 mod shape;
 
 pub use key::PropertyKey;
+pub use object::{DefineError, Deleted, Objects, KIND_OBJECT, KIND_STORE};
 pub use shape::{Added, Attributes, Property, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_PROPERTIES};
