@@ -129,6 +129,8 @@ pub struct Heap<W: Word> {
     /// Root slots. Every pointer in here is to a live object of this heap.
     roots: RefCell<Vec<W>>,
     globals: Rc<RefCell<handles::GlobalSlots<W>>>,
+    /// Set while the embedder's edge function may run.
+    collecting: Cell<bool>,
     /// Open scopes; only the innermost may add roots.
     depth: Cell<usize>,
     /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
@@ -151,6 +153,7 @@ impl<W: Word> Heap<W> {
             collect_at: Cell::new(config.first_old_collection_bytes),
             roots: RefCell::new(Vec::new()),
             globals: Rc::default(),
+            collecting: Cell::new(false),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
             counters: Cell::new(Counters::default()),
@@ -176,6 +179,7 @@ impl<W: Word> Heap<W> {
 
     /// Allocates an object with every slot `EMPTY` and returns its address. May collect.
     fn alloc_raw(&self, kind: u16, slots: u32) -> Result<u64, OutOfMemory> {
+        assert!(!self.collecting.get(), "an allocation from inside a collection");
         let words = HEADER_WORDS + slots as usize;
         if slots > MAX_SLOTS {
             return Err(OutOfMemory);
@@ -303,11 +307,33 @@ impl<W: Word> Heap<W> {
         old.for_each_object(|object| unsafe { f(header_kind(space::read(object)), space::read(object + 8)) });
     }
 
+    /// As `collect`, for an embedder whose objects keep other objects alive through their shape word. `edge` is
+    /// called with the kind and shape word of every object that is reached, and may name one global that the
+    /// object keeps alive. A weak global is a root only if an edge names it; one that nothing reached is emptied.
+    /// Its object is freed here if it is old, and by the next scavenge if it is young.
+    /// The process aborts if `edge` panics, allocates, or names a global of another heap.
+    pub fn collect_with<'e>(&self, edge: impl FnMut(u16, u64) -> Option<&'e handles::Global<W>>)
+    where
+        W: 'e,
+    {
+        let mut edge = edge;
+        self.collect_all(Some(&mut |kind, meta| {
+            let global = edge(kind, meta)?;
+            Some(global.index_in(&self.globals).expect("an edge to a global of another heap"))
+        }));
+    }
+
     /// Collects everything: a scavenge, then a mark-sweep of the old space.
     pub fn collect(&self) {
+        self.collect_all(None);
+    }
+
+    fn collect_all(&self, edge: Option<Edge>) {
         self.scavenge();
         let guard = AbortOnUnwind;
-        let traced = self.mark();
+        self.collecting.set(true);
+        let traced = self.mark(edge);
+        self.collecting.set(false);
         // A dead holder's memory is about to be free: nothing may scan it again.
         self.remembered.borrow_mut().retain(|&object| self.is_marked(object));
         self.unmark_nursery();
@@ -324,19 +350,46 @@ impl<W: Word> Heap<W> {
         std::mem::forget(guard);
     }
 
-    /// Marks everything the roots reach, in every space, and returns its bytes.
-    fn mark(&self) -> u64 {
+    /// Marks everything the roots reach, in every space, and returns its bytes. With `edge`, weak globals are not
+    /// roots, objects reach the globals their edges name, and a weak global left unreached is emptied.
+    fn mark(&self, mut edge: Option<Edge>) -> u64 {
         let mut found: Vec<u64> = Vec::new();
         let mut bytes = 0;
-        for root in self.roots.borrow().iter().chain(self.globals.borrow().values.iter()) {
+        for root in self.roots.borrow().iter() {
             bytes += mark_target(*root, &mut found);
         }
+        {
+            let globals = self.globals.borrow();
+            for (root, weak) in globals.values.iter().zip(&globals.weak) {
+                if edge.is_none() || !weak {
+                    bytes += mark_target(*root, &mut found);
+                }
+            }
+        }
         while let Some(object) = found.pop() {
-            let slots = header_slots(self.header_of(object)) as u64;
+            let header = self.header_of(object);
+            if let Some(edge) = &mut edge {
+                // SAFETY: a live object has a second header word.
+                let meta = unsafe { space::read(object + 8) };
+                // No borrow is held while the embedder's code runs. The slot it names is read after it returns.
+                if let Some(index) = edge(header_kind(header), meta) {
+                    bytes += mark_target(self.globals.borrow().values[index], &mut found);
+                }
+            }
+            let slots = header_slots(header) as u64;
             for i in 0..slots {
                 // SAFETY: the slot is inside a live object, and slots always hold the bits of a `W`.
                 let value = W::from_bits(unsafe { space::read(object + (HEADER_WORDS as u64 + i) * 8) });
                 bytes += mark_target(value, &mut found);
+            }
+        }
+        if edge.is_some() {
+            let mut globals = self.globals.borrow_mut();
+            let globals = &mut *globals;
+            for (value, _) in globals.values.iter_mut().zip(&globals.weak).filter(|(_, &weak)| weak) {
+                if value.addr().is_some_and(|object| !self.is_marked(object)) {
+                    *value = W::EMPTY;
+                }
             }
         }
         bytes
@@ -426,6 +479,9 @@ fn mark_target<W: Word>(value: W, found: &mut Vec<u64>) -> u64 {
     found.push(object);
     (HEADER_WORDS + header_slots(header)) as u64 * 8
 }
+
+/// What `Heap::collect_with` asks of each object it reaches: the slot of a global the object keeps alive.
+type Edge<'a> = &'a mut dyn FnMut(u16, u64) -> Option<usize>;
 
 /// Aborts if a panic unwinds through a collection. Forwarded or marked headers are left behind then, and a caller
 /// that catches the panic would read the forwarded ones as slot counts.
