@@ -142,6 +142,12 @@ impl Engine {
     /// or shown. `document.visibilityState` follows and the document hears `visibilitychange`, in
     /// a live turn as `resize` is. Told once per change.
     pub fn set_page_hidden(&mut self, id: EngineViewId, hidden: bool) {
+        // The page's frames are hidden and shown with it (their own `document.hidden`).
+        let frames: Vec<EngineViewId> =
+            self.views.get(&id).map(|v| v.frames.values().map(|f| f.view).collect()).unwrap_or_default();
+        for frame in frames {
+            self.set_page_hidden(frame, hidden);
+        }
         let config = &self.config;
         let Some(view) = self.views.get_mut(&id) else {
             return;

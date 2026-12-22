@@ -1070,7 +1070,8 @@ fn a_never_inserted_element_plays() {
 
 /// VIEW-PER-TAB VT2: a hidden page playing sound keeps its timers at full rate, as Chrome 148's
 /// does (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`, "audible": a 10 ms interval ran
-/// 100 times a second while hidden; silent, about once). Paused, the page is throttled again.
+/// 100 times a second while hidden; silent, about once; no rAF either way). Paused, the page is
+/// throttled again.
 #[test]
 fn a_hidden_page_playing_sound_keeps_its_timers() {
     let mut page = Page::open(true);
@@ -1082,7 +1083,10 @@ fn a_hidden_page_playing_sound_keeps_its_timers() {
         .as_ref()
         .unwrap()
         .notify_user_activation();
-    page.run("log.play(); window.ticks = 0; setInterval(function () { ticks++; }, 10);");
+    page.run(
+        "log.play(); window.ticks = 0; setInterval(function () { ticks++; }, 10);\
+         window.frames = 0; (function f() { frames++; requestAnimationFrame(f); })();",
+    );
     page.settle();
     page.at(0.3);
     assert_eq!(page.read("v.paused"), "false");
@@ -1096,8 +1100,11 @@ fn a_hidden_page_playing_sound_keeps_its_timers() {
         }
         page.read("ticks").parse::<u64>().unwrap() - before
     };
+    let frames: u64 = page.read("frames").parse().unwrap();
     let audible = ticks_over_2s(&mut page);
     assert!(audible >= 60, "hidden and playing sound, a 10 ms interval ran only {audible} times in 2 s");
+    // Only the timers: animation frames stay held (R2 on #2128).
+    assert_eq!(page.read("frames").parse::<u64>().unwrap(), frames, "an animation frame ran while hidden");
     page.run("v.pause()");
     page.settle();
     let silent = ticks_over_2s(&mut page);
