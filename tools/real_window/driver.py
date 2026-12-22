@@ -3990,6 +3990,9 @@ class Driver:
         try:
             held = beside.wait_log(r'Saved cookies: telling the person what="held"', 30)
             self.expect(c, "a copy beside a running one says whose the cookies are", bool(held))
+            # The bar is painted over the page column, which starts right of the sidebar (x > 0).
+            bar = beside.wait_log(r"RustKit chrome overlays count=[1-9]\d* rects=\[RegionRect \{ x: [1-9]", 10)
+            self.expect(c, "its bar is on the screen", bool(bar))
             self.hw("activate", self.app.proc.pid)
             self.hw("key", self.app.proc.pid, 12, "cmd")
             free = beside.wait_log(r'Saved cookies: telling the person what="free"', 30)
