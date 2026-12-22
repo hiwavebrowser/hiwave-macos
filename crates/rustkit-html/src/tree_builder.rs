@@ -345,9 +345,9 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// Parse `html` to its end.
     pub fn parse(mut self, html: &str) -> S {
         let mut tokenizer = Tokenizer::new(html);
-        if let (Some(state), Some(context)) = (self.next_state.take(), &self.fragment) {
+        // No start tag was seen, so no end tag closes a raw text context.
+        if let Some(state) = self.next_state.take() {
             tokenizer.set_state(state);
-            tokenizer.set_last_start_tag(&context.name);
         }
         while let Some(token) = tokenizer.next_token(self.adjusted_current_is_foreign()) {
             let done = token == Token::Eof;

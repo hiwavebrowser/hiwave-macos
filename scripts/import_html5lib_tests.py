@@ -36,17 +36,28 @@ def tokenizer_tests(text):
     return "".join(json.dumps(t, ensure_ascii=True, separators=(",", ":")) + "\n" for t in tests)
 
 
+def read(path):
+    # A test may hold a carriage return: no newline translation.
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
 def main():
     source = Path(sys.argv[1])
     shutil.copy(source / "LICENSE", OUT / "LICENSE")
     for kind in ("tree", "tokenizer"):
         (OUT / kind).mkdir(parents=True, exist_ok=True)
     for path in sorted((source / "tree-construction").glob("*.dat")):
-        (OUT / "tree" / path.name).write_text(tree_tests(path.read_text(encoding="utf-8")), encoding="utf-8")
+        write(OUT / "tree" / path.name, tree_tests(read(path)))
     for path in sorted((source / "tokenizer").glob("*.test")):
         if path.name not in ("namedEntities.test", "xmlViolation.test"):
             out = OUT / "tokenizer" / (re.sub(r"\.test$", "", path.name) + ".jsonl")
-            out.write_text(tokenizer_tests(path.read_text(encoding="utf-8")), encoding="utf-8")
+            write(out, tokenizer_tests(read(path)))
 
 
 if __name__ == "__main__":
