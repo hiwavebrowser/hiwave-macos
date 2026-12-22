@@ -133,7 +133,6 @@ class Batch:
     disk_floor_gb: int = 60
     hid_idle_s: int = 180
     rw_passes: int = 2
-    rw_total: int = 573
     # "smoke": one pass of scripts/gate/rw_smoke.txt; "full": every check, rw_passes passes; "auto" is smoke (the full
     # set runs nightly).
     rw_set: str = "auto"
@@ -235,7 +234,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
               previous=int(d.get("previous", number - 1)), members=members, floors=floors, tier_override=tier,
               path=path, digest=hashlib.sha1(text.encode()).hexdigest()[:12])
     for k in ("gate0_warnings", "renderer_warnings", "test_build_warnings", "disk_floor_gb", "hid_idle_s",
-              "rw_passes", "rw_total", "linux_wait_s", "linux_mac_only_max"):
+              "rw_passes", "linux_wait_s", "linux_mac_only_max"):
         if k in d:
             setattr(b, k, int(d[k]))
     if "load_max" in d:
