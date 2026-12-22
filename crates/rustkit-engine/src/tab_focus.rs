@@ -136,3 +136,47 @@ impl Engine {
         inspector_glue::drain_reports(bindings, &view.inspector, &mut view.doc.script_log, &source, 0);
     }
 }
+
+impl Engine {
+    /// VIEW-PER-TAB VT2: view `id`'s tab was hidden (behind another tab, or its window minimised)
+    /// or shown. `document.visibilityState` follows and the document hears `visibilitychange`, in
+    /// a live turn as `resize` is. Told once per change.
+    pub fn set_page_hidden(&mut self, id: EngineViewId, hidden: bool) {
+        let config = &self.config;
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.page_hidden == hidden {
+            return;
+        }
+        view.page_hidden = hidden;
+        if view.control.stops_all() {
+            return;
+        }
+        let Some(bindings) = view.doc.bindings.as_ref() else {
+            return;
+        };
+        let source = "event:visibilitychange".to_string();
+        let _turn = rustkit_js::DiagTurn::enter("live");
+        let armed = arm_live_turn(config, bindings);
+        let fired = bindings.set_page_hidden(hidden, true).map(|_| ());
+        let stopped = end_live_turn(config, armed, bindings, &source);
+        let fired = if stopped.is_some() { Ok(()) } else { fired };
+        view.doc.script_log.extend(stopped);
+        if let Err(e) = fired {
+            let record = ScriptRecord {
+                source: source.clone(),
+                bytes: 0,
+                elapsed_ms: 0,
+                outcome: ScriptOutcome::Threw(e.to_string()),
+            };
+            inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
+        }
+        inspector_glue::drain_reports(bindings, &view.inspector, &mut view.doc.script_log, &source, 0);
+    }
+
+    /// Whether view `id`'s tab is hidden ([`Self::set_page_hidden`]).
+    pub fn page_hidden(&self, id: EngineViewId) -> bool {
+        self.views.get(&id).is_some_and(|v| v.page_hidden)
+    }
+}
