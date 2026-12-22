@@ -20,7 +20,7 @@
 use rustkit_css::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ComputedStyle, Display, GridAutoFlow,
     GridLine, GridPlacement, GridTemplate, GridTemplateAreas, JustifyContent, JustifyItems,
-    FlexWrap, JustifySelf, Length, Overflow, TrackDefinition, TrackRepeat, TrackSize, WhiteSpace,
+    FlexWrap, JustifySelf, Length, Overflow, GRID_MAX_TRACKS, TrackDefinition, TrackRepeat, TrackSize, WhiteSpace,
 };
 use tracing::{debug, trace};
 
@@ -846,18 +846,7 @@ impl GridLayout {
         auto_repeat: Option<&TrackRepeat>,
     ) -> Option<AutoRepeatPattern> {
         auto_repeat.and_then(|repeat| {
-            // Find insert position from template repeats
-            let insert_pos = template
-                .repeats
-                .iter()
-                .find_map(|(pos, r)| {
-                    if matches!(r, TrackRepeat::AutoFill(_) | TrackRepeat::AutoFit(_)) {
-                        Some(*pos)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0);
+            let insert_pos = template.auto_repeat_position();
 
             match repeat {
                 TrackRepeat::AutoFill(tracks) => Some(AutoRepeatPattern {
@@ -900,9 +889,8 @@ impl GridLayout {
 
             // Insert at the stored position
             let insert_at = pattern.insert_position.min(self.columns.len());
-            for (i, track) in new_tracks.into_iter().enumerate() {
-                self.columns.insert(insert_at + i, track);
-            }
+            let room = GRID_MAX_TRACKS.saturating_sub(self.columns.len());
+            self.columns.splice(insert_at..insert_at, new_tracks.into_iter().take(room));
             self.explicit_columns = self.columns.len();
         }
 
@@ -914,9 +902,8 @@ impl GridLayout {
 
             // Insert at the stored position
             let insert_at = pattern.insert_position.min(self.rows.len());
-            for (i, track) in new_tracks.into_iter().enumerate() {
-                self.rows.insert(insert_at + i, track);
-            }
+            let room = GRID_MAX_TRACKS.saturating_sub(self.rows.len());
+            self.rows.splice(insert_at..insert_at, new_tracks.into_iter().take(room));
             self.explicit_rows = self.rows.len();
         }
     }
@@ -997,10 +984,14 @@ impl GridLayout {
         // Account for gaps between repetitions. Summed in f64: five f32
         // tracks of 20% of 203px came to a hair over 203 and one was lost.
         let (step, available) = (f64::from(gap) + f64::from(single_repetition_size), f64::from(available_space));
+        // A repetition is at least 1px (css-grid-1 §7.2.3.2 lets the UA floor it; Chrome 148
+        // does), and there are no more than the axis may hold.
+        let (first, step) = (f64::from(single_repetition_size).max(1.0), step.max(1.0));
+        let most = (GRID_MAX_TRACKS / pattern.tracks.len()).max(1) as u32;
         let mut repetitions = 1u32;
-        let mut total_size = f64::from(single_repetition_size);
+        let mut total_size = first;
 
-        while total_size + step <= available {
+        while repetitions < most && total_size + step <= available {
             repetitions += 1;
             total_size += step;
         }
@@ -1429,17 +1420,11 @@ impl GridLayout {
             loop {
                 if col + col_span <= self.column_count() {
                     // Check if cells are available
-                    let available = (0..row_span).all(|dr| {
-                        (0..col_span).all(|dc| {
-                            let r = row + dr;
-                            let c = col + dc;
-                            r >= occupied.len() || c >= occupied.get(r).map_or(0, |row| row.len()) || !occupied[r][c]
-                        })
-                    });
-
-                    if available {
+                    let Some((_, taken)) = blocking_cell(occupied, row, row_span, col, col_span) else {
                         return (col, row);
-                    }
+                    };
+                    // Every start up to the taken cell covers it too.
+                    col = taken;
                 }
 
                 col += 1;
@@ -1457,17 +1442,10 @@ impl GridLayout {
             // Column-major placement
             loop {
                 if row + row_span <= self.row_count() {
-                    let available = (0..row_span).all(|dr| {
-                        (0..col_span).all(|dc| {
-                            let r = row + dr;
-                            let c = col + dc;
-                            r >= occupied.len() || c >= occupied.get(r).map_or(0, |row| row.len()) || !occupied[r][c]
-                        })
-                    });
-
-                    if available {
+                    let Some((taken, _)) = blocking_cell(occupied, row, row_span, col, col_span) else {
                         return (col, row);
-                    }
+                    };
+                    row = taken;
                 }
 
                 row += 1;
@@ -1498,15 +1476,7 @@ impl GridLayout {
         
         loop {
             // Check if cells are available at this row for the given column range
-            let available = (0..row_span).all(|dr| {
-                (0..col_span).all(|dc| {
-                    let r = row + dr;
-                    let c = col_start + dc;
-                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                })
-            });
-
-            if available {
+            if blocking_cell(occupied, row, row_span, col_start, col_span).is_none() {
                 return row;
             }
 
@@ -1547,17 +1517,10 @@ impl GridLayout {
             // runs past the last column is still placed here: the columns past it are implicit
             // and free (#1824 R1: `grid-row:3; grid-column:span 5` on four columns starts at
             // column 1, as in Chrome).
-            let available = (0..row_span).all(|dr| {
-                (0..col_span).all(|dc| {
-                    let r = row_start + dr;
-                    let c = col + dc;
-                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                })
-            });
-
-            if available {
+            let Some((_, taken)) = blocking_cell(occupied, row_start, row_span, col, col_span) else {
                 return col;
-            }
+            };
+            col = taken;
 
             col += 1;
 
@@ -1984,6 +1947,38 @@ fn subgrid_axis_contributions(
     }
 }
 
+/// How many cells of one item are marked: past this no page can tell, and a few items that each
+/// cover a whole grid of the largest size stay cheap.
+const MARKED_CELLS: usize = 1_000_000;
+
+/// Mark the cells of `rows` by `columns` as taken. A row is only as long as its last taken cell;
+/// what is past its end is free (`blocking_cell`).
+fn occupy(occupied: &mut Vec<Vec<bool>>, rows: std::ops::Range<usize>, columns: std::ops::Range<usize>) {
+    let most_rows = (MARKED_CELLS / columns.len().max(1)).max(1);
+    let rows = rows.start..rows.end.min(rows.start + most_rows);
+    if occupied.len() < rows.end {
+        occupied.resize(rows.end, Vec::new());
+    }
+    for row in &mut occupied[rows] {
+        if row.len() < columns.end {
+            row.resize(columns.end, false);
+        }
+        row[columns.clone()].fill(true);
+    }
+}
+
+/// A taken cell, as `(row, column)`, in the area `row_span` by `col_span` at (`row`, `col`): the
+/// last one of the first row that has any. `None` when the area is free.
+fn blocking_cell(occupied: &[Vec<bool>], row: usize, row_span: usize, col: usize, col_span: usize) -> Option<(usize, usize)> {
+    let rows = row.min(occupied.len())..row.saturating_add(row_span).min(occupied.len());
+    rows.into_iter().find_map(|r| {
+        let cells = &occupied[r];
+        let start = col.min(cells.len());
+        let end = col.saturating_add(col_span).min(cells.len());
+        cells[start..end].iter().rposition(|&taken| taken).map(|c| (r, start + c))
+    })
+}
+
 /// Phases 1-4.5 of `layout_grid_container_in`: the grid items of `children`
 /// with their lines resolved against `grid` (named lines, negative lines,
 /// spans), the explicitly placed ones first and the rest auto-placed in
@@ -2008,7 +2003,10 @@ fn place_grid_items<'a>(
             // A line before the explicit grid's start would need implicit
             // tracks on the start side, which this layout does not create;
             // line 1 is the nearest line it has.
-            GridLine::Number(n) if *n < 0 => GridLine::Number((explicit + 2 + n).max(1)),
+            GridLine::Number(n) if *n < 0 => GridLine::Number(explicit.saturating_add(2).saturating_add(*n).max(1)),
+            // Neither names more tracks than the axis may hold.
+            GridLine::Number(n) => GridLine::Number((*n).min(GRID_MAX_TRACKS as i32 + 1)),
+            GridLine::Span(n) => GridLine::Span((*n).min(GRID_MAX_TRACKS as u32)),
             other => other.clone(),
         }
     };
@@ -2038,6 +2036,17 @@ fn place_grid_items<'a>(
                 row_end: explicit_line(&child.style.grid_row_end, explicit_rows),
             };
             item.set_placement_with_grid(&placement, grid);
+            // An item past the last track takes the last one, as in Chrome 148 at its limit.
+            for (start, end, span) in [
+                (&mut item.column_start, &mut item.column_end, &mut item.column_span),
+                (&mut item.row_start, &mut item.row_end, &mut item.row_span),
+            ] {
+                if *start > 0 && *end > 0 {
+                    *start = (*start).min(GRID_MAX_TRACKS as i32);
+                    *end = (*end).min(GRID_MAX_TRACKS as i32 + 1);
+                    *span = (*end - *start).unsigned_abs().max(1);
+                }
+            }
             item
         })
         .collect();
@@ -2080,23 +2089,7 @@ fn place_grid_items<'a>(
         // Ensure grid has enough tracks
         grid.ensure_tracks(col_end, row_end, &style.grid_auto_columns, &style.grid_auto_rows);
 
-        // Mark cells as occupied
-        while occupied.len() < row_end {
-            occupied.push(vec![false; grid.column_count()]);
-        }
-        for row in &mut occupied {
-            while row.len() < grid.column_count() {
-                row.push(false);
-            }
-        }
-
-        for r in row_start..row_end {
-            for c in col_start..col_end {
-                if r < occupied.len() && c < occupied[r].len() {
-                    occupied[r][c] = true;
-                }
-            }
-        }
+        occupy(&mut occupied, row_start..row_end, col_start..col_end);
 
         // Update item with resolved placement
         item.column_start = col_start as i32 + 1;
@@ -2174,6 +2167,9 @@ fn place_grid_items<'a>(
                 0
             };
             let col = grid.find_next_column_at_row_from(from, row_start, col_span, row_span, &occupied);
+            // Columns past the last are made for it, up to what the axis may hold.
+            let col = col.min(GRID_MAX_TRACKS - 1);
+            let col_span = col_span.min(GRID_MAX_TRACKS - col);
             if is_locked {
                 step1_after.insert(row_start, col + col_span);
             }
@@ -2206,24 +2202,7 @@ fn place_grid_items<'a>(
         // Ensure tracks exist
         grid.ensure_tracks(col_end, row_end, &style.grid_auto_columns, &style.grid_auto_rows);
 
-        // Ensure occupied grid is large enough
-        while occupied.len() < row_end {
-            occupied.push(vec![false; grid.column_count()]);
-        }
-        for occ_row in &mut occupied {
-            while occ_row.len() < grid.column_count() {
-                occ_row.push(false);
-            }
-        }
-
-        // Mark cells as occupied
-        for r in row..row_end {
-            for c in col..col_end {
-                if r < occupied.len() && c < occupied[r].len() {
-                    occupied[r][c] = true;
-                }
-            }
-        }
+        occupy(&mut occupied, row..row_end, col..col_end);
 
         // Update item placement (1-based)
         item.column_start = col as i32 + 1;
