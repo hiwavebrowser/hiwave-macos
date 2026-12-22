@@ -9,7 +9,8 @@ use std::sync::Mutex;
 
 const CHROME: &str = include_str!("../../../../docs/diagnostics/2026-12-21/unload_cft148.json");
 
-/// A frame has a `sessionStorage` of its own here, so it logs through its page.
+/// A frame logs through a function of its page, not through `sessionStorage`: in Chrome the two share it, but a frame
+/// here still has a separate one (a bug of its own, not what these tests are about).
 const LOGGER: &str = r#"function note(s) { if (window !== top) return top.note(s); sessionStorage.log = (sessionStorage.log || '') + s + '\n'; }
 var who = window === top ? 'page' : 'frame';
 function facts(e) { return [document.visibilityState, 'persisted' in e ? 'persisted=' + e.persisted : '', e.isTrusted, e.bubbles, e.cancelable, e.target === document ? 'document' : 'window', e.constructor.name].join(' '); }
