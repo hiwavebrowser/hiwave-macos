@@ -10,8 +10,10 @@
 
 mod handles;
 mod space;
+mod value;
 
 pub use handles::{Escapable, Local, Scope};
+pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
 use space::Space;
 use std::cell::{Cell, RefCell};
@@ -19,7 +21,7 @@ use std::marker::PhantomData;
 
 /// A 64-bit value the heap can store: an immediate, or a pointer to a heap object.
 ///
-/// The heap does not know the value encoding; `sg-value` supplies it.
+/// The collector knows the encoding only through this trait. `sg_value::Value` implements it, in `value.rs`.
 ///
 /// # Safety
 ///
