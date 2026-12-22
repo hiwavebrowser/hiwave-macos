@@ -115,8 +115,11 @@ async function fresh(run) {
     executablePath: process.env.PARITY_CHROME_PATH, headless: true, ignoreHTTPSErrors: true,
     args: ['--host-resolver-rules=MAP *.test 127.0.0.1'],
   });
-  out.chrome = context.browser()?.version() || out.chrome;
-  try { return await run(await context.newPage()); } finally { await context.close(); }
+  try {
+    const p = await context.newPage();
+    out.chrome = (await (await context.newCDPSession(p)).send('Browser.getVersion')).product;
+    return await run(p);
+  } finally { await context.close(); }
 }
 for (const [name, drive] of Object.entries(sends)) {
   out.sends[name] = await fresh(async p => { await p.goto(at('b.test', '/set')); await drive(p); return seen.at(-1) ?? null; });
