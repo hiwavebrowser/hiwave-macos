@@ -18,6 +18,7 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod svg_names;
+pub mod xml;
 
 pub use events::{
     AddEventListenerOptions, DomEvent, Event, EventDispatcher, EventId, EventListenerCallback,
