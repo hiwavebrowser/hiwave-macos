@@ -628,11 +628,11 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins", "claimFocus",
     "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
-    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
+    "decodeWait", "dispatchTo", "documentFocused", "domDirty", "domHooks", "domReset", "dragStore", "dropFocus", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "focusedFrame", "followLink", "formEntries", "fragmentNavigation", "frameEl", "framePending", "frameRounds", "frameUp", "frameWin", "hasCtor", "historyReset", "holdFrame",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
@@ -2633,9 +2633,13 @@ impl DomBindings {
         }
         let framed = child.runtime.borrow_mut().evaluate_host_bookkeeping(
             "var S = __rk.shared, h = S.handoff; \
-             try { if (h) __rk.becomeFrame(h.up, h.top, h.el); } finally { S.handoff = null; } \
+             try { if (h) __rk.becomeFrame(h.up, h.top, h.el, h.host); } finally { S.handoff = h ? __rk : null; } \
              return !!h;",
         )?;
+        // The child's host object, for the parent's half (the tree's focus).
+        self.runtime.borrow_mut().evaluate_host_bookkeeping(&format!(
+            "var S = __rk.shared, k = S.handoff; S.handoff = null; if (k && __rk.frames) __rk.frames.keep({node}, k);"
+        ))?;
         Ok(matches!(framed, JsValue::Boolean(true)))
     }
 
@@ -2693,8 +2697,8 @@ impl DomBindings {
     pub fn offer_spare(&self, child: DomBindings) -> Result<bool, BindingError> {
         let handed = child.runtime.borrow_mut().evaluate_host_bookkeeping(
             "if (__rk.dropTimers) __rk.dropTimers(); \
-             __rk.shared.handoff = { win: globalThis, become: function (up, top, el) { \
-               __rk.becomeFrame(up, top, el); if (__rk.joinTimers) __rk.joinTimers(); } }; \
+             __rk.shared.handoff = { win: globalThis, become: function (up, top, el, host) { \
+               __rk.becomeFrame(up, top, el, host); if (__rk.joinTimers) __rk.joinTimers(); return __rk; } }; \
              return true;",
         );
         let taken = handed.and_then(|_| {
@@ -4953,6 +4957,26 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.setFocus({node});"), &[])?;
         Ok(())
+    }
+
+    /// The iframe (by node id) whose document, or one below it, has the frame tree's focus.
+    pub fn focused_frame(&self) -> Option<usize> {
+        match self.host_turn("return __rk.focusedFrame()", &[]) {
+            Ok(JsValue::Number(n)) if n >= 0.0 => Some(n as usize),
+            _ => None,
+        }
+    }
+
+    /// Ask for iframe `node` to show `url`, as its own document's navigation does: the frame keeps its
+    /// window until the engine has the new document. `false` past the queue's bound.
+    pub fn request_frame(&self, node: usize, url: &str) -> bool {
+        let mut queue = self.frame_requests.borrow_mut();
+        if queue.len() >= 256 {
+            return false;
+        }
+        let sandbox = self.dom_host.borrow().frame_sandbox(node);
+        queue.push(FrameRequest { node, url: Some(url.to_string()), sandbox, initial: false, quiet: false, prebuilt: false });
+        true
     }
 
     /// Where the page's focus is, when it moved since the last call (the

@@ -102,6 +102,13 @@ impl Engine {
     /// A page without script submits as before.
     pub fn submit_focused_form(&mut self, id: EngineViewId) -> Option<String> {
         let _hold = wgate::hold("submit");
+        if let Some(to) = self.key_frame(id) {
+            if let (Some(url), Some((parent, node))) = (self.submit_focused_form(to), self.frame_parent(to)) {
+                self.navigate_frame(parent, node, &url);
+            }
+            self.after_frame_key(id, to);
+            return None;
+        }
         // Enter in an open `<select>` drop-down picks an option
         // (`handle_text_key`); it submits nothing.
         if self.select_popup_open(id) {

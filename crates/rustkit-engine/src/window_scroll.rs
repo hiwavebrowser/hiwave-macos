@@ -1,8 +1,8 @@
 //! Window-thread trackpad scrolling. Only the window changes its copy of the
 //! frame. The page adopts each absolute position in input order and owns DOM
 //! events, hit testing, layout and changes of document.
-use crate::{FrameCommit, InputMark, ViewState, WHEEL_GESTURE_HOLD};
-use rustkit_layout::{LayoutBox, Position, Rect};
+use crate::{frame_node, FrameCommit, InputMark, ViewState, WHEEL_GESTURE_HOLD};
+use rustkit_layout::{BoxType, LayoutBox, Position, Rect};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -28,6 +28,15 @@ impl Regions {
         let displaced = displaced
             || matches!(b.position, Position::Fixed | Position::Sticky)
             || !b.style.effective_transform().is_identity();
+        // A frame's document takes the wheel over it: the page routes it.
+        if matches!(&b.box_type, BoxType::Image { url, .. } if frame_node(url).is_some()) {
+            if displaced {
+                self.uncertain = true;
+            } else {
+                self.boxes.push(b.dimensions.border_box());
+            }
+            return;
+        }
         if b.is_element_scroller() {
             let axes = b.wheel_axes();
             let max = if axes.0 || axes.1 {

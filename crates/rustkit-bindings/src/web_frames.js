@@ -52,7 +52,7 @@
         exec = uncurry(RegExp.prototype.exec), round = Math.round, toFloat = parseFloat, toInt = parseInt;
     var frames = create(null); // node id -> { el, win }
     function isConnected(n) { return connected ? connected(n) : n.isConnected; }
-    function record(el) { var r = create(null); r.el = el; r.win = null; return r; }
+    function record(el) { var r = create(null); r.el = el; r.win = null; r.host = null; return r; }
 
     function isFrame(n) {
         return n != null && n.nodeType === 1 && n.localName === 'iframe';
@@ -125,7 +125,7 @@
             var s = spare;
             spare = null;
             r.win = s.win;
-            s.become(g, __rk.realTop, el);
+            r.host = s.become(g, __rk.realTop, el, __rk);
         }
         return r;
     }
@@ -206,10 +206,16 @@
             var r = frames[id];
             if (!r) return null;
             r.win = win;
+            r.host = null;
             var h = create(null);
-            h.up = g; h.el = r.el; h.top = null;
+            h.up = g; h.el = r.el; h.top = null; h.host = __rk;
             return h;
         },
+        // The host object of the document the frame shows (`attach`'s other half).
+        keep: function (id, host) { var r = frames[id]; if (r) r.host = host; },
+        hostOf: function (el) { var r = attach(el); return r && r.win && r.host || null; },
+        // Whether `el` is in this document and shows the window `win`.
+        shows: function (el, win) { var r = frames[HOOKS.nodeId(el)]; return !!r && r.win === win && isConnected(el); },
         // `initial`: the document is the blank one of the frame's
         // insertion, whose `load` goes to what was recorded then.
         loaded: function (id, initial) {
@@ -253,6 +259,11 @@
             return w + 'x' + h;
         }
     }, null);
+
+    // `window.focus()`: the document of this window takes the tree's focus.
+    Object.defineProperty(g, 'focus', {
+        value: function focus() { __rk.claimFocus(); }, writable: true, enumerable: true, configurable: true
+    });
 
     var F = g.HTMLIFrameElement && g.HTMLIFrameElement.prototype;
     if (F) {

@@ -250,6 +250,12 @@ impl Engine {
     /// last one the page keeps no focus. The focus is the keyboard's, so
     /// it matches `:focus-visible`.
     pub(crate) fn sequential_focus(&mut self, id: EngineViewId, backward: bool) {
+        self.step_focus(id, TabFrom::Current, backward);
+    }
+
+    /// [`Self::sequential_focus`] from `from`. An iframe's stops are its document's, in the iframe's
+    /// place; past a frame's last (or first) stop comes the page's next one.
+    fn step_focus(&mut self, id: EngineViewId, from: TabFrom, backward: bool) {
         let Some(view) = self.views.get(&id) else {
             return;
         };
@@ -272,8 +278,11 @@ impl Engine {
             index: i32,
             scope: Vec<Entry>,
         }
-        fn stop(node: &Rc<Node>, layout: Option<&LayoutBox>) -> Option<i32> {
-            let index = Engine::focus_tab_index(node).filter(|i| *i >= 0)?;
+        let frames: HashSet<usize> = view.frames.keys().copied().collect();
+        fn stop(node: &Rc<Node>, layout: Option<&LayoutBox>, frames: &HashSet<usize>) -> Option<i32> {
+            let index = Engine::focus_tab_index(node)
+                .or_else(|| frames.contains(&node.id.raw()).then_some(0))
+                .filter(|i| *i >= 0)?;
             let shown = match layout {
                 None => true,
                 Some(layout) => box_of_node(layout, node.id.raw())
@@ -281,7 +290,7 @@ impl Engine {
             };
             (shown && !Engine::focus_blocked(node)).then_some(index)
         }
-        fn collect(nodes: Vec<Rc<Node>>, layout: Option<&LayoutBox>, out: &mut Vec<Entry>) {
+        fn collect(nodes: Vec<Rc<Node>>, layout: Option<&LayoutBox>, frames: &HashSet<usize>, out: &mut Vec<Entry>) {
             for node in nodes {
                 if !matches!(node.node_type, NodeType::Element { .. }) {
                     continue;
@@ -296,7 +305,7 @@ impl Engine {
                         .as_ref()
                         .and_then(|r| r.shadow_root_init())
                         .is_some_and(|init| init.delegates_focus);
-                    let raw = stop(&node, layout)
+                    let raw = stop(&node, layout, frames)
                         .filter(|_| !delegates)
                         .map(|_| node.id.raw());
                     let members = match &root {
@@ -311,7 +320,7 @@ impl Engine {
                         }
                     };
                     let mut scope = Vec::new();
-                    collect(members, layout, &mut scope);
+                    collect(members, layout, frames, &mut scope);
                     order_scope(&mut scope);
                     out.push(Entry {
                         raw,
@@ -320,14 +329,14 @@ impl Engine {
                     });
                     continue;
                 }
-                if let Some(index) = stop(&node, layout) {
+                if let Some(index) = stop(&node, layout, frames) {
                     out.push(Entry {
                         raw: Some(node.id.raw()),
                         index,
                         scope: Vec::new(),
                     });
                 }
-                collect(node.children(), layout, out);
+                collect(node.children(), layout, frames, out);
             }
         }
         // A positive tabindex comes first, in its order; then the rest, in
@@ -342,11 +351,15 @@ impl Engine {
             }
         }
         let mut scope = Vec::new();
-        collect(document.root().children(), layout.as_deref(), &mut scope);
+        collect(document.root().children(), layout.as_deref(), &frames, &mut scope);
         order_scope(&mut scope);
         let mut order: Vec<usize> = Vec::new();
         flatten(scope, &mut order);
-        let current = view.lay.focus_chain.borrow().first().copied();
+        let current = match from {
+            TabFrom::Current => view.lay.focus_chain.borrow().first().copied(),
+            TabFrom::Frame(node) => Some(node),
+            TabFrom::Edge => None,
+        };
         let at = current.and_then(|raw| order.iter().position(|r| *r == raw));
         let next = match (at, backward) {
             (Some(at), false) => order.get(at + 1),
@@ -357,6 +370,15 @@ impl Engine {
         .copied();
         if let Some(view) = self.views.get_mut(&id) {
             view.focus_by_pointer = false;
+        }
+        if let Some(frame) = next.and_then(|node| self.frame_view(id, node)) {
+            return self.step_focus(frame, TabFrom::Edge, backward);
+        }
+        // Entered from outside with nothing to stop at, a frame's document takes the focus itself.
+        if next.is_none() && !matches!(from, TabFrom::Edge) {
+            if let Some((parent, node)) = self.frame_parent(id) {
+                return self.step_focus(parent, TabFrom::Frame(node), backward);
+            }
         }
         self.move_focus(id, next);
     }

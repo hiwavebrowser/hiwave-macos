@@ -934,12 +934,13 @@ impl EndpointSide {
                     });
                     let _ = reply.send(true);
                 } else {
-                    let focused_before = engine.focused_node(view);
+                    let to = engine.focused_view(view);
+                    let focused_before = engine.focused_node(to);
                     let consumed = engine
                         .handle_text_key(view, key_code, &key, ctrl, shift, alt);
                     if self.settle_keys && !consumed && focused_before.is_none() {
                         if let Some(dy) = scroll_dy_for_unhandled_key(key_code, &key) {
-                            let _ = engine.scroll_view_with_commit(view, 0.0, dy, None, |e| self.translate_engine_events(e));
+                            let _ = engine.scroll_focused(view, 0.0, dy, |e| self.translate_engine_events(e));
                         }
                     }
                     let _ = reply.send(consumed || self.settle_keys);
@@ -1021,7 +1022,7 @@ impl EndpointSide {
                 let _ = reply.send(url);
             }
             PageInput::Scroll { dx, dy, reply } => {
-                let changed = match engine.scroll_view_with_commit(view, dx, dy, None, |e| self.translate_engine_events(e)) {
+                let changed = match engine.scroll_focused(view, dx, dy, |e| self.translate_engine_events(e)) {
                     Ok(changed) => changed,
                     Err(e) => {
                         tracing::debug!(error = %e, "scroll_by failed");
@@ -1390,10 +1391,8 @@ impl EndpointSide {
 
     /// (anything focused, a text field focused) in the page now.
     fn focus_state(&self, engine: &Engine) -> (bool, bool) {
-        (
-            engine.focused_node(self.view).is_some(),
-            engine.focused_is_text_control(self.view),
-        )
+        let view = engine.focused_view(self.view);
+        (engine.focused_node(view).is_some(), engine.focused_is_text_control(view))
     }
 
     /// Report the page's focus to the window (`Focused`, `TextFocused`).

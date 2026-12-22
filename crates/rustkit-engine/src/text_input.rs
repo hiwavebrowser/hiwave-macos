@@ -73,6 +73,11 @@ impl Engine {
     /// selection, each mark replaces what is marked, an empty mark cancels.
     /// Whether anything happened.
     pub fn set_marked_text(&mut self, id: EngineViewId, text: &str) -> bool {
+        if let Some(to) = self.key_frame(id) {
+            let taken = self.set_marked_text(to, text);
+            self.after_frame_key(id, to);
+            return taken;
+        }
         let _hold = wgate::hold("key");
         self.compose(id, "mark", text)
             .is_some_and(|r| r["changed"] != serde_json::Value::Bool(false))
@@ -83,6 +88,11 @@ impl Engine {
     /// (`beforeinput`/`input` insertText; a contenteditable host types it).
     /// Whether anything changed.
     pub fn insert_text(&mut self, id: EngineViewId, text: &str) -> bool {
+        if let Some(to) = self.key_frame(id) {
+            let taken = self.insert_text(to, text);
+            self.after_frame_key(id, to);
+            return taken;
+        }
         let _hold = wgate::hold("key");
         if self.compose(id, "commit", text).is_some() {
             return true;
@@ -105,6 +115,11 @@ impl Engine {
     /// text replaces, as the press-and-hold accent popover replaces the
     /// letter typed before it. `None` is [`Self::insert_text`].
     pub fn insert_text_replacing(&mut self, id: EngineViewId, text: &str, replace: Option<(usize, usize)>) -> bool {
+        if let Some(to) = self.key_frame(id) {
+            let taken = self.insert_text_replacing(to, text, replace);
+            self.after_frame_key(id, to);
+            return taken;
+        }
         if let (Some((start, len)), Some(node)) = (replace, self.focused_text_input(id)) {
             let composing = self
                 .compose(id, "state", "")
@@ -134,6 +149,11 @@ impl Engine {
     /// `unmarkText` — keep what is marked and end the composition.
     /// Whether a composition was open.
     pub fn unmark_text(&mut self, id: EngineViewId) -> bool {
+        if let Some(to) = self.key_frame(id) {
+            let taken = self.unmark_text(to);
+            self.after_frame_key(id, to);
+            return taken;
+        }
         let _hold = wgate::hold("key");
         self.compose(id, "unmark", "")
             .is_some_and(|r| r["changed"] == serde_json::Value::Bool(true))
@@ -143,6 +163,18 @@ impl Engine {
     /// the input client's `markedRange`, `selectedRange` and
     /// `firstRectForCharacterRange:`. `None` with no text control focused.
     pub fn text_input_state(&mut self, id: EngineViewId) -> Option<TextInputState> {
+        if let Some(to) = self.key_frame(id) {
+            let mut state = self.text_input_state(to)?;
+            let mut at = to;
+            while let Some((parent, node)) = self.frame_parent(at).filter(|_| at != id) {
+                if let (Some(caret), Some((x, y))) = (state.caret.as_mut(), self.frame_origin(parent, node)) {
+                    caret.x += x;
+                    caret.y += y;
+                }
+                at = parent;
+            }
+            return Some(state);
+        }
         let node = self.focused_text_input(id)?;
         let marked = self.compose(id, "state", "").and_then(|r| {
             let m = r.get("marked")?.as_array()?.clone();
@@ -226,6 +258,11 @@ impl Engine {
         default_is_ours: &mut dyn FnMut() -> bool,
     ) -> bool {
         let _hold = wgate::hold("key");
+        if let Some(to) = self.key_frame(id) {
+            let claimed = self.handle_command_key_if(to, key_code, key, shift, alt, default_is_ours);
+            self.after_frame_key(id, to);
+            return claimed;
+        }
         let focused = self.views.get(&id).and_then(|v| v.lay.focused_node.get()).map(|n| n.raw());
         if !self.fire_key_mods(id, focused, "keydown", key_code, key, (false, shift, alt, true)) {
             return true;
@@ -270,6 +307,11 @@ impl Engine {
     /// fires none for a menu click). Whether a text field took it; false
     /// with none focused.
     pub fn run_edit_command(&mut self, id: EngineViewId, command: &EditCommand) -> bool {
+        if let Some(to) = self.key_frame(id) {
+            let taken = self.run_edit_command(to, command);
+            self.after_frame_key(id, to);
+            return taken;
+        }
         let _hold = wgate::hold("key");
         let Some(focused) = self.views.get(&id).and_then(|v| v.lay.focused_node.get()).map(|n| n.raw()) else {
             return false;

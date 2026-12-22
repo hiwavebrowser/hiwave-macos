@@ -891,9 +891,14 @@ impl Engine {
                         .get(&id)
                         .and_then(|v| v.frames.get(&node))
                         .and_then(|f| self.views.get(&f.view))
-                        .and_then(|frame| frame.doc.display_list.clone().map(|list| (list, frame.doc.scroll_offset)));
+                        .and_then(|frame| {
+                            let shown = (frame.frame_generation, frame.scroll_offset);
+                            frame.doc.display_list.clone().map(|list| (list, shown))
+                        });
                     let frame = self.views.get_mut(&id).and_then(|v| v.frames.get_mut(&node));
-                    if let (Some((list, scroll)), Some(frame)) = (frame_list, frame) {
+                    if let (Some((list, shown)), Some(frame)) = (frame_list, frame) {
+                        let scroll = shown.1;
+                        frame.painted = Some(shown);
                         let parts = frame.scroll_index.visible(&list, scroll.1, dest_rect.height);
                         expanded.push(rustkit_layout::DisplayCommand::PushClip(*dest_rect));
                         expanded.push(rustkit_layout::DisplayCommand::PushTransform {
