@@ -3414,6 +3414,28 @@ impl DomBindings {
         Ok(())
     }
 
+    /// Back `indexedDB` with the engine's host (rustkit-idb `service.rs`): `call(op, json)`
+    /// answers one JSON request synchronously; web_indexeddb.js keeps the objects and events.
+    pub fn set_indexed_db(&self, call: Box<dyn Fn(&str, &str) -> String>) -> Result<(), BindingError> {
+        let mut runtime = self.runtime.borrow_mut();
+        runtime.register_host_function(
+            "__rustkit_idb",
+            2,
+            Box::new(move |args| {
+                let text = |i: usize| match args.get(i) {
+                    Some(JsValue::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let (Some(op), Some(json)) = (text(0), text(1)) else {
+                    return JsValue::Undefined;
+                };
+                JsValue::String(call(&op, &json))
+            }),
+        )?;
+        runtime.evaluate_with_host(include_str!("web_indexeddb.js"))?;
+        Ok(())
+    }
+
     /// Fire `storage` at this document's window: another tab of its origin
     /// changed `localStorage` (Chrome 148: the writer gets none).
     pub fn dispatch_storage_event(

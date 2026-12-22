@@ -1018,6 +1018,15 @@ impl Engine {
                         .map_err(|e| EngineError::JsError(e.to_string()))?;
                 }
             }
+            // IndexedDB: the document's databases, keyed like localStorage; its connections
+            // close when the document's realm goes.
+            if let Some(origin) = rustkit_storage::Partition::top_level(&url) {
+                let realm = rustkit_idb::service::Realm::new();
+                let partition = format!("{} {}", origin.top_site, origin.origin);
+                bindings
+                    .set_indexed_db(Box::new(move |op, args| realm.call(&partition, op, args)))
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             inspector_glue::attach(&bindings, &inspector, id.raw());
             self.attach_editing(id, &bindings);
 

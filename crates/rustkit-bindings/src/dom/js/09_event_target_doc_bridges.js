@@ -373,7 +373,8 @@
     function eventParent(n, event) {
         if (n === g) return null;
         if (n === doc) return evType(event) === 'load' ? null : g;
-        if (!n[SLOT]) return null;
+        // A plain target's parent: an IndexedDB request's is its transaction (web_indexeddb.js).
+        if (!n[SLOT]) return HOOKS.plainParent ? HOOKS.plainParent(n, event) : null;
         var p = n.parentNode;
         // A composed event goes on from a shadow root to its host.
         return p || (HOOKS.shadowParent ? HOOKS.shadowParent(n, event) : null);

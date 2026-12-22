@@ -12,6 +12,8 @@
     // on the page's global, where page script could enumerate or call it.
     var sc = g.__rk_sc;
     delete g.__rk_sc;
+    // IndexedDB clones values with it too (web_indexeddb.js).
+    __rk.sc = sc;
     if (typeof g.__rustkit_worker_spawn !== 'function') return;
     var spawn = g.__rustkit_worker_spawn, post = g.__rustkit_worker_post,
         poll = g.__rustkit_worker_poll, reply = g.__rustkit_worker_reply, terminate = g.__rustkit_worker_terminate;
