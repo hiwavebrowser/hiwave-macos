@@ -287,11 +287,40 @@ pub struct WebFontFace {
     /// CSS weight (100..900).
     pub weight: u16,
     pub italic: bool,
+    /// What else the rule says the file covers.
+    pub range: FaceRange,
     pub data: Arc<Vec<u8>>,
     /// The `unicode-range` the rule declared, as inclusive code point ranges
     /// ([`parse_unicode_range`]); empty when it declared none (the face is a
     /// candidate for every character).
     pub unicode_range: Vec<(u32, u32)>,
+}
+
+/// What an `@font-face` rule says its file covers besides one weight and style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FaceRange {
+    /// `font-stretch`, in hundredths of a percent.
+    pub stretch: (i32, i32),
+}
+
+impl Default for FaceRange {
+    fn default() -> Self {
+        FaceRange { stretch: (10_000, 10_000) }
+    }
+}
+
+impl FaceRange {
+    /// How far the face is from normal width, the one text asks for here: narrower faces first, then
+    /// wider ones (CSS Fonts 4 §5.2). Zero for a face that has it.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
+    fn width_distance(&self) -> (u8, u32) {
+        const NORMAL: i32 = 10_000;
+        match self.stretch {
+            (low, high) if low <= NORMAL && NORMAL <= high => (0, 0),
+            (low, _) if low > NORMAL => (2, low.abs_diff(NORMAL)),
+            (_, high) => (1, high.abs_diff(NORMAL)),
+        }
+    }
 }
 
 /// A `unicode-range` descriptor's value as inclusive code point ranges:
@@ -357,16 +386,16 @@ pub fn covers(ranges: &[(u32, u32)], ch: char) -> bool {
     ranges.is_empty() || ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&(ch as u32)))
 }
 
-/// CSS Fonts 4 §5.2 reduced to what the loader records: a family's faces are matched by style first
-/// (an exact italic match beats a mismatched one, then the nearest weight). Every face with the best
-/// match's descriptors is in the set, LAST DECLARED FIRST: where their ranges overlap the later rule
-/// wins (§4.5). `desc` gives a face's weight and italic.
+/// CSS Fonts 4 §5.2 reduced to what the loader records: a family's faces are matched by width, then
+/// style (an exact italic match beats a mismatched one), then the nearest weight. Every face with the
+/// best match's descriptors is in the set, LAST DECLARED FIRST: where their ranges overlap the later
+/// rule wins (§4.5). `desc` gives a face's weight, italic and range.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
-fn matched_by<'a, F>(faces: &'a [F], weight: u16, italic: bool, desc: impl Fn(&F) -> (u16, bool)) -> impl Iterator<Item = &'a F> {
+fn matched_by<'a, F>(faces: &'a [F], weight: u16, italic: bool, desc: impl Fn(&F) -> (u16, bool, FaceRange)) -> impl Iterator<Item = &'a F> {
     let penalty = move |f: &F| {
-        let (w, i) = desc(f);
+        let (w, i, range) = desc(f);
         let style_penalty: u32 = if i == italic { 0 } else { 10_000 };
-        style_penalty + (w as i32 - weight as i32).unsigned_abs()
+        (range.width_distance(), style_penalty + (w as i32 - weight as i32).unsigned_abs())
     };
     let best = faces.iter().map(&penalty).min();
     faces.iter().rev().filter(move |f| Some(penalty(f)) == best)
@@ -377,12 +406,12 @@ fn matched_by<'a, F>(faces: &'a [F], weight: u16, italic: bool, desc: impl Fn(&F
 /// 148: a family with no latin 700 renders bold Latin in the next family, not in its latin 400 face;
 /// an emoji-only family listed first supplies no spaces).
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
-fn select_by<F>(faces: &[F], weight: u16, italic: bool, ch: char, desc: impl Fn(&F) -> (u16, bool, &[(u32, u32)])) -> Option<&F> {
+fn select_by<F>(faces: &[F], weight: u16, italic: bool, ch: char, desc: impl Fn(&F) -> (u16, bool, FaceRange, &[(u32, u32)])) -> Option<&F> {
     matched_by(faces, weight, italic, |f| {
-        let (w, i, _) = desc(f);
-        (w, i)
+        let (w, i, range, _) = desc(f);
+        (w, i, range)
     })
-    .find(|f| covers(desc(f).2, ch))
+    .find(|f| covers(desc(f).3, ch))
 }
 
 #[cfg(target_os = "macos")]
@@ -397,6 +426,7 @@ mod imp {
     struct Face {
         weight: u16,
         italic: bool,
+        range: super::FaceRange,
         /// `content_id` of the bytes `cgfont` was built from.
         id: u64,
         cgfont: CGFont,
@@ -464,6 +494,7 @@ mod imp {
             families.entry(key(&face.family)).or_default().push(Face {
                 weight: face.weight,
                 italic: face.italic,
+                range: face.range,
                 id: super::content_id(&face.data),
                 cgfont,
                 ranges: face.unicode_range.as_slice().into(),
@@ -499,7 +530,7 @@ mod imp {
     /// The face of `family` that can be a run's first available font: `super::select_by` for
     /// U+0020 (CSS Fonts 4 §5.4).
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::FIRST_AVAILABLE, |f| (f.weight, f.italic, &f.ranges))
+        super::select_by(faces, weight, italic, super::FIRST_AVAILABLE, |f| (f.weight, f.italic, f.range, &f.ranges))
     }
 
     /// Whether this thread's document registered any face.
@@ -517,7 +548,7 @@ mod imp {
             }
             let faces = active.families.get(&key(family))?;
             Some(
-                super::matched_by(faces, weight, italic, |f| (f.weight, f.italic))
+                super::matched_by(faces, weight, italic, |f| (f.weight, f.italic, f.range))
                     .map(|f| Matched { id: f.id, cgfont: f.cgfont.clone(), ranges: f.ranges.clone() })
                     .collect(),
             )
@@ -526,19 +557,41 @@ mod imp {
 
     /// Identity of every registered face a CSS family LIST can draw from at this style, or 0 when
     /// the document registered none of its families. What a cache of glyphs keyed by the list's
-    /// text adds to its key: any of them may supply a character.
+    /// text adds to its key: any of them may supply a character. Paint asks once per text command,
+    /// so each list's answer is kept until the thread's set changes.
     pub fn list_id(family_list: &str, weight: u16, italic: bool) -> u64 {
+        type Known = HashMap<(u16, bool), HashMap<String, u64>>;
+        thread_local! {
+            static KNOWN: RefCell<(u64, Known)> = RefCell::new((0, HashMap::new()));
+        }
+        if !any_installed() {
+            return 0;
+        }
+        let generation = super::generation();
+        KNOWN.with(|known| {
+            let mut known = known.borrow_mut();
+            if known.0 != generation {
+                *known = (generation, HashMap::new());
+            }
+            let lists = known.1.entry((weight, italic)).or_default();
+            if let Some(&id) = lists.get(family_list) {
+                return id;
+            }
+            let id = list_id_uncached(family_list, weight, italic);
+            lists.insert(family_list.to_string(), id);
+            id
+        })
+    }
+
+    fn list_id_uncached(family_list: &str, weight: u16, italic: bool) -> u64 {
         use std::hash::{Hash, Hasher};
         with_slot(|active| {
-            if active.families.is_empty() {
-                return 0;
-            }
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             let mut any = false;
             for family in family_list.split(',') {
                 let family = family.trim().trim_matches('"').trim_matches('\'');
                 if let Some(faces) = active.families.get(&key(family)) {
-                    for f in super::matched_by(faces, weight, italic, |f| (f.weight, f.italic)) {
+                    for f in super::matched_by(faces, weight, italic, |f| (f.weight, f.italic, f.range)) {
                         (f.id, &f.ranges).hash(&mut hasher);
                         any = true;
                     }
@@ -701,6 +754,7 @@ mod imp {
     struct Face {
         weight: u16,
         italic: bool,
+        range: super::FaceRange,
         /// `content_id` of the bytes `face` was built from: its `BYTES` entry.
         id: u64,
         face: IDWriteFontFace,
@@ -811,7 +865,7 @@ mod imp {
             built
         };
         match face {
-            Some(face) => Some(Face { weight: 0, italic: false, id, face, ranges: Vec::new() }),
+            Some(face) => Some(Face { weight: 0, italic: false, range: Default::default(), id, face, ranges: Vec::new() }),
             None => {
                 release(id);
                 None
@@ -839,6 +893,7 @@ mod imp {
                 let Some(mut built) = build(registration, container, &face.data, id) else { continue };
                 built.weight = face.weight;
                 built.italic = face.italic;
+                built.range = face.range;
                 built.ranges = face.unicode_range.clone();
                 accepted += 1;
                 families.entry(key(&face.family)).or_default().push(built);
@@ -873,7 +928,7 @@ mod imp {
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.ranges.as_slice()))
+        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.range, f.ranges.as_slice()))
     }
 
     /// The registered face of `family` closest to the requested style.
@@ -931,6 +986,7 @@ mod imp {
     struct Face {
         weight: u16,
         italic: bool,
+        range: super::FaceRange,
         id: u64,
         data: Arc<Vec<u8>>,
         /// The rule's `unicode-range` (empty: every character).
@@ -987,6 +1043,7 @@ mod imp {
             families.entry(key(&face.family)).or_default().push(Face {
                 weight: face.weight,
                 italic: face.italic,
+                range: face.range,
                 id: super::content_id(&face.data),
                 data: face.data.clone(),
                 ranges: face.unicode_range.clone(),
@@ -1021,7 +1078,7 @@ mod imp {
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.ranges.as_slice()))
+        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.range, f.ranges.as_slice()))
     }
 
     /// The bytes of this thread's registered face of `family` closest to the requested style.
@@ -1309,6 +1366,7 @@ mod linux_tests {
             family: family.to_string(),
             weight,
             italic,
+            range: FaceRange::default(),
             data: Arc::new(AHEM.to_vec()),
             unicode_range: Vec::new(),
         }
@@ -1358,6 +1416,7 @@ mod linux_tests {
             family: "WebfontsTestJunk".to_string(),
             weight: 400,
             italic: false,
+            range: FaceRange::default(),
             data: Arc::new(vec![0u8; 64]),
             unicode_range: Vec::new(),
         };
@@ -1384,6 +1443,7 @@ mod linux_tests {
                 family: name.to_string(),
                 weight: 400,
                 italic: false,
+                range: FaceRange::default(),
                 data: Arc::new(bytes.to_vec()),
                 unicode_range: Vec::new(),
             };
@@ -1423,6 +1483,7 @@ mod tests {
             family: family.to_string(),
             weight,
             italic,
+            range: FaceRange::default(),
             data: Arc::new(data.to_vec()),
             unicode_range: Vec::new(),
         }
@@ -1525,6 +1586,7 @@ mod tests {
             family: "WebfontsTestJunk".to_string(),
             weight: 400,
             italic: false,
+            range: FaceRange::default(),
             data: Arc::new(vec![0u8; 64]),
             unicode_range: Vec::new(),
         };
@@ -1681,6 +1743,7 @@ mod tests {
             family: "WebfontsTestShort".to_string(),
             weight: 400,
             italic: false,
+            range: FaceRange::default(),
             data: Arc::new(vec![0u8; n]),
             unicode_range: Vec::new(),
         };
@@ -1718,7 +1781,7 @@ mod windows_registry_tests {
     const AHEM_WOFF2: &[u8] = include_bytes!("../tests/fixtures/Ahem.woff2");
 
     fn face_from(family: &str, weight: u16, italic: bool, data: &[u8]) -> WebFontFace {
-        WebFontFace { family: family.into(), weight, italic, data: Arc::new(data.to_vec()), unicode_range: Vec::new() }
+        WebFontFace { family: family.into(), weight, italic, range: FaceRange::default(), data: Arc::new(data.to_vec()), unicode_range: Vec::new() }
     }
 
     /// The registry's byte table and loader count are process-wide: one test at a time.
@@ -1862,7 +1925,7 @@ mod select_by_tests {
 
     type F = (u16, bool, Vec<(u32, u32)>);
     fn pick(faces: &[F], weight: u16, ch: char) -> Option<usize> {
-        select_by(faces, weight, false, ch, |f| (f.0, f.1, f.2.as_slice()))
+        select_by(faces, weight, false, ch, |f| (f.0, f.1, FaceRange::default(), f.2.as_slice()))
             .map(|f| faces.iter().position(|g| std::ptr::eq(g, f)).unwrap())
     }
 
@@ -1919,5 +1982,22 @@ mod select_by_tests {
         assert_eq!(pick(&digits_last, 400, 'a'), Some(0));
         let digits_first: Vec<F> = vec![(400, false, vec![(0x30, 0x39)]), (400, false, vec![(0, 0xFF)])];
         assert_eq!(pick(&digits_first, 400, '1'), Some(1));
+    }
+
+    /// A family that declares a normal and a condensed face at one weight: text of normal width is
+    /// the normal face's, whichever rule comes last.
+    #[test]
+    fn a_condensed_face_is_not_taken_for_normal_text() {
+        let normal = FaceRange::default();
+        let condensed = FaceRange { stretch: (7_500, 7_500) };
+        let wide = FaceRange { stretch: (12_500, 12_500) };
+        let first = |faces: &[FaceRange]| {
+            let found = matched_by(faces, 400, false, |f| (400, false, *f)).next().unwrap();
+            faces.iter().position(|f| std::ptr::eq(f, found)).unwrap()
+        };
+        assert_eq!(first(&[normal, condensed]), 0);
+        assert_eq!(first(&[condensed, normal]), 1);
+        assert_eq!(first(&[wide, condensed]), 1, "narrower before wider");
+        assert_eq!(first(&[FaceRange { stretch: (5_000, 20_000) }, condensed]), 0);
     }
 }

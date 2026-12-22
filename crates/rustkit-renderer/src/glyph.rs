@@ -553,6 +553,9 @@ pub struct GlyphCache {
     /// entry, and nothing keyed by the selector can answer for a face.
     #[cfg(target_os = "macos")]
     decisions: HashMap<GlyphKey, rustkit_text::GlyphFace>,
+    /// The web-font generation `decisions` were made at.
+    #[cfg(target_os = "macos")]
+    decisions_at: u64,
     /// Coverage masks of COLOUR faces' glyphs (gradient text tints the
     /// alpha of the emoji's artwork), in the grayscale atlas, keyed by the
     /// resolved face like the other maps but kept apart from `entries`: a
@@ -717,6 +720,8 @@ impl GlyphCache {
             #[cfg(target_os = "macos")]
             decisions: HashMap::new(),
             #[cfg(target_os = "macos")]
+            decisions_at: 0,
+            #[cfg(target_os = "macos")]
             tint_entries: HashMap::new(),
             color_next_x: 1,
             color_next_y: 1,
@@ -863,6 +868,12 @@ impl GlyphCache {
             FaceKey::Recorded(face) => return (key.clone(), face),
             FaceKey::Auto(variation) => variation,
         };
+        // A face's number is good for one web-font set (`GlyphFace::Listed`).
+        let generation = rustkit_text::webfonts::generation();
+        if self.decisions_at != generation {
+            self.decisions.clear();
+            self.decisions_at = generation;
+        }
         let face = match self.decisions.get(key) {
             Some(face) => *face,
             None => {
@@ -1971,6 +1982,7 @@ mod tests {
             family: "GlyphKeyLateFont".to_string(),
             weight: 400,
             italic: false,
+            range: Default::default(),
             data: Arc::new(bytes.to_vec()),
             unicode_range: Vec::new(),
         };
