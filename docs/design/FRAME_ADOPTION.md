@@ -1,6 +1,6 @@
 # FRAME_ADOPTION: a node moves between a frame and its page
 
-Status: design; no code. Required before same-origin frames are on by default (#2178). Same-origin documents only: a node never crosses an origin.
+Status: design; no code. Slices 1 and 2 are required before same-origin frames are on by default (#2178). Slices 3 and 4 may follow, if what they cover fails cleanly until then (see Slices). Same-origin documents only: a node never crosses an origin.
 
 ## Problem
 
@@ -45,5 +45,7 @@ Rejected: changing a moved wrapper's prototype to the new window's. It would avo
 | 2 | Lists, ranges, mutation observers, listeners and inline handlers, focus | live lists, both range cases, observers, listeners, focus |
 | 3 | Custom elements, shadow trees, scripts, styles | those cases |
 | 4 | Form state, canvas, images, the frame going away | those cases; a leak test for the old realm |
+
+**Failing cleanly, until slices 3 and 4 are in.** A move that needs one of them is refused before anything changes: the call throws, both trees and all listeners are as they were, and the console says what could not be moved. It is never done in part, and never drops state in silence. This holds for a subtree with a custom element, a shadow root, a `<script>` that has not run, a `<style>` or stylesheet link, a `<canvas>` with content, or a form control the user or script has changed. Each has a test. A slice removes its refusals as it lands.
 
 Cost is checked by count (`dom_insert_cost_tests`): an insert within one document must not take more bytecode ops than now.
