@@ -1630,6 +1630,31 @@ mod tests {
         set_dir(None).unwrap();
     }
 
+    #[test]
+    fn ids_answer_only_the_realm_that_made_them() {
+        let _serial = serial();
+        set_dir(None).unwrap();
+        let (a, b) = (Realm::new(), Realm::new());
+        let (pa, pb) = ("https://oa.test https://oa.test", "https://ob.test https://ob.test");
+        let (conn, store) = new_db(&a, pa, "a");
+        let t = writer(&a, pa, conn);
+        assert_eq!(call_in(&a, pa, "put", json!({ "txn": t, "store": store, "key": ["n", "1"], "value": "mine" })), json!({}));
+        // Another realm naming these ids gets what an unknown id gets, and changes nothing.
+        let one = json!({ "l": ["n", "1"], "u": ["n", "1"] });
+        assert_eq!(call_in(&b, pb, "get", json!({ "txn": t, "store": store, "range": one }))["e"], json!("TransactionInactiveError"));
+        assert_eq!(call_in(&b, pb, "put", json!({ "txn": t, "store": store, "key": ["n", "2"], "value": "x" }))["e"], json!("TransactionInactiveError"));
+        assert_eq!(call_in(&b, pb, "schema", json!({ "conn": conn }))["e"], json!("InvalidStateError"));
+        assert_eq!(call_in(&b, pb, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["e"], json!("InvalidStateError"));
+        assert_eq!(call_in(&b, pb, "start", json!({ "txn": t }))["e"], json!("InvalidStateError"));
+        assert_eq!(call_in(&b, pb, "abort", json!({ "txn": t })), json!({}));
+        assert_eq!(call_in(&b, pb, "close", json!({ "conn": conn })), json!({}));
+        assert_eq!(call_in(&a, pa, "commit", json!({ "txn": t })), json!({}), "the owner's transaction is still there");
+        let r = call_in(&a, pa, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().expect("the owner's connection is still open");
+        assert_eq!(call_in(&a, pa, "start", json!({ "txn": r }))["running"], json!(true));
+        assert_eq!(call_in(&a, pa, "get", json!({ "txn": r, "store": store, "range": { "l": ["n", "1"], "u": ["n", "1"] } }))["v"], json!("mine"));
+        call_in(&a, pa, "commit", json!({ "txn": r }));
+    }
+
     /// The store's invariants, checked after every step of random work with injected failures
     /// (a full disk, an I/O error that ends the SQLite transaction, a kill, a timed-out open,
     /// quota refusals, aborts):
