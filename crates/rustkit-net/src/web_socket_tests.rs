@@ -172,6 +172,61 @@ async fn private_addresses_are_the_pages_own_origin_only() {
     s.asked().await;
 }
 
+/// Names that answer with the server's own address, alone or beside a public one.
+struct Names;
+
+impl rustkit_http::Resolve for Names {
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> rustkit_http::ResolveFuture<'a> {
+        let ips: &[&str] = match host {
+            "private.test" => &["127.0.0.1"],
+            "mixed.test" => &["93.184.216.34", "127.0.0.1"],
+            "mapped.test" => &["::ffff:127.0.0.1"],
+            _ => &[],
+        };
+        let out = ips.iter().map(|ip| std::net::SocketAddr::new(ip.parse().unwrap(), port)).collect();
+        Box::pin(async move { Ok(out) })
+    }
+}
+
+/// However the address is written, and whatever name leads to it. The control: the same server is
+/// reached by its own page.
+#[tokio::test]
+async fn no_spelling_and_no_name_reaches_another_servers_port() {
+    let s = server().await;
+    let l = Arc::new(ResourceLoader::new(LoaderConfig::default()).unwrap().with_resolver(Arc::new(Names)));
+    let hosts = [
+        "127.0.0.1", "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "127.0.0.2", "0.0.0.0", "localhost", "LOCALHOST.", "a.localhost",
+        "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "10.0.0.1", "192.168.1.1", "169.254.169.254", "private.test", "mixed.test",
+        "mapped.test",
+    ];
+    for page in ["http://a.test/", "http://127.0.0.1:1/", "http://localhost:1/"] {
+        let policy = Arc::new(FetchPolicy::for_page(u(page), None));
+        for host in hosts {
+            let (mut handle, told) = start(&policy, &l, u(&format!("ws://{host}:{}/s", s.port)));
+            assert_eq!(first(&mut handle).await, Incoming::failure(), "{page}: {host}");
+            let how = told.lock().unwrap().clone();
+            assert!(matches!(how, Some(Err(Denial::PrivateNetwork(_)))), "{page}: {host}: {how:?}");
+        }
+    }
+    assert!(s.nobody().await, "a connection was made");
+    let own = Arc::new(FetchPolicy::for_page(u(&format!("http://127.0.0.1:{}/", s.port)), None));
+    let (_handle, _) = start(&own, &l, s.url());
+    s.asked().await;
+}
+
+/// A handshake answered with a redirect ends there: its target is never asked.
+#[tokio::test]
+async fn a_redirect_leads_nowhere() {
+    let (s, other) = (server().await, server().await);
+    let own = Arc::new(FetchPolicy::for_page(u(&format!("http://127.0.0.1:{}/", s.port)), None));
+    let (mut handle, _) = start(&own, &loader_with(LoaderConfig::default(), None), s.url());
+    let (mut sock, _) = s.asked().await;
+    let answer = format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{}/\r\nContent-Length: 0\r\n\r\n", other.port);
+    sock.write_all(answer.as_bytes()).await.unwrap();
+    assert_eq!(first(&mut handle).await, Incoming::failure());
+    assert!(other.nobody().await && s.nobody().await);
+}
+
 #[tokio::test]
 async fn cookies_go_to_the_pages_own_origin_only() {
     let s = server().await;
