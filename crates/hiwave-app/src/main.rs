@@ -224,7 +224,7 @@ enum UserEvent {
     #[cfg(target_os = "macos")]
     SaveFile(rustkit_engine::PageDownload),
     #[cfg(target_os = "macos")]
-    Download(rustkit_engine::download::DownloadEvent),
+    Download { event: rustkit_engine::download::DownloadEvent, tab: Option<hiwave_core::types::TabId> },
     SyncShieldStats,
     FindInPage {
         query: String,
@@ -4798,8 +4798,10 @@ fn main() {
                     #[cfg(target_os = "macos")]
                     UserEvent::SaveFile(file) => downloads::save(file, &state_for_events, &click_proxy),
                     #[cfg(target_os = "macos")]
-                    UserEvent::Download(event) => {
-                        downloads::note(&state_for_events, event);
+                    UserEvent::Download { event, tab } => {
+                        if let Some(url) = downloads::note(&state_for_events, event, tab) {
+                            let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                        }
                         sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::SyncShelf(scope) => {
