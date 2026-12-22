@@ -21,12 +21,12 @@ struct StickyScrollport {
 }
 
 /// The margins of an out-of-flow box between two insets (CSS 2.1 §10.3.7, §10.6.4): `free` is
-/// what its size and its other margins leave. Two auto margins share it (a negative one goes to
-/// the end side), a single one takes it all.
-fn solve_auto_margins(start: f32, end: f32, auto_start: bool, auto_end: bool, free: f32) -> (f32, f32) {
+/// what its size and its other margins leave. Two auto margins share it, a single one takes it
+/// all. `inline`: across, a negative share goes to the end side alone.
+fn solve_auto_margins(start: f32, end: f32, auto_start: bool, auto_end: bool, free: f32, inline: bool) -> (f32, f32) {
     match (auto_start, auto_end) {
-        (true, true) if free > 0.0 => (free / 2.0, free / 2.0),
-        (true, true) => (0.0, free),
+        (true, true) if free < 0.0 && inline => (0.0, free),
+        (true, true) => (free / 2.0, free / 2.0),
         (true, false) => (free, end),
         (false, true) => (start, free),
         (false, false) => (start, end),
@@ -615,7 +615,8 @@ impl LayoutBox {
                 }
                 // The containing block's height is definite here.
                 self.percent_height_is_auto = false;
-                self.calculate_block_width_based(containing_block, base);
+                self.abspos_cb_hint = Some(containing_block.content);
+                self.calculate_block_width_based(&stand_in, base);
                 self.calculate_block_vertical_box_model(containing_block);
                 let same = |a: f32, b: f32| (a - b).abs() <= 0.01;
                 let after = std::mem::replace(&mut self.dimensions, before.clone());
@@ -632,9 +633,9 @@ impl LayoutBox {
                     && margin(&style.margin_top, a.margin.top, b.margin.top)
                     && margin(&style.margin_bottom, a.margin.bottom, b.margin.bottom)
                 {
+                    self.abspos_cb_hint = None;
                     return false;
                 }
-                self.abspos_cb_hint = Some(containing_block.content);
                 self.layout_flow_content(
                     &stand_in,
                     &mut MarginCollapseContext::new(),
@@ -1077,7 +1078,7 @@ impl LayoutBox {
             }
             let free = containing_block.content.width - left - right - self.dimensions.margin_box().width;
             (self.dimensions.margin.left, self.dimensions.margin.right) =
-                solve_auto_margins(self.dimensions.margin.left, self.dimensions.margin.right, auto_left, auto_right, free);
+                solve_auto_margins(self.dimensions.margin.left, self.dimensions.margin.right, auto_left, auto_right, free, true);
 
             // Position from left
             self.dimensions.content.x = containing_block.content.x
@@ -1118,7 +1119,7 @@ impl LayoutBox {
 
             let free = containing_block.content.height - top - bottom - self.dimensions.margin_box().height;
             (self.dimensions.margin.top, self.dimensions.margin.bottom) =
-                solve_auto_margins(self.dimensions.margin.top, self.dimensions.margin.bottom, auto_top, auto_bottom, free);
+                solve_auto_margins(self.dimensions.margin.top, self.dimensions.margin.bottom, auto_top, auto_bottom, free, false);
 
             // Position from top
             self.dimensions.content.y = containing_block.content.y

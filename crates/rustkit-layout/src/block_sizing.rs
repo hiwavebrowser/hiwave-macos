@@ -129,7 +129,12 @@ impl LayoutBox {
         let out_of_flow = matches!(self.position, Position::Absolute | Position::Fixed);
         let insets = if out_of_flow {
             let offsets = self.resolved_offsets(containing_block);
-            offsets.left.unwrap_or(0.0) + offsets.right.unwrap_or(0.0)
+            match (offsets.left, offsets.right, self.abspos_cb_hint) {
+                // At its static position the room ends at the containing block's far edge
+                // (Chrome 148). `containing_block` is then the stand-in at that position.
+                (None, None, Some(cb)) => (containing_block.content.x - cb.x).max(0.0),
+                (left, right, _) => left.unwrap_or(0.0) + right.unwrap_or(0.0),
+            }
         } else {
             0.0
         };
