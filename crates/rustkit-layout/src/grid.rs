@@ -8247,6 +8247,99 @@ mod tests {
         assert_eq!(tracks[2].position, 120.0);
     }
 
+    /// GRID-LIMIT: how many tracks an axis may hold, whichever way a style asks for more. The
+    /// counts asked for here are small enough to lay out without a limit.
+    const TRACK_LIMIT: usize = 10_000;
+
+    fn placed(item_style: ComputedStyle) -> (usize, usize, (i32, i32), (i32, i32)) {
+        let mut grid = GridLayout::new(
+            &GridTemplate::none(),
+            &GridTemplate::none(),
+            &TrackSize::Auto,
+            &TrackSize::Auto,
+            0.0,
+            0.0,
+            GridAutoFlow::Row,
+        );
+        let children = [LayoutBox::new(BoxType::Block, item_style)];
+        let items = place_grid_items(&mut grid, &children, &ComputedStyle::new());
+        let i = &items[0];
+        (grid.column_count(), grid.row_count(), (i.column_start, i.column_end), (i.row_start, i.row_end))
+    }
+
+    #[test]
+    fn a_line_number_or_a_span_stays_within_the_track_limit() {
+        for line in [GridLine::Number(30_000), GridLine::Number(TRACK_LIMIT as i32 + 1)] {
+            let mut style = ComputedStyle::new();
+            style.grid_column_start = line.clone();
+            // As Chrome 148 does at its own limit: the item takes the last track.
+            let last = TRACK_LIMIT as i32;
+            assert_eq!(placed(style), (TRACK_LIMIT, 1, (last, last + 1), (1, 2)), "column {line:?}");
+            let mut style = ComputedStyle::new();
+            style.grid_row_start = line.clone();
+            assert_eq!(placed(style), (1, TRACK_LIMIT, (1, 2), (last, last + 1)), "row {line:?}");
+        }
+        for (start, end) in [
+            (GridLine::Span(30_000), GridLine::Auto),
+            (GridLine::Auto, GridLine::Span(30_000)),
+            (GridLine::Number(1), GridLine::Span(30_000)),
+            (GridLine::Number(1), GridLine::Number(30_000)),
+        ] {
+            let mut style = ComputedStyle::new();
+            style.grid_column_start = start.clone();
+            style.grid_column_end = end.clone();
+            let all = (1, TRACK_LIMIT as i32 + 1);
+            assert_eq!(placed(style), (TRACK_LIMIT, 1, all, (1, 2)), "columns {start:?} / {end:?}");
+            let mut style = ComputedStyle::new();
+            style.grid_row_start = start.clone();
+            style.grid_row_end = end.clone();
+            assert_eq!(placed(style), (1, TRACK_LIMIT, (1, 2), all), "rows {start:?} / {end:?}");
+        }
+    }
+
+    #[test]
+    fn repeated_tracks_stay_within_the_track_limit() {
+        let px = |n: usize| vec![TrackDefinition::simple(TrackSize::Px(0.01)); n];
+        let count = |repeats: Vec<(usize, TrackRepeat)>, tracks: usize| {
+            let template = GridTemplate { tracks: px(tracks), repeats, ..Default::default() };
+            let mut grid = GridLayout::new(
+                &template,
+                &template,
+                &TrackSize::Auto,
+                &TrackSize::Auto,
+                0.0,
+                0.0,
+                GridAutoFlow::Row,
+            );
+            grid.expand_auto_repeats(200.0, 200.0, Some(200.0));
+            (grid.column_count(), grid.row_count())
+        };
+        let all = (TRACK_LIMIT, TRACK_LIMIT);
+        assert_eq!(count(vec![(0, TrackRepeat::Count(30_000, px(1)))], 0), all);
+        assert_eq!(count(vec![(0, TrackRepeat::Count(8_000, px(2)))], 0), all);
+        assert_eq!(count(vec![(0, TrackRepeat::Count(8_000, px(1))), (0, TrackRepeat::Count(8_000, px(1)))], 0), all);
+        assert_eq!(count(vec![], 12_000), all);
+        // A repetition counts as at least 1px wide, as in Chrome 148: 200 of 0.01px in 200px.
+        assert_eq!(count(vec![(0, TrackRepeat::AutoFill(px(1)))], 0), (200, 200));
+        assert_eq!(count(vec![(0, TrackRepeat::AutoFit(px(1)))], 0), (200, 200));
+    }
+
+    #[test]
+    fn an_auto_repeat_follows_the_tracks_a_counted_repeat_makes() {
+        let track = |w: f32| vec![TrackDefinition::simple(TrackSize::Px(w))];
+        // `repeat(3, 10px) repeat(auto-fill, 50px) 20px` in 200px.
+        let template = GridTemplate {
+            tracks: track(20.0),
+            repeats: vec![(0, TrackRepeat::Count(3, track(10.0))), (0, TrackRepeat::AutoFill(track(50.0)))],
+            ..Default::default()
+        };
+        let mut grid =
+            GridLayout::new(&template, &GridTemplate::none(), &TrackSize::Auto, &TrackSize::Auto, 0.0, 0.0, GridAutoFlow::Row);
+        grid.expand_auto_repeats(200.0, 0.0, None);
+        let sizes: Vec<f32> = grid.columns.iter().map(|t| t.base_size).collect();
+        assert_eq!(sizes, [10.0, 10.0, 10.0, 50.0, 50.0, 50.0, 20.0]);
+    }
+
     #[test]
     fn a_zero_size_track_that_is_not_collapsed_keeps_its_gutters() {
         // `100px 0px 100px` with a 20px gap: Chromium places them at 0, 120

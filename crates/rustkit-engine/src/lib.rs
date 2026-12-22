@@ -1547,6 +1547,9 @@ mod grid_justify_content_auto_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_sparse_step1_tests.rs"]
 mod grid_sparse_step1_tests;
+#[cfg(test)]
+#[path = "tests/grid_track_limit_tests.rs"]
+mod grid_track_limit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/unitless_zero_tests.rs"]
 mod unitless_zero_tests;
