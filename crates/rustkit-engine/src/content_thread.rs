@@ -1102,6 +1102,102 @@ mod tests {
         );
     }
 
+    /// A page at `/` whose timer makes a synchronous request to `/wait`, a page
+    /// at `/next`, and the times `/wait` was asked and its connection closed.
+    /// `/wait` answers after `wait_ms`, or never when the client goes first.
+    fn serve_waiting_page(wait_ms: u64) -> (String, std::sync::Arc<Mutex<Vec<&'static str>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let log = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let seen = std::sync::Arc::clone(&seen);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                    let body = match path.as_str() {
+                        "/wait" => {
+                            seen.lock().unwrap().push("asked");
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(wait_ms)));
+                            if matches!(stream.read(&mut buf), Ok(0)) {
+                                seen.lock().unwrap().push("closed");
+                                return;
+                            }
+                            "answer"
+                        }
+                        "/next" => "<title>next</title>",
+                        _ => "<title>first</title><script>window.said='none';setTimeout(function(){\
+                              var x=new XMLHttpRequest();x.open('GET','/wait',false);\
+                              try{x.send();window.said=x.responseText;}catch(e){window.said='caught';}},50);</script>",
+                    };
+                    let _ = stream.write_all(
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                    );
+                });
+            }
+        });
+        (base, log)
+    }
+
+    fn wait_logged(log: &Mutex<Vec<&'static str>>, what: &str, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        while Instant::now() < deadline {
+            if log.lock().unwrap().contains(&what) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_navigation_does_not_wait_for_the_pages_synchronous_request() {
+        let (base, log) = serve_waiting_page(25_000);
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("{base}/")).unwrap());
+        wait_complete(&page, first);
+        assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
+        let asked = Instant::now();
+        let next = page.navigate(Url::parse(&format!("{base}/next")).unwrap());
+        wait_complete(&page, next);
+        assert!(asked.elapsed() < Duration::from_secs(5), "the next page took {:?}", asked.elapsed());
+        assert!(wait_logged(&log, "closed", Duration::from_secs(5)), "the request was left running");
+    }
+
+    #[test]
+    fn stop_ends_a_synchronous_request_and_the_script_that_made_it() {
+        let (base, log) = serve_waiting_page(25_000);
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("{base}/")).unwrap());
+        wait_complete(&page, first);
+        assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
+        page.stop();
+        let mut said = page.eval("window.said");
+        let said = wait_recv(&mut said, Duration::from_secs(5)).expect("the page answers after Stop").expect("eval");
+        assert!(said.contains("none"), "the script went on: {said}");
+        assert!(wait_logged(&log, "closed", Duration::from_secs(5)), "the request was left running");
+    }
+
+    /// The wait is not the script's time: an answer that takes longer than the
+    /// budget still arrives.
+    #[test]
+    fn a_synchronous_request_slower_than_the_script_budget_is_answered() {
+        let (base, log) = serve_waiting_page(1_500);
+        let bounds = Bounds { x: 0, y: 0, width: 800, height: 600 };
+        let builder = EngineBuilder::new().script_budget_ms(300).live_script_stop_ms(300).interrupt_scripts_at_budget(true);
+        let page = ContentThread::spawn(builder, bounds).expect("content thread");
+        let first = page.navigate(Url::parse(&format!("{base}/")).unwrap());
+        wait_complete(&page, first);
+        assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
+        let mut said = page.eval("window.said");
+        let said = wait_recv(&mut said, Duration::from_secs(10)).expect("answer").expect("eval");
+        assert!(said.contains("answer"), "{said}");
+    }
+
     /// A local server answering every request with `head` and an empty body.
     fn serve_empty(head: &'static str) -> u16 {
         use std::io::{Read, Write};
