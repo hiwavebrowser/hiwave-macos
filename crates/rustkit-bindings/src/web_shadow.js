@@ -87,23 +87,24 @@
         }
     }
     // After each write, once there is a shadow root: one microtask asks the DOM which slots are owed the event
-    // (DOM §4.3.4 "notify mutation observers", step 7).
-    var asked = false;
+    // (DOM §4.3.4 "notify mutation observers"). The standard has one step for slots and observers, so whichever
+    // microtask comes first does both, and the other finds its turn taken.
+    var asked = 0, turns = 0;
     function slotsMayChange() {
         if (asked) return;
-        asked = true;
-        Promise.resolve().then(function () {
-            asked = false;
-            // No slot changed: the observers keep their own microtask. Else the slots are taken first, then the records
-            // are delivered, then the events fire: a slot an observer changes again gets an event of its own.
-            var owed = S.nodes('slotchanges', document);
-            if (!owed.length) return;
-            if (HOOKS.notifyObservers) HOOKS.notifyObservers();
-            owed.forEach(function (slot) {
-                var e = __rk.make('Event', 'slotchange', { bubbles: true });
-                __rk.trust(e);
-                __rk.dispatchTo(slot, e);
-            });
+        var mine = asked = ++turns;
+        Promise.resolve().then(function () { if (asked === mine) deliver(false); });
+    }
+    // The slots are taken first, then the records are delivered, then the events fire: a slot an observer changes
+    // again gets an event of its own. With no slot changed, the observers wait for their own microtask.
+    function deliver(observersTurn) {
+        asked = 0;
+        var owed = S.nodes('slotchanges', document);
+        if ((owed.length || observersTurn) && HOOKS.notifyObservers) HOOKS.notifyObservers();
+        owed.forEach(function (slot) {
+            var e = __rk.make('Event', 'slotchange', { bubbles: true });
+            __rk.trust(e);
+            __rk.dispatchTo(slot, e);
         });
     }
     var installed = false;
@@ -111,6 +112,7 @@
         if (installed) return;
         installed = true;
         HOOKS.slots = slotsMayChange;
+        HOOKS.deliver = deliver;
         HOOKS.hostOf = hostOf;
         HOOKS.shadowParent = function (n, event) { return event.composed ? hostOf(n) : null; };
         HOOKS.retarget = retarget;
