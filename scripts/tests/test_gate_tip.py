@@ -174,6 +174,14 @@ class Queue(unittest.TestCase):
             tip.poll("day")
             self.assertEqual(list(Path(d).glob("*.cmd")), [])
 
+    def test_the_stress_nightly_keeps_the_name_the_laptop_trigger_looks_for(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": d}):
+            (Path(d) / "done").mkdir()
+            tip.poll("periodic")
+            job = next(Path(d).glob("*.cmd"))
+            self.assertRegex(job.name, r"^periodic-\d{4}-\d\d-\d\d-02\.cmd$")
+            self.assertIn("periodic.sh nightly", job.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

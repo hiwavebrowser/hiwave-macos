@@ -29,7 +29,7 @@ import stages  # noqa: E402
 from store import Store  # noqa: E402
 
 REPO_SLUG = "hiwavebrowser/hiwave-macos"
-SLOTS = {22: "night", 13: "day"}
+SLOTS = {22: "night", 13: "day", 2: "periodic"}   # periodic: the stress nightly and the full real window x2
 DISK_FLOOR_GB = 120        # a run grows its target by up to 40 GB
 TARGET_MAX_GB = 60         # past this the target is dropped and built again
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
@@ -83,6 +83,10 @@ def poll(slot: str | None) -> int:
     slot = slot or SLOTS.get(time.localtime().tm_hour)
     if not slot:
         say("no slot at this hour")
+        return 0
+    if slot == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
+        name = time.strftime("%Y-%m-%d-02")
+        queue_job("periodic-" + name, "#!/bin/bash\n$HOME/periodic.sh nightly %s\n" % name)
         return 0
     queue_job("a-gate-tip-%s-%s" % (time.strftime("%Y%m%d"), slot),
               JOB % (Path(__file__).resolve(), " --day" if slot == "day" else ""))
