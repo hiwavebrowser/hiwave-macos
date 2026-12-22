@@ -34,7 +34,7 @@ fn a_counted_loop_is_five_instructions_with_no_check_or_copy() {
 fn only_captured_bindings_get_an_environment() {
     let f = main("function f() { let a = 1, b = 2; return () => a; }");
     let text = f.functions[0].to_string();
-    assert!(text.contains("NewEnv r2, r0, 1"), "{text}");
+    assert!(text.contains("NewEnv r3, r0, 1"), "{text}");
     assert_eq!(text.matches("StoreEnv").count(), 1, "{text}");
     let arrow = ops(&f.functions[0].functions[0]);
     assert_eq!(arrow, ["LoadEnv", "CheckHole", "Return", "ReturnUndefined"]);
