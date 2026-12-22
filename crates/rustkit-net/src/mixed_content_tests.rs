@@ -206,6 +206,40 @@ async fn an_image_of_a_set_is_blocked() {
     assert_eq!(asked(&recorded["kinds"]["picture source"]), Vec::<String>::new());
 }
 
+/// A cached response whose redirects passed over http answers no request they would have stopped.
+#[tokio::test]
+async fn a_cache_hit_is_held_to_its_redirects() {
+    let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+    let start = u("https://start.invalid/k");
+    let hop = |url: &str| (u(url), http::StatusCode::FOUND);
+    let now = std::time::Instant::now();
+    for (chain, end, script_may) in [
+        (vec![], "https://start.invalid/k", true),
+        (vec![hop("https://start.invalid/k")], "https://end.invalid/k", true),
+        (vec![hop("https://start.invalid/k")], "http://end.invalid/k", false),
+        (vec![hop("https://start.invalid/k"), hop("http://mid.invalid/k")], "https://end.invalid/k", false),
+    ] {
+        let cached = crate::CachedResponse {
+            status: http::StatusCode::OK,
+            headers: Default::default(),
+            body: bytes::Bytes::from_static(b"x"),
+            cached_at: now,
+            expires_at: now + std::time::Duration::from_secs(600),
+            size: 1,
+            url: Some(u(end)),
+            redirect_headers: vec![Default::default(); chain.len()],
+            redirect_chain: chain.clone(),
+            any_address: false,
+        };
+        loader.cache().put(crate::CacheKey::new(&start), cached);
+        for (destination, may) in [(RequestDestination::Script, script_may), (RequestDestination::Image, true)] {
+            // Refused, it is loaded for itself, and `.invalid` has no server.
+            let answered = loader.fetch(asks(start.as_str(), destination)).await.is_ok_and(|r| r.from_cache);
+            assert_eq!(answered, may, "{destination:?} by way of {chain:?} from {end}");
+        }
+    }
+}
+
 /// A new caller that forgets the document fails its first request, not a review.
 #[tokio::test]
 async fn a_request_that_does_not_say_who_it_is_for_is_refused() {

@@ -1680,11 +1680,19 @@ mod tests {
 
     #[tokio::test]
     async fn an_https_page_cannot_fetch_http() {
-        let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"x")).await;
+        let s = serve(|r| match r.path.as_str() {
+            "/away" => resp(302, &[("Location", "http://a.test/"), ("Access-Control-Allow-Origin", "*")], b""),
+            _ => resp(200, &[("Access-Control-Allow-Origin", "*")], b"x"),
+        })
+        .await;
         let p = allow_ports(page("https://example.com/"), &[s.port]);
-        let r = p.execute(&loader(), ScriptRequest::get(s.url("/"))).await;
-        assert_eq!(r.unwrap_err(), Denial::MixedContent);
-        assert_eq!(s.hits(), 0);
+        let mut put = ScriptRequest::get(Url::parse("http://a.test/").unwrap());
+        put.method = Method::PUT;
+        assert_eq!(p.execute(&loader(), get("http://a.test/")).await.unwrap_err(), Denial::MixedContent);
+        assert_eq!(p.execute(&loader(), put).await.unwrap_err(), Denial::MixedContent, "its preflight");
+        // Loopback is not mixed content (Chrome 148); where it leads is.
+        assert!(p.execute(&loader(), ScriptRequest::get(s.url("/"))).await.is_ok());
+        assert_eq!(p.execute(&loader(), ScriptRequest::get(s.url("/away"))).await.unwrap_err(), Denial::MixedContent);
     }
 
     #[tokio::test]
@@ -2864,7 +2872,8 @@ mod tests {
         // https page -> http module: blocked as mixed content.
         let s = serve(|_| resp(200, &[("Content-Type", JS), ("Access-Control-Allow-Origin", "*")], b"export {}")).await;
         let p = allow_ports(page("https://page.test/"), &[s.port]);
-        assert_eq!(module(&p, &loader(), &s.url("/m.js")).await.unwrap_err(), Denial::MixedContent);
+        let http = Url::parse("http://a.test/m.js").unwrap();
+        assert_eq!(module(&p, &loader(), &http).await.unwrap_err(), Denial::MixedContent);
 
         // The shield sees a module exactly as it sees a script.
         let mut ic = RequestInterceptor::new();
