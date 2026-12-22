@@ -19,12 +19,15 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator, NavOutcome};
 #[derive(Default)]
 pub(crate) struct RecordingContent {
     pub(crate) loads: RefCell<Vec<String>>,
+    /// Who each `load_url` was asked by.
+    asked_by: RefCell<Vec<NavInitiator>>,
     /// How many times the app gave the page the keyboard (`take_keyboard`).
     pub(crate) keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ContentWebViewOps for RecordingContent {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, by: NavInitiator) -> Result<(), String> {
+        self.asked_by.borrow_mut().push(by);
         self.loads.borrow_mut().push(format!("url {url}"));
         Ok(())
     }
@@ -201,4 +204,33 @@ fn open_external_url_makes_an_active_tab_for_web_urls_only() {
         assert!(crate::open_external_url(&state, refused).is_none(), "{refused} became a tab");
     }
     assert_eq!(count(&state), before + 1);
+}
+
+/// Which cookies a load sends follows who started it (SameSite): the user, a page, or whoever started the page a
+/// tab shows again.
+#[test]
+fn a_load_says_who_started_it() {
+    use rustkit_engine::LoadBy;
+    for (initiator, by) in [
+        (NavInitiator::Browser, LoadBy::User),
+        (NavInitiator::OtherApp, LoadBy::User),
+        (NavInitiator::Page, LoadBy::Page),
+        (NavInitiator::Shown, LoadBy::Again),
+    ] {
+        let (state, _dir) = state_with_tab(PAGE);
+        let content = RecordingContent::default();
+        navigate_content("http://127.0.0.1/next".into(), initiator, &state, &content, &RecordingChrome::default());
+        assert_eq!(*content.asked_by.borrow(), [initiator]);
+        assert_eq!(initiator.load_by(), by, "{initiator:?}");
+    }
+}
+
+/// A link from another app is the user's, but opens no browser page.
+#[test]
+fn another_app_cannot_open_the_browsers_own_pages() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let content = RecordingContent::default();
+    let outcome = navigate_content("hiwave://settings".into(), NavInitiator::OtherApp, &state, &content, &RecordingChrome::default());
+    assert_eq!(outcome, NavOutcome::Refused);
+    assert!(content.loads.borrow().is_empty());
 }

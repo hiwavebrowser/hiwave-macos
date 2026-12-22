@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustkit_http::{CookieJar, CookieSource};
+use rustkit_http::{CookieJar, CookieSource, SiteAccess};
 use url::Url;
 
 use crate::{CookieProfile, FixedKey, KeySource};
@@ -38,7 +38,7 @@ fn start(dir: &Path, key: &dyn KeySource) -> (Arc<CookieJar>, Option<CookieProfi
 }
 
 fn set(jar: &CookieJar, header: &str) {
-    jar.set(&site(), header, CookieSource::Http);
+    jar.set(&site(), header, CookieSource::Http, SiteAccess::SameSite);
 }
 
 fn flush(profile: &Option<CookieProfile>) {
@@ -89,7 +89,7 @@ fn a_restart_sends_the_persistent_cookie_and_not_the_session_one() {
         flush(&profile);
     }
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=2"));
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite).as_deref(), Some("keep=2"));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn an_expired_row_is_not_restored_and_max_age_zero_deletes_a_row() {
     }
     std::thread::sleep(Duration::from_millis(1100));
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
     assert_eq!(rows(dir.path()), 0, "the expired row was deleted at startup");
 }
 
@@ -125,7 +125,7 @@ fn a_clear_leaves_nothing_to_restore() {
         assert_eq!(rows(dir.path()), 0, "the clear deleted the kept row");
     }
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
 }
 
 /// Privacy: a persistent cookie replaced by a session cookie of the same
@@ -141,7 +141,7 @@ fn a_persistent_cookie_replaced_by_a_session_one_leaves_no_row() {
         assert_eq!(rows(dir.path()), 0);
     }
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn without_the_keychain_nothing_is_written() {
     let (jar, profile) = start(dir.path(), &NoKeychain);
     assert!(profile.is_none());
     set(&jar, "keep=1; Max-Age=3600");
-    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=1"));
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite).as_deref(), Some("keep=1"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the profile directory stays empty");
 }
 
@@ -177,7 +177,7 @@ fn rows_under_another_key_are_not_restored() {
         flush(&profile);
     }
     let (jar, _profile) = start(dir.path(), &FixedKey([9; 32]));
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
     assert_eq!(rows(dir.path()), 0);
 }
 
@@ -187,7 +187,7 @@ fn a_corrupt_file_is_moved_aside_and_the_jar_starts_empty() {
     std::fs::write(dir.path().join("cookies.sqlite"), b"this is not a database, it is garbage of some length").unwrap();
     let (jar, profile) = start(dir.path(), &key());
     assert!(profile.is_some(), "a fresh file replaces the corrupt one");
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
     let aside: Vec<String> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -234,7 +234,7 @@ fn a_newer_schema_leaves_the_file_untouched() {
     let (jar, profile) = start(dir.path(), &key());
     assert!(profile.is_none(), "nothing is kept this run");
     set(&jar, "keep=1; Max-Age=3600");
-    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=1"), "the jar works in memory");
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite).as_deref(), Some("keep=1"), "the jar works in memory");
     assert_eq!(std::fs::read(&path).unwrap(), before, "the newer file is untouched");
     let names: Vec<String> =
         std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -265,6 +265,34 @@ fn a_failed_write_makes_the_flush_fail() {
     assert!(!profile.as_ref().unwrap().flush(FLUSH), "the write failed, so the flush did");
 }
 
+/// SameSite survives a restart, and a row written before it was kept reads as "not given", never as `None`.
+#[test]
+fn same_site_is_kept_across_a_restart() {
+    use rustkit_http::SameSite;
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (jar, profile) = start(dir.path(), &key());
+        for (name, attribute) in [("s", "; SameSite=Strict"), ("l", "; samesite=LAX"), ("n", "; SameSite=None; Secure"), ("plain", ""), ("odd", "; SameSite=banana")] {
+            set(&jar, &format!("{name}=1; Max-Age=3600{attribute}"));
+        }
+        flush(&profile);
+    }
+    let read = || {
+        let mut store = crate::Store::open(dir.path(), &[7; 32]).unwrap();
+        let mut all: Vec<_> = store.load().0.into_iter().map(|c| (c.name, c.same_site)).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let kept = |name: &str, same_site| (name.to_string(), same_site);
+    assert_eq!(
+        read(),
+        [kept("l", Some(SameSite::Lax)), kept("n", Some(SameSite::None)), kept("odd", None), kept("plain", None), kept("s", Some(SameSite::Strict))]
+    );
+    let file = rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap();
+    file.execute("UPDATE cookies SET same_site = NULL WHERE name = 's'", []).unwrap();
+    assert_eq!(read()[4], kept("s", None));
+}
+
 /// #1844 R2 nit: rows past the jar's 3,000 cap at restore (the oldest) are
 /// deleted from the file, not left to come back.
 #[test]
@@ -284,6 +312,7 @@ fn rows_past_the_cap_at_restore_are_deleted() {
                     expires: later,
                     secure: false,
                     http_only: false,
+                    same_site: None,
                     created: i + 1,
                 })
             })
@@ -293,7 +322,7 @@ fn rows_past_the_cap_at_restore_are_deleted() {
     assert_eq!(rows(dir.path()), 3001);
     let (jar, _profile) = start(dir.path(), &key());
     assert_eq!(rows(dir.path()), 3000, "the evicted row was deleted");
-    assert!(!jar.header_for(&site(), false).unwrap().split("; ").any(|c| c == "c0=1"));
+    assert!(!jar.header_for(&site(), false, SiteAccess::SameSite).unwrap().split("; ").any(|c| c == "c0=1"));
 }
 
 /// #1844 R2 nit: SQLite's side files are private too.

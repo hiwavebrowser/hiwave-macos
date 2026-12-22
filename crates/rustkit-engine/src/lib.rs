@@ -286,6 +286,9 @@ mod dialogs_tests;
 #[path = "tests/nav_initiator_metadata_tests.rs"]
 mod nav_initiator_metadata_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/cookie_site_tests.rs"]
+mod cookie_site_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
@@ -359,6 +362,8 @@ mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/clock_at_present_tests.rs"]
 mod clock_at_present_tests;
+mod load_source;
+pub use load_source::LoadBy;
 mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
@@ -1759,7 +1764,7 @@ mod clip_path_shape_tests;
 #[path = "tests/script_global_lexical_tests.rs"]
 mod script_global_lexical_tests;
 use rustkit_net::policy::FetchPolicy;
-use rustkit_net::{LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
+use rustkit_net::{CookieSite, LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
 pub use rustkit_renderer::RenderStats;
 #[cfg(windows)]
 pub use rustkit_renderer::CaptureMetadata as ScreenshotMetadata;
@@ -1901,6 +1906,8 @@ struct SubresourceReferrer {
     policy: ReferrerPolicy,
     /// The top-level page's site ([`Request::cache_site`]).
     site: Option<String>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    cookie_site: CookieSite,
 }
 
 impl SubresourceReferrer {
@@ -1909,6 +1916,7 @@ impl SubresourceReferrer {
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
+            .cookie_site(self.cookie_site.clone())
             .destination(destination);
         request.cache_site = self.site.clone();
         if destination == RequestDestination::Image {
@@ -2234,6 +2242,10 @@ struct DocState {
     /// Who started the navigation the embedder was last handed (`take_script_navigation*`), for the load of
     /// that URL: its Sec-Fetch-Site, Sec-Fetch-User and Referer (NAV-INITIATOR-METADATA).
     nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
+    /// Who asks for the next load ([`Engine::next_load_by`]), taken by it.
+    load_by: std::cell::Cell<Option<LoadBy>>,
+    /// Who started this view's loads, for the ones that repeat them.
+    load_sources: load_source::LoadSources,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
@@ -2282,6 +2294,8 @@ struct NavInitiator {
     policy: ReferrerPolicy,
     /// The page had transient user activation when the navigation was taken (a click, a key press).
     user: bool,
+    /// The request says so in its Referer and Fetch Metadata too. A new tab's (WINDOW-OPEN) only decides cookies.
+    refers: bool,
     armed_at: std::time::Instant,
     after_nav: u64,
 }
@@ -4119,6 +4133,9 @@ pub struct OpenRequest {
     /// embedder that loads the tab in another view arms it there first
     /// ([`Engine::arm_open_post`]).
     pub post: Option<OpenPost>,
+    /// The page that asked, for the tab's cookies: armed on the view that asked, as `post` is; an embedder
+    /// that loads the tab in another view arms it there first ([`Engine::arm_opener`]).
+    pub from: Option<Url>,
 }
 
 /// The POST a form sends to the tab it opens ([`OpenRequest::post`]).
@@ -4360,6 +4377,8 @@ impl Engine {
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
+                load_by: std::cell::Cell::new(None),
+                load_sources: load_source::LoadSources::default(),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),

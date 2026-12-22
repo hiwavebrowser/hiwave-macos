@@ -2214,6 +2214,7 @@ impl Engine {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
             site: self.cache_site(id),
+            cookie_site: self.cookie_site(id),
         }
     }
 

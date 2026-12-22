@@ -84,12 +84,12 @@ pub struct CacheKey {
     /// The top-level page's site, marked for a frame of another site ([`rustkit_http::fetch_site::framed_site`]):
     /// what one site loaded is not another's.
     pub site: String,
-    /// Whether the request's credentials mode sends cookies. Which ones depends on `site` too.
-    pub cookies: bool,
+    /// Which cookies went out, by their `SameSite`; `None` for a request that sends none.
+    pub cookies: Option<rustkit_http::SiteAccess>,
 }
 
 impl CacheKey {
-    pub fn new(url: &Url, site: &str, cookies: bool) -> Self {
+    pub fn new(url: &Url, site: &str, cookies: Option<rustkit_http::SiteAccess>) -> Self {
         Self {
             url: url.to_string(),
             method: "GET".to_string(),
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn test_cache_put_get() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap(), "https://example.com", true);
+        let key = CacheKey::new(&Url::parse("https://example.com/test.css").unwrap(), "https://example.com", None);
         
         let response = CachedResponse {
             status: StatusCode::OK,
@@ -527,7 +527,7 @@ mod tests {
     #[test]
     fn test_cache_expiration() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/expired.css").unwrap(), "https://example.com", true);
+        let key = CacheKey::new(&Url::parse("https://example.com/expired.css").unwrap(), "https://example.com", None);
         
         let response = CachedResponse {
             status: StatusCode::OK,
@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn test_cache_stats() {
         let cache = MemoryCache::new();
-        let key = CacheKey::new(&Url::parse("https://example.com/stats.css").unwrap(), "https://example.com", true);
+        let key = CacheKey::new(&Url::parse("https://example.com/stats.css").unwrap(), "https://example.com", None);
         
         // Miss
         let _ = cache.get(&key);

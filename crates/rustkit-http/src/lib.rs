@@ -24,6 +24,7 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
+pub mod same_site;
 pub mod fetch_site;
 #[cfg(test)]
 mod cookies_persist_tests;
@@ -31,7 +32,8 @@ mod cookies_persist_tests;
 mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
-pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
+pub use same_site::{CookieSite, SiteAccess};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
@@ -79,6 +81,8 @@ pub struct RedirectHooks {
     pub referer: Option<RefererRule>,
     pub check: Option<HopCheck>,
     pub cookies: Option<CookieRule>,
+    /// Who asks, for `SameSite`. The default sends and keeps only `SameSite=None` cookies.
+    pub site: CookieSite,
     /// The request is in cors mode (a script's fetch or XHR): a POST that a 301/302/303 turns into a GET keeps
     /// an Origin other than the URL it was posted to. A navigation (a form POST) or a no-cors request sends
     /// none on the GET (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
@@ -799,10 +803,11 @@ impl Client {
 
         // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
         let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
+        let access = hooks.site.access(&url, &method);
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
@@ -823,7 +828,7 @@ impl Client {
         if let Some(jar) = jar {
             for value in response.headers.get_all(http::header::SET_COOKIE) {
                 if let Ok(value) = value.to_str() {
-                    jar.set(&url, value, CookieSource::Http);
+                    jar.set(&url, value, CookieSource::Http, access);
                 }
             }
         }
@@ -2110,7 +2115,8 @@ mod tests {
         let client = ClientBuilder::new().cookie_store(true).build().expect("client");
 
         // Regular HTTP/1.1 response: all three Set-Cookie headers preserved and stored in jar.
-        let resp = rt.block_on(client.get(url.as_str())).expect("get");
+        let hooks = RedirectHooks { site: CookieSite::User, ..RedirectHooks::default() };
+        let resp = rt.block_on(client.request_with_hooks(Method::GET, url.as_str(), HeaderMap::new(), None, hooks)).expect("get");
         let set_cookies: Vec<&str> = resp
             .headers
             .get_all(http::header::SET_COOKIE)
@@ -2120,7 +2126,7 @@ mod tests {
         assert_eq!(set_cookies.len(), 3, "all Set-Cookie headers must be preserved: {set_cookies:?}");
         let jar = client.cookie_jar().expect("jar");
         assert_eq!(
-            jar.header_for(&url, false).as_deref(),
+            jar.header_for(&url, false, SiteAccess::SameSite).as_deref(),
             Some("first=1; second=2; third=3")
         );
 

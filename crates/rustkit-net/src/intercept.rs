@@ -281,6 +281,7 @@ mod tests {
             is_replay_proxied: false,
             user_activation: false,
             cache_site: None,
+            cookie_site: rustkit_http::CookieSite::Unstated,
         }
     }
 

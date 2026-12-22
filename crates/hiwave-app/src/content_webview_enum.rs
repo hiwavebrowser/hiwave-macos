@@ -16,9 +16,9 @@ pub enum ContentWebView {
 
 #[cfg(target_os = "macos")]
 impl ContentWebViewOps for ContentWebView {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
         match self {
-            ContentWebView::RustKit(v) => v.wry_load_url(url),
+            ContentWebView::RustKit(v) => v.wry_load_url_by(url, by),
         }
     }
 

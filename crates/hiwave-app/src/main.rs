@@ -180,6 +180,22 @@ enum NavInitiator {
     /// The document in the tab: a link (clicked by the user or by script),
     /// a form submit, `location`, a meta refresh, a new-window request.
     Page,
+    /// Another app's link: the user's own load, as from the address bar, but it opens no browser page.
+    OtherApp,
+    /// The browser loads a tab's page again to show it.
+    Shown,
+}
+
+#[cfg(target_os = "macos")]
+impl NavInitiator {
+    /// Who the load's cookies are for.
+    fn load_by(self) -> rustkit_engine::LoadBy {
+        match self {
+            Self::Browser | Self::OtherApp => rustkit_engine::LoadBy::User,
+            Self::Page => rustkit_engine::LoadBy::Page,
+            Self::Shown => rustkit_engine::LoadBy::Again,
+        }
+    }
 }
 
 /// What [`navigate_content`] did with a navigation.
@@ -755,7 +771,7 @@ fn pump_background_tab(
                 initiator = %view.script_navigation_initiator(),
                 "Background tab navigation"
             );
-            let _ = view.wry_load_url(&url);
+            let _ = view.wry_load_url_by(&url, NavInitiator::Page);
         } else {
             info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation not followed (VT1: web URLs only)");
         }
@@ -2189,7 +2205,7 @@ pub(crate) fn show_selected_tab_view(
         info!("Activated tab: TabId({id}) (live)");
     } else {
         info!("Activated tab: TabId({id}) (loading {})", crate::page_url_for_log(&url));
-        if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+        if navigate_content(url, NavInitiator::Shown, state, content, chrome) != NavOutcome::Followed {
             return;
         }
     }
@@ -2892,7 +2908,7 @@ fn navigate_content(
     content: &impl ContentWebViewOps,
     chrome: &impl ChromeUi,
 ) -> NavOutcome {
-    if initiator == NavInitiator::Page && is_internal_page_url(&url) {
+    if matches!(initiator, NavInitiator::Page | NavInitiator::OtherApp) && is_internal_page_url(&url) {
         // As Chrome with `chrome://` from a web page: the page stays, and
         // its console says so.
         info!(url = %crate::page_url_for_log(&url), "Not following a page's navigation to a browser page");
@@ -2954,7 +2970,7 @@ fn navigate_content(
         // model (live run 2026-08-05: typed wikipedia, bar snapped back to
         // the old eBay URL).
         set_active_tab_url(state, &full_url);
-        if let Err(e) = content.load_url(&full_url) {
+        if let Err(e) = content.load_url(&full_url, initiator) {
             error!("Failed to navigate: {}", e);
         }
         chrome_url(chrome, &full_url);
@@ -4517,7 +4533,7 @@ fn main() {
                                 info!(url = %crate::page_url_for_log(&url), "Opening a link from another app");
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::OtherApp));
                             }
                         }
                         if !urls.is_empty() {

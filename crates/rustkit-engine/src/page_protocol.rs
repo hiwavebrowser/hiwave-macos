@@ -61,7 +61,12 @@ pub enum PageCmd {
     /// (see [`PageHandle::last_sent_nav_id`]). The engine still assigns the
     /// id the cancel path reads; the handle's counter is the one a later
     /// thread will send.
-    Navigate { url: Url, nav_id: u64 },
+    Navigate {
+        url: Url,
+        nav_id: u64,
+        /// Who asks, for `SameSite` cookies.
+        by: crate::LoadBy,
+    },
     /// `nav_id` 0 lets the engine allocate (the same-thread path). A
     /// non-zero id was allocated when the command was sent, and a newer
     /// one already on the counter supersedes this document.
@@ -150,6 +155,12 @@ pub enum PageCmd {
     ArmOpenPost {
         url: String,
         post: crate::OpenPost,
+    },
+    /// WINDOW-OPEN: this view's next load of `url` is a tab the page at `from` opened; see
+    /// [`crate::Engine::arm_opener`]. Sent before that load.
+    ArmOpener {
+        url: String,
+        from: Option<Url>,
     },
     /// WINDOW-OPEN: forget a POST armed here for `url` (the new tab loads in another view);
     /// see [`crate::Engine::disarm_open_post`].
@@ -407,6 +418,8 @@ pub enum PageEvent {
         /// A form POST's body for the new tab (`OpenRequest::post`), already armed on
         /// this view.
         post: Option<crate::OpenPost>,
+        /// The page that asked (`OpenRequest::from`), already armed on this view.
+        from: Option<Url>,
         nav_id: u64,
     },
     Focused(bool),
@@ -720,7 +733,8 @@ impl EndpointSide {
 
     fn apply(&mut self, engine: &mut Engine, cmd: PageCmd, live: Option<&tokio::runtime::Runtime>) {
         match cmd {
-            PageCmd::Navigate { url, nav_id } => {
+            PageCmd::Navigate { url, nav_id, by } => {
+                engine.next_load_by(self.view, by);
                 self.load_url(engine, url, nav_id);
             }
             PageCmd::LoadHtml { html, nav_id, internal_page, reply } => {
@@ -746,6 +760,7 @@ impl EndpointSide {
             PageCmd::Reload { reply, .. } => {
                 let result = match engine.get_url(self.view) {
                     Some(url) => {
+                        engine.next_load_by(self.view, crate::LoadBy::Again);
                         self.load_url(engine, url, 0);
                         Ok(())
                     }
@@ -835,6 +850,9 @@ impl EndpointSide {
             }
             PageCmd::ArmOpenPost { url, post } => {
                 engine.arm_open_post(self.view, &url, post);
+            }
+            PageCmd::ArmOpener { url, from } => {
+                engine.arm_opener(self.view, &url, from);
             }
             PageCmd::DisarmOpenPost { url } => {
                 engine.disarm_open_post(self.view, &url);
@@ -1047,6 +1065,7 @@ impl EndpointSide {
             PageInput::FormSubmit { reply } => {
                 let url = engine.submit_focused_form(view);
                 if let Some(url) = url.clone() {
+                    engine.hold_nav_initiator_if_none(view, &url);
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
                         url,
@@ -1085,6 +1104,7 @@ impl EndpointSide {
             PageInput::Accessibility(action) => {
                 let outcome = engine.accessibility_action(view, action);
                 if let Some(url) = outcome.navigate {
+                    engine.hold_nav_initiator_if_none(view, &url);
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
                         url,
@@ -1300,7 +1320,8 @@ impl EndpointSide {
     /// Load `url` as [`PageCmd::Navigate`] does, as a future the window
     /// thread polls a slice at a time (#743). It holds the endpoint until
     /// the load ends or yields after `DOMContentLoaded`.
-    pub async fn navigate(&mut self, engine: &mut Engine, url: Url, nav_id: u64) {
+    pub async fn navigate(&mut self, engine: &mut Engine, url: Url, nav_id: u64, by: crate::LoadBy) {
+        engine.next_load_by(self.view, by);
         self.load_yielding(engine, url, nav_id, false).await;
         self.after_page_change(engine);
     }
@@ -1420,7 +1441,7 @@ impl EndpointSide {
         if !opened.is_empty() {
             let nav_id = engine.nav_id(self.view).unwrap_or(0);
             for r in opened {
-                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, nav_id });
+                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, from: r.from, nav_id });
             }
         }
         let Some(nav) = engine.take_script_navigation_detail(self.view) else {
@@ -1704,13 +1725,15 @@ impl EndpointSide {
 
     async fn apply_async(&mut self, engine: &mut Engine, cmd: PageCmd) {
         match cmd {
-            PageCmd::Navigate { url, nav_id } => {
+            PageCmd::Navigate { url, nav_id, by } => {
+                engine.next_load_by(self.view, by);
                 self.load_yielding(engine, url, nav_id, true).await;
                 self.after_page_change(engine);
             }
             PageCmd::Reload { reply, nav_id } => {
                 let result = match engine.get_url(self.view) {
                     Some(url) => {
+                        engine.next_load_by(self.view, crate::LoadBy::Again);
                         self.load_yielding(engine, url, nav_id, true).await;
                         Ok(())
                     }
@@ -2099,8 +2122,8 @@ impl PageEndpoint {
     /// Load `url` as [`PageCmd::Navigate`] does, as a future the window
     /// thread polls a slice at a time (#743). It holds the endpoint until
     /// the load ends or yields after `DOMContentLoaded`.
-    pub async fn navigate(&mut self, url: Url, nav_id: u64) {
-        self.side.navigate(&mut self.engine, url, nav_id).await;
+    pub async fn navigate(&mut self, url: Url, nav_id: u64, by: crate::LoadBy) {
+        self.side.navigate(&mut self.engine, url, nav_id, by).await;
     }
 
     /// Cancels this view's navigations without the endpoint (M3b).
@@ -2177,6 +2200,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::PumpLive { .. }
         | PageCmd::SetAppOwned { .. }
         | PageCmd::ArmOpenPost { .. }
+        | PageCmd::ArmOpener { .. }
         | PageCmd::DisarmOpenPost { .. }
         | PageCmd::AnswerInternalRead { .. }
         | PageCmd::SetHostReentry { .. }
@@ -2565,6 +2589,7 @@ mod tests {
         handle.send(PageCmd::Navigate {
             url: Url::parse("data:text/html,ok").unwrap(),
             nav_id: 1,
+            by: crate::LoadBy::User,
         });
         // The counter moves when the command is sent. The engine still
         // assigns the id its cancel path reads.
