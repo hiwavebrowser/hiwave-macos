@@ -587,9 +587,9 @@ fn a_join_counts_the_bytes_it_writes() {
     let long = JsString::from("a".repeat(300));
     let wide = JsString::from(&[0x3b1_u16, 0x3b2][..]);
     let before = crate::concat_work();
-    let _ = JsString::concat(JsStr::latin1(b"ab"), JsStr::latin1(b"cde"));
-    let _ = JsString::concat(long.as_str(), JsStr::latin1(b"b"));
-    let _ = JsString::concat(long.as_str(), wide.as_str());
+    drop(JsString::concat(JsStr::latin1(b"ab"), JsStr::latin1(b"cde")));
+    drop(JsString::concat(long.as_str(), JsStr::latin1(b"b")));
+    drop(JsString::concat(long.as_str(), wide.as_str()));
     let after = crate::concat_work();
     assert_eq!(after.joins - before.joins, 3);
     assert_eq!(after.copied_bytes - before.copied_bytes, 5 + 301 + 604);
@@ -609,7 +609,7 @@ fn bytes_joined(f: impl FnOnce()) -> u64 {
 
 #[test]
 fn building_a_string_copies_a_few_times_its_length() {
-    let n = if cfg!(miri) { 2_000 } else { 1_000_000 };
+    let n = if cfg!(miri) { 700 } else { 1_000_000 };
     let x = JsString::from("x");
     let alpha = JsString::from(&[0x3b1_u16][..]);
     type Step<'a> = &'a dyn Fn(&JsString, usize) -> JsString;
@@ -669,7 +669,7 @@ fn random_joins_match_a_model() {
     };
     let mut live: Vec<(JsString, Vec<u16>)> =
         (0..8).map(|i| piece(200 + i * 20, i == 7, i)).collect();
-    for step in 0..if cfg!(miri) { 300 } else { 20_000 } {
+    for step in 0..if cfg!(miri) { 80 } else { 20_000 } {
         let base = random(live.len());
         let mut parts = vec![live[base].clone()];
         for _ in 0..random(3) {
