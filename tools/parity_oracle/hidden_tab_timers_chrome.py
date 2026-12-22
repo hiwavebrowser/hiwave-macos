@@ -5,7 +5,8 @@ Playwright cannot measure this: it keeps every page it drives visible (headless 
 behind another or a minimised window: a Playwright probe read `visible` throughout on 2026-12-21,
 #2128). So this
 drives a plain Chrome for Testing: tab A opens, tab B is opened in front of it by a second
-launch, and A is brought back with AppleScript. A's page counts a 10 ms interval, a setTimeout(0)
+launch, and A is brought back through the DevTools HTTP endpoint (`/json/activate`; AppleScript
+waits on an Automation prompt). Nothing is emulated: no DevTools session is attached to the page. A's page counts a 10 ms interval, a setTimeout(0)
 chain and rAF per second, logs visibilitychange against the window's focus and blur, and posts
 its record here once it has been shown again for 2 s. Once silent, once playing a WebAudio tone.
 
@@ -16,6 +17,8 @@ Usage: hidden_tab_timers_chrome.py --chrome <Chrome for Testing 148.0.7778.216 b
 """
 import argparse
 import http.server
+import socket
+import urllib.request
 import json
 import shutil
 import subprocess
@@ -105,7 +108,11 @@ def run(chrome, port, hide_s, tone):
     RECORDS.clear()
     profile = tempfile.mkdtemp(prefix="hidden-tab-oracle-")
     base = "http://127.0.0.1:%d" % port
-    args = [chrome, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    devtools = sock.getsockname()[1]
+    sock.close()
+    args = [chrome, "--user-data-dir=" + profile, "--remote-debugging-port=%d" % devtools, "--no-first-run", "--no-default-browser-check",
             "--autoplay-policy=no-user-gesture-required", "--disable-features=Translate"]
     a = subprocess.Popen(args + [base + "/a" + ("?tone" if tone else "")], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
@@ -114,8 +121,9 @@ def run(chrome, port, hide_s, tone):
         # A second launch on the same profile opens B as a tab in front of A.
         subprocess.run(args + [base + "/b"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         time.sleep(hide_s)
-        subprocess.run(["osascript", "-e", 'tell application id "com.google.chrome.for.testing" '
-                        'to set active tab index of front window to 1'], timeout=30)
+        tabs = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/list" % devtools, timeout=10))
+        tab_a = next(t["id"] for t in tabs if t.get("type") == "page" and t.get("url", "").startswith(base + "/a"))
+        urllib.request.urlopen("http://127.0.0.1:%d/json/activate/%s" % (devtools, tab_a), timeout=10).read()
         end = time.time() + 10
         while not RECORDS and time.time() < end:
             time.sleep(0.2)
