@@ -548,6 +548,14 @@ const ARGUMENTS: &[&str] = &[
     "function f(a) { try { throw 1; } catch (arguments) { return typeof arguments + a; } } print(f(2));",
     "function f(a) { try { throw 1; } catch (e) { arguments[0] = e; } return a; } print(f(2));",
     "function f(a) { for (var i = 0; i < 3; i++) { arguments[0] += i; } return a; } print(f(10));",
+    // Three deliberate breakages got past the programs above: an arrow function given an object of its own, a
+    // definition that fails and changes the parameter all the same, and an element created by the library
+    // (`Array.of` into the object) that does not reach the parameter.
+    "var f = (a = 1) => { var arguments; return typeof arguments; }; print(f()); var g = (a = 1) => { var arguments = 5; return arguments; }; print(g()); function h() { return ((a = 1) => { var arguments; return typeof arguments; })(); } print(h(1, 2));",
+    "function f(a) { Object.defineProperty(arguments, '0', {configurable: false}); try { Object.defineProperty(arguments, '0', {enumerable: false, value: 9}); } catch (e) { print(e.name); } return a + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { 'use strict'; Object.freeze(arguments); return Object.isFrozen(arguments); } function g(a) { Object.defineProperty(arguments, '0', {configurable: false}); try { Object.defineProperty(arguments, '0', {get: function () { return 3; }}); } catch (e) { print(e.name); } a = 7; return a + ':' + arguments[0]; } print(f(1), g(1));",
+    "function f(a, b) { var args = arguments; Array.of.call(function () { return args; }, 9); return a + ':' + b + ':' + arguments[0] + ':' + arguments.length; } print(f(1, 2));",
+    "function f(a) { var args = arguments; Object.defineProperty(args, '0', {configurable: false}); try { Array.of.call(function () { return args; }, 9, 8); } catch (e) { print(e.name); } return a + ':' + arguments[0] + ':' + arguments[1]; } print(f(1));",
 ];
 
 #[test]
