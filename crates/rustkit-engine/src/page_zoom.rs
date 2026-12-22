@@ -111,9 +111,10 @@ impl ViewState {
     }
 }
 
-/// A CSS length as the whole number `innerWidth` and `innerHeight` report.
+/// A CSS length as the whole number `innerWidth` and `innerHeight` report: the nearest, a half down
+/// (Chrome 148 at 125%: 604.8 is 605; at 200%: 234.5 is 234).
 pub(crate) fn whole_px(css: f32) -> f64 {
-    f64::from((css + 1e-3).floor())
+    f64::from((css + 0.499).floor())
 }
 
 impl Engine {

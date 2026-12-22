@@ -103,7 +103,7 @@ fn a_zoomed_page_is_laid_out_in_a_smaller_viewport_and_drawn_larger() {
 fn a_fractional_viewport_reaches_the_edges() {
     let (mut engine, view, _server, _rt) = load(PAGE);
     engine.set_view_zoom(view, 1.1).unwrap();
-    assert_eq!(read(&mut engine, view, "[innerWidth,innerHeight]"), "1090,545");
+    assert_eq!(read(&mut engine, view, "[innerWidth,innerHeight]"), "1091,545");
     let at = pixels(&mut engine, view);
     assert_eq!(at(1199, 599), [0, 0, 204]);
     assert_eq!(at(1156, 578), [0, 0, 204]);
@@ -219,4 +219,51 @@ fn zoom_on_a_retina_display() {
     engine.render_view(view).unwrap();
     let commit = engine.latest_commit(view).unwrap();
     assert_eq!((commit.scroll_offset, commit.laid_out_for), ((0.0, 150.0), SIZE));
+}
+
+/// What Chrome 148 answers on `page_zoom_page.html` at each zoom: the viewport, border widths, text
+/// and control heights that snap to device px, boxes sized by the viewport.
+#[test]
+fn chrome_148_at_every_zoom() {
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-21/page_zoom_cft148.json")).unwrap();
+    let probe = include_str!("../../../../tools/parity_oracle/page_zoom_probe.js");
+    let page = include_str!("../../../../tools/parity_oracle/page_zoom_page.html");
+    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 756, height: 469 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
+    let mut wrong = Vec::new();
+    for want in chrome["zooms"].as_array().unwrap() {
+        let zoom = want["zoom"].as_f64().unwrap() as f32;
+        engine.set_view_zoom(view, zoom).unwrap();
+        let bindings = engine.views[&view].bindings.as_ref().unwrap();
+        let got = match bindings.evaluate(&format!("JSON.stringify({probe}())")).unwrap() {
+            rustkit_js::JsValue::String(json) => serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let mut near = |what: String, got: &serde_json::Value, want: &serde_json::Value, within: f64| {
+            let number = |v: &serde_json::Value| {
+                v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim_end_matches("px").parse().ok()))
+            };
+            match (number(got), number(want)) {
+                (Some(g), Some(w)) if (g - w).abs() <= within => {}
+                _ => wrong.push(format!("{zoom}: {what} {got} != {want}")),
+            }
+        };
+        for i in 0..2 {
+            near(format!("inner{i}"), &got["inner"][i], &want["inner"][i], 0.0);
+        }
+        near("dpr".into(), &got["dpr"], &want["dpr"], 1e-4);
+        for id in ["b1", "b2", "b3", "bt", "bh", "b15"] {
+            near(format!("{id} border"), &got["els"][id]["border"], &want["els"][id]["border"], 2e-3);
+        }
+        for (id, sides) in [("pct", 2..3), ("vw", 2..4), ("half", 2..3), ("fix", 0..4), ("t1", 2..4), ("t2", 2..4), ("t4", 2..4), ("para", 2..4)] {
+            for i in sides {
+                near(format!("{id}[{i}]"), &got["els"][id]["rect"][i], &want["els"][id]["rect"][i], 0.1);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
