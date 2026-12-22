@@ -917,6 +917,10 @@ impl Engine {
             url: Some(inspector.url(&url)),
             status: Some(status.as_u16()),
         });
+        // The tab shows the new page's title from here, not once its load ends.
+        if let Some(title) = title {
+            let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
+        }
         let inspector = view.inspector.clone();
 
         // Initialize JavaScript if enabled
@@ -1311,11 +1315,9 @@ impl Engine {
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
 
         // Emit events
-        if let Some(ref title) = title {
-            let _ = self.event_tx.send(EngineEvent::TitleChanged {
-                view_id: id,
-                title: title.clone(),
-            });
+        // The document's title now: a script may have changed the markup's.
+        if let Some(title) = view.title.clone() {
+            let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title });
         }
 
         view.inspector.emit_with(|inspector| InspectorEvent::LoadFinished {
