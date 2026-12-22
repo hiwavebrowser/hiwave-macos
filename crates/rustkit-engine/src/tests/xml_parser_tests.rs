@@ -35,13 +35,14 @@ fn xml_parses_as_in_chrome() {
     assert!(differ.is_empty(), "{} answers differ from Chrome 148:\n{}", differ.len(), differ.join("\n"));
 }
 
-/// Hostile text ends in an error, not a hang or a crash: deep nesting, a long run of `&`, an unterminated everything.
+/// Hostile text ends in an error, not a hang or a crash: deep nesting, a long run of `&`, an unterminated everything, and
+/// comments that never end after a DOCTYPE.
 #[test]
 fn hostile_xml_is_an_error() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
     engine.load_html(id, "<!doctype html><body></body>").expect("load_html");
-    for text in ["'<a>'.repeat(100000)", "'<a>' + '&'.repeat(200000)", "'<a b=\"' + 'x'.repeat(200000)", "'<!DOCTYPE a ['", "'<a><!--'", "'<a><![CDATA['", "'<a><?p'", "'<a '", "'<'", "'</a>'"] {
+    for text in ["'<a>'.repeat(100000)", "'<a>' + '&'.repeat(200000)", "'<a b=\"' + 'x'.repeat(200000)", "'<!DOCTYPE a ['", "'<!DOCTYPE a><a>' + '<!--'.repeat(300000)", "'<a><!--'", "'<a><![CDATA['", "'<a><?p'", "'<a '", "'<'", "'</a>'"] {
         let answer = engine
             .execute_script(id, &format!("String(new DOMParser().parseFromString({text}, 'text/xml').getElementsByTagName('parsererror').length)"))
             .expect("script");
