@@ -2179,7 +2179,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     // Rust strings cannot hold a lone surrogate, so one crosses as MARK + 4 hex digits (and MARK
     // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back. Both copy whole pieces:
     // a page's value can be a megabyte, and `out += c` copies all of `out` each time.
-    var MARK = '􏿿', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
+    var MARK = '\uDBFF\uDFFF', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
     var indexOf = uncurry(P.indexOf), slice = uncurry(P.slice), codeAt = uncurry(P.charCodeAt), wellFormed = uncurry(P.isWellFormed);
     var join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
     function enc(s) {
