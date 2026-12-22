@@ -204,7 +204,7 @@
     // input, never from a name.
     var fileLists = new WeakMap();
     accessor(Input, 'files', function () {
-        if (this.type !== 'file') return null;
+        if (this.type !== 'file') { fileLists.delete(this); return null; }
         var f = fileLists.get(this);
         if (!f) fileLists.set(this, f = __rk.fileList([]));
         return f;
@@ -212,12 +212,12 @@
         if (v !== null && v !== undefined && !__rk.isFileList(v)) {
             throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'.");
         }
-        if (v && this.type === 'file') fileLists.set(this, __rk.fileList(Array.prototype.slice.call(v)));
+        if (v && this.type === 'file') fileLists.set(this, v);
     });
     // Its value names the first file, and script can only empty it.
     var inputValue = Object.getOwnPropertyDescriptor(Input, 'value');
     accessor(Input, 'value', function () {
-        if (this.type !== 'file') return inputValue.get.call(this);
+        if (this.type !== 'file') { fileLists.delete(this); return inputValue.get.call(this); }
         var first = this.files[0];
         return first ? 'C:\\fakepath\\' + first.name : '';
     }, function (v) {

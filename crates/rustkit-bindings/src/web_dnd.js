@@ -31,13 +31,29 @@
     }
 
     // ---- FileList: made here only, over an array of Files that script gave.
+    // A DataTransfer has one, which follows its items, and an input it is
+    // assigned to shares it (Chrome 148).
     var LISTS = new WeakMap();
     var FileList = g.FileList;
     function makeFileList(files) {
         var list = Object.create(FileList.prototype);
+        fill(list, files);
+        return list;
+    }
+    function fill(list, files) {
+        for (var i = (LISTS.get(list) || []).length - 1; i >= files.length; i--) delete list[i];
         files.forEach(function (f, i) { Object.defineProperty(list, String(i), { value: f, configurable: true, enumerable: true }); });
         LISTS.set(list, files);
-        return list;
+    }
+    // The list of store `s`, holding its file items; none while its data is
+    // protected.
+    function syncFiles(s) {
+        var files = [];
+        if (s.mode === 'rw' || s.mode === 'ro') {
+            s.items.forEach(function (e) { if (e.kind === 'file') files.push(e.file); });
+        }
+        fill(s.files, files);
+        return s.files;
     }
     function filesOf(list) {
         var files = LISTS.get(list);
@@ -115,6 +131,7 @@
             var added = { kind: 'file', type: data.type, file: data };
             s.items.push(added);
             syncList(this);
+            syncFiles(s);
             return added.item;
         }
         if (arguments.length < 2) {
@@ -140,12 +157,14 @@
         }
         s.items.splice(index >>> 0, 1);
         syncList(this);
+        syncFiles(s);
     };
     DataTransferItemList.prototype.clear = function () {
         var s = STORES.get(this);
         if (s.mode !== 'rw') return;
         s.items.length = 0;
         syncList(this);
+        syncFiles(s);
     };
     DataTransferItemList.prototype.item = function (i) { return this[i] || null; };
 
@@ -159,6 +178,7 @@
         var list = Object.create(DataTransferItemList.prototype);
         STORES.set(list, s);
         hidden(s, 'list', list);
+        hidden(s, 'files', makeFileList([]));
     }
     Object.defineProperty(DataTransfer.prototype, Symbol.toStringTag, { value: 'DataTransfer', configurable: true });
     Object.defineProperty(DataTransfer.prototype, 'dropEffect', {
@@ -179,19 +199,7 @@
         configurable: true, enumerable: true
     });
     Object.defineProperty(DataTransfer.prototype, 'files', {
-        // A new list when the files changed; none while the data is protected.
-        get: function () {
-            var s = storeOf(this), files = [];
-            if (s.mode === 'rw' || s.mode === 'ro') {
-                s.items.forEach(function (e) { if (e.kind === 'file') files.push(e.file); });
-            }
-            var kept = s.files && LISTS.get(s.files);
-            if (!kept || kept.length !== files.length || kept.some(function (f, i) { return f !== files[i]; })) {
-                hidden(s, 'files', makeFileList(files));
-            }
-            return s.files;
-        },
-        configurable: true, enumerable: true
+        get: function () { return syncFiles(storeOf(this)); }, configurable: true, enumerable: true
     });
     Object.defineProperty(DataTransfer.prototype, 'types', {
         get: function () {
