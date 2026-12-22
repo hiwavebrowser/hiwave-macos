@@ -81,14 +81,17 @@ fn startup_with_a_restored_tab_gets_through_its_first_navigation() {
 #[test]
 fn the_content_shield_is_read_from_the_state_without_deadlock() {
     let (state, _dir) = restored_state();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let shared = Arc::clone(&state);
+    // AppState is not Send, so the call stays here and a watchdog ends a hung run.
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::clone(&done);
     std::thread::spawn(move || {
-        let shield = crate::content_shield_of(&shared);
-        let _ = tx.send(shield.switch.load(std::sync::atomic::Ordering::Relaxed));
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if !seen.load(std::sync::atomic::Ordering::SeqCst) {
+            eprintln!("reading the content shield from the app state did not return (deadlock)");
+            std::process::abort();
+        }
     });
-    let on = rx.recv_timeout(std::time::Duration::from_secs(5));
-    assert!(on.is_ok(), "reading the content shield from the app state did not return (deadlock)");
-    // The state is still usable afterwards.
+    let _shield = crate::content_shield_of(&state);
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(state.try_lock().is_ok(), "the app state is left locked");
 }
