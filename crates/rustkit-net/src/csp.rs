@@ -207,6 +207,8 @@ impl Csp {
         for policy in held {
             if let Some(list) = policy.list(directive.chain()) {
                 if !list.allows(directive, url, redirected, element, &self.page) {
+                    // One line per refusal, read by tools/parity_oracle/csp_sites.mjs.
+                    tracing::warn!(directive = directive.name(), url = %crate::url_for_log(url), "Refused by the Content Security Policy");
                     return Err(Violation { directive });
                 }
             }
