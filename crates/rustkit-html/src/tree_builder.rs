@@ -309,9 +309,6 @@ pub struct TreeBuilder<S: TreeSink> {
     form: Option<S::NodeId>,
     scripting: bool,
     declarative_shadow_roots: bool,
-    /// The comment token being processed is a processing instruction with
-    /// this target.
-    instruction: Option<String>,
     /// The state the start tag just processed puts the tokenizer in.
     next_state: Option<TextState>,
 }
@@ -341,7 +338,6 @@ impl<S: TreeSink> TreeBuilder<S> {
             form: None,
             scripting: options.scripting,
             declarative_shadow_roots: options.declarative_shadow_roots,
-            instruction: None,
             next_state: None,
         }
     }
@@ -501,20 +497,13 @@ impl<S: TreeSink> TreeBuilder<S> {
                 }
             }
         }
-        // It goes wherever a comment would.
-        if let Token::ProcessingInstruction { target, data } = token {
-            self.instruction = Some(target);
-            token = Token::Comment(data);
-        }
         self.process(token);
-        self.instruction = None;
     }
 
-    /// The node for a comment token.
-    fn make_comment(&mut self, data: String) -> S::NodeId {
-        match self.instruction.take() {
-            Some(target) => self.sink.create_processing_instruction(target, data),
-            None => self.sink.create_comment(data),
+    fn make_comment(&mut self, comment: Comment) -> S::NodeId {
+        match comment.target {
+            Some(target) => self.sink.create_processing_instruction(target, comment.data),
+            None => self.sink.create_comment(comment.data),
         }
     }
 
@@ -831,20 +820,20 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
     }
 
-    fn insert_comment(&mut self, data: String) {
+    fn insert_comment(&mut self, comment: Comment) {
         let place = self.place_for_node();
-        let comment = self.make_comment(data);
+        let comment = self.make_comment(comment);
         self.put(place, comment);
     }
 
-    fn comment_in(&mut self, parent: S::NodeId, data: String) {
-        let comment = self.make_comment(data);
+    fn comment_in(&mut self, parent: S::NodeId, comment: Comment) {
+        let comment = self.make_comment(comment);
         self.put(Place::LastChildOf(parent), comment);
     }
 
-    fn comment_in_document(&mut self, data: String) {
+    fn comment_in_document(&mut self, comment: Comment) {
         let document = self.sink.document();
-        self.comment_in(document, data);
+        self.comment_in(document, comment);
     }
 
     /// Insert an element without opening it.
