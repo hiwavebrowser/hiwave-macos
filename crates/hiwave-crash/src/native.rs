@@ -196,10 +196,13 @@ extern "C" fn on_signal(signal: c_int, info: *mut libc::siginfo_t, context: *mut
     unsafe {
         let previous = &*PREVIOUS.0.get();
         libc::sigaction(signal, previous[at].as_ptr(), std::ptr::null_mut());
-        // A fault happens again when this returns. A signal somebody sent does not: send it on.
+        // A fault happens again when this returns. A signal somebody sent does not: send it on,
+        // to the default action, because Rust's own handler waits for a fault to happen again.
         // It is blocked until then.
         const SI_USER: c_int = 0x10001;
         if signal == libc::SIGABRT || info.is_null() || (*info).si_code == SI_USER || (*info).si_code <= 0 {
+            let default: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(signal, &default, std::ptr::null_mut());
             libc::raise(signal);
         }
     }
