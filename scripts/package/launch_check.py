@@ -50,7 +50,7 @@ STARTED: list[subprocess.Popen] = []   # every process this script started; the 
 # UserSettings' defaults (crates/hiwave-app/src/state.rs) with persist_cookies off: see the docstring.
 SETTINGS = {"theme": "dark", "default_mode": "balanced", "sidebar_default_open": True, "sidebar_auto_hide_secs": None,
             "sidebar_width": 220, "url_bar_auto_hide_secs": None, "tab_decay_days": 7, "auto_shelf_days": None,
-            "new_tab_url": "", "shield_enabled": True, "persist_cookies": False, "focus_duration_minutes": 25,
+            "new_tab_url": "", "shield_enabled": True, "shield_site_exceptions": [], "persist_cookies": False, "focus_duration_minutes": 25,
             "focus_break_minutes": 5, "import_prefix_style": "abbreviation", "devtools_enabled": False,
             "workspace_save_interval_secs": 30}
 

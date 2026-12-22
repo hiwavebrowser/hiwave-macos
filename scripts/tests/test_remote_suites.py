@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -34,8 +35,8 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
 
 
 class RemoteSuites(unittest.TestCase):
-    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), queued=((0, 0),), titles=(), started=0):
-        title, queued = [], list(queued)
+    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), audits=((),), titles=(), started=0):
+        title, audits = [], list(audits)
         self.dispatched, self.cancelled, self.slept = [], [], []
         if "--attach" not in argv and "--mac-reason" not in argv:
             argv = [*argv, "--mac-reason", "test"]
@@ -58,9 +59,9 @@ class RemoteSuites(unittest.TestCase):
             if a[:2] == ("run", "list"):
                 return RUN
             if "baseline-audit.yml/runs?status=queued" in text:
-                return str(queued[0][0])
-            if "remote-suites.yml/runs?status=queued" in text:
-                return str((queued.pop(0) if len(queued) > 1 else queued[0])[1])
+                now = time.time()
+                return "\n".join(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60 * m))
+                                 for m in (audits.pop(0) if len(audits) > 1 else audits[0]))
             self.assertNotIn("actions/runs?status=queued", text, "that counts runs that only wait for a Mac")
             if "branches-where-head" in text:
                 return "b\n"
@@ -184,12 +185,21 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(code, 2, text)
 
     def test_nothing_starts_while_the_runners_are_behind(self):
+        suites = [[n, "remote-suites c%d 01234567 k=ffffffff sha=%s red=" % (n, HEAD)] for n in range(11)]
         code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))},
-                                   queued=((3, 0), (0, 11), (0, 10)))
+                                   audits=((9, 5, 1), (1,)), titles=lambda waits: suites if waits < 2 else suites[:10])
         self.assertEqual((code, len(self.dispatched)), (0, 1), text)
-        self.assertIn("waiting to start: PR checks are waiting for an ubuntu runner (3 queued)", text)
-        self.assertIn("waiting to start: 11 suite runs are queued (limit 10)", text)
+        self.assertIn("waiting to start: PR checks are waiting for an ubuntu runner (2 queued for over 3 min)", text)
+        self.assertIn("waiting to start: 11 suite runs wait for ubuntu (limit 10)", text)
         self.assertGreaterEqual(sum(s >= rs.POLL_S for s in self.slept), 2)
+
+    def test_a_run_that_waits_for_a_mac_and_a_check_just_queued_hold_nothing_back(self):
+        mac = [[n, "remote-suites c%d 01234567 k=ffffffff mac: why sha=%s red=" % (n, HEAD)] for n in range(20)]
+        older = [[n, "remote-suites c%d 01234567 sha=%s red=" % (n, HEAD)] for n in range(20, 40)]  # no longer started
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, audits=((0, 1, 2),),
+                                   titles=mac + older)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("waiting", text)
 
     def test_a_branch_has_at_most_two_queued_runs(self):
         other = [[n, "remote-suites b 0123456%d k=ffffffff sha=%s red=" % (n, HEAD)] for n in (1, 2)]
