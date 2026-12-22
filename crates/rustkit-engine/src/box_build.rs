@@ -2056,6 +2056,7 @@ impl layout_ctx::LayoutCtx {
         // `line-height`. They started from the initial values, so pseudo
         // text was always black 16px in the default face.
         let _border_style_declared = BorderStyleDeclaredScope::enter(pseudo);
+        let _css_wide = css_wide::CssWideScope::enter();
         let mut pseudo_style = ComputedStyle::new();
         // `display` is not inherited, but its initial value is `inline`, not
         // `Display`'s Rust default (Block). A pseudo with no `display` was an

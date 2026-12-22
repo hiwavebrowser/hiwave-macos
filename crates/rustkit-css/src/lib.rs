@@ -4000,6 +4000,9 @@ pub struct Rule {
     /// The rule declares `direction` or `writing-mode` (set at parse): the
     /// cascade walks only such rules to find an element's `logical_flow`.
     pub declares_flow: bool,
+    /// A declaration's value is `revert` or `revert-layer` (set at parse):
+    /// the cascade keeps the UA style only for elements such a rule matches.
+    pub declares_revert: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -4220,6 +4223,10 @@ impl Stylesheet {
             .map(|r| Rule {
                 declares_flow: r.declarations.iter().any(|d| {
                     matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
+                declares_revert: r.declarations.iter().any(|d| {
+                    let value = d.value.trim();
+                    value.eq_ignore_ascii_case("revert") || value.eq_ignore_ascii_case("revert-layer")
                 }),
                 media: r.media,
                 container: r.container,

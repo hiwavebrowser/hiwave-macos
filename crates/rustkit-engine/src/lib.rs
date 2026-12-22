@@ -1224,6 +1224,7 @@ use selector_index::*;
 mod rule_index;
 mod style_cascade;
 mod style_apply;
+mod css_wide;
 mod style_share;
 use style_share::*;
 mod restyle_plan;
@@ -5352,6 +5353,10 @@ mod remote_font_tests;
 mod page_script_tests;
 
 
+
+#[cfg(test)]
+#[path = "tests/css_wide_tests.rs"]
+mod css_wide_tests;
 
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
