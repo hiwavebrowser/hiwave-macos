@@ -140,15 +140,14 @@ fn a_navigation_answered_with_a_file_saves_it_and_the_page_stays() {
     assert!(page.engine.take_downloads(page.id).is_empty());
 }
 
-/// A large file is not read into the page's memory: the navigation ends at its headers, and the
-/// download asks for it.
+/// The navigation's own response is saved: a link that works once, or an order, is asked for once.
 #[test]
-fn a_large_file_is_fetched_by_the_download() {
+fn a_file_is_asked_for_once() {
     let mut page = Page::open();
     page.go("/big.zip");
     assert_eq!(page.title().as_deref(), Some("page"));
     let (name, body) = page.saved();
     assert_eq!((name.as_str(), body.len()), ("big.zip", BIG));
     let asked = page.server.requests().iter().filter(|(target, _)| target == "/big.zip").count();
-    assert_eq!(asked, 2, "once as a page, once as a file");
+    assert_eq!(asked, 1);
 }

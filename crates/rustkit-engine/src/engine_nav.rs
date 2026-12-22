@@ -703,29 +703,26 @@ impl Engine {
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
         let asked = url.clone();
-        let large = Arc::new(downloads::LargeFile::default());
-        // Only a GET can be asked for again.
-        let again = (request.method == http::Method::GET).then(|| request.clone());
-        let fetch = async {
-            match again {
-                Some(_) => self.loader.fetch_to_sink(request, large.clone()).await,
-                None => self.loader.fetch(request).await,
-            }
-        };
+        let fetch = download::fetch_document(Arc::clone(&self.loader), request);
         let Some(fetched) = watch.unless_cancelled(fetch).await else {
             debug!(?id, %url, "Navigation cancelled during the document fetch");
             return Ok(());
         };
-        let response = match fetched {
-            Ok(response) => response,
-            Err(_) if large.stopped() => {
-                drop(guard);
-                if let Some(request) = again.filter(|_| !self.nav_superseded(id, generation)) {
-                    let source = rustkit_net::DownloadSource::Fetch(Box::new(request));
-                    self.save_navigation(id, asked, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers: Default::default(), source });
+        let fetched = match fetched {
+            download::Fetched::Response(response) => *response,
+            // A file is saved and the page stays, as for a 204.
+            download::Fetched::File(job) => {
+                if let Some(guard) = guard {
+                    guard.dropped_as(FailureStage::Cancelled, "saved as a file");
+                }
+                if !self.nav_superseded(id, generation) {
+                    self.save_navigation(id, asked, job);
                 }
                 return Ok(());
             }
+        };
+        let response = match fetched {
+            Ok(response) => response,
             Err(e) => {
                 inspector::fail_net(guard, &e);
                 if let Some(view) = self.views.get(&id) {
@@ -792,8 +789,8 @@ impl Engine {
             return Ok(());
         }
 
-        // A file is saved and the page stays, as for a 204.
-        if downloads::saves(status, &response.headers) {
+        // A file that was not streamed: from the cache, or decoded (`Content-Encoding`).
+        if download::saves(status, &response.headers) {
             let headers = response.headers.clone();
             let Some(body) = watch.unless_cancelled(response.bytes()).await else {
                 return Ok(());

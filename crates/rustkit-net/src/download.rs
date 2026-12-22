@@ -10,18 +10,18 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 use rustkit_http::BodySink;
-use tokio::sync::Notify;
+use tokio::sync::{oneshot, Notify};
 use tracing::{info, warn};
 use url::Url;
 
 use crate::download_name::{self, NameHints};
-use crate::{NetError, Request, ResourceLoader};
+use crate::{NetError, Request, ResourceLoader, Response};
 
 /// What the partial file's name ends with until the download is whole.
 pub const PARTIAL_SUFFIX: &str = ".hwdownload";
@@ -51,6 +51,8 @@ pub enum DownloadSource {
     Fetch(Box<Request>),
     /// Already here: a `blob:` or `data:` URL's bytes, or a response's body.
     Bytes(Bytes),
+    /// A navigation's response, open and waiting at its headers ([`fetch_document`]).
+    Open(OpenResponse),
     /// There is nothing to save (a revoked `blob:` URL), and why.
     Nothing(&'static str),
 }
@@ -82,6 +84,27 @@ pub enum DownloadEvent {
     Cancelled { id: DownloadId },
     /// The link led to another origin: nothing was saved, and the page goes to `url`.
     Elsewhere { id: DownloadId, url: Url },
+}
+
+/// A response whose connection waits, on the thread that asked for it, to be told where its body goes.
+/// Dropping every copy ends the request.
+#[derive(Debug, Clone)]
+pub struct OpenResponse(mpsc::Sender<Adoption>);
+
+struct Adoption {
+    id: DownloadId,
+    job: DownloadJob,
+    dir: PathBuf,
+    stop: Arc<Notify>,
+    on_event: OnDownloadEvent,
+}
+
+/// What a navigation was answered with.
+#[derive(Debug)]
+pub enum Fetched {
+    Response(Box<Result<Response, NetError>>),
+    /// A file to save, from the one request the navigation made.
+    File(DownloadJob),
 }
 
 pub type OnDownloadEvent = Arc<dyn Fn(DownloadEvent) + Send + Sync>;
@@ -118,14 +141,34 @@ pub fn start(loader: Arc<ResourceLoader>, job: DownloadJob, dir: PathBuf, on_eve
     let stop = Arc::new(Notify::new());
     running().insert(id, Arc::clone(&stop));
     let (url, report) = (job.url.clone(), Arc::clone(&on_event));
+    if let DownloadSource::Open(open) = &job.source {
+        let open = open.clone();
+        let adoption = Adoption { id, job: DownloadJob { source: DownloadSource::Nothing("adopted"), ..job }, dir, stop, on_event };
+        if open.0.send(adoption).is_err() {
+            running().remove(&id);
+            report(DownloadEvent::Failed { id, url, name: "download".into(), error: "the connection was lost".into() });
+        }
+        return id;
+    }
     let spawned = std::thread::Builder::new().name("download".into()).spawn(move || {
         let outcome = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(NetError::from)
             .and_then(|runtime| runtime.block_on(run(id, &loader, &job, &dir, &stop, &on_event)));
+        conclude(id, job, &on_event, outcome);
+    });
+    if let Err(e) = spawned {
         running().remove(&id);
-        on_event(match outcome {
+        report(DownloadEvent::Failed { id, url, name: "download".into(), error: e.to_string() });
+    }
+    id
+}
+
+/// Download `id` is over: say how.
+fn conclude(id: DownloadId, job: DownloadJob, on_event: &OnDownloadEvent, outcome: Result<Outcome, NetError>) {
+    running().remove(&id);
+    on_event(match outcome {
             Ok(Outcome::Elsewhere(url)) => DownloadEvent::Elsewhere { id, url },
             Ok(Outcome::Saved(path)) => {
                 info!(id = id.raw(), url = %crate::origin_for_log(&job.url), "Download completed");
@@ -136,13 +179,132 @@ pub fn start(loader: Arc<ResourceLoader>, job: DownloadJob, dir: PathBuf, on_eve
                 warn!(id = id.raw(), url = %crate::origin_for_log(&job.url), error = %e, "Download failed");
                 DownloadEvent::Failed { id, name: name_of(&job, &job.url, &job.headers), url: job.url, error: e.to_string() }
             }
+    });
+}
+
+/// Whether a navigation answered with `status` and `headers` saves a file.
+pub fn saves(status: StatusCode, headers: &HeaderMap) -> bool {
+    let header = |name| headers.get(name).map(http::HeaderValue::as_bytes);
+    let content_type = header(http::header::CONTENT_TYPE).and_then(|v| std::str::from_utf8(v).ok());
+    status.is_success()
+        && status != StatusCode::NO_CONTENT
+        && download_name::is_download(header(http::header::CONTENT_DISPOSITION), content_type)
+}
+
+/// Fetch a navigation's document. One request, whatever it is answered with: at the response's headers
+/// it is a page, read whole and returned, or a file, whose open response waits for [`start`]. A URL that
+/// works once, or an order that must not be sent twice, is asked for once.
+///
+/// The request runs on a thread of its own, because a file's connection outlives the page. Dropping this
+/// future ends it.
+pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request) -> Fetched {
+    let failed = |e: std::io::Error| Fetched::Response(Box::new(Err(e.into())));
+    let (answer, answered) = oneshot::channel();
+    let left = Leaving(Arc::new(Notify::new()));
+    let page_left = Arc::clone(&left.0);
+    let spawned = std::thread::Builder::new().name("document".into()).spawn(move || {
+        let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(runtime) => runtime,
+            Err(e) => return drop(answer.send(failed(e))),
+        };
+        let gate = Arc::new(Gate { asked: request.url.clone(), answer: Mutex::new(Some(answer)), file: OnceLock::new(), adopted: Notify::new() });
+        let stopped = async {
+            gate.adopted.notified().await;
+            match gate.file.get() {
+                Some((_, stop)) => stop.notified().await,
+                None => std::future::pending().await,
+            }
+        };
+        let response = runtime.block_on(async {
+            tokio::select! {
+                _ = page_left.notified() => None,
+                _ = stopped => Some(Err(NetError::Cancelled)),
+                response = loader.fetch_to_sink(request, Arc::clone(&gate) as Arc<dyn BodySink>) => Some(response),
+            }
         });
+        // The request is over: the connection is closed before the end is reported.
+        drop(runtime);
+        let Some(response) = response else { return };
+        if let Some((sink, _)) = gate.file.get() {
+            let outcome = response.and_then(|_| match sink.refusal() {
+                Some(e) => Err(e),
+                None => Ok(Outcome::Saved(sink.finish()?)),
+            });
+            sink.discard();
+            return conclude(sink.id, sink.job.clone(), &sink.on_event, outcome);
+        }
+        let answer = gate.answer().take();
+        if let Some(answer) = answer {
+            let _ = answer.send(Fetched::Response(Box::new(response)));
+        }
     });
     if let Err(e) = spawned {
-        running().remove(&id);
-        report(DownloadEvent::Failed { id, url, name: "download".into(), error: e.to_string() });
+        return failed(e);
     }
-    id
+    let fetched = answered.await.unwrap_or_else(|_| failed(std::io::Error::other("the document's request ended")));
+    // Answered: from here a file is stopped by its own signal.
+    std::mem::forget(left);
+    fetched
+}
+
+/// Tells a document's thread that the page no longer waits for it.
+struct Leaving(Arc<Notify>);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+/// Decides at a navigation's response headers whether it is a page or a file.
+struct Gate {
+    asked: Url,
+    answer: Mutex<Option<oneshot::Sender<Fetched>>>,
+    file: OnceLock<(FileSink, Arc<Notify>)>,
+    adopted: Notify,
+}
+
+impl Gate {
+    fn answer(&self) -> std::sync::MutexGuard<'_, Option<oneshot::Sender<Fetched>>> {
+        self.answer.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl BodySink for Gate {
+    fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
+        if !saves(status, headers) {
+            return false;
+        }
+        let Some(answer) = self.answer().take() else { return false };
+        let (adopt, adopted) = mpsc::channel();
+        // Under replay the request went to the loopback proxy: the file is the asked URL's.
+        let url = if self.asked.path() == url.path() { &self.asked } else { url };
+        let job = DownloadJob {
+            url: url.clone(),
+            attribute: None,
+            only_from: None,
+            headers: headers.clone(),
+            source: DownloadSource::Open(OpenResponse(adopt)),
+        };
+        // Taking the body with no file set makes the first write end the request.
+        if answer.send(Fetched::File(job)).is_err() {
+            return true;
+        }
+        // This thread has only this request to wait for. The server waits with it.
+        let Ok(Adoption { id, job, dir, stop, on_event }) = adopted.recv() else { return true };
+        let sink = FileSink { id, job, dir, on_event, file: Mutex::default() };
+        sink.begin(url, status, headers);
+        let _ = self.file.set((sink, stop));
+        self.adopted.notify_one();
+        true
+    }
+
+    fn write(&self, chunk: &[u8]) -> std::io::Result<()> {
+        match self.file.get() {
+            Some((sink, _)) => sink.write(chunk),
+            None => Err(std::io::Error::other("nobody saves this file")),
+        }
+    }
 }
 
 fn name_of(job: &DownloadJob, url: &Url, headers: &HeaderMap) -> String {
@@ -177,6 +339,7 @@ async fn run(
     let sink = Arc::new(FileSink { id, job, dir: dir.to_path_buf(), on_event: Arc::clone(on_event), file: Mutex::default() });
     let job = &sink.job;
     match &job.source {
+        DownloadSource::Open(_) => return Err(NetError::RequestFailed("a response is open in its own thread".into())),
         DownloadSource::Nothing(why) => return Err(NetError::RequestFailed((*why).to_string())),
         DownloadSource::Bytes(bytes) => {
             sink.open(&job.url, &job.headers, Some(bytes.len() as u64))?;
@@ -271,6 +434,11 @@ impl FileSink {
         *self.slot() = Slot::Open(partial);
         (self.on_event)(DownloadEvent::Started { id: self.id, url: self.job.url.clone(), path });
         Ok(())
+    }
+
+    /// Remove what was written, unless it was finished.
+    fn discard(&self) {
+        drop(std::mem::replace(&mut *self.slot(), Slot::Done));
     }
 
     fn finish(&self) -> std::io::Result<PathBuf> {

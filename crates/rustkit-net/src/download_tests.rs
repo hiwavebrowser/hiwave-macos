@@ -192,3 +192,88 @@ fn what_an_interrupted_download_left_is_removed_and_nothing_else() {
     remove_partial(&whole);
     assert_eq!(listing(dir.path()), ["b.txt"]);
 }
+
+fn zip(size: usize) -> ResponseTemplate {
+    ResponseTemplate::new(200).insert_header("Content-Type", "application/zip").set_body_bytes(vec![b'z'; size])
+}
+
+fn loader() -> Arc<ResourceLoader> {
+    Arc::new(ResourceLoader::new(LoaderConfig::default()).unwrap())
+}
+
+/// One request, small or large, GET or POST: the response the navigation got is the one saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_navigations_file_is_saved_from_its_own_response() {
+    let server = serve("/once", zip(9_000_000)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let url = Url::parse(&format!("{}/once", server.uri())).unwrap();
+    for (n, request) in [Request::get(url.clone()), Request::post(url.clone(), Bytes::from_static(b"order=1"))].into_iter().enumerate() {
+        let Fetched::File(job) = fetch_document(loader(), request).await else { panic!("a zip is a file") };
+        // The page may take its time: nothing is written, and the connection waits.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(listing(dir.path()).len(), n);
+        let events = run_job(job, dir.path());
+        assert!(matches!(events.last(), Some(DownloadEvent::Completed { path, .. }) if path.metadata().unwrap().len() == 9_000_000), "{events:?}");
+        assert_eq!(server.received_requests().await.unwrap().len(), n + 1, "asked once");
+    }
+    assert_eq!(listing(dir.path()), ["once (1).zip", "once.zip"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_returned_whole() {
+    let server = serve("/p", ResponseTemplate::new(200).set_body_raw("<p>hi", "text/html")).await;
+    let request = Request::get(Url::parse(&format!("{}/p", server.uri())).unwrap());
+    let Fetched::Response(response) = fetch_document(loader(), request).await else { panic!("a page") };
+    assert_eq!(response.unwrap().text().await.unwrap(), "<p>hi");
+}
+
+/// A server that sends a zip's headers and some of it, and says when its connection is closed.
+fn slow_zip() -> (Url, mpsc::Receiver<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}/slow.zip", listener.local_addr().unwrap())).unwrap();
+    let (tell, closed) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = std::io::Read::read(&mut socket, &mut [0u8; 4096]);
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 1000\r\n\r\nPK");
+        let _ = std::io::Read::read(&mut socket, &mut [0u8; 16]);
+        let _ = tell.send(());
+    });
+    (url, closed)
+}
+
+const SOON: Duration = Duration::from_secs(5);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_navigations_file_can_be_cancelled_or_never_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, closed) = slow_zip();
+    let Fetched::File(job) = fetch_document(loader(), Request::get(url)).await else { panic!("a file") };
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let id = start(loader(), job, dir.path().to_path_buf(), Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
+    assert!(matches!(rx.recv_timeout(SOON), Ok(DownloadEvent::Started { .. })));
+    assert!(cancel(id.raw()));
+    assert_eq!(ended(&rx), [DownloadEvent::Cancelled { id }]);
+    assert!(listing(dir.path()).is_empty());
+    closed.recv_timeout(SOON).expect("the connection is closed");
+
+    let (url, closed) = slow_zip();
+    drop(fetch_document(loader(), Request::get(url)).await);
+    closed.recv_timeout(SOON).expect("a file nobody saves ends its request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_a_navigation_ends_its_request() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let (tell, closed) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        while std::io::Read::read(&mut socket, &mut [0u8; 4096]).is_ok_and(|n| n > 0) {}
+        let _ = tell.send(());
+    });
+    let left = tokio::time::timeout(Duration::from_millis(300), fetch_document(loader(), Request::get(url))).await;
+    assert!(left.is_err(), "the server never answers");
+    closed.recv_timeout(SOON).expect("the connection is closed");
+}

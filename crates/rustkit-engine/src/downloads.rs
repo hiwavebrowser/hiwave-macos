@@ -2,17 +2,12 @@
 //! attachment or a type there is no page for. The engine says what is to be saved
 //! ([`Engine::take_downloads`]); the embedder says where ([`PageDownload::start`]).
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use http::{HeaderMap, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderValue};
 use rustkit_net::download::{self, DownloadId, DownloadJob, DownloadSource, OnDownloadEvent};
-use rustkit_net::download_name::is_download;
 
 use super::*;
-
-/// A navigation's response up to this size is read with the page's own request and saved from memory. A
-/// larger one is asked for again as a download, which takes it to disk as it arrives and outlives the page.
-const IN_HAND_MAX: u64 = 8 * 1024 * 1024;
 
 /// A file a page asked to save. It holds the page's network (its cookies, the shield), so it can
 /// still be fetched when the page is gone.
@@ -40,40 +35,6 @@ impl PageDownload {
     /// Save it into `dir`, on a thread of its own that calls `on_event`.
     pub fn start(self, dir: std::path::PathBuf, on_event: OnDownloadEvent) -> DownloadId {
         download::start(self.loader, self.job, dir, on_event)
-    }
-}
-
-fn header<'a>(headers: &'a HeaderMap, name: http::HeaderName) -> Option<&'a [u8]> {
-    headers.get(name).map(HeaderValue::as_bytes)
-}
-
-/// Whether a navigation answered with `headers` saves a file.
-pub(crate) fn saves(status: StatusCode, headers: &HeaderMap) -> bool {
-    let content_type = header(headers, http::header::CONTENT_TYPE).and_then(|v| std::str::from_utf8(v).ok());
-    status.is_success() && is_download(header(headers, http::header::CONTENT_DISPOSITION), content_type)
-}
-
-/// Watches a navigation's response for a file too large to read as a page: it ends the request at the
-/// headers, and [`Self::stopped`] says so.
-#[derive(Default)]
-pub(crate) struct LargeFile(Mutex<bool>);
-
-impl LargeFile {
-    pub(crate) fn stopped(&self) -> bool {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-impl rustkit_net::BodySink for LargeFile {
-    fn begin(&self, _: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
-        let length = headers.get(http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
-        let large = length.is_some_and(|n| n > IN_HAND_MAX) && saves(status, headers);
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = large;
-        large
-    }
-
-    fn write(&self, _: &[u8]) -> std::io::Result<()> {
-        Err(std::io::Error::other("a file to save, not a page"))
     }
 }
 
