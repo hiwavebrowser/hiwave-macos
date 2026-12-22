@@ -219,8 +219,9 @@ struct PendingLoad {
 const LOAD_SLICE: Duration = Duration::from_millis(8);
 
 /// How long the page before may stay on screen once the next one has replaced
-/// it and has not drawn. Not measured yet: to be set from Chrome 148.
-const PICTURE_HOLD: Duration = Duration::from_millis(500);
+/// it and has not drawn. Chrome 148 goes blank after about 4 s (3.8 s on the
+/// same site, 4.2 s across sites, with a style sheet that took 9 s).
+const PICTURE_HOLD: Duration = Duration::from_secs(4);
 
 /// How long a load that was cancelled may take to unwind before it is
 /// dropped where it stands.
