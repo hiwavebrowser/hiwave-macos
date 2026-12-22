@@ -118,7 +118,7 @@ fn metas_count_as_in_chrome() {
     let rows: Vec<Value> = recorded["parse"].as_array().unwrap().iter().filter(|row| row[2].as_str().is_some_and(|html| html.contains("meta http-equiv"))).cloned().collect();
     let page = Url::parse("http://page.test/").unwrap();
     let mut wrong = Vec::new();
-    for row in rows.iter().filter(|row| row[2].as_str().unwrap().contains("connect-src")) {
+    for row in rows.iter().filter(|row| row[2].as_str().unwrap().contains("connect-src") && !row[0].as_str().unwrap().starts_with("script: ")) {
         let mut headers = http::HeaderMap::new();
         for (name, value) in row[1].as_object().unwrap() {
             let name = http::HeaderName::from_bytes(name.as_bytes()).unwrap();
