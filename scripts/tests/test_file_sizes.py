@@ -94,6 +94,36 @@ def test_moving_a_big_function_is_not_growth_but_copying_it_is():
     assert fs.grown_functions({A: big, B: ""}, {A: big, B: big})
 
 
+def distinct_fn(name, lines, first=0):
+    """A function whose lines differ from each other."""
+    return f"fn {name}() {{\n" + "".join(f"    step({i});\n" for i in range(first, first + lines - 2)) + "}\n"
+
+
+def test_renaming_a_big_function_is_not_growth_but_a_different_one_is():
+    n = fs.FUNCTION_LIMIT + 5
+    old = {A: distinct_fn("f", n)}
+    assert not fs.grown_functions(old, {A: distinct_fn("g", n)})
+    assert not fs.grown_functions(old, {A: distinct_fn("g", n + fs.FUNCTION_ALLOWANCE)})
+    assert fs.grown_functions(old, {A: distinct_fn("g", n + fs.FUNCTION_ALLOWANCE + 1)})
+    assert fs.grown_functions(old, {A: distinct_fn("g", n, first=1000)})
+    # One old function excuses one new one, and only when the old one is gone.
+    assert len(fs.grown_functions(old, {A: distinct_fn("g", n) + distinct_fn("h", n)})) == 1
+    assert fs.grown_functions(old, {A: distinct_fn("f", n) + distinct_fn("g", n)})
+
+
+def test_cfg_all_with_test_in_any_position_is_test_code():
+    for attr in (
+        "#[cfg(all(test, unix))]",
+        "#[cfg(all(unix, test))]",
+        '#[cfg(all(target_os = "macos", not(feature = "x"), test))]',
+        "#[cfg(all(\n    unix,\n    test,\n))]",
+    ):
+        lines = attr.count("\n") + 1
+        assert fs.count(A, f"{attr}\nfn a<T, U>() {{\n}}\nfn b() {{}}\n") == (1, lines + 2), attr
+    for attr in ("#[cfg(not(test))]", "#[cfg(all(unix, not(test)))]", '#[cfg(feature = "test")]', "#[cfg(all(unix, test_hooks))]"):
+        assert fs.count(A, f"{attr}\nfn a() {{}}\n") == (2, 0), attr
+
+
 def test_functions_in_tests_have_no_limit():
     big = rust_fn("f", fs.FUNCTION_LIMIT + 5)
     assert not fs.grown_functions({}, {A: "#[cfg(test)]\nmod t {\n" + big + "}\n", "crates/a/src/t_tests.rs": big})
@@ -102,6 +132,13 @@ def test_functions_in_tests_have_no_limit():
 def test_an_exception_needs_a_path_and_a_reason():
     body = f"Text\n- File-size exception: `{A}`: the match on every command lives here\nFile-size exception: {B}: no\n"
     assert fs.exceptions(body) == {A: "the match on every command lives here"}
+    assert fs.exceptions(body.replace("\n", "\r\n")) == {A: "the match on every command lives here"}
+
+
+def test_the_reason_stands_on_the_same_line():
+    for gap in ("", " ", ":", ": ", ":\n", ":\r\n", ": \n\n"):
+        assert fs.exceptions(f"File-size exception: {A}{gap}\n## State of the work\n") == {}, repr(gap)
+        assert fs.exceptions(f"File-size exception:\n{A}{gap}\nthe state of the work\n") == {}, repr(gap)
 
 
 def test_the_check_on_a_real_repository():

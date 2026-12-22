@@ -6,17 +6,19 @@
 
 A file fails `check` when HEAD brings it over the limit. One that was over it in BASE already may grow by a
 small allowance, so a fix can be wired in. The baseline is BASE itself: there is no list to update.
-Rust functions outside tests follow the same rule; they are matched by name over all files HEAD changes, so
-moving one to another file is not growth. Blank lines and comments are not counted. Tests are counted apart,
+Rust functions outside tests follow the same rule; they are matched by name over all files HEAD changes, then
+by their lines, so moving or renaming one is not growth. Blank lines and comments are not counted. Tests are counted apart,
 with their own limit.
 
 One line in the PR body allows one file and the functions in it: `File-size exception: <path>: <reason>` (read from $PR_BODY).
+The reason stands on the same line and has at least three words.
 """
 
 import os
 import re
 import subprocess
 import sys
+from collections import Counter
 
 CODE_LIMIT = 1000
 TEST_LIMIT = 2000
@@ -28,19 +30,22 @@ FUNCTION_ALLOWANCE = 10
 SUFFIXES = (".rs", ".js", ".mjs", ".py")
 SKIP = re.compile(r"^third_party/|(^|/)(node_modules|vendor|fixtures)/")
 TEST_PATH = re.compile(r"(^|/)(tests|benches)/|(^|/)(tests\.rs|test_[^/]*|[^/]*_tests?\.\w+)$")
-MIN_REASON = 15
+MIN_REASON_WORDS = 3
 
 RUST_TOKEN = re.compile(
     r"""//[^\n]*|/\*|\b(?:br|cr|r)(\#*)"|"(?:[^"\\]|\\.)*"|'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[^}]*\}|.))'""", re.S
 )
-RUST_TEST = re.compile(r"#\[\s*(?:cfg\s*\(\s*(?:all\s*\(\s*)?test\b|(?:\w+::)?test\b)")
+RUST_TEST = re.compile(
+    # #[test], #[x::test], #[cfg(test)], and #[cfg(all(...))] with `test` anywhere in it but inside a `not(...)`.
+    r"#\[\s*(?:(?:\w+::)?test\b|cfg\s*\(\s*(?:all\s*\((?:[^()]|\([^()]*\))*?)?(?<![\w.])test\s*[,)])"
+)
 RUST_ITEM = re.compile(
-    r"(?:\s*#\[[^\n]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern)\s+)*"
+    r"(?:\s*#\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern)\s+)*"
     r"(?:fn|impl|struct|enum|trait|mod|use|type|union|static|const)\b"
 )
 RUST_FN = re.compile(r"\bfn\s+(\w+)")
 JS_COMMENT = re.compile(r"\s*(//|/\*|\*/|\*\s|\*$)")
-EXCEPTION = re.compile(r"^\W*File-size exception:\s*`?([^\s`:]+)`?\s*:\s*(.*)$", re.I | re.M)
+EXCEPTION = re.compile(r"^[^\w\n]*File-size exception:[ \t]*`?([^\s`:]+)`?[ \t]*:(.*)$", re.I | re.M)
 
 
 def _spaces(text):
@@ -116,41 +121,60 @@ def count(path, source):
 
 
 def functions(path, source):
-    """[(name, code lines)] of a Rust file's functions outside tests."""
+    """[(name, its code lines without the name)] of a Rust file's functions outside tests."""
     if not path.endswith(".rs") or TEST_PATH.search(path):
         return []
     kept, bare = _rust_views(source)
     spans, found = _test_spans(bare), []
     for match in RUST_FN.finditer(bare):
         if not any(start <= match.start() < end for start, end in spans):
-            found.append((match.group(1), _filled(kept[match.start():_item_end(bare, match.start())])))
+            body = kept[match.end():_item_end(bare, match.start())]
+            found.append((match.group(1), [line.strip() for line in body.split("\n") if line.strip()]))
     return found
 
 
 def exceptions(body):
-    """{path: reason} from the PR body. A reason shorter than MIN_REASON is no reason."""
-    return {path: why.strip() for path, why in EXCEPTION.findall(body) if len(why.strip()) >= MIN_REASON}
+    """{path: reason} from the PR body. A reason of fewer than MIN_REASON_WORDS words is no reason."""
+    return {path: why.strip() for path, why in EXCEPTION.findall(body) if len(re.findall(r"\w+", why)) >= MIN_REASON_WORDS}
 
 
 def too_big(was, now, limit, allowance):
     return now > limit and now > was + (allowance if was > limit else 0)
 
 
+def _by_name(sources):
+    """{function name: [(code lines, path)], the largest first}"""
+    out = {}
+    for path, source in sources.items():
+        for name, lines in functions(path, source):
+            out.setdefault(name, []).append((lines, path))
+    for found in out.values():
+        found.sort(key=lambda f: -len(f[0]))
+    return out
+
+
+def _renamed_from(lines, gone):
+    """Takes the function out of `gone` that `lines` is a renamed copy of (at least half its lines), or None."""
+    def shared(old):
+        return sum((Counter(old) & Counter(lines)).values()) / max(len(old), len(lines))
+    best = max(gone, key=shared, default=None)
+    if best is None or shared(best) < 0.5:
+        return None
+    gone.remove(best)
+    return best
+
+
 def grown_functions(before, after):
     """[(path, line)] for the big functions that are new or grew too much. Both map a path to its source."""
-    old = {}
-    for path, source in before.items():
-        for name, size in functions(path, source):
-            old.setdefault(name, []).append(size)
-    new = {}
-    for path, source in after.items():
-        for name, size in functions(path, source):
-            new.setdefault(name, []).append((size, path))
+    old, new = _by_name(before), _by_name(after)
+    gone = [lines for name, found in old.items() for lines, _ in found[len(new.get(name, [])):]]
     grown = []
-    for name, sizes in new.items():
-        was = sorted(old.get(name, []), reverse=True)
-        for i, (size, path) in enumerate(sorted(sizes, reverse=True)):
-            before_size = was[i] if i < len(was) else 0
+    for name, found in new.items():
+        for i, (lines, path) in enumerate(found):
+            if len(lines) <= FUNCTION_LIMIT:
+                continue
+            was = old[name][i][0] if i < len(old.get(name, [])) else _renamed_from(lines, gone)
+            size, before_size = len(lines), len(was or [])
             if too_big(before_size, size, FUNCTION_LIMIT, FUNCTION_ALLOWANCE):
                 grown.append((path, f"{path}: fn {name} {before_size} -> {size} code lines (limit {FUNCTION_LIMIT})"))
     return grown
@@ -201,7 +225,7 @@ def list_big():
         with open(path, encoding="utf-8", errors="replace") as f:
             source = f.read()
         files.append((*count(path, source), path))
-        big += [(size, path, name) for name, size in functions(path, source) if size > FUNCTION_LIMIT]
+        big += [(len(lines), path, name) for name, lines in functions(path, source) if len(lines) > FUNCTION_LIMIT]
     for code, tests, path in sorted(files, reverse=True):
         if code > CODE_LIMIT or tests > TEST_LIMIT:
             print(f"{code:6} {tests:6} {path}")

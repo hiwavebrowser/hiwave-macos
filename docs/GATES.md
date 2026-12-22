@@ -44,10 +44,11 @@ compares the PR with the `develop` it merges into, so the baseline is `develop` 
 |---|---|---|---|
 | Code in one file | 1,000 lines | 50 | without blank lines, comments and tests |
 | Tests in one file | 2,000 lines | 200 | without blank lines and comments |
-| One Rust function outside tests | 150 lines | 10 | without blank lines and comments; moving it to another file is not growth |
+| One Rust function outside tests | 150 lines | 10 | without blank lines and comments; moving or renaming it is not growth |
 
 It covers `.rs`, `.js`, `.mjs` and `.py`, not `third_party/`, fixtures or installed packages. When more is
-right, say why in the PR body and re-run the job. A security fix never waits for this check: write the line.
+right, say why in the PR body and re-run the job, in at least three words on the same line. A security fix never
+waits for this check: write the line, with a neutral reason ("one match on all commands"), as PR bodies are public.
 
     File-size exception: crates/foo/src/lib.rs: the reason, in a few words
 
