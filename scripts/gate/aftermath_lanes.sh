@@ -67,6 +67,10 @@ ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $
 export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+export_limits() {   # the shared limits (limits.env) into every job's environment, read again for each job
+  local kv
+  for kv in $(python3 "$HERE/limits.py" 2>>"$L"); do export "${kv?}"; done
+}
 
 timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
@@ -204,6 +208,7 @@ while :; do
       name=$(basename "$next" .cmd)
       mv "$next" "$R/$name.cmd" || { sleep 5; continue; }
       echo "[$(date '+%F %T')] START $name (lane slot $slot)" > "$D/$name.log"
+      export_limits
       LANE_SLOT=$slot nice -n 10 bash "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
       echo "$slot $!" > "$R/$name.pid"
