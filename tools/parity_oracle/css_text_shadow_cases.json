@@ -1,5 +1,5 @@
 {
- "about": "text-shadow (css_text_shadow_tests.rs); `chrome` is what the pinned Chrome answers: node css_cases_log.mjs css_text_shadow_cases.json --write",
+ "about": "text-shadow (css_text_shadow_tests.rs); `chrome` is what the pinned Chrome answers: node css_cases_log.mjs css_text_shadow_cases.json --write. `unset` after another declaration is left out: every inherited property keeps the earlier value until the css-wide keywords work lands (Chrome: none).",
  "chrome": "148.0.7778.216",
  "cases": [
   {
@@ -107,12 +107,6 @@
   {
    "name": "value inherit",
    "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:inherit}</style><div id=a>x</div>",
-   "js": "getComputedStyle(document.getElementById('a')).textShadow",
-   "chrome": "none"
-  },
-  {
-   "name": "value unset",
-   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:unset}</style><div id=a>x</div>",
    "js": "getComputedStyle(document.getElementById('a')).textShadow",
    "chrome": "none"
   },

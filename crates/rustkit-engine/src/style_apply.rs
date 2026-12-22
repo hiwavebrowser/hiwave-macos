@@ -1006,6 +1006,8 @@ impl layout_ctx::LayoutCtx {
             "text-shadow" => {
                 if value.eq_ignore_ascii_case("none") {
                     style.text_shadows = None;
+                } else if value.ends_with(',') {
+                    // An empty last shadow, which `split_by_comma` leaves out: invalid.
                 } else if let Some(list) = split_by_comma(value).into_iter().map(parse_text_shadow).collect::<Option<Vec<_>>>() {
                     style.text_shadows = Some(list.into());
                 }
