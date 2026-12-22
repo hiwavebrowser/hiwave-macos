@@ -469,6 +469,13 @@ class BudgetStep(unittest.TestCase):
             env = {**os.environ, "HOME": str(home), "GATE_STATE_DIR": str(real), "GATE_QUEUE_DIR": str(real / "queue"), "GATE_ARTIFACT_DIR": str(real / "artifacts"),
                    "DISK_SWEEP_QUEUES": str(home / "repos/gate-state/queue"), "DISK_SWEEP_FLOOR_GB": "0", "DISK_SWEEP_LOG": str(home / "sweep.log")}
             env.pop("HIWAVE_GATE_STORE", None)
+            # its own ps and lsof: elsewhere than on a Mac they answer differently or are missing, and then nothing is deleted
+            tools = Path(d).resolve() / "bin"
+            tools.mkdir()
+            for name, says in (("ps", "    1 /sbin/launchd"), ("lsof", "p1\n" + "n/dev/null\n" * 20)):
+                (tools / name).write_text("#!/bin/sh\ncat <<'X'\n%s\nX\n" % says)
+                (tools / name).chmod(0o755)
+            env["PATH"] = "%s:%s" % (tools, env["PATH"])
             r = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertFalse((home / "repos/gate-state/artifacts/x/target").exists(), r.stdout)
