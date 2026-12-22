@@ -457,6 +457,9 @@ mod script_module_tests;
 #[path = "tests/css_display_tests.rs"]
 mod css_display_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/anon_text_box_tests.rs"]
+mod anon_text_box_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/computed_display_tests.rs"]
 mod computed_display_tests;
 #[cfg(all(test, feature = "headless"))]
