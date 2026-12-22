@@ -636,7 +636,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageAudible", "pageHidden", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "now", "observersTick", "pageAudible", "pageHidden", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -753,9 +753,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.frameTl = 0; Q.taskFrom = 0; Q.turnAt = 0; Q.turnReal = -1; Q.realTurn = false;
         // The animation clock's high-water mark (`__rk.animationNow`, TIMELINE2 R1).
         Q.animHigh = 0;
-        // VT2: a hidden page's last wake (its number on the HIDDEN_WAKE_MS grid), and the first
-        // timer id set during the wake running now (-1 outside one).
-        Q.hiddenWake = -1; Q.hiddenFrom = -1;
+        // VT2: a hidden page's last wake (its number on the HIDDEN_WAKE_MS grid), the first timer
+        // id set during it, whether it is still going (a turn ran out of time in it), and the
+        // timer ids a turn now holds back (-1 outside a hidden turn, 0 between wakes).
+        Q.hiddenWake = -1; Q.hiddenGate = -1; Q.hiddenOpen = false; Q.hiddenFrom = -1;
         // The last animation frame run, as its number on the tree's frame grid (below), and
         // whether a frame's callbacks are running now.
         Q.frameK = 0; Q.inFrame = false;
@@ -985,7 +986,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.inFrame = true;
         try { timer.run(timer); } finally { Q.inFrame = false; }
     }
-    function schedule(cb, ms, args, repeat, frame) {
+    function schedule(cb, ms, args, repeat, frame, task) {
         var delay = toNumber(ms) || 0;
         if (delay < 0) delay = 0;
         var id = Q.nextId++;
@@ -1002,7 +1003,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // apart). Not on the stepped or deterministic clocks, which have no real turns.
         if ((Q.liveAt >= 0 || Q.realTurn) && !Q.det && !frame) { timer.setPage = treeNow(); timer.delay = delay; }
         if (frame) { timer.k = nextFrame(); timer.due = frameAt(timer.k); }
-        timer.every = repeat ? (delay > 1 ? delay : 1) : 0; timer.frame = !!frame;
+        timer.every = repeat ? (delay > 1 ? delay : 1) : 0; timer.frame = !!frame; timer.task = !!task;
         // The document that set it, and that document's own way to run it.
         timer.win = win; timer.run = call;
         timers[Q.count++] = timer;
@@ -1022,6 +1023,12 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     };
     window.clearTimeout = clearTimer;
     window.clearInterval = clearTimer;
+    // A task that is not a timer (a message's delivery: web_messaging.js, web_broadcast.js): queued
+    // as `setTimeout(cb, 0)` is, cancelled with `clearTimeout`, and never held by a hidden page's
+    // timer alignment (VT2, Chrome 148: hidden_tab_cft148.json "mc"/"pm").
+    __rk.queueTask = function (cb) {
+        return schedule(cb, 0, rest(arguments, 1), false, false, true);
+    };
     window.requestAnimationFrame = function (cb) {
         return schedule(function () {
             // The frame's time, as Chrome's callbacks get their frame's: the clock read now, less
@@ -1131,7 +1138,8 @@ const PAGE_LIFECYCLE_JS: &str = r#"
                 if (timersOnly && t.frame) continue;
                 // VT2: a hidden page's wake runs the timers set before it; one set or rescheduled
                 // in it (a chain's next link, an interval's next run) waits for the next wake.
-                if (Q.hiddenFrom >= 0 && t.seq >= Q.hiddenFrom) continue;
+                // A task (a message, the engine's own wake) is not a timer and is never held.
+                if (Q.hiddenFrom >= 0 && !t.task && t.seq >= Q.hiddenFrom) continue;
                 // A timeout held for the page clock (`setPage`) is skipped, not waited on: the
                 // timers due behind it still run (LINKS-SLOW R1).
                 if (typeof t.setPage === 'number' && !Q.det) {
@@ -1365,15 +1373,16 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // wakes a turn runs nothing and the clock moves on. No animation frame runs while hidden:
         // the callbacks wait for the first turn after the page is shown. A hidden page playing
         // sound keeps its timers at full rate (hidden_tab_cft148.json, "audible").
-        var hidden = __rk.pageHidden === true && __rk.pageAudible !== true;
-        if (hidden) {
+        // Animation frames stay held either way. Between wakes only tasks run; a wake that ran
+        // out of time goes on in the next turn.
+        var hidden = __rk.pageHidden === true;
+        var throttled = hidden && __rk.pageAudible !== true;
+        if (throttled) {
             var wakeAt = floorOf(target / HIDDEN_WAKE_MS);
-            if (wakeAt === Q.hiddenWake) {
-                if (Q.now < target) Q.now = target;
-                return 0;
+            if (wakeAt !== Q.hiddenWake) {
+                Q.hiddenWake = wakeAt; Q.hiddenGate = Q.nextId; Q.hiddenOpen = true;
             }
-            Q.hiddenWake = wakeAt;
-            Q.hiddenFrom = Q.nextId;
+            Q.hiddenFrom = Q.hiddenOpen ? Q.hiddenGate : 0;
         }
         var start = realNow();
         var ran = 0;
@@ -1397,6 +1406,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
                 }
             }
         } finally { Q.liveAt = -1; Q.hiddenFrom = -1; }
+        if (throttled && Q.hiddenOpen) Q.hiddenOpen = yielded || ran >= max;
         if (Q.now < target) Q.now = target;
         if (FR) FR(65535, 0, 0, Q.now);
         if (ran >= max || hidden) return yielded ? -ran : ran;
@@ -1533,18 +1543,26 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     function woke() { wake = null; }
     __rk.wakeSoon = function () {
         if (wake !== null && slotOf(wake) >= 0) return;
-        schedule(woke, 0, rest(arguments, 0), false);
+        schedule(woke, 0, rest(arguments, 0), false, false, true);
         wake = timers[Q.count - 1];
     };
     __rk.nextTimer = function (timersOnly) {
         // Only a number is a time; compared and subtracted here, with no
         // call. `timersOnly`: animation frames left out (the content loop's
         // exact wait is a timer's, never a frame's: LINKS-SLOW part 2 R1).
+        // VT2: a hidden page's frames are held, so they are left out too; its timers wait for the
+        // next wake (unless the wake is still going), its tasks do not.
+        var hidden = __rk.pageHidden === true;
+        var wakeNext = -1;
+        if (hidden && __rk.pageAudible !== true) {
+            var open = Q.hiddenOpen && floorOf(Q.now / HIDDEN_WAKE_MS) === Q.hiddenWake;
+            wakeNext = open ? Q.now : (floorOf(Q.now / HIDDEN_WAKE_MS) + 1) * HIDDEN_WAKE_MS;
+        }
         var due = -1, page = -1;
         for (var i = 0; i < Q.count; i++) {
             var at = timers[i].due;
             if (typeof at !== 'number') continue;
-            if (timersOnly === true && timers[i].frame) continue;
+            if ((timersOnly === true || hidden) && timers[i].frame) continue;
             // A timeout held for the page clock (`setPage`) is due when that clock has moved its
             // delay, if that is later.
             var t = timers[i];
@@ -1556,15 +1574,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
                 var left = t.setPage + t.delay - page;
                 if (left > 0 && turnNow() + left > at) at = turnNow() + left;
             }
+            if (wakeNext >= 0 && !t.task && at < wakeNext) at = wakeNext;
             if (due < 0 || at < due) due = at;
         }
         if (due < 0) return -1;
-        var wait = due > Q.now ? due - Q.now : 0;
-        if (__rk.pageHidden === true && __rk.pageAudible !== true) {
-            var next = (floorOf(Q.now / HIDDEN_WAKE_MS) + 1) * HIDDEN_WAKE_MS - Q.now;
-            if (wait < next) wait = next;
-        }
-        return wait;
+        return due > Q.now ? due - Q.now : 0;
     };
 })();
 "#;
