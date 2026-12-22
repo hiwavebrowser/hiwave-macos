@@ -5,7 +5,7 @@
 //! in comments are the standard's.
 
 use crate::foreign::{self, Namespace};
-use crate::tokenizer::{content_state, TagAttrs, TextState, Token, Tokenizer};
+use crate::tokenizer::{content_state, Comment, TagAttrs, TextState, Token, Tokenizer};
 use crate::{ParseOptions, TreeSink};
 
 /// Quirks mode for the document.
