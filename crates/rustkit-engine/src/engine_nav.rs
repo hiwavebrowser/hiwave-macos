@@ -1013,7 +1013,7 @@ impl Engine {
                     let page_url = url.to_string();
                     bindings
                         .set_web_storage(Box::new(move |area, op, key, value| {
-                            storage_call(tab, &origin, &page_url, area, op, key, value)
+                            storage_call((tab, tab), &origin, &page_url, area, op, key, value)
                         }))
                         .map_err(|e| EngineError::JsError(e.to_string()))?;
                 }

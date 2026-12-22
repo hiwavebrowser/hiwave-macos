@@ -247,6 +247,7 @@ pub fn flush_site_storage() -> bool {
 pub fn storage_tab_session_areas(app_tab: u64) -> usize {
     web_storage::session_areas_of_app_tab(app_tab)
 }
+mod frame_load;
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_stages;
@@ -340,6 +341,9 @@ mod script_net_t7_tests;
 #[cfg(test)]
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
+#[cfg(test)]
+#[path = "tests/frame_env_tests.rs"]
+mod frame_env_tests;
 #[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
@@ -2305,6 +2309,10 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
+    /// The documents of this view's iframes still on their way, by iframe.
+    frame_docs: Vec<(usize, rustkit_bindings::FrameRequest, script_net::LiveFuture<Option<frame_load::FrameAnswer>>)>,
+    /// This view is a frame's document that has not fired its `load`: what it waits for (`frame_load.rs`).
+    frame_load: Option<frame_load::FrameLoad>,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
     /// CH2.E7: a styled scrollbar's thumb being dragged, from the press to
@@ -4297,6 +4305,8 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            frame_docs: Vec::new(),
+            frame_load: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),

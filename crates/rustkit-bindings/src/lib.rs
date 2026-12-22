@@ -2307,14 +2307,14 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     Object.defineProperty(g, 'sessionStorage', { get: function () { return session; }, enumerable: true, configurable: true });
     // The engine's hand-off for another tab's write: on the host object,
     // which page script cannot reach (internal_names_tests).
-    __rk.storageEvent = function (key, oldValue, newValue, url) {
+    __rk.storageEvent = function (ofSession, key, oldValue, newValue, url) {
         key = dec(key); oldValue = dec(oldValue); newValue = dec(newValue);
         var ev;
         try {
-            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
+            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: ofSession ? session : local });
         } catch (e) {
             ev = new Event('storage');
-            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = local;
+            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = ofSession ? session : local;
         }
         g.dispatchEvent(ev);
     };
@@ -2717,6 +2717,23 @@ impl DomBindings {
     /// request): the engine adopts it as that frame's window.
     pub fn take_spare(&self) -> Option<DomBindings> {
         self.spare.borrow_mut().take().map(|b| *b)
+    }
+
+    /// The iframe `node` shows no document of this page's origin any more: it has no window.
+    pub fn detach_frame(&self, node: usize) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping(&format!("if (__rk.frames) __rk.frames.attach({node}, null);"))?;
+        Ok(())
+    }
+
+    /// `document.referrer`: what the document's request said it came from.
+    pub fn set_document_referrer(&self, referrer: &str) -> Result<(), BindingError> {
+        let referrer = serde_json::to_string(referrer).unwrap_or_default();
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.setDocState(document, 'referrer', {referrer});"))?;
+        Ok(())
     }
 
     /// Whether frame `node` still holds a window (it may have left the
@@ -3414,10 +3431,12 @@ impl DomBindings {
         Ok(())
     }
 
-    /// Fire `storage` at this document's window: another tab of its origin
-    /// changed `localStorage` (Chrome 148: the writer gets none).
+    /// Fire `storage` at this document's window: another document of its origin
+    /// changed `localStorage`, or (`session`) `sessionStorage` in the same tab
+    /// (Chrome 148: the writer gets none).
     pub fn dispatch_storage_event(
         &self,
+        session: bool,
         key: Option<&str>,
         old_value: Option<&str>,
         new_value: Option<&str>,
@@ -3425,7 +3444,7 @@ impl DomBindings {
     ) -> Result<(), BindingError> {
         let js = |v: Option<&str>| v.map_or("null".to_string(), |v| serde_json::to_string(v).unwrap_or_default());
         let script = format!(
-            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({}, {}, {}, {});",
+            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({session}, {}, {}, {}, {});",
             js(key),
             js(old_value),
             js(new_value),
