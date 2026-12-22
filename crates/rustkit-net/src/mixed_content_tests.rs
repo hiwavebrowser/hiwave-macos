@@ -90,8 +90,10 @@ fn the_same_hosts_count_as_secure() {
         for kind in ["script", "img", "video"] {
             let (destination, ext) = destination(kind);
             let (ours, chrome) = (sent(PAGE, &format!("{host}/k.{ext}"), destination), asked(&row[kind]));
-            // ftp: is refused here for its scheme, by the client.
-            if ours != chrome && !host.starts_with("ftp") {
+            // ftp: is refused here for its scheme, by the client. An address of a private network is Chrome's
+            // local network permission's to decide; here no public page reaches one (`page_address_policy`).
+            let elsewhere = ["ftp://a.test", "http://10.0.0.1", "http://[2001:db8::1]"].contains(&host.as_str());
+            if ours != chrome && !elsewhere {
                 wrong.push(format!("{host} {kind}: ours {ours:?}, Chrome {chrome:?}"));
             }
         }
@@ -152,7 +154,8 @@ async fn a_redirect_is_followed_as_far_as_in_chrome() {
     let recorded = recorded();
     let mut wrong = Vec::new();
     for (to, row) in recorded["redirects"].as_object().unwrap() {
-        if !to.contains("://") {
+        // Not the private address: see `the_same_hosts_count_as_secure`.
+        if !to.contains("://") || to.contains("10.0.0.1") {
             continue;
         }
         for kind in ["script", "stylesheet", "img", "video", "iframe"] {
@@ -189,6 +192,18 @@ async fn a_blocked_request_never_leaves_and_an_upgraded_one_has_no_way_back() {
     let image = loader.fetch(asks("http://a.test/k.svg", RequestDestination::Image)).await.unwrap();
     assert_eq!(image.url.as_str(), "https://a.test/k.svg");
     assert_eq!(reached(&server).await, ["https://a.test/k.svg"]);
+}
+
+/// One from a `srcset` or a `<picture>` is not upgraded (Chrome's `img srcset` and `picture source`).
+#[tokio::test]
+async fn an_image_of_a_set_is_blocked() {
+    let recorded = recorded();
+    let (server, loader) = network(&[]).await;
+    let mut request = asks("http://a.test/k.svg", RequestDestination::Image);
+    request.image_set = true;
+    assert!(matches!(loader.fetch(request).await, Err(NetError::MixedContent)));
+    assert_eq!(reached(&server).await, asked(&recorded["kinds"]["img srcset"]));
+    assert_eq!(asked(&recorded["kinds"]["picture source"]), Vec::<String>::new());
 }
 
 /// A new caller that forgets the document fails its first request, not a review.

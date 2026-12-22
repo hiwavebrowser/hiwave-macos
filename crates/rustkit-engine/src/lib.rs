@@ -1898,6 +1898,10 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// The document whose security the requests are held to: this one, or the https one above it.
+    document: Option<Url>,
+    /// The images asked for were picked from a `srcset` or a `<picture>`.
+    image_set: bool,
 }
 
 impl SubresourceReferrer {
@@ -1906,8 +1910,9 @@ impl SubresourceReferrer {
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
-            .initiator(rustkit_net::Initiator::Document(self.url.clone()))
+            .initiator(rustkit_net::Initiator::Document(self.document.clone()))
             .destination(destination);
+        request.image_set = self.image_set;
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,

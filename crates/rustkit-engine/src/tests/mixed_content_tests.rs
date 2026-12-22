@@ -102,8 +102,9 @@ fn an_http_image_is_asked_for_over_https_only() {
     let (asked, log) = load(
         r#"<!doctype html><body><script>var log = [];</script>
         <img src="http://a.test/i.svg" onload="log.push('load ' + this.src)" onerror="log.push('error')">
+        <img srcset="http://a.test/set.svg 1x" onerror="log.push('set refused')"><picture><source srcset="http://a.test/picture.svg"><img></picture>
         <div style="width:9px;height:9px;background:url(http://a.test/b.svg)"></div></body>"#,
     );
     assert_eq!(asked, ["https://a.test/b.svg", "https://a.test/i.svg"], "log: {log}");
-    assert!(log.contains("load http://a.test/i.svg"), "{log}");
+    assert!(log.contains("load http://a.test/i.svg") && log.contains("set refused"), "{log}");
 }

@@ -33,10 +33,15 @@ pub fn mixed_content(document: &Url, url: &Url, destination: RequestDestination,
     if !matches!(destination, RequestDestination::Image | RequestDestination::Video | RequestDestination::Audio) {
         return MixedContent::Blocked;
     }
-    // An address is not upgraded, nor is what a redirect leads to: both load as named.
-    let mut upgraded = url.clone();
-    if redirected || !matches!(url.host(), Some(Host::Domain(_))) || upgraded.set_scheme("https").is_err() {
+    // What a redirect leads to loads as named.
+    if redirected {
         return MixedContent::Allowed;
+    }
+    // An address has no https name to go to. (Chrome lets a private one through to its local network
+    // permission; here no public page reaches a private address.)
+    let mut upgraded = url.clone();
+    if !matches!(url.host(), Some(Host::Domain(_))) || upgraded.set_scheme("https").is_err() {
+        return MixedContent::Blocked;
     }
     MixedContent::Upgraded(upgraded)
 }

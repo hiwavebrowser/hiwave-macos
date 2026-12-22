@@ -165,6 +165,11 @@ fn admit(request: &mut Request) -> Result<(), NetError> {
         Initiator::Document(Some(document)) => document,
     };
     match mixed_content(document, &request.url, request.destination, false) {
+        // Blocked, not upgraded, as Chrome does with these.
+        MixedContent::Upgraded(_) if request.image_set => {
+            warn!(url = %url_for_log(&request.url), "Mixed content blocked: an image set");
+            Err(NetError::MixedContent)
+        }
         MixedContent::Allowed => Ok(()),
         MixedContent::Upgraded(url) => {
             debug!(url = %url_for_log(&url), "Mixed content upgraded to https");
@@ -360,6 +365,8 @@ pub struct Request {
     pub referrer_policy: ReferrerPolicy,
     /// Who the request is for, which every request but a navigation has to say.
     pub initiator: Initiator,
+    /// An image picked from a `srcset` or a `<picture>`.
+    pub image_set: bool,
     /// Whether this request has already been rewritten to a replay proxy.
     pub is_replay_proxied: bool,
     /// A top-level navigation a document started (`referrer` set) with a user gesture: a link the user
@@ -384,6 +391,7 @@ impl Request {
             destination: RequestDestination::Other,
             mode: None,
             initiator: Initiator::Unstated,
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -410,6 +418,7 @@ impl Request {
             destination: RequestDestination::Other,
             mode: None,
             initiator: Initiator::Unstated,
+            image_set: false,
             is_replay_proxied: false,
             user_activation: false,
         }
