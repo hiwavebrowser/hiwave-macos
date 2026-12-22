@@ -35,7 +35,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadState {
     Started,
-    /// The load's document has replaced the one before it.
+    /// The load has its page, which replaces the one before it as soon as
+    /// it is parsed.
     Committed,
     Complete,
     Failed { error: String },
