@@ -1667,7 +1667,7 @@ pub(crate) fn boxless_style_lines(note: &layout_ctx::BoxlessStyle) -> String {
 
 /// The used `width` and `height` of a laid-out box as `getComputedStyle` reports them: the size
 /// the properties name, so the border box under `box-sizing: border-box` (CSSOM §9). `None`
-/// where they do not apply and read `auto`: a non-replaced inline box.
+/// where they do not apply and the computed value is reported: a non-replaced inline box.
 fn used_size(b: &LayoutBox) -> Option<(f32, f32)> {
     let content = b.dimensions.content;
     if let BoxType::FormControl(control) = &b.box_type {
@@ -1722,7 +1722,13 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
     let (width, height) = if s.display == rustkit_css::Display::Contents {
         ("auto".to_string(), "auto".to_string())
     } else {
-        used_size(b).map_or_else(|| ("auto".to_string(), "auto".to_string()), |(w, h)| (css_px(w), css_px(h)))
+        used_size(b).map_or_else(
+            || {
+                let specified = |l| computed_read::length(l, font_px).unwrap_or_default();
+                (specified(&s.width), specified(&s.height))
+            },
+            |(w, h)| (css_px(w), css_px(h)),
+        )
     };
     let radii = [
         corner_radii_px(&s.border_top_left_radius, font_px, box_edges.width, box_edges.height),

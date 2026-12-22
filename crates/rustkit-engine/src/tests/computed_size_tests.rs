@@ -1,5 +1,5 @@
 //! COMPUTED-SIZE: `getComputedStyle().width` and `.height` name the box `box-sizing` names, and
-//! read `auto` on a non-replaced inline. They always gave the content box, so a script that
+//! are the declared values on a non-replaced inline, where they do not apply. They always gave the content box, so a script that
 //! writes back what it read (menus, height animations) shrank a border-box element every time.
 //!
 //! `tools/parity_oracle/computed_size_cases.json` holds the pages and what Chrome for Testing
