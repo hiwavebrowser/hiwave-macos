@@ -26,7 +26,7 @@ pub(crate) fn split_font_shorthand(value: &str) -> Option<FontShorthand> {
     }
     // Outside parentheses: `clamp(1rem, 2vw, 2rem)/calc(1.25 / .875)` is one.
     let tokens = split_top_level_whitespace(value);
-    let split_slash = |t: &'_ str| -> Option<usize> {
+    let split_slash = |t: &str| -> Option<usize> {
         let mut depth = 0i32;
         t.bytes().position(|b| {
             depth += i32::from(b == b'(') - i32::from(b == b')');
