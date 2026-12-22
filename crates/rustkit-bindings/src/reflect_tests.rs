@@ -138,3 +138,15 @@ fn existing_members_are_not_overridden() {
     // a.href and script.src are the DOM layer's; they still resolve and reflect.
     assert_eq!(ev(&b, "[document.getElementById('a').href, document.getElementById('s').src].join()"), "https://example.test/p,https://example.test/app.js");
 }
+
+/// `form.method` from script (Chrome 148): the attribute, any keyword read back in lower case, `get` for the rest.
+#[test]
+fn a_forms_method_can_be_set() {
+    let b = bound();
+    assert_eq!(
+        ev(&b, "var n = document.createElement('form'), r = [n.method]; \
+                ['post', 'POST', 'dialog', 'x', ''].forEach(function (v) { n.method = v; r.push(n.getAttribute('method') + '>' + n.method); }); \
+                (function () { 'use strict'; n.method = 'post'; })(); r.push(n.method); r.join(' ')"),
+        "get post>post POST>post dialog>dialog x>get >get post"
+    );
+}

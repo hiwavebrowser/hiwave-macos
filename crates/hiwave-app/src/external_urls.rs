@@ -5,11 +5,37 @@
 //! `javascript:` and `data:` never open this way.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 /// More than this in one event (a script opening hundreds of links) opens the first ones only.
 pub(crate) const MAX_URLS_PER_EVENT: usize = 16;
 /// Longer URLs are refused, not cut: a cut URL is a different address.
 pub(crate) const MAX_URL_LEN: usize = 32 * 1024;
+
+/// Across events: at most this many tabs from other apps in any `EXTERNAL_TAB_WINDOW` (a script
+/// running `open https://...` in a loop); the rest are dropped and logged. Chrome asks instead.
+pub(crate) const MAX_EXTERNAL_TABS: usize = 20;
+pub(crate) const EXTERNAL_TAB_WINDOW: Duration = Duration::from_secs(10);
+
+/// The app-wide count of tabs opened for other apps, over a sliding window.
+#[derive(Debug, Default)]
+pub(crate) struct TabBudget {
+    opened: VecDeque<Instant>,
+}
+
+impl TabBudget {
+    /// Whether one more tab may open at `now`, counting it if so.
+    pub(crate) fn admit(&mut self, now: Instant) -> bool {
+        while self.opened.front().is_some_and(|&at| now.saturating_duration_since(at) >= EXTERNAL_TAB_WINDOW) {
+            self.opened.pop_front();
+        }
+        if self.opened.len() >= MAX_EXTERNAL_TABS {
+            return false;
+        }
+        self.opened.push_back(now);
+        true
+    }
+}
 
 /// The URLs from one open event that may become tabs, in order, re-parsed and serialized here.
 pub(crate) fn accepted<'a>(urls: impl IntoIterator<Item = &'a str>) -> VecDeque<String> {
@@ -50,6 +76,26 @@ mod tests {
     fn urls_are_normalised_by_the_parser() {
         assert_eq!(accepted(["HTTPS://Example.COM"]), ["https://example.com/"]);
         assert_eq!(accepted(["https://example.com/a b"]), ["https://example.com/a%20b"]);
+    }
+
+    #[test]
+    fn userinfo_is_kept_as_given() {
+        // As in Chrome; logs drop it (`page_url_for_log`).
+        assert_eq!(
+            accepted(["https://a@b.example/", "http://user:pass@host.example/p"]),
+            ["https://a@b.example/", "http://user:pass@host.example/p"]
+        );
+    }
+
+    #[test]
+    fn tabs_across_events_are_bounded_per_window() {
+        let mut budget = TabBudget::default();
+        let t0 = Instant::now();
+        assert!((0..MAX_EXTERNAL_TABS).all(|i| budget.admit(t0 + Duration::from_millis(i as u64))));
+        assert!(!budget.admit(t0 + Duration::from_secs(1)), "one over the limit in the window");
+        assert!(!budget.admit(t0 + EXTERNAL_TAB_WINDOW - Duration::from_millis(1)));
+        assert!(budget.admit(t0 + EXTERNAL_TAB_WINDOW), "the first one has left the window");
+        assert!(!budget.admit(t0 + EXTERNAL_TAB_WINDOW), "and only that one");
     }
 
     #[test]
