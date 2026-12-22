@@ -346,10 +346,12 @@ impl DisplayList {
                 // Draw text decorations
                 if let Some(metrics) = decoration_metrics {
                     let decorations_from = self.commands.len();
-                    let mut decoration_color = style.text_decoration_color.unwrap_or(style.color);
-                    if decoration_color.a == 0.0 && !under_gradient {
-                        decoration_color = color;
-                    }
+                    let decoration_color = match style.text_decoration_color {
+                        Some(color) => color,
+                        // A plain background shows through the line too.
+                        None if style.color.a == 0.0 && !under_gradient => color,
+                        None => style.color,
+                    };
                     let decoration_style = match style.text_decoration_style {
                         rustkit_css::TextDecorationStyle::Solid => TextDecorationStyleValue::Solid,
                         rustkit_css::TextDecorationStyle::Double => {
@@ -443,7 +445,8 @@ impl DisplayList {
                     }
                     // The lines are part of the text the background shows
                     // through.
-                    if let Some(gradient) = clip_text.as_ref().and_then(|s| s.gradient.as_ref()) {
+                    let line_shown = style.text_decoration_color.is_none_or(|c| c.a > 0.0);
+                    if let Some(gradient) = clip_text.as_ref().and_then(|s| s.gradient.as_ref()).filter(|_| line_shown) {
                         let lines = self.commands.split_off(decorations_from);
                         for line in lines {
                             if let DisplayCommand::TextDecoration { x, y, width, thickness, .. } = &line {
