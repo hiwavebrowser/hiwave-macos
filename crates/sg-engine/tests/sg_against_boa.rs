@@ -90,6 +90,13 @@ const PROGRAMS: &[&str] = &[
     "function f() { for (var i = 0; i < 3; i++) { try { if (i == 1) continue; if (i == 2) break; throw i; } catch (e) { print('c', e); } } return i; } print(f()); try { undefined(); } catch (e) { print('call'); } null();",
     "function f() { let g; try { throw 5; } catch (e) { g = () => e++; } g(); return g(); } print(f()); 1();",
     "function r(n) { return n ? r(n - 1) + 1 : 0; } print(r(500));",
+    // `finally`.
+    "function f(n) { try { if (n == 0) return 'r'; if (n == 1) throw 't'; print('body'); } catch (e) { if (n == 1) return e + 'c'; } finally { print('fin', n); if (n == 2) return 'over'; } return 'end'; } print(f(0), f(1), f(2), f(3));",
+    "function f() { for (var i = 0; i < 4; i++) { try { if (i == 1) continue; if (i == 2) break; print('t', i); } finally { print('f', i); } } return i; } print(f());",
+    "function f() { try { try { return print('a') || 1; } finally { print('b'); } } finally { print('c'); } } print(f()); function g() { a: { try { try { break a; } finally { print(1); } } finally { print(2); } print('no'); } return 3; } print(g());",
+    "function f() { let x = 1; try { return x; } finally { x = 2; } } print(f()); function g() { for (;;) { try { return 1; } finally { break; } } return 2; } print(g()); function h() { do { try { throw 1; } finally { continue; } } while (false); return 'swallowed'; } print(h());",
+    "function f() { try { try { throw 1; } finally { throw 2; } } catch (e) { return e; } } print(f()); try { try { throw 3; } finally { print('f'); } } catch (e) { print(e); } try { missing; } finally { print('last'); }",
+    "function f() { try { throw 1; } catch (e) { throw e + 1; } finally { print('f'); } } try { f(); } catch (e) { print(e); }",
     // Strings and templates.
     "var s = ''; for (var i = 0; i < 40; i++) s += i; print(s); print(`a${1}b${`c${2}`}${''}`, `${null} ${undefined} ${-0} ${1e21}`, `x\\ny`);",
     "function f(a) { return a + a; } print(f(1), f(1.5), f('ab'), f(null), f(undefined), f(true)); print((1, 2), void 0, void print('v'));",
@@ -220,7 +227,16 @@ impl Gen {
                 self.numeric = outer;
                 text
             }
-            7 => format!("try {{\n{}}} catch (e) {{ print('caught', typeof e);\n{}}}\n", self.statements(d, in_function), self.statements(d, in_function)),
+            7 => {
+                let catch = format!("catch (e) {{ print('caught', typeof e);\n{}}}", self.statements(d, in_function));
+                let finally = format!("finally {{ print('finally');\n{}}}", self.statements(d, in_function));
+                let after = match self.below(3) {
+                    0 => catch,
+                    1 => finally,
+                    _ => format!("{catch} {finally}"),
+                };
+                format!("try {{\n{}}} {after}\n", self.statements(d, in_function))
+            }
             8 => format!("if ({}) throw {};\n", self.expr(2), self.expr(1)),
             9 => {
                 let cases: String = (0..3).map(|_| format!("case {}: {}{}", self.expr(1), self.statements(d, in_function), self.pick(&["break;\n", ""]))).collect();

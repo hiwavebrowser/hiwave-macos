@@ -151,6 +151,26 @@ struct Target {
     plain: bool,
     on_break: Label,
     on_continue: Option<Label>,
+    /// A `try` with a `finally`: everything that leaves it runs that first.
+    finally: Option<Finally>,
+}
+
+/// How control leaves a `try` other than by its end or an exception.
+#[derive(Clone, Copy, PartialEq)]
+enum Exit {
+    /// With the value in the `finally`'s value register.
+    Return,
+    /// To a label of the target at this index.
+    To(Label, usize),
+}
+
+struct Finally {
+    /// Why the block is running: 0 the `try` ended, 1 it threw, 2 and up an index in `exits`.
+    why: u8,
+    /// The exception or the return value.
+    value: u8,
+    start: Label,
+    exits: Vec<Exit>,
 }
 
 struct Unit<'a> {
@@ -773,15 +793,26 @@ impl<'a> Body<'a, '_> {
             Statement::ForLoop(s) => self.for_loop(labels, s),
             Statement::Switch(s) => self.switch(labels, s),
             Statement::Break(b) => {
-                let found = self.targets.iter().rev().find(|t| b.label().map_or(t.plain, |l| t.labels.contains(&l)));
-                let Some(to) = found.map(|t| t.on_break) else { return unsupported("break target") };
-                self.asm.jump(Op::Jump { to: 0 }, to);
+                let found = self.targets.iter().rposition(|t| b.label().map_or(t.plain, |l| t.labels.contains(&l)));
+                let Some(i) = found else { return unsupported("break target") };
+                self.exit(Exit::To(self.targets[i].on_break, i));
                 Ok(())
             }
             Statement::Continue(c) => {
-                let found = self.targets.iter().rev().filter(|t| c.label().is_none_or(|l| t.labels.contains(&l)));
-                let Some(to) = found.filter_map(|t| t.on_continue).next() else { return unsupported("continue target") };
-                self.asm.jump(Op::Jump { to: 0 }, to);
+                let found = self.targets.iter().enumerate().rev().filter(|(_, t)| c.label().is_none_or(|l| t.labels.contains(&l)));
+                let Some((i, to)) = found.filter_map(|(i, t)| Some((i, t.on_continue?))).next() else { return unsupported("continue target") };
+                self.exit(Exit::To(to, i));
+                Ok(())
+            }
+            Statement::Return(r) if self.targets.iter().any(|t| t.finally.is_some()) => {
+                let value = self.targets.iter().rev().find_map(|t| t.finally.as_ref()).map_or(0, |f| f.value);
+                let t = self.temp()?;
+                match r.target() {
+                    None => self.undefined(t),
+                    Some(e) => self.expr_to(e, t)?,
+                }
+                self.asm.emit(Op::Move { d: value, a: t });
+                self.exit(Exit::Return);
                 Ok(())
             }
             Statement::Return(r) => {
@@ -807,7 +838,7 @@ impl<'a> Body<'a, '_> {
                 self.asm.emit(Op::Throw { a });
                 Ok(())
             }
-            Statement::Try(t) => self.labelled(labels, |f| f.try_catch(t)),
+            Statement::Try(t) => self.labelled(labels, |f| f.try_statement(t)),
             Statement::ForInLoop(_) => unsupported("for-in"),
             Statement::ForOfLoop(_) => unsupported("for-of"),
             Statement::With(_) => unsupported("with"),
@@ -822,7 +853,7 @@ impl<'a> Body<'a, '_> {
             return body(self);
         }
         let end = self.asm.label();
-        self.targets.push(Target { labels, plain: false, on_break: end, on_continue: None });
+        self.targets.push(Target { labels, plain: false, on_break: end, on_continue: None, finally: None });
         body(self)?;
         self.targets.pop();
         self.asm.bind(end);
@@ -832,7 +863,7 @@ impl<'a> Body<'a, '_> {
     /// `body` is given the labels for the top (which it binds), the way out, and `continue` (which it binds).
     fn looped(&mut self, labels: Vec<Sym>, body: impl FnOnce(&mut Self, Label, Label, Label) -> R) -> R {
         let (top, end, next) = (self.asm.label(), self.asm.label(), self.asm.label());
-        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: Some(next) });
+        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: Some(next), finally: None });
         body(self, top, end, next)?;
         self.targets.pop();
         self.asm.jump(Op::Loop { to: 0 }, top);
@@ -900,7 +931,7 @@ impl<'a> Body<'a, '_> {
         }
         let default = s.cases().iter().position(|c| c.is_default()).map_or(end, |i| starts[i]);
         self.asm.jump(Op::Jump { to: 0 }, default);
-        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: None });
+        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: None, finally: None });
         for (case, &start) in s.cases().iter().zip(&starts) {
             self.asm.bind(start);
             self.statements(case.body())?;
@@ -912,8 +943,64 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
+    /// Leaves by way of every `finally` between here and where `exit` goes. A return value is in the innermost one's register.
+    fn exit(&mut self, exit: Exit) {
+        let outermost = if let Exit::To(_, i) = exit { i } else { 0 };
+        if let Some(f) = self.targets[outermost..].iter_mut().rev().find_map(|t| t.finally.as_mut()) {
+            let n = f.exits.iter().position(|e| *e == exit).unwrap_or_else(|| {
+                f.exits.push(exit);
+                f.exits.len() - 1
+            });
+            self.asm.emit(Op::LoadInt { d: f.why, i: n as i32 + 2 });
+            self.asm.jump(Op::Jump { to: 0 }, f.start);
+        } else if let Exit::To(label, _) = exit {
+            self.asm.jump(Op::Jump { to: 0 }, label);
+        }
+    }
+
+    fn try_statement(&mut self, t: &Try) -> R {
+        let Some(finally) = t.finally() else { return self.try_catch(t) };
+        let (why, value) = (self.temp()?, self.temp()?);
+        let (start, stop, handler, run) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        self.targets.push(Target {
+            labels: Vec::new(), plain: false, on_break: run, on_continue: None,
+            finally: Some(Finally { why, value, start: run, exits: Vec::new() }),
+        });
+        self.asm.bind(start);
+        if t.catch().is_some() { self.try_catch(t)? } else { self.block(t.block())? }
+        self.asm.bind(stop);
+        let exits = self.targets.pop().and_then(|t| t.finally).map(|f| f.exits).unwrap_or_default();
+        self.asm.emit(Op::LoadInt { d: why, i: 0 });
+        self.asm.jump(Op::Jump { to: 0 }, run);
+        self.asm.bind(handler);
+        self.asm.handler(start, stop, handler, value);
+        self.asm.emit(Op::LoadInt { d: why, i: 1 });
+        self.asm.bind(run);
+        self.block(finally.block())?;
+        // Go on with whatever the block interrupted.
+        let n = self.temp()?;
+        for (i, exit) in std::iter::once(None).chain(exits.into_iter().map(Some)).enumerate() {
+            let next = self.asm.label();
+            self.asm.emit(Op::LoadInt { d: n, i: i as i32 + 1 });
+            self.compare_branch(RelationalOp::StrictEqual, why, n, next, false)?;
+            match exit {
+                None => self.asm.emit(Op::Throw { a: value }),
+                Some(to @ Exit::To(..)) => self.exit(to),
+                Some(Exit::Return) => match self.targets.iter().rev().find_map(|t| t.finally.as_ref()).map(|f| f.value) {
+                    Some(outer) => {
+                        self.asm.emit(Op::Move { d: outer, a: value });
+                        self.exit(Exit::Return);
+                    }
+                    None => self.asm.emit(Op::Return { a: value }),
+                },
+            }
+            self.asm.bind(next);
+        }
+        Ok(())
+    }
+
     fn try_catch(&mut self, t: &Try) -> R {
-        let (Some(catch), None) = (t.catch(), t.finally()) else { return unsupported("finally") };
+        let Some(catch) = t.catch() else { return unsupported("try") };
         let (start, stop, handler, end) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
         let value = self.temp()?;
         self.asm.bind(start);
