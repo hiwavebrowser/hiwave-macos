@@ -834,3 +834,32 @@ fn a_declared_web_font_is_the_face_the_text_is_measured_in() {
         "file-path @font-face did not reach the shaper: XXXX measured {via_file}px, expected 100"
     );
 }
+
+/// `line-height: normal` is the web font's once it has arrived, not the fallback's the first layout
+/// measured, and a line box holds every face its text is drawn from. Chrome 148 at 20px: 20 for
+/// Ahem (0.8 + 0.2), 32 for TallProbe (1.2 + 0.4); Times, the fallback, is 23.
+#[test]
+fn a_normal_line_height_is_the_web_fonts_once_it_arrives() {
+    use crate::script_net_tests::serve_byte_routes;
+    const TALL: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/TallProbe.ttf");
+    const PAGE: &str = "<!doctype html><style>
+@font-face { font-family: LineAhem; src: url(/a.ttf); }
+@font-face { font-family: LineTall; src: url(/t.ttf); }
+p { margin: 0; font-size: 20px; }
+</style><p id=a style='font-family: LineAhem, serif'>XX</p><p id=t style='font-family: LineTall, serif'>XX</p>";
+    let server = serve_byte_routes(vec![
+        ("/", "text/html", PAGE.as_bytes().to_vec()),
+        ("/a.ttf", "font/ttf", AHEM.to_vec()),
+        ("/t.ttf", "font/ttf", TALL.to_vec()),
+    ]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load page");
+    rt.block_on(engine.pump_live(view, 16));
+    let heights = engine
+        .execute_script(view, "['a','t'].map(i => document.getElementById(i).offsetHeight).join()")
+        .expect("script");
+    assert!(format!("{heights:?}").contains("20,32"), "Chrome 148: 20,32; ours {heights:?}");
+}
