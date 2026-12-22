@@ -671,12 +671,6 @@ impl Engine {
             });
         // The person asked for this page: typed its address, or clicked.
         let by_user = initiator.as_ref().is_none_or(|i| i.user);
-        if initiator.is_none() {
-            // No page started it: the count of files saved unasked begins again.
-            if let Some(view) = self.views.get(&id) {
-                view.saved_since.set((view.saved_since.get().0, 0));
-            }
-        }
         let request = match armed {
             Some(armed) => {
                 let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));

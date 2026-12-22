@@ -192,8 +192,8 @@ fn a_page_without_the_person_saves_one_file() {
         saved += page.files();
     }
     assert_eq!(saved, 1 + 9, "ten for one click");
-    // So does an address they type.
+    // A load that names no page behind it is not a click: it starts no new count.
     page.go("/page");
     page.engine.execute_script(page.id, link).unwrap();
-    assert_eq!(page.files(), 1);
+    assert_eq!(page.files(), 0);
 }
