@@ -117,7 +117,7 @@ def main():
     p.add_argument("--show", type=int, default=10, help="failures printed in full per suite")
     p.add_argument("--out", help="directory for the logs")
     p.add_argument("--ref", default=os.environ.get("REMOTE_SUITES_REF", "develop"), help="branch the workflow is read from")
-    a = p.parse_args()
+    a = p.parse_intermixed_args()
     if a.attach:
         run = a.attach
     else:
