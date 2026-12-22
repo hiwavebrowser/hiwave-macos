@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use rustkit_dom::{Document, Node, NodeId};
@@ -17,7 +16,7 @@ pub(crate) struct PageCsp {
     policies: Option<Arc<Csp>>,
     /// The elements in the markup before the last `<meta>` policy, and how many policies hold for each: a
     /// policy holds from its `<meta>` on.
-    before_a_meta: Rc<HashMap<NodeId, usize>>,
+    before_a_meta: Arc<HashMap<NodeId, usize>>,
 }
 
 impl PageCsp {
@@ -36,7 +35,7 @@ impl PageCsp {
         });
         let sink = csp.clone();
         document.on_meta_csp(move |content| sink.add_meta(content));
-        PageCsp { policies: Some(csp), before_a_meta: Rc::new(early.into_iter().collect()) }
+        PageCsp { policies: Some(csp), before_a_meta: Arc::new(early.into_iter().collect()) }
     }
 
     /// The policies, for a request whose element has no say in it. `None` when there are none.

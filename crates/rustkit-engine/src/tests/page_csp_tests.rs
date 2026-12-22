@@ -108,3 +108,36 @@ fn pages_ask_for_what_chrome_asks_for() {
     }
     assert!(wrong.is_empty(), "{} of {} pages differ from Chrome 148:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
 }
+
+/// The recorded headers and markup (`parse` in csp_fetch_cft148.json): which policies hold for a request made
+/// after the load.
+#[test]
+fn metas_count_as_in_chrome() {
+    use rustkit_net::csp::{ElementFetch, FetchDirective};
+    let recorded = json(include_str!("../../../../docs/diagnostics/2026-12-21/csp_fetch_cft148.json"));
+    let rows: Vec<Value> = recorded["parse"].as_array().unwrap().iter().filter(|row| row[2].as_str().is_some_and(|html| html.contains("meta http-equiv"))).cloned().collect();
+    let page = Url::parse("http://page.test/").unwrap();
+    let mut wrong = Vec::new();
+    for row in rows.iter().filter(|row| row[2].as_str().unwrap().contains("connect-src")) {
+        let mut headers = http::HeaderMap::new();
+        for (name, value) in row[1].as_object().unwrap() {
+            let name = http::HeaderName::from_bytes(name.as_bytes()).unwrap();
+            headers.append(name, http::HeaderValue::from_str(value.as_str().unwrap()).unwrap());
+        }
+        let html = format!("<!doctype html><meta charset=utf-8>{}", row[2].as_str().unwrap());
+        let document = Document::parse_html_scripted(&html, true).unwrap();
+        let csp = page_csp::PageCsp::of_response(&page, &headers, &document);
+        let ours: Vec<u8> = ["http://a.test/p", "http://b.test/p"]
+            .iter()
+            .map(|url| {
+                let url = Url::parse(url).unwrap();
+                csp.policies().unwrap().check(FetchDirective::Connect, &url, false, &ElementFetch::default()).is_ok() as u8
+            })
+            .collect();
+        if serde_json::json!(ours) != row[3] {
+            wrong.push(format!("{}: ours {ours:?}, Chrome {}", row[0], row[3]));
+        }
+    }
+    assert!(rows.len() >= 9, "{} rows", rows.len());
+    assert!(wrong.is_empty(), "{} rows differ from Chrome 148:\n{}", wrong.len(), wrong.join("\n"));
+}
