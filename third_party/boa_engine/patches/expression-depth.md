@@ -5,4 +5,7 @@ of one chain. `Cursor` keeps the count (`begin_chain`, `link`, `end_chain` in `b
 every loop that builds such a chain uses it: the binary, comma, logical and relational expressions, member and call
 expressions. Expressions side by side do not add up. Over the bound is the same catchable `RangeError`.
 
+The bound is `MAX_CHAIN`, or less on a thread with a small stack budget: `max_links` allows one link for every
+`STACK_PER_LINK` bytes of it. The parser's probe (`set_stack_probe`) now answers with the stack in use and the budget.
+
 **Tests.** `crates/rustkit-js/tests/expression_depth.rs`.

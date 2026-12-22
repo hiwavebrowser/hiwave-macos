@@ -126,9 +126,20 @@ pub struct Parser<'a, R> {
 }
 
 /// HIWAVE PATCH (native recursion, expression-depth): the most links of left-nested chains (`1+1+1+...`, `a.b.c...`,
-/// `f()()()...`) on any one path of the tree the parser builds; `Cursor::begin_chain` counts them. The tree is dropped,
-/// scope-analysed and compiled recursively. V8 answers at 200 000 links in one chain; a page that long gets a RangeError.
+/// `f()()()...`) on any one path of the tree the parser builds; `Cursor::begin_chain` counts them. V8 answers at 200 000
+/// links in one chain; a page that long gets a RangeError.
 pub(crate) const MAX_CHAIN: usize = 8192;
+
+/// HIWAVE PATCH (expression-depth): more native stack than any pass over the finished tree (drop, scope analysis,
+/// compile) uses for one link, in any build. Parsing may use a thread's whole budget and the tree is walked from there, so
+/// a full chain has to fit in the rest of the stack, which is at least as large as the budget.
+const STACK_PER_LINK: usize = 1024;
+
+/// HIWAVE PATCH (expression-depth): the bound for a thread with this stack budget.
+pub(crate) const fn max_links(budget: usize) -> usize {
+    let fit = budget / STACK_PER_LINK;
+    if fit < MAX_CHAIN { fit } else { MAX_CHAIN }
+}
 
 impl<'a, R: ReadChar> Parser<'a, R> {
     /// Create a new `Parser` with a `Source` as the input to parse.

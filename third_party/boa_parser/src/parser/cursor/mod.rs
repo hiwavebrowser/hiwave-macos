@@ -43,6 +43,8 @@ pub(super) struct Cursor<R> {
 
     /// HIWAVE PATCH (expression-depth): see [`Self::begin_chain`].
     links: usize,
+    /// The most `links` may be.
+    max_links: usize,
 }
 
 impl<R> Cursor<R>
@@ -51,14 +53,16 @@ where
 {
     /// Creates a new cursor with the given reader.
     pub(super) fn new(reader: R) -> Self {
+        let stack_origin = crate::stack_addr();
         Self {
             buffered_lexer: Lexer::new(reader).into(),
             arrow: false,
             json_parse: false,
             identifier: 0,
             tagged_templates_count: 0,
-            stack_origin: crate::stack_addr(),
+            stack_origin,
             links: 0,
+            max_links: crate::parser::max_links(crate::stack_budget(stack_origin)),
         }
     }
 
@@ -91,7 +95,7 @@ where
     #[inline]
     pub(super) fn link(&mut self, left: usize) -> ParseResult<()> {
         self.links = self.links.max(left) + 1;
-        if self.links > crate::parser::MAX_CHAIN {
+        if self.links > self.max_links {
             return Err(Error::stack_overflow());
         }
         Ok(())
