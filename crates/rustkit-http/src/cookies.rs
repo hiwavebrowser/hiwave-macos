@@ -328,15 +328,14 @@ fn domain_matches(host: &str, domain: &str) -> bool {
 /// Whether a cookie keeps what its name promises (RFC 6265bis §4.1.3, in any
 /// case): `__Secure-` is Secure; `__Host-` is Secure and `of_host` (no
 /// `Domain`, and `Path=/`); `__Http-` is Secure and HttpOnly, and
-/// `__Host-Http-` all of these. A cookie without a name may not pass for one
-/// with a name: Chrome 148 refuses any `=` in its value.
+/// `__Host-Http-` all of these. A cookie without a name may not look like one.
 fn keeps_prefix(name: &str, value: &str, secure: bool, http_only: bool, of_host: bool) -> bool {
     let lower = if name.is_empty() { value } else { name }.to_ascii_lowercase();
     let is = |prefix: &str| lower.starts_with(prefix);
     let (host_http, host) = (is("__host-http-"), is("__host-"));
     let http = host_http || is("__http-");
     if name.is_empty() {
-        return !(value.contains('=') || host || http || is("__secure-"));
+        return !(host || http || is("__secure-"));
     }
     (secure || !(host || http || is("__secure-"))) && (of_host || !host) && (http_only || !http)
 }
@@ -366,7 +365,8 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
         Some((n, v)) => (n.trim(), v.trim()),
         None => ("", pair.trim()),
     };
-    if (name.is_empty() && value.is_empty()) || name.len() + value.len() > MAX_COOKIE_BYTES {
+    // Without a name, a `=` in the value would read back as a name (Chrome 148 refuses it).
+    if (name.is_empty() && (value.is_empty() || value.contains('='))) || name.len() + value.len() > MAX_COOKIE_BYTES {
         return None;
     }
     if name.chars().chain(value.chars()).any(|c| c.is_control()) {

@@ -188,8 +188,9 @@ fn restore_leaves_out_a_name_whose_promise_is_not_kept() {
     let good = PersistentCookie { secure: true, ..kept("__Host-a", "1", hour(), 1) };
     let bad = PersistentCookie { host_only: false, ..good.clone() };
     let other = kept("plain", "1", hour(), 2);
-    assert_eq!(jar.restore(vec![bad, other.clone()]), [key("__Host-a", "example.com", "/")]);
-    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("plain=1"));
+    let nameless = kept("", "x=y", hour(), 3);
+    assert_eq!(jar.restore(vec![bad, other.clone(), nameless]), [key("__Host-a", "example.com", "/")]);
+    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("plain=1; x=y"), "nothing else is lost");
     assert!(jar.restore(vec![good, other]).is_empty());
-    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("__Host-a=1; plain=1"));
+    assert_eq!(jar.header_for(&url("https://example.com/"), false).as_deref(), Some("__Host-a=1; plain=1; x=y"));
 }
