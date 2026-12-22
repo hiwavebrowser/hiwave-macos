@@ -524,7 +524,13 @@ fn layout_flex_container_at_run(
     // `height: 100%` sidebar and its main column to 1105px in an 800px
     // viewport (Chromium 143: 800 and 800).
     let used_inner_cross_height = used_inner_height
-        .or(resolved_percent_inner_height.filter(|_| container.style.flex_direction.is_row()));
+        .or(resolved_percent_inner_height.filter(|_| container.style.flex_direction.is_row()))
+        // A row between `top` and `bottom` insets has a definite height too (CSS 2.1 §10.6.4):
+        // `inset: 0; display: flex; align-items: center` centres in the layer, not in its content.
+        .or_else(|| {
+            let cb = positioning_cb.filter(|_| container.style.flex_direction.is_row())?;
+            inset_definite_used_main(container, cb)
+        });
     let style_min_inner_main =
         min_inner_main_size(container).max(percent_min_inner_main.unwrap_or(0.0));
     let style_max_inner_main = max_inner_main_size(container);
@@ -602,11 +608,7 @@ fn layout_flex_container_at_run(
                 .max(style_min_inner_main),
         ),
     };
-    // Deliberately NOT given the same treatment: the cross-axis analogue (an
-    // inset-stretched ROW container centring items in a stale cursor) is the
-    // same spec line, but no case on this corpus exercises it and
-    // `definite_inner_cross` subtracts the container's own edges a second
-    // time from whatever lands here. Recorded as a finding, not half-landed.
+    // A row stretched between two insets gets its cross size from `used_inner_cross_height`.
     let container_cross_size = match cross_axis {
         Axis::Horizontal => container_box.content.width,
         Axis::Vertical => container_box.content.height,
