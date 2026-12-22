@@ -281,6 +281,8 @@ enum UserEvent {
         tab: u64,
         url: Option<String>,
         title: Option<String>,
+        /// A pending address is over ([`webview_rustkit::ChromeUpdates::settled`]).
+        settled: bool,
     },
     // Focus mode events
     EnterFocusMode,
@@ -761,8 +763,8 @@ fn pump_background_tab(
         }
     }
     let updates = view.take_chrome_updates();
-    if updates.url.is_some() || updates.title.is_some() {
-        let _ = proxy.send_event(UserEvent::TabPageUpdate { tab: tab.0, url: updates.url, title: updates.title });
+    if updates.url.is_some() || updates.title.is_some() || updates.settled {
+        let _ = proxy.send_event(UserEvent::TabPageUpdate { tab: tab.0, url: updates.url, title: updates.title, settled: updates.settled });
     }
     if let Some(url) = updates.finished {
         let _ = proxy.send_event(UserEvent::RecordVisit { url });
@@ -1992,7 +1994,7 @@ fn sync_tabs_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) {
                 serde_json::json!({
                     "id": tab.id.0,
                     "title": tab.title.clone().unwrap_or_else(|| "New Tab".to_string()),
-                    "url": tab.url.to_string(),
+                    "url": s.shown_url(tab),
                     "is_active": Some(tab.id) == active_tab_id,
                     "locked": tab.locked,
                     "last_visited": tab.last_visited,
@@ -2115,6 +2117,7 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
 /// page had held the keyboard, and nothing loaded (NEWTAB-URL-NO-LOAD).
 fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
     info!("New tab - navigating to start page");
+    claim_view(state, content);
     load_new_tab(content);
     chrome_url(chrome, "");
     sync_shield_to_chrome(state, chrome);
@@ -2900,11 +2903,7 @@ fn navigate_content(
         return NavOutcome::Refused;
     }
     info!("Navigating content to: {}", crate::page_url_for_log(&url));
-    // #1839 R2: the page loaded next is the active tab's, and so is its
-    // `sessionStorage`: the content view is shared by every tab.
-    if let Some(tab) = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0)) {
-        content.set_storage_tab(tab);
-    }
+    let claimed = claim_view(state, content);
     let parsed = url::Url::parse(&url).ok();
     if parsed.as_ref().is_some_and(|u| u.scheme() == "data") {
         // Not the new tab page, and not followed: Chrome does not navigate a
@@ -2924,6 +2923,7 @@ fn navigate_content(
         return NavOutcome::Followed;
     }
     if url == NEW_TAB_URL {
+        set_active_tab_url(state, NEW_TAB_URL);
         load_new_tab(content);
         chrome_url(chrome, "");
         sync_shield_to_chrome(state, chrome);
@@ -2948,24 +2948,133 @@ fn navigate_content(
         } else {
             format!("https://duckduckgo.com/?q={}", urlencoding::encode(&url))
         };
-        // Update the tab model BEFORE loading, like the about/report
-        // branches above. Without this the URL bar showed the typed URL
-        // only until the next renderTabs, which rewrote it from the stale
-        // model (live run 2026-08-05: typed wikipedia, bar snapped back to
-        // the old eBay URL).
-        set_active_tab_url(state, &full_url);
-        if let Err(e) = content.load_url(&full_url) {
-            error!("Failed to navigate: {}", e);
+        // The tab's URL is its document's, and stays so until this page
+        // replaces it. A view that has just become the tab's has no document:
+        // the tab is at the address it goes to. In a page the user left from
+        // the browser's UI the bar alone shows where to, meanwhile.
+        if claimed {
+            set_active_tab_url(state, &full_url);
         }
-        chrome_url(chrome, &full_url);
+        let shown = state.lock().ok().and_then(|mut s| {
+            let tab = s.shell.get_active_tab()?.id;
+            s.pending_urls.remove(&tab);
+            if initiator == NavInitiator::Browser && !claimed {
+                s.pending_urls.insert(tab, full_url.clone());
+            }
+            s.shell.get_tab(tab).map(|tab| s.shown_url(tab))
+        });
+        match content.load_url(&full_url) {
+            // At once: the page's thread may be busy with the page it leaves.
+            Ok(()) => chrome_loading(chrome, true),
+            Err(e) => error!("Failed to navigate: {}", e),
+        }
+        if let Some(shown) = shown {
+            chrome_url(chrome, &shown);
+        }
     }
     NavOutcome::Followed
+}
+
+/// The page loaded next is the active tab's, and so is its `sessionStorage`
+/// (#1839 R2): the content view is shared by every tab. Whether the view was
+/// not this tab's until now; one that showed another tab's page is empty from
+/// here.
+fn claim_view(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps) -> bool {
+    let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0));
+    tab.is_some_and(|tab| content.set_storage_tab(tab))
+}
+
+/// `UserEvent::TabPageUpdate`: what `tab`'s page reported, in its tab and, when it is the
+/// active one, in the chrome.
+#[cfg(target_os = "macos")]
+fn on_tab_page_update(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi, tab: u64, updates: &webview_rustkit::ChromeUpdates) {
+    let tab = hiwave_core::types::TabId(tab);
+    let shown = state.lock().ok().and_then(|mut s| {
+        if updates.settled {
+            s.pending_urls.remove(&tab);
+        }
+        tab_views::apply_page_update(&mut s, tab, updates);
+        s.shell.get_active_tab().filter(|t| t.id == tab).map(|t| s.shown_url(t))
+    });
+    if let Some(shown) = shown {
+        if updates.url.is_some() || updates.settled {
+            chrome_url(chrome, &shown);
+            sync_shield_to_chrome(state, chrome);
+        }
+        if let Some(title) = updates.title.as_deref().filter(|t| !t.trim().is_empty()) {
+            chrome_title(chrome, title);
+        }
+    }
+    sync_tabs_to_chrome(state, chrome);
+    sync_workspaces_to_chrome(state, chrome);
+}
+
+/// The page still on screen is used while another is on its way: the bar shows its own
+/// address again. The load goes on.
+#[cfg(target_os = "macos")]
+fn show_document_url(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi, tab: Option<u64>) {
+    let Some(tab) = tab.map(hiwave_core::types::TabId) else { return };
+    let url = state.lock().ok().and_then(|mut s| {
+        s.pending_urls.remove(&tab)?;
+        s.shell.get_active_tab().filter(|t| t.id == tab).map(|t| t.url.to_string())
+    });
+    if let Some(url) = url {
+        chrome_url(chrome, &url);
+        sync_tabs_to_chrome(state, chrome);
+    }
+}
+
+/// Whether `kind` is the user using the page: a press or a key, not the pointer passing or a
+/// key let go.
+#[cfg(target_os = "macos")]
+fn uses_page(kind: &rustkit_viewhost::InputKind) -> bool {
+    use rustkit_viewhost::{InputKind, PointerInput};
+    match kind {
+        InputKind::Pointer(p) => p.down && matches!(p.input, PointerInput::Button | PointerInput::Secondary),
+        InputKind::Key(_) | InputKind::Ime(_) | InputKind::Edit(_) | InputKind::Accessibility(_) => true,
+        InputKind::Wheel(_) | InputKind::KeyEquivalent { .. } => false,
+    }
+}
+
+/// The events for what `view`'s page reported since the last turn. `own_tab` is the tab the
+/// view shows: its URL and title go there, even if another tab is active by the time they
+/// are handled.
+#[cfg(target_os = "macos")]
+fn page_update_events(view: &webview_rustkit::RustKitView, own_tab: Option<u64>) -> Vec<UserEvent> {
+    use crate::webview::IWebContent as _;
+    let updates = view.take_chrome_updates();
+    let mut out = Vec::new();
+    if let Some(tab) = own_tab.filter(|_| updates.url.is_some() || updates.title.is_some() || updates.settled) {
+        out.push(UserEvent::TabPageUpdate { tab, url: updates.url.clone(), title: updates.title.clone(), settled: updates.settled });
+    }
+    if let Some(url) = updates.url {
+        if own_tab.is_none() {
+            out.push(UserEvent::UpdateUrl(url.clone()));
+            out.push(UserEvent::UpdateActiveTabUrl(url));
+        }
+        out.push(UserEvent::NavigationStateChanged { can_go_back: view.can_go_back(), can_go_forward: view.can_go_forward() });
+    }
+    if let Some(title) = updates.title.filter(|_| own_tab.is_none()) {
+        out.push(UserEvent::UpdateTitle(title));
+    }
+    if updates.started {
+        out.push(UserEvent::SetLoading(true));
+    }
+    if updates.loading == Some(false) {
+        out.push(UserEvent::SetLoading(false));
+        out.push(UserEvent::SyncShieldStats);
+    }
+    if let Some(url) = updates.finished {
+        out.push(UserEvent::RecordVisit { url });
+    }
+    out
 }
 
 /// The active tab's model URL, when `url` parses.
 fn set_active_tab_url(state: &Arc<Mutex<AppState>>, url: &str) {
     if let Ok(mut s) = state.lock() {
         if let Some(tab_id) = s.shell.get_active_tab().map(|tab| tab.id) {
+            s.pending_urls.remove(&tab_id);
             if let Ok(parsed_url) = url::Url::parse(url) {
                 let _ = s.shell.update_tab_url(tab_id, parsed_url);
             }
@@ -4376,6 +4485,9 @@ fn main() {
                                     let _ = chrome_for_events.eval("window.__hiwaveOutsideClick && __hiwaveOutsideClick();");
                                 }
                             }
+                            if uses_page(&event.kind) {
+                                show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
+                            }
                             dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &click_proxy);
                         }
                         // Timers that came due, late fetches, and what the
@@ -4432,43 +4544,16 @@ fn main() {
                         // 2026-11-05 nothing read these on macOS: the address
                         // bar kept the typed URL after a redirect, and the tab
                         // never got its title, its spinner's end or a visit.
-                        {
-                            use crate::webview::IWebContent as _;
-                            let updates = view.take_chrome_updates();
-                            // MULTI-VIEW-TABS: the URL and title go to this
-                            // view's own tab, even if another is shown by the
-                            // time the event is handled.
-                            let own_tab = tab_views.borrow().per_tab().then(|| tab_views.borrow().active_tab()).flatten();
-                            if let Some(tab) = own_tab.filter(|_| updates.url.is_some() || updates.title.is_some()) {
-                                let _ = click_proxy.send_event(UserEvent::TabPageUpdate {
-                                    tab: tab.0,
-                                    url: updates.url.clone(),
-                                    title: updates.title.clone(),
-                                });
-                            }
-                            if let Some(url) = updates.url {
-                                if own_tab.is_none() {
-                                    let _ = click_proxy.send_event(UserEvent::UpdateUrl(url.clone()));
-                                    let _ = click_proxy.send_event(UserEvent::UpdateActiveTabUrl(url));
-                                }
-                                let _ = click_proxy.send_event(UserEvent::NavigationStateChanged {
-                                    can_go_back: view.can_go_back(),
-                                    can_go_forward: view.can_go_forward(),
-                                });
-                            }
-                            if let Some(title) = updates.title.filter(|_| own_tab.is_none()) {
-                                let _ = click_proxy.send_event(UserEvent::UpdateTitle(title));
-                            }
-                            if updates.started {
-                                let _ = click_proxy.send_event(UserEvent::SetLoading(true));
-                            }
-                            if updates.loading == Some(false) {
-                                let _ = click_proxy.send_event(UserEvent::SetLoading(false));
-                                let _ = click_proxy.send_event(UserEvent::SyncShieldStats);
-                            }
-                            if let Some(url) = updates.finished {
-                                let _ = click_proxy.send_event(UserEvent::RecordVisit { url });
-                            }
+                        // MULTI-VIEW-TABS: the URL and title go to this
+                        // view's own tab, even if another is shown by the
+                        // time the event is handled.
+                        let own_tab = if tab_views.borrow().per_tab() {
+                            tab_views.borrow().active_tab().map(|tab| tab.0)
+                        } else {
+                            view.page_tab()
+                        };
+                        for event in page_update_events(view, own_tab) {
+                            let _ = click_proxy.send_event(event);
                         }
                         // The page's console lines, and a new tree after it
                         // changed. No clock: the devtools thread wakes the
@@ -4480,6 +4565,9 @@ fn main() {
                             show_page_context_menu(view, x, y);
                         }
                         // DIALOGS: the page's alert, confirm or prompt as a sheet.
+                        if view.dialog_waiting() {
+                            show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
+                        }
                         page_dialog::pump(view, &dialog_wake);
                     }
                 }
@@ -4551,32 +4639,16 @@ fn main() {
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
-                    UserEvent::TabPageUpdate { tab, url, title } => {
+                    UserEvent::TabPageUpdate { tab, url, title, settled } => {
                         #[cfg(target_os = "macos")]
-                        {
-                            let tab = hiwave_core::types::TabId(tab);
-                            let updates = webview_rustkit::ChromeUpdates { url: url.clone(), title: title.clone(), ..Default::default() };
-                            let active = match state_for_events.lock() {
-                                Ok(mut s) => {
-                                    tab_views::apply_page_update(&mut s, tab, &updates);
-                                    s.shell.get_active_tab().map(|t| t.id) == Some(tab)
-                                }
-                                Err(_) => false,
-                            };
-                            if active {
-                                if let Some(url) = &url {
-                                    chrome_url(&*chrome_for_events, url);
-                                    sync_shield_to_chrome(&state_for_events, &chrome_for_events);
-                                }
-                                if let Some(title) = title.as_deref().filter(|t| !t.trim().is_empty()) {
-                                    chrome_title(&*chrome_for_events, title);
-                                }
-                            }
-                            sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
-                            sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
-                        }
+                        on_tab_page_update(
+                            &state_for_events,
+                            &*chrome_for_events,
+                            tab,
+                            &webview_rustkit::ChromeUpdates { url, title, settled, ..Default::default() },
+                        );
                         #[cfg(not(target_os = "macos"))]
-                        let _ = (tab, url, title);
+                        let _ = (tab, url, title, settled);
                     }
                     UserEvent::PersistTabSelection(id) => {
                         if let Ok(s) = state_for_events.lock() {

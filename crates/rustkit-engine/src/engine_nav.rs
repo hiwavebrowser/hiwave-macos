@@ -820,14 +820,6 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
-        // A committed navigation replaces the document; start at the top.
-        view.scroll_offset = (0.0, 0.0);
-        view.lay.forget_script_restyle();
-
-        let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
-            view_id: id,
-            url: url.clone(),
-        });
 
         // Parse HTML
         let html = match (error_page, response) {
@@ -901,6 +893,14 @@ impl Engine {
         // a cancel now stops its script (M3b). Until this, a cancel ends
         // the load at its next await and leaves the shown page's script.
         view.control.commit_nav(generation);
+        // The new document starts at the top. The window hears of it here, in
+        // the step that replaced the old one, not when the headers came.
+        view.scroll_offset = (0.0, 0.0);
+        view.lay.forget_script_restyle();
+        let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
+            view_id: id,
+            url: url.clone(),
+        });
         console_log::doc(
             "navigation-commit",
             &format!(
@@ -1436,14 +1436,6 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
-        // A committed navigation replaces the document; start at the top.
-        view.scroll_offset = (0.0, 0.0);
-        view.lay.forget_script_restyle();
-
-        let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
-            view_id: id,
-            url: url.clone(),
-        });
 
         // Parse HTML
         let document = Document::parse_html_scripted(html, self.config.javascript_enabled)
@@ -1468,6 +1460,14 @@ impl Engine {
         view.reset_for_new_document();
         // The commit: the interrupt word is this document's from here (M3b).
         view.control.commit_nav(watch.nav_id);
+        // The new document starts at the top. The window hears of it here, in
+        // the step that replaced the old one, not when the headers came.
+        view.scroll_offset = (0.0, 0.0);
+        view.lay.forget_script_restyle();
+        let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
+            view_id: id,
+            url: url.clone(),
+        });
         console_log::doc("navigation-commit", "url=about:blank status=-");
         view.inspector.emit(InspectorEvent::NavigationCommit { url: None, status: None });
         let inspector = view.inspector.clone();
