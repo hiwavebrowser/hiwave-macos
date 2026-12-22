@@ -169,6 +169,20 @@ class Fixture:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
+                if url.path == "/cookie_page":
+                    # COOKIE-LOCK: signs the browser in, and records whether it already was.
+                    signed = "rw_signed=in" in (self.headers.get("Cookie") or "")
+                    with fixture.lock:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/cookie_state?" + ("signed" if signed else "none")))
+                    body = b"<title>cookies</title><h1>%s</h1>" % (b"Signed in" if signed else b"Signing in")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Set-Cookie", "rw_signed=in; Max-Age=3600; Path=/")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if url.path == "/slow":
                     ms = int(urllib.parse.parse_qs(url.query).get("ms", ["1000"])[0])
                     time.sleep(ms / 1000)
@@ -3895,6 +3909,43 @@ class Driver:
         self.note(c, "after closing %d" % (n - 1), "INFO", usage())
         self.expect(c, "the app is still running after the closes", self.app.alive())
 
+    def cookie_relaunch(self):
+        """COOKIE-LOCK: quit and open again at once and the restored page is still signed in; a second copy beside a
+        running one says that its cookies are not the saved ones, and takes them over when the first quits."""
+        c = "cookie_relaunch"
+        # The checks' own cookie key: a throwaway profile has no login Keychain (debug and test-hooks builds only).
+        env = {"HIWAVE_TEST_COOKIE_KEY": "1"}
+        if not self.can_input:
+            return self.not_run(c, "quit and open again", self.why_not("Accessibility"))
+        if not self.open_page(c, "cookie_page", env=env):
+            return
+        self.expect(c, "the first run is not signed in yet", self.fixture.seen("/cookie_state?none", self.since))
+        time.sleep(1)
+        first, profile, since = self.app, self.app.profile, self.fixture.mark()
+        self.hw("key", first.proc.pid, 12, "cmd")  # Cmd+Q
+        self.app = App(self.binary, profile, self.out / (c + ".second.log"), env).start()
+        try:
+            first.proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
+        self.expect(c, "the first copy quit", not first.alive())
+        first.stop()
+        self.fixture.wait("/cookie_state?", 30, since)
+        states = self.fixture.seen("/cookie_state?", since)
+        self.expect(c, "opened again at once, its first page is signed in", states[:1] == ["/cookie_state?signed"], str(states))
+        self.expect(c, "nothing told the person about cookies", "Saved cookies: telling the person" not in self.app.log_text())
+
+        beside = App(self.binary, profile, self.out / (c + ".beside.log"), env).start()
+        try:
+            held = beside.wait_log(r'Saved cookies: telling the person what="held"', 30)
+            self.expect(c, "a copy beside a running one says whose the cookies are", bool(held))
+            self.hw("activate", self.app.proc.pid)
+            self.hw("key", self.app.proc.pid, 12, "cmd")
+            free = beside.wait_log(r'Saved cookies: telling the person what="free"', 30)
+            self.expect(c, "it takes them over when the first quits", bool(free))
+        finally:
+            beside.stop()
+
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
               "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
@@ -3909,7 +3960,7 @@ class Driver:
               "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
-              "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs"]
+              "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs", "cookie_relaunch"]
 
     # ── T26: --record, one screen recording of the whole run ───────────────
 
