@@ -70,6 +70,10 @@ struct Args {
     #[arg(long, default_value = "800")]
     height: u32,
 
+    /// Page zoom (1.5 is 150%): --width x --height stay the window's px.
+    #[arg(long, default_value_t = 1.0)]
+    zoom: f32,
+
     /// After loading at --width x --height, resize the view to `WxH` (through
     /// `Engine::resize_view`, as a window resize does) and capture at the new
     /// size. Compare against a fresh load at `WxH` to find layout that stays
@@ -1477,6 +1481,11 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             return result.failed("error", format!("Failed to create headless view: {:?}", e));
         }
     };
+    if args.zoom != 1.0 {
+        if let Err(e) = engine.set_view_zoom(view_id, args.zoom) {
+            return result.failed("error", format!("Failed to zoom: {:?}", e));
+        }
+    }
     // Before the load: the whole load goes to the sink, none of it is
     // dropped by the view's ring buffer.
     if let Some(sink) = sink {
