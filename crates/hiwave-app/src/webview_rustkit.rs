@@ -493,7 +493,8 @@ pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), Stri
 /// when called on both main-window `CloseRequested` and `Event::LoopDestroyed`.
 #[cfg(not(test))]
 pub(crate) fn flush_cookie_profile_on_exit() {
-    if !rustkit_engine::flush_site_storage() {
+    // Closed, not only flushed: a quick restart then gets the file at once.
+    if !rustkit_engine::close_site_storage() {
         warn!("site storage: localStorage writes did not finish before exit");
     }
     let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
