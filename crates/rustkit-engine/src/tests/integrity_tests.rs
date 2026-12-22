@@ -82,7 +82,8 @@ fn serve(page: String) -> u16 {
 
 fn load(page: String) -> (Engine, EngineViewId) {
     let proxy = Url::parse(&format!("http://127.0.0.1:{}", serve(page))).unwrap();
-    let mut engine = Engine::new(EngineConfig { replay_proxy: Some(proxy), ..EngineConfig::default() }).expect("engine");
+    let config = EngineConfig { replay_proxy: Some(proxy), nested_contexts: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, Url::parse(&format!("{A}/")).unwrap())).expect("loads");
@@ -103,7 +104,8 @@ fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
 const NOT_JUDGED: [&str; 7] =
     ["c-404", "c-gzip", "s-cors-refused", "p-script-good", "p-script-bad", "mp-good", "mp-bad"];
 
-/// `load` at a script of the markup is not judged here either.
+/// `load` at a script of the markup is not judged here either, nor `link.sheet`, which is an object here for every
+/// stylesheet link, loaded or not; that a refused sheet styles nothing has its own test below.
 fn judged(results: &serde_json::Value) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     for (id, notes) in results.as_object().unwrap() {
@@ -112,7 +114,7 @@ fn judged(results: &serde_json::Value) -> BTreeMap<String, Vec<String>> {
         }
         let markup_script = ["c-", "x-", "k-", "m-", "mm-", "mi-"].iter().any(|p| id.starts_with(p));
         let mut notes: Vec<String> = notes.as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
-        notes.retain(|n| !(markup_script && n == "load"));
+        notes.retain(|n| !(markup_script && n == "load") && n != "sheet" && n != "no sheet");
         notes.sort();
         out.insert(id.clone(), notes);
     }
