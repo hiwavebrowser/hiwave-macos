@@ -14,7 +14,7 @@ const SUM: &str = r#"function sum params 1 length 1 near 6 far 1 feedback 3 stri
    8: LoadImm r5, hole
    9: CheckHole r5, k0
   10: Return r3
-k0: "a"\\ud800z"
+k0: "a\u0022\u005c\ud800z"
 k1: -0.0
 k2: NaN
 handler 0..6 -> 9 r5
