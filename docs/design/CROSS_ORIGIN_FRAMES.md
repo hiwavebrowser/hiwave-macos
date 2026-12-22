@@ -8,7 +8,7 @@ What is marked "measured" here is from Chrome for Testing 148.0.7778.216. The re
 
 ## Decision asked for
 
-1. **One JS runtime per origin in a page.** A cross-origin frame runs in its own `JsRuntime` (its own heap), not in a new realm of the page's. (Section 2.)
+1. **One JS runtime per origin in a page.** A cross-origin frame runs in its own `JsRuntime`, not in a new realm of the page's. The two share the thread's garbage collector, so the boundary is a rule we keep and test, not a property of the engine. (Section 2.)
 2. **Third-party cookies are partitioned by top-level site.** This is the proposal; the owner has been asked and has not answered yet. It is one setting in one place, so either answer is a one-line change. (Section 6.)
 3. **No cross-origin frame ships on by default before slices 1 to 4 below**, which include the response checks and `SameSite`.
 
@@ -26,12 +26,19 @@ Two ways to do it in one process:
 
 | | A. a realm per frame, access checks | B. a runtime per origin (**proposed**) |
 |---|---|---|
-| How a leak happens | one binding, one helper on the shared host object (`__rk.shared`), or one exception object that skips the check | someone writes a host function that hands over data on purpose |
-| Objects of the two origins | in one heap; each reachable from any reference that escapes | in two heaps; a JS value of one cannot be stored in the other (`JsValue` belongs to its `Context`) |
+| How a leak happens | one binding, one helper on the shared host object (`__rk.shared`), or one exception object that skips the check | a host function passes a JS value from one runtime to another |
+| Objects of the two origins | joined by the shared host object and prototype chains; each reachable from any reference that escapes | no reference between them to start with: no shared global, host object or prototype chain |
 | Work | every property read on a foreign object is checked, in every binding, for ever | a remote `Window` object with a fixed list of members |
-| Cost | the realm's environment (about 134 ms and 13 MB in the 11-23 measurement) | the same environment, plus an empty heap (to be measured in slice 1) |
+| Cost | the realm's environment (about 134 ms and 13 MB in the 11-23 measurement) | the same environment, plus a `Context` (to be measured in slice 1) |
 
 A is what the same-origin code does today without checks: the frame tree shares trust sets, event state, focus and timers through `__rk.shared`. Adding checks to all of it is the kind of work where one miss is a hole, so B: the child's bindings are built with `DomBindings::new(JsRuntime)` instead of `new_child`.
+
+**The rule that makes B a boundary.** Two runtimes on one thread are not two heaps. `boa_gc` keeps one collector per thread (`third_party/boa_gc/src/lib.rs`), and nothing in the type of a `JsValue` ties it to a `Context`: a host function could store an object of one runtime in another, and it would work. So:
+
+- **Only plain data crosses the edge:** strings, numbers, booleans and frame ids. No `JsValue`, `JsObject`, promise, function or exception object. A message crosses as its serialized string.
+- **A check enforces it.** Slice 1 adds one that fails when a binding built for one runtime is called with an object of another. The cross-origin lane proposes its form in that PR.
+
+**State outside the runtime.** Two runtimes on a thread also share its `thread_local!` state: 87 sites in `rustkit-engine`, 7 in `rustkit-js` and 5 in `rustkit-bindings` (develop `b377178b9`). Many are counters and caches. Some hold what a turn depends on (`LOCATION_ARMED`, `REENTRY_ORIGIN`, `NATIVE_STACK_BUDGET`). Slice 1 carries a table that marks each one "per thread is right", "must be per runtime" or "must be per document". `Symbol.for` uses a process-wide registry, so two origins get the same symbol for the same key. It carries no data.
 
 **Which documents share a runtime.** Within one page, documents of the same origin (scheme, host, port) share one, wherever they are in the tree: two `b.test` frames in an `a.test` page can reach each other through `parent.frames[1]`, and an `a.test` frame inside a `b.test` frame can reach the page. Nothing is shared between pages. Documents with an opaque origin (sandboxed without `allow-same-origin`, `data:`) get a runtime each. `document.domain` never merges two origins (Chrome's default since 115).
 
@@ -39,6 +46,8 @@ A is what the same-origin code does today without checks: the frame tree shares 
 
 - **Focus:** the engine records which document has it. `iframe.focus()` across the edge is a queued request, handled at the end of the turn. Chrome with site isolation is also asynchronous here.
 - **Timers and animation frames:** a cross-origin child is the top of its own timer queue. The page's turn gives it a slice of the frame budget; its order against the page's timers is not defined, as in Chrome.
+- **Microtasks:** each runtime has its own job queue, and the engine's turn runs each one's checkpoint after that runtime's tasks.
+- **The script budget and the stop:** they apply to the runtime that is running, not to the page's. A stop of the page stops every runtime in it.
 - **Clock origin:** its own.
 - **Dialogs:** `alert`, `confirm` and `prompt` from a cross-origin frame do nothing (Chrome since 92).
 
@@ -51,7 +60,7 @@ A is what the same-origin code does today without checks: the frame tree shares 
 - **Anything else** throws a `SecurityError` `DOMException` of the **caller's** realm: get, set, delete, define, own keys beyond the list, `getOwnPropertyDescriptor`, prototype changes.
 - **Identity:** one remote window per frame per runtime, so `event.source === iframe.contentWindow`.
 
-**The same object after a navigation.** In Chrome `w = iframe.contentWindow` is still `iframe.contentWindow` after the frame navigates (measured, 148). Ours is not: each document is a new global object. A frame's window must become a stable proxy whose target changes, for same-origin frames too, because a frame often starts as a same-origin `about:blank` and becomes cross-origin. Boa keeps a realm's `globalThis` apart from its global object (`HostHooks::create_global_this`), so `window`, `self` and `contentWindow` can all be that proxy. This is slice 0; it touches every global lookup through `window`, so its cost is measured before it lands.
+**The same object after a navigation.** In Chrome `w = iframe.contentWindow` is still `iframe.contentWindow` after the frame navigates (measured, 148). Ours is not: each document is a new global object. A frame's window must become a stable proxy whose target changes, for same-origin frames too, because a frame often starts as a same-origin `about:blank` and becomes cross-origin. Boa keeps a realm's `globalThis` apart from its global object (`HostHooks::create_global_this`), so `window`, `self` and `contentWindow` can all be that proxy. The lazy web API traps are installed on the global object and are read both as bare names and through `window.`, so the proxy forwards to the same traps without a second install; a test covers it. This is slice 0; it touches every global lookup through `window`, so its cost is measured before it lands.
 
 ## 4. Messages
 
@@ -106,8 +115,9 @@ In this order. A refused document is replaced by an error document with an opaqu
 
 All documents still run in one process, on one thread, with the browser's own rights. Until there is a process sandbox:
 
-- **A memory-safety bug anywhere in the engine gives a hostile frame everything:** every origin's data in the page, saved cookies, and the user's files. That includes the JS engine, image and font decoders, media and GPU paths. Separate heaps are a boundary for correct code only. Rust makes such bugs rarer; `unsafe` code, C libraries and system decoders are still there.
+- **A memory-safety bug anywhere in the engine gives a hostile frame everything:** every origin's data in the page, saved cookies, and the user's files. That includes the JS engine, image and font decoders, media and GPU paths. Separate runtimes are a boundary for correct code only. Rust makes such bugs rarer; `unsafe` code, C libraries and system decoders are still there.
 - **Side channels (Spectre):** a frame that can time memory accesses can, in principle, read the whole process. `crossOriginIsolated` is always false. `SharedArrayBuffer` comes with Boa's built-ins, so slice 1 checks that pages do not have it (Chrome hides it from a page that is not isolated) and removes it if they do. Clamping `performance.now()` in cross-origin frames raises the cost of an attack and does not stop it.
+- **One collector for all runtimes on the thread:** there is no memory limit or accounting per origin. A frame that allocates heavily causes collections the page pays for, and script can see when a collection happens through `WeakRef` and `FinalizationRegistry`, in every runtime. That is a small side channel too.
 - **Denial of service:** an endless loop or a memory blow-up in an ad frame stops or crashes the tab. The script budget ends a loop, but the page waits for it.
 - **Clickjacking** of a site that sends neither `frame-ancestors` nor `X-Frame-Options`, as in every browser.
 
@@ -120,7 +130,7 @@ Each is its own PR with a red test first and Chrome 148 receipts. Everything sta
 | | Slice | Done when |
 |---|---|---|
 | 0 | A frame's window is a stable proxy (same-origin too) | identity holds across a navigation; the stress suites do not trend down |
-| 1 | Load and paint: own runtime, response checks (section 5, 1 to 4), `sandbox` flags, shield type | an embed is drawn; refused pages show the error document; an escape suite finds no way across |
+| 1 | Load and paint, in this order: the response checks as pure functions (`frame_policy.rs`), the shield type, then the runtime per origin and the load, with `sandbox` flags | an embed is drawn; refused pages show the error document; the check on values crossing the edge and the `thread_local!` table are in; an escape suite finds no way across |
 | 2 | Input, focus and scroll across the edge (reuses the same-origin routing) | the input receipts pass with the child on another origin |
 | 3 | `postMessage` and the remote window | message receipts pass; every member outside the list throws |
 | 4 | `SameSite` and partitioned third-party cookies; storage partitions | cookie matrix receipts for page, same-site frame, cross-site frame and nested frame |
