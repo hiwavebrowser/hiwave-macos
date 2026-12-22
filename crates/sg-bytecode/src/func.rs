@@ -1,0 +1,83 @@
+//! A compiled function.
+use crate::op::Op;
+use std::fmt;
+use std::rc::Rc;
+
+/// A constant. Numbers that fit `LoadInt` are not here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Const {
+    Double(f64),
+    /// UTF-16 code units; lone surrogates are allowed.
+    Str(Rc<[u16]>),
+}
+
+/// A protected range. When something throws at `start <= pc < end`, the exception goes to register `value` and
+/// control to `target`. Inner ranges come first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handler {
+    pub start: u32,
+    pub end: u32,
+    pub target: u32,
+    pub value: u8,
+}
+
+/// Where the instructions from `pc` on came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub pc: u32,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flags {
+    pub strict: bool,
+    /// Has no `this` of its own and cannot be constructed.
+    pub arrow: bool,
+}
+
+/// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Function {
+    pub name: String,
+    /// Parameters that get a register. Arguments past them are dropped.
+    pub params: u8,
+    /// The spec's `length`.
+    pub length: u16,
+    pub flags: Flags,
+    /// Registers instructions name, at most [`crate::NEAR`].
+    pub near: u16,
+    /// Registers only `LoadFar` and `StoreFar` name.
+    pub far: u16,
+    pub feedback: u16,
+    pub code: Vec<Op>,
+    pub consts: Vec<Const>,
+    pub functions: Vec<Rc<Function>>,
+    pub handlers: Vec<Handler>,
+    pub positions: Vec<Position>,
+}
+
+impl Function {
+    /// Registers a frame needs.
+    pub fn frame_size(&self) -> usize {
+        usize::from(self.near) + usize::from(self.far)
+    }
+
+    /// The source line and column of an instruction.
+    pub fn position(&self, pc: usize) -> Option<Position> {
+        let after = self.positions.partition_point(|p| p.pc as usize <= pc);
+        after.checked_sub(1).map(|i| self.positions[i])
+    }
+
+    /// The handler that takes an exception thrown at `pc`.
+    pub fn handler(&self, pc: usize) -> Option<Handler> {
+        self.handlers.iter().copied().find(|h| (h.start as usize..h.end as usize).contains(&pc))
+    }
+}
+
+/// The text form, without the nested functions.
+impl fmt::Display for Function {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        crate::text::write(self, f)
+    }
+}

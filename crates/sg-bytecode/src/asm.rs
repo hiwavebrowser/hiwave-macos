@@ -1,0 +1,165 @@
+//! Emitting code with labels.
+use crate::func::{Const, Function, Handler, Position};
+use crate::op::Op;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// A place in the code, bound once and jumped to from anywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Label(usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsmError {
+    /// A compare-and-branch reaches 32 767 instructions; compile again without them.
+    JumpTooFar,
+    /// A label was used and never bound.
+    Unbound,
+    /// More than 65 535 constants, functions or feedback slots, or 2^32 instructions.
+    TooLarge,
+}
+
+/// Builds one function's code and tables.
+#[derive(Default)]
+pub struct Assembler {
+    function: Function,
+    labels: Vec<Option<u32>>,
+    /// Jumps to patch: the instruction and its label.
+    jumps: Vec<(usize, Label)>,
+    handlers: Vec<(Label, Label, Label, u8)>,
+    strings: HashMap<Rc<[u16]>, u16>,
+    doubles: HashMap<u64, u16>,
+}
+
+fn index(len: usize) -> Result<u16, AsmError> {
+    u16::try_from(len).map_err(|_| AsmError::TooLarge)
+}
+
+impl Assembler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The next instruction's index.
+    pub fn pc(&self) -> usize {
+        self.function.code.len()
+    }
+
+    pub fn label(&mut self) -> Label {
+        self.labels.push(None);
+        Label(self.labels.len() - 1)
+    }
+
+    /// Binds `label` to the next instruction. Panics if it is bound.
+    pub fn bind(&mut self, label: Label) {
+        let slot = &mut self.labels[label.0];
+        assert!(slot.is_none(), "label bound twice");
+        *slot = Some(self.function.code.len() as u32);
+    }
+
+    pub fn emit(&mut self, op: Op) {
+        self.function.code.push(op);
+    }
+
+    /// Emits a jump whose target field is replaced by where `label` ends up.
+    pub fn jump(&mut self, op: Op, label: Label) {
+        assert!(op.target(0).is_some(), "{} is not a jump", op.name());
+        self.jumps.push((self.pc(), label));
+        self.emit(op);
+    }
+
+    pub fn feedback(&mut self) -> Result<u16, AsmError> {
+        let slot = self.function.feedback;
+        self.function.feedback = slot.checked_add(1).ok_or(AsmError::TooLarge)?;
+        Ok(slot)
+    }
+
+    pub fn string(&mut self, s: &[u16]) -> Result<u16, AsmError> {
+        if let Some(&k) = self.strings.get(s) {
+            return Ok(k);
+        }
+        let k = index(self.function.consts.len())?;
+        let s: Rc<[u16]> = s.into();
+        self.function.consts.push(Const::Str(s.clone()));
+        self.strings.insert(s, k);
+        Ok(k)
+    }
+
+    pub fn double(&mut self, d: f64) -> Result<u16, AsmError> {
+        if let Some(&k) = self.doubles.get(&d.to_bits()) {
+            return Ok(k);
+        }
+        let k = index(self.function.consts.len())?;
+        self.function.consts.push(Const::Double(d));
+        self.doubles.insert(d.to_bits(), k);
+        Ok(k)
+    }
+
+    pub fn function(&mut self, f: Rc<Function>) -> Result<u16, AsmError> {
+        let k = index(self.function.functions.len())?;
+        self.function.functions.push(f);
+        Ok(k)
+    }
+
+    /// Protects `start..end`. Call for inner ranges first.
+    pub fn handler(&mut self, start: Label, end: Label, target: Label, value: u8) {
+        self.handlers.push((start, end, target, value));
+    }
+
+    /// The instructions from here on come from this place in the source.
+    pub fn position(&mut self, line: u32, column: u32) {
+        let pc = self.pc() as u32;
+        let positions = &mut self.function.positions;
+        match positions.last_mut() {
+            Some(last) if (last.line, last.column) == (line, column) => {}
+            Some(last) if last.pc == pc => (last.line, last.column) = (line, column),
+            _ => positions.push(Position { pc, line, column }),
+        }
+    }
+
+    fn at(&self, label: Label) -> Result<u32, AsmError> {
+        self.labels[label.0].ok_or(AsmError::Unbound)
+    }
+
+    /// Patches every jump. The caller fills in the name, parameters, flags and register counts.
+    pub fn finish(mut self) -> Result<Function, AsmError> {
+        u32::try_from(self.function.code.len()).map_err(|_| AsmError::TooLarge)?;
+        for (pc, label) in std::mem::take(&mut self.jumps) {
+            let target = self.at(label)?;
+            let rel = i16::try_from(i64::from(target) - pc as i64 - 1);
+            patch(&mut self.function.code[pc], target, rel.map_err(|_| AsmError::JumpTooFar))?;
+        }
+        for (start, end, target, value) in std::mem::take(&mut self.handlers) {
+            let handler = Handler { start: self.at(start)?, end: self.at(end)?, target: self.at(target)?, value };
+            if handler.start < handler.end {
+                self.function.handlers.push(handler);
+            }
+        }
+        Ok(self.function)
+    }
+}
+
+fn patch(op: &mut Op, target: u32, rel: Result<i16, AsmError>) -> Result<(), AsmError> {
+    match op {
+        Op::Jump { to }
+        | Op::Loop { to }
+        | Op::JumpTrue { to, .. }
+        | Op::JumpFalse { to, .. }
+        | Op::JumpNullish { to, .. }
+        | Op::JumpNotNullish { to, .. }
+        | Op::JumpNotUndefined { to, .. } => *to = target,
+        Op::JumpEq { to, .. }
+        | Op::JumpNe { to, .. }
+        | Op::JumpStrictEq { to, .. }
+        | Op::JumpStrictNe { to, .. }
+        | Op::JumpLt { to, .. }
+        | Op::JumpLe { to, .. }
+        | Op::JumpGt { to, .. }
+        | Op::JumpGe { to, .. }
+        | Op::JumpNotLt { to, .. }
+        | Op::JumpNotLe { to, .. }
+        | Op::JumpNotGt { to, .. }
+        | Op::JumpNotGe { to, .. } => *to = rel?,
+        _ => unreachable!("only jumps are recorded"),
+    }
+    Ok(())
+}
