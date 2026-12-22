@@ -543,31 +543,57 @@
     // declaration (its Proxy's has / getOwnPropertyDescriptor / ownKeys traps, `styleTraps`), listed
     // camel- or webkit-cased; only `cssFloat` is on the prototype. Built on first use, not per realm.
     var PARSED_CSS = null, STYLE_NAMES = null, STYLE_OWN = null;
+    // Built on a page's first style access, so with character loops and built-ins taken at startup: a
+    // regex here would overwrite the page's RegExp.$1, and a page may have replaced split or sort.
     function styleTables() {
         if (STYLE_NAMES !== null) return;
-        var parsed = objCreate(null), names = objCreate(null), own = [], list = PARSED_LIST.split(' '), i, d, camel;
-        for (i = 0; i < list.length; i++) {
-            d = list[i];
+        var parsed = objCreate(null), names = objCreate(null), own = [], n = 0, i = 0, j, c, d, camel, up;
+        while (i < PARSED_LIST.length) {
+            j = i;
+            while (j < PARSED_LIST.length && strCode(PARSED_LIST, j) !== 32) j++;
+            d = ''; camel = ''; up = false;
+            for (; i < j; i++) {
+                c = strCode(PARSED_LIST, i);
+                d += fromCode(c);
+                if (c === 45) { up = true; continue; }                  // '-'
+                camel += fromCode(up && c >= 97 && c <= 122 ? c - 32 : c);
+                up = false;
+            }
+            i = j + 1;
             parsed[d] = true;
-            camel = d.replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); });
-            names[camel] = d;   // `-webkit-x` gives `WebkitX`
-            if (d.indexOf('-webkit-') === 0) names[camel = 'w' + camel.slice(1)] = d;
-            if (d.indexOf('-') >= 0) names[d] = d;
-            own.push(camel);
+            names[camel] = d;                                           // `-webkit-x` gives `WebkitX`
+            if (strCode(d, 0) === 45) names[camel = 'w' + stripFirst(camel)] = d;   // and `webkitX`
+            if (camel !== d) names[d] = d;
+            insertSorted(own, n++, camel);
         }
         if (parsed['float']) names.cssFloat = 'float';
-        own.sort();
         PARSED_CSS = parsed; STYLE_OWN = own; STYLE_NAMES = names;
     }
+    function stripFirst(t) { var out = '', i; for (i = 1; i < t.length; i++) out += fromCode(strCode(t, i)); return out; }
+    function insertSorted(list, n, v) { var i = n; while (i > 0 && list[i - 1] > v) { list[i] = list[i - 1]; i--; } list[i] = v; }
     __rk.parsedCssProperty = function (name) { styleTables(); return PARSED_CSS[name] === true; };
     // The tables have no prototype, so a plain read is safe from a polluted Object.prototype.
     function styleNameOf(p) { var d = STYLE_NAMES[p]; return d === undefined ? null : d; }
     // A listed name the page has not taken over on the target: it goes to the declaration even when a
     // patched prototype answers `in` for it (R1: a data property there turned writes into a define).
     function styleNamed(t, p) { return STYLE_NAMES[p] !== undefined && p !== 'cssFloat' && !ownKey(t, p); }
+    // A canonical array index (`0`, `12`; not `01`), or -1. No regex: see styleTables.
     function styleIndex(p) {
-        var c0 = strCode(p, 0);
-        return c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p) ? +p : -1;
+        var n = p.length, c = strCode(p, 0), i, v;
+        if (!(c >= 48 && c <= 57) || (c === 48 && n > 1) || n > 9) return -1;
+        for (v = 0, i = 0; i < n; i++) {
+            c = strCode(p, i);
+            if (c < 48 || c > 57) return -1;
+            v = v * 10 + (c - 48);
+        }
+        return v;
+    }
+    // A property descriptor with no prototype, so a page's Object.prototype.get cannot join it.
+    function dataDesc(value, writable) {
+        var d = objCreate(null); d.value = value; d.writable = writable; d.enumerable = true; d.configurable = true; return d;
+    }
+    function getDesc(get) {
+        var d = objCreate(null); d.get = get; d.set = undefined; d.enumerable = true; d.configurable = true; return d;
     }
     // `in`, hasOwnProperty, Object.keys and for...in on a declaration's Proxy: its indexes below
     // `length`, then the property names (`cssFloat` is the prototype's), then the target's own keys.
@@ -590,20 +616,20 @@
             var own = ownDesc(t, p);
             if (own !== undefined || typeof p !== 'string' || !isExtensible(t)) return own;
             if (p !== 'cssFloat' && styleNameOf(p) !== null) {
-                if (lazy) return { get: function () { return handler.get(t, p, t); }, set: undefined, enumerable: true, configurable: true };
-                return { value: handler.get(t, p, t), writable: true, enumerable: true, configurable: true };
+                return lazy ? getDesc(function () { return handler.get(t, p, t); }) : dataDesc(handler.get(t, p, t), true);
             }
             var i = styleIndex(p);
-            if (i >= 0 && i < len(t)) return { value: item(t, i), writable: false, enumerable: true, configurable: true };
+            if (i >= 0 && i < len(t)) return dataDesc(item(t, i), false);
             return undefined;
         };
         handler.ownKeys = function (t) {
             var mine = ownKeysOf(t);
             if (!isExtensible(t)) return mine;
-            var keys = [], n = len(t), i, k;
-            for (i = 0; i < n; i++) if (!ownKey(t, k = String(i))) keys.push(k);
-            for (i = 0; i < STYLE_OWN.length; i++) if (!ownKey(t, k = STYLE_OWN[i])) keys.push(k);
-            return keys.concat(mine);
+            var keys = [], m = 0, n = len(t), i, k;
+            for (i = 0; i < n; i++) if (!ownKey(t, k = '' + i)) keys[m++] = k;
+            for (i = 0; i < STYLE_OWN.length; i++) if (!ownKey(t, k = STYLE_OWN[i])) keys[m++] = k;
+            for (i = 0; i < mine.length; i++) keys[m++] = mine[i];
+            return keys;
         };
         return handler;
     }

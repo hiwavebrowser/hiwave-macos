@@ -191,6 +191,39 @@ fn css_supports_takes_env_and_var_and_refuses_constant() {
     assert_eq!(answer(&page, js), "true,true,true,true,true,true,false,true,false");
 }
 
+/// R1: the name tables are built on a page's first style access, so building them (and `in`, index
+/// tests, key lists) must leave the page's `RegExp.$1` alone: `if (/(\d+)/.test(x)) el.style.left =
+/// RegExp.$1 + 'px'` would otherwise write `px` once per page.
+#[test]
+fn the_first_style_access_keeps_the_pages_regexp_match() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var el = document.getElementById('d'); /(\\d+)/.test('x42'); \
+              var s = el.style, a = ['transform' in s, '0' in s, '5' in s, s.hasOwnProperty('1'), \
+                                     Object.keys(s).length > 200, s.hasOwnProperty('zIndex')].join('/'); \
+              s.left = RegExp.$1 + 'px'; [a, RegExp.$1, el.style.left].join()";
+    assert_eq!(answer(&page, js), "true/true/false/true/true/true,42,42px");
+}
+
+/// R1: the first style access calls no built-in a page can replace (split, replace, sort, push, ...),
+/// and the descriptors the traps report take no inherited `get` from a polluted Object.prototype.
+/// (Polluting `get` before the first access breaks `styleFor`'s own defineProperty: listed, not here.)
+#[test]
+fn the_name_tables_call_nothing_a_page_replaced() {
+    let page = cases()["page"].as_str().unwrap().to_string();
+    let js = "var ran = []; function spy(name) { return function () { ran.push(name); throw new Error(name); }; } \
+              var keep = Array.prototype.push; \
+              [[String.prototype, 'split'], [String.prototype, 'replace'], [String.prototype, 'indexOf'], \
+               [String.prototype, 'slice'], [String.prototype, 'toUpperCase'], [Array.prototype, 'sort'], \
+               [Array.prototype, 'concat']].forEach(function (b) { b[0][b[1]] = spy(b[1]); }); \
+              Array.prototype.push = function () { if (this !== ran) ran[ran.length] = 'push'; return keep.apply(this, arguments); }; \
+              var s = document.getElementById('d').style; \
+              Object.defineProperty(Object.prototype, 'get', { get: function () { ran[ran.length] = 'proto.get'; }, configurable: true }); \
+              var out = ['transform' in s, s.hasOwnProperty('backgroundColor'), \
+                Object.keys(s).indexOf('zIndex') >= 0, typeof Object.getOwnPropertyDescriptor(s, 'color').value].join('/'); \
+              delete Object.prototype.get; Array.prototype.push = keep; out + '|' + ran.join()";
+    assert_eq!(answer(&page, js), "true/true/true/string|");
+}
+
 /// Opcodes one execution of `op` costs, net of the empty loop.
 fn per_op(op: &str) -> f64 {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
