@@ -24,3 +24,10 @@ config or tool error, or live-site variance.
 | UI-page board | 0 | 1 | 2.5 | **nightly only** (tip gate, 22:30) since 2026-12-21 | `nightly_checks = true` runs it in a batch |
 | real window, full set | 0 | 1 | 9 a pass | **nightly only** (02:00, two passes) since 2026-12-21 | `rw_set = "full"` runs it in a batch |
 | RS-PAIR, live and replay | 0 | 9 | 18 | **report-only** since 2026-12-21 | next review: retire it if the nightly 100 sites cover it |
+
+## Lane jobs held during a gate
+
+Lane jobs wait for a whole gate, about 47 min. About 22 of those need it: the engine headless suite with the captures
+beside it (19; gate 256 went red there when a lane job overlapped) and the real window (2-3). Releasing the lanes for
+the other suites and builds would free up to 18 min a gate. Not built (2026-12-21): at one or two gates a day it does
+not pay for the added complexity.
