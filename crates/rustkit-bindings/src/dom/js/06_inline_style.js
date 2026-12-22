@@ -517,7 +517,7 @@
      'border-top-left-radius border-top-right-radius border-top-style border-top-width border-width ' +
      'bottom box-shadow box-sizing clear clip clip-path color column-count column-gap contain container ' +
      'container-name container-type content cursor display filter flex flex-basis flex-direction ' +
-     'flex-grow flex-shrink flex-wrap float font font-family font-size font-smooth font-style font-weight ' +
+     'flex-grow flex-shrink flex-wrap float font font-family font-size font-style font-weight ' +
      'gap grid-area grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end ' +
      'grid-column-start grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
      'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +

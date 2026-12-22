@@ -1,1354 +1,2293 @@
 {
  "about": "STYLE-IN: what `in` and the related forms answer for CSS property names on element.style, getComputedStyle(), a rule's .style and CSSStyleDeclaration.prototype, in the pinned Chromium (style_in_log.mjs --write) and in the engine (rustkit-bindings style_in_tests). A CSS property the engine does not parse is a gap the test allows: claiming it would be a faked API.",
  "page": "<!DOCTYPE html><html><head><title>T</title><style id=\"st\">.r { color: red; --y: 2 }</style></head><body><div id=\"d\" class=\"r\" style=\"color: blue; --x: 1\"></div></body></html>",
- "chrome": null,
+ "chrome": "148.0.7778.216",
  "cases": [
   {
    "name": "transform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in s)",
+   "chrome": "true"
   },
   {
    "name": "webkitTransform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "webkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in s)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "WebkitTransform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "WebkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in s)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "-webkit-transform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "-webkit-transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in s)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "backgroundColor in inline",
    "kind": "in",
    "target": "inline",
    "prop": "backgroundColor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in s)",
+   "chrome": "true"
   },
   {
    "name": "background-color in inline",
    "kind": "in",
    "target": "inline",
    "prop": "background-color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in s)",
+   "chrome": "true"
   },
   {
    "name": "cssFloat in inline",
    "kind": "in",
    "target": "inline",
    "prop": "cssFloat",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in s)",
+   "chrome": "true"
   },
   {
    "name": "float in inline",
    "kind": "in",
    "target": "inline",
    "prop": "float",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in s)",
+   "chrome": "true"
   },
   {
    "name": "zIndex in inline",
    "kind": "in",
    "target": "inline",
    "prop": "zIndex",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in s)",
+   "chrome": "true"
   },
   {
    "name": "z-index in inline",
    "kind": "in",
    "target": "inline",
    "prop": "z-index",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in s)",
+   "chrome": "true"
   },
   {
    "name": "color in inline",
    "kind": "in",
    "target": "inline",
    "prop": "color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in s)",
+   "chrome": "true"
   },
   {
    "name": "Color in inline",
    "kind": "in",
    "target": "inline",
    "prop": "Color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in s)",
+   "chrome": "false"
   },
   {
    "name": "COLOR in inline",
    "kind": "in",
    "target": "inline",
    "prop": "COLOR",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in s)",
+   "chrome": "false"
   },
   {
    "name": "gridTemplateColumns in inline",
    "kind": "in",
    "target": "inline",
    "prop": "gridTemplateColumns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in s)",
+   "chrome": "true"
   },
   {
    "name": "grid-template-columns in inline",
    "kind": "in",
    "target": "inline",
    "prop": "grid-template-columns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in s)",
+   "chrome": "true"
   },
   {
    "name": "appearance in inline",
    "kind": "in",
    "target": "inline",
    "prop": "appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in s)",
+   "chrome": "true"
   },
   {
    "name": "webkitAppearance in inline",
    "kind": "in",
    "target": "inline",
    "prop": "webkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in s)",
+   "chrome": "true"
   },
   {
    "name": "WebkitAppearance in inline",
    "kind": "in",
    "target": "inline",
    "prop": "WebkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in s)",
+   "chrome": "true"
   },
   {
    "name": "-webkit-appearance in inline",
    "kind": "in",
    "target": "inline",
    "prop": "-webkit-appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in s)",
+   "chrome": "true"
   },
   {
    "name": "webkitLineClamp in inline",
    "kind": "in",
    "target": "inline",
    "prop": "webkitLineClamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in s)",
+   "chrome": "true"
   },
   {
    "name": "-webkit-line-clamp in inline",
    "kind": "in",
    "target": "inline",
    "prop": "-webkit-line-clamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in s)",
+   "chrome": "true"
   },
   {
    "name": "perspective in inline",
    "kind": "in",
    "target": "inline",
    "prop": "perspective",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in s)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse or draw",
+   "engine": "false"
   },
   {
    "name": "OTransform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "OTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in s)",
+   "chrome": "false"
   },
   {
    "name": "MozTransform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "MozTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in s)",
+   "chrome": "false"
   },
   {
    "name": "msTransform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "msTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in s)",
+   "chrome": "false"
   },
   {
    "name": "MsTransform in inline",
    "kind": "in",
    "target": "inline",
    "prop": "MsTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in s)",
+   "chrome": "false"
   },
   {
    "name": "webkitBackgroundClip in inline",
    "kind": "in",
    "target": "inline",
    "prop": "webkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in s)",
+   "chrome": "true"
   },
   {
    "name": "WebkitBackgroundClip in inline",
    "kind": "in",
    "target": "inline",
    "prop": "WebkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in s)",
+   "chrome": "true"
   },
   {
    "name": "getPropertyValue in inline",
    "kind": "in",
    "target": "inline",
    "prop": "getPropertyValue",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in s)",
+   "chrome": "true"
   },
   {
    "name": "setProperty in inline",
    "kind": "in",
    "target": "inline",
    "prop": "setProperty",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in s)",
+   "chrome": "true"
   },
   {
    "name": "item in inline",
    "kind": "in",
    "target": "inline",
    "prop": "item",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in s)",
+   "chrome": "true"
   },
   {
    "name": "cssText in inline",
    "kind": "in",
    "target": "inline",
    "prop": "cssText",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in s)",
+   "chrome": "true"
   },
   {
    "name": "length in inline",
    "kind": "in",
    "target": "inline",
    "prop": "length",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in s)",
+   "chrome": "true"
   },
   {
    "name": "parentRule in inline",
    "kind": "in",
    "target": "inline",
    "prop": "parentRule",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in s)",
+   "chrome": "true"
   },
   {
    "name": "constructor in inline",
    "kind": "in",
    "target": "inline",
    "prop": "constructor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in s)",
+   "chrome": "true"
   },
   {
    "name": "0 in inline",
    "kind": "in",
    "target": "inline",
    "prop": "0",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in s)",
+   "chrome": "true"
   },
   {
    "name": "1 in inline",
    "kind": "in",
    "target": "inline",
    "prop": "1",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in s)",
+   "chrome": "true"
   },
   {
    "name": "2 in inline",
    "kind": "in",
    "target": "inline",
    "prop": "2",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in s)",
+   "chrome": "false"
   },
   {
    "name": "--x in inline",
    "kind": "in",
    "target": "inline",
    "prop": "--x",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in s)",
+   "chrome": "false"
   },
   {
    "name": "--y in inline",
    "kind": "in",
    "target": "inline",
    "prop": "--y",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in s)",
+   "chrome": "false"
   },
   {
    "name": "foo in inline",
    "kind": "in",
    "target": "inline",
    "prop": "foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in s)",
+   "chrome": "false"
   },
   {
    "name": "fooBar in inline",
    "kind": "in",
    "target": "inline",
    "prop": "fooBar",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in s)",
+   "chrome": "false"
   },
   {
    "name": "webkitFoo in inline",
    "kind": "in",
    "target": "inline",
    "prop": "webkitFoo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in s)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-foo in inline",
    "kind": "in",
    "target": "inline",
    "prop": "-webkit-foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in s)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in s)",
+   "chrome": "false"
   },
   {
    "name": "transform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in c)",
+   "chrome": "true"
   },
   {
    "name": "webkitTransform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "webkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in c)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "WebkitTransform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "WebkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in c)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "-webkit-transform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "-webkit-transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in c)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "backgroundColor in computed",
    "kind": "in",
    "target": "computed",
    "prop": "backgroundColor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in c)",
+   "chrome": "true"
   },
   {
    "name": "background-color in computed",
    "kind": "in",
    "target": "computed",
    "prop": "background-color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in c)",
+   "chrome": "true"
   },
   {
    "name": "cssFloat in computed",
    "kind": "in",
    "target": "computed",
    "prop": "cssFloat",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in c)",
+   "chrome": "true"
   },
   {
    "name": "float in computed",
    "kind": "in",
    "target": "computed",
    "prop": "float",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in c)",
+   "chrome": "true"
   },
   {
    "name": "zIndex in computed",
    "kind": "in",
    "target": "computed",
    "prop": "zIndex",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in c)",
+   "chrome": "true"
   },
   {
    "name": "z-index in computed",
    "kind": "in",
    "target": "computed",
    "prop": "z-index",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in c)",
+   "chrome": "true"
   },
   {
    "name": "color in computed",
    "kind": "in",
    "target": "computed",
    "prop": "color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in c)",
+   "chrome": "true"
   },
   {
    "name": "Color in computed",
    "kind": "in",
    "target": "computed",
    "prop": "Color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in c)",
+   "chrome": "false"
   },
   {
    "name": "COLOR in computed",
    "kind": "in",
    "target": "computed",
    "prop": "COLOR",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in c)",
+   "chrome": "false"
   },
   {
    "name": "gridTemplateColumns in computed",
    "kind": "in",
    "target": "computed",
    "prop": "gridTemplateColumns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in c)",
+   "chrome": "true"
   },
   {
    "name": "grid-template-columns in computed",
    "kind": "in",
    "target": "computed",
    "prop": "grid-template-columns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in c)",
+   "chrome": "true"
   },
   {
    "name": "appearance in computed",
    "kind": "in",
    "target": "computed",
    "prop": "appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in c)",
+   "chrome": "true"
   },
   {
    "name": "webkitAppearance in computed",
    "kind": "in",
    "target": "computed",
    "prop": "webkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in c)",
+   "chrome": "true"
   },
   {
    "name": "WebkitAppearance in computed",
    "kind": "in",
    "target": "computed",
    "prop": "WebkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in c)",
+   "chrome": "true"
   },
   {
    "name": "-webkit-appearance in computed",
    "kind": "in",
    "target": "computed",
    "prop": "-webkit-appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in c)",
+   "chrome": "true"
   },
   {
    "name": "webkitLineClamp in computed",
    "kind": "in",
    "target": "computed",
    "prop": "webkitLineClamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in c)",
+   "chrome": "true"
   },
   {
    "name": "-webkit-line-clamp in computed",
    "kind": "in",
    "target": "computed",
    "prop": "-webkit-line-clamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in c)",
+   "chrome": "true"
   },
   {
    "name": "perspective in computed",
    "kind": "in",
    "target": "computed",
    "prop": "perspective",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in c)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse or draw",
+   "engine": "false"
   },
   {
    "name": "OTransform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "OTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in c)",
+   "chrome": "false"
   },
   {
    "name": "MozTransform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "MozTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in c)",
+   "chrome": "false"
   },
   {
    "name": "msTransform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "msTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in c)",
+   "chrome": "false"
   },
   {
    "name": "MsTransform in computed",
    "kind": "in",
    "target": "computed",
    "prop": "MsTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in c)",
+   "chrome": "false"
   },
   {
    "name": "webkitBackgroundClip in computed",
    "kind": "in",
    "target": "computed",
    "prop": "webkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in c)",
+   "chrome": "true"
   },
   {
    "name": "WebkitBackgroundClip in computed",
    "kind": "in",
    "target": "computed",
    "prop": "WebkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in c)",
+   "chrome": "true"
   },
   {
    "name": "getPropertyValue in computed",
    "kind": "in",
    "target": "computed",
    "prop": "getPropertyValue",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in c)",
+   "chrome": "true"
   },
   {
    "name": "setProperty in computed",
    "kind": "in",
    "target": "computed",
    "prop": "setProperty",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in c)",
+   "chrome": "true"
   },
   {
    "name": "item in computed",
    "kind": "in",
    "target": "computed",
    "prop": "item",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in c)",
+   "chrome": "true"
   },
   {
    "name": "cssText in computed",
    "kind": "in",
    "target": "computed",
    "prop": "cssText",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in c)",
+   "chrome": "true"
   },
   {
    "name": "length in computed",
    "kind": "in",
    "target": "computed",
    "prop": "length",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in c)",
+   "chrome": "true"
   },
   {
    "name": "parentRule in computed",
    "kind": "in",
    "target": "computed",
    "prop": "parentRule",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in c)",
+   "chrome": "true"
   },
   {
    "name": "constructor in computed",
    "kind": "in",
    "target": "computed",
    "prop": "constructor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in c)",
+   "chrome": "true"
   },
   {
    "name": "0 in computed",
    "kind": "in",
    "target": "computed",
    "prop": "0",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in c)",
+   "chrome": "true"
   },
   {
    "name": "1 in computed",
    "kind": "in",
    "target": "computed",
    "prop": "1",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in c)",
+   "chrome": "true"
   },
   {
    "name": "2 in computed",
    "kind": "in",
    "target": "computed",
    "prop": "2",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in c)",
+   "chrome": "true"
   },
   {
    "name": "--x in computed",
    "kind": "in",
    "target": "computed",
    "prop": "--x",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in c)",
+   "chrome": "false"
   },
   {
    "name": "--y in computed",
    "kind": "in",
    "target": "computed",
    "prop": "--y",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in c)",
+   "chrome": "false"
   },
   {
    "name": "foo in computed",
    "kind": "in",
    "target": "computed",
    "prop": "foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in c)",
+   "chrome": "false"
   },
   {
    "name": "fooBar in computed",
    "kind": "in",
    "target": "computed",
    "prop": "fooBar",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in c)",
+   "chrome": "false"
   },
   {
    "name": "webkitFoo in computed",
    "kind": "in",
    "target": "computed",
    "prop": "webkitFoo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in c)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-foo in computed",
    "kind": "in",
    "target": "computed",
    "prop": "-webkit-foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in c)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in c)",
+   "chrome": "false"
   },
   {
    "name": "transform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in r)",
+   "chrome": "true"
   },
   {
    "name": "webkitTransform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "webkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in r)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "WebkitTransform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "WebkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in r)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "-webkit-transform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "-webkit-transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in r)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse",
+   "engine": "false"
   },
   {
    "name": "backgroundColor in rule",
    "kind": "in",
    "target": "rule",
    "prop": "backgroundColor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in r)",
+   "chrome": "true"
   },
   {
    "name": "background-color in rule",
    "kind": "in",
    "target": "rule",
    "prop": "background-color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in r)",
+   "chrome": "true"
   },
   {
    "name": "cssFloat in rule",
    "kind": "in",
    "target": "rule",
    "prop": "cssFloat",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in r)",
+   "chrome": "true"
   },
   {
    "name": "float in rule",
    "kind": "in",
    "target": "rule",
    "prop": "float",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in r)",
+   "chrome": "true"
   },
   {
    "name": "zIndex in rule",
    "kind": "in",
    "target": "rule",
    "prop": "zIndex",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in r)",
+   "chrome": "true"
   },
   {
    "name": "z-index in rule",
    "kind": "in",
    "target": "rule",
    "prop": "z-index",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in r)",
+   "chrome": "true"
   },
   {
    "name": "color in rule",
    "kind": "in",
    "target": "rule",
    "prop": "color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in r)",
+   "chrome": "true"
   },
   {
    "name": "Color in rule",
    "kind": "in",
    "target": "rule",
    "prop": "Color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in r)",
+   "chrome": "false"
   },
   {
    "name": "COLOR in rule",
    "kind": "in",
    "target": "rule",
    "prop": "COLOR",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in r)",
+   "chrome": "false"
   },
   {
    "name": "gridTemplateColumns in rule",
    "kind": "in",
    "target": "rule",
    "prop": "gridTemplateColumns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in r)",
+   "chrome": "true"
   },
   {
    "name": "grid-template-columns in rule",
    "kind": "in",
    "target": "rule",
    "prop": "grid-template-columns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in r)",
+   "chrome": "true"
   },
   {
    "name": "appearance in rule",
    "kind": "in",
    "target": "rule",
    "prop": "appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in r)",
+   "chrome": "true"
   },
   {
    "name": "webkitAppearance in rule",
    "kind": "in",
    "target": "rule",
    "prop": "webkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in r)",
+   "chrome": "true"
   },
   {
    "name": "WebkitAppearance in rule",
    "kind": "in",
    "target": "rule",
    "prop": "WebkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in r)",
+   "chrome": "true"
   },
   {
    "name": "-webkit-appearance in rule",
    "kind": "in",
    "target": "rule",
    "prop": "-webkit-appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in r)",
+   "chrome": "true"
   },
   {
    "name": "webkitLineClamp in rule",
    "kind": "in",
    "target": "rule",
    "prop": "webkitLineClamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in r)",
+   "chrome": "true"
   },
   {
    "name": "-webkit-line-clamp in rule",
    "kind": "in",
    "target": "rule",
    "prop": "-webkit-line-clamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in r)",
+   "chrome": "true"
   },
   {
    "name": "perspective in rule",
    "kind": "in",
    "target": "rule",
    "prop": "perspective",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in r)",
+   "chrome": "true",
+   "gap": "a CSS property the engine does not parse or draw",
+   "engine": "false"
   },
   {
    "name": "OTransform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "OTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in r)",
+   "chrome": "false"
   },
   {
    "name": "MozTransform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "MozTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in r)",
+   "chrome": "false"
   },
   {
    "name": "msTransform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "msTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in r)",
+   "chrome": "false"
   },
   {
    "name": "MsTransform in rule",
    "kind": "in",
    "target": "rule",
    "prop": "MsTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in r)",
+   "chrome": "false"
   },
   {
    "name": "webkitBackgroundClip in rule",
    "kind": "in",
    "target": "rule",
    "prop": "webkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in r)",
+   "chrome": "true"
   },
   {
    "name": "WebkitBackgroundClip in rule",
    "kind": "in",
    "target": "rule",
    "prop": "WebkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in r)",
+   "chrome": "true"
   },
   {
    "name": "getPropertyValue in rule",
    "kind": "in",
    "target": "rule",
    "prop": "getPropertyValue",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in r)",
+   "chrome": "true"
   },
   {
    "name": "setProperty in rule",
    "kind": "in",
    "target": "rule",
    "prop": "setProperty",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in r)",
+   "chrome": "true"
   },
   {
    "name": "item in rule",
    "kind": "in",
    "target": "rule",
    "prop": "item",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in r)",
+   "chrome": "true"
   },
   {
    "name": "cssText in rule",
    "kind": "in",
    "target": "rule",
    "prop": "cssText",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in r)",
+   "chrome": "true"
   },
   {
    "name": "length in rule",
    "kind": "in",
    "target": "rule",
    "prop": "length",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in r)",
+   "chrome": "true"
   },
   {
    "name": "parentRule in rule",
    "kind": "in",
    "target": "rule",
    "prop": "parentRule",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in r)",
+   "chrome": "true"
   },
   {
    "name": "constructor in rule",
    "kind": "in",
    "target": "rule",
    "prop": "constructor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in r)",
+   "chrome": "true"
   },
   {
    "name": "0 in rule",
    "kind": "in",
    "target": "rule",
    "prop": "0",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in r)",
+   "chrome": "true"
   },
   {
    "name": "1 in rule",
    "kind": "in",
    "target": "rule",
    "prop": "1",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in r)",
+   "chrome": "true"
   },
   {
    "name": "2 in rule",
    "kind": "in",
    "target": "rule",
    "prop": "2",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in r)",
+   "chrome": "false"
   },
   {
    "name": "--x in rule",
    "kind": "in",
    "target": "rule",
    "prop": "--x",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in r)",
+   "chrome": "false"
   },
   {
    "name": "--y in rule",
    "kind": "in",
    "target": "rule",
    "prop": "--y",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in r)",
+   "chrome": "false"
   },
   {
    "name": "foo in rule",
    "kind": "in",
    "target": "rule",
    "prop": "foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in r)",
+   "chrome": "false"
   },
   {
    "name": "fooBar in rule",
    "kind": "in",
    "target": "rule",
    "prop": "fooBar",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in r)",
+   "chrome": "false"
   },
   {
    "name": "webkitFoo in rule",
    "kind": "in",
    "target": "rule",
    "prop": "webkitFoo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in r)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-foo in rule",
    "kind": "in",
    "target": "rule",
    "prop": "-webkit-foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in r)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in r)",
+   "chrome": "false"
   },
   {
    "name": "transform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"transform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "webkitTransform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "webkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitTransform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "WebkitTransform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "WebkitTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitTransform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-transform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "-webkit-transform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-transform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "backgroundColor in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "backgroundColor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"backgroundColor\" in P)",
+   "chrome": "false"
   },
   {
    "name": "background-color in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "background-color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"background-color\" in P)",
+   "chrome": "false"
   },
   {
    "name": "cssFloat in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "cssFloat",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssFloat\" in P)",
+   "chrome": "true"
   },
   {
    "name": "float in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "float",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"float\" in P)",
+   "chrome": "false"
   },
   {
    "name": "zIndex in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "zIndex",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"zIndex\" in P)",
+   "chrome": "false"
   },
   {
    "name": "z-index in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "z-index",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"z-index\" in P)",
+   "chrome": "false"
   },
   {
    "name": "color in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"color\" in P)",
+   "chrome": "false"
   },
   {
    "name": "Color in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "Color",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"Color\" in P)",
+   "chrome": "false"
   },
   {
    "name": "COLOR in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "COLOR",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"COLOR\" in P)",
+   "chrome": "false"
   },
   {
    "name": "gridTemplateColumns in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "gridTemplateColumns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"gridTemplateColumns\" in P)",
+   "chrome": "false"
   },
   {
    "name": "grid-template-columns in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "grid-template-columns",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"grid-template-columns\" in P)",
+   "chrome": "false"
   },
   {
    "name": "appearance in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"appearance\" in P)",
+   "chrome": "false"
   },
   {
    "name": "webkitAppearance in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "webkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitAppearance\" in P)",
+   "chrome": "false"
   },
   {
    "name": "WebkitAppearance in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "WebkitAppearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitAppearance\" in P)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-appearance in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "-webkit-appearance",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-appearance\" in P)",
+   "chrome": "false"
   },
   {
    "name": "webkitLineClamp in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "webkitLineClamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitLineClamp\" in P)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-line-clamp in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "-webkit-line-clamp",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-line-clamp\" in P)",
+   "chrome": "false"
   },
   {
    "name": "perspective in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "perspective",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"perspective\" in P)",
+   "chrome": "false"
   },
   {
    "name": "OTransform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "OTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"OTransform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "MozTransform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "MozTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MozTransform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "msTransform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "msTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"msTransform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "MsTransform in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "MsTransform",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"MsTransform\" in P)",
+   "chrome": "false"
   },
   {
    "name": "webkitBackgroundClip in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "webkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitBackgroundClip\" in P)",
+   "chrome": "false"
   },
   {
    "name": "WebkitBackgroundClip in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "WebkitBackgroundClip",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"WebkitBackgroundClip\" in P)",
+   "chrome": "false"
   },
   {
    "name": "getPropertyValue in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "getPropertyValue",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"getPropertyValue\" in P)",
+   "chrome": "true"
   },
   {
    "name": "setProperty in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "setProperty",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"setProperty\" in P)",
+   "chrome": "true"
   },
   {
    "name": "item in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "item",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"item\" in P)",
+   "chrome": "true"
   },
   {
    "name": "cssText in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "cssText",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"cssText\" in P)",
+   "chrome": "true"
   },
   {
    "name": "length in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "length",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"length\" in P)",
+   "chrome": "true"
   },
   {
    "name": "parentRule in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "parentRule",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"parentRule\" in P)",
+   "chrome": "true"
   },
   {
    "name": "constructor in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "constructor",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"constructor\" in P)",
+   "chrome": "true"
   },
   {
    "name": "0 in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "0",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"0\" in P)",
+   "chrome": "false"
   },
   {
    "name": "1 in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "1",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"1\" in P)",
+   "chrome": "false"
   },
   {
    "name": "2 in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "2",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"2\" in P)",
+   "chrome": "false"
   },
   {
    "name": "--x in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "--x",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--x\" in P)",
+   "chrome": "false"
   },
   {
    "name": "--y in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "--y",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"--y\" in P)",
+   "chrome": "false"
   },
   {
    "name": "foo in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"foo\" in P)",
+   "chrome": "false"
   },
   {
    "name": "fooBar in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "fooBar",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"fooBar\" in P)",
+   "chrome": "false"
   },
   {
    "name": "webkitFoo in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "webkitFoo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"webkitFoo\" in P)",
+   "chrome": "false"
   },
   {
    "name": "-webkit-foo in prototype",
    "kind": "in",
    "target": "prototype",
    "prop": "-webkit-foo",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(\"-webkit-foo\" in P)",
+   "chrome": "false"
   },
   {
    "name": "inline hasOwnProperty transform",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.hasOwnProperty('transform'))"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.hasOwnProperty('transform'))",
+   "chrome": "true"
   },
   {
    "name": "prototype hasOwnProperty transform",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(P.hasOwnProperty('transform'))"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(P.hasOwnProperty('transform'))",
+   "chrome": "false"
   },
   {
    "name": "prototype hasOwnProperty backgroundColor",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(P.hasOwnProperty('backgroundColor'))"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(P.hasOwnProperty('backgroundColor'))",
+   "chrome": "false"
   },
   {
    "name": "prototype hasOwnProperty background-color",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(P.hasOwnProperty('background-color'))"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(P.hasOwnProperty('background-color'))",
+   "chrome": "false"
   },
   {
    "name": "inline hasOwnProperty 0",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.hasOwnProperty('0'))"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.hasOwnProperty('0'))",
+   "chrome": "true"
   },
   {
    "name": "inline hasOwnProperty 1",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.hasOwnProperty('1'))"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.hasOwnProperty('1'))",
+   "chrome": "true"
   },
   {
    "name": "inline Object.keys",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.keys(s).join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.keys(s).join(',')",
+   "chrome": "0,1,accentColor,additiveSymbols,alignContent,alignItems,alignSelf,alignmentBaseline,all,anchorName,anchorScope,animation,animationComposition,animationDelay,animationDirection,animationDuration,animationFillMode,animationIterationCount,animationName,animationPlayState,animationRange,animationRangeEnd,animationRangeStart,animationTimeline,animationTimingFunction,animationTrigger,appRegion,appearance,ascentOverride,aspectRatio,backdropFilter,backfaceVisibility,background,backgroundAttachment,backgroundBlendMode,backgroundClip,backgroundColor,backgroundImage,backgroundOrigin,backgroundPosition,backgroundPositionX,backgroundPositionY,backgroundRepeat,backgroundSize,basePalette,baselineShift,baselineSource,blockSize,border,borderBlock,borderBlockColor,borderBlockEnd,borderBlockEndColor,borderBlockEndStyle,borderBlockEndWidth,borderBlockStart,borderBlockStartColor,borderBlockStartStyle,borderBlockStartWidth,borderBlockStyle,borderBlockWidth,borderBottom,borderBottomColor,borderBottomLeftRadius,borderBottomRightRadius,borderBottomStyle,borderBottomWidth,borderCollapse,borderColor,borderEndEndRadius,borderEndStartRadius,borderImage,borderImageOutset,borderImageRepeat,borderImageSlice,borderImageSource,borderImageWidth,borderInline,borderInlineColor,borderInlineEnd,borderInlineEndColor,borderInlineEndStyle,borderInlineEndWidth,borderInlineStart,borderInlineStartColor,borderInlineStartStyle,borderInlineStartWidth,borderInlineStyle,borderInlineWidth,borderLeft,borderLeftColor,borderLeftStyle,borderLeftWidth,borderRadius,borderRight,borderRightColor,borderRightStyle,borderRightWidth,borderShape,borderSpacing,borderStartEndRadius,borderStartStartRadius,borderStyle,borderTop,borderTopColor,borderTopLeftRadius,borderTopRightRadius,borderTopStyle,borderTopWidth,borderWidth,bottom,boxDecorationBreak,boxShadow,boxSizing,breakAfter,breakBefore,breakInside,bufferedRendering,captionSide,caretAnimation,caretColor,caretShape,clear,clip,clipPath,clipRule,color,colorInterpolation,colorInterpolationFilters,colorRendering,colorScheme,columnCount,columnFill,columnGap,columnHeight,columnRule,columnRuleColor,columnRuleStyle,columnRuleWidth,columnSpan,columnWidth,columnWrap,columns,contain,containIntrinsicBlockSize,containIntrinsicHeight,containIntrinsicInlineSize,containIntrinsicSize,containIntrinsicWidth,container,containerName,containerType,content,contentVisibility,cornerBlockEndShape,cornerBlockStartShape,cornerBottomLeftShape,cornerBottomRightShape,cornerBottomShape,cornerEndEndShape,cornerEndStartShape,cornerInlineEndShape,cornerInlineStartShape,cornerLeftShape,cornerRightShape,cornerShape,cornerStartEndShape,cornerStartStartShape,cornerTopLeftShape,cornerTopRightShape,cornerTopShape,counterIncrement,counterReset,counterSet,cursor,cx,cy,d,descentOverride,direction,display,dominantBaseline,dynamicRangeLimit,emptyCells,fallback,fieldSizing,fill,fillOpacity,fillRule,filter,flex,flexBasis,flexDirection,flexFlow,flexGrow,flexShrink,flexWrap,float,floodColor,floodOpacity,font,fontDisplay,fontFamily,fontFeatureSettings,fontKerning,fontLanguageOverride,fontOpticalSizing,fontPalette,fontSize,fontSizeAdjust,fontStretch,fontStyle,fontSynthesis,fontSynthesisSmallCaps,fontSynthesisStyle,fontSynthesisWeight,fontVariant,fontVariantAlternates,fontVariantCaps,fontVariantEastAsian,fontVariantEmoji,fontVariantLigatures,fontVariantNumeric,fontVariantPosition,fontVariationSettings,fontWeight,forcedColorAdjust,gap,grid,gridArea,gridAutoColumns,gridAutoFlow,gridAutoRows,gridColumn,gridColumnEnd,gridColumnGap,gridColumnStart,gridGap,gridRow,gridRowEnd,gridRowGap,gridRowStart,gridTemplate,gridTemplateAreas,gridTemplateColumns,gridTemplateRows,height,hyphenateCharacter,hyphenateLimitChars,hyphens,imageOrientation,imageRendering,inherits,initialLetter,initialValue,inlineSize,inset,insetBlock,insetBlockEnd,insetBlockStart,insetInline,insetInlineEnd,insetInlineStart,interactivity,interestDelay,interestDelayEnd,interestDelayStart,interpolateSize,isolation,justifyContent,justifyItems,justifySelf,left,letterSpacing,lightingColor,lineBreak,lineGapOverride,lineHeight,listStyle,listStyleImage,listStylePosition,listStyleType,margin,marginBlock,marginBlockEnd,marginBlockStart,marginBottom,marginInline,marginInlineEnd,marginInlineStart,marginLeft,marginRight,marginTop,marker,markerEnd,markerMid,markerStart,mask,maskClip,maskComposite,maskImage,maskMode,maskOrigin,maskPosition,maskRepeat,maskSize,maskType,mathDepth,mathShift,mathStyle,maxBlockSize,maxHeight,maxInlineSize,maxWidth,minBlockSize,minHeight,minInlineSize,minWidth,mixBlendMode,navigation,negative,objectFit,objectPosition,objectViewBox,offset,offsetAnchor,offsetDistance,offsetPath,offsetPosition,offsetRotate,opacity,order,orphans,outline,outlineColor,outlineOffset,outlineStyle,outlineWidth,overflow,overflowAnchor,overflowBlock,overflowClipMargin,overflowInline,overflowWrap,overflowX,overflowY,overlay,overrideColors,overscrollBehavior,overscrollBehaviorBlock,overscrollBehaviorInline,overscrollBehaviorX,overscrollBehaviorY,pad,padding,paddingBlock,paddingBlockEnd,paddingBlockStart,paddingBottom,paddingInline,paddingInlineEnd,paddingInlineStart,paddingLeft,paddingRight,paddingTop,page,pageBreakAfter,pageBreakBefore,pageBreakInside,pageOrientation,paintOrder,perspective,perspectiveOrigin,placeContent,placeItems,placeSelf,pointerEvents,position,positionAnchor,positionArea,positionTry,positionTryFallbacks,positionTryOrder,positionVisibility,prefix,printColorAdjust,quotes,r,range,readingFlow,readingOrder,resize,result,right,rotate,rowGap,rubyAlign,rubyPosition,rx,ry,scale,scrollBehavior,scrollInitialTarget,scrollMargin,scrollMarginBlock,scrollMarginBlockEnd,scrollMarginBlockStart,scrollMarginBottom,scrollMarginInline,scrollMarginInlineEnd,scrollMarginInlineStart,scrollMarginLeft,scrollMarginRight,scrollMarginTop,scrollMarkerGroup,scrollPadding,scrollPaddingBlock,scrollPaddingBlockEnd,scrollPaddingBlockStart,scrollPaddingBottom,scrollPaddingInline,scrollPaddingInlineEnd,scrollPaddingInlineStart,scrollPaddingLeft,scrollPaddingRight,scrollPaddingTop,scrollSnapAlign,scrollSnapStop,scrollSnapType,scrollTargetGroup,scrollTimeline,scrollTimelineAxis,scrollTimelineName,scrollbarColor,scrollbarGutter,scrollbarWidth,shapeImageThreshold,shapeMargin,shapeOutside,shapeRendering,size,sizeAdjust,speak,speakAs,src,stopColor,stopOpacity,stroke,strokeDasharray,strokeDashoffset,strokeLinecap,strokeLinejoin,strokeMiterlimit,strokeOpacity,strokeWidth,suffix,symbols,syntax,system,tabSize,tableLayout,textAlign,textAlignLast,textAnchor,textAutospace,textBox,textBoxEdge,textBoxTrim,textCombineUpright,textDecoration,textDecorationColor,textDecorationLine,textDecorationSkipInk,textDecorationStyle,textDecorationThickness,textEmphasis,textEmphasisColor,textEmphasisPosition,textEmphasisStyle,textIndent,textJustify,textOrientation,textOverflow,textRendering,textShadow,textSizeAdjust,textSpacingTrim,textTransform,textUnderlineOffset,textUnderlinePosition,textWrap,textWrapMode,textWrapStyle,timelineScope,timelineTrigger,timelineTriggerActivationRange,timelineTriggerActivationRangeEnd,timelineTriggerActivationRangeStart,timelineTriggerActiveRange,timelineTriggerActiveRangeEnd,timelineTriggerActiveRangeStart,timelineTriggerName,timelineTriggerSource,top,touchAction,transform,transformBox,transformOrigin,transformStyle,transition,transitionBehavior,transitionDelay,transitionDuration,transitionProperty,transitionTimingFunction,translate,triggerScope,types,unicodeBidi,unicodeRange,userSelect,vectorEffect,verticalAlign,viewTimeline,viewTimelineAxis,viewTimelineInset,viewTimelineName,viewTransitionClass,viewTransitionGroup,viewTransitionName,viewTransitionScope,visibility,webkitAlignContent,webkitAlignItems,webkitAlignSelf,webkitAnimation,webkitAnimationDelay,webkitAnimationDirection,webkitAnimationDuration,webkitAnimationFillMode,webkitAnimationIterationCount,webkitAnimationName,webkitAnimationPlayState,webkitAnimationTimingFunction,webkitAppRegion,webkitAppearance,webkitBackfaceVisibility,webkitBackgroundClip,webkitBackgroundOrigin,webkitBackgroundSize,webkitBorderAfter,webkitBorderAfterColor,webkitBorderAfterStyle,webkitBorderAfterWidth,webkitBorderBefore,webkitBorderBeforeColor,webkitBorderBeforeStyle,webkitBorderBeforeWidth,webkitBorderBottomLeftRadius,webkitBorderBottomRightRadius,webkitBorderEnd,webkitBorderEndColor,webkitBorderEndStyle,webkitBorderEndWidth,webkitBorderHorizontalSpacing,webkitBorderImage,webkitBorderRadius,webkitBorderStart,webkitBorderStartColor,webkitBorderStartStyle,webkitBorderStartWidth,webkitBorderTopLeftRadius,webkitBorderTopRightRadius,webkitBorderVerticalSpacing,webkitBoxAlign,webkitBoxDecorationBreak,webkitBoxDirection,webkitBoxFlex,webkitBoxOrdinalGroup,webkitBoxOrient,webkitBoxPack,webkitBoxReflect,webkitBoxShadow,webkitBoxSizing,webkitClipPath,webkitColumnBreakAfter,webkitColumnBreakBefore,webkitColumnBreakInside,webkitColumnCount,webkitColumnGap,webkitColumnRule,webkitColumnRuleColor,webkitColumnRuleStyle,webkitColumnRuleWidth,webkitColumnSpan,webkitColumnWidth,webkitColumns,webkitFilter,webkitFlex,webkitFlexBasis,webkitFlexDirection,webkitFlexFlow,webkitFlexGrow,webkitFlexShrink,webkitFlexWrap,webkitFontFeatureSettings,webkitFontSmoothing,webkitHyphenateCharacter,webkitJustifyContent,webkitLineBreak,webkitLineClamp,webkitLocale,webkitLogicalHeight,webkitLogicalWidth,webkitMarginAfter,webkitMarginBefore,webkitMarginEnd,webkitMarginStart,webkitMask,webkitMaskBoxImage,webkitMaskBoxImageOutset,webkitMaskBoxImageRepeat,webkitMaskBoxImageSlice,webkitMaskBoxImageSource,webkitMaskBoxImageWidth,webkitMaskClip,webkitMaskComposite,webkitMaskImage,webkitMaskOrigin,webkitMaskPosition,webkitMaskPositionX,webkitMaskPositionY,webkitMaskRepeat,webkitMaskSize,webkitMaxLogicalHeight,webkitMaxLogicalWidth,webkitMinLogicalHeight,webkitMinLogicalWidth,webkitOpacity,webkitOrder,webkitPaddingAfter,webkitPaddingBefore,webkitPaddingEnd,webkitPaddingStart,webkitPerspective,webkitPerspectiveOrigin,webkitPerspectiveOriginX,webkitPerspectiveOriginY,webkitPrintColorAdjust,webkitRtlOrdering,webkitRubyPosition,webkitShapeImageThreshold,webkitShapeMargin,webkitShapeOutside,webkitTapHighlightColor,webkitTextCombine,webkitTextDecorationsInEffect,webkitTextEmphasis,webkitTextEmphasisColor,webkitTextEmphasisPosition,webkitTextEmphasisStyle,webkitTextFillColor,webkitTextOrientation,webkitTextSecurity,webkitTextSizeAdjust,webkitTextStroke,webkitTextStrokeColor,webkitTextStrokeWidth,webkitTransform,webkitTransformOrigin,webkitTransformOriginX,webkitTransformOriginY,webkitTransformOriginZ,webkitTransformStyle,webkitTransition,webkitTransitionDelay,webkitTransitionDuration,webkitTransitionProperty,webkitTransitionTimingFunction,webkitUserDrag,webkitUserModify,webkitUserSelect,webkitWritingMode,whiteSpace,whiteSpaceCollapse,widows,width,willChange,wordBreak,wordSpacing,wordWrap,writingMode,x,y,zIndex,zoom",
+   "gap": "lists only the properties the engine parses and draws",
+   "engine": "0,1,alignContent,alignItems,alignSelf,animation,animationDelay,animationDirection,animationDuration,animationFillMode,animationIterationCount,animationName,animationPlayState,animationTimingFunction,appearance,aspectRatio,backdropFilter,background,backgroundClip,backgroundColor,backgroundImage,backgroundOrigin,backgroundPosition,backgroundRepeat,backgroundSize,blockSize,border,borderBlock,borderBlockColor,borderBlockEnd,borderBlockEndColor,borderBlockEndStyle,borderBlockEndWidth,borderBlockStart,borderBlockStartColor,borderBlockStartStyle,borderBlockStartWidth,borderBlockStyle,borderBlockWidth,borderBottom,borderBottomColor,borderBottomLeftRadius,borderBottomRightRadius,borderBottomStyle,borderBottomWidth,borderCollapse,borderColor,borderEndEndRadius,borderEndStartRadius,borderInline,borderInlineColor,borderInlineEnd,borderInlineEndColor,borderInlineEndStyle,borderInlineEndWidth,borderInlineStart,borderInlineStartColor,borderInlineStartStyle,borderInlineStartWidth,borderInlineStyle,borderInlineWidth,borderLeft,borderLeftColor,borderLeftStyle,borderLeftWidth,borderRadius,borderRight,borderRightColor,borderRightStyle,borderRightWidth,borderSpacing,borderStartEndRadius,borderStartStartRadius,borderStyle,borderTop,borderTopColor,borderTopLeftRadius,borderTopRightRadius,borderTopStyle,borderTopWidth,borderWidth,bottom,boxShadow,boxSizing,clear,clip,clipPath,color,columnCount,columnGap,contain,container,containerName,containerType,content,cursor,display,filter,flex,flexBasis,flexDirection,flexGrow,flexShrink,flexWrap,float,font,fontFamily,fontSize,fontStyle,fontWeight,gap,gridArea,gridAutoColumns,gridAutoFlow,gridAutoRows,gridColumn,gridColumnEnd,gridColumnStart,gridGap,gridRow,gridRowEnd,gridRowStart,gridTemplate,gridTemplateAreas,gridTemplateColumns,gridTemplateRows,height,inlineSize,inset,insetBlock,insetBlockEnd,insetBlockStart,insetInline,insetInlineEnd,insetInlineStart,isolation,justifyContent,justifyItems,justifySelf,left,letterSpacing,lineBreak,lineHeight,margin,marginBlock,marginBlockEnd,marginBlockStart,marginBottom,marginInline,marginInlineEnd,marginInlineStart,marginLeft,marginRight,marginTop,mask,maskClip,maskImage,maskOrigin,maskPosition,maskRepeat,maskSize,maxBlockSize,maxHeight,maxInlineSize,maxWidth,minBlockSize,minHeight,minInlineSize,minWidth,objectFit,objectPosition,opacity,order,outline,outlineColor,outlineOffset,outlineStyle,outlineWidth,overflow,overflowWrap,overflowX,overflowY,padding,paddingBlock,paddingBlockEnd,paddingBlockStart,paddingBottom,paddingInline,paddingInlineEnd,paddingInlineStart,paddingLeft,paddingRight,paddingTop,placeContent,placeItems,placeSelf,pointerEvents,position,right,rotate,rowGap,scale,scrollbarColor,scrollbarWidth,textAlign,textDecoration,textDecorationColor,textDecorationLine,textDecorationStyle,textOverflow,textRendering,textTransform,top,transform,transformOrigin,transition,transitionDelay,transitionDuration,transitionProperty,transitionTimingFunction,translate,verticalAlign,visibility,webkitAppearance,webkitBackgroundClip,webkitBoxOrient,webkitClipPath,webkitFilter,webkitFontSmoothing,webkitLineClamp,webkitMask,webkitMaskClip,webkitMaskImage,webkitMaskOrigin,webkitMaskPosition,webkitMaskRepeat,webkitMaskSize,webkitTextFillColor,whiteSpace,width,willChange,wordBreak,wordSpacing,wordWrap,zIndex"
   },
   {
    "name": "rule Object.keys",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.keys(r).join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.keys(r).join(',')",
+   "chrome": "0,1,accentColor,additiveSymbols,alignContent,alignItems,alignSelf,alignmentBaseline,all,anchorName,anchorScope,animation,animationComposition,animationDelay,animationDirection,animationDuration,animationFillMode,animationIterationCount,animationName,animationPlayState,animationRange,animationRangeEnd,animationRangeStart,animationTimeline,animationTimingFunction,animationTrigger,appRegion,appearance,ascentOverride,aspectRatio,backdropFilter,backfaceVisibility,background,backgroundAttachment,backgroundBlendMode,backgroundClip,backgroundColor,backgroundImage,backgroundOrigin,backgroundPosition,backgroundPositionX,backgroundPositionY,backgroundRepeat,backgroundSize,basePalette,baselineShift,baselineSource,blockSize,border,borderBlock,borderBlockColor,borderBlockEnd,borderBlockEndColor,borderBlockEndStyle,borderBlockEndWidth,borderBlockStart,borderBlockStartColor,borderBlockStartStyle,borderBlockStartWidth,borderBlockStyle,borderBlockWidth,borderBottom,borderBottomColor,borderBottomLeftRadius,borderBottomRightRadius,borderBottomStyle,borderBottomWidth,borderCollapse,borderColor,borderEndEndRadius,borderEndStartRadius,borderImage,borderImageOutset,borderImageRepeat,borderImageSlice,borderImageSource,borderImageWidth,borderInline,borderInlineColor,borderInlineEnd,borderInlineEndColor,borderInlineEndStyle,borderInlineEndWidth,borderInlineStart,borderInlineStartColor,borderInlineStartStyle,borderInlineStartWidth,borderInlineStyle,borderInlineWidth,borderLeft,borderLeftColor,borderLeftStyle,borderLeftWidth,borderRadius,borderRight,borderRightColor,borderRightStyle,borderRightWidth,borderShape,borderSpacing,borderStartEndRadius,borderStartStartRadius,borderStyle,borderTop,borderTopColor,borderTopLeftRadius,borderTopRightRadius,borderTopStyle,borderTopWidth,borderWidth,bottom,boxDecorationBreak,boxShadow,boxSizing,breakAfter,breakBefore,breakInside,bufferedRendering,captionSide,caretAnimation,caretColor,caretShape,clear,clip,clipPath,clipRule,color,colorInterpolation,colorInterpolationFilters,colorRendering,colorScheme,columnCount,columnFill,columnGap,columnHeight,columnRule,columnRuleColor,columnRuleStyle,columnRuleWidth,columnSpan,columnWidth,columnWrap,columns,contain,containIntrinsicBlockSize,containIntrinsicHeight,containIntrinsicInlineSize,containIntrinsicSize,containIntrinsicWidth,container,containerName,containerType,content,contentVisibility,cornerBlockEndShape,cornerBlockStartShape,cornerBottomLeftShape,cornerBottomRightShape,cornerBottomShape,cornerEndEndShape,cornerEndStartShape,cornerInlineEndShape,cornerInlineStartShape,cornerLeftShape,cornerRightShape,cornerShape,cornerStartEndShape,cornerStartStartShape,cornerTopLeftShape,cornerTopRightShape,cornerTopShape,counterIncrement,counterReset,counterSet,cursor,cx,cy,d,descentOverride,direction,display,dominantBaseline,dynamicRangeLimit,emptyCells,fallback,fieldSizing,fill,fillOpacity,fillRule,filter,flex,flexBasis,flexDirection,flexFlow,flexGrow,flexShrink,flexWrap,float,floodColor,floodOpacity,font,fontDisplay,fontFamily,fontFeatureSettings,fontKerning,fontLanguageOverride,fontOpticalSizing,fontPalette,fontSize,fontSizeAdjust,fontStretch,fontStyle,fontSynthesis,fontSynthesisSmallCaps,fontSynthesisStyle,fontSynthesisWeight,fontVariant,fontVariantAlternates,fontVariantCaps,fontVariantEastAsian,fontVariantEmoji,fontVariantLigatures,fontVariantNumeric,fontVariantPosition,fontVariationSettings,fontWeight,forcedColorAdjust,gap,grid,gridArea,gridAutoColumns,gridAutoFlow,gridAutoRows,gridColumn,gridColumnEnd,gridColumnGap,gridColumnStart,gridGap,gridRow,gridRowEnd,gridRowGap,gridRowStart,gridTemplate,gridTemplateAreas,gridTemplateColumns,gridTemplateRows,height,hyphenateCharacter,hyphenateLimitChars,hyphens,imageOrientation,imageRendering,inherits,initialLetter,initialValue,inlineSize,inset,insetBlock,insetBlockEnd,insetBlockStart,insetInline,insetInlineEnd,insetInlineStart,interactivity,interestDelay,interestDelayEnd,interestDelayStart,interpolateSize,isolation,justifyContent,justifyItems,justifySelf,left,letterSpacing,lightingColor,lineBreak,lineGapOverride,lineHeight,listStyle,listStyleImage,listStylePosition,listStyleType,margin,marginBlock,marginBlockEnd,marginBlockStart,marginBottom,marginInline,marginInlineEnd,marginInlineStart,marginLeft,marginRight,marginTop,marker,markerEnd,markerMid,markerStart,mask,maskClip,maskComposite,maskImage,maskMode,maskOrigin,maskPosition,maskRepeat,maskSize,maskType,mathDepth,mathShift,mathStyle,maxBlockSize,maxHeight,maxInlineSize,maxWidth,minBlockSize,minHeight,minInlineSize,minWidth,mixBlendMode,navigation,negative,objectFit,objectPosition,objectViewBox,offset,offsetAnchor,offsetDistance,offsetPath,offsetPosition,offsetRotate,opacity,order,orphans,outline,outlineColor,outlineOffset,outlineStyle,outlineWidth,overflow,overflowAnchor,overflowBlock,overflowClipMargin,overflowInline,overflowWrap,overflowX,overflowY,overlay,overrideColors,overscrollBehavior,overscrollBehaviorBlock,overscrollBehaviorInline,overscrollBehaviorX,overscrollBehaviorY,pad,padding,paddingBlock,paddingBlockEnd,paddingBlockStart,paddingBottom,paddingInline,paddingInlineEnd,paddingInlineStart,paddingLeft,paddingRight,paddingTop,page,pageBreakAfter,pageBreakBefore,pageBreakInside,pageOrientation,paintOrder,perspective,perspectiveOrigin,placeContent,placeItems,placeSelf,pointerEvents,position,positionAnchor,positionArea,positionTry,positionTryFallbacks,positionTryOrder,positionVisibility,prefix,printColorAdjust,quotes,r,range,readingFlow,readingOrder,resize,result,right,rotate,rowGap,rubyAlign,rubyPosition,rx,ry,scale,scrollBehavior,scrollInitialTarget,scrollMargin,scrollMarginBlock,scrollMarginBlockEnd,scrollMarginBlockStart,scrollMarginBottom,scrollMarginInline,scrollMarginInlineEnd,scrollMarginInlineStart,scrollMarginLeft,scrollMarginRight,scrollMarginTop,scrollMarkerGroup,scrollPadding,scrollPaddingBlock,scrollPaddingBlockEnd,scrollPaddingBlockStart,scrollPaddingBottom,scrollPaddingInline,scrollPaddingInlineEnd,scrollPaddingInlineStart,scrollPaddingLeft,scrollPaddingRight,scrollPaddingTop,scrollSnapAlign,scrollSnapStop,scrollSnapType,scrollTargetGroup,scrollTimeline,scrollTimelineAxis,scrollTimelineName,scrollbarColor,scrollbarGutter,scrollbarWidth,shapeImageThreshold,shapeMargin,shapeOutside,shapeRendering,size,sizeAdjust,speak,speakAs,src,stopColor,stopOpacity,stroke,strokeDasharray,strokeDashoffset,strokeLinecap,strokeLinejoin,strokeMiterlimit,strokeOpacity,strokeWidth,suffix,symbols,syntax,system,tabSize,tableLayout,textAlign,textAlignLast,textAnchor,textAutospace,textBox,textBoxEdge,textBoxTrim,textCombineUpright,textDecoration,textDecorationColor,textDecorationLine,textDecorationSkipInk,textDecorationStyle,textDecorationThickness,textEmphasis,textEmphasisColor,textEmphasisPosition,textEmphasisStyle,textIndent,textJustify,textOrientation,textOverflow,textRendering,textShadow,textSizeAdjust,textSpacingTrim,textTransform,textUnderlineOffset,textUnderlinePosition,textWrap,textWrapMode,textWrapStyle,timelineScope,timelineTrigger,timelineTriggerActivationRange,timelineTriggerActivationRangeEnd,timelineTriggerActivationRangeStart,timelineTriggerActiveRange,timelineTriggerActiveRangeEnd,timelineTriggerActiveRangeStart,timelineTriggerName,timelineTriggerSource,top,touchAction,transform,transformBox,transformOrigin,transformStyle,transition,transitionBehavior,transitionDelay,transitionDuration,transitionProperty,transitionTimingFunction,translate,triggerScope,types,unicodeBidi,unicodeRange,userSelect,vectorEffect,verticalAlign,viewTimeline,viewTimelineAxis,viewTimelineInset,viewTimelineName,viewTransitionClass,viewTransitionGroup,viewTransitionName,viewTransitionScope,visibility,webkitAlignContent,webkitAlignItems,webkitAlignSelf,webkitAnimation,webkitAnimationDelay,webkitAnimationDirection,webkitAnimationDuration,webkitAnimationFillMode,webkitAnimationIterationCount,webkitAnimationName,webkitAnimationPlayState,webkitAnimationTimingFunction,webkitAppRegion,webkitAppearance,webkitBackfaceVisibility,webkitBackgroundClip,webkitBackgroundOrigin,webkitBackgroundSize,webkitBorderAfter,webkitBorderAfterColor,webkitBorderAfterStyle,webkitBorderAfterWidth,webkitBorderBefore,webkitBorderBeforeColor,webkitBorderBeforeStyle,webkitBorderBeforeWidth,webkitBorderBottomLeftRadius,webkitBorderBottomRightRadius,webkitBorderEnd,webkitBorderEndColor,webkitBorderEndStyle,webkitBorderEndWidth,webkitBorderHorizontalSpacing,webkitBorderImage,webkitBorderRadius,webkitBorderStart,webkitBorderStartColor,webkitBorderStartStyle,webkitBorderStartWidth,webkitBorderTopLeftRadius,webkitBorderTopRightRadius,webkitBorderVerticalSpacing,webkitBoxAlign,webkitBoxDecorationBreak,webkitBoxDirection,webkitBoxFlex,webkitBoxOrdinalGroup,webkitBoxOrient,webkitBoxPack,webkitBoxReflect,webkitBoxShadow,webkitBoxSizing,webkitClipPath,webkitColumnBreakAfter,webkitColumnBreakBefore,webkitColumnBreakInside,webkitColumnCount,webkitColumnGap,webkitColumnRule,webkitColumnRuleColor,webkitColumnRuleStyle,webkitColumnRuleWidth,webkitColumnSpan,webkitColumnWidth,webkitColumns,webkitFilter,webkitFlex,webkitFlexBasis,webkitFlexDirection,webkitFlexFlow,webkitFlexGrow,webkitFlexShrink,webkitFlexWrap,webkitFontFeatureSettings,webkitFontSmoothing,webkitHyphenateCharacter,webkitJustifyContent,webkitLineBreak,webkitLineClamp,webkitLocale,webkitLogicalHeight,webkitLogicalWidth,webkitMarginAfter,webkitMarginBefore,webkitMarginEnd,webkitMarginStart,webkitMask,webkitMaskBoxImage,webkitMaskBoxImageOutset,webkitMaskBoxImageRepeat,webkitMaskBoxImageSlice,webkitMaskBoxImageSource,webkitMaskBoxImageWidth,webkitMaskClip,webkitMaskComposite,webkitMaskImage,webkitMaskOrigin,webkitMaskPosition,webkitMaskPositionX,webkitMaskPositionY,webkitMaskRepeat,webkitMaskSize,webkitMaxLogicalHeight,webkitMaxLogicalWidth,webkitMinLogicalHeight,webkitMinLogicalWidth,webkitOpacity,webkitOrder,webkitPaddingAfter,webkitPaddingBefore,webkitPaddingEnd,webkitPaddingStart,webkitPerspective,webkitPerspectiveOrigin,webkitPerspectiveOriginX,webkitPerspectiveOriginY,webkitPrintColorAdjust,webkitRtlOrdering,webkitRubyPosition,webkitShapeImageThreshold,webkitShapeMargin,webkitShapeOutside,webkitTapHighlightColor,webkitTextCombine,webkitTextDecorationsInEffect,webkitTextEmphasis,webkitTextEmphasisColor,webkitTextEmphasisPosition,webkitTextEmphasisStyle,webkitTextFillColor,webkitTextOrientation,webkitTextSecurity,webkitTextSizeAdjust,webkitTextStroke,webkitTextStrokeColor,webkitTextStrokeWidth,webkitTransform,webkitTransformOrigin,webkitTransformOriginX,webkitTransformOriginY,webkitTransformOriginZ,webkitTransformStyle,webkitTransition,webkitTransitionDelay,webkitTransitionDuration,webkitTransitionProperty,webkitTransitionTimingFunction,webkitUserDrag,webkitUserModify,webkitUserSelect,webkitWritingMode,whiteSpace,whiteSpaceCollapse,widows,width,willChange,wordBreak,wordSpacing,wordWrap,writingMode,x,y,zIndex,zoom",
+   "gap": "lists only the properties the engine parses and draws",
+   "engine": "0,1,alignContent,alignItems,alignSelf,animation,animationDelay,animationDirection,animationDuration,animationFillMode,animationIterationCount,animationName,animationPlayState,animationTimingFunction,appearance,aspectRatio,backdropFilter,background,backgroundClip,backgroundColor,backgroundImage,backgroundOrigin,backgroundPosition,backgroundRepeat,backgroundSize,blockSize,border,borderBlock,borderBlockColor,borderBlockEnd,borderBlockEndColor,borderBlockEndStyle,borderBlockEndWidth,borderBlockStart,borderBlockStartColor,borderBlockStartStyle,borderBlockStartWidth,borderBlockStyle,borderBlockWidth,borderBottom,borderBottomColor,borderBottomLeftRadius,borderBottomRightRadius,borderBottomStyle,borderBottomWidth,borderCollapse,borderColor,borderEndEndRadius,borderEndStartRadius,borderInline,borderInlineColor,borderInlineEnd,borderInlineEndColor,borderInlineEndStyle,borderInlineEndWidth,borderInlineStart,borderInlineStartColor,borderInlineStartStyle,borderInlineStartWidth,borderInlineStyle,borderInlineWidth,borderLeft,borderLeftColor,borderLeftStyle,borderLeftWidth,borderRadius,borderRight,borderRightColor,borderRightStyle,borderRightWidth,borderSpacing,borderStartEndRadius,borderStartStartRadius,borderStyle,borderTop,borderTopColor,borderTopLeftRadius,borderTopRightRadius,borderTopStyle,borderTopWidth,borderWidth,bottom,boxShadow,boxSizing,clear,clip,clipPath,color,columnCount,columnGap,contain,container,containerName,containerType,content,cursor,display,filter,flex,flexBasis,flexDirection,flexGrow,flexShrink,flexWrap,float,font,fontFamily,fontSize,fontStyle,fontWeight,gap,gridArea,gridAutoColumns,gridAutoFlow,gridAutoRows,gridColumn,gridColumnEnd,gridColumnStart,gridGap,gridRow,gridRowEnd,gridRowStart,gridTemplate,gridTemplateAreas,gridTemplateColumns,gridTemplateRows,height,inlineSize,inset,insetBlock,insetBlockEnd,insetBlockStart,insetInline,insetInlineEnd,insetInlineStart,isolation,justifyContent,justifyItems,justifySelf,left,letterSpacing,lineBreak,lineHeight,margin,marginBlock,marginBlockEnd,marginBlockStart,marginBottom,marginInline,marginInlineEnd,marginInlineStart,marginLeft,marginRight,marginTop,mask,maskClip,maskImage,maskOrigin,maskPosition,maskRepeat,maskSize,maxBlockSize,maxHeight,maxInlineSize,maxWidth,minBlockSize,minHeight,minInlineSize,minWidth,objectFit,objectPosition,opacity,order,outline,outlineColor,outlineOffset,outlineStyle,outlineWidth,overflow,overflowWrap,overflowX,overflowY,padding,paddingBlock,paddingBlockEnd,paddingBlockStart,paddingBottom,paddingInline,paddingInlineEnd,paddingInlineStart,paddingLeft,paddingRight,paddingTop,placeContent,placeItems,placeSelf,pointerEvents,position,right,rotate,rowGap,scale,scrollbarColor,scrollbarWidth,textAlign,textDecoration,textDecorationColor,textDecorationLine,textDecorationStyle,textOverflow,textRendering,textTransform,top,transform,transformOrigin,transition,transitionDelay,transitionDuration,transitionProperty,transitionTimingFunction,translate,verticalAlign,visibility,webkitAppearance,webkitBackgroundClip,webkitBoxOrient,webkitClipPath,webkitFilter,webkitFontSmoothing,webkitLineClamp,webkitMask,webkitMaskClip,webkitMaskImage,webkitMaskOrigin,webkitMaskPosition,webkitMaskRepeat,webkitMaskSize,webkitTextFillColor,whiteSpace,width,willChange,wordBreak,wordSpacing,wordWrap,zIndex"
   },
   {
    "name": "computed Object.keys is its indexes",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(Object.keys(c).length === c.length && Object.keys(c)[0] === '0')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(Object.keys(c).length === c.length && Object.keys(c)[0] === '0')",
+   "chrome": "false"
   },
   {
    "name": "inline for-in has transform, cssText, 0",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var f = {}; for (var k in s) f[k] = 1; [!!f.transform, !!f.cssText, !!f['0'], !!f.getPropertyValue, !!f['background-color'], !!f.webkitTransform].join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var f = {}; for (var k in s) f[k] = 1; [!!f.transform, !!f.cssText, !!f['0'], !!f.getPropertyValue, !!f['background-color'], !!f.webkitTransform].join(',')",
+   "chrome": "true,true,true,true,false,true",
+   "gap": "webkitTransform: -webkit-transform is not parsed",
+   "engine": "true,true,true,true,false,false"
   },
   {
    "name": "computed for-in has transform",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var f = {}; for (var k in c) f[k] = 1; [!!f.transform, !!f.cssText, !!f['0']].join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var f = {}; for (var k in c) f[k] = 1; [!!f.transform, !!f.cssText, !!f['0']].join(',')",
+   "chrome": "true,true,true"
   },
   {
    "name": "inline proto is CSSStyleDeclaration.prototype",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(Object.getPrototypeOf(s) === P)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(Object.getPrototypeOf(s) === P)",
+   "chrome": "true"
   },
   {
    "name": "prototype descriptor kind for transform",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var d = Object.getOwnPropertyDescriptor(P, 'transform'); d ? [typeof d.get, typeof d.set, d.enumerable, d.configurable].join(',') : 'none'"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var d = Object.getOwnPropertyDescriptor(P, 'transform'); d ? [typeof d.get, typeof d.set, d.enumerable, d.configurable].join(',') : 'none'",
+   "chrome": "none"
   },
   {
    "name": "prototype own enumerable keys include transform",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(Object.keys(P).indexOf('transform') >= 0)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(Object.keys(P).indexOf('transform') >= 0)",
+   "chrome": "false"
   },
   {
    "name": "inline get unknown name",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.fooBar)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; String(s.fooBar)",
+   "chrome": "undefined",
+   "gap": "a read of any other name is the declaration's value ('' when unset): follow-up",
+   "engine": ""
   },
   {
    "name": "inline get transform when unset",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; JSON.stringify(s.transform)"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; JSON.stringify(s.transform)",
+   "chrome": "\"\""
   },
   {
    "name": "Object.getOwnPropertyNames inline",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.getOwnPropertyNames(s).join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; Object.getOwnPropertyNames(s).join(',')",
+   "chrome": "0,1,accentColor,additiveSymbols,alignContent,alignItems,alignSelf,alignmentBaseline,all,anchorName,anchorScope,animation,animationComposition,animationDelay,animationDirection,animationDuration,animationFillMode,animationIterationCount,animationName,animationPlayState,animationRange,animationRangeEnd,animationRangeStart,animationTimeline,animationTimingFunction,animationTrigger,appRegion,appearance,ascentOverride,aspectRatio,backdropFilter,backfaceVisibility,background,backgroundAttachment,backgroundBlendMode,backgroundClip,backgroundColor,backgroundImage,backgroundOrigin,backgroundPosition,backgroundPositionX,backgroundPositionY,backgroundRepeat,backgroundSize,basePalette,baselineShift,baselineSource,blockSize,border,borderBlock,borderBlockColor,borderBlockEnd,borderBlockEndColor,borderBlockEndStyle,borderBlockEndWidth,borderBlockStart,borderBlockStartColor,borderBlockStartStyle,borderBlockStartWidth,borderBlockStyle,borderBlockWidth,borderBottom,borderBottomColor,borderBottomLeftRadius,borderBottomRightRadius,borderBottomStyle,borderBottomWidth,borderCollapse,borderColor,borderEndEndRadius,borderEndStartRadius,borderImage,borderImageOutset,borderImageRepeat,borderImageSlice,borderImageSource,borderImageWidth,borderInline,borderInlineColor,borderInlineEnd,borderInlineEndColor,borderInlineEndStyle,borderInlineEndWidth,borderInlineStart,borderInlineStartColor,borderInlineStartStyle,borderInlineStartWidth,borderInlineStyle,borderInlineWidth,borderLeft,borderLeftColor,borderLeftStyle,borderLeftWidth,borderRadius,borderRight,borderRightColor,borderRightStyle,borderRightWidth,borderShape,borderSpacing,borderStartEndRadius,borderStartStartRadius,borderStyle,borderTop,borderTopColor,borderTopLeftRadius,borderTopRightRadius,borderTopStyle,borderTopWidth,borderWidth,bottom,boxDecorationBreak,boxShadow,boxSizing,breakAfter,breakBefore,breakInside,bufferedRendering,captionSide,caretAnimation,caretColor,caretShape,clear,clip,clipPath,clipRule,color,colorInterpolation,colorInterpolationFilters,colorRendering,colorScheme,columnCount,columnFill,columnGap,columnHeight,columnRule,columnRuleColor,columnRuleStyle,columnRuleWidth,columnSpan,columnWidth,columnWrap,columns,contain,containIntrinsicBlockSize,containIntrinsicHeight,containIntrinsicInlineSize,containIntrinsicSize,containIntrinsicWidth,container,containerName,containerType,content,contentVisibility,cornerBlockEndShape,cornerBlockStartShape,cornerBottomLeftShape,cornerBottomRightShape,cornerBottomShape,cornerEndEndShape,cornerEndStartShape,cornerInlineEndShape,cornerInlineStartShape,cornerLeftShape,cornerRightShape,cornerShape,cornerStartEndShape,cornerStartStartShape,cornerTopLeftShape,cornerTopRightShape,cornerTopShape,counterIncrement,counterReset,counterSet,cursor,cx,cy,d,descentOverride,direction,display,dominantBaseline,dynamicRangeLimit,emptyCells,epubCaptionSide,epubTextCombine,epubTextEmphasis,epubTextEmphasisColor,epubTextEmphasisStyle,epubTextOrientation,epubTextTransform,epubWordBreak,epubWritingMode,fallback,fieldSizing,fill,fillOpacity,fillRule,filter,flex,flexBasis,flexDirection,flexFlow,flexGrow,flexShrink,flexWrap,float,floodColor,floodOpacity,font,fontDisplay,fontFamily,fontFeatureSettings,fontKerning,fontLanguageOverride,fontOpticalSizing,fontPalette,fontSize,fontSizeAdjust,fontStretch,fontStyle,fontSynthesis,fontSynthesisSmallCaps,fontSynthesisStyle,fontSynthesisWeight,fontVariant,fontVariantAlternates,fontVariantCaps,fontVariantEastAsian,fontVariantEmoji,fontVariantLigatures,fontVariantNumeric,fontVariantPosition,fontVariationSettings,fontWeight,forcedColorAdjust,gap,grid,gridArea,gridAutoColumns,gridAutoFlow,gridAutoRows,gridColumn,gridColumnEnd,gridColumnGap,gridColumnStart,gridGap,gridRow,gridRowEnd,gridRowGap,gridRowStart,gridTemplate,gridTemplateAreas,gridTemplateColumns,gridTemplateRows,height,hyphenateCharacter,hyphenateLimitChars,hyphens,imageOrientation,imageRendering,inherits,initialLetter,initialValue,inlineSize,inset,insetBlock,insetBlockEnd,insetBlockStart,insetInline,insetInlineEnd,insetInlineStart,interactivity,interestDelay,interestDelayEnd,interestDelayStart,interpolateSize,isolation,justifyContent,justifyItems,justifySelf,left,letterSpacing,lightingColor,lineBreak,lineGapOverride,lineHeight,listStyle,listStyleImage,listStylePosition,listStyleType,margin,marginBlock,marginBlockEnd,marginBlockStart,marginBottom,marginInline,marginInlineEnd,marginInlineStart,marginLeft,marginRight,marginTop,marker,markerEnd,markerMid,markerStart,mask,maskClip,maskComposite,maskImage,maskMode,maskOrigin,maskPosition,maskRepeat,maskSize,maskType,mathDepth,mathShift,mathStyle,maxBlockSize,maxHeight,maxInlineSize,maxWidth,minBlockSize,minHeight,minInlineSize,minWidth,mixBlendMode,navigation,negative,objectFit,objectPosition,objectViewBox,offset,offsetAnchor,offsetDistance,offsetPath,offsetPosition,offsetRotate,opacity,order,orphans,outline,outlineColor,outlineOffset,outlineStyle,outlineWidth,overflow,overflowAnchor,overflowBlock,overflowClipMargin,overflowInline,overflowWrap,overflowX,overflowY,overlay,overrideColors,overscrollBehavior,overscrollBehaviorBlock,overscrollBehaviorInline,overscrollBehaviorX,overscrollBehaviorY,pad,padding,paddingBlock,paddingBlockEnd,paddingBlockStart,paddingBottom,paddingInline,paddingInlineEnd,paddingInlineStart,paddingLeft,paddingRight,paddingTop,page,pageBreakAfter,pageBreakBefore,pageBreakInside,pageOrientation,paintOrder,perspective,perspectiveOrigin,placeContent,placeItems,placeSelf,pointerEvents,position,positionAnchor,positionArea,positionTry,positionTryFallbacks,positionTryOrder,positionVisibility,prefix,printColorAdjust,quotes,r,range,readingFlow,readingOrder,resize,result,right,rotate,rowGap,rubyAlign,rubyPosition,rx,ry,scale,scrollBehavior,scrollInitialTarget,scrollMargin,scrollMarginBlock,scrollMarginBlockEnd,scrollMarginBlockStart,scrollMarginBottom,scrollMarginInline,scrollMarginInlineEnd,scrollMarginInlineStart,scrollMarginLeft,scrollMarginRight,scrollMarginTop,scrollMarkerGroup,scrollPadding,scrollPaddingBlock,scrollPaddingBlockEnd,scrollPaddingBlockStart,scrollPaddingBottom,scrollPaddingInline,scrollPaddingInlineEnd,scrollPaddingInlineStart,scrollPaddingLeft,scrollPaddingRight,scrollPaddingTop,scrollSnapAlign,scrollSnapStop,scrollSnapType,scrollTargetGroup,scrollTimeline,scrollTimelineAxis,scrollTimelineName,scrollbarColor,scrollbarGutter,scrollbarWidth,shapeImageThreshold,shapeMargin,shapeOutside,shapeRendering,size,sizeAdjust,speak,speakAs,src,stopColor,stopOpacity,stroke,strokeDasharray,strokeDashoffset,strokeLinecap,strokeLinejoin,strokeMiterlimit,strokeOpacity,strokeWidth,suffix,symbols,syntax,system,tabSize,tableLayout,textAlign,textAlignLast,textAnchor,textAutospace,textBox,textBoxEdge,textBoxTrim,textCombineUpright,textDecoration,textDecorationColor,textDecorationLine,textDecorationSkipInk,textDecorationStyle,textDecorationThickness,textEmphasis,textEmphasisColor,textEmphasisPosition,textEmphasisStyle,textIndent,textJustify,textOrientation,textOverflow,textRendering,textShadow,textSizeAdjust,textSpacingTrim,textTransform,textUnderlineOffset,textUnderlinePosition,textWrap,textWrapMode,textWrapStyle,timelineScope,timelineTrigger,timelineTriggerActivationRange,timelineTriggerActivationRangeEnd,timelineTriggerActivationRangeStart,timelineTriggerActiveRange,timelineTriggerActiveRangeEnd,timelineTriggerActiveRangeStart,timelineTriggerName,timelineTriggerSource,top,touchAction,transform,transformBox,transformOrigin,transformStyle,transition,transitionBehavior,transitionDelay,transitionDuration,transitionProperty,transitionTimingFunction,translate,triggerScope,types,unicodeBidi,unicodeRange,userSelect,vectorEffect,verticalAlign,viewTimeline,viewTimelineAxis,viewTimelineInset,viewTimelineName,viewTransitionClass,viewTransitionGroup,viewTransitionName,viewTransitionScope,visibility,webkitAlignContent,webkitAlignItems,webkitAlignSelf,webkitAnimation,webkitAnimationDelay,webkitAnimationDirection,webkitAnimationDuration,webkitAnimationFillMode,webkitAnimationIterationCount,webkitAnimationName,webkitAnimationPlayState,webkitAnimationTimingFunction,webkitAppRegion,webkitAppearance,webkitBackfaceVisibility,webkitBackgroundClip,webkitBackgroundOrigin,webkitBackgroundSize,webkitBorderAfter,webkitBorderAfterColor,webkitBorderAfterStyle,webkitBorderAfterWidth,webkitBorderBefore,webkitBorderBeforeColor,webkitBorderBeforeStyle,webkitBorderBeforeWidth,webkitBorderBottomLeftRadius,webkitBorderBottomRightRadius,webkitBorderEnd,webkitBorderEndColor,webkitBorderEndStyle,webkitBorderEndWidth,webkitBorderHorizontalSpacing,webkitBorderImage,webkitBorderRadius,webkitBorderStart,webkitBorderStartColor,webkitBorderStartStyle,webkitBorderStartWidth,webkitBorderTopLeftRadius,webkitBorderTopRightRadius,webkitBorderVerticalSpacing,webkitBoxAlign,webkitBoxDecorationBreak,webkitBoxDirection,webkitBoxFlex,webkitBoxOrdinalGroup,webkitBoxOrient,webkitBoxPack,webkitBoxReflect,webkitBoxShadow,webkitBoxSizing,webkitClipPath,webkitColumnBreakAfter,webkitColumnBreakBefore,webkitColumnBreakInside,webkitColumnCount,webkitColumnGap,webkitColumnRule,webkitColumnRuleColor,webkitColumnRuleStyle,webkitColumnRuleWidth,webkitColumnSpan,webkitColumnWidth,webkitColumns,webkitFilter,webkitFlex,webkitFlexBasis,webkitFlexDirection,webkitFlexFlow,webkitFlexGrow,webkitFlexShrink,webkitFlexWrap,webkitFontFeatureSettings,webkitFontSmoothing,webkitHyphenateCharacter,webkitJustifyContent,webkitLineBreak,webkitLineClamp,webkitLocale,webkitLogicalHeight,webkitLogicalWidth,webkitMarginAfter,webkitMarginBefore,webkitMarginEnd,webkitMarginStart,webkitMask,webkitMaskBoxImage,webkitMaskBoxImageOutset,webkitMaskBoxImageRepeat,webkitMaskBoxImageSlice,webkitMaskBoxImageSource,webkitMaskBoxImageWidth,webkitMaskClip,webkitMaskComposite,webkitMaskImage,webkitMaskOrigin,webkitMaskPosition,webkitMaskPositionX,webkitMaskPositionY,webkitMaskRepeat,webkitMaskSize,webkitMaxLogicalHeight,webkitMaxLogicalWidth,webkitMinLogicalHeight,webkitMinLogicalWidth,webkitOpacity,webkitOrder,webkitPaddingAfter,webkitPaddingBefore,webkitPaddingEnd,webkitPaddingStart,webkitPerspective,webkitPerspectiveOrigin,webkitPerspectiveOriginX,webkitPerspectiveOriginY,webkitPrintColorAdjust,webkitRtlOrdering,webkitRubyPosition,webkitShapeImageThreshold,webkitShapeMargin,webkitShapeOutside,webkitTapHighlightColor,webkitTextCombine,webkitTextDecorationsInEffect,webkitTextEmphasis,webkitTextEmphasisColor,webkitTextEmphasisPosition,webkitTextEmphasisStyle,webkitTextFillColor,webkitTextOrientation,webkitTextSecurity,webkitTextSizeAdjust,webkitTextStroke,webkitTextStrokeColor,webkitTextStrokeWidth,webkitTransform,webkitTransformOrigin,webkitTransformOriginX,webkitTransformOriginY,webkitTransformOriginZ,webkitTransformStyle,webkitTransition,webkitTransitionDelay,webkitTransitionDuration,webkitTransitionProperty,webkitTransitionTimingFunction,webkitUserDrag,webkitUserModify,webkitUserSelect,webkitWritingMode,whiteSpace,whiteSpaceCollapse,widows,width,willChange,wordBreak,wordSpacing,wordWrap,writingMode,x,y,zIndex,zoom",
+   "gap": "lists only the properties the engine parses and draws",
+   "engine": "0,1,alignContent,alignItems,alignSelf,animation,animationDelay,animationDirection,animationDuration,animationFillMode,animationIterationCount,animationName,animationPlayState,animationTimingFunction,appearance,aspectRatio,backdropFilter,background,backgroundClip,backgroundColor,backgroundImage,backgroundOrigin,backgroundPosition,backgroundRepeat,backgroundSize,blockSize,border,borderBlock,borderBlockColor,borderBlockEnd,borderBlockEndColor,borderBlockEndStyle,borderBlockEndWidth,borderBlockStart,borderBlockStartColor,borderBlockStartStyle,borderBlockStartWidth,borderBlockStyle,borderBlockWidth,borderBottom,borderBottomColor,borderBottomLeftRadius,borderBottomRightRadius,borderBottomStyle,borderBottomWidth,borderCollapse,borderColor,borderEndEndRadius,borderEndStartRadius,borderInline,borderInlineColor,borderInlineEnd,borderInlineEndColor,borderInlineEndStyle,borderInlineEndWidth,borderInlineStart,borderInlineStartColor,borderInlineStartStyle,borderInlineStartWidth,borderInlineStyle,borderInlineWidth,borderLeft,borderLeftColor,borderLeftStyle,borderLeftWidth,borderRadius,borderRight,borderRightColor,borderRightStyle,borderRightWidth,borderSpacing,borderStartEndRadius,borderStartStartRadius,borderStyle,borderTop,borderTopColor,borderTopLeftRadius,borderTopRightRadius,borderTopStyle,borderTopWidth,borderWidth,bottom,boxShadow,boxSizing,clear,clip,clipPath,color,columnCount,columnGap,contain,container,containerName,containerType,content,cursor,display,filter,flex,flexBasis,flexDirection,flexGrow,flexShrink,flexWrap,float,font,fontFamily,fontSize,fontStyle,fontWeight,gap,gridArea,gridAutoColumns,gridAutoFlow,gridAutoRows,gridColumn,gridColumnEnd,gridColumnStart,gridGap,gridRow,gridRowEnd,gridRowStart,gridTemplate,gridTemplateAreas,gridTemplateColumns,gridTemplateRows,height,inlineSize,inset,insetBlock,insetBlockEnd,insetBlockStart,insetInline,insetInlineEnd,insetInlineStart,isolation,justifyContent,justifyItems,justifySelf,left,letterSpacing,lineBreak,lineHeight,margin,marginBlock,marginBlockEnd,marginBlockStart,marginBottom,marginInline,marginInlineEnd,marginInlineStart,marginLeft,marginRight,marginTop,mask,maskClip,maskImage,maskOrigin,maskPosition,maskRepeat,maskSize,maxBlockSize,maxHeight,maxInlineSize,maxWidth,minBlockSize,minHeight,minInlineSize,minWidth,objectFit,objectPosition,opacity,order,outline,outlineColor,outlineOffset,outlineStyle,outlineWidth,overflow,overflowWrap,overflowX,overflowY,padding,paddingBlock,paddingBlockEnd,paddingBlockStart,paddingBottom,paddingInline,paddingInlineEnd,paddingInlineStart,paddingLeft,paddingRight,paddingTop,placeContent,placeItems,placeSelf,pointerEvents,position,right,rotate,rowGap,scale,scrollbarColor,scrollbarWidth,textAlign,textDecoration,textDecorationColor,textDecorationLine,textDecorationStyle,textOverflow,textRendering,textTransform,top,transform,transformOrigin,transition,transitionDelay,transitionDuration,transitionProperty,transitionTimingFunction,translate,verticalAlign,visibility,webkitAppearance,webkitBackgroundClip,webkitBoxOrient,webkitClipPath,webkitFilter,webkitFontSmoothing,webkitLineClamp,webkitMask,webkitMaskClip,webkitMaskImage,webkitMaskOrigin,webkitMaskPosition,webkitMaskRepeat,webkitMaskSize,webkitTextFillColor,whiteSpace,width,willChange,wordBreak,wordSpacing,wordWrap,zIndex"
   },
   {
    "name": "computed Object.keys has transform and 0",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.keys(c); [k.indexOf('transform') >= 0, k.indexOf('0') >= 0, k.indexOf('background-color') >= 0, k.length > c.length].join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.keys(c); [k.indexOf('transform') >= 0, k.indexOf('0') >= 0, k.indexOf('background-color') >= 0, k.length > c.length].join(',')",
+   "chrome": "true,true,false,true"
   },
   {
    "name": "rule Object.keys has transform, cssText",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.keys(r); [k.indexOf('transform') >= 0, k.indexOf('cssText') >= 0, k.indexOf('0'), k.indexOf('1'), k.indexOf('2')].join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.keys(r); [k.indexOf('transform') >= 0, k.indexOf('cssText') >= 0, k.indexOf('0'), k.indexOf('1'), k.indexOf('2')].join(',')",
+   "chrome": "true,false,0,1,-1"
   },
   {
    "name": "inline getOwnPropertyDescriptor transform",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, 'transform'); x ? [typeof x.value, x.writable, x.enumerable, x.configurable, typeof x.get].join(',') : 'none'"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, 'transform'); x ? [typeof x.value, x.writable, x.enumerable, x.configurable, typeof x.get].join(',') : 'none'",
+   "chrome": "string,true,true,true,undefined"
   },
   {
    "name": "inline getOwnPropertyDescriptor background-color",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, 'background-color'); x ? [typeof x.value, x.writable, x.enumerable, x.configurable].join(',') : 'none'"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, 'background-color'); x ? [typeof x.value, x.writable, x.enumerable, x.configurable].join(',') : 'none'",
+   "chrome": "string,true,true,true"
   },
   {
    "name": "inline getOwnPropertyDescriptor 0",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, '0'); x ? [x.value, x.writable, x.enumerable, x.configurable].join(',') : 'none'"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var x = Object.getOwnPropertyDescriptor(s, '0'); x ? [x.value, x.writable, x.enumerable, x.configurable].join(',') : 'none'",
+   "chrome": "color,false,true,true"
   },
   {
    "name": "inline own names include dashed",
    "kind": "form",
-   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.getOwnPropertyNames(s); [k.indexOf('background-color') >= 0, k.indexOf('cssFloat') >= 0, k.indexOf('float') >= 0, k.indexOf('webkitTransform') >= 0, k.indexOf('WebkitTransform') >= 0].join(',')"
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style, P = CSSStyleDeclaration.prototype; var k = Object.getOwnPropertyNames(s); [k.indexOf('background-color') >= 0, k.indexOf('cssFloat') >= 0, k.indexOf('float') >= 0, k.indexOf('webkitTransform') >= 0, k.indexOf('WebkitTransform') >= 0].join(',')",
+   "chrome": "false,false,true,true,false"
   }
+ ],
+ "chrome_prototype_chain": "CSSStyleDeclaration:10",
+ "chrome_css_properties": [
+  "-webkit-align-content",
+  "-webkit-align-items",
+  "-webkit-align-self",
+  "-webkit-animation",
+  "-webkit-animation-delay",
+  "-webkit-animation-direction",
+  "-webkit-animation-duration",
+  "-webkit-animation-fill-mode",
+  "-webkit-animation-iteration-count",
+  "-webkit-animation-name",
+  "-webkit-animation-play-state",
+  "-webkit-animation-timing-function",
+  "-webkit-app-region",
+  "-webkit-appearance",
+  "-webkit-backface-visibility",
+  "-webkit-background-clip",
+  "-webkit-background-origin",
+  "-webkit-background-size",
+  "-webkit-border-after",
+  "-webkit-border-after-color",
+  "-webkit-border-after-style",
+  "-webkit-border-after-width",
+  "-webkit-border-before",
+  "-webkit-border-before-color",
+  "-webkit-border-before-style",
+  "-webkit-border-before-width",
+  "-webkit-border-bottom-left-radius",
+  "-webkit-border-bottom-right-radius",
+  "-webkit-border-end",
+  "-webkit-border-end-color",
+  "-webkit-border-end-style",
+  "-webkit-border-end-width",
+  "-webkit-border-horizontal-spacing",
+  "-webkit-border-image",
+  "-webkit-border-radius",
+  "-webkit-border-start",
+  "-webkit-border-start-color",
+  "-webkit-border-start-style",
+  "-webkit-border-start-width",
+  "-webkit-border-top-left-radius",
+  "-webkit-border-top-right-radius",
+  "-webkit-border-vertical-spacing",
+  "-webkit-box-align",
+  "-webkit-box-decoration-break",
+  "-webkit-box-direction",
+  "-webkit-box-flex",
+  "-webkit-box-ordinal-group",
+  "-webkit-box-orient",
+  "-webkit-box-pack",
+  "-webkit-box-reflect",
+  "-webkit-box-shadow",
+  "-webkit-box-sizing",
+  "-webkit-clip-path",
+  "-webkit-column-break-after",
+  "-webkit-column-break-before",
+  "-webkit-column-break-inside",
+  "-webkit-column-count",
+  "-webkit-column-gap",
+  "-webkit-column-rule",
+  "-webkit-column-rule-color",
+  "-webkit-column-rule-style",
+  "-webkit-column-rule-width",
+  "-webkit-column-span",
+  "-webkit-column-width",
+  "-webkit-columns",
+  "-webkit-filter",
+  "-webkit-flex",
+  "-webkit-flex-basis",
+  "-webkit-flex-direction",
+  "-webkit-flex-flow",
+  "-webkit-flex-grow",
+  "-webkit-flex-shrink",
+  "-webkit-flex-wrap",
+  "-webkit-font-feature-settings",
+  "-webkit-font-smoothing",
+  "-webkit-hyphenate-character",
+  "-webkit-justify-content",
+  "-webkit-line-break",
+  "-webkit-line-clamp",
+  "-webkit-locale",
+  "-webkit-logical-height",
+  "-webkit-logical-width",
+  "-webkit-margin-after",
+  "-webkit-margin-before",
+  "-webkit-margin-end",
+  "-webkit-margin-start",
+  "-webkit-mask",
+  "-webkit-mask-box-image",
+  "-webkit-mask-box-image-outset",
+  "-webkit-mask-box-image-repeat",
+  "-webkit-mask-box-image-slice",
+  "-webkit-mask-box-image-source",
+  "-webkit-mask-box-image-width",
+  "-webkit-mask-clip",
+  "-webkit-mask-composite",
+  "-webkit-mask-image",
+  "-webkit-mask-origin",
+  "-webkit-mask-position",
+  "-webkit-mask-position-x",
+  "-webkit-mask-position-y",
+  "-webkit-mask-repeat",
+  "-webkit-mask-size",
+  "-webkit-max-logical-height",
+  "-webkit-max-logical-width",
+  "-webkit-min-logical-height",
+  "-webkit-min-logical-width",
+  "-webkit-opacity",
+  "-webkit-order",
+  "-webkit-padding-after",
+  "-webkit-padding-before",
+  "-webkit-padding-end",
+  "-webkit-padding-start",
+  "-webkit-perspective",
+  "-webkit-perspective-origin",
+  "-webkit-perspective-origin-x",
+  "-webkit-perspective-origin-y",
+  "-webkit-print-color-adjust",
+  "-webkit-rtl-ordering",
+  "-webkit-ruby-position",
+  "-webkit-shape-image-threshold",
+  "-webkit-shape-margin",
+  "-webkit-shape-outside",
+  "-webkit-tap-highlight-color",
+  "-webkit-text-combine",
+  "-webkit-text-decorations-in-effect",
+  "-webkit-text-emphasis",
+  "-webkit-text-emphasis-color",
+  "-webkit-text-emphasis-position",
+  "-webkit-text-emphasis-style",
+  "-webkit-text-fill-color",
+  "-webkit-text-orientation",
+  "-webkit-text-security",
+  "-webkit-text-size-adjust",
+  "-webkit-text-stroke",
+  "-webkit-text-stroke-color",
+  "-webkit-text-stroke-width",
+  "-webkit-transform",
+  "-webkit-transform-origin",
+  "-webkit-transform-origin-x",
+  "-webkit-transform-origin-y",
+  "-webkit-transform-origin-z",
+  "-webkit-transform-style",
+  "-webkit-transition",
+  "-webkit-transition-delay",
+  "-webkit-transition-duration",
+  "-webkit-transition-property",
+  "-webkit-transition-timing-function",
+  "-webkit-user-drag",
+  "-webkit-user-modify",
+  "-webkit-user-select",
+  "-webkit-writing-mode",
+  "accent-color",
+  "additive-symbols",
+  "align-content",
+  "align-items",
+  "align-self",
+  "alignment-baseline",
+  "all",
+  "anchor-name",
+  "anchor-scope",
+  "animation",
+  "animation-composition",
+  "animation-delay",
+  "animation-direction",
+  "animation-duration",
+  "animation-fill-mode",
+  "animation-iteration-count",
+  "animation-name",
+  "animation-play-state",
+  "animation-range",
+  "animation-range-end",
+  "animation-range-start",
+  "animation-timeline",
+  "animation-timing-function",
+  "animation-trigger",
+  "app-region",
+  "appearance",
+  "ascent-override",
+  "aspect-ratio",
+  "backdrop-filter",
+  "backface-visibility",
+  "background",
+  "background-attachment",
+  "background-blend-mode",
+  "background-clip",
+  "background-color",
+  "background-image",
+  "background-origin",
+  "background-position",
+  "background-position-x",
+  "background-position-y",
+  "background-repeat",
+  "background-size",
+  "base-palette",
+  "baseline-shift",
+  "baseline-source",
+  "block-size",
+  "border",
+  "border-block",
+  "border-block-color",
+  "border-block-end",
+  "border-block-end-color",
+  "border-block-end-style",
+  "border-block-end-width",
+  "border-block-start",
+  "border-block-start-color",
+  "border-block-start-style",
+  "border-block-start-width",
+  "border-block-style",
+  "border-block-width",
+  "border-bottom",
+  "border-bottom-color",
+  "border-bottom-left-radius",
+  "border-bottom-right-radius",
+  "border-bottom-style",
+  "border-bottom-width",
+  "border-collapse",
+  "border-color",
+  "border-end-end-radius",
+  "border-end-start-radius",
+  "border-image",
+  "border-image-outset",
+  "border-image-repeat",
+  "border-image-slice",
+  "border-image-source",
+  "border-image-width",
+  "border-inline",
+  "border-inline-color",
+  "border-inline-end",
+  "border-inline-end-color",
+  "border-inline-end-style",
+  "border-inline-end-width",
+  "border-inline-start",
+  "border-inline-start-color",
+  "border-inline-start-style",
+  "border-inline-start-width",
+  "border-inline-style",
+  "border-inline-width",
+  "border-left",
+  "border-left-color",
+  "border-left-style",
+  "border-left-width",
+  "border-radius",
+  "border-right",
+  "border-right-color",
+  "border-right-style",
+  "border-right-width",
+  "border-shape",
+  "border-spacing",
+  "border-start-end-radius",
+  "border-start-start-radius",
+  "border-style",
+  "border-top",
+  "border-top-color",
+  "border-top-left-radius",
+  "border-top-right-radius",
+  "border-top-style",
+  "border-top-width",
+  "border-width",
+  "bottom",
+  "box-decoration-break",
+  "box-shadow",
+  "box-sizing",
+  "break-after",
+  "break-before",
+  "break-inside",
+  "buffered-rendering",
+  "caption-side",
+  "caret-animation",
+  "caret-color",
+  "caret-shape",
+  "clear",
+  "clip",
+  "clip-path",
+  "clip-rule",
+  "color",
+  "color-interpolation",
+  "color-interpolation-filters",
+  "color-rendering",
+  "color-scheme",
+  "column-count",
+  "column-fill",
+  "column-gap",
+  "column-height",
+  "column-rule",
+  "column-rule-color",
+  "column-rule-style",
+  "column-rule-width",
+  "column-span",
+  "column-width",
+  "column-wrap",
+  "columns",
+  "contain",
+  "contain-intrinsic-block-size",
+  "contain-intrinsic-height",
+  "contain-intrinsic-inline-size",
+  "contain-intrinsic-size",
+  "contain-intrinsic-width",
+  "container",
+  "container-name",
+  "container-type",
+  "content",
+  "content-visibility",
+  "corner-block-end-shape",
+  "corner-block-start-shape",
+  "corner-bottom-left-shape",
+  "corner-bottom-right-shape",
+  "corner-bottom-shape",
+  "corner-end-end-shape",
+  "corner-end-start-shape",
+  "corner-inline-end-shape",
+  "corner-inline-start-shape",
+  "corner-left-shape",
+  "corner-right-shape",
+  "corner-shape",
+  "corner-start-end-shape",
+  "corner-start-start-shape",
+  "corner-top-left-shape",
+  "corner-top-right-shape",
+  "corner-top-shape",
+  "counter-increment",
+  "counter-reset",
+  "counter-set",
+  "cursor",
+  "cx",
+  "cy",
+  "d",
+  "descent-override",
+  "direction",
+  "display",
+  "dominant-baseline",
+  "dynamic-range-limit",
+  "empty-cells",
+  "epub-caption-side",
+  "epub-text-combine",
+  "epub-text-emphasis",
+  "epub-text-emphasis-color",
+  "epub-text-emphasis-style",
+  "epub-text-orientation",
+  "epub-text-transform",
+  "epub-word-break",
+  "epub-writing-mode",
+  "fallback",
+  "field-sizing",
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "filter",
+  "flex",
+  "flex-basis",
+  "flex-direction",
+  "flex-flow",
+  "flex-grow",
+  "flex-shrink",
+  "flex-wrap",
+  "float",
+  "flood-color",
+  "flood-opacity",
+  "font",
+  "font-display",
+  "font-family",
+  "font-feature-settings",
+  "font-kerning",
+  "font-language-override",
+  "font-optical-sizing",
+  "font-palette",
+  "font-size",
+  "font-size-adjust",
+  "font-stretch",
+  "font-style",
+  "font-synthesis",
+  "font-synthesis-small-caps",
+  "font-synthesis-style",
+  "font-synthesis-weight",
+  "font-variant",
+  "font-variant-alternates",
+  "font-variant-caps",
+  "font-variant-east-asian",
+  "font-variant-emoji",
+  "font-variant-ligatures",
+  "font-variant-numeric",
+  "font-variant-position",
+  "font-variation-settings",
+  "font-weight",
+  "forced-color-adjust",
+  "gap",
+  "grid",
+  "grid-area",
+  "grid-auto-columns",
+  "grid-auto-flow",
+  "grid-auto-rows",
+  "grid-column",
+  "grid-column-end",
+  "grid-column-gap",
+  "grid-column-start",
+  "grid-gap",
+  "grid-row",
+  "grid-row-end",
+  "grid-row-gap",
+  "grid-row-start",
+  "grid-template",
+  "grid-template-areas",
+  "grid-template-columns",
+  "grid-template-rows",
+  "height",
+  "hyphenate-character",
+  "hyphenate-limit-chars",
+  "hyphens",
+  "image-orientation",
+  "image-rendering",
+  "inherits",
+  "initial-letter",
+  "initial-value",
+  "inline-size",
+  "inset",
+  "inset-block",
+  "inset-block-end",
+  "inset-block-start",
+  "inset-inline",
+  "inset-inline-end",
+  "inset-inline-start",
+  "interactivity",
+  "interest-delay",
+  "interest-delay-end",
+  "interest-delay-start",
+  "interpolate-size",
+  "isolation",
+  "justify-content",
+  "justify-items",
+  "justify-self",
+  "left",
+  "letter-spacing",
+  "lighting-color",
+  "line-break",
+  "line-gap-override",
+  "line-height",
+  "list-style",
+  "list-style-image",
+  "list-style-position",
+  "list-style-type",
+  "margin",
+  "margin-block",
+  "margin-block-end",
+  "margin-block-start",
+  "margin-bottom",
+  "margin-inline",
+  "margin-inline-end",
+  "margin-inline-start",
+  "margin-left",
+  "margin-right",
+  "margin-top",
+  "marker",
+  "marker-end",
+  "marker-mid",
+  "marker-start",
+  "mask",
+  "mask-clip",
+  "mask-composite",
+  "mask-image",
+  "mask-mode",
+  "mask-origin",
+  "mask-position",
+  "mask-repeat",
+  "mask-size",
+  "mask-type",
+  "math-depth",
+  "math-shift",
+  "math-style",
+  "max-block-size",
+  "max-height",
+  "max-inline-size",
+  "max-width",
+  "min-block-size",
+  "min-height",
+  "min-inline-size",
+  "min-width",
+  "mix-blend-mode",
+  "navigation",
+  "negative",
+  "object-fit",
+  "object-position",
+  "object-view-box",
+  "offset",
+  "offset-anchor",
+  "offset-distance",
+  "offset-path",
+  "offset-position",
+  "offset-rotate",
+  "opacity",
+  "order",
+  "orphans",
+  "outline",
+  "outline-color",
+  "outline-offset",
+  "outline-style",
+  "outline-width",
+  "overflow",
+  "overflow-anchor",
+  "overflow-block",
+  "overflow-clip-margin",
+  "overflow-inline",
+  "overflow-wrap",
+  "overflow-x",
+  "overflow-y",
+  "overlay",
+  "override-colors",
+  "overscroll-behavior",
+  "overscroll-behavior-block",
+  "overscroll-behavior-inline",
+  "overscroll-behavior-x",
+  "overscroll-behavior-y",
+  "pad",
+  "padding",
+  "padding-block",
+  "padding-block-end",
+  "padding-block-start",
+  "padding-bottom",
+  "padding-inline",
+  "padding-inline-end",
+  "padding-inline-start",
+  "padding-left",
+  "padding-right",
+  "padding-top",
+  "page",
+  "page-break-after",
+  "page-break-before",
+  "page-break-inside",
+  "page-orientation",
+  "paint-order",
+  "perspective",
+  "perspective-origin",
+  "place-content",
+  "place-items",
+  "place-self",
+  "pointer-events",
+  "position",
+  "position-anchor",
+  "position-area",
+  "position-try",
+  "position-try-fallbacks",
+  "position-try-order",
+  "position-visibility",
+  "prefix",
+  "print-color-adjust",
+  "quotes",
+  "r",
+  "range",
+  "reading-flow",
+  "reading-order",
+  "resize",
+  "result",
+  "right",
+  "rotate",
+  "row-gap",
+  "ruby-align",
+  "ruby-position",
+  "rx",
+  "ry",
+  "scale",
+  "scroll-behavior",
+  "scroll-initial-target",
+  "scroll-margin",
+  "scroll-margin-block",
+  "scroll-margin-block-end",
+  "scroll-margin-block-start",
+  "scroll-margin-bottom",
+  "scroll-margin-inline",
+  "scroll-margin-inline-end",
+  "scroll-margin-inline-start",
+  "scroll-margin-left",
+  "scroll-margin-right",
+  "scroll-margin-top",
+  "scroll-marker-group",
+  "scroll-padding",
+  "scroll-padding-block",
+  "scroll-padding-block-end",
+  "scroll-padding-block-start",
+  "scroll-padding-bottom",
+  "scroll-padding-inline",
+  "scroll-padding-inline-end",
+  "scroll-padding-inline-start",
+  "scroll-padding-left",
+  "scroll-padding-right",
+  "scroll-padding-top",
+  "scroll-snap-align",
+  "scroll-snap-stop",
+  "scroll-snap-type",
+  "scroll-target-group",
+  "scroll-timeline",
+  "scroll-timeline-axis",
+  "scroll-timeline-name",
+  "scrollbar-color",
+  "scrollbar-gutter",
+  "scrollbar-width",
+  "shape-image-threshold",
+  "shape-margin",
+  "shape-outside",
+  "shape-rendering",
+  "size",
+  "size-adjust",
+  "speak",
+  "speak-as",
+  "src",
+  "stop-color",
+  "stop-opacity",
+  "stroke",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-opacity",
+  "stroke-width",
+  "suffix",
+  "symbols",
+  "syntax",
+  "system",
+  "tab-size",
+  "table-layout",
+  "text-align",
+  "text-align-last",
+  "text-anchor",
+  "text-autospace",
+  "text-box",
+  "text-box-edge",
+  "text-box-trim",
+  "text-combine-upright",
+  "text-decoration",
+  "text-decoration-color",
+  "text-decoration-line",
+  "text-decoration-skip-ink",
+  "text-decoration-style",
+  "text-decoration-thickness",
+  "text-emphasis",
+  "text-emphasis-color",
+  "text-emphasis-position",
+  "text-emphasis-style",
+  "text-indent",
+  "text-justify",
+  "text-orientation",
+  "text-overflow",
+  "text-rendering",
+  "text-shadow",
+  "text-size-adjust",
+  "text-spacing-trim",
+  "text-transform",
+  "text-underline-offset",
+  "text-underline-position",
+  "text-wrap",
+  "text-wrap-mode",
+  "text-wrap-style",
+  "timeline-scope",
+  "timeline-trigger",
+  "timeline-trigger-activation-range",
+  "timeline-trigger-activation-range-end",
+  "timeline-trigger-activation-range-start",
+  "timeline-trigger-active-range",
+  "timeline-trigger-active-range-end",
+  "timeline-trigger-active-range-start",
+  "timeline-trigger-name",
+  "timeline-trigger-source",
+  "top",
+  "touch-action",
+  "transform",
+  "transform-box",
+  "transform-origin",
+  "transform-style",
+  "transition",
+  "transition-behavior",
+  "transition-delay",
+  "transition-duration",
+  "transition-property",
+  "transition-timing-function",
+  "translate",
+  "trigger-scope",
+  "types",
+  "unicode-bidi",
+  "unicode-range",
+  "user-select",
+  "vector-effect",
+  "vertical-align",
+  "view-timeline",
+  "view-timeline-axis",
+  "view-timeline-inset",
+  "view-timeline-name",
+  "view-transition-class",
+  "view-transition-group",
+  "view-transition-name",
+  "view-transition-scope",
+  "visibility",
+  "white-space",
+  "white-space-collapse",
+  "widows",
+  "width",
+  "will-change",
+  "word-break",
+  "word-spacing",
+  "word-wrap",
+  "writing-mode",
+  "x",
+  "y",
+  "z-index",
+  "zoom"
  ]
 }
