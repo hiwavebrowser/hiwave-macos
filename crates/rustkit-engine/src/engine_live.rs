@@ -694,16 +694,16 @@ impl Engine {
                         continue;
                     }
                     Ok(response) if response.ok() => {
-                        let url = response.url.clone();
-                        let essence = response.content_type.as_ref().map(|m| m.essence_str().to_ascii_lowercase());
-                        let kind = FrameDocumentKind::of(essence.as_deref());
-                        if kind == FrameDocumentKind::Download {
+                        let (url, headers) = (response.url.clone(), response.headers.clone());
+                        let body = response.bytes().await.unwrap_or_default();
+                        let kind = DocumentType::of(&headers, &body, |t| self.plays(t));
+                        if kind == DocumentType::File {
                             // Chrome downloads it: the frame keeps its
                             // initial document and hears no `load`.
                             continue;
                         }
-                        let body = response.text().await.unwrap_or_default();
-                        (kind.markup(body, &url), url)
+                        let text = if kind.needs_text() { document_text(&body, &headers) } else { String::new() };
+                        (kind.markup(text, &url), url)
                     }
                     Ok(response) => (String::new(), response.url.clone()),
                     // No response to decide on (the loader refused a
