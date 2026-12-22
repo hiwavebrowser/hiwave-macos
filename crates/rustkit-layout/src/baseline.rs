@@ -825,8 +825,7 @@ impl LayoutBox {
     /// placement arms. None for members the align pass leaves at the line
     /// top: `vertical-align: top|bottom` boxes,
     /// which hang from the line edge and swallow the strut instead of
-    /// stacking on its descent; `middle` on an atomic inline keeps the loop's
-    /// own accounting (it centres on the container's x-height, not on this box's font).
+    /// stacking on its descent.
     /// An atomic `text-top|text-bottom` member's extents come from `parent`'s
     /// content area (text_edge_extents); `parent` is the style of the inline
     /// box or block the member sits in.
@@ -938,7 +937,7 @@ impl LayoutBox {
     /// baseline. An inline box lays its children out at its own top; once
     /// the box is on the baseline, a box inside it whose baseline is its
     /// bottom edge (or its last line) would hang below the line. One the
-    /// align pass does not seat (`vertical-align: top|bottom|middle`) goes
+    /// align pass does not seat (`vertical-align: top|bottom`) goes
     /// back to the line top, where it is left when it is the block's own
     /// child. The inline boxes inside it are seated too, each on the baseline its own
     /// `vertical-align` gives it. `leading` is the outermost inline's half-leading, which
