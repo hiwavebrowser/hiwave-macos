@@ -6,6 +6,8 @@
 # - Media: playback is AVFoundation, macOS only (rustkit-media, `avf`), so no video or audio loads.
 # A test here can still break for a second reason unseen: run it with @mac when you change what it covers.
 # When a listed test passes, the script says so: delete its line.
+# Engine list: the same 116 failed on develop b0cedcebb and f5e76fd68 and on 8 branches (2026-12-22), and passed on macOS.
+# A test that failed once for its time limit does not belong here.
 rustkit-layout inline_float_tests::a_long_first_run_keeps_its_last_line_open_for_the_next_sibling
 rustkit-layout inline_float_tests::a_selects_baseline_is_its_centred_text_line_not_its_bottom_less_the_descent
 rustkit-layout inline_float_tests::bare_control_widths_match_chrome
