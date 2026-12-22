@@ -748,6 +748,13 @@ impl Engine {
             .and_then(|v| v.to_str().ok())
             .and_then(ReferrerPolicy::parse_header);
 
+        let csp_headers: Vec<String> = response
+            .headers
+            .get_all("content-security-policy")
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(str::to_string))
+            .collect();
+
         // A 204 or 205 aborts the navigation (HTML, "process a navigate
         // response"): the document on screen stays and keeps running. It
         // is not a failure; the load just ends with nothing committed.
@@ -1036,7 +1043,8 @@ impl Engine {
             // counters and preflight cache; every script-initiated fetch
             // (module graph, XHR, fetch) goes through it. A page with no URL
             // (load_html) has none.
-            let page_policy = FetchPolicy::for_page(url.clone(), None);
+            let page_policy = FetchPolicy::for_page(url.clone(), None)
+                .with_connect_src(web_sockets::connect_src(&csp_headers, Some(&document)));
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).

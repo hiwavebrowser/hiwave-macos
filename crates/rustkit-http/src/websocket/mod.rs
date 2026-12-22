@@ -84,7 +84,8 @@ fn random<const N: usize>() -> Result<[u8; N], HttpError> {
     Ok(bytes)
 }
 
-fn accept_for(key: &str) -> String {
+/// `Sec-WebSocket-Accept` for a key: public for servers in tests.
+pub fn accept_for(key: &str) -> String {
     let digest = sha1::sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
     base64::engine::general_purpose::STANDARD.encode(digest)
 }

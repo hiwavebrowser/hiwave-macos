@@ -534,6 +534,7 @@ impl Engine {
         .await;
         let parked = script_net::take_parked_deliveries();
         let handed = script_net::take_handed_requests();
+        let handed_sockets = script_net::take_handed_sockets();
         if let Some(view) = self.views.get_mut(&id) {
             for delivery in parked {
                 view.live_requests
@@ -541,6 +542,7 @@ impl Engine {
             }
             // The timer horizon's requests still out (LOAD-WAITS-ON-TIMER-BEACONS).
             view.live_requests.extend(handed);
+            view.web_sockets.extend(handed_sockets);
         }
         if let Some(view) = self.views.get_mut(&id) {
             log.append(&mut view.script_log);
