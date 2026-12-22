@@ -529,6 +529,18 @@ impl Node {
         }
     }
 
+    /// Does a write to this element change the sheets themselves: a `<style>`, or a `<link>` whose `rel`
+    /// has the `stylesheet` token (`icon`, `preload` and the rest load no rules).
+    pub fn is_sheet_owner(&self) -> bool {
+        match self.tag_name().map(str::to_ascii_lowercase).as_deref() {
+            Some("style") => true,
+            Some("link") => self
+                .get_attribute("rel")
+                .is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))),
+            _ => false,
+        }
+    }
+
     /// HTML style blocks with a non-CSS type do not own a stylesheet.
     pub fn has_css_type(&self) -> bool {
         self.get_attribute("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"))

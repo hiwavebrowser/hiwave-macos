@@ -30,6 +30,7 @@ HID_IDLE_S = 180
 DISK_FLOOR_GB = int(os.environ.get("SMOKE_DISK_FLOOR_GB", "150"))
 LANE_DEADLINE_S = int(os.environ.get("SMOKE_LANE_DEADLINE_S", "5400"))     # the whole lane phase
 WINDOW_WAIT_S = int(os.environ.get("SMOKE_WINDOW_WAIT_S", "5400"))         # every wait in the window phase, together
+SHARED_LOAD_MAX = float(os.environ.get("SMOKE_SHARED_LOAD_MAX", 40))   # an app check beside other jobs (18 cores)
 DRIVER_S = int(os.environ.get("SMOKE_DRIVER_S", "1800"))
 # The dev profile shares its build with the suites' (deps are opt-level 2); SMOKE_APP_PROFILE=parity for opt 3.
 APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
@@ -500,17 +501,25 @@ def window(a) -> int:
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
     try:
-        # gate.smoke, the smoke's own marker (gate.busy means a timed run only): new lane jobs and CI jobs wait on it.
+        # Shared by default: the checks run beside lane and CI jobs. Emptying the machine first left 18 cores idle for
+        # 19 minutes at a time with jobs queued (2026-12-21), and timing rows are report-only here anyway.
+        # SMOKE_WINDOW_EXCLUSIVE=1 puts up gate.smoke, which new lane and CI jobs wait on, and waits for the lanes.
+        exclusive = os.environ.get("SMOKE_WINDOW_EXCLUSIVE") == "1"
+        load_max = store.load_max if exclusive else SHARED_LOAD_MAX
         while True:   # re-check it names us: another taker may race
             wait_for(lambda: "a timed run or another smoke holds the machine" if timed_holds(share, me) else "", "marker", until)
+            if not exclusive:
+                break
             mark(share, "smoke", what)
             if holder(share, "smoke") == me and not timed_holds(share, me):
                 break
             unmark(share, "smoke")
-        wait_for(lambda: ("lane jobs running: %s" % ",".join(lanes_running(qdir))) if lanes_running(qdir) else
+        busy = lambda: ("a timed run holds the machine" if timed_holds(share, me) else   # one may start while we wait
+                 "lane jobs running: %s" % ",".join(lanes_running(qdir)) if exclusive and lanes_running(qdir) else
                  "the real-window lock is held" if store.lock.exists() else
-                 "load %.1f >= %g" % (load1(), store.load_max) if load1() >= store.load_max else
-                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "", "drain", until)
+                 "load %.1f >= %g" % (load1(), load_max) if load1() >= load_max else
+                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "")
+        wait_for(busy, "drain", until)
         pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True, timeout=60).stdout
         try:
             pfj = json.loads(pf)
@@ -519,7 +528,15 @@ def window(a) -> int:
         if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
-        store.lock.mkdir()   # free a moment ago; gate.smoke keeps the lanes and CI from starting meanwhile
+        while True:
+            wait_for(busy, "lock", until)
+            try:
+                store.lock.mkdir()
+            except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
+                continue
+            if not timed_holds(share, me):
+                break
+            store.lock.rmdir()   # a timed run started in between: it goes first
         t0 = time.time()
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
