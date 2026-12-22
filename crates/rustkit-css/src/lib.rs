@@ -343,16 +343,19 @@ pub struct CalcSum {
 }
 
 impl CalcSum {
-    fn scaled(self, k: f32) -> Self {
+    /// Scaled in f64: a third as an `f32` makes `(100% - 20px) / 3` a hair
+    /// wide.
+    fn scaled(self, k: f64) -> Self {
+        let by = |v: f32| (f64::from(v) * k) as f32;
         CalcSum {
-            px: self.px * k,
-            percent: self.percent * k,
-            em: self.em * k,
-            rem: self.rem * k,
-            vw: self.vw * k,
-            vh: self.vh * k,
-            vmin: self.vmin * k,
-            vmax: self.vmax * k,
+            px: by(self.px),
+            percent: by(self.percent),
+            em: by(self.em),
+            rem: by(self.rem),
+            vw: by(self.vw),
+            vh: by(self.vh),
+            vmin: by(self.vmin),
+            vmax: by(self.vmax),
         }
     }
 
@@ -650,7 +653,7 @@ impl Length {
     /// where one term is left. `None` where either is not a sum.
     pub fn interpolate_as_calc(a: &Length, b: &Length, t: f32) -> Option<Length> {
         let (a, b) = (a.to_calc_sum()?, b.to_calc_sum()?);
-        Some(a.scaled(1.0 - t).add(b.scaled(t), 1.0).into_length())
+        Some(a.scaled(f64::from(1.0 - t)).add(b.scaled(f64::from(t)), 1.0).into_length())
     }
 
     /// Compute the absolute pixel value.
@@ -4955,7 +4958,7 @@ fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
         a if a.to_calc_sum().is_some() => {
             // `a` is a sum and `b` a function: a + sign*b, with sign*b
             // distributed first so the subtraction flips min and max.
-            let b = math_scale(b, sign)?;
+            let b = math_scale(b, f64::from(sign))?;
             return math_add(b, a, 1.0);
         }
         _ => return None,
@@ -4966,7 +4969,7 @@ fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
 /// `k * a`. A negative factor turns min into max and back:
 /// `-min(x, y)` is `max(-x, -y)`, and `k * clamp(lo, v, hi)` with `k < 0`
 /// is `min(k*lo, max(k*v, k*hi))`.
-fn math_scale(a: Length, k: f32) -> Option<Length> {
+fn math_scale(a: Length, k: f64) -> Option<Length> {
     if let Some(sum) = a.to_calc_sum() {
         return Some(sum.scaled(k).into_length());
     }

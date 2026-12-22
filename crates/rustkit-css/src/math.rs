@@ -232,7 +232,7 @@ impl<'a> Parser<'a> {
         let left = powers.iter().map(|p| p.unsigned_abs()).sum::<u32>();
         let value = match (left, mixed) {
             // Held to what an f32 can be, so a term that is 0 stays 0.
-            (0, Some(l)) => Value::Length(math_scale(l, k.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32)?),
+            (0, Some(l)) => Value::Length(math_scale(l, k.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)))?),
             (0, None) => Value::Number(k),
             (1, None) => UNITS[powers.iter().position(|p| *p == 1)?].of(k),
             _ => return None,

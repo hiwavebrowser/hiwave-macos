@@ -177,3 +177,14 @@ fn a_long_sum_or_product_is_read() {
     assert_eq!(parse_length(&deep(100)), Some(Length::Px(1.0)));
     assert_eq!(parse_length(&deep(101)), None);
 }
+
+/// Dividing is one rounding, not a multiplication by a rounded third: a grid of
+/// three columns must not come out a hair wider than its container.
+#[test]
+fn a_third_is_divided_once() {
+    for n in [3.0f32, 6.0, 7.0, 9.0, 11.0, 13.0] {
+        assert_eq!(parse_length(&format!("calc(100% / {n})")), Some(Length::Percent(100.0 / n)), "{n}");
+        let mixed = parse_length(&format!("calc((100% - 20px) / {n})")).and_then(|l| l.to_calc_sum()).expect("a sum");
+        assert_eq!((mixed.percent, mixed.px), (100.0 / n, -20.0 / n), "{n}");
+    }
+}
