@@ -2717,6 +2717,10 @@ impl ViewState {
         self.lay.sheet_cache.borrow_mut().clear();
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
+        // Its boxes and picture too: until the new document is laid out
+        // there is nothing of it to draw or to hit.
+        self.layout = None;
+        self.display_list = None;
         self.images_attempted.clear();
         self.stopped_images.clear();
     }

@@ -282,6 +282,14 @@ impl ContentThread {
         cached.clone()
     }
 
+    /// The navigation whose document the page has now; 0 before the first.
+    pub fn committed_nav(&self) -> u64 {
+        match self.boot() {
+            Some(Ok(boot)) => boot.control.committed_nav(),
+            _ => 0,
+        }
+    }
+
     fn signal_stop(&self) {
         if let Some(Ok(boot)) = self.boot() {
             boot.control.stop_all();

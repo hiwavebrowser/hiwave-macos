@@ -220,6 +220,11 @@ impl ViewControl {
         }
     }
 
+    /// The navigation whose document the view has; 0 before the first.
+    pub fn committed_nav(&self) -> u64 {
+        self.committed_nav.load(Ordering::SeqCst)
+    }
+
     /// Whether `nav_id`'s document has replaced the view's.
     pub fn nav_committed(&self, nav_id: u64) -> bool {
         nav_id != 0 && self.committed_nav.load(Ordering::SeqCst) == nav_id
