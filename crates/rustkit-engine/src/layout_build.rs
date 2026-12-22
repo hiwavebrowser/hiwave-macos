@@ -122,7 +122,7 @@ impl Engine {
             if run.len() == 1 && matches!(run[0].box_type, BoxType::Text(_)) {
                 out.append(run);
             } else if !run.is_empty() {
-                let mut item = LayoutBox::new(BoxType::AnonymousBlock, ComputedStyle::inherit_from(style));
+                let mut item = LayoutBox::new(BoxType::Block, ComputedStyle::inherit_from(style));
                 item.children = std::mem::take(run);
                 out.push(item);
             }
