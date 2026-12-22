@@ -9,6 +9,7 @@ members = [
     "crates/hiwave-shield-intercept",
     "crates/hiwave-vault",
     "crates/hiwave-profile",
+    "crates/hiwave-crash",
     "crates/hiwave-shell",
     "crates/hiwave-analytics",
     "crates/hiwave-app",
@@ -98,6 +99,7 @@ hiwave-shield = { path = "crates/hiwave-shield" }
 hiwave-shield-intercept = { path = "crates/hiwave-shield-intercept" }
 hiwave-vault = { path = "crates/hiwave-vault" }
 hiwave-profile = { path = "crates/hiwave-profile" }
+hiwave-crash = { path = "crates/hiwave-crash" }
 hiwave-shell = { path = "crates/hiwave-shell" }
 hiwave-analytics = { path = "crates/hiwave-analytics" }
 hiwave-app = { path = "crates/hiwave-app" }
@@ -177,7 +179,9 @@ overflow-checks = false
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-strip = true
+# Function names stay, so a crash report from a person's computer says where it crashed. They are
+# names only: no paths, no line tables.
+strip = "debuginfo"
 
 # Pixel-measurement builds (parity-capture for boards, campaigns, A/B frames).
 # Pixels do not depend on optimisation level; build time does. codegen-units=1
