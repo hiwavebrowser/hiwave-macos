@@ -200,5 +200,6 @@
    "js": "(function () { function f(a = 1, b = eval('var z = 2')) { var a, z; return a + ',' + z; } return f(); })()",
    "chrome": "1,undefined"
   }
- ]
+ ],
+ "chrome_version": "148.0.7778.216"
 }

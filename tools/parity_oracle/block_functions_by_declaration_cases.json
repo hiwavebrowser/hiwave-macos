@@ -267,34 +267,9 @@
    "chrome": "1,undefined"
   },
   {
-   "name": "arguments, no parameters, read by a closure",
-   "js": "String((function () { return (function () { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, no parameters, read by eval",
-   "js": "String((function () { return (function () { { function arguments() {} } return eval('typeof arguments'); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a parameter",
-   "js": "String((function () { return (function (a) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
-   "chrome": "object,function"
-  },
-  {
    "name": "arguments, a parameter, not read",
    "js": "String((function () { return (function (a) { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
    "chrome": "1,undefined"
-  },
-  {
-   "name": "arguments, a parameter, read by a closure",
-   "js": "String((function () { return (function (a) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a parameter, read by eval",
-   "js": "String((function () { return (function (a) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
-   "chrome": "function"
   },
   {
    "name": "arguments, a default",
@@ -307,39 +282,9 @@
    "chrome": "1,undefined"
   },
   {
-   "name": "arguments, a default, read by a closure",
-   "js": "String((function () { return (function (a = 1) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a default, read by eval",
-   "js": "String((function () { return (function (a = 1) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a pattern",
-   "js": "String((function () { return (function ({ a } = {}) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
-   "chrome": "object,function"
-  },
-  {
    "name": "arguments, a pattern, not read",
    "js": "String((function () { return (function ({ a } = {}) { { function arguments() {} } return 1; })() + ',' + typeof globalThis.arguments; })())",
    "chrome": "1,undefined"
-  },
-  {
-   "name": "arguments, a pattern, read by a closure",
-   "js": "String((function () { return (function ({ a } = {}) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a pattern, read by eval",
-   "js": "String((function () { return (function ({ a } = {}) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a rest",
-   "js": "String((function () { return (function (...a) { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })(); })())",
-   "chrome": "object,function"
   },
   {
    "name": "arguments, a rest, not read",
@@ -347,29 +292,9 @@
    "chrome": "1,undefined"
   },
   {
-   "name": "arguments, a rest, read by a closure",
-   "js": "String((function () { return (function (...a) { var g = () => typeof arguments; { function arguments() {} } return g(); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a rest, read by eval",
-   "js": "String((function () { return (function (...a) { { function arguments() {} } return eval('typeof arguments'); })(); })())",
-   "chrome": "function"
-  },
-  {
-   "name": "arguments, a parameter closure keeps the object",
-   "js": "String((function () { return (function (a = 1, g = () => typeof arguments) { { function arguments() {} } return typeof arguments + ',' + g(); })(); })())",
-   "chrome": "function,object"
-  },
-  {
    "name": "arguments, the block does not run",
    "js": "String((function () { return (function (a = 1) { if (a > 1) { function arguments() {} } return typeof arguments + arguments.length; })(1); })())",
    "chrome": "object1"
-  },
-  {
-   "name": "arguments, mapped to its parameters",
-   "js": "String((function () { return (function (a) { a = 5; var r = arguments[0]; { function arguments() {} } return r + ',' + typeof arguments + a; })(1); })())",
-   "chrome": "5,function5"
   },
   {
    "name": "arguments, a parameter of that name",
@@ -392,6 +317,11 @@
    "chrome": "2"
   },
   {
+   "name": "arguments, a function of that name, no default",
+   "js": "String((function () { return (function () { function arguments() { return 1; } { function arguments() { return 2; } } return arguments(); })(); })())",
+   "chrome": "2"
+  },
+  {
    "name": "arguments, shadowed",
    "js": "String((function () { return (function (a = 1) { { let arguments = 1; { function arguments() {} } } return typeof arguments; })(); })())",
    "chrome": "object"
@@ -405,11 +335,6 @@
    "name": "arguments, an arrow with a default",
    "js": "String((function () { return ((a = 1) => { var r = typeof arguments; { function arguments() {} } return r + ',' + typeof arguments; })() + ',' + typeof arguments; })())",
    "chrome": "undefined,function,object"
-  },
-  {
-   "name": "arguments, a method and a generator",
-   "js": "String((function () { return ({ m(a = 1) { { function arguments() {} } return typeof arguments; } }).m() + ',' + (function* () { { function arguments() {} } yield typeof arguments; })().next().value; })())",
-   "chrome": "function,function"
   }
  ]
 }

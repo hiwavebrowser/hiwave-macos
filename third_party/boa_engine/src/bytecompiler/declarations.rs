@@ -937,9 +937,6 @@ impl ByteCompiler<'_> {
         // 11. Let lexicalNames be the LexicallyDeclaredNames of code.
         let lexical_names = lexically_declared_names(body);
 
-        // HIWAVE PATCH (block-functions-by-declaration): found here, before `arguments` joins the parameters' names.
-        let block_functions =
-            hoisted_block_functions(body, strict, &lexical_names, &parameter_names, &mut var_names);
 
         // 12. Let functionNames be a new empty List.
         let mut function_names = Vec::new();
@@ -999,6 +996,10 @@ impl ByteCompiler<'_> {
                 arguments_object_needed = false;
             }
         }
+
+        // HIWAVE PATCH (block-functions-by-declaration): found here, before `arguments` joins the parameters' names.
+        let block_functions =
+            hoisted_block_functions(body, strict, &lexical_names, &parameter_names, arguments_object_needed, &mut var_names);
 
         if arguments_object_needed {
             // HIWAVE PATCH (param-default-var): a body `var arguments` beside a parameter expression is

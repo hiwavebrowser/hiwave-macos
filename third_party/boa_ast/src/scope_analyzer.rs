@@ -1979,9 +1979,6 @@ fn function_declaration_instantiation(
     // 11. Let lexicalNames be the LexicallyDeclaredNames of code.
     let lexical_names = lexically_declared_names(body);
 
-    // HIWAVE PATCH (block-functions-by-declaration): found here, before `arguments` joins the parameters' names.
-    let block_functions = hoisted_block_functions(body, strict, &lexical_names, &parameter_names, &mut var_names);
-
     // 12. Let functionNames be a new empty List.
     let mut function_names = Vec::new();
 
@@ -2032,6 +2029,10 @@ fn function_declaration_instantiation(
         }
     }
 
+    // HIWAVE PATCH (block-functions-by-declaration): found here, before `arguments` joins the parameters' names.
+    let block_functions =
+        hoisted_block_functions(body, strict, &lexical_names, &parameter_names, arguments_object_needed, &mut var_names);
+
     // 19. If strict is true or hasParameterExpressions is false, then
     let env = if strict || !has_parameter_expressions {
         // a. NOTE: Only a single Environment Record is needed for the parameters,
@@ -2070,11 +2071,6 @@ fn function_declaration_instantiation(
         else {
             // i. Perform ! env.CreateMutableBinding("arguments", false).
             drop(env.create_mutable_binding(arguments.clone(), false));
-
-            // HIWAVE PATCH (block-functions-by-declaration): a block function of this name is written to the binding.
-            if block_functions.iter().any(|f| *f == Sym::ARGUMENTS) {
-                env.access_binding(&arguments, false);
-            }
         }
     }
 

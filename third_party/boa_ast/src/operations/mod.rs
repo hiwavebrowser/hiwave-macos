@@ -2380,21 +2380,27 @@ where
 /// HIWAVE PATCH (block-functions-by-declaration): the block functions of a function that are also `var`s of it, steps
 /// 29.a.i-ii of `FunctionDeclarationInstantiation`. The scope analysis and the compiler both ask here.
 ///
-/// `arguments` becomes one of `var_names`: as in V8, `{ function arguments() {} }` acts as if `var arguments` stood
-/// beside it, so before the block runs `arguments` is still the object. `parameter_names` must not have it yet.
+/// One named `arguments` stays in its block when the function has an arguments object (`arguments_object`), as the
+/// specification says; V8 writes it over the object. Otherwise, in an arrow function for example, it acts as if
+/// `var arguments` stood beside it. `parameter_names` must not have the object's name yet.
 #[must_use]
 pub fn hoisted_block_functions(
     body: &FunctionBody,
     strict: bool,
     lexical_names: &[Sym],
     parameter_names: &[Sym],
+    arguments_object: bool,
     var_names: &mut FxHashSet<Sym>,
 ) -> Vec<Identifier> {
     if strict || !cfg!(feature = "annex-b") {
         return Vec::new();
     }
     let mut functions = annex_b_function_declarations(body);
-    functions.retain(|f| !lexical_names.contains(&f.sym()) && !parameter_names.contains(&f.sym()));
+    functions.retain(|f| {
+        !lexical_names.contains(&f.sym())
+            && !parameter_names.contains(&f.sym())
+            && !(arguments_object && f.sym() == Sym::ARGUMENTS)
+    });
     if functions.iter().any(|f| f.sym() == Sym::ARGUMENTS) {
         var_names.insert(Sym::ARGUMENTS);
     }
