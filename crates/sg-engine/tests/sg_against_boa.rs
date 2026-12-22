@@ -802,6 +802,74 @@ fn classes_answer_as_chrome_does_where_the_fork_is_wrong() {
     }
 }
 
+/// Classes that extend: `super(...)` and what `this` is before and after it, the constructor a class gets when it
+/// writes none, what a constructor may return, `super.name` read, called and assigned, static members inherited,
+/// fields, `extends null`, a parent that cannot be one, parents that are plain functions and built-in constructors,
+/// and a parent replaced after the class was made. Chrome for Testing 148.0.7778.216 answers all of these as the
+/// fork does.
+const SUBCLASSES: &[&str] = &[
+    "class A { constructor(x) { this.x = x; } who() { return 'A'; } } class B extends A { constructor(x, y) { super(x); this.y = y; } who() { return 'B<' + super.who() + '>'; } } var b = new B(1, 2); print(b.x, b.y, b.who(), b instanceof B, b instanceof A, Object.getPrototypeOf(B) === A, Object.getPrototypeOf(B.prototype) === A.prototype, b.constructor === B, B.name, B.length);",
+    "class A { constructor() { this.args = arguments.length; this.target = new.target.name; this.last = arguments[arguments.length - 1]; } } class B extends A {} class C extends B {} var c = new C(1, 2, 3); print(c.args, c.target, c.last, new B().args, new B().last, B.length, C.name, Object.getOwnPropertyNames(c).join());",
+    "class A {} class B extends A { constructor() { try { this.x = 1; } catch (e) { print(e.name); } super(); this.x = 2; } } print(new B().x); class C extends A { constructor() {} } try { new C(); } catch (e) { print(e.name); } class D extends A { constructor() { super(); try { super(); } catch (e) { print(e.name); } } } print(new D() instanceof D);",
+    "var made = 0; class A { constructor() { made++; } } class B extends A { constructor() { super(); try { super(); } catch (e) { this.second = e.name; } } } var b = new B(); print(made, b.second);",
+    "class A { static s() { return 'A.s'; } static who() { return this.name; } } class B extends A { static s() { return 'B.s>' + super.s(); } static t() { return super.who(); } } print(B.s(), B.who(), B.t(), B.hasOwnProperty('who'), Object.getOwnPropertyNames(B).join());",
+    "class A { get v() { return this.base * 2; } set v(x) { this.base = x; } m() { return 'm'; } } class B extends A { constructor() { super(); this.base = 5; } get v() { return super.v + 1; } set v(x) { super.v = x * 10; } k(name) { return super[name](); } } var b = new B(); var first = b.v; b.v = 3; print(first, b.base, b.v, b.k('m'));",
+    "class A { m() { return 'A.m'; } } class B extends A { m() { var f = () => super.m(); return f(); } n() { return [1].map(() => super.m() + this.tag).join(); } } var b = new B(); b.tag = '!'; print(b.m(), b.n());",
+    "class N extends null {} print(Object.getPrototypeOf(N.prototype), Object.getPrototypeOf(N) === Function.prototype, typeof N); try { new N(); } catch (e) { print(e.name); } class M extends null { constructor() { return Object.create(M.prototype); } static s() { return typeof super.call; } m() { return 1; } } print(new M().m(), M.s(), new M() instanceof M);",
+    "try { class A extends 5 {} } catch (e) { print(e.name); } try { class B extends (() => 1) {} } catch (e) { print(e.name); } try { class C extends {} {} } catch (e) { print(e.name); } function F() {} F.prototype = 5; try { class D extends F {} } catch (e) { print(e.name); } F.prototype = null; class E extends F {} print(Object.getPrototypeOf(E.prototype), Object.getPrototypeOf(E) === F); try { class G extends undefined {} } catch (e) { print(e.name); } var Bd = F.bind(); try { class H extends Bd {} } catch (e) { print(e.name); }",
+    "var log = []; class A {} class B extends (log.push('h'), A) { [(log.push('k'), 'm')]() {} } print(log.join()); try { class C extends C {} } catch (e) { print(e.name); } try { var D = class E extends E {}; } catch (e) { print(e.name); }",
+    "function F(a) { this.a = a; } F.prototype.m = function () { return this.a + 1; }; F.s = function () { return 's'; }; class G extends F { constructor(a) { super(a * 2); } m() { return super.m() * 10; } } var g = new G(2); print(g.a, g.m(), G.s(), g instanceof F, F.prototype.isPrototypeOf(g));",
+    "class MyErr extends Error { constructor(m) { super(m); this.name = 'MyErr'; } } var e = new MyErr('bad'); print(e instanceof Error, e instanceof MyErr, e.message, '' + e, Object.prototype.toString.call(e), e.hasOwnProperty('message'), Object.getPrototypeOf(e) === MyErr.prototype); try { throw e; } catch (x) { print(x.name, x === e); } class T extends TypeError {} print(new T('t') instanceof TypeError, new T('t').name, '' + new T('t'));",
+    "class L extends Array { sum() { var t = 0; for (var i = 0; i < this.length; i++) t += this[i]; return t; } } var l = new L(); l.push(1, 2, 3); print(l.length, l.sum(), Array.isArray(l), l instanceof L, l instanceof Array, new L(3).length, new L(1, 2).sum(), l.join('-')); l.length = 1; print(l.sum(), l[1]);",
+    "class O extends Object { constructor() { super(); this.v = 1; } } var o = new O(); print(Object.getPrototypeOf(o) === O.prototype, o.v, o instanceof Object, o.hasOwnProperty('v'), typeof O.keys);",
+    "class A { constructor() { this.a = 1; } } class B extends A { constructor() { var init = () => super(); var self = () => this; try { self(); } catch (e) { print(e.name); } init(); this.same = self() === this; var again = () => { try { super(); } catch (e) { return e.name; } }; this.again = again(); } } var b = new B(); print(b.a, b.same, b.again);",
+    "class A {} class B extends A { constructor() { try { return; } finally { super(); } } } class C extends A { constructor() { try { super(); throw new RangeError('x'); } catch (e) { this.caught = e.name; } finally { this.fin = true; } } } var c = new C(); print(new B() instanceof B, c.caught, c.fin);",
+    "class A { m() { return 'A'; } } class B extends A { m() { return 'B' + super.m(); } } class C extends B { m() { return 'C' + super.m(); } } var c = new C(); print(c.m()); class X { m() { return 'X'; } } Object.setPrototypeOf(B.prototype, X.prototype); print(c.m(), c instanceof A, c instanceof X); function Other() { this.other = true; } Object.setPrototypeOf(C, Other); print(new C().other, new C() instanceof C);",
+    "class Shape { constructor() { if (new.target === Shape) throw new TypeError('abstract'); this.kind = new.target.name; } area() { return 0; } describe() { return this.kind + ':' + this.area(); } } class Sq extends Shape { constructor(s) { super(); this.s = s; } area() { return this.s * this.s; } } try { new Shape(); } catch (e) { print(e.name); } print(new Sq(3).describe());",
+    "class A {} class B extends A { m() {} static s() {} } try { B(); } catch (e) { print(e.name); } print(Object.getOwnPropertyNames(B).join(), Object.getOwnPropertyNames(B.prototype).join(), typeof B.prototype.constructor, B.prototype.constructor === B, Object.getOwnPropertyDescriptor(B, 'prototype').writable);",
+    "class A { constructor(v) { this.v = v; } } class B extends A { constructor(a = this) { super(1); } } try { new B(); } catch (e) { print(e.name); } class C extends A { constructor() { super(this.x); } } try { new C(); } catch (e) { print(e.name); } class D extends A { constructor() { super((() => typeof this)); } } try { new D().v(); print('ran'); } catch (e) { print(e.name); }",
+    "var shared = { own: 0 }; class A { constructor() { return shared; } } class B extends A { f = 1; g = this === shared; } var b = new B(); print(b === shared, shared.f, shared.g, b instanceof B, Object.keys(shared).join());",
+    "class A { set x(v) { print('setter'); } } class B extends A { x = 1; } var b = new B(); print(b.x, Object.getOwnPropertyNames(b).join());",
+    "class N extends null { m() { try { return super.x; } catch (e) { return e.name; } } static make() { return Object.create(N.prototype); } } print(N.make().m());",
+    "class A { static x = 1; static y = this.x + 1; static f() { return this.x; } } class B extends A { static z = super.y + this.x; static { B.w = super.f(); } } print(B.x, B.y, B.z, B.w, B.hasOwnProperty('x'), Object.keys(B).join()); B.x = 5; print(A.x, B.x, B.f(), A.f());",
+    "class A { constructor() { this.log = ['A']; } } class B extends A { constructor() { super(); this.log.push('B'); } } class C extends B { c1 = this.log.push('field'); constructor() { super(); this.log.push('C'); } } print(new C().log.join());",
+    "class A { get x() { return 'getter:' + this.tag; } } class B extends A { constructor() { super(); this.tag = 't'; } read() { return super.x; } write(v) { super.y = v; return this.hasOwnProperty('y') + ':' + this.y + ':' + A.prototype.hasOwnProperty('y'); } } var b = new B(); print(b.read(), b.write(7));",
+    "var Base = class { hi() { return 'hi'; } }; var mix = function (S) { return class extends S { mixed() { return this.hi() + '+mix'; } }; }; class Final extends mix(mix(Base)) {} var f = new Final(); print(f.mixed(), Final.name, Object.getPrototypeOf(Final).name === '', f instanceof Base);",
+    "class A { toString() { return 'A!'; } } class B extends A { toString() { return 'B(' + super.toString() + ')'; } valueOf() { return 42; } } var b = new B(); print('' + b, b + 1, [b].join());",
+    "class A { constructor() { this.t = typeof this.m; } m() {} } class B extends A { m() {} constructor() { var r = super(); this.same = r === this; } } var b = new B(); print(b.t, b.same);",
+];
+
+#[test]
+fn subclasses_answer_as_the_fork_does() {
+    same(SUBCLASSES.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// Where the fork is wrong about a subclass, with the answers of Chrome for Testing 148.0.7778.216: a constructor
+/// that returns a primitive (the fork lets it), `super.name` in a field's value (the fork reads `undefined`), and a
+/// class whose parent was replaced by `null`.
+const SUBCLASSES_AS_CHROME: &[(&str, &str)] = &[
+    (
+        "class A {} var o = { other: 1 }; class B extends A { constructor() { super(); return o; } } class C extends A { constructor() { super(); return undefined; } } class D extends A { constructor() { super(); return 5; } } class E extends A { constructor() { return o; } } print(new B() === o, new C() instanceof C, new E() === o); try { new D(); } catch (e) { print(e.name); }",
+        "true true true\nTypeError\n# ok\n",
+    ),
+    (
+        "class A { x = 1; constructor() { this.seen = Object.getOwnPropertyNames(this).join(); } } class B extends A { y = this.x + 1; z = super.m; constructor() { super(); this.after = Object.getOwnPropertyNames(this).join(); } } A.prototype.m = 'pm'; var b = new B(); print(b.seen, b.after, b.y, b.z);",
+        "x x,seen,y,z 2 pm\n# ok\n",
+    ),
+    (
+        "class A {} class B extends A {} Object.setPrototypeOf(B, {}); try { new B(); } catch (e) { print(e.name); } Object.setPrototypeOf(B, null); try { new B(); } catch (e) { print(e.name); }",
+        "TypeError\nTypeError\n# ok\n",
+    ),
+];
+
+#[test]
+fn subclasses_answer_as_chrome_does_where_the_fork_is_wrong() {
+    for (source, expected) in SUBCLASSES_AS_CHROME {
+        let got = on_script_thread(move || SgEngine::new().try_run(source).map(|o| o.render()));
+        assert_eq!(got.as_deref(), Ok(*expected), "{source}");
+    }
+}
+
 /// A static field cannot be defined on a class that a static block froze. The fork defines nothing and goes on;
 /// Chrome for Testing 148.0.7778.216 throws.
 #[test]
