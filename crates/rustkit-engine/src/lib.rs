@@ -2077,6 +2077,9 @@ struct DocState {
     /// The base an `about:blank` or `srcdoc` frame inherits from its page.
     inherited_base: Option<Url>,
     url: Option<Url>,
+    /// For a frame's document with no URL of its own (`about:`): the URL of the nearest document above it that
+    /// has one, whose origin it has.
+    creator_url: Option<Url>,
     /// The document base URL as last worked out ([`DocState::base_url`]), with the
     /// DOM generation and document URL it was worked out for.
     base_url_cache: std::cell::RefCell<Option<(u64, Option<Url>, Option<Url>)>>,
@@ -4403,6 +4406,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 inherited_base: None,
+                creator_url: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),

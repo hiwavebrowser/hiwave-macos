@@ -244,3 +244,39 @@ fn a_frames_requests_are_its_own() {
         }
     }
 }
+
+/// A blank frame's `@font-face` sources are taken as its page takes its own, in a frame inside it too: what the
+/// page's document may not load, theirs may not.
+#[test]
+fn a_blank_frames_font_faces_follow_its_page() {
+    let font = std::env::temp_dir().join(format!("rk-frame-font-{}.ttf", std::process::id()));
+    std::fs::write(&font, include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf")).unwrap();
+    let path = font.display().to_string();
+    let case = serde_json::json!({
+        "page": "<!doctype html><body><iframe id=f></iframe></body>",
+        "routes": {},
+    });
+    let mut page = Page::open(&case);
+    page.settle();
+    page.js("var d = f.contentDocument; d.body.innerHTML = '<iframe id=g></iframe>'; 1");
+    page.settle();
+    let width = |page: &mut Page, frame: &str, name: &str, src: &str| {
+        page.js(&format!(
+            "var d = {frame}.contentDocument, s = d.createElement('style'), e = d.createElement('span'); e.id = '{name}'; \
+             s.textContent = '@font-face {{ font-family: {name}; src: url({src}) }} #{name} {{ font: 20px {name}, monospace }}'; \
+             e.textContent = 'iiii'; d.body.appendChild(s); d.body.appendChild(e); 1"
+        ));
+        for _ in 0..4 {
+            page.turn();
+        }
+        page.settle();
+        page.js(&format!("String({frame}.contentDocument.getElementById('{name}').getBoundingClientRect().width)"))
+    };
+    for (n, frame) in ["f", "f.contentDocument.getElementById('g')"].into_iter().enumerate() {
+        let missing = width(&mut page, frame, &format!("m{n}"), "/none.ttf");
+        for (k, src) in [format!("file://{path}"), path.clone()].into_iter().enumerate() {
+            assert_eq!(width(&mut page, frame, &format!("a{n}{k}"), &src), missing, "{frame} {k}");
+        }
+    }
+    let _ = std::fs::remove_file(&font);
+}

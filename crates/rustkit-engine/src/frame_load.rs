@@ -227,11 +227,16 @@ impl Engine {
                 let _ = child.set_document_referrer(&sent);
             }
         }
+        let creator_url = match blank {
+            true => self.frame_ancestry_urls(id).into_iter().flatten().find(|u| u.scheme() != "about"),
+            false => None,
+        };
         if let Some(frame) = self.views.get_mut(&fid) {
             frame.framed = true;
             frame.canvases = Some(child.canvas_source());
             frame.doc.url = Some(target.clone());
             frame.doc.inherited_base = base.clone();
+            frame.doc.creator_url = creator_url;
             frame.doc.document = Some(document.clone());
             frame.doc.header_referrer_policy = headers
                 .as_ref()

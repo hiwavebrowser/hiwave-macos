@@ -421,9 +421,14 @@ impl Engine {
         loaded
     }
 
+    /// The URL a view's font faces are resolved against: its document's, or its page's for an `about:` frame.
+    pub(crate) fn font_base(&self, id: EngineViewId) -> Option<Url> {
+        self.views.get(&id).and_then(|v| v.creator_url.clone().or_else(|| v.url.clone()))
+    }
+
     /// [`load_local_web_fonts_from`](Self::load_local_web_fonts_from) for a view's own document.
     pub(crate) fn load_local_web_fonts(&self, id: EngineViewId) -> usize {
-        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let base = self.font_base(id);
         let rules = self.view_font_face_rules(id);
         let n = self.load_local_web_fonts_from(base.as_ref(), &rules);
         if n > 0 {
@@ -438,7 +443,7 @@ impl Engine {
         id: EngineViewId,
         rules: Vec<rustkit_css::FontFaceRule>,
     ) -> usize {
-        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let base = self.font_base(id);
         let partition = Self::font_partition(base.as_ref());
         let mut targets = Vec::new();
         for rule in rules {
