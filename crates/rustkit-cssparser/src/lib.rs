@@ -1310,7 +1310,8 @@ mod tests {
         let ast = parse_stylesheet(&css).expect("parse");
         let decls = &ast.rules[0].declarations;
         let names: Vec<&str> = decls.iter().map(|d| d.property.as_str()).collect();
-        assert_eq!(names, ["-webkit-mask-image", "mask", "background-color"]);
+        // The alias is the real property from here on.
+        assert_eq!(names, ["mask-image", "mask", "background-color"]);
         assert_eq!(decls[0].value, format!("url(\"{svg}\")"));
         assert_eq!(decls[1].value, format!("url(\"{svg}\") no-repeat 50% / contain"));
     }
