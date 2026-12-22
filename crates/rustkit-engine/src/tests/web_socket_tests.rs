@@ -293,7 +293,8 @@ fn connect_src_is_enforced() {
         assert!(p.site.asked.try_recv().is_err());
     }
     let mut p = page_with("Content-Security-Policy: default-src 'none'; connect-src 'self'\r\n", "", script);
-    p.asked().accept(b"");
+    let mut s = p.asked();
+    s.accept(b"");
     p.wait_log("open:1");
 }
 
