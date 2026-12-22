@@ -28,7 +28,7 @@ live() {   # 0 when marker $1 names a live process (ps, not kill -0: the runner 
   p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$1" 2>/dev/null)
   [ -n "$p" ] && ps -p "$p" >/dev/null 2>&1
 }
-held() { live "$D/gate.busy" || live "$D/gate.smoke"; }   # gate.smoke: the pre-merge smoke's real window (smoke.py)
+held() { live "$D/gate.busy" || live "$D/gate.smoke"; }   # gate.smoke: an exclusive real window (smoke.py, SMOKE_WINDOW_EXCLUSIVE=1)
 shell_pid() {   # 0 when pid $1 runs a shell: a timed run's holder is the bash job that called gate_timed_begin, so a
   local c          # pid reused after a reboot or a long time by something else does not make CI wait (R2 should-fix 3)
   c=$(ps -o comm= -p "$1" 2>/dev/null) || return 1

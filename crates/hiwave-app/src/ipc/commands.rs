@@ -414,7 +414,8 @@ fn handle_activate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     match state.shell.set_active_tab(tab_id) {
         Ok(Some(tab)) => {
             let url = tab.url.to_string();
-            info!("Activated tab: {:?}, navigating to {}", tab_id, crate::page_url_for_log(&url));
+            // Whether it loads is the event loop's call (`show_selected_tab_view` logs it).
+            info!("Tab selected: {:?}", tab_id);
             crate::tab_shortcuts::activation_landed(&mut state, tab_id);
             if changed {
                 state.tab_to_show = Some(tab_id);

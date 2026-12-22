@@ -29,7 +29,7 @@ impl ContentWebViewOps for Loads {
         Ok(())
     }
     fn load_html(&self, html: &str) -> Result<(), String> {
-        let what = if html == crate::ABOUT_HTML { "new tab page" } else { "html" };
+        let what = if html == crate::about_html() { "new tab page" } else { "html" };
         self.0.borrow_mut().push(what.to_string());
         Ok(())
     }
