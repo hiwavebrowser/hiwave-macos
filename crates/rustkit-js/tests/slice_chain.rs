@@ -1,7 +1,5 @@
-//! A tokenizer cuts its input from the front, `s = s.slice(n)`, once per token. Each string so made
-//! must hold the original's memory directly, not the string it was cut from: a chain of a million
-//! strings, each holding the one before, is freed one inside the other and overflows the native stack.
-//! The work runs in a child process, since that overflow ends the process.
+//! A string cut many times, `s = s.slice(n)` as a tokenizer does, holds the original string directly.
+//! Each case runs in a child process.
 //!
 //! Runs in: `cargo test -p rustkit-js --test slice_chain`.
 

@@ -11,14 +11,12 @@ Its own tests: `cargo test --manifest-path third_party/boa_string/Cargo.toml`, a
 
 ## Patch: a slice of a slice holds the original string (`slice-chain`)
 
-**Why.** `s = s.slice(n)` in a loop, the shape of a tokenizer, made each string hold the one it was
-cut from. The chain kept every step's header alive, and dropping its last string freed them one inside
-the other: a long enough loop overflowed the native stack.
+**Why.** One owner for the text, however many times it is cut: less memory held per slice.
 
 **What.** `SliceString::new`: cutting from a slice holds what that slice holds. By induction a slice
 never holds a slice.
 
-**Tests.** `crates/rustkit-js/tests/slice_chain.rs` (a million cuts, in a child process) and
+**Tests.** `crates/rustkit-js/tests/slice_chain.rs` (a string cut many times) and
 `a_slice_of_a_slice_holds_the_original` in `src/tests.rs`.
 
 ## Patch: the bytes that joining strings copies are counted (`concat-work`)
