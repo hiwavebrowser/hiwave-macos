@@ -8,7 +8,8 @@
 //! `Objects::lookup_get` and `lookup_set` say where a property is and what a cache may keep of the answer.
 //! Elements are stored by index beside the shape, with a kind in the object's header that says what they hold.
 //! `define_property`, `set` and `delete` are what script's own operations do, with the attributes checked.
-//! Not yet: global cells, primitives' shapes, arrays' `length`.
+//! A realm has one global object with a cell per name, and a pinned shape for each kind of primitive.
+//! Not yet: arrays' `length`, freezing, an assignment with another receiver.
 #![forbid(unsafe_code)]
 
 mod elements;

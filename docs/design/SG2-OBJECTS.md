@@ -2,7 +2,7 @@
 
 Status: built in `crates/sg-object`: the shape table (section 2), objects with own properties (section 3),
 dictionary mode (section 4), prototypes with the two lookups (section 5), elements (section 6.1) and the
-operations that check attributes (section 6.2). The rest of section 6 is decisions for the slices that follow.
+operations that check attributes (section 6.2), and primitives, globals and reserved slots (section 6).
 Together they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
@@ -87,10 +87,26 @@ Built: `Objects::as_prototype`, `lookup_get`, `lookup_set`, `store_transition`, 
   cannot tell a number that was given to another prototype since: ask `as_prototype` for it at the point of use.
 - `set_proto` refuses to make an object its own ancestor.
 
-## 6. Primitives, globals, elements
+## 6. Primitives, globals, reserved slots, elements
 
-- Strings, numbers, booleans, symbols and bigints each have one fixed shape whose prototype is their wrapper prototype.
-- A global is a slot in a table of persistent roots, with a state (missing, mutable, constant). The slot never moves.
+Built: `Objects::primitive_shape`, `lookup_get_from`; `set_global_object`, `global_cell`, `global_state`,
+`load_global`, `store_global`; `Root::reserved`; `KIND_FIRST_FREE`.
+
+- **Primitives.** `primitive_shape(proto, class)` gives the shape that stands for every string (or number, boolean,
+  symbol, bigint): a root shape with that prototype and no properties. No object has it, so the realm pins it and
+  holds its prototype. `lookup_get_from(shape, key)` is `lookup_get` for such a receiver: the answer is `Proto`,
+  `Getter` or `Absent` under the prototype's cell, so `"x".charCodeAt` caches like any method.
+- **Globals.** One object per realm is the global object: a dictionary from then on, held by the realm. A name on
+  it has a cell, which can be asked for before the name exists and is never reused. The cell's state is missing,
+  mutable (a writable data property), constant (a read-only one) or accessor, with the slot of the global object
+  the value is in. Every define and delete on the global object brings the cell up to date; a new value does not
+  touch it, since the value is read from the slot. A global read is the state and one load. The value is not
+  copied anywhere: the property and the cell are one slot. Top-level `let` and `const` are not properties of the
+  global object and are the interpreter's.
+- **Slots an object keeps for itself.** `Root::reserved` leading inline slots never hold a property: a function's
+  code and environment, a wrapper's value. Properties start after them, and a dictionary leaves them alone.
+- **Kinds.** Heap kinds from `KIND_FIRST_FREE` up are the embedder's, for things with no shape (an environment, a
+  generator's saved registers). A collection and a sweep read the shape word of `KIND_OBJECT` only.
 
 ### 6.1 Elements (built)
 
@@ -141,7 +157,6 @@ check nothing. None of them calls a function: a getter or a setter is handed bac
 
 Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
 records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds; 6. accessor pairs and the
-operations that check attributes.
+operations that check attributes; 7. global cells, the fixed shapes of primitives, and reserved slots.
 
-Next: 7. global cells and the fixed shapes of primitives; 8. the array class and its `length`; 9. freezing and
-sealing, and an assignment with another receiver.
+Next: 8. the array class and its `length`; 9. freezing and sealing, and an assignment with another receiver.

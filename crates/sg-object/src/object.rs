@@ -34,8 +34,8 @@ pub enum Deleted {
 /// it cannot touch memory, since every access goes through the heap's handles.
 #[derive(Default)]
 pub struct Objects {
-    shapes: RefCell<ShapeTable>,
-    prototypes: RefCell<Prototypes>,
+    pub(crate) shapes: RefCell<ShapeTable>,
+    pub(crate) prototypes: RefCell<Prototypes>,
     /// Whether an object that is a prototype has ever had an element; see `any_prototype_has_elements`.
     pub(crate) prototype_elements: Cell<bool>,
     pub(crate) realm: RefCell<Realm>,
@@ -74,7 +74,7 @@ impl Objects {
         ShapeId::from_bits(scope.meta(object) as u32).expect("an object has a shape")
     }
 
-    fn set_shape(&self, scope: &Scope<Value>, object: Local, shape: ShapeId) {
+    pub(crate) fn set_shape(&self, scope: &Scope<Value>, object: Local, shape: ShapeId) {
         scope.set_meta(object, scope.meta(object) & !SHAPE_BITS | u64::from(shape.to_bits()));
     }
 
@@ -161,6 +161,7 @@ impl Objects {
             }
         };
         self.touched(&shapes, to, changed);
+        self.global_changed(&shapes, to, key);
         drop(shapes);
         self.store(scope, object, slot, value);
         self.set_shape(scope, object, to);
@@ -197,6 +198,7 @@ impl Objects {
             shapes.remove(dictionary, key).expect("a dictionary gives up any key")
         });
         self.touched(&shapes, to, true);
+        self.global_changed(&shapes, to, key);
         drop(shapes);
         self.with_slot(scope, object, property.slot, |scope, holder, index| {
             scope.store_immediate(holder, index, Value::undefined())
@@ -348,10 +350,20 @@ impl Objects {
             let Some(first) = shapes.proto(shape) else { return Lookup::Absent { cell: None } };
             first
         };
+        Self::lookup_above(&shapes, &mut prototypes, first, key)
+    }
+
+    /// Where `key` is read from at or above the prototype `first`, under that prototype's cell.
+    pub(crate) fn lookup_above(
+        shapes: &ShapeTable,
+        prototypes: &mut Prototypes,
+        first: ProtoId,
+        key: PropertyKey,
+    ) -> Lookup {
         let Some(cell) = prototypes.cell(first) else { return Lookup::Uncacheable };
-        match Self::find(&shapes, &prototypes, Some(first), key) {
+        match Self::find(shapes, prototypes, Some(first), key) {
             None => Lookup::Absent { cell: Some(cell) },
-            Some((holder, property)) if is_accessor(property) => {
+            Some((holder, property)) if property.attributes.contains(Attributes::ACCESSOR) => {
                 Lookup::Getter { holder: Some(holder), slot: property.slot, cell: Some(cell) }
             }
             Some((holder, property)) => Lookup::Proto { holder, slot: property.slot, cell },
@@ -500,6 +512,8 @@ impl Objects {
                 live.extend(ShapeId::from_bits(meta as u32));
             }
         });
+        // A primitive's shape is kept though no object has it.
+        live.extend(self.realm.borrow().pinned.iter().map(|(shape, _)| *shape));
         self.shapes.borrow_mut().sweep(|shape| live.contains(&shape))
     }
 }

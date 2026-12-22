@@ -303,6 +303,7 @@ impl ShapeTable {
 
     /// The shape of a new object with no properties.
     pub fn root(&mut self, root: Root) -> ShapeId {
+        assert!(root.reserved <= root.inline_slots, "reserved slots are among the object's own");
         if let Some(&id) = self.roots.get(&root) {
             return id;
         }
@@ -542,6 +543,7 @@ impl ShapeTable {
 
 impl Root {
     fn slot(self, place: u32) -> SlotIndex {
+        let place = place + u32::from(self.reserved);
         match place.checked_sub(u32::from(self.inline_slots)) {
             None => SlotIndex::inline(place as u8),
             Some(place) => SlotIndex::overflow(place),
@@ -549,7 +551,7 @@ impl Root {
     }
 
     fn overflow_capacity(self, count: u32) -> u32 {
-        match count.saturating_sub(u32::from(self.inline_slots)) {
+        match (count + u32::from(self.reserved)).saturating_sub(u32::from(self.inline_slots)) {
             0 => 0,
             overflow => overflow.next_power_of_two().max(4),
         }
