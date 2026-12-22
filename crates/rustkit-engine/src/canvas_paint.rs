@@ -1009,3 +1009,20 @@ mod unit_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod svg_bitmap_tests {
+    use super::svg_bitmap;
+
+    fn bitmap(size: &str) -> Option<(u32, u32)> {
+        let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' {size}></svg>");
+        let doc = rustkit_svg::SvgDocument::parse(&svg).expect("svg");
+        svg_bitmap(&doc, (0, 0)).map(|b| (b.width(), b.height()))
+    }
+
+    #[test]
+    fn an_svg_image_has_a_bitmap_within_the_canvas_limit_only() {
+        assert_eq!(bitmap("width='40' height='20'"), Some((40, 20)));
+        assert_eq!(bitmap("width='4000000000' height='4000000000'"), None);
+    }
+}
