@@ -16,6 +16,8 @@
     var listen = uncurry(EventTarget.prototype.addEventListener), wellFormed = uncurry(String.prototype.toWellFormed);
     var code16 = uncurry(String.prototype.charCodeAt), upper = uncurry(String.prototype.toUpperCase), hex = uncurry(Number.prototype.toString);
     var slice = uncurry(String.prototype.slice), test = uncurry(RegExp.prototype.test), bufferSize = uncurry(Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get);
+    function viewPart(name) { return uncurry(Object.getOwnPropertyDescriptor(DataView.prototype, name).get); }
+    var viewBuffer = viewPart('buffer'), viewOffset = viewPart('byteOffset'), viewLength = viewPart('byteLength');
     function urlPart(name) { return uncurry(Object.getOwnPropertyDescriptor(URL.prototype, name).get); }
     var hrefOf = urlPart('href'), protocolOf = urlPart('protocol'), hostOf = urlPart('host'), hostnameOf = urlPart('hostname');
     var make = __rk.make, trust = __rk.trust, dispatchTo = __rk.dispatchTo, reportError = __rk.reportError;
@@ -169,7 +171,10 @@
             if (data !== null && typeof data === 'object') {
                 var record = blobRecord ? blobRecord(data) : null;
                 if (record) payload = record.bytes;
-                else if (isView(data)) payload = data;
+                else if (isView(data)) {
+                    // The host reads typed arrays; a DataView goes as one.
+                    try { payload = new U8(viewBuffer(data), viewOffset(data), viewLength(data)); } catch (_) { payload = data; }
+                }
                 else { try { bufferSize(data); payload = data; } catch (_) {} }
             }
             if (payload !== undefined) payload = binaryDecode(payload);

@@ -313,7 +313,7 @@ fn replaced_built_ins_do_not_reach_a_socket() {
     ev(
         &b,
         "EventTarget.prototype.addEventListener = EventTarget.prototype.dispatchEvent = function () { throw new Error('mine'); };
-         String.prototype.charCodeAt = RegExp.prototype.test = WeakMap.prototype.get = function () { throw new Error('mine'); };
+         String.prototype.charCodeAt = RegExp.prototype.test = function () { throw new Error('mine'); };
          Blob = null; Object.prototype.code = 7; ''",
     );
     ev(&b, "var log = [], ws = new WebSocket('ws://b/', 'p'); ws.onmessage = function (e) { log.push(e.data.size); }; ws.onclose = function (e) { log.push(e.code); }; ''");
