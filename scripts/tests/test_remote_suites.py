@@ -34,7 +34,7 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
 
 
 class RemoteSuites(unittest.TestCase):
-    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), queued=(0,), titles=(), started=0):
+    def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), queued=((0, 0),), titles=(), started=0):
         title, queued = [], list(queued)
         self.dispatched, self.cancelled, self.slept = [], [], []
         if "--attach" not in argv and "--mac-reason" not in argv:
@@ -57,8 +57,11 @@ class RemoteSuites(unittest.TestCase):
                 return "\n".join(json.dumps(t) for t in now)
             if a[:2] == ("run", "list"):
                 return RUN
-            if "status=queued" in text:
-                return str(queued.pop(0) if len(queued) > 1 else queued[0])
+            if "baseline-audit.yml/runs?status=queued" in text:
+                return str(queued[0][0])
+            if "remote-suites.yml/runs?status=queued" in text:
+                return str((queued.pop(0) if len(queued) > 1 else queued[0])[1])
+            self.assertNotIn("actions/runs?status=queued", text, "that counts runs that only wait for a Mac")
             if "branches-where-head" in text:
                 return "b\n"
             if "/jobs" in text and "|length" in text:
@@ -181,9 +184,11 @@ class RemoteSuites(unittest.TestCase):
         self.assertEqual(code, 2, text)
 
     def test_nothing_starts_while_the_runners_are_behind(self):
-        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, queued=(60, 26, 25))
+        code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))},
+                                   queued=((3, 0), (0, 11), (0, 10)))
         self.assertEqual((code, len(self.dispatched)), (0, 1), text)
-        self.assertIn("waiting to start: 60 runs are queued", text)
+        self.assertIn("waiting to start: PR checks are waiting for an ubuntu runner (3 queued)", text)
+        self.assertIn("waiting to start: 11 suite runs are queued (limit 10)", text)
         self.assertGreaterEqual(sum(s >= rs.POLL_S for s in self.slept), 2)
 
     def test_a_branch_has_at_most_two_queued_runs(self):

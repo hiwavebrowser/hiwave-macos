@@ -5451,6 +5451,11 @@ mod referrer_tests;
 #[path = "tests/image_loader_routing_tests.rs"]
 mod image_loader_routing_tests;
 
+// The shield's top-level site changes only when a new document replaces the shown one.
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/top_level_commit_tests.rs"]
+mod top_level_commit_tests;
+
 // ── A document that is not UTF-8 (NAV-UTF8-REFUSED, WEB-1000 12-04: vk.com,
 //    vk.ru, netease, userapi). The navigation read the body as strict UTF-8 and
 //    failed the load ("body is not UTF-8"); Chrome decodes it by the HTML
