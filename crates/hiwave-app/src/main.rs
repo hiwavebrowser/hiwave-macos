@@ -2169,6 +2169,7 @@ fn on_new_tab(
 /// its page in the content view, and the keyboard where Chrome puts it for
 /// that tab: a new tab page's address bar, else the page, with the bar
 /// showing the page's URL and not what was typed in another tab (#1790 R1).
+#[cfg(not(target_os = "macos"))]
 fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
     show_selected_tab_view(state, content, chrome, id, |_| false);
 }
@@ -4556,6 +4557,8 @@ fn main() {
                         if tab_views.borrow().per_tab() {
                             show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
                                 if tab_views.borrow_mut().take_fresh(hiwave_core::types::TabId(id)) {
+                                    // Its first load: a form's POST waiting for this tab goes with it.
+                                    tab_views.borrow_mut().arm_open_post_for(Some(hiwave_core::types::TabId(id)), url);
                                     return false;
                                 }
                                 show_live_tab(url, &state_for_events, &content_for_events, &*chrome_for_events);
@@ -4565,7 +4568,11 @@ fn main() {
                             let views = tab_views.borrow();
                             chrome_find_bar(&*chrome_for_events, views.find_state(hiwave_core::types::TabId(id)));
                         } else {
-                            show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
+                            // One shared view loads the tab: a POST waiting for this tab goes with it.
+                            show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
+                                tab_views.borrow_mut().arm_open_post_for(Some(hiwave_core::types::TabId(id)), url);
+                                false
+                            });
                         }
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);

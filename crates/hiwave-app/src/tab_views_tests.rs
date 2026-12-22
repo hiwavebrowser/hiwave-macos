@@ -724,3 +724,63 @@ fn a_post_whose_tab_was_not_made_or_is_another_is_never_resent() {
         }
     }
 }
+
+/// #2170 R2: a form's POST to a new tab is keyed by that tab's id in both modes, so a tab switch
+/// that lands before the new tab loads cannot lose it or send it from the wrong page. Four cases,
+/// flag off and on: the tab switched to loads the form's URL first (a GET), and the new tab's own
+/// first load, later, sends the POST once (its next load is a GET); the new tab closes first (the
+/// POST goes with it); the new tab's first load is another URL (the POST is dropped). A form is
+/// never sent twice or from another tab.
+#[test]
+fn a_post_for_a_new_tab_is_sent_once_by_that_tab_only() {
+    for mode in MODES {
+        for per_tab in [false, true] {
+            let case = format!("{mode:?} per_tab={per_tab}");
+            let base = post_server();
+            let (a, b, c) = (TabId(9181), TabId(9182), TabId(9183));
+            let start = |views: &mut TabViews| {
+                let form = views.active_content();
+                views.mark_loaded(a);
+                let open = click_post_form(&form, &base, &case);
+                views.note_open_request(rk(&form), &open, Some(b));
+                // The opener's view has forgotten it in both modes.
+                load_url(&form, &open.url);
+                let got = read_until(&form, LANDED, |t| t != "none");
+                assert_eq!(got, "GET /s ", "{case}: the form's view sent the new tab's POST");
+                open
+            };
+            let load = |views: &mut TabViews, tab: TabId, url: &str| {
+                assert!(matches!(views.activate(tab, || Some(make(mode))), Activation::Shown { .. }), "{case}");
+                views.arm_open_post_for(Some(tab), url);
+                let shown = views.active_content();
+                load_url(&shown, url);
+                views.mark_loaded(tab);
+                read_until(&shown, LANDED, |t| t != "none")
+            };
+
+            // 1. Switched away first: c loads the form's URL (GET); b's own load later posts, once.
+            let mut views = TabViews::new(per_tab, Some(a), make(mode));
+            let open = start(&mut views);
+            assert_eq!(load(&mut views, c, &open.url), "GET /s ", "{case}: the tab switched to sent the POST");
+            assert_eq!(load(&mut views, b, &open.url), "POST /s q=x", "{case}: the new tab, shown later");
+            assert_eq!(views.parked_posts(), 0, "{case}");
+            assert_eq!(load(&mut views, b, &open.url), "GET /s ", "{case}: sent twice");
+
+            // 2. The new tab closes before it loads: the POST goes with it.
+            let mut views = TabViews::new(per_tab, Some(a), make(mode));
+            let open = start(&mut views);
+            assert!(matches!(views.activate(c, || Some(make(mode))), Activation::Shown { .. }), "{case}");
+            views.retain(|tab| tab != b);
+            assert_eq!(views.parked_posts(), 0, "{case}: a closed tab's POST was kept");
+            assert_eq!(load(&mut views, c, &open.url), "GET /s ", "{case}");
+
+            // 3. The new tab's first load is another URL: the POST is dropped, not sent later.
+            let mut views = TabViews::new(per_tab, Some(a), make(mode));
+            let open = start(&mut views);
+            assert!(matches!(views.activate(b, || Some(make(mode))), Activation::Shown { .. }), "{case}");
+            views.arm_open_post_for(Some(b), &format!("{base}/p"));
+            assert_eq!(views.parked_posts(), 0, "{case}: a tab that went elsewhere kept its POST");
+            assert_eq!(load(&mut views, b, &open.url), "GET /s ", "{case}");
+        }
+    }
+}

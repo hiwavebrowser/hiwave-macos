@@ -36,15 +36,16 @@ mkdir -p "$TARGET_DIR"
 TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 OUT=${OUT:-$TARGET_DIR/package}
 
+# Untracked files count too (ignored ones, such as target/, do not): SOURCE names the commit.
+# First, so it answers the same on any machine (the test runs on Linux CI too).
+if [ -n "$(git -C "$REPO" status --porcelain)" ]; then
+  echo "the checkout has uncommitted changes or untracked files: build from a commit" >&2; exit 2
+fi
+
 [ "$(uname -s)" = Darwin ] || { echo "build_app.sh builds a macOS app: run it on a Mac" >&2; exit 2; }
 [ "$(uname -m)" = arm64 ] || { echo "build_app.sh builds for arm64: run it on an Apple silicon Mac" >&2; exit 2; }
 if [ -n "${HIWAVE_NOTARY_PROFILE:-}" ] && [ -z "${HIWAVE_SIGN_IDENTITY:-}" ]; then
   echo "HIWAVE_NOTARY_PROFILE needs HIWAVE_SIGN_IDENTITY: an ad-hoc signature cannot be notarized" >&2; exit 2
-fi
-
-# Untracked files count too (ignored ones, such as target/, do not): SOURCE names the commit.
-if [ -n "$(git -C "$REPO" status --porcelain)" ]; then
-  echo "the checkout has uncommitted changes or untracked files: build from a commit" >&2; exit 2
 fi
 
 # An interrupt (Ctrl-C, a lane deadline's SIGTERM) or a failure leaves no mounted DMG, staging folder
