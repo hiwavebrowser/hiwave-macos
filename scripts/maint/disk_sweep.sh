@@ -358,10 +358,11 @@ fi
 # --- the budget: build folders together, old gate runs, saved baselines, job logs (scripts/gate/cleanup.py) -----------
 CLEANUP="$HERE/cleanup.py"; [ -f "$CLEANUP" ] || CLEANUP="$HERE/../gate/cleanup.py"
 if [ -n "${DISK_SWEEP_NO_BUDGET:-}" ] || [ ! -f "$CLEANUP" ] || [ "$QROOTS_NL" = "
-" ]; then log "budget sweep skipped (no cleanup.py, or no job queue on this machine)"
-else
+" ] || [ ! -d "$HOME/repos/gate-state/queue" ]; then log "budget sweep skipped (no cleanup.py, or no job queue on this machine)"
+else   # its paths come from this HOME alone: a caller's GATE_* (a gate running these tests) must not point it elsewhere
   DRY_ARG=""; [ $DRY = 1 ] && DRY_ARG=--dry-run
-  python3 "$CLEANUP" sweep $DRY_ARG 2>&1 | while IFS= read -r l; do log "budget: $l"; done
+  env -u GATE_QUEUE_DIR -u GATE_ARTIFACT_DIR -u CLEANUP_ROOTS GATE_STATE_DIR="$HOME/repos/gate-state" HIWAVE_GATE_STORE="$STORE" \
+    python3 "$CLEANUP" sweep $DRY_ARG 2>&1 | while IFS= read -r l; do log "budget: $l"; done
 fi
 
 # --- 4. free space ------------------------------------------------------------------------------

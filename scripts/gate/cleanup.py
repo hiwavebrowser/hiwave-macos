@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """What the lanes runner cleans up when a job ends, so no job script has to (aftermath_lanes.sh `finish`).
 
-    cleanup.py job NAME START_EPOCH     after lane job NAME (its script now in done/), whatever its result:
-        1. each cargo target the job used loses its *.o files and all but the newest KEEP_BINS builds of each test binary;
-        2. a target that no queued, running or parked job names is deleted whole.
-
-    cleanup.py sweep [--dry-run]        hourly, from disk_sweep.sh: build folders within their budget (limits.env
-        DISK_TARGETS_MAX_GB together, DISK_SWEEP_FREE_GB free), least recently used idle ones first; gate runs, saved
-        baselines and job logs older than OLD_DAYS
+    cleanup.py job NAME START_EPOCH     after lane job NAME (its script now in done/), whatever its result: each cargo
+        target the job used loses its *.o files and all but the newest KEEP_BINS builds of each test binary
+    cleanup.py sweep [--dry-run]        hourly: a target idle for DISK_TARGET_IDLE_MIN (limits.env) that no queued, running
+        or parked job names is deleted whole; then the budget (DISK_TARGETS_MAX_GB together, DISK_SWEEP_FREE_GB free), least
+        recently used idle ones first; then gate runs, saved baselines and job logs older than OLD_DAYS. Not at the job's end: the next job on it is often queued minutes later
     cleanup.py daily                    one line for the daily report
 
 A target is a directory under $GATE_ARTIFACT_DIR (at most DEPTH down) that holds cargo's CACHEDIR.TAG or .rustc_info.json.
@@ -16,7 +14,7 @@ checkout's, after its own variables are filled in, or just its folder name. When
 answer is "named", so the target stays; the hourly sweep deals with what is left.
 
 Never touched: a target with a live process in or naming it, or with a file open; one on the KEEP list; one with a valid
-keep file. A job that needs its target after it ends, with no next job queued yet, writes <target>/KEEP:
+keep file. A job that needs its target longer than that, with no next job queued, writes <target>/KEEP:
     2026-12-22T09:00 why it is needed
 It holds until then, at most KEEP_MAX_H after it was written. A deletion renames the target first, looks at the queue once
 more and puts it back if a job named it meanwhile. Each deletion is logged with its size: $GATE_STATE_DIR/cleanup.log.
@@ -41,6 +39,7 @@ import limits  # noqa: E402
 DEPTH = 3
 KEEP_BINS = 3          # a crate's test binary has a few live variants (features, lib and bin of one name)
 KEEP_MAX_H = 12
+STAMP = ".last-job"    # touched when a job that names the target ends: running a built test leaves no other trace
 KEEP = {"tipgate-wt", "periodic-wt"}   # standing checkouts with their own schedule (tip.py)
 BIN = re.compile(r"^(\w+)-[0-9a-f]{16}$")
 
@@ -198,10 +197,15 @@ def size_mb(p: Path) -> int:
     return int(out[0]) // 1024 if out else 0
 
 
-def changed_since(target: Path, start: float) -> bool:
-    """Cargo writes one of these at the start of every build that uses the target."""
-    marks = [target / ".rustc_info.json"] + [target / p / f for p in ("debug", "release", "parity") for f in (".cargo-lock", "deps", ".fingerprint")]
-    return any(m.exists() and m.stat().st_mtime >= start for m in marks)
+def last_built(target: Path) -> float:
+    """When cargo last built here: it writes one of these in every build that does something."""
+    marks = [target, target / ".rustc_info.json"] + [target / p / f for p in ("debug", "release", "parity") for f in (".cargo-lock", "deps", ".fingerprint")]
+    return max(m.stat().st_mtime for m in marks if m.exists())
+
+
+def last_used(target: Path) -> float:
+    s = target / STAMP
+    return max(last_built(target), s.stat().st_mtime if s.exists() else 0)
 
 
 # ---------------------------------------------------------------- the two cleanups
@@ -229,7 +233,7 @@ def trim(target: Path) -> tuple[int, int]:
     return n, b >> 20
 
 
-def delete(target: Path, why: str, but: str = "", roots: list[Path] | None = None) -> bool:
+def delete(target: Path, why: str, roots: list[Path] | None = None) -> bool:
     """Delete one target under artifacts/ (or the sweep's `roots`): renamed first, so no job can start on a half-deleted one; the queue is read once
     more after the rename, and a job that named it meanwhile gets it back."""
     roots = [r.resolve() for r in roots or [artifacts()]]
@@ -239,7 +243,7 @@ def delete(target: Path, why: str, but: str = "", roots: list[Path] | None = Non
     mb = size_mb(target)
     aside = target.with_name(target.name + ".deleting-%d" % os.getpid())
     target.rename(aside)
-    claimed = next((j for j, s in scripts(but).items() if names(s, target)), None)
+    claimed = next((j for j, s in scripts().items() if names(s, target)), None)
     if claimed and not target.exists():
         aside.rename(target)
         log("KEPT %s: %s named it just now" % (target, claimed))
@@ -258,26 +262,25 @@ def after_job(name: str, start: float) -> int:
     with open(state_dir() / "cleanup.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for t in targets():
-            if not names(script, t, sure=True) or not changed_since(t, start):
+            if not names(script, t, sure=True):
                 continue
-            others = scripts(but=name)
-            named = next((j for j, s in others.items() if names(s, t)), None)
-            busy = in_use(t)
-            if busy or (named and (queue() / "lanes" / "running" / named).exists()):
-                log("%s: %s left alone (%s)" % (name, t, busy or "%s is running on it" % named))
+            built = last_built(t) >= start
+            (t / STAMP).write_text(name + "\n")
+            if not built:
                 continue
-            keep = keep_reason(t)
-            if not named and not keep:
-                delete(t, "after %s; no job names it" % name, but=name)
+            running = next((j for j, s in scripts(but=name).items() if (queue() / "lanes" / "running" / j).exists() and names(s, t)), None)
+            busy = running and running + " is running on it" or in_use(t)
+            if busy:
+                log("%s: %s left alone (%s)" % (name, t, busy))
                 continue
             n, mb = trim(t)
-            log("%s: trimmed %d MB (%d files) from %s; kept for %s" % (name, mb, n, t, named or keep))
+            log("%s: trimmed %d MB (%d files) from %s" % (name, mb, n, t))
     return 0
 
 
 # ---------------------------------------------------------------- the hourly budget (disk_sweep.sh calls it)
 
-IDLE_MIN = 30          # a target built in within this long is not idle, whatever the queue says
+BUSY_MIN = 30          # under pressure too, a target used within this long is not idle
 OLD_DAYS = 14
 KEEP_BANKS = 5
 RECORDS = {"times.txt", "timing.jsonl", "state.json", "summary.json", "lanes.json", "plan.json", "tip.json", "report.md",
@@ -305,11 +308,6 @@ def kept_names() -> set[str]:
     return set()
 
 
-def last_used(t: Path) -> float:
-    marks = [t, t / ".rustc_info.json"] + [t / p / f for p in ("debug", "release", "parity") for f in (".cargo-lock", "deps", ".fingerprint")]
-    return max(m.stat().st_mtime for m in marks if m.exists())
-
-
 def free_gb() -> int:
     return shutil.disk_usage(artifacts()).free >> 30
 
@@ -325,7 +323,7 @@ def sweep_targets(most_gb: int, want_free_gb: int, dry: bool) -> int:
         if not over():
             break
         why = ("on the keep list" if set(t.parts) & keep else "used %d min ago" % ((time.time() - last_used(t)) / 60)
-               if time.time() - last_used(t) < IDLE_MIN * 60 else next((j + " names it" for j, s in jobs.items() if names(s, t)), None)
+               if time.time() - last_used(t) < BUSY_MIN * 60 else next((j + " names it" for j, s in jobs.items() if names(s, t)), None)
                or keep_reason(t) or in_use(t))
         if why:
             print("keep %d MB %s (%s)" % (all_[t], t, why))
@@ -394,15 +392,6 @@ def sweep_logs(dry: bool, now: float | None = None) -> int:
     return b >> 20
 
 
-def sweep(dry: bool = False) -> int:
-    lim = limits.load()
-    with open(state_dir() / "cleanup.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        freed = sweep_store(dry) + sweep_logs(dry) + sweep_targets(lim["DISK_TARGETS_MAX_GB"], lim["DISK_SWEEP_FREE_GB"], dry)
-    (print if dry else log)("sweep%s: %d MB, %d GB free now" % (" (dry run)" if dry else "", freed, free_gb()))
-    return 0
-
-
 def daily_line(now: float | None = None) -> str:
     """The cleanup's one line for the daily report: the last 24 h of cleanup.log."""
     since, n, mb, over = (now or time.time()) - 86400, 0, 0, ""
@@ -421,6 +410,30 @@ def daily_line(now: float | None = None) -> str:
     return "Disk: %d GB cleaned up in %d steps in the last day, %d GB free.%s" % (mb // 1024, n, free_gb(), " " + over if over else "")
 
 
+def sweep_idle(dry: bool) -> int:
+    """Delete every target idle for DISK_TARGET_IDLE_MIN that nothing holds, however much space there is."""
+    idle, keep, freed = limits.get("DISK_TARGET_IDLE_MIN"), NEVER | kept_names(), 0
+    for t in targets():
+        age = (time.time() - last_used(t)) / 60
+        why = "used %d min ago" % age if age < idle else "on the keep list" if set(t.parts) & keep else \
+            next((j + " names it" for j, s in scripts().items() if names(s, t)), None) or keep_reason(t) or in_use(t)
+        mb = 0 if why else size_mb(t)
+        if why or dry:
+            print("%s %s (%s)" % ("keep" if why else "would delete %d MB" % mb, t, why or "idle %d min" % age))
+        if not why and (dry or delete(t, "idle %d min, no job names it" % age)):
+            freed += mb
+    return freed
+
+
+def sweep(dry: bool = False) -> int:
+    with open(state_dir() / "cleanup.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        freed = sweep_store(dry) + sweep_logs(dry) + sweep_idle(dry)
+        freed += sweep_targets(limits.get("DISK_TARGETS_MAX_GB"), limits.get("DISK_SWEEP_FREE_GB"), dry)
+    (print if dry else log)("sweep%s: %d MB, %d GB free now" % (" (dry run)" if dry else "", freed, free_gb()))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -430,11 +443,11 @@ def main(argv=None) -> int:
     sub.add_parser("sweep").add_argument("--dry-run", action="store_true")
     sub.add_parser("daily")
     a = ap.parse_args(argv)
-    if a.cmd == "sweep":
-        return sweep(a.dry_run)
     if a.cmd == "daily":
         print(daily_line())
         return 0
+    if a.cmd == "sweep":
+        return sweep(a.dry_run)
     return after_job(a.name, a.start)
 
 
