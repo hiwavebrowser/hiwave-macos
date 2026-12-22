@@ -285,6 +285,8 @@ pub enum Incoming {
     Open { protocol: String },
     Text(String),
     Binary(Vec<u8>),
+    /// Never asked for: the page hears `error` and no `close` (Chrome, for a CSP refusal). Nothing follows.
+    Blocked,
     /// The server has said Close; [`Incoming::Closed`] follows.
     Closing,
     /// The last one. `failed`: the client gave up on the connection (the page hears `error` first).
@@ -382,7 +384,8 @@ impl Line {
 
     /// Run the connection `open` makes, from the handshake to the last word. Ends early when the page's
     /// end is dropped, or closes the connection before it is open.
-    pub async fn run<E>(mut self, open: impl std::future::Future<Output = Result<Opened, E>>) {
+    /// What `open` fails with is the last word.
+    pub async fn run(mut self, open: impl std::future::Future<Output = Result<Opened, Incoming>>) {
         tokio::pin!(open);
         let opened = tokio::select! {
             biased;
@@ -403,7 +406,7 @@ impl Line {
                     self.tell(last);
                 }
             }
-            Err(_) => self.tell(Incoming::failure()),
+            Err(last) => self.tell(last),
         }
     }
 }

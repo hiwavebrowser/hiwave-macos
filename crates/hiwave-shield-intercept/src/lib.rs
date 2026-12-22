@@ -375,6 +375,7 @@ fn dest_to_shield(dest: RequestDestination) -> hiwave_shield::ResourceType {
         // Filter lists key script requests on `$xmlhttprequest`; fetch() is
         // the same class of request.
         RequestDestination::Fetch | RequestDestination::Xhr => R::Xhr,
+        RequestDestination::WebSocket => R::WebSocket,
     }
 }
 
@@ -398,11 +399,12 @@ impl ShieldCensus {
             RequestDestination::Script => 2,
             RequestDestination::Image => 3,
             RequestDestination::Font => 4,
-            // Media counts with Other, where it was before it had destinations of its own.
+            // Media counts with Other, where it was before it had destinations of its own; so do sockets.
             RequestDestination::Other
             | RequestDestination::Iframe
             | RequestDestination::Video
-            | RequestDestination::Audio => 5,
+            | RequestDestination::Audio
+            | RequestDestination::WebSocket => 5,
             RequestDestination::Fetch => 6,
             RequestDestination::Xhr => 7,
         }

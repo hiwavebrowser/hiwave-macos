@@ -32,6 +32,7 @@ pub mod har;
 pub mod intercept;
 pub mod policy;
 pub mod security;
+pub mod web_socket;
 
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
@@ -258,6 +259,8 @@ pub enum RequestDestination {
     Audio,
     /// Anything else (unknown).
     Other,
+    /// A page's WebSocket ([`web_socket`]).
+    WebSocket,
     /// A script's `fetch()` call (governed by [`policy::FetchPolicy`]).
     Fetch,
     /// A script's `XMLHttpRequest` (governed by [`policy::FetchPolicy`]).
@@ -696,6 +699,9 @@ pub struct LoaderConfig {
     pub cookies_enabled: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// A page may open a WebSocket to any port of this computer, past the shield and the address rules:
+    /// for test hosts, whose socket server is not the page's own. Never set by the app.
+    pub any_loopback_web_socket: bool,
     /// A cookie jar shared with other loaders (MULTI-VIEW-TABS: every tab's
     /// engine uses the app's one jar). `None`: the loader keeps a jar of its
     /// own. Ignored with cookies disabled.
@@ -711,6 +717,7 @@ impl Default for LoaderConfig {
             max_redirects: 10,
             cookies_enabled: true,
             replay_proxy: None,
+            any_loopback_web_socket: false,
             cookie_jar: None,
         }
     }

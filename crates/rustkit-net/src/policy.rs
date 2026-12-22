@@ -12,8 +12,7 @@
 //! own origin sends and keeps cookies (unless it asked for `omit`); a
 //! cross-origin one carries none, whatever its `credentials`, though CORS is
 //! still checked as if the page had asked for credentials. Responses arrive
-//! whole (no streaming bodies), and `WebSocket`/`EventSource`/`sendBeacon`
-//! are out of scope.
+//! whole (no streaming bodies). `WebSocket` is `web_socket.rs`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -317,21 +316,24 @@ impl SlotWait {
 /// The policy for one page. Share it behind an `Arc`; it holds the page's
 /// request counters and preflight cache.
 pub struct FetchPolicy {
-    page_url: Url,
-    page_origin: Origin,
+    pub(crate) page_url: Url,
+    pub(crate) page_origin: Origin,
     csp: Option<ContentSecurityPolicy>,
     limits: FetchLimits,
     /// REQUEST-CAP: the request budget, a token bucket (`max_request_burst`,
     /// `request_refill_per_sec`): the tokens left, as of when.
     budget: Mutex<(f64, Instant)>,
-    cancel: tokio::sync::watch::Sender<bool>,
+    pub(crate) cancel: tokio::sync::watch::Sender<bool>,
+    /// The page's WebSockets, and the `connect-src` they are held to.
+    pub(crate) sockets: crate::web_socket::PageSockets,
+    pub(crate) connect_src: crate::web_socket::ConnectSrc,
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
     /// The page's referrer policy, for the requests that set none of their own.
     referrer_policy: Mutex<ReferrerPolicy>,
     #[cfg(test)]
-    address_override: Option<AddressPolicy>,
+    pub(crate) address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
     #[cfg(test)]
     skew: Mutex<Duration>,
@@ -454,7 +456,7 @@ fn split_list(v: Option<&str>) -> Vec<String> {
     .unwrap_or_default()
 }
 
-fn map_net_error(e: NetError) -> Denial {
+pub(crate) fn map_net_error(e: NetError) -> Denial {
     match e {
         NetError::Blocked(reason) => Denial::Shield(reason),
         NetError::Timeout(_) | NetError::HttpError(rustkit_http::HttpError::Timeout) => Denial::Timeout,
@@ -538,6 +540,8 @@ impl FetchPolicy {
             csp,
             budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
             cancel: tokio::sync::watch::channel(false).0,
+            sockets: Default::default(),
+            connect_src: Default::default(),
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
@@ -583,7 +587,7 @@ impl FetchPolicy {
     /// One request's token from the page's budget, if it has one: the bucket refills at
     /// `request_refill_per_sec` up to `max_request_burst`. A runaway loop gets the burst at once and
     /// then the refill rate; a page that asks now and then is never refused, however long it lives.
-    fn take_request_token(&self) -> bool {
+    pub(crate) fn take_request_token(&self) -> bool {
         let mut budget = self.budget.lock().unwrap();
         // Read under the lock, so two takers can't store their times out of order.
         let now = self.now();
@@ -903,7 +907,7 @@ impl FetchPolicy {
         })
     }
 
-    fn address_policy(&self, url: &Url) -> AddressPolicy {
+    pub(crate) fn address_policy(&self, url: &Url) -> AddressPolicy {
         #[cfg(test)]
         if let Some(p) = &self.address_override {
             return p.clone();

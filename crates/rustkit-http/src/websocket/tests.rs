@@ -73,8 +73,9 @@ fn start_with(server: &Server, protocols: &[&str], budget: Arc<Budget>) -> Handl
     let (handle, line) = line(budget, Arc::new(|| {}));
     let (url, protocols) = (server.url.clone(), protocols.iter().map(|p| p.to_string()).collect::<Vec<_>>());
     tokio::spawn(line.run(async move {
-        let client = Client::new()?;
-        client.open_websocket(&Handshake { url: &url, origin: "http://page.test", protocols: &protocols, accept_language: "en-US" }).await
+        let client = Client::new().unwrap();
+        let ask = Handshake { url: &url, origin: "http://page.test", protocols: &protocols, accept_language: "en-US" };
+        client.open_websocket(&ask).await.map_err(|_| Incoming::failure())
     }));
     handle
 }
