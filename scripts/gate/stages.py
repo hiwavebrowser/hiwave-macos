@@ -210,9 +210,14 @@ def stage_merge(ctx) -> bool:
     prev = None
     for m in b.members:
         # fetch first: a later head (gated_head) must be in the checkout before the ancestor check (#1786 R1)
-        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
+        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "develop" if m.tip else "pull/%d/head" % m.pr], check=True)
         fetched = git(ctx, "rev-parse", "FETCH_HEAD")
-        if not ctx.offline:
+        if m.tip:   # develop may have moved on since the config was written; the file's sha must still be on it
+            if not is_ancestor(ctx.wt, m.head, fetched):
+                ctx.log("STOP: tip %s is not on develop (%s)" % (m.short, fetched[:8]))
+                return False
+            fetched = m.head
+        elif not ctx.offline:
             live = gh_pr(m.pr)
             if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
@@ -988,7 +993,11 @@ def rw_pass(ctx, k: int) -> str:
     while True:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
-        ctx.wait_hid("rw%d" % k)
+        # A tip run holds every lane job while it runs: it gives up on a machine in use after 30 min.
+        tip = any(getattr(m, "tip", False) for m in b.members)
+        ctx.wait_hid("rw%d" % k, 1800 if tip else None)
+        if tip and hid_idle_s() < b.hid_idle_s:
+            return "held: the machine was in use for 30 min"
         if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
@@ -1032,8 +1041,11 @@ def rw_pass(ctx, k: int) -> str:
     bad = rw_invalid(b, d)
     if bad:
         return "red: INVALID pass (seat %s; %s)" % (seat, bad)
-    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+    fails = rw_fail_notes(k, d)
+    for line in fails:  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
+    if fails and any(getattr(m, "tip", False) for m in b.members):   # nobody reads a tip run before it lands
+        return "red: %d check(s) failed" % len(fails)
     return "ok"
 
 
@@ -1267,9 +1279,11 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if ctx.offline:
-        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
+        probs += pull_head_problems([m for m in b.members if not m.tip], lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
     else:
         for m in b.members:
+            if m.tip:
+                continue
             try:
                 live = gh_pr(m.pr)
             except RuntimeError as e:
