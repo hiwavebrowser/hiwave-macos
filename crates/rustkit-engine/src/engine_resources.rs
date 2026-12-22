@@ -2218,6 +2218,7 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            cookie_site: self.cookie_site(id),
         }
     }
 

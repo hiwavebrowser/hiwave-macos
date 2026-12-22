@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use url::Url;
 
 use crate::cookies::{CookieChange, CookieKey, PersistentCookie};
-use crate::{CookieJar, CookieSource};
+use crate::{CookieJar, CookieSource, SiteAccess};
 
 fn url(s: &str) -> Url {
     Url::parse(s).unwrap()
@@ -52,8 +52,8 @@ fn hour() -> SystemTime {
 fn a_session_cookie_is_never_reported_and_a_persistent_one_is() {
     let (jar, seen) = observed();
     let u = url("https://example.com/");
-    jar.set(&u, "session=1", CookieSource::Http);
-    jar.set(&u, "kept=2; Max-Age=3600; Secure; HttpOnly", CookieSource::Http);
+    jar.set(&u, "session=1", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "kept=2; Max-Age=3600; Secure; HttpOnly", CookieSource::Http, SiteAccess::SameSite);
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1, "{seen:?}");
     let CookieChange::Upsert(c) = &seen[0] else { panic!("{seen:?}") };
@@ -69,26 +69,26 @@ fn a_session_cookie_is_never_reported_and_a_persistent_one_is() {
 fn a_persistent_cookie_replaced_by_a_session_one_is_removed() {
     let (jar, seen) = observed();
     let u = url("https://example.com/");
-    jar.set(&u, "id=old; Max-Age=3600", CookieSource::Http);
-    jar.set(&u, "id=secret-session", CookieSource::Http);
+    jar.set(&u, "id=old; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "id=secret-session", CookieSource::Http, SiteAccess::SameSite);
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[1], CookieChange::Remove(key("id", "example.com", "/")));
     assert!(!format!("{seen:?}").contains("secret-session"));
-    assert_eq!(jar.header_for(&u, false).as_deref(), Some("id=secret-session"));
+    assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("id=secret-session"));
 }
 
 #[test]
 fn max_age_zero_and_a_past_expires_are_removals() {
     let (jar, seen) = observed();
     let u = url("https://example.com/");
-    jar.set(&u, "a=1; Max-Age=3600", CookieSource::Http);
-    jar.set(&u, "b=1; Max-Age=3600", CookieSource::Http);
-    jar.set(&u, "a=; Max-Age=0", CookieSource::Http);
-    jar.set(&u, "b=; Expires=Thu, 01 Jan 1970 00:00:00 GMT", CookieSource::Http);
+    jar.set(&u, "a=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "b=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "a=; Max-Age=0", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "b=; Expires=Thu, 01 Jan 1970 00:00:00 GMT", CookieSource::Http, SiteAccess::SameSite);
     let seen = seen.lock().unwrap();
     assert_eq!(&seen[2..], [CookieChange::Remove(key("a", "example.com", "/")), CookieChange::Remove(key("b", "example.com", "/"))]);
-    assert_eq!(jar.header_for(&u, false), None);
+    assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite), None);
 }
 
 /// A removal of a cookie the jar never had, or a session one, is not reported.
@@ -96,9 +96,9 @@ fn max_age_zero_and_a_past_expires_are_removals() {
 fn removing_a_session_cookie_reports_nothing() {
     let (jar, seen) = observed();
     let u = url("https://example.com/");
-    jar.set(&u, "s=1", CookieSource::Http);
-    jar.set(&u, "s=; Max-Age=0", CookieSource::Http);
-    jar.set(&u, "never=; Max-Age=0", CookieSource::Http);
+    jar.set(&u, "s=1", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "s=; Max-Age=0", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "never=; Max-Age=0", CookieSource::Http, SiteAccess::SameSite);
     assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
 }
 
@@ -111,11 +111,11 @@ fn restore_brings_back_live_cookies_in_their_order_and_skips_expired_ones() {
         kept("gone", "x", SystemTime::now() - Duration::from_secs(1), 5),
         kept("first", "1", hour(), 10),
     ]);
-    assert_eq!(jar.header_for(&u, false).as_deref(), Some("first=1; second=2"));
+    assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("first=1; second=2"));
     assert!(seen.lock().unwrap().is_empty(), "a restore is not a change to write back");
     // A cookie set after the restore comes after the restored ones.
-    jar.set(&u, "third=3", CookieSource::Http);
-    assert_eq!(jar.header_for(&u, false).as_deref(), Some("first=1; second=2; third=3"));
+    jar.set(&u, "third=3", CookieSource::Http, SiteAccess::SameSite);
+    assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("first=1; second=2; third=3"));
 }
 
 /// A restored cookie that expires later is swept as a removal.
@@ -125,7 +125,7 @@ fn an_expired_cookie_swept_out_is_a_removal() {
     let u = url("https://example.com/");
     jar.restore(vec![kept("brief", "1", SystemTime::now() + Duration::from_millis(300), 1)]);
     std::thread::sleep(Duration::from_millis(400));
-    jar.set(&u, "other=1", CookieSource::Http);
+    jar.set(&u, "other=1", CookieSource::Http, SiteAccess::SameSite);
     assert_eq!(*seen.lock().unwrap(), [CookieChange::Remove(key("brief", "example.com", "/"))]);
 }
 
@@ -135,7 +135,7 @@ fn eviction_past_the_cap_removes_the_evicted_rows() {
     let (jar, seen) = observed();
     let u = url("https://example.com/");
     for i in 0..3001 {
-        jar.set(&u, &format!("c{i}=1; Max-Age=3600"), CookieSource::Http);
+        jar.set(&u, &format!("c{i}=1; Max-Age=3600"), CookieSource::Http, SiteAccess::SameSite);
     }
     let seen = seen.lock().unwrap();
     let removed: Vec<_> = seen.iter().filter(|c| matches!(c, CookieChange::Remove(_))).collect();
@@ -147,8 +147,8 @@ fn eviction_past_the_cap_removes_the_evicted_rows() {
 fn a_jar_without_an_observer_still_works() {
     let jar = CookieJar::new();
     let u = url("https://example.com/");
-    jar.set(&u, "a=1; Max-Age=3600", CookieSource::Http);
-    assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=1"));
+    jar.set(&u, "a=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("a=1"));
 }
 
 /// #1844 R2: what the cap leaves out at restore is named, so the owner
@@ -168,9 +168,9 @@ fn restore_names_what_the_cap_left_out() {
 fn clear_removes_every_persistent_cookie_from_the_owner() {
     let (jar, seen) = observed();
     let u = url("https://example.com/");
-    jar.set(&u, "p=1; Max-Age=3600", CookieSource::Http);
-    jar.set(&u, "s=1", CookieSource::Http);
-    jar.set(&url("https://example.com/a/"), "q=1; Max-Age=3600; Path=/a", CookieSource::Http);
+    jar.set(&u, "p=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&u, "s=1", CookieSource::Http, SiteAccess::SameSite);
+    jar.set(&url("https://example.com/a/"), "q=1; Max-Age=3600; Path=/a", CookieSource::Http, SiteAccess::SameSite);
     seen.lock().unwrap().clear();
     jar.clear();
     let mut removed = seen.lock().unwrap().clone();
@@ -179,5 +179,5 @@ fn clear_removes_every_persistent_cookie_from_the_owner() {
         removed,
         [CookieChange::Remove(key("p", "example.com", "/")), CookieChange::Remove(key("q", "example.com", "/a"))]
     );
-    assert_eq!(jar.header_for(&u, false), None);
+    assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite), None);
 }

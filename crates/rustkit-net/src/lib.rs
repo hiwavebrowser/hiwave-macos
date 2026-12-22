@@ -33,7 +33,7 @@ pub mod intercept;
 pub mod policy;
 pub mod security;
 
-pub use rustkit_http::CookieJar;
+pub use rustkit_http::{CookieJar, CookieSite, SiteAccess};
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
@@ -291,6 +291,9 @@ pub struct Request {
     /// clicked, a form they submitted, a click handler's `location` change. It sends `Sec-Fetch-User: ?1`;
     /// without it only a navigation no document started (one the user typed) does (NAV-INITIATOR-METADATA).
     pub user_activation: bool,
+    /// Who asks, for `SameSite` cookies. Apart from `referrer`, which a page may hide. A request that does not
+    /// say sends and keeps only `SameSite=None` cookies.
+    pub cookie_site: CookieSite,
 }
 
 impl Request {
@@ -310,6 +313,7 @@ impl Request {
             mode: None,
             is_replay_proxied: false,
             user_activation: false,
+            cookie_site: CookieSite::Unstated,
         }
     }
 
@@ -329,6 +333,7 @@ impl Request {
             mode: None,
             is_replay_proxied: false,
             user_activation: false,
+            cookie_site: CookieSite::Unstated,
         }
     }
 
@@ -354,6 +359,12 @@ impl Request {
     /// Tag what the fetched bytes are for (shield classification).
     pub fn destination(mut self, destination: RequestDestination) -> Self {
         self.destination = destination;
+        self
+    }
+
+    /// Say who asks ([`Self::cookie_site`]).
+    pub fn cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
         self
     }
 
@@ -982,6 +993,8 @@ impl ResourceLoader {
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
+                    // `SameSite` too is judged against the original URL.
+                    req.cookie_site = CookieSite::Decided(current.cookie_site.access(&current.url, &current.method));
                     // Fetch Metadata against the original URL, as live: past this point `req.url` is the
                     // loopback proxy, and `apply` keeps what is set here.
                     fetch_metadata::apply(&current, &mut req.headers);
@@ -1066,6 +1079,7 @@ impl ResourceLoader {
                             current.id = request.id;
                             current.destination = request.destination;
                             current.mode = request.mode;
+                            current.cookie_site = request.cookie_site.clone();
                             current.referrer = request.referrer.clone();
                             current.referrer_policy = request.referrer_policy;
                             current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
@@ -1167,6 +1181,7 @@ impl ResourceLoader {
                     referer: rule,
                     check: cors_hop_check(&request),
                     cookies: cookies_per_hop(&request),
+                    site: request.cookie_site.clone(),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
             )
@@ -1665,8 +1680,8 @@ mod data_url_tests {
         assert!(Arc::ptr_eq(&a.cookie_jar().unwrap(), &jar));
         assert!(Arc::ptr_eq(&b.cookie_jar().unwrap(), &jar));
         let url = Url::parse("https://example.test/").unwrap();
-        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http);
-        assert!(b.cookie_jar().unwrap().header_for(&url, false).is_some_and(|h| h.contains("sid=1")));
+        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http, SiteAccess::SameSite);
+        assert!(b.cookie_jar().unwrap().header_for(&url, false, SiteAccess::SameSite).is_some_and(|h| h.contains("sid=1")));
 
         let own = ResourceLoader::new(LoaderConfig::default()).unwrap();
         assert!(!Arc::ptr_eq(&own.cookie_jar().unwrap(), &jar), "no jar given: a jar of its own");
@@ -2476,7 +2491,7 @@ mod cookies_per_hop_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let page = Url::parse(&format!("{}/page", a.uri())).unwrap();
             // One host, two ports: the cookie goes to both origins (cookies ignore the port).
-            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http);
+            loader.cookie_jar().unwrap().set(&page, "sid=1; Path=/", rustkit_http::CookieSource::Http, SiteAccess::SameSite);
             let script = |credentials: CredentialsMode| {
                 let mut r = Request::get(Url::parse(&format!("{}/redir", a.uri())).unwrap())
                     .header(http::header::ORIGIN, HeaderValue::from_str(&a.uri()).unwrap());

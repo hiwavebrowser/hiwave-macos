@@ -1,0 +1,114 @@
+//! Who a request's cookies are for (`SameSite`, RFC 6265bis §5.2 and §5.6.7).
+//!
+//! A request says who asks ([`CookieSite`]); each hop turns that into what the jar may send and keep there
+//! ([`SiteAccess`]), from the hop's own URL and method. A request that does not say is treated as another
+//! site's. Values are Chrome for Testing 148.0.7778.216's (tools/parity_oracle/samesite_cases.json).
+//!
+//! A site is a scheme and a registrable domain ([`crate::fetch_site::same_site`]).
+
+use http::Method;
+use url::Url;
+
+use crate::fetch_site::same_site;
+
+/// Who asks for a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CookieSite {
+    /// Not said: as if from another site.
+    #[default]
+    Unstated,
+    /// A top-level load the user started: the address bar, a bookmark, a link in another app.
+    User,
+    /// A top-level load a document started: a link, a form, script. `None`: which one is not known, or it has
+    /// an opaque origin.
+    Navigation { from: Option<Url> },
+    /// Anything a document loads or its script asks for, and a frame's own document.
+    Document {
+        /// The top page's URL when it and every document between it and the request are of one site, else
+        /// `None` ([`CookieSite::of_documents`]).
+        top: Option<Url>,
+        /// The document that asked.
+        from: Option<Url>,
+    },
+    /// Decided already, for a request that travels to another URL than the one it is for (a replay proxy).
+    Decided(SiteAccess),
+}
+
+/// What the jar may send to, and keep from, one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteAccess {
+    /// Every cookie.
+    SameSite,
+    /// A top-level GET (or another safe method) from another site: all but `Strict`.
+    Navigation,
+    /// A top-level POST from another site: `None`, and one set without the attribute in the last two minutes.
+    UnsafeNavigation,
+    /// Only `None`.
+    CrossSite,
+}
+
+/// The URL whose site a document's is: a `blob:` document's is its creator's.
+fn site_url(url: &Url) -> Option<Url> {
+    let url = if url.scheme() == "blob" { Url::parse(url.path()).ok()? } else { url.clone() };
+    url.origin().is_tuple().then_some(url)
+}
+
+fn one_site(a: &Url, b: &Url) -> bool {
+    matches!((site_url(a), site_url(b)), (Some(a), Some(b)) if same_site(&a, &b))
+}
+
+impl CookieSite {
+    /// A request made in the last of `documents`, given from the top page down to it. An `about:` document
+    /// has its parent's site.
+    pub fn of_documents<'a>(documents: impl IntoIterator<Item = Option<&'a Url>>) -> Self {
+        let mut top: Option<Url> = None;
+        let mut from: Option<Url> = None;
+        let mut one = true;
+        for (depth, url) in documents.into_iter().enumerate() {
+            if depth > 0 && url.is_some_and(|u| u.scheme() == "about") {
+                continue;
+            }
+            from = url.and_then(site_url);
+            if depth == 0 {
+                top = from.clone();
+            }
+            one &= matches!((&top, &from), (Some(top), Some(from)) if same_site(top, from));
+        }
+        Self::Document { top: top.filter(|_| one), from }
+    }
+
+    /// The access of the hop that sends `method` to `url`.
+    pub fn access(&self, url: &Url, method: &Method) -> SiteAccess {
+        match self {
+            Self::Unstated => SiteAccess::CrossSite,
+            Self::User => SiteAccess::SameSite,
+            Self::Decided(access) => *access,
+            Self::Navigation { from } => {
+                if from.as_ref().is_some_and(|from| one_site(from, url)) {
+                    SiteAccess::SameSite
+                } else if method.is_safe() {
+                    SiteAccess::Navigation
+                } else {
+                    SiteAccess::UnsafeNavigation
+                }
+            }
+            Self::Document { top, from } => {
+                let ours = |of: &Option<Url>| of.as_ref().is_some_and(|of| one_site(of, url));
+                if ours(top) && ours(from) {
+                    SiteAccess::SameSite
+                } else {
+                    SiteAccess::CrossSite
+                }
+            }
+        }
+    }
+
+    /// The access of `document.cookie` in the document at `url`.
+    pub fn script_access(&self, url: &Url) -> SiteAccess {
+        self.access(url, &Method::GET)
+    }
+}
+
+#[cfg(test)]
+#[path = "same_site_tests.rs"]
+mod tests;

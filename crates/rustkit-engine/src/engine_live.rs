@@ -580,6 +580,14 @@ impl Engine {
         out
     }
 
+    /// The document of view `id` as one that asks for requests, for `SameSite` cookies: what its subresources,
+    /// its scripts' requests, its frames' documents and its `document.cookie` may send, read and keep.
+    pub(crate) fn cookie_site(&self, id: EngineViewId) -> CookieSite {
+        let mut documents = self.frame_ancestry_urls(id);
+        documents.reverse();
+        CookieSite::of_documents(documents.iter().map(Option::as_ref))
+    }
+
     pub(crate) async fn drive_frames(&mut self, id: EngineViewId) {
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);

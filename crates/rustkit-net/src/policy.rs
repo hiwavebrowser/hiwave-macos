@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method};
-use rustkit_http::{fetch_site, AddressPolicy};
+use rustkit_http::{fetch_site, AddressPolicy, CookieSite};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -330,6 +330,8 @@ pub struct FetchPolicy {
     preflight: Mutex<HashMap<String, PreflightEntry>>,
     /// The page's referrer policy, for the requests that set none of their own.
     referrer_policy: Mutex<ReferrerPolicy>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    cookie_site: CookieSite,
     #[cfg(test)]
     address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
@@ -542,6 +544,7 @@ impl FetchPolicy {
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
+            cookie_site: CookieSite::Unstated,
             limits,
             page_url,
             #[cfg(test)]
@@ -549,6 +552,13 @@ impl FetchPolicy {
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// Say whose requests these are ([`CookieSite::of_documents`]); without it they send and keep only
+    /// `SameSite=None` cookies.
+    pub fn with_cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
+        self
     }
 
     /// FETCH-REFERRER-POLICY: the page's referrer policy (its `Referrer-Policy` header, then its
@@ -1092,6 +1102,7 @@ impl FetchPolicy {
             _ if cross || hop.tainted => CredentialsMode::Omit,
             _ => CredentialsMode::SameOrigin,
         };
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.referrer_policy = hop.referrer_policy;
@@ -1157,6 +1168,7 @@ impl FetchPolicy {
         request.destination = RequestDestination::Fetch;
         request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.referrer_policy = hop.referrer_policy;

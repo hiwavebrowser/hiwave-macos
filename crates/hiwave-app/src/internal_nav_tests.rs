@@ -24,7 +24,7 @@ pub(crate) struct RecordingContent {
 }
 
 impl ContentWebViewOps for RecordingContent {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, _by: NavInitiator) -> Result<(), String> {
         self.loads.borrow_mut().push(format!("url {url}"));
         Ok(())
     }
