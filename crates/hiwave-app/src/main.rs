@@ -200,6 +200,10 @@ enum NavOutcome {
 #[allow(dead_code)]
 enum UserEvent {
     Navigate(String, NavInitiator),
+    /// COOKIE-LOCK: the restored tab's page, once the saved cookies are ready or the wait is over.
+    RestoreFirstPage(String),
+    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over.
+    SavedCookies(&'static str),
     /// OPEN-URL: links from other apps, checked by `external_urls::accepted`. One opens per
     /// event, its navigation queued before the next, so each tab gets its own URL.
     OpenExternalUrls(std::collections::VecDeque<String>),
