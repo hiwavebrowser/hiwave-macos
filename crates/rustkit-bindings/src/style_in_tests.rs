@@ -28,12 +28,13 @@ fn style_declarations_answer_in_as_chrome_does() {
     let data = cases();
     let page = data["page"].as_str().unwrap();
     let cases = data["cases"].as_array().unwrap();
-    assert!(cases.len() >= 199, "the case file lost cases: {}", cases.len());
+    assert!(cases.len() >= 204, "the case file lost cases: {}", cases.len());
     let (mut wrong, mut gaps) = (Vec::new(), 0);
     for case in cases {
         let (name, js) = (case["name"].as_str().unwrap(), case["js"].as_str().unwrap());
         let chrome = case["chrome"].as_str().expect("run style_in_log.mjs --write");
-        // A gap is a CSS property the engine does not parse: `engine` is the answer pinned for it.
+        // A gap (a CSS property the engine does not parse, or one of the R1/R2 sequences where Chrome's
+        // named-property model throws or hides a name): `engine` is the answer pinned for it.
         let expected = match case.get("gap") {
             Some(_) => {
                 gaps += 1;
@@ -47,7 +48,7 @@ fn style_declarations_answer_in_as_chrome_does() {
         }
     }
     assert!(wrong.is_empty(), "{} of {} cases differ:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
-    assert!(gaps <= 20, "the known differences grew to {gaps}");
+    assert!(gaps <= 23, "the known differences grew to {gaps}");
 }
 
 /// CSS.supports and `in` read one list: a drawn property is supported (an SVG paint property too); one
@@ -89,6 +90,8 @@ fn property_names_read_and_write_through_every_declaration() {
 /// R2: a frozen declaration, or one holding a non-configurable property of its own, answers as its target
 /// does instead of breaking a Proxy invariant (a TypeError from hasOwnProperty, Object.keys or
 /// Object.freeze). Develop did not throw, and frameworks freeze objects.
+/// Chrome 148 differs on purpose (case file `seq frozen or pinned declaration`): its freeze throws, and
+/// a data define on a name writes the declaration.
 #[test]
 fn frozen_or_pinned_declarations_do_not_throw() {
     let page = cases()["page"].as_str().unwrap().to_string();
@@ -120,6 +123,7 @@ fn css_float_is_the_prototypes() {
 
 /// R2: listing a computed declaration's keys reads no value: a name's descriptor there is an accessor,
 /// so `Object.keys(getComputedStyle(el))` does not compute every property (see READS for its cost).
+/// Chrome 148 reports a data descriptor (case file `seq computed keys and descriptor`).
 #[test]
 fn listing_computed_keys_reads_no_value() {
     let page = cases()["page"].as_str().unwrap().to_string();
@@ -133,6 +137,8 @@ fn listing_computed_keys_reads_no_value() {
 /// seals, freezes or derives from a declaration gets no TypeError, on element.style and a rule's .style.
 /// Each sequence runs in strict mode, where a refused write throws. (Chromium: a defined property is
 /// listed once, and two writes past a patched prototype both work.)
+/// Chrome 148 throws on seal and freeze, and its patched prototype accessor hides the name (case file
+/// `seq pages take over declarations`); here no page sequence throws.
 #[test]
 fn pages_that_take_over_declarations_get_no_type_error() {
     let page = cases()["page"].as_str().unwrap().to_string();
