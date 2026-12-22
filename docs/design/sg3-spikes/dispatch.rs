@@ -613,6 +613,102 @@ fn run_wide<const FB: u8, const FILL: bool>(fns: &[Vec<W8>], k: &[V], stack: &[C
     }
 }
 
+// ---- the same loop where no value can be written back: numbers by typed setters, the rest register to register ----
+#[derive(Clone, Copy)]
+struct Typed<'a>(&'a [Cell<V>; 256]);
+impl<'a> Typed<'a> {
+    #[inline(always)]
+    fn at(s: &'a [Cell<V>], base: usize) -> Self {
+        Typed(window(s, base))
+    }
+    #[inline(always)]
+    fn get(self, r: u8) -> V {
+        self.0[r as usize].get()
+    }
+    #[inline(always)]
+    fn set_int(self, r: u8, i: i32) {
+        self.0[r as usize].set(int(i));
+    }
+    #[inline(always)]
+    fn set_dbl(self, r: u8, d: f64) {
+        self.0[r as usize].set(dbl(d));
+    }
+    #[inline(always)]
+    fn set_bool(self, r: u8, b: bool) {
+        self.0[r as usize].set((0xFFF4 << 48) | u64::from(b));
+    }
+    #[inline(always)]
+    fn copy(self, to: u8, from: u8) {
+        self.0[to as usize].set(self.0[from as usize].get());
+    }
+    /// The return value, from the callee's window to the caller's.
+    #[inline(always)]
+    fn copy_out(self, caller: Typed, to: u8, from: u8) {
+        caller.0[to as usize].set(self.0[from as usize].get());
+    }
+    #[cold]
+    #[inline(never)]
+    fn set_number(self, r: u8, d: f64) {
+        let i = d as i32;
+        if f64::from(i) == d && !(i == 0 && d.is_sign_negative()) { self.set_int(r, i) } else { self.set_dbl(r, d) }
+    }
+}
+/// `mark`: a call also raises the mark below which the collector scans the stack.
+#[inline(never)]
+fn run_typed<const MARK: bool>(p: &Prog, stack: &[Cell<V>], mark: &Cell<usize>) -> V {
+    let (mut f, mut pc, mut base) = (0usize, 0usize, 0usize);
+    let mut code: &[Op] = &p.fns[0];
+    let mut r = Typed::at(stack, 0);
+    let mut frames: Vec<Frame> = Vec::with_capacity(64);
+    let mut fuel = 4096u32;
+    macro_rules! charge { () => { fuel -= 1; if fuel == 0 { fuel = refuel(); } }; }
+    macro_rules! arith { ($d:expr, $a:expr, $b:expr, $checked:ident, $op:tt, $zero_ok:expr) => {{
+        let (a, b): (V, V) = ($a, $b);
+        let i = if is_int(a) && is_int(b) { as_int(a).$checked(as_int(b)).filter(|i| $zero_ok || *i != 0) } else { None };
+        if let Some(i) = i { r.set_int($d, i) }
+        else if is_dbl(a) && is_dbl(b) { r.set_dbl($d, f64::from_bits(a) $op f64::from_bits(b)) }
+        else { r.set_number($d, num(a) $op num(b)) }
+    }}; }
+    loop {
+        let op = code[pc];
+        pc += 1;
+        match op {
+            LoadI { d, i } => r.set_int(d, i.into()),
+            LoadK { d, k } => { let v = p.k[k as usize]; if is_int(v) { r.set_int(d, as_int(v)) } else { r.set_dbl(d, num(v)) } }
+            Move { d, a } => r.copy(d, a),
+            Add { d, a, b } => arith!(d, r.get(a), r.get(b), checked_add, +, true),
+            Sub { d, a, b } => arith!(d, r.get(a), r.get(b), checked_sub, -, true),
+            Mul { d, a, b } => arith!(d, r.get(a), r.get(b), checked_mul, *, false),
+            And { d, a, b } => r.set_int(d, to_i32(r.get(a)) & to_i32(r.get(b))),
+            Shr { d, a, b } => r.set_int(d, to_i32(r.get(a)) >> (to_i32(r.get(b)) & 31)),
+            AddI { d, a, i } => arith!(d, r.get(a), int(i.into()), checked_add, +, true),
+            JLt { a, b, o } => if lt(r.get(a), r.get(b)) { pc = off(pc, o.into()) },
+            JGe { a, b, o } => if !lt(r.get(a), r.get(b)) { pc = off(pc, o.into()) },
+            Lt { d, a, b } => r.set_bool(d, lt(r.get(a), r.get(b))),
+            JTrue { a, o } => if r.get(a) & 1 == 1 { pc = off(pc, o.into()) },
+            JFalse { a, o } => if r.get(a) & 1 == 0 { pc = off(pc, o.into()) },
+            JZero { a, o } => if to_i32(r.get(a)) == 0 { pc = off(pc, o.into()) },
+            Loop { o } => { charge!(); pc = off(pc, o.into()) }
+            Call { d, f: g, args } => {
+                charge!();
+                frames.push(Frame { f, pc, base, d });
+                (f, pc, base) = (g.into(), 0, base + args as usize);
+                code = &p.fns[f];
+                r = Typed::at(stack, base);
+                if MARK && base + 256 > mark.get() { mark.set(base + 256); }
+            }
+            Ret { a } => {
+                let Some(fr) = frames.pop() else { return r.get(a) };
+                (f, pc, base) = (fr.f, fr.pc, fr.base);
+                code = &p.fns[f];
+                let caller = Typed::at(stack, base);
+                r.copy_out(caller, fr.d, a);
+                r = caller;
+            }
+        }
+    }
+}
+
 // ---- registers plus an accumulator, 4 bytes an instruction ----
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
@@ -838,6 +934,9 @@ fn main() {
         vs.push(("8 bytes, feedback every time", n, Box::new(move || run_wide::<FB_ALWAYS, false>(black_box(wd), &p.k, s, fb))));
         vs.push(("8 bytes, feedback off the int path", n, Box::new(move || run_wide::<FB_NOT_INT, false>(black_box(wd), &p.k, s, fb))));
         vs.push(("8 bytes, the same, frames filled", n, Box::new(move || run_wide::<FB_NOT_INT, true>(black_box(wd), &p.k, s, fb))));
+        let mark = &Cell::new(0usize);
+        vs.push(("match, typed window, fuel", n, Box::new(move || run_typed::<false>(black_box(p), s, mark))));
+        vs.push(("match, typed window, scan mark, fuel", n, Box::new(move || run_typed::<true>(black_box(p), s, mark))));
         let mut t = vec![vec![]; vs.len()];
         for _ in 0..runs {
             for (i, (label, _, f)) in vs.iter_mut().enumerate() {
