@@ -174,12 +174,27 @@ fn an_answer_that_is_no_event_stream_ends_the_source() {
         "HTTP/1.1 404 Not Found\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\n\r\n",
         "HTTP/1.1 204 No Content\r\nContent-Type: text/event-stream\r\n\r\n",
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\ndata: x\n\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=windows-1252\r\nContent-Length: 9\r\n\r\ndata: x\n\n",
     ] {
         let mut p = page("var es = hear(new EventSource('/s'));");
         let mut s = p.asked();
         s.send(answer);
         p.wait_log("error:2");
     }
+}
+
+/// `retry: 0` does not spin: the reconnections are at least 100 ms apart.
+#[test]
+fn a_zero_retry_time_has_a_floor() {
+    let mut p = page("var es = hear(new EventSource('/s'));");
+    let started = Instant::now();
+    for _ in 0..4 {
+        let mut s = p.asked();
+        s.send(HEAD.replace("event-stream", "event-stream; charset=\"UTF-8\"").as_str());
+        s.send("retry: 0\n\n");
+    }
+    assert!(started.elapsed() >= Duration::from_millis(290), "{:?}", started.elapsed());
+    assert!(!p.log().contains(":2"), "{}", p.log());
 }
 
 /// A connection that fails before it answers is tried again.

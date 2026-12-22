@@ -1,0 +1,494 @@
+{
+ "version": "148.0.7778.216",
+ "out": {
+  "end": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "7", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "7", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.2, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "7", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "...", 7
+   ],
+   [ "end", 0
+   ]
+  ],
+  "end-default-delay": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 3, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "retry-empty": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 3, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "retry-huge": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.2, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "...", 52
+   ],
+   [ "end", 0
+   ]
+  ],
+  "retry-zero": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "...", 2260
+   ],
+   [ "end", 0
+   ]
+  ],
+  "id-only": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "9", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.2, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "9", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.4, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "9", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.6, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "id-undispatched": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.2, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.4, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.6, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "id-unicode": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "é…", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "é…", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.2, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "again", "é…", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "...", 4
+   ],
+   [ "end", 0
+   ]
+  ],
+  "event-open": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "open", 1, true, "MessageEvent"
+   ],
+   [ "open", "y", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "ev", "1\n2\n", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "message", "", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "message", "m", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "end", 1
+   ]
+  ],
+  "crlf-nul-bad-utf8": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "a", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "message", "b", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "message", "\u0000c", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "end", 1
+   ]
+  ],
+  "status-204": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "status-301": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "status-400": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "status-404": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "status-500": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "status-503": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "type-none": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "type-html": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "type-charset": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "type-case": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "cors-ok": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "7", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "end", 1
+   ]
+  ],
+  "cors-missing": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "cors-credentials-star": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "cors-credentials": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "end", 1
+   ]
+  ],
+  "redirect-far": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "end", 1
+   ]
+  ],
+  "drop": [
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "error", 0, 3, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "refused": [
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "error", 0, 3, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "about": [
+   [ "error", 2, 0, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "data-url": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "null", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "null", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.2, "Event", false, false
+   ],
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "null", 1, true, null, 0, false, false
+   ],
+   [ "error", 0, 0.4, "Event", false, false
+   ],
+   [ "end", 0
+   ]
+  ],
+  "bad-url": [
+   "threw SyntaxError"
+  ],
+  "stop": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "error", 2, 0.3, "Event", false, false
+   ],
+   [ "end", 2
+   ]
+  ],
+  "close-in-open": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "end", 2
+   ]
+  ],
+  "slow": [
+   [ "open", 1, true, "Event"
+   ],
+   [ "message", "x", "", "http://127.0.0.1", 1, true, null, 0, false, false
+   ],
+   [ "end", 1
+   ]
+  ],
+  "leave": {
+   "closedBefore": 0,
+   "closedAfter": 1
+  },
+  "shape": {
+   "global": [ "function", false, true, true
+   ],
+   "length": 1,
+   "proto": { "url": [ "function", true, true, null ], "withCredentials": [ "function", true, true, null ], "readyState": [ "function", true, true, null ], "onopen": [ "function", true, true, null ], "onmessage": [ "function", true, true, null ], "onerror": [ "function", true, true, null ], "CONNECTING": [ "number", true, false, false ], "OPEN": [ "number", true, false, false ], "CLOSED": [ "number", true, false, false ], "close": [ "function", true, true, true ], "constructor": [ "function", false, true, true ]
+   },
+   "statics": { "CONNECTING": [ "number", true, false, false ], "OPEN": [ "number", true, false, false ], "CLOSED": [ "number", true, false, false ]
+   },
+   "tag": "[object EventSource]",
+   "own": [],
+   "url": "http://127.0.0.1/hold?n=shape",
+   "calls": { "noNew": "TypeError: Failed to construct 'EventSource': Please use the 'new' operator, this DOM object constructor cannot be called as a function.", "noArgs": "TypeError: Failed to construct 'EventSource': 1 argument required, but only 0 present.", "badInit": "TypeError: Failed to construct 'EventSource': The provided value is not of type 'EventSourceInit'.", "badUrl": "SyntaxError: Failed to construct 'EventSource': Cannot open an EventSource to 'http://'. The URL is invalid."
+   }
+  },
+  "requests": {
+   "": [ { "method": "GET", "afterMs": 0, "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "end": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "7", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "7", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "7", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "end-default-delay": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 3000, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "retry-empty": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 3000, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "retry-huge": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "retry-zero": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "id-only": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "9", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "9", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "9", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "id-undispatched": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "id-unicode": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "Ã©â¦", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "Ã©â¦", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 200, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "last-event-id": "Ã©â¦", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "event-open": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "crlf-nul-bad-utf8": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "status-204": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "status-301": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "status-400": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "status-404": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "status-500": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "status-503": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "type-none": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "type-html": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "type-charset": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "type-case": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "cors-ok": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-site", "origin": "http://HOST", "referer": "http://HOST/" }
+   ],
+   "cors-missing": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-site", "origin": "http://HOST", "referer": "http://HOST/" }
+   ],
+   "cors-credentials-star": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-site", "origin": "http://HOST", "referer": "http://HOST/" }
+   ],
+   "cors-credentials": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-site", "origin": "http://HOST", "referer": "http://HOST/" }
+   ],
+   "redirect-far": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "redirect-far-2": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-site", "origin": "http://HOST", "referer": "http://HOST/" }
+   ],
+   "drop": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }, { "method": "GET", "afterMs": 3000, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "stop": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "close-in-open": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "slow": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ],
+   "leave": [ { "method": "GET", "afterMs": 0, "accept": "text/event-stream", "cache-control": "no-cache", "pragma": "no-cache", "accept-encoding": "gzip, deflate, br, zstd", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin", "referer": "http://HOST/" }
+   ]
+  },
+  "counts": {
+   "": 1,
+   "end": 5,
+   "end-default-delay": 2,
+   "retry-empty": 2,
+   "retry-huge": 20,
+   "retry-zero": 757,
+   "id-only": 4,
+   "id-undispatched": 4,
+   "id-unicode": 4,
+   "event-open": 1,
+   "crlf-nul-bad-utf8": 1,
+   "status-204": 1,
+   "status-301": 1,
+   "status-400": 1,
+   "status-404": 1,
+   "status-500": 1,
+   "status-503": 1,
+   "type-none": 1,
+   "type-html": 1,
+   "type-charset": 1,
+   "type-case": 1,
+   "cors-ok": 1,
+   "cors-missing": 1,
+   "cors-credentials-star": 1,
+   "cors-credentials": 1,
+   "redirect-far": 1,
+   "redirect-far-2": 1,
+   "drop": 3,
+   "stop": 1,
+   "close-in-open": 1,
+   "slow": 1,
+   "leave": 1
+  }
+ }
+}

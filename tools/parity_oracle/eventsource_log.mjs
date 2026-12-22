@@ -1,6 +1,6 @@
 // EventSource in Chrome for Testing 148: which failures end a source and which it retries, what it sends,
 // and what reaches the page. Two loopback servers (two origins); no other network.
-//   PARITY_CHROME_PATH=... node eventsource_log.mjs > eventsource_cft148.json
+//   PARITY_CHROME_PATH=... node eventsource_log.mjs > ../../docs/diagnostics/2026-12-21/eventsource_cft148.json
 import http from 'node:http';
 import { chromium } from 'playwright';
 
@@ -55,6 +55,7 @@ const run = (name, path, ms, init, act) => page.evaluate(async ({ url, ms, init,
   if (act === 'stop') setTimeout(() => window.stop(), 300);
   await new Promise((r) => setTimeout(r, ms));
   log.push(['end', es.readyState]); es.close();
+  if (log.length > 12) log.splice(8, log.length - 9, ['...', log.length - 9]);
   return log;
 }, { url: path.startsWith('http') ? path : `${path}${path.includes('?') ? '&' : '?'}n=${name}`, ms, init, act });
 

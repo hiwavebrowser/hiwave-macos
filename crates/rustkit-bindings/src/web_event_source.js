@@ -48,7 +48,7 @@
         var s = { url: href, withCredentials: withCredentials, readyState: CONNECTING, id: 0, on: { open: null, message: null, error: null }, reg: {} };
         setState(STATES, self, s);
         s.id = net.openStream({
-            method: 'GET', url: href, headers: [['accept', 'text/event-stream'], ['cache-control', 'no-cache']],
+            method: 'GET', url: href, headers: [['accept', 'text/event-stream'], ['cache-control', 'no-cache'], ['pragma', 'no-cache']],
             body_b64: null, mode: 'cors', credentials: withCredentials ? 'include' : 'same-origin',
             redirect: 'follow', destination: 'eventsource'
         }, function (item) {

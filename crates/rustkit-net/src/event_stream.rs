@@ -6,6 +6,9 @@ use std::time::Duration;
 /// this one the stream fails rather than grow without end.
 pub const MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
 
+/// The reconnection time until a stream sets one (Chrome 148).
+pub const DEFAULT_RETRY: Duration = Duration::from_secs(3);
+
 /// One event a stream dispatched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerEvent {
@@ -100,7 +103,10 @@ impl EventStreamParser {
     }
 
     fn set_retry(&mut self, value: &str) {
-        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        if value.is_empty() {
+            // Back to the default (Chrome 148; the standard ignores the field).
+            self.retry = Some(DEFAULT_RETRY);
+        } else if value.bytes().all(|b| b.is_ascii_digit()) {
             if let Ok(ms) = value.parse() {
                 self.retry = Some(Duration::from_millis(ms));
             }
@@ -190,7 +196,7 @@ mod tests {
 
     #[test]
     fn retry_takes_digits_only() {
-        for (value, want) in [("1500", Some(1500)), ("0", Some(0)), ("", None), ("1.5", None), ("-1", None), ("10x", None), ("+5", None), ("99999999999999999999999", None)] {
+        for (value, want) in [("1500", Some(1500)), ("0", Some(0)), ("", Some(3000)), ("1.5", None), ("-1", None), ("10x", None), ("+5", None), ("99999999999999999999999", None)] {
             assert_eq!(parse(format!("retry: {value}\n").as_bytes()).2, want, "{value:?}");
         }
     }

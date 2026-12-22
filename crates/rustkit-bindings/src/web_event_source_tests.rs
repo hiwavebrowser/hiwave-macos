@@ -32,7 +32,7 @@ fn the_request_is_a_cors_get_the_load_does_not_wait_for() {
     assert_eq!(asked.len(), 2);
     assert!(asked[0].is_event_stream());
     assert_eq!((asked[0].method.as_str(), asked[0].mode.as_str(), asked[0].credentials.as_str()), ("GET", "cors", "same-origin"));
-    assert_eq!(asked[0].headers, [("accept".into(), "text/event-stream".into()), ("cache-control".to_string(), "no-cache".to_string())]);
+    assert_eq!(asked[0].headers, [("accept", "text/event-stream"), ("cache-control", "no-cache"), ("pragma", "no-cache")].map(|(n, v)| (n.to_string(), v.to_string())));
     assert_eq!(asked[1].credentials, "include");
     assert_eq!(b.pending_net_requests(), 0);
     // The end of a load fails what still waits; a stream is not that.

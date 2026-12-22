@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use http::HeaderValue;
 use rustkit_bindings::{DomBindings, NetRequest, StreamItem};
-use rustkit_net::event_stream::EventStreamParser;
+use rustkit_net::event_stream::{EventStreamParser, DEFAULT_RETRY};
 use rustkit_net::policy::{Denial, FetchPolicy, OpenEventStream};
 use rustkit_net::ResourceLoader;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
@@ -24,8 +24,9 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use crate::inspector::Inspector;
 use crate::script_net::{self, AbortOnDrop};
 
-/// The reconnection time until a stream's `retry` sets one (Chrome 148).
-const RECONNECT_DELAY: Duration = Duration::from_secs(3);
+/// The shortest wait before a reconnection, whatever `retry` says. Chrome 148 has none (`retry: 0` made
+/// it connect 757 times in 0.4 s); here that would spend the request budget the page's fetches share.
+const MIN_RECONNECT_DELAY: Duration = Duration::from_millis(100);
 
 /// What one source may have parsed and the page not yet heard, in KiB. Over the largest event, so that
 /// one always fits.
@@ -95,8 +96,8 @@ pub(crate) fn take_streams(
 }
 
 /// Drop what the page has closed; then hand over what has come, at most [`ITEMS_PER_TURN`] items, one
-/// from each stream in turn, while `deliver` says to go on (none without `budget_left`). Returns how many were delivered and
-/// whether more is waiting.
+/// from each stream in turn, while `deliver` says to go on (none without `budget_left`). Returns how
+/// many were delivered and whether more is waiting.
 pub(crate) fn deliver(
     streams: &mut Vec<EventStream>,
     bindings: &DomBindings,
@@ -178,7 +179,7 @@ enum End {
 /// The source's life: connect, read to the end, wait, connect again.
 async fn run(policy: &FetchPolicy, loader: &ResourceLoader, request: &NetRequest, inspector: &Arc<Inspector>, out: &Outbox) {
     let mut last_event_id = String::new();
-    let mut delay = RECONNECT_DELAY;
+    let mut delay = DEFAULT_RETRY;
     loop {
         let end = match connect(policy, loader, request, inspector, &last_event_id).await {
             Ok(open) => read(open, &mut last_event_id, &mut delay, out).await,
@@ -197,7 +198,7 @@ async fn run(policy: &FetchPolicy, loader: &ResourceLoader, request: &NetRequest
         if failed {
             return;
         }
-        tokio::time::sleep(delay).await;
+        tokio::time::sleep(delay.max(MIN_RECONNECT_DELAY)).await;
     }
 }
 
@@ -242,9 +243,12 @@ async fn connect(
     Ok(open)
 }
 
+/// `text/event-stream`, with no charset but UTF-8 (Chrome 148 refuses any other).
 fn is_event_stream(content_type: Option<&str>) -> bool {
-    let essence = content_type.unwrap_or("").split(';').next().unwrap_or("").trim();
-    essence.eq_ignore_ascii_case("text/event-stream")
+    let mut parts = content_type.unwrap_or("").split(';').map(str::trim);
+    let charset = |p: &str| p.split_once('=').filter(|(n, _)| n.trim().eq_ignore_ascii_case("charset")).map(|(_, v)| v.trim().trim_matches('"').to_string());
+    parts.next().is_some_and(|essence| essence.eq_ignore_ascii_case("text/event-stream"))
+        && parts.find_map(charset).is_none_or(|c| c.eq_ignore_ascii_case("utf-8"))
 }
 
 async fn read(mut open: OpenEventStream, last_event_id: &mut String, delay: &mut Duration, out: &Outbox) -> Result<End, Gone> {
