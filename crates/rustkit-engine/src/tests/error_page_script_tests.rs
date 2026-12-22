@@ -1711,20 +1711,31 @@ document.head.appendChild(s);
 }
 
 /// After the load, a timer starts a `fetch()` and a dynamic `import()` the
-/// server holds for 3 s each. No live turn waits for either: each starts
-/// on one turn and is answered on a later one (#727 Atlas hold, item 1:
+/// server holds until the test has seen live turns end with both open. No
+/// live turn waits for either: each starts on one turn and is answered on a later one (#727 Atlas hold, item 1:
 /// a turn fetched the modules an `import()` asked for inside itself, for
 /// up to `LIVE_NETWORK_BUDGET`, and failed the import as timed out).
 #[test]
 fn a_slow_post_load_fetch_or_import_holds_no_live_turn() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    static ANSWER: AtomicBool = AtomicBool::new(false);
+    /// Hold the answer until the test says so (30 s at most, so a failed test ends).
+    fn hold() {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        let since = std::time::Instant::now();
+        while !ANSWER.load(Ordering::SeqCst) && since.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
     fn site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'static str)>, String) {
         match path {
             "/slow" => {
-                std::thread::sleep(std::time::Duration::from_millis(3000));
+                hold();
                 (200, "text/plain", vec![], "ok".into())
             }
             "/m.js" => {
-                std::thread::sleep(std::time::Duration::from_millis(3000));
+                hold();
                 (200, "text/javascript", vec![], "export const v = 'ok';".into())
             }
             _ => (
@@ -1751,29 +1762,33 @@ window.addEventListener('load', function () {
     // turn, not inside the load.
     assert!(!page_log(&mut engine, view).contains("fetch"));
     let started = std::time::Instant::now();
-    let mut longest = std::time::Duration::ZERO;
     let mut turns = 0;
+    let mut turns_with_both_open = 0;
     loop {
         let turn = std::time::Instant::now();
         rt.block_on(engine.pump_live(view, if turns == 0 { 6_000 } else { 16 }));
-        longest = longest.max(turn.elapsed());
+        // The turn that waited on the network waited 2 s; one that does not is far under it, loaded or not.
+        assert!(turn.elapsed().as_secs() < 2, "a live turn waited on the network: {:?}", turn.elapsed());
         turns += 1;
         let log = page_log(&mut engine, view);
         if log.contains("fetch ok") && log.contains("import ") {
+            // A turn that waited for the module gave up on it and failed the import.
             assert!(log.contains("import ok"), "{log}");
             break;
         }
+        // This turn ended with both requests at the server and unanswered: it did not wait for them.
+        if ASKED.load(Ordering::SeqCst) == 2 && !ANSWER.load(Ordering::SeqCst) {
+            assert!(!log.contains("fetch") && !log.contains("import"), "answered while the server held it: {log}");
+            turns_with_both_open += 1;
+            ANSWER.store(turns_with_both_open == 3, Ordering::SeqCst);
+        }
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(15),
+            started.elapsed() < std::time::Duration::from_secs(60),
             "the held requests were never answered: {log}"
         );
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
-    assert!(turns > 2, "both answers came on the turn that asked for them");
-    assert!(
-        longest < std::time::Duration::from_millis(100),
-        "a live turn held the window for {longest:?}"
-    );
+    assert_eq!(turns_with_both_open, 3, "both answers came before the test let the server send them");
 }
 
 /// Navigating away while the chain is still fetching drops it. `load` does

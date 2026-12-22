@@ -1023,21 +1023,43 @@ fn settle_stepped(
     view_id: rustkit_engine::EngineViewId,
     budget: Duration,
 ) -> SettleStats {
-    const STEP_MS: u64 = 50;
-    const REQUEST_WAIT: Duration = Duration::from_millis(5);
-    const REQUEST_WAIT_CAP: Duration = Duration::from_secs(3);
     let began = Instant::now();
+    settle_loop(budget, &|| began.elapsed(), &|d| std::thread::sleep(d), &mut |elapsed_ms| {
+        let out = rt.block_on(engine.pump_live(view_id, elapsed_ms));
+        SettleTurn { in_flight: out.in_flight, relaid_out: out.relaid_out, timers_ran: out.timers_ran as u64 }
+    })
+}
+
+/// What a settle reads of one turn of the page.
+struct SettleTurn {
+    in_flight: usize,
+    relaid_out: bool,
+    timers_ran: u64,
+}
+
+const REQUEST_WAIT: Duration = Duration::from_millis(5);
+const REQUEST_WAIT_CAP: Duration = Duration::from_secs(3);
+
+/// [`settle_stepped`]'s loop on a clock it is given: `now` is the time since it began, and all its waiting
+/// is `sleep`, so the tests run it on a clock of their own.
+fn settle_loop(
+    budget: Duration,
+    now: &dyn Fn() -> Duration,
+    sleep: &dyn Fn(Duration),
+    pump: &mut dyn FnMut(u64) -> SettleTurn,
+) -> SettleStats {
+    const STEP_MS: u64 = 50;
     let mut stats = SettleStats::default();
     let mut left = STEPPED_SETTLE_MS;
     // Real time spent waiting, measured: a 5 ms sleep can last about 15 ms (Windows), and the pump counts.
     let mut waited = Duration::ZERO;
     let mut turn = |stats: &mut SettleStats, elapsed_ms: u64| {
-        let t = Instant::now();
-        let out = rt.block_on(engine.pump_live(view_id, elapsed_ms));
+        let t = now();
+        let out = pump(elapsed_ms);
         stats.turns += 1;
-        stats.max_turn_ms = stats.max_turn_ms.max(t.elapsed().as_millis() as u64);
+        stats.max_turn_ms = stats.max_turn_ms.max((now() - t).as_millis() as u64);
         stats.relayouts += out.relaid_out as u32;
-        stats.timer_callbacks += out.timers_ran as u64;
+        stats.timer_callbacks += out.timers_ran;
         out.in_flight
     };
     // No budget (the load used the capture's timeout down to the margin): no turn at all.
@@ -1050,19 +1072,19 @@ fn settle_stepped(
     while left > 0 {
         while in_flight > 0
             && waited < REQUEST_WAIT_CAP
-            && began.elapsed() + Duration::from_millis(stats.max_turn_ms) < budget
+            && now() + Duration::from_millis(stats.max_turn_ms) < budget
         {
-            let t = Instant::now();
-            std::thread::sleep(REQUEST_WAIT);
+            let t = now();
+            sleep(REQUEST_WAIT);
             in_flight = turn(&mut stats, 0);
-            waited += t.elapsed();
+            waited += now() - t;
         }
         if in_flight > 0 {
             stats.held_open = stats.held_open.max(in_flight);
         }
         // Between turns only: a turn already running is not interrupted, so a turn that would likely end
         // past the budget (the time spent plus the slowest turn so far) is not started.
-        if began.elapsed() + Duration::from_millis(stats.max_turn_ms) > budget {
+        if now() + Duration::from_millis(stats.max_turn_ms) > budget {
             stats.cut_short = true;
             rustkit_engine::rustkit_flight::fr_event!(SettleCut, STEPPED_SETTLE_MS - left, budget.as_millis(), "real_budget");
             break;
@@ -1074,7 +1096,7 @@ fn settle_stepped(
     }
     stats.virtual_ms = STEPPED_SETTLE_MS - left;
     stats.wait_ms = waited.as_millis() as u64;
-    stats.wall_ms = began.elapsed().as_millis() as u64;
+    stats.wall_ms = now().as_millis() as u64;
     stats
 }
 
@@ -4467,15 +4489,53 @@ p { height: 300px; margin: 0 } #bar { position: fixed; left: 0; right: 0; bottom
             layout.to_str().unwrap(),
         ])
         .unwrap();
-        let began = Instant::now();
         let result = run_capture(&args);
-        let took = began.elapsed();
         assert_eq!(result.status, "ok", "{:?}", result.error);
         let dumped = fs::read_to_string(&layout).unwrap();
         assert!(dumped.contains("revealed-by-timer"), "the timer never ran: {}", &dumped[..dumped.len().min(400)]);
-        // The settle is 5 s of virtual time: a plain capture of a page with nothing to wait for must not
-        // spend 5 s of real time on it (every board capture would).
-        assert!(took < Duration::from_millis(3_000), "a plain capture took {took:?}: the settle waited in real time");
+    }
+
+    /// A settle on a clock that moves only when a turn costs time (`turn_ms`) or the settle sleeps, each
+    /// sleep lasting `sleep_factor` times what was asked. `open`: a request that never answers is open.
+    /// Returns the stats and the time slept.
+    fn settle_on_a_fake_clock(turn_ms: u64, sleep_factor: u32, open: bool) -> (SettleStats, Duration) {
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let slept = std::cell::Cell::new(Duration::ZERO);
+        let stats = settle_loop(
+            SETTLE_REAL_BUDGET,
+            &|| clock.get(),
+            &|d| {
+                clock.set(clock.get() + d * sleep_factor);
+                slept.set(slept.get() + d * sleep_factor);
+            },
+            &mut |_| {
+                clock.set(clock.get() + Duration::from_millis(turn_ms));
+                SettleTurn { in_flight: open as usize, relaid_out: false, timers_ran: 0 }
+            },
+        );
+        (stats, slept.get())
+    }
+
+    /// The settle is 5 s of virtual time: a page with nothing to wait for must not spend 5 s of real time on
+    /// it (every board capture would). With turns that cost nothing, it takes no time and never sleeps.
+    #[test]
+    fn a_settle_with_nothing_to_wait_for_takes_only_its_turns() {
+        let (stats, slept) = settle_on_a_fake_clock(0, 1, false);
+        assert_eq!((stats.virtual_ms, stats.wall_ms, slept), (STEPPED_SETTLE_MS, 0, Duration::ZERO), "{stats:?}");
+        assert!(!stats.cut_short, "{stats:?}");
+        let (stats, slept) = settle_on_a_fake_clock(10, 1, false);
+        assert_eq!((stats.wall_ms, slept), (10 * stats.turns as u64, Duration::ZERO), "{stats:?}");
+    }
+
+    /// The wait for an open request is capped in the time it really took, not counted in nominal sleeps
+    /// (R1 on #1104: a 5 ms sleep lasts about 15 ms on Windows, so 600 of them were 9 s, not 3 s).
+    #[test]
+    fn the_settles_request_wait_is_capped_in_real_time_once() {
+        for sleep_factor in [1, 3] {
+            let (stats, slept) = settle_on_a_fake_clock(0, sleep_factor, true);
+            assert!(slept >= REQUEST_WAIT_CAP && slept < REQUEST_WAIT_CAP + REQUEST_WAIT * sleep_factor, "{slept:?} {stats:?}");
+            assert_eq!((stats.virtual_ms, stats.held_open), (STEPPED_SETTLE_MS, 1), "{stats:?}");
+        }
     }
 
     /// An `--animations` capture runs on the real clock, so its settle is a real 5000 ms live phase (live
@@ -4608,10 +4668,9 @@ Connection: close
         );
     }
 
-    /// The settle's wait for an open request is capped in real time, measured, not counted in nominal
-    /// sleeps (R1 on #1104: a 5 ms sleep lasts about 15 ms on Windows, so 600 of them were 9 s, not 3 s).
-    /// A request that never answers (a long poll, an event stream) costs the cap once, and the result
-    /// says how many were still open, as a count.
+    /// A request that never answers (a long poll, an event stream) does not hold the capture, and the
+    /// result says how many were still open, as a count. What the wait costs is
+    /// `the_settles_request_wait_is_capped_in_real_time_once`.
     #[test]
     fn a_request_that_never_answers_costs_the_settle_its_cap_once_and_is_counted() {
         let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -4648,13 +4707,9 @@ Connection: close
         });
         let url = format!("http://127.0.0.1:{port}/");
         let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
-        let began = Instant::now();
         let result = run_capture(&args);
-        let took = began.elapsed();
         assert_eq!(result.status, "ok", "{:?}", result.error);
         assert_eq!(result.settle_held_open, Some(1), "the open request is not counted");
-        // The 3 s cap, the load and the stepped rest of the settle; 9 s of nominal sleeps fails it.
-        assert!(took < Duration::from_millis(6_000), "the settle's cap is not real time: the capture took {took:?}");
     }
 
     /// The settle is bounded in real time as well (batch 74's A/B: github's settle took over 77 s and
@@ -4778,47 +4833,12 @@ Connection: close
 
     /// The settle does not start a turn that would likely end past its budget: it stops when the time spent
     /// plus the slowest turn so far would pass it (R1 LOW on #1104: a turn is not interrupted, so a slow
-    /// one started just inside the budget overran it). Here every turn costs about 900 ms: the sixth
-    /// would start at about 4.5 s and end near 5.4 s, past the 5 s budget.
+    /// one started just inside the budget overran it). Every turn costs 900 ms: the sixth would start at
+    /// 4.5 s and end at 5.4 s, past the 5 s budget.
     #[test]
     fn the_settle_does_not_start_a_turn_that_would_end_past_its_budget() {
-        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
-        use std::io::{BufRead, BufReader};
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                std::thread::spawn(move || {
-                    let mut line = String::new();
-                    let mut reader = BufReader::new(stream.try_clone().unwrap());
-                    let _ = reader.read_line(&mut line);
-                    loop {
-                        let mut header = String::new();
-                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
-                            break;
-                        }
-                    }
-                    let body = "<html><body><p>x</p><script>setTimeout(function () { setInterval(function () { var t = Date.now(); while (Date.now() - t < 900) {} }, 16); }, 4990);</script></body></html>";
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                });
-            }
-        });
-        let url = format!("http://127.0.0.1:{port}/");
-        let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
-        let result = run_capture(&args);
-        assert_eq!(result.status, "ok", "{:?}", result.error);
-        let stats = result.settle_stats.clone().expect("a stepped capture reports its settle");
-        assert!(stats.cut_short, "{stats:?}");
-        assert!(
-            stats.wall_ms <= SETTLE_REAL_BUDGET.as_millis() as u64,
-            "a turn started that ended past the budget: {stats:?}"
-        );
+        let (stats, _) = settle_on_a_fake_clock(900, 1, false);
+        assert_eq!((stats.cut_short, stats.turns, stats.wall_ms), (true, 5, 4_500), "{stats:?}");
     }
 
     /// CAPTURE-SCRIPT-BUDGET: whether a page's later scripts run must not depend on how fast the

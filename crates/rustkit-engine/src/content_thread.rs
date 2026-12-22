@@ -561,13 +561,8 @@ mod tests {
     fn the_page_is_built_on_the_content_thread_and_events_stay_ordered() {
         let page = page();
         let caller = std::thread::current().id();
-        let started = Instant::now();
         let mut loaded = page.load_html("<p id=\"t\">hi</p>");
         let mut text = page.eval("document.getElementById('t').textContent");
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "queueing the load and the eval waited on the page"
-        );
         let load = wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply");
         assert!(load.is_ok(), "{load:?}");
         let text = wait_recv(&mut text, Duration::from_secs(10))
@@ -665,6 +660,42 @@ mod tests {
         assert!(seen.contains("function,function,none,true"), "Chart.js, the page script, DOMContentLoaded: {seen}");
     }
 
+    /// No call the window makes waits for the page thread: each returns while the page is held, and only
+    /// this test lets the page go. (Each used to have a 50 ms limit, which a loaded machine can miss.)
+    #[test]
+    fn the_windows_calls_return_while_the_page_is_held() {
+        let page = page();
+        let mut loaded = page.load_html("<p id=\"t\">x</p>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(60)).unwrap().is_ok());
+        let (held, is_held) = mpsc::channel();
+        let (let_go, release) = mpsc::channel();
+        let gave_up = Arc::new(AtomicBool::new(false));
+        page.enqueue(PageCmd::HoldUntil { held, release, gave_up: gave_up.clone() });
+        is_held.recv_timeout(Duration::from_secs(60)).expect("the page is held");
+        let waited = |call: &str| {
+            assert!(!gave_up.load(std::sync::atomic::Ordering::SeqCst), "{call} waited for the page");
+        };
+        let _eval = page.eval("1");
+        waited("eval");
+        let _load = page.load_html("<p>y</p>");
+        waited("load_html");
+        let first = page.navigate(Url::parse("data:text/html,1").unwrap());
+        let second = page.navigate(Url::parse("data:text/html,2").unwrap());
+        assert!(second > first);
+        waited("navigate");
+        page.stop();
+        waited("stop");
+        page.shutdown();
+        waited("shutdown");
+        assert!(!page.exited(), "the page ended while it was held");
+        drop(let_go);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !page.exited() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(page.exited(), "the page never ended after shutdown");
+    }
+
     #[test]
     fn stop_during_a_script_returns_and_a_later_eval_runs() {
         let page = page();
@@ -674,12 +705,7 @@ mod tests {
             .is_ok());
         let mut spinning = page.eval("while (true) { document.getElementById('t'); }");
         std::thread::sleep(Duration::from_millis(30));
-        let started = Instant::now();
         page.stop();
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "stop waited for the script"
-        );
         let stopped = wait_recv(&mut spinning, Duration::from_secs(5));
         assert!(stopped.is_some(), "the spin never unwound");
         let mut after = page.eval("1 + 1");
@@ -1433,12 +1459,7 @@ mod tests {
         let page = page();
         let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
         std::thread::sleep(Duration::from_millis(50));
-        let started = Instant::now();
         let second = page.navigate(Url::parse("data:text/html,<title>second</title>").unwrap());
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "the second navigate waited"
-        );
         assert!(second > first);
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut saw_second = false;
@@ -1507,12 +1528,7 @@ mod tests {
             .is_ok());
         let _spinning = page.eval("while (true) { document.getElementById('t'); }");
         std::thread::sleep(Duration::from_millis(30));
-        let started = Instant::now();
         page.shutdown();
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "shutdown joined the page"
-        );
         let deadline = Instant::now() + Duration::from_secs(5);
         while !page.exited() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
