@@ -965,6 +965,11 @@ impl LayoutBox {
         // other box re-anchors through static inlines only, as before; its containing block's own
         // walk, which runs after it, places what is under its static blocks.
         let deep = self.is_abspos_containing_block();
+        if !deep && AbsposWidth::get().is_some() {
+            // That walk is still to come. Anchored here first, a box between two insets took this
+            // box's width, and what it holds was laid out twice more.
+            return;
+        }
         for child in &mut self.children {
             child.reanchor_absolute(&cb, deep);
             if deep {
