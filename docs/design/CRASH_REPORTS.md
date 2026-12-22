@@ -39,4 +39,11 @@ Not covered: SIGKILL (including the system ending the app for memory), a hang, a
 
 ## Symbols
 
-The release profile uses `strip = "debuginfo"` rather than `strip = true`, which keeps function names. SIZES_HERE
+The release profile uses `strip = "debuginfo"` rather than `strip = true`, which keeps function names. They are names only: no paths and no line numbers. Measured on develop `70e55104e`, arm64:
+
+| | app binary | compressed (as in the DMG) |
+|---|---|---|
+| everything stripped (before) | 41.8 MB | 18.0 MB |
+| **function names kept** | **47.8 MB** | **19.3 MB** |
+
+Line numbers would need a separate dSYM kept with each release. A report has what `atos` needs to use one: the build id, the load address and every address.

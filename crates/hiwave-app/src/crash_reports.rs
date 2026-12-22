@@ -19,7 +19,7 @@ pub(crate) fn start() -> Reports {
     let reports = Reports::open(&dir);
     hiwave_crash::install(
         &dir,
-        Build { version: env!("CARGO_PKG_VERSION"), commit: option_env!("HIWAVE_BUILD_COMMIT") },
+        Build { version: env!("CARGO_PKG_VERSION"), commit: crate::about_version::build_commit() },
     );
     reports
 }
