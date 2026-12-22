@@ -1,1 +1,36 @@
-{"result":{}}
+{
+ "chrome": "148.0.7778.216",
+ "result": {
+  "parser": "ran ran ran ran applied",
+  "script data none": "load ran",
+  "script data anonymous": "load ran",
+  "script data use-credentials": "load ran",
+  "script blob none": "load ran",
+  "script blob anonymous": "load ran",
+  "script blob use-credentials": "load ran",
+  "sheet data none": "load applied",
+  "sheet data anonymous": "load applied",
+  "sheet data use-credentials": "load applied",
+  "sheet blob none": "load applied",
+  "sheet blob anonymous": "load applied",
+  "sheet blob use-credentials": "load applied",
+  "image data none": "load readable",
+  "image data anonymous": "load readable",
+  "image data use-credentials": "load readable",
+  "image blob none": "load readable",
+  "image blob anonymous": "load readable",
+  "image blob use-credentials": "load readable",
+  "font data": "loaded",
+  "fetch data cors": "basic 200 hello",
+  "fetch data no-cors": "basic 200 hello",
+  "fetch data same-origin": "basic 200 hello",
+  "xhr data": "200 hello",
+  "import data": "module 7",
+  "font blob": "loaded",
+  "fetch blob cors": "basic 200 hello",
+  "fetch blob no-cors": "basic 200 hello",
+  "fetch blob same-origin": "basic 200 hello",
+  "xhr blob": "200 hello",
+  "import blob": "module 7"
+ }
+}
