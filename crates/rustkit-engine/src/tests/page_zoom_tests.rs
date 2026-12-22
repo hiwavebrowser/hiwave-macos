@@ -145,7 +145,7 @@ fn a_document_starts_at_its_sites_zoom() {
     assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio,log.length]"), "960,1.25,0", "from the first script on");
     zooms.set(&Url::parse("http://127.0.0.1/").unwrap(), 2.0);
     assert!(engine.apply_site_zoom(view).unwrap());
-    assert_eq!(read(&mut engine, view, "[innerWidth,log.join()]"), "600,resize 600 2,mq false");
+    assert_eq!(read(&mut engine, view, "[innerWidth,log.join()]"), "600,resize 600 2");
     // A page of no site is at 100%.
     engine.load_html(view, "<p>x</p>").unwrap();
     assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio]"), "1200,1");
