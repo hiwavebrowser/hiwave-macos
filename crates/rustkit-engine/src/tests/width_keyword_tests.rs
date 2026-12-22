@@ -15,7 +15,14 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
     }).join(' ')";
 
 /// Cases that differ from Chrome for a reason other than the keyword, each with that reason.
-const KNOWN: &[(&str, &str)] = &[];
+const KNOWN: &[(&str, &str)] = &[
+    ("width-max-content-table", "inline boxes directly in a table are measured as if stacked"),
+    ("min-width-max-content-table", "inline boxes directly in a table are measured as if stacked"),
+    ("max-width-max-content-table", "inline boxes directly in a table are measured as if stacked"),
+    ("width-fit-content-table", "inline boxes directly in a table are measured as if stacked"),
+    ("min-width-fit-content-table", "inline boxes directly in a table are measured as if stacked"),
+    ("max-width-fit-content-table", "inline boxes directly in a table are measured as if stacked"),
+];
 
 #[test]
 fn content_keyword_widths_as_in_chrome() {

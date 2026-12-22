@@ -5351,6 +5351,7 @@ fn max_content_width_unlimited(layout_box: &LayoutBox, use_own_width: bool) -> f
     // cleared float are the text beside the wider line of floats).
     let mut max_contribution = 0.0f32;
     let mut inline_run = 0.0f32;
+    let mut pending_space = 0.0f32;
     let (mut floats_left, mut floats_right) = (0.0f32, 0.0f32);
     // The widest line of floats closed by a `clear` since the run began.
     let mut floats_widest = 0.0f32;
@@ -5364,6 +5365,16 @@ fn max_content_width_unlimited(layout_box: &LayoutBox, use_own_width: bool) -> f
         ) {
             continue;
         }
+        // Collapsible white space between two boxes on the line is one space wide; at the line's
+        // edges it is nothing. Left out, a shrink-to-fit row of inline-blocks was too narrow for
+        // itself and its last box wrapped.
+        if is_collapsible_whitespace_only(child) && !matches!(style.white_space, WhiteSpace::Pre) {
+            if inline_run > 0.0 {
+                pending_space = collapsed_space_width(&child.style);
+            }
+            continue;
+        }
+        let space = std::mem::take(&mut pending_space);
         let close_line = |max_contribution: &mut f32, inline_run: &mut f32, floats: [&mut f32; 3]| {
             let [left, right, widest] = floats;
             *max_contribution = max_contribution.max(*inline_run + widest.max(*left + *right));
@@ -5405,7 +5416,7 @@ fn max_content_width_unlimited(layout_box: &LayoutBox, use_own_width: bool) -> f
                 floats_left += outer;
             }
         } else if inline_level {
-            inline_run += outer;
+            inline_run += space + outer;
         } else {
             max_contribution =
                 max_contribution.max(inline_run + floats_widest.max(floats_left + floats_right));

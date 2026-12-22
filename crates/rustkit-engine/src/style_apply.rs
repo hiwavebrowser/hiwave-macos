@@ -1044,7 +1044,9 @@ impl layout_ctx::LayoutCtx {
                     .all(|part| part.eq_ignore_ascii_case("auto"));
             }
             "height" => {
-                if let Some(length) = parse_size_length(value) {
+                // The three content keywords are one size here: the content's height.
+                let keyword = parse_width_limit(value).filter(|l| l.is_content_keyword());
+                if let Some(length) = keyword.map(|_| rustkit_css::Length::FitContent).or_else(|| parse_size_length(value)) {
                     style.height = length;
                     style.size_declared[1] = true;
                 }

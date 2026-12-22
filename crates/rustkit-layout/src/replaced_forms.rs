@@ -773,11 +773,13 @@ impl LayoutBox {
         // CSS 2.1 §10.4: max-width/max-height constrain replaced elements while
         // preserving the aspect ratio (max-width applied first, then max-height,
         // matching the constraint-violation table for the common cases).
-        let max_width = replaced_content_size(
+        // A content keyword is the image's own width.
+        let content_width = |l: &Length| (l.is_content_keyword() && natural_width > 0.0).then_some(natural_width);
+        let max_width = content_width(&self.style.max_width).or(replaced_content_size(
             self.replaced_length(&self.style.max_width, Some(cb_width)),
             horizontal_decoration,
             border_box_sizing,
-        );
+        ));
         let max_height = replaced_content_size(
             self.replaced_length(&self.style.max_height, percent_height_base),
             vertical_decoration,
@@ -815,11 +817,11 @@ impl LayoutBox {
         // page left `auto` follows the grown one across the ratio; a
         // specified axis stays (measured: `width: 16px; min-width: 2em` at a
         // 14px font is 28x28, `16px x 16px; min-height: 32px` is 16x32).
-        let min_width = replaced_content_size(
+        let min_width = content_width(&self.style.min_width).or(replaced_content_size(
             self.replaced_length(&self.style.min_width, Some(cb_width)),
             horizontal_decoration,
             border_box_sizing,
-        );
+        ));
         let min_height = replaced_content_size(
             self.replaced_length(&self.style.min_height, percent_height_base),
             vertical_decoration,

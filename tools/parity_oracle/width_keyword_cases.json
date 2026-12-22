@@ -731,6 +731,11 @@
    "chrome_boxes": "c:10:10:300:18 p:10:10:50:18 a:10:30:159:18"
   },
   {
+   "name": "abs-max-centred",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}b,i,u{display:inline-block;height:10px;width:50px}#c{position:relative;height:100px}#a{position:absolute;inset:0;margin:0;width:max-content;height:max-content}</style></head><body><div id=c><div id=a><b></b> <b></b> <b></b></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:100 a:10:10:159:18"
+  },
+  {
    "name": "abs-max-right",
    "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{width:300px;margin:10px}b,i,u{display:inline-block;height:10px;width:50px}#p{position:relative;width:40px;float:right}#a{position:absolute;right:-1px;width:max-content;max-width:200px;padding:6px}</style></head><body><div id=c><div id=p>m<div id=a><b></b> <b></b> <b></b></div></div></div></body></html>",
    "chrome_boxes": "c:10:10:300:0 p:270:10:40:18 a:140:28:171:30"
