@@ -31,7 +31,7 @@ mod cookies_persist_tests;
 mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
-pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends

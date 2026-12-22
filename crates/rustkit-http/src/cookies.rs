@@ -19,6 +19,14 @@ const MAX_COOKIES: usize = 3000;
 /// Largest name plus value kept (RFC 6265 §6.1 asks for at least 4096).
 const MAX_COOKIE_BYTES: usize = 4096;
 
+/// A cookie's `SameSite` attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SameSite {
+    Strict,
+    Lax,
+    None,
+}
+
 #[derive(Debug, Clone)]
 struct Cookie {
     name: String,
@@ -30,6 +38,8 @@ struct Cookie {
     expires: Option<SystemTime>,
     secure: bool,
     http_only: bool,
+    /// `None` when not given, or not one of the three values.
+    same_site: Option<SameSite>,
     /// Set order, for the Cookie header's tie-break and eviction.
     created: u64,
 }
@@ -56,6 +66,8 @@ pub struct PersistentCookie {
     pub expires: SystemTime,
     pub secure: bool,
     pub http_only: bool,
+    /// `None` when not given; never the same thing as [`SameSite::None`].
+    pub same_site: Option<SameSite>,
     /// Set order: the `Cookie` header's tie-break and eviction.
     pub created: u64,
 }
@@ -124,6 +136,7 @@ impl CookieJar {
                 expires: Some(kept.expires),
                 secure: kept.secure,
                 http_only: kept.http_only,
+                same_site: kept.same_site,
                 created: kept.created,
             });
         }
@@ -256,6 +269,21 @@ impl CookieJar {
     }
 }
 
+impl SameSite {
+    /// The attribute's value, in any case.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Strict, Self::Lax, Self::None].into_iter().find(|s| s.as_str().eq_ignore_ascii_case(value))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Lax => "lax",
+            Self::None => "none",
+        }
+    }
+}
+
 fn notify(observer: Option<&CookieObserver>, changes: Vec<CookieChange>) {
     if let Some(observer) = observer {
         changes.into_iter().for_each(observer);
@@ -284,6 +312,7 @@ impl Cookie {
             expires: self.expires?,
             secure: self.secure,
             http_only: self.http_only,
+            same_site: self.same_site,
             created: self.created,
         })
     }
@@ -349,6 +378,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
         expires: None,
         secure: false,
         http_only: false,
+        same_site: None,
         created: 0,
     };
     let mut max_age = None;
@@ -387,6 +417,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
             "path" if val.starts_with('/') => cookie.path = val.into(),
             "secure" => cookie.secure = true,
             "httponly" => cookie.http_only = true,
+            "samesite" => cookie.same_site = SameSite::parse(val),
             _ => {}
         }
     }

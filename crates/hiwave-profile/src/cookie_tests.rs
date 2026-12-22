@@ -265,6 +265,34 @@ fn a_failed_write_makes_the_flush_fail() {
     assert!(!profile.as_ref().unwrap().flush(FLUSH), "the write failed, so the flush did");
 }
 
+/// SameSite survives a restart, and a row written before it was kept reads as "not given", never as `None`.
+#[test]
+fn same_site_is_kept_across_a_restart() {
+    use rustkit_http::SameSite;
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (jar, profile) = start(dir.path(), &key());
+        for (name, attribute) in [("s", "; SameSite=Strict"), ("l", "; samesite=LAX"), ("n", "; SameSite=None; Secure"), ("plain", ""), ("odd", "; SameSite=banana")] {
+            set(&jar, &format!("{name}=1; Max-Age=3600{attribute}"));
+        }
+        flush(&profile);
+    }
+    let read = || {
+        let mut store = crate::Store::open(dir.path(), &[7; 32]).unwrap();
+        let mut all: Vec<_> = store.load().0.into_iter().map(|c| (c.name, c.same_site)).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let kept = |name: &str, same_site| (name.to_string(), same_site);
+    assert_eq!(
+        read(),
+        [kept("l", Some(SameSite::Lax)), kept("n", Some(SameSite::None)), kept("odd", None), kept("plain", None), kept("s", Some(SameSite::Strict))]
+    );
+    let file = rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap();
+    file.execute("UPDATE cookies SET same_site = NULL WHERE name = 's'", []).unwrap();
+    assert_eq!(read()[4], kept("s", None));
+}
+
 /// #1844 R2 nit: rows past the jar's 3,000 cap at restore (the oldest) are
 /// deleted from the file, not left to come back.
 #[test]
@@ -284,6 +312,7 @@ fn rows_past_the_cap_at_restore_are_deleted() {
                     expires: later,
                     secure: false,
                     http_only: false,
+                    same_site: None,
                     created: i + 1,
                 })
             })

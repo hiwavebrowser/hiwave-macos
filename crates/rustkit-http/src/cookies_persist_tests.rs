@@ -39,6 +39,7 @@ fn kept(name: &str, value: &str, expires: SystemTime, created: u64) -> Persisten
         expires,
         secure: false,
         http_only: false,
+        same_site: None,
         created,
     }
 }
