@@ -313,13 +313,28 @@
     }
     // ---- <form>: the submission attributes (the controls are web_forms.js's)
     var FO = P('HTMLFormElement');
+    var ENCTYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+    function action(proto, prop, attr) {
+        def(proto, prop, function () { var v = this.getAttribute(attr); return v === null || v === '' ? String(document.URL || g.location.href) : resolve(v); },
+            function (v) { this.setAttribute(attr, String(v)); });
+    }
     if (FO) {
-        def(FO, 'action', function () { var v = this.getAttribute('action'); return v === null || v === '' ? String(document.URL || g.location.href) : resolve(v); },
-            function (v) { this.setAttribute('action', String(v)); });
+        action(FO, 'action', 'action');
         enm(FO, 'method', 'method', ['get', 'post', 'dialog'], 'get');
-        enm(FO, 'enctype', 'enctype', ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'], 'application/x-www-form-urlencoded');
+        enm(FO, 'enctype', 'enctype', ENCTYPES, ENCTYPES[0]);
         def(FO, 'encoding', function () { return this.enctype; }, function (v) { this.enctype = v; });
-        str(FO, 'target', 'target'); str(FO, 'acceptCharset', 'accept-charset'); str(FO, 'autocomplete', 'autocomplete', 'on');
+        str(FO, 'target', 'target'); str(FO, 'acceptCharset', 'accept-charset');
+        enm(FO, 'autocomplete', 'autocomplete', ['on', 'off'], 'on'); str(FO, 'rel', 'rel');
         bool(FO, 'noValidate', 'novalidate'); str(FO, 'name', 'name');
     }
+    // A submitter's own, which win over its form's.
+    ['HTMLButtonElement', 'HTMLInputElement'].forEach(function (name) {
+        var S = P(name);
+        if (!S) return;
+        action(S, 'formAction', 'formaction');
+        enm(S, 'formMethod', 'formmethod', ['get', 'post', 'dialog'], 'get', '');
+        enm(S, 'formEnctype', 'formenctype', ENCTYPES, ENCTYPES[0], '');
+        str(S, 'formTarget', 'formtarget');
+        bool(S, 'formNoValidate', 'formnovalidate');
+    });
 })(typeof globalThis === 'object' ? globalThis : this);
