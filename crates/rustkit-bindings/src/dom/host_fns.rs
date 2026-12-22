@@ -741,6 +741,12 @@ pub(crate) fn install(
         JsValue::Null
     })?;
 
+    // noteLeaving(): a `beforeunload` listener or handler was set.
+    reg.with_host("__rustkit_dom_note_leaving", 0, |h, _| {
+        h.borrow().note_hears_leaving();
+        JsValue::Null
+    })?;
+
     // wheelAttribute(): a wheel handler attribute was parsed or written.
     reg.with_host("__rustkit_dom_wheel_attribute", 0, |h, _| {
         JsValue::Boolean(h.borrow().wheel_handler_attribute.get())

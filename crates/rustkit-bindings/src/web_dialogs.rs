@@ -22,6 +22,10 @@ pub enum DialogKind {
     Alert,
     Confirm,
     Prompt,
+    /// "Leave site?": the engine's own, for `beforeunload`; never a page's call. OK leaves.
+    Leave,
+    /// The same before a reload.
+    Reload,
 }
 
 /// One dialog a document asked for.

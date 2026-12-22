@@ -2157,7 +2157,8 @@ impl RustKitView {
         // waits on a dialog nobody can see.
         if self.host_view == 0 {
             info!(kind = ?request.kind, "Dialog cancelled: the view has no window");
-            reply.answer(DialogAnswer::Dismiss);
+            let leaving = crate::page_dialog::leave_texts(request.kind).is_some();
+            reply.answer(if leaving { DialogAnswer::Accept } else { DialogAnswer::Dismiss });
             return;
         }
         info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");

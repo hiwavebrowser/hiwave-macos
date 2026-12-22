@@ -100,6 +100,8 @@ pub struct ViewControl {
     /// Bumped on Stop and Close, never lowered. Not read yet: navigations a
     /// stopped page raised are dropped by it from M4.
     pub nav_epoch: AtomicU64,
+    /// The committed document (or a frame of it) can hear `beforeunload`: the window asks it before leaving.
+    hears_leaving: std::sync::atomic::AtomicBool,
     /// Who last wrote [`Self::interrupt`], for the console-log line. The
     /// opcode check does not read these.
     setter_tag: AtomicU8,
@@ -118,6 +120,7 @@ impl ViewControl {
             committed_nav: AtomicU64::new(0),
             nav_lock: Mutex::new(()),
             nav_epoch: AtomicU64::new(0),
+            hears_leaving: std::sync::atomic::AtomicBool::new(false),
             setter_tag: AtomicU8::new(SETTER_NONE),
             setter_at_us: AtomicU64::new(0),
             setter_target: AtomicU64::new(0),
@@ -213,11 +216,22 @@ impl ViewControl {
     pub fn commit_nav(&self, nav_id: u64) {
         let _held = self.nav_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.committed_nav.store(nav_id, Ordering::SeqCst);
+        self.hears_leaving.store(false, Ordering::Release);
         if self.nav_cancelled(nav_id) {
             self.write_all(SETTER_COMMIT);
         } else {
             self.clear_all();
         }
+    }
+
+    /// The document registered something that can hear `beforeunload`. A hint: it is not taken back when the
+    /// listener goes, and ends with the document.
+    pub fn note_hears_leaving(&self) {
+        self.hears_leaving.store(true, Ordering::Release);
+    }
+
+    pub fn hears_leaving(&self) -> bool {
+        self.hears_leaving.load(Ordering::Acquire)
     }
 
     /// Whether `nav_id`'s document has replaced the view's.

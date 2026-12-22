@@ -107,6 +107,12 @@ pub enum PageCmd {
     },
     /// Forget every cookie the engine holds (clearing browsing data).
     ClearCookies,
+    /// Whether the document may be left ([`crate::Engine::may_leave`]). The window sends it only to a page that
+    /// can hear `beforeunload`, and does not wait for ever: a closed `reply` means it went ahead.
+    AskToLeave {
+        reload: bool,
+        reply: oneshot::Sender<bool>,
+    },
     /// #1839 R2: the view shows the app's tab `tab` from its next document
     /// on ([`crate::Engine::set_storage_tab`]). Not mid-load: it is queued
     /// ahead of the navigation that shows the tab.
@@ -786,6 +792,12 @@ impl EndpointSide {
             }
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
+            }
+            PageCmd::AskToLeave { reload, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(engine.may_leave(self.view, reload));
+                    self.after_page_change(engine);
+                }
             }
             PageCmd::SetStorageTab { tab } => {
                 engine.set_storage_tab(self.view, tab);
@@ -2169,6 +2181,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::AccessibilityNow { .. }
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
+        | PageCmd::AskToLeave { .. }
         | PageCmd::SetStorageTab { .. }
         | PageCmd::LoadHtml { .. }
         | PageCmd::Stop { .. }

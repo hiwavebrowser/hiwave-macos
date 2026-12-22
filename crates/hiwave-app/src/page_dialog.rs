@@ -96,12 +96,25 @@ pub(crate) fn has_cancel(kind: DialogKind) -> bool {
     kind != DialogKind::Alert
 }
 
+/// The question before a page is left, if `kind` is one: its title and the button that leaves. The page chose to
+/// ask; the words are the browser's, as in Chrome.
+pub(crate) fn leave_texts(kind: DialogKind) -> Option<(&'static str, &'static str)> {
+    match kind {
+        DialogKind::Leave => Some(("Leave site?", "Leave")),
+        DialogKind::Reload => Some(("Reload site?", "Reload")),
+        _ => None,
+    }
+}
+
 /// What the sheet says: its title, its message, its OK button and its
 /// Cancel button, if any.
 pub(crate) fn texts(
     request: &DialogRequest,
     embedded: bool,
 ) -> (String, String, &'static str, Option<&'static str>) {
+    if let Some((title, ok)) = leave_texts(request.kind) {
+        return (title.into(), "Changes you made may not be saved.".into(), ok, Some("Cancel"));
+    }
     (
         title(&request.origin, embedded),
         shown_message(&request.message),
@@ -117,7 +130,7 @@ pub(crate) fn answer(kind: DialogKind, first: bool, field: Option<String>) -> Di
         (DialogKind::Alert, _) => DialogAnswer::Accept,
         (_, false) => DialogAnswer::Dismiss,
         (DialogKind::Prompt, true) => DialogAnswer::AcceptWith(field.unwrap_or_default()),
-        (DialogKind::Confirm, true) => DialogAnswer::Accept,
+        (DialogKind::Confirm | DialogKind::Leave | DialogKind::Reload, true) => DialogAnswer::Accept,
     }
 }
 
@@ -209,12 +222,14 @@ mod sheet {
             return;
         };
         let page = view.get_url().map(|url| url.to_string());
-        let checkbox = PAGES.with(|pages| {
+        // The page's silenced dialogs do not silence the browser's own question.
+        let leaving = leave_texts(request.kind).is_some();
+        let checkbox = if leaving { Some(false) } else { PAGES.with(|pages| {
             let mut pages = pages.borrow_mut();
             let dialogs = pages.entry(host).or_default();
             dialogs.on_page(page.as_deref());
             (!dialogs.suppressed()).then(|| dialogs.note_shown())
-        });
+        }) };
         let Some(checkbox) = checkbox else {
             info!(kind = ?request.kind, "Dialog cancelled: the user stopped this page's dialogs");
             reply.answer(DialogAnswer::Dismiss);
@@ -235,6 +250,7 @@ mod sheet {
                     ended: false,
                 })
             }),
+            None if leaving => reply.answer(DialogAnswer::Accept),
             None => reply.answer(DialogAnswer::Dismiss),
         }
     }
@@ -355,6 +371,16 @@ mod tests {
         assert_eq!(title("https://example.com", false), "example.com says");
         assert_eq!(title("http://127.0.0.1:8000", false), "127.0.0.1:8000 says");
         assert_eq!(title("null", false), "This page says");
+    }
+
+    #[test]
+    fn the_question_before_leaving_is_in_the_browsers_words() {
+        let request = |kind| DialogRequest { kind, message: "mine".into(), default: String::new(), origin: "https://a.test".into(), frame: false };
+        let (title, message, ok, cancel) = texts(&request(DialogKind::Leave), false);
+        assert_eq!((title.as_str(), message.as_str(), ok, cancel), ("Leave site?", "Changes you made may not be saved.", "Leave", Some("Cancel")));
+        assert_eq!(texts(&request(DialogKind::Reload), false).0, "Reload site?");
+        assert_eq!(answer(DialogKind::Leave, true, None), DialogAnswer::Accept);
+        assert_eq!(answer(DialogKind::Reload, false, None), DialogAnswer::Dismiss);
     }
 
     /// #1838 R2: Chrome names a frame of another origin "An embedded page

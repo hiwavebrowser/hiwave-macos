@@ -53,6 +53,7 @@
             : PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
         list.push({ cb: cb, capture: capture, once: flag(opts, 'once'), passive: passive, removed: false });
         if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
+        if (type === 'beforeunload') N.noteLeaving();
         if (signal != null && typeof signal.addEventListener === 'function') {
             signal.addEventListener('abort', function () { t.removeEventListener(type, cb, capture); }, { once: true });
         }
@@ -301,7 +302,10 @@
                 var body = doc.body;
                 return body ? inlineHandler(body, type) : null;
             },
-            set: function (v) { WINDOW_ASSIGNED[type] = handlerValue(v); }
+            set: function (v) {
+                WINDOW_ASSIGNED[type] = handlerValue(v);
+                if (type === 'beforeunload' && WINDOW_ASSIGNED[type] !== null) N.noteLeaving();
+            }
         });
         // §8.1.8.2 getter step 2 / setter step 2: a null target answers
         // null and takes no assignment.
@@ -319,6 +323,8 @@
         Object.defineProperty(g.HTMLBodyElement.prototype, name, desc);
         Object.defineProperty(g.HTMLFrameSetElement.prototype, name, desc);
     });
+    // The engine's `beforeunload` while it is dispatched.
+    var LEAVING = null;
     function invoke(t, event, phase, capture, at) {
         mapSet(EV_CURRENT, event, t);
         mapSet(EV_PHASE, event, phase);
@@ -364,6 +370,11 @@
         // filename, lineno, colno and error, and `true` back cancels.
         var special = t === g && type === 'error' && PROTOS.ErrorEvent !== undefined && isProto(PROTOS.ErrorEvent, event);
         var back = special ? callOnError(t, h, event) : callListener(t, h, event);
+        // The OnBeforeUnloadEventHandler (HTML §8.1.8.1): any value but null and undefined asks.
+        if (type === 'beforeunload' && t === g && back !== undefined && back !== null && event === LEAVING) {
+            setAdd(CANCELED, event);
+            return;
+        }
         if (back === (special ? true : false) && setHas(CANCELABLE, event)) {
             if (isRealEvent(event)) setAdd(CANCELED, event); else event.defaultPrevented = true;
         }
@@ -917,6 +928,21 @@
         dispatch: function (target, event) { return dispatchTo(target, event); },
         setImplicitSubmit: function (f) { implicitSubmit = f; },
         setPickOption: function (f) { pickOption = f; }
+    };
+    // The engine asks the document whether it may be left (HTML "prompt to unload"): whether it wants the user
+    // asked. As in Chrome 148 (docs/diagnostics/2026-12-21/unload_cft148.json), an empty `returnValue` does not.
+    __rk.beforeUnload = function () {
+        var e = make('Event', 'beforeunload', { cancelable: true }), text = '';
+        var proto = g.BeforeUnloadEvent && g.BeforeUnloadEvent.prototype;
+        if (proto) Object.setPrototypeOf(e, proto);
+        Object.defineProperty(e, 'returnValue', {
+            get: function () { return text; }, set: function (v) { text = '' + v; }, configurable: true, enumerable: true
+        });
+        Object.defineProperty(e, 'target', { value: doc, configurable: true });
+        trust(e);
+        LEAVING = e;
+        try { dispatchTo(g, e); } finally { LEAVING = null; }
+        return setHas(CANCELED, e) || text !== '';
     };
     // window.stop(): drops the navigations script has asked for and stops the load (the engine
     // takes the flag). The script goes on running. Defined over web_platform.js's no-op.

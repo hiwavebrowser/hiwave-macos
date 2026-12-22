@@ -1,6 +1,59 @@
 use super::*;
 
+/// What the `beforeunload` listeners of a document and its frames may take together. A page that hangs there is
+/// left without a question.
+const BEFORE_UNLOAD_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Engine {
+    /// Whether view `id`'s document may be left: it and its frames hear `beforeunload`, and when one asks and the
+    /// user has clicked or typed in the page, the user is asked (once). `reload` only words the question.
+    /// Rules and order are Chrome 148's (docs/diagnostics/2026-12-21/unload_cft148.json).
+    pub fn may_leave(&mut self, id: EngineViewId, reload: bool) -> bool {
+        let mut documents = vec![id];
+        let mut at = 0;
+        while at < documents.len() {
+            if let Some(view) = self.views.get(&documents[at]) {
+                documents.extend(view.frames.values().map(|f| f.view));
+            }
+            at += 1;
+        }
+        let live = |engine: &Self, d: &EngineViewId| {
+            engine.views.get(d).and_then(|v| v.live_bindings()).is_some_and(|b| b.has_sticky_activation())
+        };
+        let activated = documents.iter().any(|d| live(self, d));
+        let started = std::time::Instant::now();
+        let mut asked = false;
+        for document in documents {
+            let Some(bindings) = self.views.get(&document).and_then(|v| v.live_bindings()) else { continue };
+            let left = BEFORE_UNLOAD_BUDGET.saturating_sub(started.elapsed());
+            if left.is_zero() && !asked {
+                break;
+            }
+            let _turn = rustkit_js::DiagTurn::enter("beforeunload");
+            let armed = arm_turn(bindings, left.max(std::time::Duration::from_millis(100)));
+            let wants = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.fire_before_unload()));
+            let _ = end_live_turn(&self.config, Some(armed), bindings, "event:beforeunload");
+            let Ok(wants) = wants else { break };
+            if !wants || !activated || asked {
+                continue;
+            }
+            asked = true;
+            // Nobody to ask (a headless view): the page is left.
+            let Some(handler) = self.dialogs.borrow().clone() else { continue };
+            let request = DialogRequest {
+                kind: if reload { rustkit_bindings::DialogKind::Reload } else { rustkit_bindings::DialogKind::Leave },
+                message: String::new(),
+                default: String::new(),
+                origin: String::new(),
+                frame: document != id,
+            };
+            if handler(id, &request) == DialogAnswer::Dismiss {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The default action of a click on a link: the URL to load, or `None`
     /// when there is nothing to load because the link was handled here. A
     /// URL that differs from the document's only in its fragment scrolls

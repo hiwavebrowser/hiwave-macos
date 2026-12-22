@@ -648,6 +648,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "shared",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
+    "beforeUnload",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -4517,6 +4518,20 @@ impl DomBindings {
         self.unloading.set(if unloading { n + 1 } else { n.saturating_sub(1) });
     }
 
+    /// Fire `beforeunload`: whether the document wants the user asked before it is left. No dialog of its own
+    /// shows meanwhile. A listener that is stopped asks for nothing.
+    pub fn fire_before_unload(&self) -> bool {
+        self.set_unloading(true);
+        let asks = self.runtime.borrow_mut().evaluate_host_turn("return __rk.beforeUnload && __rk.beforeUnload();", &[]);
+        self.set_unloading(false);
+        matches!(asks, Ok(JsValue::Boolean(true)))
+    }
+
+    /// Whether the user has ever clicked or typed in the document (sticky activation, HTML §6.4.1).
+    pub fn has_sticky_activation(&self) -> bool {
+        self.media.borrow().activated
+    }
+
     /// Hand the page's console calls to `handler`, with their positions
     /// (see [`JsRuntime::set_console_handler`]).
     pub fn set_console_handler(&self, handler: rustkit_js::ConsoleHandler) {
@@ -4620,6 +4635,7 @@ impl DomBindings {
     /// Let another thread stop this document's script through its view's
     /// interrupt word (see [`JsRuntime::set_view_control`]).
     pub fn set_view_control(&self, control: Option<std::sync::Arc<rustkit_js::ViewControl>>) {
+        self.dom_host.borrow().set_control(control.clone());
         self.runtime.borrow_mut().set_view_control(control);
     }
 

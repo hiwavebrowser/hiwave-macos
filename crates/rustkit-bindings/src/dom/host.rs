@@ -137,6 +137,10 @@ pub(crate) struct DomHost {
     /// A wheel handler attribute (`onwheel`, `onmousewheel`) was parsed or
     /// written in this document: it can hear and cancel the wheel.
     pub(super) wheel_handler_attribute: std::cell::Cell<bool>,
+    /// The document can hear `beforeunload` (a listener, or a handler property or attribute), and the view's
+    /// control, which the window reads that from ([`rustkit_js::ViewControl::hears_leaving`]).
+    pub(super) hears_leaving: std::cell::Cell<bool>,
+    pub(crate) control: RefCell<Option<std::sync::Arc<rustkit_js::ViewControl>>>,
     /// The layout's text geometry (`TextRects`), installed with a layout.
     pub(super) text_rects: Option<TextRects>,
     /// HTML §4.10.5.4 "dirty value" of the `<input>`/`<textarea>` controls
@@ -302,6 +306,23 @@ impl DomHost {
             self.wheel_handler_attribute.set(true);
             self.wants_wheel.set(true);
             self.wheel_blocking.store(true, std::sync::atomic::Ordering::Release);
+        } else if name.eq_ignore_ascii_case("onbeforeunload") {
+            self.note_hears_leaving();
+        }
+    }
+
+    pub(crate) fn note_hears_leaving(&self) {
+        self.hears_leaving.set(true);
+        if let Some(control) = self.control.borrow().as_ref() {
+            control.note_hears_leaving();
+        }
+    }
+
+    /// The control of the view that shows this document. It may come after the document's markup was read.
+    pub(crate) fn set_control(&self, control: Option<std::sync::Arc<rustkit_js::ViewControl>>) {
+        *self.control.borrow_mut() = control;
+        if self.hears_leaving.get() {
+            self.note_hears_leaving();
         }
     }
 
@@ -316,6 +337,7 @@ impl DomHost {
         self.wants_wheel.set(false);
         self.wheel_blocking = Default::default();
         self.wheel_handler_attribute.set(false);
+        self.hears_leaving.set(false);
         let mut pending = vec![document.root().clone()];
         while let Some(node) = pending.pop() {
             if let NodeType::Element { attributes, .. } = &node.node_type {

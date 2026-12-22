@@ -304,6 +304,18 @@ impl ContentThread {
         nav_id
     }
 
+    /// Whether the shown document can hear `beforeunload`: only then is it worth asking.
+    pub fn hears_leaving(&self) -> bool {
+        self.boot().and_then(|boot| boot.ok()).is_some_and(|boot| boot.control.hears_leaving())
+    }
+
+    /// Ask the page whether it may be left ([`PageCmd::AskToLeave`]).
+    pub fn ask_to_leave(&self, reload: bool) -> oneshot::Receiver<bool> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.cmd.send(PageCmd::AskToLeave { reload, reply });
+        answer
+    }
+
     /// Interrupt a running script and cancel the load, then queue Stop.
     /// Returns without waiting for the page to drain the command.
     pub fn stop(&self) {
