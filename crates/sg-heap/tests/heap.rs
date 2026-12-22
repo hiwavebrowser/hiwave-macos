@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{int, NONE, W};
+use common::{as_int, int, NONE, W};
 use sg_heap::{Config, Counters, Heap, OutOfMemory, Word, MAX_SLOTS};
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -131,7 +131,7 @@ fn an_object_promoted_before_its_child_keeps_it_alive() {
         heap.scavenge();
         let inner = scope.child();
         let young = inner.load(holder, 0);
-        assert_eq!(inner.peek(young, 0).as_int(), 78);
+        assert_eq!(as_int(inner.peek(young, 0)), 78);
     }
 }
 

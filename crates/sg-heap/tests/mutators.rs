@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{int, NONE, W};
+use common::{as_int, int, NONE, W};
 use sg_bench::{BenchRecord, GcCounters, WorkCounters, SCHEMA};
 use sg_heap::{Config, Counters, Heap, Local, Scope};
 use std::collections::{BTreeMap, VecDeque};
@@ -142,7 +142,7 @@ fn splay(scope: &Scope<W>, root: Local, key: u32) {
     s.assign(left, sides);
     s.assign(right, sides);
     loop {
-        let at = s.peek(root, KEY).as_int();
+        let at = as_int(s.peek(root, KEY));
         if key == at {
             break;
         }
@@ -152,7 +152,7 @@ fn splay(scope: &Scope<W>, root: Local, key: u32) {
             break;
         }
         s.load_into(next, root, near);
-        let next_key = s.peek(next, KEY).as_int();
+        let next_key = as_int(s.peek(next, KEY));
         if key != next_key && (key < at) == (key < next_key) {
             copy(&s, root, near, next, far);
             s.store(next, far, root);
@@ -187,7 +187,7 @@ fn splay_tree(scope: &Scope<W>) {
             let new = s.immediate(NONE);
             node(&s, new, key);
             if s.get(root) != NONE {
-                let (low, high) = if key < s.peek(root, KEY).as_int() { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
+                let (low, high) = if key < as_int(s.peek(root, KEY)) { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
                 copy(&s, new, low, root, low);
                 s.store_immediate(root, low, NONE);
                 s.store(new, high, root);
@@ -218,7 +218,7 @@ fn walk(scope: &Scope<W>, at: Local, keys: &mut Vec<u32>) {
     }
     let s = scope.child();
     walk(&s, s.load(at, LEFT), keys);
-    keys.push(s.peek(at, KEY).as_int());
+    keys.push(as_int(s.peek(at, KEY)));
     walk(&s, s.load(at, RIGHT), keys);
 }
 
@@ -302,7 +302,7 @@ fn grow(scope: &Scope<W>, buckets: Local) {
         s.load_into(entry, buckets, bucket);
         while s.get(entry) != NONE {
             s.load_into(next, entry, NEXT);
-            link(&s, bigger, s.peek(entry, KEY).as_int(), entry);
+            link(&s, bigger, as_int(s.peek(entry, KEY)), entry);
             s.assign(entry, next);
         }
     }

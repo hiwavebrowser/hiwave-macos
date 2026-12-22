@@ -37,7 +37,7 @@ without running anything.
 
 64-bit NaN-boxed. A double is stored as itself; every NaN is canonicalized to one quiet NaN before any double
 becomes a Value (arithmetic results, `Float64Array` and `DataView` reads, `Math` builtins, host and bindings
-values), so no double collides with a tagged pattern. The tagged space is the negative quiet-NaN
+values), so no double collides with a tagged pattern. The tagged space is the negative NaN
 range (high 16 bits 0xFFF1 to 0xFFFD, skipping 0xFFF8, the default NaN some hardware makes); the tag sits in the
 high 16 bits and a 48-bit payload below. The canonical NaN is the positive quiet NaN 0x7FF8000000000000.
 
@@ -55,6 +55,9 @@ in the type system. Immediates (undefined, null, bool, int32, double) need no ro
 
 Pointers: macOS arm64 user addresses fit in 48 bits; pointer authentication does not sign data pointers in our
 allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
+
+In the heap: `sg-heap` holds the `Word` impl for `Value`, because `sg-value` forbids unsafe code. The top two bits of
+an object header's kind give the pointer tag (object, string, symbol, bigint); the other 14 are the layout id.
 
 ## 4. Heap
 
@@ -77,8 +80,9 @@ allocator. OPEN: confirm on aftermath that no allocation lands above 2^47.
   literal and concat counters).
 
 - Out of memory: `alloc` returns `Err(OutOfMemory)` above 2^27 slots, while the old space is over `max_old_bytes`
-  (4 GiB by default), or when the system refuses a mapping. The heap stays usable, and SG3 turns the error
-  into a RangeError. A scavenge cannot stop halfway, so no memory to promote into, or any other panic in it, aborts.
+  (4 GiB by default), or when the system refuses a mapping. Reads and stores still work, but until mark-sweep lands
+  nothing brings the old space back under its limit. SG3 turns the error into a RangeError. A scavenge cannot stop
+  halfway, so no memory to promote into, or any other panic in it, aborts.
 
 ## 5. Roots and handles (the part SG3, SG4 and bindings all touch)
 
