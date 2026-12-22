@@ -54,10 +54,10 @@ const SLOW: [(&str, &str); 17] = [
     ("inside a negative lookahead", "/^(?!(a+)+$)/.test('a'.repeat(42) + '!')"),
     ("inside a lookbehind", "/(?<=^(a+)+)!/.test('b' + 'a'.repeat(42) + '!')"),
     ("long runs from every start", "/a*a*b/.test('a'.repeat(100000))"),
-    ("runs below their minimum", "/a{999999}/.test('a'.repeat(999998))"),
-    ("lazy runs below their minimum", "/a{999999,}?/.test('a'.repeat(999998))"),
-    ("runs below their minimum, backwards", "/(?<=a{999999})b?/.test('a'.repeat(999998))"),
-    ("many short matches without exec", "(RegExp.prototype.exec = undefined, 'a'.repeat(1000000).split(/b/))"),
+    ("runs below their minimum", "/a{9999999}/.test('a'.repeat(9999998))"),
+    ("lazy runs below their minimum", "/a{9999999,}?/.test('a'.repeat(9999998))"),
+    ("runs below their minimum, backwards", "(r = /(?<=a{9999999})b?/g, r.lastIndex = 5000000, r.test('a'.repeat(9999998)))"),
+    ("many short matches without exec", "(RegExp.prototype.exec = undefined, 'a'.repeat(60000000).split(/b/))"),
 ];
 
 #[test]
@@ -66,7 +66,7 @@ fn a_slow_match_ends_when_the_word_names_its_turn_and_nothing_catches_it() {
     for (name, slow) in SLOW {
         for value in [TURN, u64::MAX] {
             let source: &'static str =
-                format!("var seen = 'nothing'; try {{ seen = 'returned ' + {slow}; }} catch (e) {{ seen = 'caught'; }}").leak();
+                format!("var r, seen = 'nothing'; try {{ seen = 'returned ' + {slow}; }} catch (e) {{ seen = 'caught'; }}").leak();
             match stopped(source, value, "seen") {
                 Some((true, seen)) if seen == "nothing" => {}
                 other => wrong.push(format!("{name}, word {value}: {other:?}")),
@@ -88,6 +88,6 @@ fn a_stopped_match_leaves_the_regex_as_it_was() {
 fn a_match_that_is_not_stopped_gives_its_answer() {
     let long = "[/^(a+)+$/.test('a'.repeat(22) + '!'), /(a*)*b/.exec('a'.repeat(18) + 'b')[0].length, \
         'x'.repeat(200000).replace(/x/g, 'y').length, /y*z/.test('y'.repeat(3000))].join()";
-    let source: &'static str = format!("var seen = {long};").leak();
+    let source: &'static str = format!("var r, seen = {long};").leak();
     assert_eq!(stopped(source, TURN - 1, "seen"), Some((false, "false,19,200000,false".to_string())));
 }
