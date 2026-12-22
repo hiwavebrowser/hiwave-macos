@@ -954,7 +954,7 @@ impl Client {
         let status = response.status();
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
-            response_headers.append(name.clone(), value.clone());
+            add_header(&mut response_headers, name.clone(), value.clone())?;
         }
 
         let mut recv = response.into_body();
@@ -1161,7 +1161,7 @@ image/avif,image/webp,*/*;q=0.8",
                         HeaderName::try_from(name.trim()),
                         HeaderValue::try_from(value.trim()),
                     ) {
-                        response_headers.append(n, v);
+                        add_header(&mut response_headers, n, v)?;
                     }
                 }
             }
@@ -1683,6 +1683,11 @@ const HEAD_MAX: usize = 256 * 1024;
 /// The most one chunk-size line, with its extensions, may take.
 const CHUNK_LINE_MAX: usize = 16 * 1024;
 
+/// Adds one of a response's headers. A map holds a limited number of names; more is too large a head.
+fn add_header(headers: &mut HeaderMap, name: HeaderName, value: HeaderValue) -> Result<(), HttpError> {
+    headers.try_append(name, value).map(|_| ()).map_err(|_| HttpError::HeadersTooLarge(HEAD_MAX))
+}
+
 /// A chunk-size line that is too long is a broken body, not a large head.
 fn chunk_line_error(error: HttpError) -> HttpError {
     match error {
@@ -1953,7 +1958,7 @@ impl Client {
                     HeaderName::try_from(name.trim()),
                     HeaderValue::try_from(value.trim()),
                 ) {
-                    headers.append(n, v);
+                    add_header(&mut headers, n, v)?;
                 }
             }
         }
@@ -2055,17 +2060,45 @@ mod tests {
         }
     }
 
-    /// The limit is on all of the head: just under it is fine.
-    #[test]
-    fn a_large_response_head_under_the_limit_is_read() {
+    /// What the client makes of one response with this head and the body `ok`.
+    fn answer_to(head: String) -> Result<Response, HttpError> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let mut line = String::new();
-        let head = "x".repeat(HEAD_MAX - 1) + "\n";
-        let mut room = HEAD_MAX;
-        rt.block_on(read_head_line(&mut head.as_bytes(), &mut line, &mut room)).unwrap();
-        assert_eq!((line.len(), room), (HEAD_MAX, 0));
-        let mut end = String::new();
-        assert!(rt.block_on(read_head_line(&mut "more\n".as_bytes(), &mut end, &mut room)).is_err());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 2048]);
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(b"ok");
+        });
+        let got = rt.block_on(Client::new().unwrap().get(&format!("http://127.0.0.1:{port}/")));
+        server.join().unwrap();
+        got
+    }
+
+    /// The limit is on all of the head, its last blank line included, as in Chrome 148.
+    #[test]
+    fn a_response_head_is_read_up_to_the_limit_and_no_further() {
+        let head = |size: usize| {
+            let start = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Long: ";
+            format!("{start}{}\r\n\r\n", "b".repeat(size - start.len() - 4))
+        };
+        assert_eq!(head(HEAD_MAX).len(), HEAD_MAX);
+        let read = answer_to(head(HEAD_MAX)).unwrap();
+        assert_eq!((read.status.as_u16(), &read.body[..]), (200, &b"ok"[..]));
+        let over = answer_to(head(HEAD_MAX + 1));
+        assert!(matches!(over, Err(HttpError::HeadersTooLarge(_))), "{:?}", over.map(|r| r.status));
+    }
+
+    /// A head under the size limit with more header names than are kept is too large as well.
+    #[test]
+    fn a_response_head_with_too_many_header_names_is_refused() {
+        let digit = |n: usize| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[n % 36]);
+        let names: String = (0..25_000).map(|n| format!("{}{}{}:\r\n", digit(n), digit(n / 36), digit(n / 1296))).collect();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n{names}\r\n");
+        assert!(head.len() < HEAD_MAX);
+        let got = answer_to(head);
+        assert!(matches!(got, Err(HttpError::HeadersTooLarge(_))), "{:?}", got.map(|r| r.status));
     }
 
     /// The profile's UA travels with its client hints, right after it, and a
