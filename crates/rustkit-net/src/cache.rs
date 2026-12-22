@@ -630,6 +630,43 @@ mod tests {
         assert!(parse_cache_control(&resp).is_some());
     }
 
+    /// RFC 9110 §5.3: two Cache-Control lines are one list. A proxy that appends
+    /// `private` after the origin's `max-age` must still keep the response out of
+    /// the cache. Suite: `cargo test -p rustkit-net --lib`.
+    #[test]
+    fn a_private_directive_on_a_later_cache_control_line_is_not_cached() {
+        let mut resp = HeaderMap::new();
+        resp.append("cache-control", HeaderValue::from_static("max-age=600"));
+        resp.append("cache-control", HeaderValue::from_static("private"));
+        assert_eq!(
+            cache_eligibility(true, &HeaderMap::new(), &resp),
+            Some(Ineligible::MarkedPrivate)
+        );
+    }
+
+    /// `no-store` on a later Cache-Control line still forbids storing.
+    /// Suite: `cargo test -p rustkit-net --lib`.
+    #[test]
+    fn a_no_store_directive_on_a_later_cache_control_line_has_zero_ttl() {
+        let mut resp = HeaderMap::new();
+        resp.append("cache-control", HeaderValue::from_static("max-age=600"));
+        resp.append("cache-control", HeaderValue::from_static("no-store"));
+        assert_eq!(parse_cache_control(&resp), Some(Duration::ZERO));
+    }
+
+    /// A Vary on a later line still makes the response ineligible.
+    /// Suite: `cargo test -p rustkit-net --lib`.
+    #[test]
+    fn a_vary_on_a_later_line_is_not_cached() {
+        let mut resp = HeaderMap::new();
+        resp.append("vary", HeaderValue::from_static(""));
+        resp.append("vary", HeaderValue::from_static("Cookie"));
+        assert_eq!(
+            cache_eligibility(true, &HeaderMap::new(), &resp),
+            Some(Ineligible::VariesOnRequestHeaders("Cookie".into()))
+        );
+    }
+
     #[test]
     fn test_vary_is_refused_because_the_key_does_not_record_it() {
         let mut resp = HeaderMap::new();
