@@ -444,6 +444,21 @@ fn a_color_mix_colour_is_painted() {
     assert_eq!(s.border_top_color, rustkit_css::Color::new(128, 0, 128, 1.0));
 }
 
+/// `currentcolor` inside a function is the element's final `color`, wherever
+/// that is declared. (Chromium prints it as `color(srgb ...)`.)
+#[test]
+fn a_color_mix_of_currentcolor_takes_the_elements_color() {
+    let e = engine();
+    let sheet = Stylesheet::parse(
+        "p{background-color:color-mix(in srgb,currentcolor 50%,rgb(0,0,200));color:rgb(200,0,0)}",
+    )
+    .expect("css");
+    let style = e.lctx.compute_style_for_element(
+        "p", &rustkit_dom::AttrMap::new(), &[sheet], &HashMap::new(), &[], &[], SiblingContext::SOLE, None,
+    );
+    assert_eq!(style.background_color, rustkit_css::Color::new(100, 0, 100, 1.0));
+}
+
 #[test]
 fn a_background_shorthand_with_an_unresolved_colour_keeps_its_image() {
     let e = engine();

@@ -515,7 +515,8 @@ impl layout_ctx::LayoutCtx {
                 style.border_right_width = rustkit_css::Length::Px(2.0);
                 style.border_bottom_width = rustkit_css::Length::Px(2.0);
                 style.border_left_width = rustkit_css::Length::Px(2.0);
-                set_border_color(&mut style, BORDER_SIDES_ALL, Some(rustkit_css::Color::new(192, 192, 192, 1.0)));
+                // ButtonFace, as Chromium 148 computes it.
+                set_border_color(&mut style, BORDER_SIDES_ALL, Some(rustkit_css::Color::new(239, 239, 239, 1.0)));
             }
             "legend" => {
                 style.display = rustkit_css::Display::Block;

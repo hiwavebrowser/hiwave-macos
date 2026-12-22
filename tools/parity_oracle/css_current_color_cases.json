@@ -195,12 +195,6 @@
    "chrome": "rgb(204, 0, 204)"
   },
   {
-   "name": "color-mix of currentcolor",
-   "html": "<!doctype html><style>#t{color:rgb(200,0,0);background-color:color-mix(in srgb,currentcolor 50%,rgb(0,0,200))}</style><body><div id=p><div id=t>x</div></div></body>",
-   "expr": "(s=>[\"background-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "color(srgb 0.392157 0 0.392157)"
-  },
-  {
    "name": "text-decoration-color: currentcolor after a colour",
    "html": "<!doctype html><style>#t{color:rgb(204, 0, 204);text-decoration-color:red;text-decoration-color:currentcolor}</style><body><div id=p><div id=t>x</div></div></body>",
    "expr": "(s=>[\"text-decoration-color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
