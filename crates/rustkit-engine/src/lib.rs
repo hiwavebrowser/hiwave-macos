@@ -1365,6 +1365,9 @@ mod script_budget_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/button_fit_content_tests.rs"]
 mod button_fit_content_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/text_decoration_pixel_tests.rs"]
+mod text_decoration_pixel_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/button_line_height_tests.rs"]
 mod button_line_height_tests;

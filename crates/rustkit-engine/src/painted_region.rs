@@ -141,8 +141,14 @@ fn surface_box(cmd: &DisplayCommand) -> Option<Rect> {
             Rect::new(*x, *y, width, size * 1.4)
         }
         C::GradientText { rect, .. } => *rect,
-        C::TextDecoration { x, y, width, thickness, color, .. } => {
-            visible(color.a).then(|| Rect::new(*x, *y, *width, thickness.abs().max(1.0)))?
+        C::TextDecoration { x, y, width, thickness, color, style } => {
+            // Twice the line and a gap, or how far a wave swings.
+            let tall = match style {
+                rustkit_layout::TextDecorationStyleValue::Double => 2.0 * thickness + 1.0,
+                rustkit_layout::TextDecorationStyleValue::Wavy => 2.4 * thickness + 2.0,
+                _ => *thickness,
+            };
+            visible(color.a).then(|| Rect::new(*x, *y, *width, tall.max(1.0)))?
         }
         C::Image { content_box, opacity, .. } => visible(*opacity).then_some(*content_box)?,
         C::BackgroundImage { rect, .. }

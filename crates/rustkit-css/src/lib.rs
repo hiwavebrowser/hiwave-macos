@@ -2420,6 +2420,11 @@ pub struct AppliedDecoration {
     pub color: Color,
     pub thickness: Length,
     pub underline_offset: Length,
+    /// The decorated element's font, which its lines are placed and sized by.
+    pub font_size: f32,
+    pub font_family: String,
+    pub font_weight: FontWeight,
+    pub font_style: FontStyle,
 }
 
 /// Font stretch values.
@@ -3937,6 +3942,13 @@ impl ComputedStyle {
                     color: parent.text_decoration_color.unwrap_or(parent.color),
                     thickness: parent.text_decoration_thickness.clone(),
                     underline_offset: parent.text_underline_offset.clone(),
+                    font_size: match parent.font_size {
+                        Length::Px(px) => px,
+                        _ => 16.0,
+                    },
+                    font_family: parent.font_family.clone(),
+                    font_weight: parent.font_weight,
+                    font_style: parent.font_style,
                 });
                 Some(std::sync::Arc::new(all))
             }

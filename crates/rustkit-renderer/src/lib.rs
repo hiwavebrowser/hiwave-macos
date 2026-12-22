@@ -57,6 +57,7 @@ pub mod dither;
 mod canvas_gpu;
 pub use canvas_gpu::{CanvasReplay, CANVAS_OVER_CAP_LIMIT, CANVAS_SCRATCH_BUDGET, CANVAS_TEXTURE_BUDGET, CANVAS_VERTEX_CAP};
 mod cull;
+mod decoration;
 mod scroll_index;
 pub use scroll_index::ScrollIndex;
 mod shadow_blur;
@@ -3206,13 +3207,11 @@ impl Renderer {
                 width,
                 thickness,
                 color,
-                style: _,
+                style,
             } => {
-                // Draw as a solid rect
-                self.draw_solid_rect(
-                    Rect::new(*x, *y, *width, *thickness),
-                    *color,
-                );
+                decoration::pieces(*x, *y, *width, *thickness, *style, |rect, cover| {
+                    self.draw_solid_rect(rect, Color::new(color.r, color.g, color.b, color.a * cover));
+                });
             }
 
             DisplayCommand::Image {

@@ -2,6 +2,7 @@ mod background;
 mod border_outline;
 mod clip;
 mod command;
+mod decoration;
 mod form;
 mod text;
 

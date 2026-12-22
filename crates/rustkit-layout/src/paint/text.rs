@@ -296,19 +296,6 @@ impl DisplayList {
                     }
                 }
 
-                let decoration_line = style.text_decoration_line;
-                let decorated = decoration_line.underline
-                    || decoration_line.overline
-                    || decoration_line.line_through;
-                let decoration_metrics = decorated.then(|| {
-                    measure_text_advanced(
-                        &text,
-                        &style.font_family,
-                        font_size,
-                        style.font_weight,
-                        style.font_style,
-                    )
-                });
                 self.commands.push(DisplayCommand::Text {
                     text,
                     x,
@@ -332,101 +319,9 @@ impl DisplayList {
                     self.retained_text.record(key, half_leading, &self.commands);
                 }
 
-                // Draw text decorations
-                if let Some(metrics) = decoration_metrics {
-                    let decoration_color = style.text_decoration_color.unwrap_or(style.color);
-                    let decoration_style = match style.text_decoration_style {
-                        rustkit_css::TextDecorationStyle::Solid => TextDecorationStyleValue::Solid,
-                        rustkit_css::TextDecorationStyle::Double => {
-                            TextDecorationStyleValue::Double
-                        }
-                        rustkit_css::TextDecorationStyle::Dotted => {
-                            TextDecorationStyleValue::Dotted
-                        }
-                        rustkit_css::TextDecorationStyle::Dashed => {
-                            TextDecorationStyleValue::Dashed
-                        }
-                        rustkit_css::TextDecorationStyle::Wavy => TextDecorationStyleValue::Wavy,
-                    };
-
-                    // Calculate thickness from style or font metrics
-                    let thickness = match style.text_decoration_thickness {
-                        Length::Px(px) => px,
-                        Length::Em(em) => em * font_size,
-                        _ => {
-                            // Use font metrics if available, otherwise fallback
-                            if metrics.underline_thickness > 0.0 {
-                                metrics.underline_thickness
-                            } else {
-                                font_size / 14.0
-                            }
-                        }
-                    };
-
-                    // Use actual metrics for positioning
-                    let ascent = if metrics.ascent > 0.0 {
-                        metrics.ascent
-                    } else {
-                        font_size * 0.8
-                    };
-
-                    // Underline: position below baseline using font metrics
-                    if decoration_line.underline {
-                        let underline_y = if metrics.underline_offset != 0.0 {
-                            // Font provides underline position (negative = below baseline)
-                            y + ascent - metrics.underline_offset
-                        } else {
-                            // Fallback: position slightly below baseline
-                            y + ascent + font_size * 0.1
-                        };
-
-                        self.commands.push(DisplayCommand::TextDecoration {
-                            x,
-                            y: underline_y,
-                            width: text_width,
-                            thickness,
-                            color: decoration_color,
-                            style: decoration_style,
-                        });
-                    }
-
-                    // Overline: position at top of text
-                    if decoration_line.overline {
-                        let overline_y = if metrics.overline_offset != 0.0 {
-                            y + ascent - metrics.overline_offset
-                        } else {
-                            y // At top of text box
-                        };
-
-                        self.commands.push(DisplayCommand::TextDecoration {
-                            x,
-                            y: overline_y,
-                            width: text_width,
-                            thickness,
-                            color: decoration_color,
-                            style: decoration_style,
-                        });
-                    }
-
-                    // Line-through (strikethrough): position at middle of x-height
-                    if decoration_line.line_through {
-                        let strikethrough_y = if metrics.strikethrough_offset != 0.0 {
-                            y + ascent - metrics.strikethrough_offset
-                        } else {
-                            // Fallback: approximately middle of x-height
-                            y + ascent * 0.35
-                        };
-
-                        self.commands.push(DisplayCommand::TextDecoration {
-                            x,
-                            y: strikethrough_y,
-                            width: text_width,
-                            thickness,
-                            color: decoration_color,
-                            style: decoration_style,
-                        });
-                    }
-                }
+                let color = style.text_decoration_color.unwrap_or(style.color);
+                // The text's own baseline: paint seats the glyphs on the same.
+                self.text_decorations(style, font_size, x, text_width, (y + seat_ascent).round(), color);
             } // end per-line loop
         }
     }
