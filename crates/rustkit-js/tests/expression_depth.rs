@@ -90,8 +90,29 @@ function limit(make) {
 }
 "#;
 
+/// Chart.js, as the browser's own pages ship it: a minified bundle of 200 KB.
+const BUNDLE: &str = include_str!("../../hiwave-app/src/ui/chart.umd.min.js");
+
+/// Runs `js`. After `module:` it makes the source of a module instead, which has to parse.
 fn run(js: &str) -> String {
     let mut rt = JsRuntime::new().unwrap();
+    if let Some(js) = js.strip_prefix("module:") {
+        let source = match rt.evaluate_script(&format!("{PRELUDE}(function () {{ {js} }})()")) {
+            Ok(JsValue::String(s)) => s,
+            other => return format!("?{other:?}"),
+        };
+        return match rt.begin_module("https://expression-depth.test/case.mjs", &source) {
+            Ok(_) => "ok:1".into(),
+            Err(e) => format!("ERR:{}", e.split(':').next().unwrap_or("").trim()),
+        };
+    }
+    if js == "bundle" {
+        return run_in(&mut rt, &format!("new Function({}); return 1;", serde_json::to_string(BUNDLE).unwrap()));
+    }
+    run_in(&mut rt, js)
+}
+
+fn run_in(rt: &mut JsRuntime, js: &str) -> String {
     let source =
         format!("{PRELUDE}(function () {{ try {{ return 'ok:' + (function () {{ {js} }})(); }} catch (e) {{ return 'ERR:' + e.name; }} }})()");
     match rt.evaluate_script(&source) {
@@ -250,6 +271,23 @@ fn every_script_thread_has_room_for_its_bound() {
             );
             cases.push((format!("{name}, {thread}, deep in calls"), deep, &["ok:1"], stack));
         }
+    }
+    check(cases);
+}
+
+#[test]
+fn a_minified_bundle_runs_on_every_script_thread() {
+    check(STACKS.iter().map(|&(thread, stack)| (thread.into(), "bundle".into(), &["ok:1"][..], stack)).collect());
+}
+
+#[test]
+fn a_module_has_the_same_bound() {
+    let mut cases: Vec<Case> = Vec::new();
+    for &(name, first, link) in CHAINS {
+        let (name, c) = evaluate(name, first, link, LINKS);
+        cases.push((format!("{name} in a module"), format!("module:{c} return c + ';export {{}}';"), &["ok:1"], SCRIPT));
+        let over = format!("module:{c} return c + {0:?} + {0:?} + ';export {{}}';", link);
+        cases.push((format!("{name} in a module, over"), over, &["ERR:RangeError"], SCRIPT));
     }
     check(cases);
 }
