@@ -329,7 +329,7 @@
       "C:pointermove:HTML@448,298",
       "C:mousemove:HTML@448,298"
      ],
-     "state": "f true BODY true  0 595",
+     "state": "f true BODY true  0 700",
      "ours_state": "f true BODY true  0 0"
     },
     {
@@ -341,7 +341,7 @@
       "C:mouseup:HTML@448,298",
       "C:click:HTML@448,298"
      ],
-     "state": "f true BODY true  0 595",
+     "state": "f true BODY true  0 700",
      "ours_state": "f true BODY true  0 0"
     },
     {
@@ -360,7 +360,7 @@
       "P:pointermove:BODY@501,400",
       "P:mousemove:BODY@501,400"
      ],
-     "state": "f true BODY true  0 595",
+     "state": "f true BODY true  0 700",
      "ours_state": "f true BODY true  0 0"
     }
    ],
@@ -711,6 +711,86 @@
       "P:keyup:pi@r"
      ],
      "state": "pi true    0 "
+    }
+   ]
+  },
+  {
+   "name": "the iframe takes the focus from a field",
+   "path": "/",
+   "steps": [
+    {
+     "do": [
+      "js",
+      "document.getElementById('pi').focus()"
+     ],
+     "log": [
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false  0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').focus()"
+     ],
+     "log": [
+      "P:blur:pi",
+      "P:focusout:pi",
+      "P:blur:window",
+      "C:focus:window",
+      "P:focus:f",
+      "P:focusin:f"
+     ],
+     "state": "f true BODY true  0 0"
+    },
+    {
+     "do": [
+      "key",
+      "q"
+     ],
+     "log": [
+      "C:keydown:BODY@q",
+      "C:keypress:BODY@q",
+      "C:keyup:BODY@q"
+     ],
+     "state": "f true BODY true  0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').contentDocument.getElementById('ci').focus()"
+     ],
+     "log": [
+      "C:focus:ci",
+      "C:focusin:ci"
+     ],
+     "state": "f true ci true  0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('f').focus()"
+     ],
+     "log": [],
+     "state": "f true ci true  0 0"
+    },
+    {
+     "do": [
+      "js",
+      "document.getElementById('pi').focus()"
+     ],
+     "log": [
+      "C:blur:ci",
+      "C:focusout:ci",
+      "C:blur:window",
+      "P:focus:window",
+      "P:blur:f",
+      "P:focusout:f",
+      "P:focus:pi",
+      "P:focusin:pi"
+     ],
+     "state": "pi true BODY false  0 0"
     }
    ]
   }
