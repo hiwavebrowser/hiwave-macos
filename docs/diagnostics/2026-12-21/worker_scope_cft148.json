@@ -1,1 +1,17 @@
-{}
+{
+ "interfaces": "",
+ "functions": "",
+ "absent": "undefined,undefined,undefined,undefined,undefined,undefined,undefined",
+ "chain": "true,true,true,true,[object DedicatedWorkerGlobalScope],http://a.test/w.js,[object WorkerLocation],[object WorkerNavigator],[object Performance]",
+ "constructors": "TypeError,TypeError,TypeError,TypeError,TypeError",
+ "handlers": "false,true,true,true,false,false,true,true",
+ "performance": "number,true,true,true,1,measure,true",
+ "event": "x,true,true,false,true,false,,,0,number,[object Event],2",
+ "events": "1,o,5,,0,m,,3,,7,2,false,true",
+ "target": "f2truetruetrue,o,true,true,last,cap,false",
+ "signal": "1",
+ "bare": "true,true",
+ "dispatchErrors": "TypeError,InvalidStateError",
+ "data": "aGk=,hi,é,http://h/b?q=1,2,3,4,1,b",
+ "request": "http://a.test/x,POST"
+}

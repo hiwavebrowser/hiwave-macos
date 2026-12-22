@@ -163,9 +163,9 @@
         var e = getOf(EV, event);
         e.target = target;
         e.dispatching = true;
-        // Capturing listeners first, each group in the order it was added.
-        var all = (listOf(target, e.type, false) || []).slice();
-        var list = all.filter(function (l) { return l.capture; }).concat(all.filter(function (l) { return !l.capture; }));
+        // In the order they were added, capturing or not, and a stop outlives its dispatch: Chrome 148 on a
+        // target outside a tree (worker_scope_cft148.json, `target`).
+        var list = (listOf(target, e.type, false) || []).slice();
         for (var i = 0; i < list.length && !e.stopNow; i++) {
             var l = list[i];
             if (l.removed) continue;
@@ -177,7 +177,7 @@
             } catch (error) { reportError(error, e.type === 'error' && target === g); }
             e.passive = false;
         }
-        e.dispatching = e.stop = e.stopNow = false;
+        e.dispatching = false;
         return !e.canceled;
     }
     // `on<type>`: a listener registered when first assigned, so its order against addEventListener calls is
@@ -227,7 +227,7 @@
     tag(DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope');
     tag(WorkerLocation, 'WorkerLocation');
     tag(WorkerNavigator, 'WorkerNavigator');
-    handlers(WorkerGlobalScope.prototype, ['error', 'languagechange', 'offline', 'online', 'rejectionhandled', 'unhandledrejection']);
+    handlers(WorkerGlobalScope.prototype, ['error', 'languagechange', 'rejectionhandled', 'unhandledrejection']);
     handlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']);
     Object.setPrototypeOf(g, DedicatedWorkerGlobalScope.prototype);
 
