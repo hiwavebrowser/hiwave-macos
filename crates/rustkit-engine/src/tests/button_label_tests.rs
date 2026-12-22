@@ -23,7 +23,8 @@ fn lines(engine: &Engine, view: EngineViewId) -> Vec<(f32, f32, f32)> {
         .enumerate()
         .map(|(i, line)| {
             let m = rustkit_layout::measure_text_advanced(line, family, font_size, rustkit_css::FontWeight::NORMAL, rustkit_css::FontStyle::Normal);
-            let centre = content.y + content.height / 2.0 + (i as f32 - (count - 1.0) / 2.0) * line_height;
+            let height = if count > 1.0 { content.height.max(count * line_height) } else { content.height };
+            let centre = content.y + height / 2.0 + (i as f32 - (count - 1.0) / 2.0) * line_height;
             (content.x + (content.width - m.width).max(0.0) * align, centre, m.width)
         })
         .collect()

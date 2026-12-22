@@ -2667,6 +2667,10 @@ fn is_table_box(layout_box: &LayoutBox) -> bool {
     )
 }
 
+fn is_button(b: &LayoutBox) -> bool {
+    matches!(b.box_type, crate::BoxType::FormControl(crate::FormControlType::Button { .. }))
+}
+
 fn calculate_cross_sizes(
     line: &mut FlexLine,
     container_cross: f32,
@@ -2720,6 +2724,12 @@ fn calculate_cross_sizes(
                     item.ratio_cross = Some(ratio.max(item.min_cross_size).min(item.max_cross_size));
                 }
                 ratio
+            }
+            // A button's label wraps at the width the row gives it.
+            None if cross_axis == Axis::Vertical && is_button(item.layout_box) => {
+                get_intrinsic_cross_size(item.layout_box, Axis::Horizontal)
+                    + item.layout_box.wrapped_label_height(item.target_main_size)
+                    + item.cross_pb()
             }
             None => get_content_cross_size(item.layout_box, cross_axis) + item.cross_pb(),
         };

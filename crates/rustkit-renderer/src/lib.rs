@@ -5806,8 +5806,9 @@ impl Renderer {
         // `text-align`. A line wider than the box starts at its start (Chrome 148).
         if !label.is_empty() {
             let (ascent, descent) = Self::fallback_run_metrics(font_family, font_size);
-            let centre = content.y + content.height / 2.0;
+            // Lines taller than the box start at its top.
             let last = label.split('\n').count() as f32 - 1.0;
+            let centre = content.y + content.height.max(if last > 0.0 { (last + 1.0) * line_height } else { 0.0 }) / 2.0;
             if clip {
                 self.push_clip(Rect::new(
                     rect.x + border_width,
