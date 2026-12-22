@@ -1,234 +1,234 @@
 {
- "oracle": "",
+ "oracle": "148.0.7778.216",
  "source": "CSS-wide keywords for every property (css_wide). Pages are synthetic; chrome is written by declaration_list_log.mjs --write.",
  "cases": [
   {
    "name": "a link inherits no underline",
    "html": "<!doctype html><style>#t{color:inherit;text-decoration:inherit}</style><body><div id=p><a id=t href=#>x</a></div></body>",
    "expr": "(s=>[\"text-decoration-line\", \"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "none|rgb(0, 0, 0)"
   },
   {
    "name": "a link takes the parent's underline",
    "html": "<!doctype html><style>#p{text-decoration:line-through} #t{text-decoration:inherit}</style><body><div id=p><a id=t href=#>x</a></div></body>",
    "expr": "(s=>[\"text-decoration-line\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "line-through"
   },
   {
    "name": "text-decoration is not inherited: unset clears a link's",
    "html": "<!doctype html><style>#t{text-decoration:unset}</style><body><div id=p><a id=t href=#>x</a></div></body>",
    "expr": "(s=>[\"text-decoration-line\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "none"
   },
   {
    "name": "text-decoration initial",
    "html": "<!doctype html><style>#t{text-decoration:initial}</style><body><div id=p><a id=t href=#>x</a></div></body>",
    "expr": "(s=>[\"text-decoration-line\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "none"
   },
   {
    "name": "text-decoration revert gives the link's underline back",
    "html": "<!doctype html><style>a{text-decoration:none} #t{text-decoration:revert}</style><body><div id=p><a id=t href=#>x</a></div></body>",
    "expr": "(s=>[\"text-decoration-line\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "underline"
   },
   {
    "name": "color revert on a link",
    "html": "<!doctype html><style>a{color:red} #t{color:revert}</style><body><div id=p><a id=t href=#>x</a></div></body>",
    "expr": "(s=>[\"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 0, 238)"
   },
   {
    "name": "box properties inherit",
    "html": "<!doctype html><style>#p{background:#0c0;border-radius:20px;padding:10px;border:3px solid red;display:flex;width:200px} #t{background:inherit;border-radius:inherit;padding:inherit;border:inherit;display:inherit}</style><body><div id=p><b id=t>x</b></div></body>",
    "expr": "(s=>[\"background-color\", \"border-top-left-radius\", \"border-bottom-right-radius\", \"padding-top\", \"padding-left\", \"border-top-width\", \"border-left-style\", \"border-bottom-color\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rgb(0, 204, 0)|20px|20px|10px|10px|3px|solid|rgb(255, 0, 0)|flex"
   },
   {
    "name": "box longhands inherit",
    "html": "<!doctype html><style>#p{background:#0c0;border-radius:20px;padding:10px;border:3px solid red;display:flex;width:200px} #t{border-top-left-radius:inherit;padding-left:inherit;border-right:inherit;border-bottom-width:inherit;border-bottom-style:solid}</style><body><div id=p><b id=t>x</b></div></body>",
    "expr": "(s=>[\"border-top-left-radius\", \"border-top-right-radius\", \"padding-left\", \"padding-top\", \"border-right-width\", \"border-right-color\", \"border-bottom-width\", \"border-top-width\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "20px|0px|10px|0px|3px|rgb(255, 0, 0)|3px|0px"
   },
   {
    "name": "logical names inherit",
    "html": "<!doctype html><style>#p{padding:1px 2px 3px 4px;margin:5px 6px 7px 8px} #t{display:block;padding-inline:inherit;margin-block-start:inherit}</style><body><div id=p><b id=t>x</b></div></body>",
    "expr": "(s=>[\"padding-left\", \"padding-right\", \"padding-top\", \"margin-top\", \"margin-left\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "4px|2px|0px|5px|0px"
   },
   {
    "name": "an inherited em is the parent's",
    "html": "<!doctype html><style>#p{font-size:20px;padding:1em;margin-left:2em} #t{display:block;font-size:10px;padding:inherit;margin-left:inherit}</style><body><div id=p><b id=t>x</b></div></body>",
    "expr": "(s=>[\"padding-top\", \"padding-left\", \"margin-left\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "20px|20px|40px"
   },
   {
    "name": "flex container properties inherit",
    "html": "<!doctype html><style>#p{display:flex;flex-direction:column;flex-wrap:wrap;justify-content:center;align-items:flex-end;align-content:center;gap:7px 9px} #t{display:flex;flex-direction:inherit;flex-wrap:inherit;justify-content:inherit;align-items:inherit;align-content:inherit;gap:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"flex-direction\", \"flex-wrap\", \"justify-content\", \"align-items\", \"align-content\", \"row-gap\", \"column-gap\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "column|wrap|center|flex-end|center|7px|9px"
   },
   {
    "name": "flex item properties inherit",
    "html": "<!doctype html><style>#p{flex:2 3 40px;order:4;align-self:center} #t{flex:inherit;order:inherit;align-self:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"flex-grow\", \"flex-shrink\", \"flex-basis\", \"order\", \"align-self\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "2|3|40px|4|center"
   },
   {
    "name": "position and overflow inherit",
    "html": "<!doctype html><style>#p{position:absolute;top:5px;left:6px;z-index:3;overflow:hidden;width:200px;height:100px} #t{position:inherit;top:inherit;left:inherit;z-index:inherit;overflow:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"position\", \"top\", \"left\", \"z-index\", \"overflow-x\", \"overflow-y\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "absolute|5px|6px|3|hidden|hidden"
   },
   {
    "name": "effects inherit",
    "html": "<!doctype html><style>#p{object-fit:cover;filter:grayscale(1);clip-path:inset(1px);transform-origin:0 0;transition-duration:2s} #t{object-fit:inherit;filter:inherit;clip-path:inherit;transition-duration:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"object-fit\", \"filter\", \"clip-path\", \"transition-duration\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "cover|grayscale(1)|inset(1px)|2s"
   },
   {
    "name": "a background image inherits, its size stays the element's",
    "html": "<!doctype html><style>#p{background-image:linear-gradient(red,blue);background-size:10px 10px} #t{background-size:cover;background-image:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"background-image\", \"background-size\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))|cover"
   },
   {
    "name": "a pseudo-element inherits from its element",
    "html": "<!doctype html><style>#t{background:#0c0;border-radius:9px} #t::before{content:'';display:block;background:inherit;border-radius:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"background-color\", \"border-top-left-radius\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t'),'::before'))",
-   "chrome": ""
+   "chrome": "rgb(0, 204, 0)|9px"
   },
   {
    "name": "keywords in capitals",
    "html": "<!doctype html><style>#p{padding:10px} #t{padding:INHERIT}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "10px"
   },
   {
    "name": "every property initial",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{padding:initial;margin:initial;border:initial;border-radius:initial;background:initial;position:initial;top:initial;overflow:initial;float:initial;flex:initial;gap:initial;max-width:initial;text-align:initial;letter-spacing:initial;z-index:initial;white-space:initial;box-shadow:initial;opacity:initial}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
    "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1"
   },
   {
    "name": "all initial over author rules",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{all:initial}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
    "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1|inline"
   },
   {
    "name": "every property unset",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{padding:unset;margin:unset;border:unset;border-radius:unset;background:unset;position:unset;top:unset;overflow:unset;float:unset;flex:unset;gap:unset;max-width:unset;text-align:unset;letter-spacing:unset;z-index:unset;white-space:unset;box-shadow:unset;opacity:unset}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
    "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1"
   },
   {
    "name": "all unset over author rules",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{all:unset}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
    "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1|inline"
   },
   {
    "name": "every property revert",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{padding:revert;margin:revert;border:revert;border-radius:revert;background:revert;position:revert;top:revert;overflow:revert;float:revert;flex:revert;gap:revert;max-width:revert;text-align:revert;letter-spacing:revert;z-index:revert;white-space:revert;box-shadow:revert;opacity:revert}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
    "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1"
   },
   {
    "name": "all revert over author rules",
    "html": "<!doctype html><style>#t{padding:9px;margin:9px;border:9px solid blue;border-radius:9px;background:red;position:relative;top:9px;overflow:hidden;float:left;flex:9;gap:9px;max-width:99px;text-align:right;letter-spacing:9px;z-index:9;white-space:nowrap;box-shadow:0 0 9px red;opacity:.5} #t#t{all:revert}</style><body><div id=p style='padding:3px;margin:3px;border:3px solid red'><div id=t>x</div></div></body>",
    "expr": "(s=>[\"padding-top\", \"margin-left\", \"border-top-width\", \"border-top-left-radius\", \"background-color\", \"position\", \"top\", \"overflow-x\", \"float\", \"flex-grow\", \"row-gap\", \"max-width\", \"text-align\", \"letter-spacing\", \"z-index\", \"white-space\", \"box-shadow\", \"opacity\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|0px|0px|rgba(0, 0, 0, 0)|static|auto|visible|none|0|normal|none|start|normal|auto|normal|none|1|block"
   },
   {
    "name": "all unset on a button",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);font-size:20px} #t{all:unset}</style><body><div id=p><button id=t>x</button></div></body>",
    "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "inline|0px|0px|rgba(0, 0, 0, 0)|rgb(1, 2, 3)|20px|start"
   },
   {
    "name": "all initial on a button",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);font-size:20px} #t{all:initial}</style><body><div id=p><button id=t>x</button></div></body>",
    "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "inline|0px|0px|rgba(0, 0, 0, 0)|rgb(0, 0, 0)|16px|start"
   },
   {
    "name": "all revert on a button",
    "html": "<!doctype html><style>#p{color:rgb(1,2,3);font-size:20px} #t{all:revert}</style><body><div id=p><button id=t>x</button></div></body>",
    "expr": "(s=>[\"display\", \"padding-left\", \"border-top-width\", \"background-color\", \"color\", \"font-size\", \"text-align\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "inline-block|6px|2px|rgb(239, 239, 239)|rgb(0, 0, 0)|13.3333px|center"
   },
   {
    "name": "all inherit",
    "html": "<!doctype html><style>#p{padding:3px;display:flex;color:red} #t{all:inherit}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-top\", \"display\", \"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "3px|flex|rgb(255, 0, 0)"
   },
   {
    "name": "all leaves direction and custom properties",
    "html": "<!doctype html><style>#t{--v:7px;direction:rtl;all:initial;padding-top:var(--v)}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"direction\", \"padding-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "rtl|7px"
   },
   {
    "name": "a later declaration beats all",
    "html": "<!doctype html><style>#t{all:unset;padding:4px;display:block}</style><body><div id=p><div id=t><i>x</i></div></div></body>",
    "expr": "(s=>[\"padding-top\", \"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "4px|block"
   },
   {
    "name": "revert gives UA values back",
    "html": "<!doctype html><style>h1{font-size:9px;margin:0;font-weight:400} #t{font-size:revert;margin:revert;font-weight:revert}</style><body><h1 id=t>x</h1></body>",
    "expr": "(s=>[\"font-size\", \"margin-top\", \"font-weight\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "32px|21.44px|700"
   },
   {
    "name": "display revert",
    "html": "<!doctype html><style>div{display:none} #t{display:revert}</style><body><div id=t>x</div></body>",
    "expr": "(s=>[\"display\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "block"
   },
   {
    "name": "white-space revert on pre",
    "html": "<!doctype html><style>pre{white-space:normal} #t{white-space:revert}</style><body><pre id=t>x</pre></body>",
    "expr": "(s=>[\"white-space\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "pre"
   },
   {
    "name": "padding revert on a list",
    "html": "<!doctype html><style>ul{padding:0;margin:0} #t{padding:revert}</style><body><ul id=t><li>x</ul></body>",
    "expr": "(s=>[\"padding-left\", \"margin-top\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "40px|0px"
   },
   {
    "name": "revert-layer in the style attribute",
    "html": "<!doctype html><style>#t{padding:5px;color:red}</style><body><div id=t style='padding:9px;color:blue;padding:revert-layer;color:revert-layer'>x</div></body>",
    "expr": "(s=>[\"padding-top\", \"color\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "5px|rgb(255, 0, 0)"
   },
   {
    "name": "a var() with no value is unset",
    "html": "<!doctype html><style>#t{padding:5px;border-radius:5px;overflow:hidden;text-decoration:none} #t#t{padding:var(--no);border-radius:var(--no);overflow:var(--no)}</style><body><div id=t>x</div></body>",
    "expr": "(s=>[\"padding-top\", \"border-top-left-radius\", \"overflow-x\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": ""
+   "chrome": "0px|0px|visible"
   },
   {
    "name": "a button's padding revert",
    "html": "<!doctype html><style>body{margin:0}button{padding:20px;font:16px Arial} #t{padding:revert}</style><body><button id=t><i style='display:inline-block;width:30px;height:30px'></i></button></body>",
    "expr": "(r=>[r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
-   "chrome": ""
+   "chrome": "46|40"
   },
   {
    "name": "a button inherits zero padding and no border",
    "html": "<!doctype html><style>body{margin:0}#p{font:16px Arial} #t{padding:inherit;border:inherit}</style><body><div id=p><button id=t><i style='display:inline-block;width:30px;height:30px;vertical-align:top'></i></button></div></body>",
    "expr": "(r=>[r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
-   "chrome": ""
+   "chrome": "30|30"
   },
   {
    "name": "a button inherits line-height with font",
    "html": "<!doctype html><style>body{margin:0}#p{font:16px/40px Arial} #t{font:inherit;padding:0;border:0}</style><body><div id=p><button id=t>x</button></div></body>",
    "expr": "(r=>[r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
-   "chrome": ""
+   "chrome": "8|40"
   }
  ]
 }
