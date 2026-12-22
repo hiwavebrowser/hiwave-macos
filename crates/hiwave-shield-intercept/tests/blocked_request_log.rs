@@ -49,6 +49,7 @@ fn request(url: &str, destination: RequestDestination, referrer: Option<&str>) -
         destination,
         mode: None,
         is_replay_proxied: false,
+        cache_site: None,
         user_activation: false,
     }
 }

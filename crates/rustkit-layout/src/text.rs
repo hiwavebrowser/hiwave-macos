@@ -4555,6 +4555,12 @@ impl TopLevelSite {
         Self(host.trim().to_ascii_lowercase())
     }
 
+    /// The partition of a schemeful site (`https://example.com`), what the
+    /// other caches are divided by.
+    pub fn from_site(site: &str) -> Self {
+        Self::from_host(site)
+    }
+
     /// The partition used when no top-level document is available (about:
     /// pages, the built-in UI). Deliberately its own bucket rather than a
     /// shared default, so built-in pages can never be used as a cross-site

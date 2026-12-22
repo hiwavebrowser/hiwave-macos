@@ -62,7 +62,7 @@ pub(crate) fn text_measurer() -> CanvasTextMeasurer {
     })
 }
 
-/// The SVG images a canvas can draw, by URL (`LayoutCtx::canvas_svgs`).
+/// The SVG images a canvas can draw, by URL (`LayoutCtx::canvas_svgs`, `PageImages::canvas_svgs`).
 pub(crate) type CanvasSvgs =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<rustkit_svg::SvgDocument>>>>;
 
@@ -70,9 +70,12 @@ pub(crate) type CanvasSvgs =
 /// `<img>`'s decoded pixels by URL (its first frame), `None` when the
 /// image is not decoded. An SVG image is rasterized at `size` (its natural
 /// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn.
-pub(crate) fn image_loader(images: std::sync::Arc<rustkit_image::ImageManager>, svgs: CanvasSvgs) -> rustkit_bindings::CanvasImageLoader {
+/// `page` is the store of the page whose script asks; `data_svgs` holds the
+/// `data:` ones.
+pub(crate) fn image_loader(page: &crate::page_images::PageImages, data_svgs: CanvasSvgs) -> rustkit_bindings::CanvasImageLoader {
+    let (images, svgs) = (page.manager.clone(), page.canvas_svgs.clone());
     Box::new(move |url: &str, size: (u32, u32)| {
-        let doc = svgs.lock().ok().and_then(|m| m.get(url).cloned());
+        let doc = [&svgs, &data_svgs].into_iter().find_map(|svgs| svgs.lock().ok()?.get(url).cloned());
         let url = url::Url::parse(url).ok()?;
         let hops = images.response_urls(&url);
         if let Some(doc) = doc {

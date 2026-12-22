@@ -718,7 +718,7 @@ impl layout_ctx::LayoutCtx {
         }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
-        if self.image_generation() != lay.script_unlaid_images.get() {
+        if self.image_generation(lay) != lay.script_unlaid_images.get() {
             return miss("an image arrived since the kept tree was built");
         }
         // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
@@ -1048,7 +1048,7 @@ impl layout_ctx::LayoutCtx {
             lay.script_unlaid_animated
                 .set(keep && (lay.animations.borrow().running() || lay.animations.borrow().svg_moving()));
             lay.script_unlaid_generation.set(lay.animated.borrow().generation);
-            lay.script_unlaid_images.set(self.image_generation());
+            lay.script_unlaid_images.set(self.image_generation(lay));
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
@@ -2189,9 +2189,10 @@ impl layout_ctx::LayoutCtx {
         src: &str,
         density: f32,
     ) -> (String, f32) {
+        let page = self.images_for(lay);
         let ready = |url: &str| {
             Url::parse(url).is_ok_and(|u| {
-                u.scheme() == "data" || self.image_manager.is_cached(&u) || self.svg_cache.borrow().contains_key(u.as_str())
+                u.scheme() == "data" || page.holds(&u) || self.svg_cache.borrow().contains_key(u.as_str())
             })
         };
         let mut images = lay.shown_images.borrow_mut();
@@ -2226,11 +2227,12 @@ impl layout_ctx::LayoutCtx {
         explicit_height: Option<f32>,
         density: f32,
     ) -> (f32, f32) {
+        let page = self.images();
         let loaded = Url::parse(src).ok().and_then(|parsed_url| {
-            if let Some(cached) = self.image_manager.get_cached(&parsed_url) {
+            if let Some(cached) = page.manager.get_cached(&parsed_url) {
                 Some(cached)
             } else if parsed_url.scheme() == "data" {
-                self.image_manager.load_blocking(parsed_url).ok()
+                page.manager.load_blocking(parsed_url).ok()
             } else {
                 None
             }
@@ -2239,7 +2241,8 @@ impl layout_ctx::LayoutCtx {
         // Vector images: the SVG's own sizing (viewBox/width/height)
         // is the natural size the raster cache can't provide.
         let svg_size = Url::parse(src).ok().and_then(|u| {
-            self.svg_cache.borrow().get(u.as_str()).map(|svg| {
+            let (shared, fetched) = (self.svg_cache.borrow(), page.svgs());
+            shared.get(u.as_str()).or_else(|| fetched.get(u.as_str())).map(|svg| {
                 svg.get_size(
                     explicit_width.unwrap_or(300.0),
                     explicit_height.unwrap_or(150.0),

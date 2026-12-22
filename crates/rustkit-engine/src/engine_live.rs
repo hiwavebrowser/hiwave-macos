@@ -769,8 +769,12 @@ impl Engine {
             child.set_media_can_play(Some(Box::new(media::can_play_type)));
             child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
-            // put in the engine's image store, as for a top-level page.
-            child.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
+            // put in its page's store, as for a top-level page.
+            let images = self.images_of(id);
+            child.set_canvas_image_loader(Some(canvas_paint::image_loader(&images, self.lctx.canvas_svgs.clone())));
+            if let Some(frame) = self.views.get(&fid) {
+                *frame.lay.images.borrow_mut() = Some(images);
+            }
             // What a top-level page's bindings are given at load, for the
             // frame's: the engine's selector matcher (without it script's
             // `querySelector` fell back to the bindings' own, which does not

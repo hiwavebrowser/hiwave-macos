@@ -335,12 +335,18 @@ pub struct ImageManager {
     max_cache_bytes: usize,
 
     /// Where fetched images are decoded, off the page thread.
-    decode_pool: DecodePool,
+    decode_pool: Arc<DecodePool>,
 
     /// The URLs of the responses images came from (each redirect hop and
     /// the final URL), by the URL asked for: a canvas that draws one is
     /// origin-clean only if all are of the page's origin.
     response_urls: Arc<RwLock<HashMap<Url, Vec<Url>>>>,
+}
+
+impl std::fmt::Debug for ImageManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImageManager").finish_non_exhaustive()
+    }
 }
 
 impl ImageManager {
@@ -354,8 +360,18 @@ impl ImageManager {
             request_tx,
             max_dimensions: (16384, 16384),
             max_cache_bytes: 256 * 1024 * 1024, // 256MB
-            decode_pool: DecodePool::new(),
+            decode_pool: Arc::new(DecodePool::new()),
             response_urls: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// A manager with nothing in it that shares this one's decode threads, with their navigations and
+    /// counters: the store of another page.
+    pub fn empty_sibling(&self) -> Self {
+        Self {
+            max_dimensions: self.max_dimensions,
+            decode_pool: self.decode_pool.clone(),
+            ..Self::new()
         }
     }
 

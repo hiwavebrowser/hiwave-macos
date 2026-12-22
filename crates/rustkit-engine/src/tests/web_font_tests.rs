@@ -125,7 +125,7 @@ fn probe_width(engine: &Engine, html: &str) -> f32 {
         .iter()
         .flat_map(|s| s.font_face_rules())
         .collect();
-    engine.load_local_web_fonts_from(None, &rules);
+    engine.load_local_web_fonts_from(&rustkit_layout::TopLevelSite::opaque(), None, &rules);
     engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
     let mut layout = engine.build_layout_from_document(&document, &[]);
     let containing_block = Dimensions {
@@ -220,7 +220,7 @@ fn line_break_anywhere_fills_the_line_even_under_keep_all() {
         .iter()
         .flat_map(|s| s.font_face_rules())
         .collect();
-    engine.load_local_web_fonts_from(None, &rules);
+    engine.load_local_web_fonts_from(&rustkit_layout::TopLevelSite::opaque(), None, &rules);
     engine.lctx.install_web_fonts_for(&rustkit_layout::TopLevelSite::opaque());
     let mut layout = engine.build_layout_from_document(&document, &[]);
     layout.layout(&Dimensions {

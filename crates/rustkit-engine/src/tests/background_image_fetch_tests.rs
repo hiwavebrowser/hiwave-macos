@@ -124,7 +124,7 @@ fn a_css_background_image_is_fetched() {
 
     let at = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
     assert!(
-        engine.lctx.image_manager.is_cached(&at("/shown.png")),
+        engine.is_image_cached(&at("/shown.png")),
         "the background image is in the cache paint reads"
     );
     assert!(!engine.is_image_cached(&at("/tracker.png")));
@@ -291,7 +291,7 @@ div { width: 50px; height: 20px; background: url(/bg.jpg) no-repeat; }
         );
         let at = Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
         assert!(
-            engine.lctx.image_manager.is_cached(&at),
+            engine.is_image_cached(&at),
             "{path} decodes: the server sent a format the request asked for"
         );
     }

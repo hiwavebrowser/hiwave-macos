@@ -820,6 +820,15 @@ impl ResourceLoader {
         self.fetch_limited(request, None).await
     }
 
+    /// Whether the request filter lets `request` through now: for a caller that would answer it from a store of
+    /// its own. `false` when the filter is being changed.
+    pub fn permits(&self, request: &Request) -> bool {
+        let Some(filter) = &self.interceptor else { return true };
+        let Ok(filter) = filter.try_read() else { return false };
+        filter.permits_origin(&request.url)
+            && !matches!(filter.decide(request), InterceptAction::Block | InterceptAction::BlockedBy(_))
+    }
+
     /// [`fetch`](Self::fetch), refusing a response body larger than `max_body` bytes
     /// (after decoding) with [`rustkit_http::HttpError::BodyTooLarge`]: for a caller
     /// that must not hold an unbounded body (media, whose server may ignore `Range`).
@@ -2545,6 +2554,17 @@ mod cache_partition_tests {
         loader.fetch(get()).await.unwrap();
         let small = loader.client.clone().with_max_body(2);
         assert!(loader.fetch_with(get(), &small, true).await.is_err());
+    }
+
+    #[test]
+    fn a_loader_says_what_its_filter_lets_through() {
+        let asks = |url: &str| Request::get(Url::parse(url).unwrap());
+        let mut filter = RequestInterceptor::new();
+        filter.block(crate::intercept::UrlPattern::prefix("http://refused.test/"));
+        let loader = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(filter)).unwrap();
+        assert!(loader.permits(&asks("http://taken.test/a.png")));
+        assert!(!loader.permits(&asks("http://refused.test/a.png")));
+        assert!(ResourceLoader::new(LoaderConfig::default()).unwrap().permits(&asks("http://refused.test/a.png")));
     }
 }
 

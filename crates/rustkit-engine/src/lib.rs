@@ -317,6 +317,7 @@ use presenter::Presenter;
 use relayout_cause::{time_stage, PendingCauses, Stage};
 mod shadow_tree;
 mod canvas_paint;
+mod page_images;
 #[cfg(test)]
 #[path = "tests/canvas_frame_cost_tests.rs"]
 mod canvas_frame_cost_tests;
@@ -366,6 +367,9 @@ mod window_error_event_tests;
 #[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
+#[cfg(test)]
+#[path = "tests/page_images_tests.rs"]
+mod page_images_tests;
 #[cfg(test)]
 #[path = "tests/frame_stage_timer_tests.rs"]
 mod frame_stage_timer_tests;
@@ -4916,7 +4920,7 @@ impl Engine {
 
     /// Load an image from a URL.
     pub async fn load_image(&self, view_id: EngineViewId, url: Url) -> Result<(), EngineError> {
-        let image_manager = self.lctx.image_manager.clone();
+        let image_manager = self.images_of(view_id).manager.clone();
         let event_tx = self.event_tx.clone();
         let referrer = self.subresource_referrer(view_id);
 
@@ -4967,19 +4971,7 @@ impl Engine {
         self.lctx.image_manager.preload(url);
     }
 
-    /// Check if an image is cached.
-    pub fn is_image_cached(&self, url: &Url) -> bool {
-        self.lctx.image_manager.is_cached(url)
-    }
-
-    /// Get a cached image's dimensions.
-    pub fn get_image_dimensions(&self, url: &Url) -> Option<(u32, u32)> {
-        self.lctx.image_manager
-            .get_cached(url)
-            .map(|img| (img.natural_width, img.natural_height))
-    }
-
-    /// Get the image manager for direct access.
+    /// The decode threads' manager. It holds no page's images: [`Self::is_image_cached`] asks those.
     pub fn image_manager(&self) -> Arc<ImageManager> {
         self.lctx.image_manager.clone()
     }
@@ -5011,11 +5003,6 @@ impl Engine {
         if let Some(limit) = self.host_reentry_override {
             runtime.set_host_reentry_limit(limit);
         }
-    }
-
-    /// Clear the image cache.
-    pub fn clear_image_cache(&self) {
-        self.lctx.image_manager.clear_cache();
     }
 }
 

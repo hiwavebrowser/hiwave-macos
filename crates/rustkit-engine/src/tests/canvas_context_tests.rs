@@ -590,7 +590,7 @@ fn canvas_origin_checks_follow_redirects_like_chrome() {
             failures.push(format!("{name}: ours {ours:?}, Chrome {chrome:?}"));
         }
         let at = |path: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
-        let hops = engine.lctx.image_manager.response_urls(&at("/to-same"));
+        let hops = engine.images_of(id).manager.response_urls(&at("/to-same"));
         if hops != vec![at("/to-same"), at("/img.png")] {
             failures.push(format!("{name}: response URLs {hops:?}"));
         }

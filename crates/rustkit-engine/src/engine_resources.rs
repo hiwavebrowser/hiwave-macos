@@ -1103,6 +1103,7 @@ impl Engine {
         }
         // An `<img>` showing a loaded image it has not heard `load` for
         // (E54): events are due. One that has heard costs a map lookup.
+        let page = self.images_of(id);
         {
             let mut loaded = view.lay.loaded_images.borrow_mut();
             if !loaded.due {
@@ -1110,7 +1111,7 @@ impl Engine {
                 loaded.due = elements.iter().any(|(node, _, url)| {
                     loaded.heard.get(node) != Some(&layout_ctx::LoadedImages::key(url.as_str()))
                         && !failed.urls.contains(url.as_str())
-                        && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
+                        && (page.holds(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
                 });
             }
         }
@@ -1168,14 +1169,12 @@ impl Engine {
             view.images_attempted.extend(discovered);
         }
 
-        let image_manager = self.lctx.image_manager.clone();
-
         let mut pending = Vec::new();
         let mut svg_urls = Vec::new();
         let mut loaded = 0;
         let mut requested = std::collections::HashSet::new();
         for (_src, url) in images {
-            if image_manager.is_cached(&url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()) {
+            if page.holds(&url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()) {
                 debug!(%url, "Image already cached");
                 // The layout that found a script-added image already drew
                 // it from the cache; it is not a reason to lay out again.
@@ -1245,7 +1244,7 @@ impl Engine {
             start_by: now + budget * IMAGE_PASS_START_BUDGETS,
             referrer: self.subresource_referrer(id),
             loader: self.loader.clone(),
-            image_manager,
+            image_manager: page.manager.clone(),
             nav: self.decode_nav(id),
             inspector,
             initiator: if only_new { "script" } else { "parser" },
@@ -1748,13 +1747,7 @@ impl Engine {
                 view.lay.loaded_images.borrow_mut().due = true;
             }
         }
-        if let Ok(mut svgs) = self.lctx.canvas_svgs.lock() {
-            svgs.extend(fetched.svgs.iter().map(|(k, v)| (k.clone(), std::sync::Arc::new(v.clone()))));
-        }
-        if !fetched.svgs.is_empty() {
-            self.lctx.svg_images.set(self.lctx.svg_images.get() + 1);
-        }
-        self.lctx.svg_cache.borrow_mut().extend(fetched.svgs);
+        self.images_of(id).keep_svgs(fetched.svgs);
         if !fetched.gave_up.is_empty() {
             // Not failures: the elements keep what they paint and hear no
             // event; only a `decode()` waiting on them is settled (E54 R1).
@@ -1941,16 +1934,18 @@ impl Engine {
 
     /// An image's own size once it is in: the decoded raster, or an SVG's
     /// width and height. `None` while it is not loaded.
-    pub(crate) fn loaded_image_size(&self, url: &Url) -> Option<(u32, u32)> {
-        if let Some(image) = self.lctx.image_manager.get_cached(url) {
+    pub(crate) fn loaded_image_size(&self, id: EngineViewId, url: &Url) -> Option<(u32, u32)> {
+        let page = self.images_of(id);
+        if let Some(image) = page.manager.get_cached(url) {
             return Some((image.natural_width as u32, image.natural_height as u32));
         }
-        if let Some(svg) = self.lctx.svg_cache.borrow().get(url.as_str()) {
+        let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+        if let Some(svg) = shared.get(url.as_str()).or_else(|| fetched.get(url.as_str())) {
             let (width, height) = svg.get_size(300.0, 150.0);
             return Some((width.round() as u32, height.round() as u32));
         }
         if url.scheme() == "data" {
-            let image = self.lctx.image_manager.load_blocking(url.clone()).ok()?;
+            let image = page.manager.load_blocking(url.clone()).ok()?;
             return Some((image.natural_width as u32, image.natural_height as u32));
         }
         None
@@ -2038,7 +2033,7 @@ impl Engine {
                 }
             } else if loaded.heard.get(&node) == Some(&layout_ctx::LoadedImages::key(&name)) {
                 still_loaded.insert(node);
-            } else if let Some((width, height)) = self.loaded_image_size(&url) {
+            } else if let Some((width, height)) = self.loaded_image_size(id, &url) {
                 // IMG1: `naturalWidth`/`naturalHeight` are the density-
                 // corrected size (HTML §4.8.4.4): a 400px image picked for
                 // a 150px slot is 150 wide, a `2x` one half its pixels.
@@ -2318,7 +2313,7 @@ impl Engine {
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
         let rules = self.view_font_face_rules(id);
         let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        let local_fonts = self.load_local_web_fonts_from(base, &rules);
+        let local_fonts = self.load_local_web_fonts_from(&self.font_site(id), base, &rules);
         let Some(remote_fonts) =
             nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
         else {
