@@ -987,6 +987,8 @@ const MATH_AND_BOOLEAN: &[&str] = &[
     // Math: the newer ones.
     "var vs = [0, -0, 1, -1, 1.5, 0.1, 1.0009765625, 1.00048828125, 1.000732421875, 1.00146484375, 65504, 65519.99, 65520, 65536, -65520, 1e-8, 5.960464477539063e-8, 2.9802322387695312e-8, 2.980232238769532e-8, 8.940696716308594e-8, 6.103515625e-5, 6.097555160522461e-5, 1e300, 5e-324, Infinity, -Infinity, NaN, 3.141592653589793, -1.1, 1337.1337]; var r = []; for (var i = 0; i < vs.length; i++) { var v = Math.f16round(vs[i]); r.push(1 / v === -Infinity ? '-0' : v); } print(r.join(' '), Math.f16round.length, Math.f16round.name, Math.f16round(), Math.f16round('1.5'));",
     "var x = Math.random(), y = Math.random(), n = 0; for (var i = 0; i < 2000; i++) { var z = Math.random(); if (!(z >= 0 && z < 1)) n++; } print(typeof x, x >= 0 && x < 1, x !== y, n, Math.random.length, Math.random.name);",
+    // Half-precision numbers too small to be normal, which all round by one step.
+    "var p = Math.pow; var lo = p(2, -15); print(Math.f16round(lo + p(2, -25) + p(2, -27)) === lo + p(2, -24), Math.f16round(lo + p(2, -25)) === lo, Math.f16round(lo + 3 * p(2, -25)) === lo + p(2, -23), Math.f16round(p(2, -14) - p(2, -26)) === p(2, -14), Math.f16round(lo * 1.3) / p(2, -24), Math.f16round(p(2, -16) * 1.7) / p(2, -24), Math.f16round(p(2, -14) * 1.0003) / p(2, -24));",
 ];
 
 #[test]
