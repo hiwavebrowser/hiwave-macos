@@ -435,6 +435,42 @@
    "chrome": ""
   },
   {
+   "name": "width: round(down, calc(100% / 3), 1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(down, calc(100% / 3), 1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc((100% - 20px) / 3)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc((100% - 20px) / 3)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(down, calc(100% / 6), 1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(down, calc(100% / 6), 1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc((100% - 20px) / 6)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc((100% - 20px) / 6)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: round(down, calc(100% / 7), 1px)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:round(down, calc(100% / 7), 1px)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
+   "name": "width: calc((100% - 20px) / 7)",
+   "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;width:77px;width:calc((100% - 20px) / 7)}</style><body><div id=p><div id=t></div></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('width')",
+   "chrome": ""
+  },
+  {
    "name": "font-size: calc(10px*pow(2,2))",
    "html": "<!doctype html><style>body{margin:0;width:200px}#p{width:200px;height:100px;font-size:10px}#t{font-size:10px;font-size:11px;font-size:calc(10px*pow(2,2))}</style><body><div id=p><div id=t></div></div></body>",
    "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-size')",
