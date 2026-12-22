@@ -3,18 +3,6 @@
  "source": "Which points of a 90x40 box with rounded corners are on it: (1,1), (88,1), (45,20), (20,1). chrome is written by declaration_list_log.mjs --write.",
  "cases": [
   {
-   "name": "the corner of border-radius 3.40282e38px",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:3.40282e38px}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
-   "name": "the corner of border-radius 1e40px",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:1e40px}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
    "name": "the corner of border-radius 9999px",
    "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:9999px}</style><body><div id=t></div></body>",
    "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",

@@ -546,17 +546,12 @@ impl DisplayList {
 
     /// A list to ask for a box's corners outside of painting.
     pub(crate) fn for_hit_test() -> Self {
-        DisplayList { root_font_size: rustkit_css::root_font_px(), depth: 1, ..DisplayList::new() }
+        DisplayList { root_font_size: rustkit_css::root_font_px(), ..DisplayList::new() }
     }
 
     /// Whether the point is inside the box's border box, corners rounded.
     pub(crate) fn rounded_border_contains(&self, layout_box: &LayoutBox, x: f32, y: f32) -> bool {
         rounded_rect_contains(layout_box.dimensions.border_box(), &self.border_radius_px(layout_box), x, y)
-    }
-
-    /// Whether the point is inside what the box's `overflow` clips to.
-    pub(crate) fn overflow_clip_contains(&self, layout_box: &LayoutBox, x: f32, y: f32) -> bool {
-        self.overflow_clip(layout_box).is_none_or(|(rect, radius)| rounded_rect_contains(rect, &radius, x, y))
     }
 
     /// The clip a `clip-path` basic shape puts on the box and everything it

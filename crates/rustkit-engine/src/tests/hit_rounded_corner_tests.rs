@@ -34,19 +34,15 @@ fn under(engine: &mut Engine, view: EngineViewId, points: &str) -> String {
         .expect("script")
 }
 
-/// What a rounded box with `overflow: hidden` clips away is not hit; without
-/// the clip, a child that fills the corner is.
+/// A child that fills the corner is hit there. Under a rounded
+/// `overflow: hidden` too: Chromium hits a positioned child in the corner it
+/// does not paint (`lifted_clip_tests`), so the clip is left square.
 #[test]
-fn a_child_in_the_corner_is_hit_only_where_it_shows() {
-    let page = |css: &str| {
-        format!(
-            "<!doctype html><style>body{{margin:0}}#p{{width:100px;height:100px;border-radius:50%;{css}}}\
-             #c{{height:100px}}</style><body id=b><div id=p><div id=c></div></div>"
-        )
-    };
-    let (mut engine, view) = load(&page("overflow:hidden"));
-    assert_eq!(under(&mut engine, view, "[[3,3],[97,97],[50,50],[50,2]]"), "String(\"b b c c\")");
-    let (mut engine, view) = load(&page(""));
+fn a_child_that_fills_the_corner_is_hit_there() {
+    let (mut engine, view) = load(
+        "<!doctype html><style>body{margin:0}#p{width:100px;height:100px;border-radius:50%}\
+         #c{height:100px}</style><body id=b><div id=p><div id=c></div></div>",
+    );
     assert_eq!(under(&mut engine, view, "[[3,3],[50,50]]"), "String(\"c c\")");
 }
 

@@ -630,13 +630,6 @@ impl LayoutBox {
             && (!self.has_rounded_corner() || DisplayList::for_hit_test().rounded_border_contains(self, x, y))
     }
 
-    /// Whether the point is where this box's `overflow` lets its content
-    /// show: the padding box, with the corners the painter clips it to.
-    fn overflow_edge_contains(&self, x: f32, y: f32) -> bool {
-        self.dimensions.padding_box().contains(x, y)
-            && (!self.has_rounded_corner() || DisplayList::for_hit_test().overflow_clip_contains(self, x, y))
-    }
-
     /// The fixed boxes under this one that the scroll does not move (the
     /// ones `hit_test_held_fixed` tests), in tree order, each as the child
     /// indices that lead to it from here. The engine asks once per layout
@@ -891,7 +884,7 @@ impl LayoutBox {
             return None;
         }
         let flow_clipped =
-            clipped.0 || (self.clips_hit_overflow() && !self.overflow_edge_contains(x, y));
+            clipped.0 || (self.clips_hit_overflow() && !self.dimensions.padding_box().contains(x, y));
         let absolute_clipped = if self.holds_absolute_boxes() { flow_clipped } else { clipped.1 };
         // Fixed boxes are clipped as their containing block is: the viewport (nothing), or the nearest box
         // that holds fixed boxes (a transform, a filter, ...), with the clips above it.
