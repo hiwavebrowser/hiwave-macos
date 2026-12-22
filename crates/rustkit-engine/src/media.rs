@@ -2176,6 +2176,13 @@ impl MediaElements {
         self.enforce_autoplay();
     }
 
+    /// VIEW-PER-TAB VT2: an element is playing with its sound on (the page is audible).
+    pub(crate) fn audible(&self) -> bool {
+        self.elements
+            .values()
+            .any(|e| !e.state.paused && !e.muted() && e.play.volume.unwrap_or(1.0) > 0.0)
+    }
+
     /// The autoplay policy, held by the engine (desktop Chrome's: muted, or a sticky
     /// user activation): any element playing audibly without either is paused. Runs
     /// after script's calls and after each sync, so no path (a muted attribute, a

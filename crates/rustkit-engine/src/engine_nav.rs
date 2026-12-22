@@ -944,6 +944,10 @@ impl Engine {
             if self.views.get(&id).is_some_and(|view| view.page_hidden) {
                 let _ = bindings.set_page_hidden(true, false);
             }
+            // New bindings have heard no sound yet.
+            if let Some(view) = self.views.get_mut(&id) {
+                view.page_audible = false;
+            }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.
             if self.config.user_agent != identity::user_agent() {
@@ -1502,6 +1506,10 @@ impl Engine {
             // VT2: a document made while its tab is hidden is hidden from its first script.
             if self.views.get(&id).is_some_and(|view| view.page_hidden) {
                 let _ = bindings.set_page_hidden(true, false);
+            }
+            // New bindings have heard no sound yet.
+            if let Some(view) = self.views.get_mut(&id) {
+                view.page_audible = false;
             }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.

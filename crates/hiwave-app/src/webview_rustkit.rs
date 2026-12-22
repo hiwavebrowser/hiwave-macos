@@ -1149,11 +1149,18 @@ impl RustKitView {
         if !self.is_open() {
             return;
         }
+        // Chrome 148 (hidden_tab_cft148.json): hidden, `blur` then `visibilitychange`; shown,
+        // `visibilitychange` then `focus`.
+        if !shown {
+            self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: false }));
+        }
         if *self.visible.borrow() != shown {
             *self.visible.borrow_mut() = shown;
             self.submit_queued(PageCmd::SetVisible { visible: shown });
         }
-        self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+        if shown {
+            self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: true }));
+        }
     }
 
     /// [`Self::submit`] that never drops: an inline page busy with a load

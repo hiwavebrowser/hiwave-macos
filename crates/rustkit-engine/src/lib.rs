@@ -2406,6 +2406,8 @@ struct ViewState {
     /// VIEW-PER-TAB VT2: the view's tab is behind another one, or its window is minimised
     /// (`PageCmd::SetVisible`): `document.hidden`, and every new document starts so.
     page_hidden: bool,
+    /// VT2: what the page's bindings last heard of its sound (`set_page_audible`).
+    page_audible: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
@@ -4377,6 +4379,7 @@ impl Engine {
             view_focused: false,
             view_blurred: false,
             page_hidden: false,
+            page_audible: false,
             headless_bounds,
             pending_resize: None,
             announced_viewport: None,

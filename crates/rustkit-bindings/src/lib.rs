@@ -636,7 +636,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageHidden", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "now", "observersTick", "pageAudible", "pageHidden", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -1363,8 +1363,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // VT2: a hidden page (its tab behind another, its window minimised) wakes once per
         // HIDDEN_WAKE_MS of its clock, on aligned boundaries, as Chrome's hidden pages do; between
         // wakes a turn runs nothing and the clock moves on. No animation frame runs while hidden:
-        // the callbacks wait for the first turn after the page is shown.
-        var hidden = __rk.pageHidden === true;
+        // the callbacks wait for the first turn after the page is shown. A hidden page playing
+        // sound keeps its timers at full rate (hidden_tab_cft148.json, "audible").
+        var hidden = __rk.pageHidden === true && __rk.pageAudible !== true;
         if (hidden) {
             var wakeAt = floorOf(target / HIDDEN_WAKE_MS);
             if (wakeAt === Q.hiddenWake) {
@@ -1559,7 +1560,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         }
         if (due < 0) return -1;
         var wait = due > Q.now ? due - Q.now : 0;
-        if (__rk.pageHidden === true) {
+        if (__rk.pageHidden === true && __rk.pageAudible !== true) {
             var next = (floorOf(Q.now / HIDDEN_WAKE_MS) + 1) * HIDDEN_WAKE_MS - Q.now;
             if (wait < next) wait = next;
         }
@@ -4878,6 +4879,15 @@ impl DomBindings {
              __rk.trust(e); __rk.dispatchTo(document, e); return true; }})()"
         ))?;
         Ok(matches!(changed, JsValue::Boolean(true)))
+    }
+
+    /// VIEW-PER-TAB VT2: the page is playing sound. A hidden page's timers then run at full rate,
+    /// as Chrome's do; its animation frames stay held.
+    pub fn set_page_audible(&self, audible: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageAudible = {audible};"))?;
+        Ok(())
     }
 
     /// The view lost or regained the system focus: `document.hasFocus()`
