@@ -172,3 +172,65 @@ fn without_a_selector_matcher_a_fragment_s_frames_are_still_found_through_the_pa
     assert_eq!(frames_asked(put, true), 1);
     assert_eq!(frames_asked(put, false), 1);
 }
+
+const PROBE: &[(&str, &str, &str)] = &[
+    ("createElement", "x = document.createElement('div')", ""),
+    ("createTextNode", "x = document.createTextNode('t')", ""),
+    ("appendChild", "f.appendChild(pool[i])", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))"),
+    ("insertBefore", "f.insertBefore(pool[i], null)", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))"),
+    ("append", "f.append(pool[i])", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))"),
+    ("remove", "pool[i].remove()", "var pool = []; for (var k = 0; k < 2000; k++) f.appendChild(pool[k] = document.createElement('div'))"),
+    ("parse+append in body", "document.body.appendChild(pool[i])", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))"),
+    ("setAttribute", "x.setAttribute('class', 'c')", "x = document.createElement('div')"),
+    ("getAttribute", "x.getAttribute('class')", "x = document.createElement('div')"),
+    ("className=", "x.className = 'c'", "x = document.createElement('div')"),
+    ("id", "x.id", "x = document.createElement('div')"),
+    ("classList.add", "x.classList.add('c')", "x = document.createElement('div')"),
+    ("style.color=", "x.style.color = 'red'", "x = document.createElement('div')"),
+    ("textContent=", "x.textContent = 'c'", "x = document.createElement('div')"),
+    ("innerHTML=", "x.innerHTML = '<b>c</b>'", "x = document.createElement('div')"),
+    ("firstChild", "x.firstChild", "x = document.createElement('div'); x.innerHTML = '<b>1</b>'; x.firstChild"),
+    ("parentNode", "x.firstChild.parentNode", "x = document.createElement('div'); x.innerHTML = '<b>1</b>'; x.firstChild"),
+    ("childNodes", "x.childNodes", "x = document.createElement('div'); x.innerHTML = '<b>1</b>'; x.childNodes"),
+    ("nodeType", "x.nodeType", "x = document.createElement('div')"),
+    ("ownerDocument", "x.ownerDocument", "x = document.createElement('div')"),
+    ("isConnected", "document.body.isConnected", ""),
+    ("querySelector", "document.querySelector('body')", ""),
+    ("getElementsByTagName", "document.getElementsByTagName('body')", ""),
+    ("matches", "x.matches('div')", "x = document.createElement('div')"),
+    ("cloneNode", "x.cloneNode(true)", "x = document.createElement('div')"),
+    ("getBoundingClientRect", "x.getBoundingClientRect()", "x = document.createElement('div')"),
+    ("input.value", "x.value", "x = document.createElement('input')"),
+    ("addEventListener", "pool[i].addEventListener('click', print)", "var print = function () {}, pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))"),
+];
+
+#[test]
+#[ignore]
+fn probe_child() {
+    for (name, body, setup) in PROBE {
+        let (ops, allocs, bytes) = per_call(body, setup);
+        println!("COST|{name}|{ops:.1}|{allocs:.1}|{bytes:.0}|{:.0}", best_ns(body, setup));
+    }
+}
+
+/// The fastest of 9 runs, ns a call.
+fn best_ns(body: &str, setup: &str) -> f64 {
+    (0..9).map(|_| {
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        b.enable_frames().unwrap();
+        b.set_selector_matcher(Rc::new(|node, sel, _| Some(node.tag_name() == Some(sel))));
+        b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+        b.evaluate(&format!("var f = document.createDocumentFragment(), x = null; {setup}; 'ok'")).unwrap();
+        let t = std::time::Instant::now();
+        b.evaluate(&format!("(function(){{ for (var i = 0; i < 2000; i++) {{ {body} }} return 'ok' }})()")).unwrap();
+        t.elapsed().as_nanos() as f64 / 2000.0
+    }).fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn probe_report() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "dom_insert_cost_tests::probe_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("RUSTKIT_WORK_COUNTERS", "1").output().unwrap();
+    panic!("PROBE {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
