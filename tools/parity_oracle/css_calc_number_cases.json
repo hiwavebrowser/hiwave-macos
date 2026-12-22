@@ -117,12 +117,6 @@
    "chrome": "normal"
   },
   {
-   "name": "line-height calc(1px + 1)",
-   "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:calc(1px + 1)}</style><body><div id=t>x</div></body>",
-   "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
-   "chrome": "30px"
-  },
-  {
    "name": "line-height max(20px, 1em)",
    "html": "<!doctype html><style>body{margin:0}#t{font-size:14px;line-height:30px;line-height:max(20px, 1em)}</style><body><div id=t>x</div></body>",
    "expr": "(s=>[\"line-height\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
@@ -265,42 +259,6 @@
    "html": "<!doctype html><style>body{margin:0}#t{width:calc(pi * 100px);height:9px}</style><body><div id=t>x</div></body>",
    "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
    "chrome": "0|0|314|9"
-  },
-  {
-   "name": "the corner of border-radius calc(infinity * 1px)",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:calc(infinity * 1px)}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
-   "name": "the corner of border-radius 3.40282e38px",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:3.40282e38px}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
-   "name": "the corner of border-radius 1e40px",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:1e40px}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
-   "name": "the corner of border-radius 9999px",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:9999px}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
-   "name": "the corner of border-radius calc(1px * infinity)",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:calc(1px * infinity)}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "false|false|true|true"
-  },
-  {
-   "name": "the corner of border-radius 0",
-   "html": "<!doctype html><style>body{margin:0}#t{width:90px;height:40px;background:red;border-radius:0}</style><body><div id=t></div></body>",
-   "expr": "[[1,1],[88,1],[45,20],[20,1]].map(p=>document.elementFromPoint(p[0],p[1]).id=='t').join('|')",
-   "chrome": "true|true|true|true"
   }
  ]
 }

@@ -6823,4 +6823,17 @@ mod windows_shadow_pins {
         let s = BoxShadow { color: Color::BLACK, ..Default::default() };
         assert!(!s.is_visible());
     }
+
+    /// Chromium 148 computes every one of these radii to 3.35544e+07px. An
+    /// infinite one was refused and `f32::MAX` overflowed at paint, so a pill
+    /// had square corners.
+    #[test]
+    fn lengths_hold_at_the_largest_one() {
+        for value in ["calc(infinity * 1px)", "calc(1px * INFINITY)", "3.40282e38px", "1e40px"] {
+            assert_eq!(parse_length(value), Some(Length::Px(MAX_LENGTH_PX)), "{value}");
+        }
+        assert_eq!(parse_length("calc(-infinity * 1px)"), Some(Length::Px(-MAX_LENGTH_PX)));
+        assert_eq!(parse_length("9999px"), Some(Length::Px(9999.0)));
+        assert_eq!(parse_length("infinity"), None);
+    }
 }

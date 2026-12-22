@@ -1736,7 +1736,9 @@ impl layout_ctx::LayoutCtx {
     /// number). A negative value is invalid; a negative `calc()` is 0.
     fn parse_line_height(&self, style: &ComputedStyle, value: &str) -> Option<rustkit_css::LineHeight> {
         use rustkit_css::LineHeight;
-        if value.eq_ignore_ascii_case("normal") {
+        let value = value.to_ascii_lowercase();
+        let value = value.as_str();
+        if value == "normal" {
             return Some(LineHeight::Normal);
         }
         let math = value.ends_with(')');
