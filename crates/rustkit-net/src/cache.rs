@@ -454,6 +454,10 @@ pub fn cache_eligibility(
     None
 }
 
+/// The longest a response is kept by its own word: what RFC 9111 §1.2.2 gives a delta-seconds value too large to
+/// hold. (Chromium 148 cuts it to its largest `TimeDelta`, net/http/http_response_headers.cc.)
+const MAX_AGE_LIMIT_SECS: u64 = 1 << 31;
+
 /// Parse Cache-Control header to determine TTL.
 pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
     let cc = headers.get("cache-control")?.to_str().ok()?;
@@ -467,8 +471,11 @@ pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
     for directive in cc.split(',') {
         let directive = directive.trim();
         if directive.starts_with("max-age=") {
-            if let Ok(secs) = directive[8..].parse::<u64>() {
-                return Some(Duration::from_secs(secs));
+            let age = &directive[8..];
+            if !age.is_empty() && age.bytes().all(|b| b.is_ascii_digit()) {
+                // More digits than a u64 holds is past the limit too.
+                let secs = age.parse::<u64>().unwrap_or(MAX_AGE_LIMIT_SECS);
+                return Some(Duration::from_secs(secs.min(MAX_AGE_LIMIT_SECS)));
             }
         }
     }
