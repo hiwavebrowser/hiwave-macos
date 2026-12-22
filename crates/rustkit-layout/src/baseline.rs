@@ -603,6 +603,29 @@ impl LayoutBox {
                 + border[2]
                 + self.dimensions.margin.bottom;
         }
+        // A text field: its line is centred in the content box, inside padding and border that
+        // `dimensions` does not carry (they are in the content rect). Without them a padded
+        // field's text sat its bottom padding and border below its label's (Chrome 148).
+        if let BoxType::FormControl(FormControlType::TextInput { input_type, .. }) = &self.box_type {
+            if !matches!(input_type.as_str(), "range" | "color") {
+                let st = &self.style;
+                let side = |declared: bool, l: &Length, ua: f32| {
+                    let px = match l {
+                        Length::Percent(_) | Length::Auto => 0.0,
+                        l => l.to_px(font_size, rustkit_css::root_font_px(), 0.0),
+                    };
+                    if declared || px > 0.0 { px } else { ua }
+                };
+                let top = side(st.padding_declared[0], &st.padding_top, 1.0)
+                    + side(st.border_declared[0], &st.border_top_width, 2.0);
+                let bottom = side(st.padding_declared[2], &st.padding_bottom, 1.0)
+                    + side(st.border_declared[2], &st.border_bottom_width, 2.0);
+                let normal = normal_line_height(st, font_size);
+                let line = if st.line_height_declared { line_height.max(normal) } else { normal };
+                let spare = (self.dimensions.content.height - top - bottom - line).max(0.0) / 2.0;
+                return line - blink_baseline_offset(line, ascent, descent) + spare + bottom + self.dimensions.margin.bottom;
+            }
+        }
         let half_leading = half_leading(line_height, ascent, descent);
         // A single-line control taller than its text line (author `height`)
         // centres the line in its content box, so half the spare height

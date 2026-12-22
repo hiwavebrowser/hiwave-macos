@@ -42,13 +42,13 @@
   },
   {
    "name": "base-empty",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><div id=e class=k></div></div></body></html>",
-   "chrome_boxes": "c:10:10:300:34 a:10:10:43:34 b:53:23:26:18 d:79:28:23:11 e:103:17:20:20"
+   "html": "<!doctype html><html><head><style>#a,#b,#d{width:50px}body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><div id=e class=k></div></div></body></html>",
+   "chrome_boxes": "c:10:10:300:34 a:10:10:50:34 b:60:23:50:18 d:110:28:50:11 e:160:17:20:20"
   },
   {
    "name": "base-img",
-   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><img id=e style='width:20px;height:40px' src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"40\"/>'></div></body></html>",
-   "chrome_boxes": "c:10:10:300:47 a:10:23:43:34 b:53:36:26:18 d:79:41:23:11 e:103:10:20:40"
+   "html": "<!doctype html><html><head><style>#a,#b,#d{width:50px}body{margin:0;font:16px Arial}#c{display:flex;width:300px;margin:10px}.k{width:20px;height:20px}#c{align-items:baseline}</style></head><body><div id=c><div id=a style='font-size:30px'>Big</div><div id=b>text</div><div id=d style='font-size:10px'>small</div><img id=e style='width:20px;height:40px' src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"40\"/>'></div></body></html>",
+   "chrome_boxes": "c:10:10:300:47 a:10:23:50:34 b:60:36:50:18 d:110:41:50:11 e:160:10:20:40"
   },
   {
    "name": "base-controls",

@@ -2751,7 +2751,8 @@ fn calculate_cross_sizes(
         // Items with explicit height/width should NOT be stretched
         if item.stretches(align_items) && !item.has_explicit_cross_size {
             // Determine the stretch target based on container cross size
-            let stretch_target = if has_definite_cross_size {
+            // (each line of a wrapping container has its own height).
+            let stretch_target = if has_definite_cross_size && single_line {
                 // Container has definite height - stretch to fill container
                 container_cross - item.cross_margin_start - item.cross_margin_end
             } else {
