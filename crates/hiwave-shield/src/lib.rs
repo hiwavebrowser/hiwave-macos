@@ -3,6 +3,7 @@
 //! Uses Brave's adblock-rust engine for high-performance ad and tracker blocking.
 
 pub mod filter_lists;
+pub mod site_exceptions;
 
 use adblock::lists::ParseOptions;
 use adblock::Engine;
@@ -12,6 +13,7 @@ use url::Url;
 use hiwave_core::HiWaveResult;
 
 pub use filter_lists::{FilterListManager, FilterListSource, FILTER_LISTS};
+pub use site_exceptions::{site_of_input, site_of_url, SiteExceptions};
 
 /// Which list, and which of its rules, blocked a request (dev-tools T2).
 #[derive(Debug, Clone, PartialEq, Eq)]

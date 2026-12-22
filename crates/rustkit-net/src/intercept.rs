@@ -35,6 +35,10 @@ pub struct BlockReason {
 pub trait InterceptHandler: Send + Sync {
     /// Called for each request. Return the action to take.
     fn intercept(&self, request: &Request) -> InterceptAction;
+
+    /// The view's top-level document is now `url` (after redirects). The shield keys its per-site
+    /// exceptions on it: a subresource's referrer can be an iframe, not the page.
+    fn top_level_committed(&self, _url: &Url) {}
 }
 
 /// URL pattern for matching.
@@ -207,6 +211,13 @@ impl RequestInterceptor {
             action: RuleAction::Redirect(target.to_string()),
             priority: 5,
         });
+    }
+
+    /// Tell every handler the view's top-level document is now `url`.
+    pub fn top_level_committed(&self, url: &Url) {
+        for handler in &self.handlers {
+            handler.top_level_committed(url);
+        }
     }
 
     /// Intercept a request.

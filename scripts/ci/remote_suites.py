@@ -7,8 +7,8 @@
 
 Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure. 2: no result for something.
 3: started and not waited for (--no-wait). Hosted runners are shared with the PR checks: a new run cancels your
-branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while more
-than 25 runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
+branch's older queued run of the same suites, a branch has at most two runs queued, nothing starts while
+a PR check waits for an ubuntu runner or more than 10 suite runs are queued, and a suite on macOS needs --mac-reason. Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
 """
 import argparse
 import hashlib
@@ -51,7 +51,7 @@ UBUNTU_CANNOT_JUDGE = {"rustkit-layout": {
     "word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words",
 }}
 DRAWS = {"rustkit-engine", "parity-capture"}  # need a (software) GPU on ubuntu
-MAX_QUEUED, MAX_BRANCH_QUEUED = 25, 2
+MAX_QUEUED, MAX_BRANCH_QUEUED = 10, 2
 POLL_S = 120  # every worker shares one API quota (5,000 calls an hour)
 
 
@@ -132,17 +132,21 @@ def runs_of(label, key=None):
 def wait_for_room(label, key):
     said = None
     while True:
-        queued = int(gh("api", "repos/%s/actions/runs?status=queued&per_page=1" % REPO, "--jq", ".total_count"))
+        # Baseline Audit runs on every ready PR's push and only on ubuntu, so one that is queued means PR checks wait
+        # for the runners a suite would take. Counting all queued runs would also count those that wait for a Mac.
+        audits, queued = (int(gh("api", "repos/%s/actions/workflows/%s/runs?status=queued&per_page=1" % (REPO, w), "--jq",
+                                 ".total_count")) for w in ("baseline-audit.yml", WORKFLOW))
         # develop is everybody's, and the run this one replaces does not count.
         mine = [] if label == "develop" else [r for r, same in runs_of(label, key) if not same]
-        why = ("%d runs are queued (limit %d)" % (queued, MAX_QUEUED) if queued > MAX_QUEUED else
+        why = ("PR checks are waiting for an ubuntu runner (%d queued)" % audits if audits else
+               "%d suite runs are queued (limit %d)" % (queued, MAX_QUEUED) if queued > MAX_QUEUED else
                "%s has %d runs queued (limit %d)" % (label, len(mine), MAX_BRANCH_QUEUED)
                if len(mine) >= MAX_BRANCH_QUEUED else None)
         if not why:
             return
-        if why.split(" (")[1:] != said:
+        if why != said:
             print("waiting to start: " + why, flush=True)
-            said = why.split(" (")[1:]
+            said = why
         time.sleep(POLL_S + random.uniform(0, 60))
 
 
