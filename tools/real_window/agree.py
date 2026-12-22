@@ -195,6 +195,32 @@ def judge(rows: list, typed: bool, limit_ms: float = LIMIT_MS) -> dict:
     return out
 
 
+# Nothing but this machine can be reached (the rule nightly_sites.py uses): a recorded page is clicked and typed on, and
+# the live site must never be.
+OFFLINE = ["/usr/bin/sandbox-exec", "-p", '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
+           '(allow network-outbound (remote ip "localhost:*"))']
+
+
+def honours_replay(binary: pathlib.Path) -> bool:
+    """Whether this app reads HIWAVE_REPLAY_PROXY: only a `test-hooks` build does, and any other loads the live site."""
+    return b"HIWAVE_REPLAY_PROXY" in pathlib.Path(binary).read_bytes()
+
+
+class OfflineApp(driver.App):
+    """HiWave on a recording: refused without the replay reader, and cut off from the network."""
+
+    def start(self):
+        if not self.env.get("HIWAVE_REPLAY_PROXY") or not honours_replay(self.binary):
+            raise SystemExit("%s does not read HIWAVE_REPLAY_PROXY (built without test-hooks): not run, it would load the "
+                             "live site" % self.binary)
+        env = dict(driver.os.environ, HOME=str(self.profile), HIWAVE_TEST_HOOKS="1", HIWAVE_TEST_SIDEBAR="open")
+        env.update(self.env)
+        self.log = open(self.log_path, "wb")
+        self.proc = subprocess.Popen([*OFFLINE, str(self.binary)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
+                                     cwd=str(self.profile))
+        return self
+
+
 class Chrome(driver.App):
     """The pinned Chrome in a real window, on a profile of its own; no keychain, no first-run or sign-in window."""
 
@@ -207,7 +233,8 @@ class Chrome(driver.App):
                 "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication",
                 "--window-size=1280,832", "--window-position=200,80"]
         argv += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors",
-                 "--proxy-bypass-list=<-loopback>"] if self.env.get("PROXY") else []
+                 "--proxy-bypass-list=<-loopback>", "--disable-quic",
+                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] if self.env.get("PROXY") else []
         self.proc = subprocess.Popen(argv + [self.env["URL"]], stdout=self.log, stderr=subprocess.STDOUT)
         return self
 
@@ -243,7 +270,8 @@ class Agree(driver.Driver):
             shutil.copytree(seed, profile, symlinks=True)
             state = json.loads(self.template)
             driver.set_tab_urls(state, url)
-            app = driver.App(self.binary, profile, self.out / (c + ".app.log"), env)
+            kind = OfflineApp if "HIWAVE_REPLAY_PROXY" in (env or {}) else driver.App
+            app = kind(self.binary, profile, self.out / (c + ".app.log"), env)
             app.state_file.write_text(json.dumps(state))
             self.app = app.start()
         end = time.time() + 25

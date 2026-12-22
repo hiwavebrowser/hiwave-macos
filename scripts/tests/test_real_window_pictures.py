@@ -50,6 +50,19 @@ class Agreement(unittest.TestCase):
         self.assertEqual(agree.address_in([big, line]), "bravo")
 
 
+class NeverLive(unittest.TestCase):
+    def test_an_app_that_ignores_the_recording_is_refused_before_it_starts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for body, env in ((b"no hooks here", {"HIWAVE_REPLAY_PROXY": "http://127.0.0.1:1"}), (b"HIWAVE_REPLAY_PROXY", {})):
+                binary = Path(d) / "hiwave"
+                binary.write_bytes(body)
+                app = agree.OfflineApp(binary, Path(d), Path(d) / "log", env)
+                with self.assertRaises(SystemExit):
+                    app.start()
+                self.assertIsNone(app.proc)
+
+
 @unittest.skipIf(Image is None, "Pillow or numpy is not installed")
 class Compare(unittest.TestCase):
     W, H = 800, 600
