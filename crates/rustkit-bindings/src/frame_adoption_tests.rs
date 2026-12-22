@@ -159,6 +159,19 @@ fn a_refused_move_changes_nothing() {
     assert_eq!(got, "NotFoundError HierarchyRequestError HierarchyRequestError TypeError true true true 0");
 }
 
+/// A page may have closed or frozen the object: the move writes nothing on it.
+#[test]
+fn a_frozen_node_moves_both_ways() {
+    let (parent, _child) = tree(PAGE, FRAME);
+    let got = text(parent.evaluate(
+        "var d = f.contentDocument, n = Object.freeze(d.getElementById('n')), e = Object.preventExtensions(document.createElement('i')), L = []; \
+         document.body.appendChild(n); n.className = 'z'; L.push(n.ownerDocument === document, document.querySelector('.z') === n); \
+         d.body.appendChild(n); d.body.appendChild(e); e.title = 't'; \
+         L.push(n.ownerDocument === d, d.getElementById('n') === n, e.ownerDocument === d, d.body.lastChild === e, e.title); L.join(' ')",
+    ));
+    assert_eq!(got, "true true true true true true t");
+}
+
 /// What the later slices are for is refused before anything changes, whichever call asks and wherever in the
 /// subtree it is. (docs/design/FRAME_ADOPTION.md, "Failing cleanly".)
 #[test]
