@@ -402,22 +402,22 @@ fn parse_one(component: &Component, v: &str, ctx: &ComputeContext) -> Option<Typ
                 LengthPercentage::Calc { percent, px }
             })
         }
-        Component::Number => Typed::Number(v.parse::<f32>().ok().filter(|n| n.is_finite())?),
+        Component::Number => Typed::Number(v.parse::<f32>().ok().filter(|n| n.is_finite()).or_else(|| crate::math::number(v))?),
         Component::Integer => {
+            if let Some(n) = crate::math::integer(v) {
+                return Some(Typed::Integer(n as f32));
+            }
             if v.contains('.') || v.contains('e') || v.contains('E') {
                 return None;
             }
             Typed::Integer(v.parse::<i64>().ok()? as f32)
         }
-        Component::Percentage => Typed::Percentage(
-            v.strip_suffix('%')?
-                .trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|n| n.is_finite())?,
-        ),
-        Component::Angle => Typed::Angle(parse_angle(v)?),
-        Component::Time => Typed::Time(parse_time(v)?),
+        Component::Percentage => match crate::math::evaluate(v) {
+            Some(crate::math::Value::Length(Length::Percent(p))) if p.is_finite() => Typed::Percentage(p),
+            _ => Typed::Percentage(v.strip_suffix('%')?.trim().parse::<f32>().ok().filter(|n| n.is_finite())?),
+        },
+        Component::Angle => Typed::Angle(parse_angle(v).or_else(|| crate::math::degrees(v))?),
+        Component::Time => Typed::Time(parse_time(v).or_else(|| crate::math::seconds(v))?),
         Component::CustomIdent => {
             if !is_ident(v)
                 || matches!(

@@ -407,9 +407,10 @@ impl layout_ctx::LayoutCtx {
                         550..=749 => 400,
                         _ => 700,
                     }),
-                    _ => value.parse::<f32>().ok().and_then(|n| {
-                        (1.0..=1000.0).contains(&n).then_some(n.round() as u16)
-                    }),
+                    _ => rustkit_css::parse_number_from(value, 1.0)
+                        .map(|n| if value.ends_with(')') { n.min(1000.0) } else { n })
+                        .filter(|n| *n <= 1000.0)
+                        .map(|n| n.round() as u16),
                 };
                 if let Some(w) = resolved {
                     style.font_weight = rustkit_css::FontWeight(w);
@@ -659,12 +660,12 @@ impl layout_ctx::LayoutCtx {
             }
             // Flexbox properties
             "flex-grow" => {
-                if let Ok(grow) = value.parse::<f32>() {
+                if let Some(grow) = rustkit_css::parse_number_from(value, 0.0) {
                     style.flex_grow = grow;
                 }
             }
             "flex-shrink" => {
-                if let Ok(shrink) = value.parse::<f32>() {
+                if let Some(shrink) = rustkit_css::parse_number_from(value, 0.0) {
                     style.flex_shrink = shrink;
                 }
             }
@@ -842,13 +843,14 @@ impl layout_ctx::LayoutCtx {
             "column-count" => match value.trim() {
                 "auto" => style.column_count = None,
                 v => {
-                    if let Some(n) = v.parse::<u32>().ok().filter(|n| *n >= 1) {
+                    let n = v.parse::<u32>().ok().filter(|n| *n >= 1);
+                    if let Some(n) = n.or_else(|| rustkit_css::math::integer(v).map(|n| n.max(1) as u32)) {
                         style.column_count = Some(n);
                     }
                 }
             },
             "order" => {
-                if let Ok(order) = value.parse::<i32>() {
+                if let Some(order) = rustkit_css::parse_integer_value(value) {
                     style.order = order;
                 }
             }
@@ -874,19 +876,20 @@ impl layout_ctx::LayoutCtx {
                 } else {
                     (false, value)
                 };
-                let (w, h) = match ratio_text.split_once('/') {
-                    Some((w, h)) => (w.trim().parse::<f32>(), h.trim().parse::<f32>()),
-                    None => (ratio_text.parse::<f32>(), Ok(1.0)),
+                let part = |n: &str| rustkit_css::parse_number_from(n, 0.0);
+                // `calc(1 / 2)` has a slash of its own.
+                let (w, h) = match split_grid_slashes(ratio_text).as_slice() {
+                    [w, h] => (part(w), part(h)),
+                    [w] => (part(w), Some(1.0)),
+                    _ => (None, None),
                 };
                 if value == "auto" {
                     style.aspect_ratio = None;
                     style.aspect_ratio_auto = false;
-                } else if let (Ok(w), Ok(h)) = (w, h) {
-                    if w >= 0.0 && h >= 0.0 {
-                        let ratio = w / h;
-                        style.aspect_ratio = (ratio.is_finite() && ratio > 0.0).then_some(ratio);
-                        style.aspect_ratio_auto = has_auto;
-                    }
+                } else if let (Some(w), Some(h)) = (w, h) {
+                    let ratio = w / h;
+                    style.aspect_ratio = (ratio.is_finite() && ratio > 0.0).then_some(ratio);
+                    style.aspect_ratio_auto = has_auto;
                 }
             }
             "border-spacing" => {
@@ -1293,7 +1296,7 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "z-index" => {
-                if let Ok(z) = value.trim().parse::<i32>() {
+                if let Some(z) = rustkit_css::parse_integer_value(value) {
                     style.z_index = z;
                     style.z_index_declared = true;
                 } else if value.trim().eq_ignore_ascii_case("auto") {

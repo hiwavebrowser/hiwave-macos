@@ -102,6 +102,13 @@ pub fn filter_steps(value: &str, font_px: f32, root_px: f32) -> Option<Vec<Filte
 
 /// A `blur()` `<length>` in px: non-negative, no percentage; a bare `0`.
 fn blur_length(arg: &str, font_px: f32, root_px: f32) -> Option<f32> {
+    // A math function; one of a percentage or the viewport has nothing to
+    // resolve against here.
+    if arg.ends_with(')') {
+        let length = rustkit_css::parse_length(arg)?;
+        let at = |basis: f32, viewport: f32| length.to_px_with_viewport(font_px, root_px, basis, viewport, viewport);
+        return (at(0.0, 0.0) == at(1.0, 0.0) && at(0.0, 0.0) == at(0.0, 1.0)).then(|| at(0.0, 0.0).max(0.0));
+    }
     let split = arg
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
         .unwrap_or(arg.len());
@@ -228,6 +235,12 @@ fn function_matrix(name: &str, arg: &str) -> Option<Option<ColorMatrix>> {
 
 /// `<number> | <percentage>`.
 fn amount(arg: &str) -> Option<f32> {
+    // A math function below the range is its least value.
+    match rustkit_css::math::evaluate(arg) {
+        Some(rustkit_css::math::Value::Number(n)) => return Some((n as f32).max(0.0).min(f32::MAX)),
+        Some(rustkit_css::math::Value::Length(rustkit_css::Length::Percent(p))) => return Some((p / 100.0).max(0.0).min(f32::MAX)),
+        _ => {}
+    }
     match arg.strip_suffix('%') {
         Some(pct) => number(pct.trim()).map(|v| v / 100.0),
         None => number(arg),
@@ -244,6 +257,9 @@ fn number(s: &str) -> Option<f32> {
 
 /// `<angle> | <zero>` in degrees.
 fn angle_deg(arg: &str) -> Option<f32> {
+    if let Some(v) = rustkit_css::math::degrees(arg) {
+        return Some(v);
+    }
     for (unit, per) in [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)] {
         if let Some(v) = arg.strip_suffix(unit) {
             return number(v.trim()).map(|v| v * per);
@@ -381,6 +397,25 @@ mod tests {
             assert_eq!(filter_color_matrix(value), gray, "{value}");
         }
         assert_eq!(filter_color_matrix("url(#missing)"), None);
+    }
+
+    #[test]
+    fn math_functions_in_filters_are_what_they_come_to() {
+        for (math, plain) in [
+            ("brightness(calc(1/2))", "brightness(0.5)"),
+            ("grayscale(max(20%, 50%))", "grayscale(50%)"),
+            ("saturate(calc(-1))", "saturate(0)"),
+            ("hue-rotate(calc(1turn / 4))", "hue-rotate(90deg)"),
+            ("blur(calc(1px + 1em))", "blur(11px)"),
+            ("blur(calc(-1px))", "blur(0)"),
+        ] {
+            let steps = filter_steps(math, 10.0, 16.0);
+            assert!(steps.is_some(), "{math}");
+            assert_eq!(steps, filter_steps(plain, 10.0, 16.0), "{math}");
+        }
+        for bad in ["blur(calc(1px + 1))", "blur(calc(1px + 1%))", "blur(calc(1px + 1vw))", "brightness(calc(1px))", "hue-rotate(calc(90))"] {
+            assert_eq!(filter_steps(bad, 10.0, 16.0), None, "{bad}");
+        }
     }
 
     #[test]

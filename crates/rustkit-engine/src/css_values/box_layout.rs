@@ -1159,6 +1159,9 @@ pub(crate) fn parse_overflow(value: &str) -> rustkit_css::Overflow {
 /// Parse a CSS time value (e.g., "0.3s", "300ms") into seconds.
 pub(crate) fn parse_time(value: &str) -> Option<f32> {
     let value = value.trim();
+    if value.ends_with(')') {
+        return rustkit_css::math::seconds(value);
+    }
     if value.ends_with("ms") {
         value[..value.len() - 2]
             .parse::<f32>()
@@ -1244,6 +1247,15 @@ pub(crate) fn parse_flex_shorthand(value: &str) -> Option<(f32, f32, rustkit_css
     let mut basis = None;
     let mut basis_after_factor = false;
     for part in parts {
+        // A math function that is a number is a factor, never the unitless
+        // `0` of a basis.
+        if let Some(n) = rustkit_css::math::number(part) {
+            if factors.len() == 2 || basis_after_factor {
+                return None;
+            }
+            factors.push(n.max(0.0));
+            continue;
+        }
         match part.parse::<f32>() {
             Ok(n) if !n.is_finite() || n < 0.0 => return None,
             // A third bare number is a basis only when it is a unitless `0`

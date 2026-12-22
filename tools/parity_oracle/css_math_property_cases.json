@@ -1,0 +1,450 @@
+{
+ "oracle": "",
+ "source": "Math functions where a number, an integer, an angle or a time goes. Pages are synthetic; chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "z-index: calc(2 + 3)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:calc(2 + 3)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: max(1,5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:max(1,5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: round(4.4,1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:round(4.4,1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: calc(2.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:calc(2.5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: calc(-2.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:calc(-2.5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: calc(1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:calc(1px)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: 2.5",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:2.5}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "z-index: calc(infinity)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;z-index:77;z-index:calc(infinity)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('z-index')",
+   "chrome": ""
+  },
+  {
+   "name": "order: calc(1 + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;order:7;order:calc(1 + 1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('order')",
+   "chrome": ""
+  },
+  {
+   "name": "order: min(3,4)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;order:7;order:min(3,4)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('order')",
+   "chrome": ""
+  },
+  {
+   "name": "order: calc(1.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;order:7;order:calc(1.5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('order')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-grow: calc(1 + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-grow:7;flex-grow:calc(1 + 1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-grow')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-grow: calc(-1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-grow:7;flex-grow:calc(-1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-grow')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-grow: -1",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-grow:7;flex-grow:-1}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-grow')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-grow: calc(1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-grow:7;flex-grow:calc(1px)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-grow')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-grow: 1e40",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-grow:7;flex-grow:1e40}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-grow')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-shrink: calc(1/2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-shrink:7;flex-shrink:calc(1/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-shrink')",
+   "chrome": ""
+  },
+  {
+   "name": "flex-shrink: -1",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;flex-shrink:7;flex-shrink:-1}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('flex-shrink')",
+   "chrome": ""
+  },
+  {
+   "name": "font-weight: calc(100*3)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;font-weight:700;font-weight:calc(100*3)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-weight')",
+   "chrome": ""
+  },
+  {
+   "name": "font-weight: calc(0)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;font-weight:700;font-weight:calc(0)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-weight')",
+   "chrome": ""
+  },
+  {
+   "name": "font-weight: calc(2000)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;font-weight:700;font-weight:calc(2000)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-weight')",
+   "chrome": ""
+  },
+  {
+   "name": "font-weight: 0",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;font-weight:700;font-weight:0}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-weight')",
+   "chrome": ""
+  },
+  {
+   "name": "font-weight: 1001",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;font-weight:700;font-weight:1001}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-weight')",
+   "chrome": ""
+  },
+  {
+   "name": "font-weight: calc(250.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;font-weight:700;font-weight:calc(250.5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('font-weight')",
+   "chrome": ""
+  },
+  {
+   "name": "column-count: calc(1 + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;column-count:7;column-count:calc(1 + 1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('column-count')",
+   "chrome": ""
+  },
+  {
+   "name": "column-count: calc(0)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;column-count:7;column-count:calc(0)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('column-count')",
+   "chrome": ""
+  },
+  {
+   "name": "column-count: calc(1.5)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;column-count:7;column-count:calc(1.5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('column-count')",
+   "chrome": ""
+  },
+  {
+   "name": "column-count: 0",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;column-count:7;column-count:0}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('column-count')",
+   "chrome": ""
+  },
+  {
+   "name": "-webkit-line-clamp: calc(1 + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;-webkit-line-clamp:7;-webkit-line-clamp:calc(1 + 1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('-webkit-line-clamp')",
+   "chrome": ""
+  },
+  {
+   "name": "-webkit-line-clamp: calc(0)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;-webkit-line-clamp:7;-webkit-line-clamp:calc(0)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('-webkit-line-clamp')",
+   "chrome": ""
+  },
+  {
+   "name": "aspect-ratio: calc(1/2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;aspect-ratio:7;aspect-ratio:calc(1/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('aspect-ratio')",
+   "chrome": ""
+  },
+  {
+   "name": "aspect-ratio: calc(16)/9",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;aspect-ratio:7;aspect-ratio:calc(16)/9}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('aspect-ratio')",
+   "chrome": ""
+  },
+  {
+   "name": "aspect-ratio: 16/calc(3*3)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;aspect-ratio:7;aspect-ratio:16/calc(3*3)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('aspect-ratio')",
+   "chrome": ""
+  },
+  {
+   "name": "aspect-ratio: auto calc(4)/3",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;aspect-ratio:7;aspect-ratio:auto calc(4)/3}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('aspect-ratio')",
+   "chrome": ""
+  },
+  {
+   "name": "aspect-ratio: calc(-1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;aspect-ratio:7;aspect-ratio:calc(-1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('aspect-ratio')",
+   "chrome": ""
+  },
+  {
+   "name": "aspect-ratio: calc(1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;aspect-ratio:7;aspect-ratio:calc(1px)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('aspect-ratio')",
+   "chrome": ""
+  },
+  {
+   "name": "scale: calc(1/2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;scale:7;scale:calc(1/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('scale')",
+   "chrome": ""
+  },
+  {
+   "name": "scale: calc(50% + 25%)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;scale:7;scale:calc(50% + 25%)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('scale')",
+   "chrome": ""
+  },
+  {
+   "name": "scale: max(1,2) calc(1/4)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;scale:7;scale:max(1,2) calc(1/4)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('scale')",
+   "chrome": ""
+  },
+  {
+   "name": "scale: calc(1px)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;scale:7;scale:calc(1px)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('scale')",
+   "chrome": ""
+  },
+  {
+   "name": "rotate: calc(1turn/4)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;rotate:7deg;rotate:calc(1turn/4)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('rotate')",
+   "chrome": ""
+  },
+  {
+   "name": "rotate: atan2(1,1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;rotate:7deg;rotate:atan2(1,1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('rotate')",
+   "chrome": ""
+  },
+  {
+   "name": "rotate: z calc(10deg + 5deg)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;rotate:7deg;rotate:z calc(10deg + 5deg)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('rotate')",
+   "chrome": ""
+  },
+  {
+   "name": "rotate: calc(90)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;rotate:7deg;rotate:calc(90)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('rotate')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: rotate(atan2(1,1))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:rotate(atan2(1,1))}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: scale(sqrt(4))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:scale(sqrt(4))}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: rotate(calc(1turn/4))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:rotate(calc(1turn/4))}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: scale(calc(1px))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:scale(calc(1px))}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: skewX(calc(5deg*9))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:skewX(calc(5deg*9))}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: matrix(pow(2,1),0,0,1,0,0)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:matrix(pow(2,1),0,0,1,0,0)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transform: rotate(calc(10deg + 5))",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transform:scale(7);transform:rotate(calc(10deg + 5))}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transform')",
+   "chrome": ""
+  },
+  {
+   "name": "transition-duration: calc(1s/2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transition-duration:7s;transition-duration:calc(1s/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transition-duration')",
+   "chrome": ""
+  },
+  {
+   "name": "transition-duration: max(1s,200ms)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transition-duration:7s;transition-duration:max(1s,200ms)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transition-duration')",
+   "chrome": ""
+  },
+  {
+   "name": "transition-duration: calc(-1s)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transition-duration:7s;transition-duration:calc(-1s)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transition-duration')",
+   "chrome": ""
+  },
+  {
+   "name": "transition-duration: calc(1s + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transition-duration:7s;transition-duration:calc(1s + 1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transition-duration')",
+   "chrome": ""
+  },
+  {
+   "name": "transition-duration: calc(1s), calc(1s*2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transition-duration:7s;transition-duration:calc(1s), calc(1s*2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transition-duration')",
+   "chrome": ""
+  },
+  {
+   "name": "transition-delay: calc(-1s*2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;transition-delay:7s;transition-delay:calc(-1s*2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('transition-delay')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-duration: calc(1s/2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-duration:7s;animation-duration:calc(1s/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-duration')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-delay: calc(-1s*2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-delay:7s;animation-delay:calc(-1s*2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-delay')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-delay: min(1s,-200ms)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-delay:7s;animation-delay:min(1s,-200ms)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-delay')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-iteration-count: calc(1 + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-iteration-count:7;animation-iteration-count:calc(1 + 1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-iteration-count')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-iteration-count: calc(1/2)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-iteration-count:7;animation-iteration-count:calc(1/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-iteration-count')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-iteration-count: calc(-1)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-iteration-count:7;animation-iteration-count:calc(-1)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-iteration-count')",
+   "chrome": ""
+  },
+  {
+   "name": "animation-iteration-count: -1",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;animation-iteration-count:7;animation-iteration-count:-1}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('animation-iteration-count')",
+   "chrome": ""
+  },
+  {
+   "name": "background-image: linear-gradient(calc(45deg*2),red,blue)",
+   "html": "<!doctype html><style>body{margin:0}#t{font-size:10px;background-image:none;background-image:linear-gradient(calc(45deg*2),red,blue)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('background-image')",
+   "chrome": ""
+  },
+  {
+   "name": "flex: calc(1 + 1)",
+   "html": "<!doctype html><style>body{margin:0}#t{flex:calc(1 + 1)}</style><body><div id=t></div></body>",
+   "expr": "(s=>[\"flex-grow\", \"flex-shrink\", \"flex-basis\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "flex: 1 calc(2) 10px",
+   "html": "<!doctype html><style>body{margin:0}#t{flex:1 calc(2) 10px}</style><body><div id=t></div></body>",
+   "expr": "(s=>[\"flex-grow\", \"flex-shrink\", \"flex-basis\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "flex: 1 1 calc(0)",
+   "html": "<!doctype html><style>body{margin:0}#t{flex:3 4 5px;flex:1 1 calc(0)}</style><body><div id=t></div></body>",
+   "expr": "(s=>[\"flex-grow\", \"flex-shrink\", \"flex-basis\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "transition with math times",
+   "html": "<!doctype html><style>body{margin:0}#t{transition:opacity calc(1s / 2) linear max(1s, 2s)}</style><body><div id=t></div></body>",
+   "expr": "(s=>[\"transition-property\", \"transition-duration\", \"transition-delay\", \"transition-timing-function\"].map(p=>s.getPropertyValue(p)).join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": ""
+  },
+  {
+   "name": "@property <number>: calc(1 + 2)",
+   "html": "<!doctype html><style>@property --r{syntax:'<number>';inherits:false;initial-value:0}#t{--r:calc(1 + 2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('--r')",
+   "chrome": ""
+  },
+  {
+   "name": "@property <angle>: calc(1turn/4)",
+   "html": "<!doctype html><style>@property --r{syntax:'<angle>';inherits:false;initial-value:0deg}#t{--r:calc(1turn/4)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('--r')",
+   "chrome": ""
+  },
+  {
+   "name": "@property <time>: calc(1s/2)",
+   "html": "<!doctype html><style>@property --r{syntax:'<time>';inherits:false;initial-value:0s}#t{--r:calc(1s/2)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('--r')",
+   "chrome": ""
+  },
+  {
+   "name": "@property <integer>: calc(1.5)",
+   "html": "<!doctype html><style>@property --r{syntax:'<integer>';inherits:false;initial-value:0}#t{--r:calc(1.5)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('--r')",
+   "chrome": ""
+  },
+  {
+   "name": "@property <percentage>: calc(10% + 5%)",
+   "html": "<!doctype html><style>@property --r{syntax:'<percentage>';inherits:false;initial-value:0%}#t{--r:calc(10% + 5%)}</style><body><div id=t></div></body>",
+   "expr": "getComputedStyle(document.getElementById('t')).getPropertyValue('--r')",
+   "chrome": ""
+  }
+ ]
+}

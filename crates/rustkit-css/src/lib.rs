@@ -4303,7 +4303,7 @@ mod color_fn;
 pub mod math;
 #[cfg(test)]
 mod math_tests;
-pub use color_fn::{is_unreadable_color_function, parse_number_value};
+pub use color_fn::{is_unreadable_color_function, parse_integer_value, parse_number_from, parse_number_value};
 #[cfg(test)]
 mod color_syntax_tests;
 #[cfg(test)]
@@ -5152,7 +5152,9 @@ pub fn parse_webkit_line_clamp(value: &str) -> Option<Option<u32>> {
     }
     match value.parse::<u32>() {
         Ok(n) if n >= 1 => Some(Some(n)),
-        _ => None,
+        Ok(_) => None,
+        // A math function below the range is its least value.
+        Err(_) => math::integer(value).map(|n| Some(n.max(1) as u32)),
     }
 }
 

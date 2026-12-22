@@ -222,7 +222,7 @@ pub(crate) fn parse_individual_rotate(value: &str) -> Option<Option<rustkit_css:
     if value.eq_ignore_ascii_case("none") {
         return Some(None);
     }
-    let parts: Vec<&str> = value.split_whitespace().collect();
+    let parts = split_outside_functions(value);
     let angle = match parts.as_slice() {
         [a] => parse_angle(a)?,
         [axis, a] | [a, axis] if axis.eq_ignore_ascii_case("z") => parse_angle(a)?,
@@ -235,6 +235,11 @@ pub(crate) fn parse_individual_rotate(value: &str) -> Option<Option<rustkit_css:
 /// axes; a z other than 1 is 3D and dropped.
 pub(crate) fn parse_individual_scale(value: &str) -> Option<Option<rustkit_css::TransformOp>> {
     fn factor(s: &str) -> Option<f32> {
+        match transform_math(s) {
+            Some((v, TransformMathKind::Number)) => return Some(v),
+            Some((v, TransformMathKind::Percent)) => return Some(v / 100.0),
+            _ => {}
+        }
         match s.strip_suffix('%') {
             Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
             None => s.parse::<f32>().ok(),
@@ -244,7 +249,7 @@ pub(crate) fn parse_individual_scale(value: &str) -> Option<Option<rustkit_css::
     if value.eq_ignore_ascii_case("none") {
         return Some(None);
     }
-    let parts: Vec<&str> = value.split_whitespace().collect();
+    let parts = split_outside_functions(value);
     if parts.is_empty() || parts.len() > 3 {
         return None;
     }
@@ -454,132 +459,25 @@ pub(crate) enum TransformMathKind {
     Percent,
 }
 
-/// The value of `calc()`, `min()`, `max()` or `clamp()` over numbers, angles
-/// and percentages, in lower case, for the places a transform takes a number
-/// or an angle. Lengths go to `parse_length`. `None` when `s` is not one, or
-/// its types do not add up.
+/// The value of a math function that comes to a number, an angle or a
+/// percentage, for the places a transform takes a number or an angle. Lengths
+/// go to `parse_length`.
 pub(crate) fn transform_math(s: &str) -> Option<(f32, TransformMathKind)> {
-    use TransformMathKind::{Angle, Number, Percent};
-
-    fn sum(r: &mut &str) -> Option<(f32, TransformMathKind)> {
-        let (mut value, kind) = product(r)?;
-        loop {
-            let after = r.trim_start();
-            // `+` and `-` need white space on both sides.
-            let spaced = after.len() < r.len() && after.get(1..).is_some_and(|tail| tail.starts_with(char::is_whitespace));
-            let sign = match after.chars().next() {
-                Some('+') if spaced => 1.0,
-                Some('-') if spaced => -1.0,
-                _ => return Some((value, kind)),
-            };
-            *r = &after[1..];
-            let (next, next_kind) = product(r)?;
-            if next_kind != kind {
-                return None;
-            }
-            value += sign * next;
-        }
+    use rustkit_css::math::Value;
+    match rustkit_css::math::evaluate(s)? {
+        Value::Number(n) => Some((n as f32, TransformMathKind::Number)),
+        Value::Angle(n) => Some((n as f32, TransformMathKind::Angle)),
+        Value::Length(rustkit_css::Length::Percent(n)) => Some((n, TransformMathKind::Percent)),
+        _ => None,
     }
-    fn product(r: &mut &str) -> Option<(f32, TransformMathKind)> {
-        let (mut value, mut kind) = unit(r)?;
-        loop {
-            let after = r.trim_start();
-            match after.chars().next() {
-                Some('*') => {
-                    *r = &after[1..];
-                    let (next, next_kind) = unit(r)?;
-                    kind = match (kind, next_kind) {
-                        (k, Number) => k,
-                        (Number, k) => k,
-                        _ => return None,
-                    };
-                    value *= next;
-                }
-                Some('/') => {
-                    *r = &after[1..];
-                    let (next, next_kind) = unit(r)?;
-                    if next_kind != Number {
-                        return None;
-                    }
-                    value /= next;
-                }
-                _ => return Some((value, kind)),
-            }
-        }
-    }
-    fn unit(r: &mut &str) -> Option<(f32, TransformMathKind)> {
-        *r = r.trim_start();
-        if let Some(inner) = r.strip_prefix('(') {
-            *r = inner;
-            let value = sum(r)?;
-            *r = r.trim_start().strip_prefix(')')?;
-            return Some(value);
-        }
-        if let Some(value) = function(r) {
-            return value;
-        }
-        let end = r.find(|c: char| c.is_whitespace() || matches!(c, ')' | ',' | '*' | '/')).unwrap_or(r.len());
-        let (token, rest) = r.split_at(end);
-        *r = rest;
-        if let Some(percent) = token.strip_suffix('%') {
-            return Some((css_number(percent)?, Percent));
-        }
-        match css_number(token) {
-            Some(number) => Some((number, Number)),
-            None => Some((css_angle(token)?, Angle)),
-        }
-    }
-    /// `Some` when `r` starts with a math function; inside, `None` when it is bad.
-    fn function(r: &mut &str) -> Option<Option<(f32, TransformMathKind)>> {
-        let open = r.find('(')?;
-        let name = &r[..open];
-        if !matches!(name, "calc" | "min" | "max" | "clamp") {
-            return None;
-        }
-        let mut inner = &r[open + 1..];
-        let mut args = Vec::new();
-        loop {
-            let Some(arg) = sum(&mut inner) else {
-                return Some(None);
-            };
-            args.push(arg);
-            let after = inner.trim_start();
-            match after.chars().next() {
-                Some(',') => inner = &after[1..],
-                Some(')') => {
-                    inner = &after[1..];
-                    break;
-                }
-                _ => return Some(None),
-            }
-        }
-        *r = inner;
-        let kind = args[0].1;
-        if args.iter().any(|arg| arg.1 != kind) {
-            return Some(None);
-        }
-        let values: Vec<f32> = args.iter().map(|arg| arg.0).collect();
-        let value = match (name, values.as_slice()) {
-            ("calc", [v]) => *v,
-            ("min", all) => all.iter().copied().fold(f32::INFINITY, f32::min),
-            ("max", all) => all.iter().copied().fold(f32::NEG_INFINITY, f32::max),
-            ("clamp", [low, v, high]) => v.min(*high).max(*low),
-            _ => return Some(None),
-        };
-        Some(Some((value, kind)))
-    }
-
-    let mut rest = s;
-    let value = function(&mut rest)?;
-    if !rest.trim().is_empty() {
-        return None;
-    }
-    value
 }
 
 /// Parse a CSS angle value (e.g., "45deg", "1rad", "0.5turn") into degrees.
 pub(crate) fn parse_angle(value: &str) -> Option<f32> {
     let value = value.trim();
+    if value.ends_with(')') {
+        return rustkit_css::math::degrees(value);
+    }
     // LONGEST SUFFIX FIRST. `grad` ends with `rad`, so testing `rad` first
     // swallows every gradian angle: "200grad" matched the rad arm, lost three
     // characters instead of four, failed to parse, and returned None — while
@@ -931,8 +829,7 @@ pub(crate) fn is_grid_ident(value: &str) -> bool {
 /// `var()` already substituted), rounded to the nearest integer, halves up
 /// (css-values-4 §10.9).
 pub(crate) fn grid_calc_integer(value: &str) -> Option<i32> {
-    let n = rustkit_css::parse_calc_number(value)?;
-    Some((n + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
+    rustkit_css::math::integer(value)
 }
 
 /// `value` split at each `/` outside parentheses, so a `calc(22 / 2)` line

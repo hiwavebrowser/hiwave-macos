@@ -177,3 +177,17 @@ fn a_long_sum_or_product_is_read() {
     assert_eq!(parse_length(&deep(100)), Some(Length::Px(1.0)));
     assert_eq!(parse_length(&deep(101)), None);
 }
+
+/// Out of a property's range, a written number is invalid and a math function
+/// is the nearest value in it.
+#[test]
+fn a_range_refuses_what_is_written_and_clamps_what_is_worked_out() {
+    use crate::{parse_integer_value, parse_number_from};
+    assert_eq!(parse_number_from("-1", 0.0), None);
+    assert_eq!(parse_number_from("calc(-1)", 0.0), Some(0.0));
+    assert_eq!(parse_number_from("calc(1px)", 0.0), None);
+    assert_eq!(parse_integer_value("calc(2.5)"), Some(3));
+    assert_eq!(parse_integer_value("calc(-2.5)"), Some(-2));
+    assert_eq!(parse_integer_value("2.5"), None);
+    assert_eq!(parse_integer_value("calc(infinity)"), Some(i32::MAX));
+}

@@ -48,6 +48,41 @@ pub fn evaluate(value: &str) -> Option<Value> {
     (p.at == text.len()).then_some(v)
 }
 
+/// A math function that comes to a number, held in `f32`'s range; NaN is 0 at
+/// the top of a calculation (css-values-4 §10.9.1).
+pub fn number(value: &str) -> Option<f32> {
+    match evaluate(value)? {
+        Value::Number(n) => Some(finite(n)),
+        _ => None,
+    }
+}
+
+/// A math function where an `<integer>` goes: its number rounded, a half
+/// upwards (css-values-4 §10.9).
+pub fn integer(value: &str) -> Option<i32> {
+    number(value).map(|n| (n + 0.5).floor() as i32)
+}
+
+/// A math function that comes to an angle, in degrees.
+pub fn degrees(value: &str) -> Option<f32> {
+    match evaluate(value)? {
+        Value::Angle(n) => Some(finite(n)),
+        _ => None,
+    }
+}
+
+/// A math function that comes to a time, in seconds.
+pub fn seconds(value: &str) -> Option<f32> {
+    match evaluate(value)? {
+        Value::Time(n) => Some(finite(n)),
+        _ => None,
+    }
+}
+
+fn finite(n: f64) -> f32 {
+    if n.is_nan() { 0.0 } else { (n as f32).clamp(-f32::MAX, f32::MAX) }
+}
+
 /// A value of one unit: what a function of numbers can be applied to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unit {

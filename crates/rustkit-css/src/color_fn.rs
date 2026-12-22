@@ -375,13 +375,18 @@ fn number(s: &str) -> Option<f32> {
 /// `max(1.2, 1.5)`). `None` for anything with a unit or a percentage.
 pub fn parse_number_value(value: &str) -> Option<f32> {
     let value = value.trim().to_ascii_lowercase();
-    if let Some(n) = number(&value) {
-        return Some(n);
-    }
-    match crate::math::evaluate(&value)? {
-        // NaN is 0 at the top level of a calculation (css-values-4 §10.9.1).
-        Value::Number(n) if n.is_nan() => Some(0.0),
-        Value::Number(n) => Some((n as f32).clamp(-f32::MAX, f32::MAX)),
-        _ => None,
-    }
+    number(&value).or_else(|| crate::math::number(&value))
+}
+
+/// A `<number [min,∞]>`: one written below `min` is invalid, a math function
+/// below it is `min`.
+pub fn parse_number_from(value: &str, min: f32) -> Option<f32> {
+    let n = parse_number_value(value)?;
+    (n >= min || value.trim_end().ends_with(')')).then_some(n.max(min))
+}
+
+/// An `<integer>`, plain or as a math function.
+pub fn parse_integer_value(value: &str) -> Option<i32> {
+    let value = value.trim();
+    value.parse().ok().or_else(|| crate::math::integer(value))
 }

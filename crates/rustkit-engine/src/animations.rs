@@ -2439,11 +2439,7 @@ pub(crate) fn parse_iteration_count(token: &str) -> Option<AnimationIterationCou
     if token.eq_ignore_ascii_case("infinite") {
         return Some(AnimationIterationCount::Infinite);
     }
-    token
-        .parse::<f32>()
-        .ok()
-        .filter(|n| *n >= 0.0)
-        .map(AnimationIterationCount::Count)
+    rustkit_css::parse_number_from(token, 0.0).map(AnimationIterationCount::Count)
 }
 
 pub(crate) fn parse_direction(token: &str) -> Option<AnimationDirection> {
