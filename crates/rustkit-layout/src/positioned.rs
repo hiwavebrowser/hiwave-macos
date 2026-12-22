@@ -304,11 +304,25 @@ impl LayoutBox {
                 };
                 if let Some(containing_block) = containing_block {
                     let (x, y) = (child.dimensions.content.x, child.dimensions.content.y);
+                    let height = child.dimensions.content.height;
                     child.apply_position_offsets_absolute(&containing_block);
                     let (dx, dy) = (child.dimensions.content.x - x, child.dimensions.content.y - y);
                     if dx != 0.0 || dy != 0.0 {
                         for below in &mut child.children {
                             Self::shift_subtree(below, dx, dy);
+                        }
+                    }
+                    // A holder is not as tall as the viewport its items were aligned in. A layout
+                    // puts relative boxes back at their static position, so they shift again.
+                    if (child.dimensions.content.height - height).abs() > 0.01
+                        && child.stretched_flex_layer(&containing_block)
+                    {
+                        let used = child.dimensions.content.height;
+                        crate::flex::layout_flex_container_at_used_height(child, used);
+                        child.reanchor_absolute_children();
+                        let inner = child.dimensions.clone();
+                        for below in &mut child.children {
+                            Self::shift_relative_subtree(below, &inner);
                         }
                     }
                 }
@@ -513,6 +527,16 @@ impl LayoutBox {
                         ..Default::default()
                     };
                     self.apply_position_offsets_absolute(&viewport_cb);
+                    if self.stretched_flex_layer(&viewport_cb) {
+                        // The items were aligned in the height of their content.
+                        let (x, y) = (self.dimensions.content.x, self.dimensions.content.y);
+                        for child in &mut self.children {
+                            crate::flex::translate_subtree(child, x - origin_x, y - origin_y);
+                        }
+                        let used = self.dimensions.content.height;
+                        crate::flex::layout_flex_container_at_used_height(self, used);
+                        return;
+                    }
                 } else {
                     self.apply_position_offsets_absolute(containing_block);
                 }
@@ -550,6 +574,11 @@ impl LayoutBox {
                 crate::flex::translate_subtree(child, dx, dy);
             }
         }
+    }
+
+    /// A flex container whose height two insets give, known only once they are applied.
+    fn stretched_flex_layer(&self, containing_block: &Dimensions) -> bool {
+        self.style.display.is_flex() && self.inset_definite_content_height(containing_block).is_some()
     }
 
     /// This box's inner (content-box) height when `height: auto` is made
