@@ -144,6 +144,8 @@ mod scroll_tests;
 #[cfg(test)]
 mod observers_tests;
 #[cfg(test)]
+mod tables_tests;
+#[cfg(test)]
 mod shadow_tests;
 #[cfg(test)]
 mod closed_root_event_path_tests;
@@ -2869,6 +2871,8 @@ impl DomBindings {
         runtime.install_with_host(include_str!("web_shadow.js"))?;
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
         runtime.install_with_host(include_str!("web_reflect.js"))?;
+        // Rows, cells, captions and spans of tables (web_tables.js).
+        runtime.install_script(include_str!("web_tables.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
         runtime.install_script(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
