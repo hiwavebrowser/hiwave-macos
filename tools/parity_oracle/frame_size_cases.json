@@ -1,7 +1,8 @@
 {
  "routes": {
   "/c.html": "<!doctype html><body><script>window.sizes=[innerWidth+'x'+innerHeight];addEventListener('resize',function(){sizes.push(innerWidth+'x'+innerHeight)});</script>c</body>",
-  "/tall.html": "<!doctype html><body style='margin:0;height:900px'>"
+  "/tall.html": "<!doctype html><body style='margin:0;height:900px'>",
+  "/d.html": "<!doctype html><body><script>window.sizes=[innerWidth+'x'+innerHeight];addEventListener('resize',function(){sizes.push(innerWidth+'x'+innerHeight)});</script>c</body>"
  },
  "cases": [
   {
@@ -190,6 +191,27 @@
    "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
    "run": "document.getElementById('f').style.cssText='width:0;height:0;border:0'",
    "expect": "0x0 0x0 true 300x200,0x0"
+  },
+  {
+   "name": "hidden, then navigated",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').src='/d.html'"
+   ],
+   "expect": "0x0 0x0 true 0x0"
+  },
+  {
+   "name": "hidden, navigated, then shown",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').src='/d.html'",
+    "document.getElementById('f').style.display=''"
+   ],
+   "expect": "300x200 300x200 false 0x0,300x200"
   }
  ],
  "chrome": "148.0.7778.216"

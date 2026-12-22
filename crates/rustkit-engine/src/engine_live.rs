@@ -1073,7 +1073,8 @@ impl Engine {
     }
 
     /// Give each of view `id`'s frames the size its iframe's box has now; the frame's next turn lays it
-    /// out and fires its `resize`. One with no box now (`display: none`) keeps its size, as in Chrome. Reads the boxes once per painted frame of the page.
+    /// out and fires its `resize`. One with no box now (`display: none`) keeps its size, as in Chrome.
+    /// Reads the boxes once per painted frame of the page.
     fn follow_frame_boxes(&mut self, id: EngineViewId) {
         let Some(view) = self.views.get_mut(&id).filter(|v| !v.frames.is_empty()) else { return };
         let at = Some((view.nav_id, view.frame_generation));
