@@ -211,6 +211,23 @@ impl RequestInterceptor {
 
     /// Intercept a request.
     pub async fn intercept(&self, request: &Request) -> InterceptAction {
+        self.decide(request)
+    }
+
+    /// Whether a request that is under way may go on to `next`, where a redirect leads: the same question as
+    /// for its first URL, with its own type and document. A redirect cannot be sent elsewhere or rewritten:
+    /// a rule that would do that refuses it.
+    pub(crate) fn permits_hop(&self, request: &Request, next: &Url) -> Result<(), Option<BlockReason>> {
+        let mut hop = request.clone();
+        hop.url = next.clone();
+        match self.decide(&hop) {
+            InterceptAction::Allow => Ok(()),
+            InterceptAction::BlockedBy(reason) => Err(Some(reason)),
+            InterceptAction::Block | InterceptAction::Redirect(_) | InterceptAction::Modify(_) => Err(None),
+        }
+    }
+
+    fn decide(&self, request: &Request) -> InterceptAction {
         trace!(url = %crate::origin_for_log(&request.url), "Intercepting request");
 
         // Check custom handlers first

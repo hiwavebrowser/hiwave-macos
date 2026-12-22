@@ -197,22 +197,45 @@ fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
     }
 }
 
+type Interceptor = Arc<RwLock<RequestInterceptor>>;
+
+/// Everything a redirect's target is put to before it is asked for: mixed content, then the interceptor.
+/// A navigation is neither's business.
+fn vet_hop(request: &Request, next: &Url, interceptor: Option<&Interceptor>) -> Result<(), NetError> {
+    if request.destination == RequestDestination::Document {
+        return Ok(());
+    }
+    admit_hop(request, next)?;
+    let Some(interceptor) = interceptor else { return Ok(()) };
+    // Nothing writes to it once the loader is made; if that changes, a hop nobody could judge is refused.
+    let verdict = interceptor.try_read().map_err(|_| None).and_then(|i| i.permits_hop(request, next));
+    verdict.map_err(|reason| {
+        let list = reason.as_ref().map_or("", |r| r.list.as_str());
+        warn!(url = %origin_for_log(next), %list, "Redirect blocked by interceptor");
+        NetError::Blocked(reason)
+    })
+}
+
 /// The checks a redirect passes before its target is asked: the CORS check on the hop that answered, then
-/// [`admit_hop`] on its target, whose refusal goes to `refused`.
-fn hop_check(request: &Request, refused: &Arc<std::sync::OnceLock<NetError>>) -> Option<rustkit_http::HopCheck> {
+/// [`vet_hop`] on its target, whose refusal goes to `refused`.
+fn hop_check(
+    request: &Request,
+    interceptor: Option<&Interceptor>,
+    refused: &Arc<std::sync::OnceLock<NetError>>,
+) -> Option<rustkit_http::HopCheck> {
     let cors = cors_hop_check(request);
-    if !matches!(request.container, Container::Document(Some(_))) || request.destination == RequestDestination::Document {
+    if request.destination == RequestDestination::Document {
         return cors;
     }
     let mut asked = request.clone();
-    (asked.body, asked.headers) = (None, HeaderMap::new());
-    let refused = refused.clone();
+    asked.body = None;
+    let (refused, interceptor) = (refused.clone(), interceptor.cloned());
     Some(Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
         if let Some(cors) = &cors {
             cors(url, sent, response)?;
         }
         let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
-        next.map_or(Ok(()), |next| admit_hop(&asked, &next)).map_err(|why| {
+        next.map_or(Ok(()), |next| vet_hop(&asked, &next, interceptor.as_ref())).map_err(|why| {
             let text = why.to_string();
             let _ = refused.set(why);
             text
@@ -821,7 +844,7 @@ impl Default for LoaderConfig {
 pub struct ResourceLoader {
     client: HttpClient,
     config: LoaderConfig,
-    interceptor: Option<Arc<RwLock<RequestInterceptor>>>,
+    interceptor: Option<Interceptor>,
     download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
 }
@@ -1133,7 +1156,7 @@ impl ResourceLoader {
                                 check(&current.url, &sent, &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
-                            admit_hop(&request, &next_url)?;
+                            vet_hop(&request, &next_url, self.interceptor.as_ref())?;
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1270,7 +1293,7 @@ impl ResourceLoader {
                 request.body.clone(),
                 rustkit_http::RedirectHooks {
                     referer: rule,
-                    check: hop_check(&request, &refused),
+                    check: hop_check(&request, self.interceptor.as_ref(), &refused),
                     cookies: cookies_per_hop(&request),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
