@@ -35,12 +35,12 @@ const ESCAPE: u8 = 0xFF;
 impl Key {
     /// `None` for NaN (a DataError in the bindings).
     pub fn number(n: f64) -> Option<Key> {
-        (!n.is_nan()).then(|| Key::Number(if n == 0.0 { 0.0 } else { n }))
+        (!n.is_nan()).then_some(Key::Number(if n == 0.0 { 0.0 } else { n }))
     }
 
     /// `None` for an invalid date (its time value is NaN).
     pub fn date(ms: f64) -> Option<Key> {
-        (!ms.is_nan()).then(|| Key::Date(if ms == 0.0 { 0.0 } else { ms }))
+        (!ms.is_nan()).then_some(Key::Date(if ms == 0.0 { 0.0 } else { ms }))
     }
 
     pub fn string(s: &str) -> Key {
@@ -226,7 +226,7 @@ impl Eq for Key {}
 
 impl PartialOrd for Key {
     fn partial_cmp(&self, other: &Key) -> Option<Ordering> {
-        Some(compare(self, other))
+        Some(self.cmp(other))
     }
 }
 

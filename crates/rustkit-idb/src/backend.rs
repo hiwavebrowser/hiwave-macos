@@ -434,7 +434,7 @@ impl Database {
         let mut out: Vec<IndexRecord> = Vec::new();
         let limit = count.filter(|c| *c > 0).map(|c| c as usize);
         let mut position: Option<(Vec<u8>, Vec<u8>)> = None;
-        while limit.map_or(true, |l| out.len() < l) {
+        while limit.is_none_or(|l| out.len() < l) {
             let step = self.index_step(index_id, range, direction, position.as_ref().map(|(k, p)| (k.as_slice(), p.as_slice())))?;
             let Some(record) = step else { break };
             position = Some((record.0.clone(), record.1.clone()));
