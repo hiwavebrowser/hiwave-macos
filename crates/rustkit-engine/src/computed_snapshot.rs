@@ -1005,7 +1005,8 @@ pub(crate) fn geometry_snapshot_with(
         parent_vars: Option<&Arc<rustkit_css::CustomProperties>>,
         scrollers: Scrollers,
     ) -> Option<(f32, f32, f32, f32)> {
-        // The bounding rect (left, top, right, bottom) of this box and everything under it.
+        // The bounding rect (left, top, right, bottom) of this box and everything under it;
+        // `None` for a box fixed to the viewport, which is not overflow of what it sits in.
         let bb = b.dimensions.border_box();
         let (bx, by, bw, bh) = (
             finite_f32(bb.x),
@@ -1128,7 +1129,7 @@ pub(crate) fn geometry_snapshot_with(
                 })
                 .or_insert(geometry);
         }
-        extent
+        extent.filter(|_| b.position != Position::Fixed || scrollers.holds_fixed)
     }
     let mut out = HashMap::new();
     let mut styles = HashMap::new();

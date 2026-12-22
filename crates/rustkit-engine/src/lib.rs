@@ -5602,6 +5602,9 @@ mod error_response_tests;
 #[cfg(test)]
 #[path = "tests/scroll_extent_tests.rs"]
 mod scroll_extent_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/fixed_overflow_tests.rs"]
+mod fixed_overflow_tests;
 
 // ── `<style>` sheet cache and O(1) rule-index reuse (`RUSTKIT_SHEET_CACHE`) ──
 #[cfg(test)]

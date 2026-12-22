@@ -1089,8 +1089,17 @@ impl LayoutBox {
     }
 
     /// Grow (`right`, `bottom`) to what this box reaches, its descendants
-    /// included, as overflow of a scroller around it.
+    /// included, as overflow of a scroller around it. A fixed box is no overflow unless
+    /// something in here holds it (`holds_fixed_boxes`): it scrolls with nothing.
     pub fn reach_as_overflow(&self, right: &mut f32, bottom: &mut f32) {
+        self.reach_with(right, bottom, false);
+    }
+
+    fn reach_with(&self, right: &mut f32, bottom: &mut f32, held: bool) {
+        if self.position == Position::Fixed && !held {
+            return;
+        }
+        let held = held || self.holds_fixed_boxes();
         let border = self.dimensions.border_box();
         *right = right.max(border.x + border.width);
         *bottom = bottom.max(border.y + border.height);
@@ -1098,7 +1107,7 @@ impl LayoutBox {
             self.escaped_reach(right, bottom);
         } else {
             for child in &self.children {
-                child.reach_as_overflow(right, bottom);
+                child.reach_with(right, bottom, held);
             }
         }
     }
@@ -1123,8 +1132,9 @@ impl LayoutBox {
     pub fn element_scroll_max(&self) -> (f32, f32) {
         let padding = self.dimensions.padding_box();
         let (mut right, mut bottom) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let held = self.holds_fixed_boxes();
         for child in &self.children {
-            child.reach_as_overflow(&mut right, &mut bottom);
+            child.reach_with(&mut right, &mut bottom, held);
         }
         let own = &self.dimensions.padding;
         (
