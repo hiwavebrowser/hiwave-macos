@@ -205,6 +205,31 @@ class Names(unittest.TestCase):
 
 
 class InUse(Bed):
+    def answers(self, ps="", ls="", ps_rc=0):
+        """in_use() with these answers from ps and lsof (None: the tool is not installed or says nothing)."""
+        pad = "p1\nn/dev/null\n" * 20   # a real lsof always lists something
+
+        def run(cmd, **k):
+            if cmd[0] == "ps":
+                return mock.Mock(returncode=ps_rc, stdout=ps)
+            return mock.Mock(returncode=1, stdout="" if ls is None else pad + ls)
+        with mock.patch.object(cleanup.subprocess, "run", run):
+            return cleanup.in_use(self.a / "x-target")
+
+    def test_what_ps_and_lsof_say_decides(self):
+        t = self.a / "x-target"
+        self.assertIsNone(self.answers(ps="  70 cargo test CARGO_TARGET_DIR=%s2\n" % t, ls="p71\nn%s-old/a\n" % t))
+        self.assertEqual(self.answers(ps="  70 cargo test CARGO_TARGET_DIR=%s\n" % str(t).upper()), "process 70")
+        self.assertEqual(self.answers(ls="p71\nn%s/debug/deps/a\n" % t), "open in process 71")
+        self.assertIsNone(self.answers(ps="%d python cleanup.py %s\n" % (os.getpid(), t)))   # itself
+
+    def test_a_check_that_fails_means_in_use(self):
+        self.assertIn("failed", self.answers(ls=None))
+        self.assertIn("failed", self.answers(ps_rc=1))
+        with mock.patch.object(cleanup.subprocess, "run", side_effect=FileNotFoundError("lsof")):
+            self.assertIn("failed", cleanup.in_use(self.a / "x-target"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the runner's machine is a Mac: ps -E and lsof answer differently, or are missing, elsewhere")
     def test_a_live_process_or_an_open_file_protects_a_target(self):
         t = self.target("x-target")
         self.assertIsNone(cleanup.in_use(t))

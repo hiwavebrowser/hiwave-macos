@@ -171,8 +171,11 @@ def in_use(target: Path) -> str | None:
     counts as in use. macOS hides the environment of its own binaries (bash, sleep), so the scripts are read too."""
     owner = target.parent if target.name == "target" else target
     pat = re.compile("|".join(re.escape(str(p).lower()) + r"(?![\w.-])" for p in {target, owner}))
-    ps = subprocess.run(["ps", "-Eww", "-axo", "pid=,command="], capture_output=True, text=True, errors="replace")
-    ls = subprocess.run(["lsof", "-nP", "-Fpn"], capture_output=True, text=True, errors="replace")
+    try:
+        ps = subprocess.run(["ps", "-Eww", "-axo", "pid=,command="], capture_output=True, text=True, errors="replace")
+        ls = subprocess.run(["lsof", "-nP", "-Fpn"], capture_output=True, text=True, errors="replace")
+    except OSError:   # not installed
+        return "the process or open-file check failed"
     if ps.returncode or len(ls.stdout) < 100:
         return "the process or open-file check failed"
     me = {str(os.getpid()), str(os.getppid())}
