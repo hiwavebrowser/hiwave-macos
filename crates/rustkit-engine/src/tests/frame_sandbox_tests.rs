@@ -177,8 +177,7 @@ fn a_frame_with_the_attribute_gets_no_document_and_one_load() {
     assert_eq!(pin["src"]["empty"]["contentWindow"], "object");
 }
 
-/// `srcdoc` with the attribute: the same. (`srcdoc` itself is not in this stage: without the
-/// attribute the frame is about:blank, which is not asserted here.)
+/// `srcdoc` with the attribute: the same. (Without it, see `frame_nav_tests`.)
 #[test]
 fn a_srcdoc_frame_with_the_attribute_gets_no_document_and_one_load() {
     let body = format!("<script>{PRELUDE} for (var k in VALUES) if (k !== 'none') make('srcdoc_' + k, VALUES[k], 'srcdoc');</script>");
