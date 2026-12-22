@@ -58,3 +58,12 @@ middle.
 **Tests.** `src/tests.rs`: byte budgets for each shape at a million steps, 20,000 random joins against a
 model with many strings alive and borrows held across joins (shorter under Miri), and the bound on what a
 buffer holds. `crates/rustkit-js/tests/string_building.rs`: byte budgets for thirteen loops in JavaScript.
+
+## Patch: a sequence's text is read through the allocation's pointer (`sequence-provenance`)
+
+**Why.** Miri's default borrow model rejects reading the text through a pointer made from a reference
+to the header, so the crate's tests could not run under it.
+
+**What.** `seq_as_str` makes the pointer from the string's own pointer. The address is the same.
+
+**Tests.** The crate's tests under Miri.

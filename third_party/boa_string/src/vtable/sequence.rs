@@ -168,7 +168,11 @@ fn seq_as_str<T: InternalStringType>(vtable: NonNull<JsStringVTable>) -> JsStr<'
     // SAFETY: This is part of the correct vtable which is validated on construction.
     let this: &SequenceString<T> = unsafe { vtable.cast().as_ref() };
     let len = this.vtable.len;
-    let data_ptr = (&raw const this.data).cast::<T::Byte>();
+    // HIWAVE PATCH (sequence-provenance): from the allocation's own pointer; one made from `this` may
+    // reach only the header.
+    // SAFETY: `vtable` points to a live `SequenceString<T>`; no reference is made.
+    let data_ptr =
+        unsafe { &raw const (*vtable.as_ptr().cast::<SequenceString<T>>()).data }.cast::<T::Byte>();
 
     // SAFETY: SequenceString data is always valid and properly aligned.
     let slice = unsafe { std::slice::from_raw_parts(data_ptr, len) };
