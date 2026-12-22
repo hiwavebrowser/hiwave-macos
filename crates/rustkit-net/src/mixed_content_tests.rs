@@ -146,7 +146,7 @@ async fn reached(server: &MockServer) -> Vec<String> {
 }
 
 fn asks(url: &str, destination: RequestDestination) -> Request {
-    Request::get(u(url)).destination(destination).referrer(u(PAGE)).initiator(Initiator::Document(Some(u(PAGE))))
+    Request::get(u(url)).destination(destination).referrer(u(PAGE)).container(Container::Document(Some(u(PAGE))))
 }
 
 #[tokio::test]
@@ -213,7 +213,7 @@ async fn a_request_that_does_not_say_who_it_is_for_is_refused() {
     for destination in [RequestDestination::Script, RequestDestination::Image, RequestDestination::Fetch, RequestDestination::Other] {
         for url in ["https://a.test/k", "http://a.test/k", "data:,x"] {
             let result = loader.fetch(Request::get(u(url)).destination(destination).referrer(u(PAGE))).await;
-            assert!(matches!(result, Err(NetError::NoInitiator)), "{url} {destination:?}: {:?}", result.err());
+            assert!(matches!(result, Err(NetError::NoContainer)), "{url} {destination:?}: {:?}", result.err());
         }
     }
     assert!(reached(&server).await.is_empty());

@@ -31,7 +31,7 @@ use crate::security::{
     Origin, ReferrerPolicy,
 };
 use crate::{
-    CredentialsMode, Initiator, NetError, RedirectMode, Request, RequestDestination, RequestId,
+    CredentialsMode, Container, NetError, RedirectMode, Request, RequestDestination, RequestId,
     ResourceLoader,
 };
 
@@ -1091,7 +1091,7 @@ impl FetchPolicy {
         };
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
-        request.initiator = Initiator::Document(Some(self.page_url.clone()));
+        request.container = Container::Document(Some(self.page_url.clone()));
         request.referrer_policy = hop.referrer_policy;
         // The shared cache is keyed by URL alone, so only a same-origin GET
         // may be served from it: a CORS response varies by `Origin`, and a
@@ -1157,7 +1157,7 @@ impl FetchPolicy {
         request.credentials = CredentialsMode::Omit;
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
-        request.initiator = Initiator::Document(Some(self.page_url.clone()));
+        request.container = Container::Document(Some(self.page_url.clone()));
         request.referrer_policy = hop.referrer_policy;
         let resp = loader
             .fetch_governed_hop(
@@ -2581,7 +2581,7 @@ mod tests {
 
     fn sub(url: &Url, page: &str, dest: RequestDestination) -> Request {
         let page = Url::parse(page).unwrap();
-        Request::get(url.clone()).destination(dest).initiator(Initiator::Document(Some(page.clone()))).referrer(page)
+        Request::get(url.clone()).destination(dest).container(Container::Document(Some(page.clone()))).referrer(page)
     }
 
     fn denied(r: Result<crate::Response, NetError>) -> bool {

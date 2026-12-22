@@ -6,9 +6,12 @@ use url::{Host, Url};
 
 use crate::RequestDestination;
 
-/// Who a request is for. Every request says so: one that does not is refused.
+/// The document that holds what a request loads: for a frame's document, the one the frame is in. Only the
+/// rules on what may be loaded into it (mixed content) read this. `Referer`, `Origin`, `Sec-Fetch-Site` and
+/// cookies follow the document that asked (`Request::referrer`), which can be another one.
+/// Every request says so: one that does not is refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Initiator {
+pub enum Container {
     #[default]
     Unstated,
     /// No document: the browser itself.

@@ -34,7 +34,7 @@ mod mixed_content;
 pub mod policy;
 pub mod security;
 
-pub use mixed_content::{mixed_content, Initiator, MixedContent};
+pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
@@ -156,13 +156,13 @@ fn admit(request: &mut Request) -> Result<(), NetError> {
     if request.is_replay_proxied || request.destination == RequestDestination::Document {
         return Ok(());
     }
-    let document = match &request.initiator {
-        Initiator::Unstated => {
-            warn!(url = %origin_for_log(&request.url), destination = ?request.destination, "A request with no initiator stated");
-            return Err(NetError::NoInitiator);
+    let document = match &request.container {
+        Container::Unstated => {
+            warn!(url = %origin_for_log(&request.url), destination = ?request.destination, "A request with no container stated");
+            return Err(NetError::NoContainer);
         }
-        Initiator::Browser | Initiator::Document(None) => return Ok(()),
-        Initiator::Document(Some(document)) => document,
+        Container::Browser | Container::Document(None) => return Ok(()),
+        Container::Document(Some(document)) => document,
     };
     match mixed_content(document, &request.url, request.destination, false) {
         // Blocked, not upgraded, as Chrome does with these.
@@ -185,7 +185,7 @@ fn admit(request: &mut Request) -> Result<(), NetError> {
 
 /// Whether a redirect of the request may lead to `next`.
 fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
-    let Initiator::Document(Some(document)) = &request.initiator else { return Ok(()) };
+    let Container::Document(Some(document)) = &request.container else { return Ok(()) };
     match mixed_content(document, next, request.destination, true) {
         MixedContent::Blocked => {
             warn!(url = %url_for_log(next), destination = ?request.destination, "Mixed content blocked at a redirect");
@@ -199,7 +199,7 @@ fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
 /// [`admit_hop`] on its target, whose refusal goes to `refused`.
 fn hop_check(request: &Request, refused: &Arc<std::sync::OnceLock<NetError>>) -> Option<rustkit_http::HopCheck> {
     let cors = cors_hop_check(request);
-    if !matches!(request.initiator, Initiator::Document(Some(_))) || request.destination == RequestDestination::Document {
+    if !matches!(request.container, Container::Document(Some(_))) || request.destination == RequestDestination::Document {
         return cors;
     }
     let mut asked = request.clone();
@@ -272,9 +272,9 @@ pub enum NetError {
     #[error("Mixed content")]
     MixedContent,
 
-    /// The request does not say who it is for ([`Request::initiator`]).
-    #[error("A request with no initiator stated")]
-    NoInitiator,
+    /// The request does not say what holds the thing it loads ([`Request::container`]).
+    #[error("A request with no container stated")]
+    NoContainer,
 
     /// Refused by the interceptor (the shield), with its list and rule
     /// when the handler gave them.
@@ -363,8 +363,9 @@ pub struct Request {
     /// never sent as-is.
     pub referrer: Option<Url>,
     pub referrer_policy: ReferrerPolicy,
-    /// Who the request is for, which every request but a navigation has to say.
-    pub initiator: Initiator,
+    /// The document that holds what is loaded, which every request but a navigation has to say. Not who asked:
+    /// that is `referrer`.
+    pub container: Container,
     /// An image picked from a `srcset` or a `<picture>`.
     pub image_set: bool,
     /// Whether this request has already been rewritten to a replay proxy.
@@ -390,7 +391,7 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
-            initiator: Initiator::Unstated,
+            container: Container::Unstated,
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
@@ -400,7 +401,7 @@ impl Request {
     /// A GET for no document.
     #[cfg(test)]
     pub(crate) fn unprompted(url: Url) -> Self {
-        Self::get(url).initiator(Initiator::Browser)
+        Self::get(url).container(Container::Browser)
     }
 
     /// Create a POST request.
@@ -417,7 +418,7 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
-            initiator: Initiator::Unstated,
+            container: Container::Unstated,
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
@@ -442,9 +443,9 @@ impl Request {
         self
     }
 
-    /// Say who the request is for.
-    pub fn initiator(mut self, initiator: Initiator) -> Self {
-        self.initiator = initiator;
+    /// Say which document holds what is loaded.
+    pub fn container(mut self, container: Container) -> Self {
+        self.container = container;
         self
     }
 
@@ -1167,7 +1168,7 @@ impl ResourceLoader {
                             current.destination = request.destination;
                             current.mode = request.mode;
                             current.referrer = request.referrer.clone();
-                            current.initiator = request.initiator.clone();
+                            current.container = request.container.clone();
                             current.referrer_policy = request.referrer_policy;
                             current.headers.insert("sec-fetch-site", HeaderValue::from_static(next_site));
                         }
@@ -2076,7 +2077,7 @@ mod replay_proxy_tests {
             seen.lock().unwrap().clear();
             for code in [301, 302, 303, 307, 308] {
                 let mut post =
-                    Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1")).initiator(Initiator::Browser);
+                    Request::post(Url::parse(&format!("http://a.test/r{code}")).unwrap(), Bytes::from_static(b"a=1")).container(Container::Browser);
                 post.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
                 post.headers.insert(http::header::ORIGIN, HeaderValue::from_static(page));
                 post.mode = Some(policy::RequestMode::Cors); // a script's fetch()
@@ -2331,7 +2332,7 @@ mod unsafe_method_invalidates_cache_tests {
             let client = loader.client.clone();
             loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("first").text().await.unwrap();
             assert!(loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("second").from_cache, "the premise: a repeat GET is served from the cache");
-            let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1")).initiator(Initiator::Browser);
+            let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1")).container(Container::Browser);
             loader.fetch_with(post, &client, true).await.expect("post");
             assert!(!loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
         });
