@@ -106,27 +106,22 @@ impl Engine {
         }
     }
 
-    /// The request for iframe `node`'s document at `url`: as its page's subresource, or as the navigation
-    /// that was asked for.
+    /// The request for iframe `node`'s document at `url`: its page's, whoever asked for the navigation; that
+    /// one gives the referrer, the user's gesture and a POST's body.
     pub(crate) fn frame_request(&self, id: EngineViewId, node: usize, url: Url) -> Request {
+        let mut request = self.subresource_referrer(id).get_for(url.clone(), RequestDestination::Iframe);
         let nav = self.views.get(&id).and_then(|v| v.frame_navs.borrow_mut().remove(&node)).filter(|nav| nav.url == url);
-        let Some(FrameNav { post, from, .. }) = nav else {
-            return self.subresource_referrer(id).get_for(url, RequestDestination::Iframe);
-        };
-        let mut request = match post.filter(|post| post.url == url) {
-            Some(post) => {
-                let mut request = Request::post(url.clone(), bytes::Bytes::from(post.body));
-                if let Ok(value) = http::HeaderValue::from_str(&post.content_type) {
-                    request = request.header(http::header::CONTENT_TYPE, value);
-                }
-                if let Ok(value) = http::HeaderValue::from_str(&post_origin(post.policy, &post.from, &url)) {
-                    request = request.header(http::header::ORIGIN, value);
-                }
-                request
+        let Some(FrameNav { post, from, .. }) = nav else { return request };
+        if let Some(post) = post.filter(|post| post.url == url) {
+            request.method = http::Method::POST;
+            if let Ok(value) = http::HeaderValue::from_str(&post.content_type) {
+                request = request.header(http::header::CONTENT_TYPE, value);
             }
-            None => Request::get(url),
+            if let Ok(value) = http::HeaderValue::from_str(&post_origin(post.policy, &post.from, &url)) {
+                request = request.header(http::header::ORIGIN, value);
+            }
+            request.body = Some(bytes::Bytes::from(post.body));
         }
-        .destination(RequestDestination::Iframe);
         if let Some((from, policy, user)) = from {
             request.user_activation = user;
             request = request.referrer(from).referrer_policy(policy);
