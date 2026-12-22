@@ -4570,6 +4570,8 @@ window.go = function () {\
         // The toolbar's Reload asks for the page that failed, not for the error page.
         assert!(broken.nav_reload());
         assert_eq!(broken.recovery.failed_url.borrow().as_deref(), None);
+        // The old error page has the same text: the new one is there when the view has failed again.
+        assert!(wake_while(&broken, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
         wait_for_text(&broken, "This page stopped working");
         // The button on the page asks for the same page, in the same history entry.
         let _ = read(&broken, "document.getElementById('reload').click()");
@@ -4578,7 +4580,8 @@ window.go = function () {\
             std::thread::sleep(Duration::from_millis(5));
             broken.take_script_navigation()
         });
-        assert_eq!(asked, Some((url, true)));
+        assert_eq!(asked.map(|(url, _)| url), Some(url));
+        assert!(broken.replace_next.get());
     }
 
     #[test]
