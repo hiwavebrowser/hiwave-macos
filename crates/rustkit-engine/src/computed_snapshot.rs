@@ -1754,6 +1754,7 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         ("line-height", line_height),
         ("letter-spacing", letter_spacing),
         ("text-align", css_keyword(&format!("{:?}", s.text_align))),
+        ("direction", css_keyword(&format!("{:?}", s.logical_flow.direction))),
         ("text-transform", css_keyword(&format!("{:?}", s.text_transform))),
         ("white-space", css_keyword(&format!("{:?}", s.white_space))),
         ("flex-direction", css_keyword(&format!("{:?}", s.flex_direction))),
