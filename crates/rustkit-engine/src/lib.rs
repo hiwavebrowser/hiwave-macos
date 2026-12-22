@@ -2237,8 +2237,6 @@ struct DocState {
     nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
     /// Who asks for the next load ([`Engine::next_load_by`]), taken by it.
     load_by: std::cell::Cell<Option<LoadBy>>,
-    /// Who started this view's loads, for the ones that repeat them.
-    load_sources: load_source::LoadSources,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
@@ -4368,7 +4366,6 @@ impl Engine {
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 load_by: std::cell::Cell::new(None),
-                load_sources: load_source::LoadSources::default(),
                 open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
@@ -4910,6 +4907,7 @@ impl Engine {
             return false;
         };
         jar.clear();
+        load_source::clear();
         true
     }
 

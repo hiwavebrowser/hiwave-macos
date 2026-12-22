@@ -28,6 +28,10 @@ pub enum IpcMessage {
     CreateTab {
         url: Option<String>,
     },
+    /// A new tab at the URL of tab `id`.
+    DuplicateTab {
+        id: String,
+    },
     CloseTab {
         id: String,
     },

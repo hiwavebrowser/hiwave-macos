@@ -214,6 +214,9 @@ impl Engine {
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
+        if let Some(i) = view.nav_initiator.borrow().as_ref() {
+            load_source::note(view.app_storage_tab, &i.url, &CookieSite::Navigation { from: Some(i.from.clone()) });
+        }
     }
 
     /// [`Self::hold_nav_initiator`] for a submission or an activation that held none itself.
@@ -239,6 +242,11 @@ impl Engine {
         let (requests, blocked) = bindings.take_open_requests();
         let from = self.views.get(&id).and_then(|v| v.url.clone());
         // Armed here for an embedder that loads the tab in this view (its one content view).
+        // And noted for each: a tab may load much later, or in another view.
+        for url in requests.iter().filter_map(|r| Url::parse(&r.url).ok()) {
+            let tab = self.views.get(&id).and_then(|v| v.app_storage_tab);
+            load_source::note(tab, &url, &CookieSite::Navigation { from: from.clone() });
+        }
         if let Some(last) = requests.last() {
             self.arm_opener(id, &last.url, from.clone());
         }
@@ -354,10 +362,17 @@ impl Engine {
         });
     }
 
-    /// Who asks for view `id`'s next load. One that is not told is the armed page's, else the user's.
+    /// Who asks for view `id`'s next load. One that is not told is a page's.
     pub fn next_load_by(&self, id: EngineViewId, by: LoadBy) {
         if let Some(view) = self.views.get(&id) {
             view.load_by.set(Some(by));
+        }
+    }
+
+    /// The next load is this call's own, unless [`Self::next_load_by`] said more.
+    fn direct_load(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            view.load_by.set(view.load_by.get().or(Some(LoadBy::Direct)));
         }
     }
 
@@ -369,8 +384,13 @@ impl Engine {
             (Some(from), _) => page(Some(from)),
             (None, Some(LoadBy::Page)) => page(opener.map(|i| &i.from)),
             (None, Some(LoadBy::User)) => CookieSite::User,
-            (None, Some(LoadBy::Again)) => self.views.get(&id).map(|v| v.load_sources.of(url)).unwrap_or_default(),
-            (None, None) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
+            (None, Some(LoadBy::Again)) => match opener {
+                Some(i) => page(Some(&i.from)),
+                None => load_source::of(self.views.get(&id).and_then(|v| v.app_storage_tab), url),
+            },
+            (None, Some(LoadBy::Direct)) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
+            // Not said: a page's, whichever it is.
+            (None, None) => page(opener.map(|i| &i.from)),
         }
     }
 
@@ -475,7 +495,9 @@ impl Engine {
         tokio::task::yield_now().await;
     }
 
+    /// Load `url`: the page's that armed it, else the user's ([`LoadBy::Direct`]).
     pub async fn load_url(&mut self, id: EngineViewId, url: Url) -> Result<(), EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, false, None, None)
@@ -501,6 +523,7 @@ impl Engine {
         id: EngineViewId,
         url: Url,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, None, None)
@@ -516,6 +539,7 @@ impl Engine {
         url: Url,
         nav_id: u64,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, Some(nav_id), None)
@@ -591,6 +615,13 @@ impl Engine {
                 .is_some_and(|view| view.control.nav_cancelled(nav_id));
             if nav_id == 0 || newest > nav_id || nav_id < current || cancelled {
                 debug!(?id, nav_id, "Navigation rejected before it started");
+                // It is in the embedder's history all the same: a page's stays a page's when it is loaded again.
+                if let Some(view) = self.views.get(&id) {
+                    if view.load_by.take() == Some(LoadBy::Page) {
+                        let from = view.nav_initiator.borrow().as_ref().filter(|i| i.url == url).map(|i| i.from.clone());
+                        load_source::note(view.app_storage_tab, &url, &CookieSite::Navigation { from });
+                    }
+                }
                 return Ok(LoadYield::Complete);
             }
         }
@@ -713,9 +744,7 @@ impl Engine {
                 })
             });
         let cookie_site = self.load_site(id, &url, armed.as_ref().map(|a| &a.from), initiator.as_ref());
-        if let Some(view) = self.views.get_mut(&id) {
-            view.load_sources.note(&url, &cookie_site);
-        }
+        load_source::note(self.views.get(&id).and_then(|v| v.app_storage_tab), &url, &cookie_site);
         let initiator = initiator.filter(|i| i.refers);
         let request = match armed {
             Some(armed) => {
@@ -797,7 +826,7 @@ impl Engine {
                 debug!(?id, from = %url, to = %last, "Navigation redirected");
                 if let Some(view) = self.views.get_mut(&id) {
                     view.navigation.redirected_to(last.clone());
-                    view.load_sources.note(&last, &cookie_site);
+                    load_source::note(view.app_storage_tab, &last, &cookie_site);
                 }
             }
             last
