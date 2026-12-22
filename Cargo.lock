@@ -5398,6 +5398,7 @@ name = "rustkit-dom"
 version = "0.1.0"
 dependencies = [
  "rand 0.8.5",
+ "rustkit-flight",
  "rustkit-html",
  "rustkit-image",
  "string_cache",
@@ -5594,6 +5595,7 @@ dependencies = [
  "mime",
  "mime_guess",
  "rustkit-common",
+ "rustkit-flight",
  "rustkit-http",
  "serde",
  "serde_json",

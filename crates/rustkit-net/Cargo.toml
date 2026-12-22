@@ -7,6 +7,8 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+# Live counts for the memory tests (`rustkit_flight::live`).
+rustkit-flight = { path = "../rustkit-flight" }
 # The host's languages for Accept-Language (LOCALE-FROM-HOST)
 rustkit-common = { path = "../rustkit-common" }
 

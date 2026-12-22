@@ -1175,6 +1175,8 @@ pub(crate) fn same_window_frame(
 pub struct WindowSurface {
     presenter: Presenter,
     viewhost_id: ViewId,
+    /// Drawn into a texture, with no window ([`Self::offscreen`]).
+    offscreen: bool,
     id: super::EngineViewId,
     shown: Option<ShownFrame>,
     drawn: Option<PresentedFrame>,
@@ -1192,10 +1194,26 @@ impl WindowSurface {
         Ok(Self {
             presenter,
             viewhost_id,
+            offscreen: false,
             id: super::EngineViewId::new(),
             shown: None,
             drawn: None,
         })
+    }
+
+    /// A surface with no window: commits are drawn into a texture. For the memory runs.
+    #[cfg(feature = "live-counts")]
+    pub fn offscreen(bounds: Bounds) -> Result<Self, EngineError> {
+        let mut presenter = Presenter::new(super::EngineConfig::default().background_color)?;
+        let viewhost_id = ViewId::new();
+        presenter.create_headless_texture(viewhost_id, bounds)?;
+        Ok(Self { presenter, viewhost_id, offscreen: true, id: super::EngineViewId::new(), shown: None, drawn: None })
+    }
+
+    /// How many images this surface's renderer has uploaded and still holds, and their bytes.
+    #[cfg(feature = "live-counts")]
+    pub fn uploaded_images(&self) -> (usize, usize) {
+        self.presenter.renderer.as_ref().map(|r| r.uploaded_images()).unwrap_or_default()
     }
 
     pub fn raw_view(&self) -> isize {
@@ -1262,7 +1280,7 @@ impl WindowSurface {
             }
         }
         self.presenter.commit(self.id, commit.clone());
-        let drawn = self.presenter.present(self.id, self.viewhost_id, false, images);
+        let drawn = self.presenter.present(self.id, self.viewhost_id, self.offscreen, images);
         let noted = match &drawn {
             Ok(_) => Ok(()),
             Err(error) => Err(EngineError::RenderError(error.to_string())),

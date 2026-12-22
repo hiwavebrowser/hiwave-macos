@@ -165,6 +165,12 @@ pub enum PageCmd {
     InstallReentryProbe {
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// Test hook: what the page keeps alive ([`crate::Engine::memory_census`]).
+    #[cfg(feature = "live-counts")]
+    MemoryCensus {
+        collect: bool,
+        reply: oneshot::Sender<crate::MemoryCensus>,
+    },
     /// A developer-tools question (the Inspector, #764). Answered on the
     /// page's own thread, between its script turns, from the document and
     /// layout it last committed. The console's input line is [`PageCmd::Eval`].
@@ -856,6 +862,10 @@ impl EndpointSide {
                     .install_reentry_probe(self.view)
                     .map_err(|e| e.to_string());
                 let _ = reply.send(result);
+            }
+            #[cfg(feature = "live-counts")]
+            PageCmd::MemoryCensus { collect, reply } => {
+                let _ = reply.send(engine.memory_census(collect));
             }
             PageCmd::Devtools { query, reply } => {
                 self.devtools_counters.page_command();
@@ -2181,6 +2191,8 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::AnswerInternalRead { .. }
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
+        #[cfg(feature = "live-counts")]
+        PageCmd::MemoryCensus { .. } => false,
         #[cfg(test)]
         PageCmd::Block(_) | PageCmd::PanicHoldingInspector => false,
     }

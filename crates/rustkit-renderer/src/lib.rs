@@ -6855,6 +6855,12 @@ impl Renderer {
         self.forget_canvases(|k| k != url);
     }
 
+    /// How many textures the image cache holds, and their bytes.
+    pub fn uploaded_images(&self) -> (usize, usize) {
+        let textures = &self.texture_cache.textures;
+        (textures.len(), textures.values().map(|t| t.texture.width() as usize * t.texture.height() as usize * 4).sum())
+    }
+
     /// Drop the uploaded images whose key `keep` rejects.
     pub fn retain_images(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.texture_cache.retain(&mut keep);

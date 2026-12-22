@@ -14,3 +14,5 @@ license = "AGPL-3.0-or-later"
 # run, and nothing below is reachable. A build that has it still records only when
 # HIWAVE_FLIGHT_RECORDER=1 (or `set_enabled(true)`).
 enabled = []
+# Count live documents, realms, nodes and requests (`live`). Test builds only.
+live-counts = []

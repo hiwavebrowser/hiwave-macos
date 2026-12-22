@@ -255,6 +255,10 @@ pub use frame_stages::{
     FRAME_STAGE_FIELDS,
 };
 mod work_counters;
+#[cfg(feature = "live-counts")]
+mod memory_census;
+#[cfg(feature = "live-counts")]
+pub use memory_census::MemoryCensus;
 pub use work_counters::{work_counters, work_counters_final_collection, WorkCounters};
 #[cfg(test)]
 #[path = "tests/send_bounds_tests.rs"]

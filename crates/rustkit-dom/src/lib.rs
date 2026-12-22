@@ -260,6 +260,7 @@ pub enum NodeType {
 /// A DOM node.
 #[derive(Debug)]
 pub struct Node {
+    _live: rustkit_flight::live::LiveNode,
     /// Unique ID for this node.
     pub id: NodeId,
     /// Node type and associated data.
@@ -429,6 +430,7 @@ impl Node {
             owner: Cell::new(0),
             wrapped: Cell::new(false),
             meta_referrer: Cell::new(0),
+            _live: Default::default(),
         })
     }
 
@@ -833,6 +835,7 @@ pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
 
 /// A complete DOM document.
 pub struct Document {
+    _live: rustkit_flight::live::LiveDocument,
     /// Root node of the document.
     root: Rc<Node>,
     /// All nodes indexed by ID. A `RefCell` so script can create nodes and
@@ -1209,6 +1212,7 @@ impl Document {
             link_sheets: RefCell::new(HashMap::new()),
             link_sheet_serial: Cell::new(0),
             registered_properties: RefCell::new(Vec::new()),
+            _live: Default::default(),
         }
     }
 

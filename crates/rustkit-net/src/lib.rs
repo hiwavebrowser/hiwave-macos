@@ -817,6 +817,7 @@ impl ResourceLoader {
     }
 
     async fn fetch_limited(&self, request: Request, max_body: Option<usize>) -> Result<Response, NetError> {
+        let _live = rustkit_flight::live::LiveRequest::default();
         // A subresource (anything with a document referrer that is not itself
         // the navigation) may not reach private addresses on behalf of a
         // public page, on any redirect hop. Navigations and referrer-less

@@ -13,6 +13,7 @@ use std::rc::Rc;
 /// The document the host functions read, and its generation.
 #[derive(Default)]
 pub(crate) struct DomHost {
+    _live: rustkit_flight::live::LiveRealm,
     pub(super) document: Option<Rc<Document>>,
     /// DOM-NODE-TABLE: detached roots with wrappers that something in Rust still held at the last
     /// sweep (their wrappers stay strong); looked at again at every sweep.

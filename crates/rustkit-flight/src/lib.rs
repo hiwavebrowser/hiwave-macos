@@ -16,6 +16,8 @@
 
 #![cfg_attr(not(feature = "enabled"), allow(dead_code))]
 
+pub mod live;
+
 /// Whether the recorder is compiled into this build. The shipped app asserts it is not.
 pub const COMPILED_IN: bool = cfg!(feature = "enabled");
 

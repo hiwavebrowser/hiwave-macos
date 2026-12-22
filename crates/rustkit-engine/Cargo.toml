@@ -13,6 +13,9 @@ default = []
 # Headless mode: Enables offscreen rendering without window surfaces
 # Useful for testing, CI/CD, and server-side rendering
 headless = []
+# Count live documents, realms, nodes and requests, and answer `PageCmd::MemoryCensus`: the
+# navigation memory runs (examples/nav_memory.rs). Never in a shipped build.
+live-counts = ["headless", "rustkit-flight/live-counts"]
 
 [dependencies]
 # SITE-STORAGE: localStorage on disk, by (top-level site, origin).
@@ -78,13 +81,18 @@ cocoa = "0.25"
 objc = "0.2"
 
 [dev-dependencies]
-rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
+rustkit-flight = { path = "../rustkit-flight", features = ["enabled", "live-counts"] }
 # The engine's tests share one wgpu device (`Compositor::share_device`, T41b).
 rustkit-compositor = { path = "../rustkit-compositor", features = ["test-support"] }
 # Only to force a collection in navigation_release_tests (M2).
 boa_gc = "0.22"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
+
+# Navigations against a replay server, with the footprint and the live counts after each stage.
+[[example]]
+name = "nav_memory"
+required-features = ["live-counts"]
 
 # tests/macos_live_click.rs makes a real NSWindow and sends it NSEvents.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

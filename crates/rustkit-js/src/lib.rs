@@ -318,6 +318,14 @@ pub fn gc_collect_live_bytes() -> Option<u64> {
     None
 }
 
+/// The bytes on this thread's garbage-collected heap, and the size at which it next collects.
+pub fn gc_heap_bytes() -> (usize, usize) {
+    #[cfg(feature = "boa")]
+    return boa_engine::gc::heap_threshold();
+    #[cfg(not(feature = "boa"))]
+    (0, 0)
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]
@@ -834,6 +842,7 @@ impl RealmId {
 
 /// JavaScript runtime that wraps the underlying engine.
 pub struct JsRuntime {
+    _live: rustkit_flight::live::LiveRuntime,
     /// The realms made so far, by id; `None` once dropped. `[0]` is the
     /// main realm.
     #[cfg(feature = "boa")]
@@ -1029,6 +1038,7 @@ impl JsRuntime {
         }
 
         let mut runtime = Self {
+            _live: Default::default(),
             #[cfg(feature = "boa")]
             realms: vec![Some(context.realm().clone())],
             current_realm: RealmId::MAIN,
