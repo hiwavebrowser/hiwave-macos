@@ -273,6 +273,7 @@ fn closed_before_it_opened() {
     // The connection had opened already when the page's close reached it.
     tell(&b, 1, SocketItem::Open { protocol: String::new() });
     assert_eq!(ev(&b, "ws.readyState + log.join()"), "2");
+    assert!(matches!(b.take_socket_commands().as_slice(), [SocketCommand::Close { id: 1, .. }]), "it is closed for certain");
     tell(&b, 1, closed(3005, "early", true, false));
     assert_eq!(ev(&b, "log.join('|')"), want);
 }
@@ -316,7 +317,7 @@ fn replaced_built_ins_do_not_reach_a_socket() {
          String.prototype.charCodeAt = RegExp.prototype.test = function () { throw new Error('mine'); };
          Blob = null; Object.prototype.code = 7; ''",
     );
-    ev(&b, "var log = [], ws = new WebSocket('ws://b/', 'p'); ws.onmessage = function (e) { log.push(e.data.size); }; ws.onclose = function (e) { log.push(e.code); }; ''");
+    ev(&b, "var log = [], ws = new WebSocket('ws://b/', 'p'); ws.binaryType = 'arraybuffer'; ws.onmessage = function (e) { log.push(e.data.byteLength); }; ws.onclose = function (e) { log.push(e.code); }; ''");
     opened(&b, 1);
     tell(&b, 1, SocketItem::Binary(vec![1, 2]));
     tell(&b, 1, closed(1000, "", true, false));

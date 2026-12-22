@@ -207,7 +207,12 @@
         if (kind === 'sent') {
             s.buffered -= number(a);
         } else if (kind === 'open') {
-            if (s.readyState !== CONNECTING) return true;
+            if (s.readyState !== CONNECTING) {
+                // Closed meanwhile. Said again: a close from a turn in the middle of the load may not have
+                // found the connection, which is the load's until it ends.
+                ask('close', s.id, -1, '');
+                return true;
+            }
             s.readyState = OPEN;
             s.protocol = a;
             fire(s.self, make('Event', 'open', {}));
