@@ -8,9 +8,11 @@
 #![forbid(unsafe_code)]
 
 mod key;
+mod lookup;
 mod object;
 mod shape;
 
 pub use key::PropertyKey;
+pub use lookup::{Found, Lookup, StoreLookup, ValidityCell};
 pub use object::{DefineError, Deleted, Objects, KIND_OBJECT, KIND_STORE};
 pub use shape::{Added, Attributes, Property, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_PROPERTIES};

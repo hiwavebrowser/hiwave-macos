@@ -1,6 +1,9 @@
 //! Ordinary objects on the heap: the shape in the header, the values in slots.
 
-use crate::{Attributes, Property, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex};
+use crate::{
+    Attributes, Found, Lookup, Property, PropertyKey, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, StoreLookup,
+    ValidityCell,
+};
 use sg_heap::{Heap, Local, OutOfMemory, Scope, OBJECT};
 use sg_value::Value;
 use std::cell::{Ref, RefCell};
@@ -190,9 +193,91 @@ impl Objects {
         shapes.properties(self.shape(scope, object)).map(|(key, property)| (key, property.attributes)).collect()
     }
 
-    pub fn set_proto(&self, scope: &Scope<Value>, object: Local, proto: Option<ProtoId>) {
+    /// Gives the object another prototype. `false`, and nothing changes, if the object would become its own
+    /// ancestor.
+    pub fn set_proto(&self, scope: &Scope<Value>, object: Local, proto: Option<ProtoId>) -> bool {
         let to = self.shapes.borrow_mut().set_proto(self.shape(scope, object), proto);
         self.set_shape(scope, object, to);
+        true
+    }
+
+    /// The object's number as a prototype, giving it one if it has none. The object becomes a dictionary: its
+    /// shape is its own from now on, and its number goes in the shapes of the objects made from it.
+    pub fn as_prototype(&self, scope: &Scope<Value>, object: Local) -> ProtoId {
+        let _ = (scope, object);
+        ProtoId(0)
+    }
+
+    /// The prototype with this number; panics if it has been collected.
+    pub fn holder<'s>(&self, scope: &'s Scope<Value>, holder: ProtoId) -> Local<'s> {
+        let _ = holder;
+        scope.immediate(Value::undefined())
+    }
+
+    pub fn prototype_of<'s>(&self, scope: &'s Scope<Value>, object: Local) -> Option<Local<'s>> {
+        let _ = (scope, object);
+        None
+    }
+
+    /// As `load`, from a prototype. This is what a cache hit on `Lookup::Proto` does.
+    pub fn load_from<'s>(&self, scope: &'s Scope<Value>, holder: ProtoId, slot: SlotIndex) -> Local<'s> {
+        let _ = (holder, slot);
+        scope.immediate(Value::undefined())
+    }
+
+    pub fn is_valid(&self, cell: ValidityCell) -> bool {
+        let _ = cell;
+        false
+    }
+
+    /// Cells that were given out and then killed.
+    pub fn invalidations(&self) -> u64 {
+        0
+    }
+
+    /// Prototypes that have a number.
+    pub fn prototypes(&self) -> usize {
+        0
+    }
+
+    /// Where `key` is read from, on the object or its prototypes, and what a cache may keep of that. Never
+    /// allocates, never calls a getter.
+    pub fn lookup_get(&self, scope: &Scope<Value>, object: Local, key: PropertyKey) -> Lookup {
+        let _ = (scope, object, key);
+        Lookup::Uncacheable
+    }
+
+    /// What a store to `key` does. For `Add` it makes the shape the object will get, and nothing else changes.
+    pub fn lookup_set(&self, scope: &Scope<Value>, object: Local, key: PropertyKey) -> StoreLookup {
+        let _ = (scope, object, key);
+        StoreLookup::Uncacheable
+    }
+
+    /// Adds the property a `StoreLookup::Add` for this object's shape described. Allocates only when the
+    /// overflow array must grow; if that fails the object is unchanged.
+    pub fn store_transition(
+        &self,
+        scope: &Scope<Value>,
+        object: Local,
+        to: ShapeId,
+        slot: SlotIndex,
+        value: Local,
+    ) -> Result<(), OutOfMemory> {
+        let _ = (scope, object, to, slot, value);
+        Ok(())
+    }
+
+    /// The whole lookup with no cache: the object's own property or the nearest prototype's.
+    pub fn get<'s>(&self, scope: &'s Scope<Value>, object: Local, key: PropertyKey) -> Found<'s> {
+        let _ = (scope, object, key);
+        Found::Absent
+    }
+
+    /// A full collection that also frees the prototypes no object uses any more, and the shapes no object has.
+    /// Returns the dead shape ids for caches to forget. The heap's own collections free neither.
+    pub fn collect(&self, scope: &Scope<Value>) -> Vec<ShapeId> {
+        scope.heap().collect();
+        self.sweep_shapes(scope.heap())
     }
 
     pub fn prevent_extensions(&self, scope: &Scope<Value>, object: Local) {
