@@ -156,7 +156,11 @@ impl ObjectPattern {
     pub const fn has_rest(&self) -> bool {
         matches!(
             self.elements.last(),
-            Some(ObjectPatternElement::RestProperty { .. })
+            // HIWAVE PATCH (rest-after-nested-pattern): `...o.p` is a rest element too.
+            Some(
+                ObjectPatternElement::RestProperty { .. }
+                    | ObjectPatternElement::AssignmentRestPropertyAccess { .. }
+            )
         )
     }
 }
