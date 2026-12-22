@@ -25,6 +25,7 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 pub mod cache;
+pub mod csp;
 pub mod download;
 pub mod encoding;
 pub mod fetch_metadata;
@@ -38,8 +39,8 @@ pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResp
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
 pub use security::{
-    check_mixed_content, ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
-    CspDirective, CspSource, HashAlgorithm, MixedContentResult, MixedContentType, Origin,
+    check_mixed_content, CookieAttributes, CorsChecker, CorsResult,
+    MixedContentResult, MixedContentType, Origin,
     ReferrerPolicy, SameSite, SandboxFlags, SecurityContext, SecurityError,
 };
 
@@ -148,6 +149,35 @@ fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     }))
 }
 
+/// Whether the request's page may ask for `url` (`redirected`: as a later hop of it).
+fn check_csp(request: &Request, url: &Url, redirected: bool) -> Result<(), NetError> {
+    match &request.csp {
+        Some(csp) => csp.check(request.destination, url, redirected).map_err(NetError::Csp),
+        None => Ok(()),
+    }
+}
+
+/// The checks a redirect has to pass before its target is asked: the CORS check on the hop that answered,
+/// then the page's policy on the target.
+fn hop_check(request: &Request, refused: &Arc<std::sync::OnceLock<csp::Violation>>) -> Option<rustkit_http::HopCheck> {
+    let cors = cors_hop_check(request);
+    let Some(csp) = request.csp.clone() else { return cors };
+    let (destination, refused) = (request.destination, refused.clone());
+    Some(Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
+        if let Some(cors) = &cors {
+            cors(url, sent, response)?;
+        }
+        let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
+        match next.map(|next| csp.check(destination, &next, true)) {
+            Some(Err(violation)) => {
+                let _ = refused.set(violation);
+                Err("Content Security Policy".into())
+            }
+            _ => Ok(()),
+        }
+    }))
+}
+
 fn referer_for(request: &Request) -> Option<HeaderValue> {
     request
         .referrer
@@ -197,6 +227,10 @@ pub enum NetError {
 
     #[error("Request cancelled")]
     Cancelled,
+
+    /// Refused by the page's Content Security Policy, before the request or at a redirect.
+    #[error("Refused by the page's Content Security Policy ({})", .0.directive.name())]
+    Csp(csp::Violation),
 
     /// Refused by the interceptor (the shield), with its list and rule
     /// when the handler gave them.
@@ -285,6 +319,8 @@ pub struct Request {
     /// never sent as-is.
     pub referrer: Option<Url>,
     pub referrer_policy: ReferrerPolicy,
+    /// The policies the request is held to, on every hop. `None`: a navigation, or the policy layer's own hop.
+    pub csp: Option<csp::CspContext>,
     /// Whether this request has already been rewritten to a replay proxy.
     pub is_replay_proxied: bool,
     /// A top-level navigation a document started (`referrer` set) with a user gesture: a link the user
@@ -308,6 +344,7 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
+            csp: None,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -327,6 +364,7 @@ impl Request {
             referrer_policy: ReferrerPolicy::default(),
             destination: RequestDestination::Other,
             mode: None,
+            csp: None,
             is_replay_proxied: false,
             user_activation: false,
         }
@@ -817,6 +855,20 @@ impl ResourceLoader {
     }
 
     async fn fetch_limited(&self, request: Request, max_body: Option<usize>) -> Result<Response, NetError> {
+        // First, as in Chrome: a refused request is not the shield's to see, and no cache answers it.
+        check_csp(&request, &request.url, false)?;
+        let held = request.csp.clone().map(|csp| (csp, request.destination));
+        let response = self.fetch_unchecked(request, max_body).await?;
+        // A cache hit followed its redirects for another request.
+        if let Some((csp, destination)) = held.filter(|_| response.from_cache && !response.redirect_chain.is_empty()) {
+            for hop in response.redirect_chain.iter().skip(1).map(|(url, _)| url).chain([&response.url]) {
+                csp.check(destination, hop, true).map_err(NetError::Csp)?;
+            }
+        }
+        Ok(response)
+    }
+
+    async fn fetch_unchecked(&self, request: Request, max_body: Option<usize>) -> Result<Response, NetError> {
         // A subresource (anything with a document referrer that is not itself
         // the navigation) may not reach private addresses on behalf of a
         // public page, on any redirect hop. Navigations and referrer-less
@@ -1031,6 +1083,7 @@ impl ResourceLoader {
                                 check(&current.url, &sent, &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
+                            check_csp(&request, &next_url, true)?;
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1157,7 +1210,8 @@ impl ResourceLoader {
             .map(|referrer| std::sync::Arc::new(move |to: &Url| policy.compute_referrer(&referrer, to)) as _);
 
         // Execute request using rustkit-http
-        let http_response = client
+        let refused = Arc::new(std::sync::OnceLock::new());
+        let sent = client
             .request_with_hooks(
                 request.method.clone(),
                 request.url.as_str(),
@@ -1165,12 +1219,16 @@ impl ResourceLoader {
                 request.body.clone(),
                 rustkit_http::RedirectHooks {
                     referer: rule,
-                    check: cors_hop_check(&request),
+                    check: hop_check(&request, &refused),
                     cookies: cookies_per_hop(&request),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
             )
-            .await?;
+            .await;
+        let http_response = match (sent, refused.get()) {
+            (Err(_), Some(violation)) => return Err(NetError::Csp(*violation)),
+            (sent, _) => sent?,
+        };
 
         let url = http_response.url.clone();
 

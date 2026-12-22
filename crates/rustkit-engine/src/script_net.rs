@@ -948,6 +948,8 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         destination,
         referrer,
         referrer_policy,
+        csp_directive: (request.destination == "worker").then_some(rustkit_net::csp::FetchDirective::Worker),
+        element: Default::default(),
     })
 }
 

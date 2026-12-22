@@ -3,8 +3,8 @@
 //! `XMLHttpRequest` and `fetch()` (bindings, built elsewhere) hand a
 //! [`ScriptRequest`] to a page's [`FetchPolicy`]; nothing a script asks for
 //! reaches the network any other way. The policy owns scheme, private-network
-//! (on the RESOLVED address, at every redirect hop), mixed-content, CSP
-//! `connect-src`, same-origin/CORS (with preflight), redirects, and the
+//! (on the RESOLVED address, at every redirect hop), mixed-content, the page's
+//! Content Security Policy, same-origin/CORS (with preflight), redirects, and the
 //! resource caps. A denied request returns [`Denial`]; script only ever sees
 //! an error, never the denied response.
 //!
@@ -26,9 +26,9 @@ use rustkit_http::{fetch_site, AddressPolicy};
 use tokio::sync::Semaphore;
 use url::Url;
 
+use crate::csp::{Csp, ElementFetch, FetchDirective};
 use crate::security::{
-    check_mixed_content, ContentSecurityPolicy, CorsChecker, CorsResult, CspDirective, CspSource,
-    MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
+    check_mixed_content, CorsChecker, CorsResult, MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
 };
 use crate::{
     CredentialsMode, NetError, RedirectMode, Request, RequestDestination, RequestId,
@@ -62,6 +62,10 @@ pub struct ScriptRequest {
     /// The request's own referrer policy (`RequestInit.referrerPolicy`); `None` takes the page's
     /// ([`FetchPolicy::set_referrer_policy`]).
     pub referrer_policy: Option<ReferrerPolicy>,
+    /// The directive the page's Content Security Policy holds it to, when `destination` alone does not say.
+    pub csp_directive: Option<FetchDirective>,
+    /// A module script's element, for that policy.
+    pub element: ElementFetch,
 }
 
 /// A script request's referrer (FETCH-REFERRER-POLICY): the page (`about:client`, the default),
@@ -89,6 +93,8 @@ impl ScriptRequest {
             destination: RequestDestination::Fetch,
             referrer: ScriptReferrer::Client,
             referrer_policy: None,
+            csp_directive: None,
+            element: ElementFetch::default(),
         }
     }
 }
@@ -319,7 +325,7 @@ impl SlotWait {
 pub struct FetchPolicy {
     page_url: Url,
     page_origin: Origin,
-    csp: Option<ContentSecurityPolicy>,
+    csp: Option<Arc<Csp>>,
     limits: FetchLimits,
     /// REQUEST-CAP: the request budget, a token bucket (`max_request_burst`,
     /// `request_refill_per_sec`): the tokens left, as of when.
@@ -457,6 +463,7 @@ fn split_list(v: Option<&str>) -> Vec<String> {
 fn map_net_error(e: NetError) -> Denial {
     match e {
         NetError::Blocked(reason) => Denial::Shield(reason),
+        NetError::Csp(_) => Denial::Csp,
         NetError::Timeout(_) | NetError::HttpError(rustkit_http::HttpError::Timeout) => Denial::Timeout,
         NetError::HttpError(rustkit_http::HttpError::AddressDenied(a)) => Denial::PrivateNetwork(a),
         NetError::HttpError(rustkit_http::HttpError::BodyTooLarge(_)) => Denial::ResponseTooLarge,
@@ -524,13 +531,13 @@ struct Hop {
 }
 
 impl FetchPolicy {
-    pub fn for_page(page_url: Url, csp: Option<ContentSecurityPolicy>) -> Self {
+    pub fn for_page(page_url: Url, csp: Option<Arc<Csp>>) -> Self {
         Self::with_limits(page_url, csp, FetchLimits::default())
     }
 
     pub fn with_limits(
         page_url: Url,
-        csp: Option<ContentSecurityPolicy>,
+        csp: Option<Arc<Csp>>,
         limits: FetchLimits,
     ) -> Self {
         Self {
@@ -867,7 +874,16 @@ impl FetchPolicy {
         !self.page_origin.same_origin(&Origin::from_url(url))
     }
 
-    fn check_url(&self, url: &Url, first_hop: bool, dest: RequestDestination) -> Result<(), Denial> {
+    /// The page's Content Security Policy.
+    pub fn csp(&self) -> Option<&Arc<Csp>> {
+        self.csp.as_ref()
+    }
+
+    fn check_url(&self, url: &Url, first_hop: bool, req: &ScriptRequest) -> Result<(), Denial> {
+        let dest = req.destination;
+        if let (Some(csp), Some(directive)) = (&self.csp, req.csp_directive.or_else(|| FetchDirective::of(dest))) {
+            csp.check(directive, url, !first_hop, &req.element, None).map_err(|_| Denial::Csp)?;
+        }
         match url.scheme() {
             "http" | "https" => {}
             "data" if first_hop => return Ok(()),
@@ -878,29 +894,7 @@ impl FetchPolicy {
         if check_mixed_content(&self.page_url, url, mixed) != MixedContentResult::Allowed {
             return Err(Denial::MixedContent);
         }
-        if let Some(csp) = &self.csp {
-            let directive = if is_script { CspDirective::ScriptSrc } else { CspDirective::ConnectSrc };
-            if !self.csp_allows(csp, directive, url) {
-                return Err(Denial::Csp);
-            }
-        }
         Ok(())
-    }
-
-    /// `connect-src` (fetch/XHR) or `script-src` (module loads), including the
-    /// sources `security.rs` cannot evaluate without a document origin:
-    /// `'self'` and `*`.
-    fn csp_allows(&self, csp: &ContentSecurityPolicy, directive: CspDirective, url: &Url) -> bool {
-        let Some(sources) = csp.get_sources(directive) else {
-            return true;
-        };
-        let same = !self.is_cross_origin(url);
-        sources.iter().any(|s| match s {
-            CspSource::Self_ => same,
-            CspSource::Host(h) if h == "*" => matches!(url.scheme(), "http" | "https"),
-            _ if directive == CspDirective::ScriptSrc => csp.allows_script(Some(url), false, None, None),
-            _ => csp.allows_connect(url),
-        })
     }
 
     fn address_policy(&self, url: &Url) -> AddressPolicy {
@@ -944,7 +938,7 @@ impl FetchPolicy {
         let mut redirected = false;
 
         loop {
-            self.check_url(&hop.url, redirects == 0, req.destination)?;
+            self.check_url(&hop.url, redirects == 0, &req)?;
             let is_data = hop.url.scheme() == "data";
             let cross = !is_data && self.is_cross_origin(&hop.url);
             if cross && req.mode == RequestMode::SameOrigin {
@@ -1409,6 +1403,12 @@ mod tests {
         ResourceLoader::new(LoaderConfig::default()).unwrap()
     }
 
+    fn csp(page: &Url, policy: &str) -> Arc<Csp> {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-security-policy", HeaderValue::from_str(policy).unwrap());
+        Arc::new(Csp::from_headers(page, &headers))
+    }
+
     fn page(url: &str) -> FetchPolicy {
         FetchPolicy::for_page(Url::parse(url).unwrap(), None)
     }
@@ -1704,8 +1704,7 @@ mod tests {
     #[tokio::test]
     async fn connect_src_self_means_the_page_origin() {
         let s = serve(|_| resp(200, &[], b"mine")).await;
-        let csp = ContentSecurityPolicy::parse("connect-src 'self'").unwrap();
-        let p = FetchPolicy::for_page(s.url("/page"), Some(csp));
+        let p = FetchPolicy::for_page(s.url("/page"), Some(csp(&s.url("/page"), "connect-src 'self'")));
         let r = p.execute(&loader(), ScriptRequest::get(s.url("/x"))).await.expect("'self' allows the page origin");
         assert_eq!(&r.body[..], b"mine");
     }
@@ -1713,9 +1712,10 @@ mod tests {
     #[tokio::test]
     async fn connect_src_gates_the_request() {
         let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"x")).await;
-        let csp = ContentSecurityPolicy::parse("connect-src 'self'").unwrap();
+        let page = Url::parse("http://page.test/").unwrap();
+        let csp = csp(&page, "connect-src 'self'");
         let p = allow_ports(
-            FetchPolicy::for_page(Url::parse("http://page.test/").unwrap(), Some(csp)),
+            FetchPolicy::for_page(page, Some(csp)),
             &[s.port],
         );
         let r = p.execute(&loader(), ScriptRequest::get(s.url("/"))).await;
@@ -2877,11 +2877,10 @@ mod tests {
         assert_eq!(s.hits(), 0);
 
         // script-src, not connect-src, governs modules; 'self' and * work.
-        let csp = |d: &str| ContentSecurityPolicy::parse(d).unwrap();
         let own = serve(|_| resp(200, &[("Content-Type", JS)], b"export {}")).await;
         let url = own.url("/m.js");
         let l = loader();
-        let with = |c: &str| FetchPolicy::for_page(own.url("/index.html"), Some(csp(c)));
+        let with = |c: &str| FetchPolicy::for_page(own.url("/index.html"), Some(csp(&own.url("/index.html"), c)));
         assert!(module(&with("script-src 'self'"), &l, &url).await.is_ok(), "'self'");
         assert!(module(&with("script-src *"), &l, &url).await.is_ok(), "*");
         assert!(module(&with("default-src 'self'"), &l, &url).await.is_ok(), "default-src 'self'");

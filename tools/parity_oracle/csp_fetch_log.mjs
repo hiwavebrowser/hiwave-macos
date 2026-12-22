@@ -159,7 +159,7 @@ const PARSE = {
 for (const [name, [headers, html]] of Object.entries(PARSE)) {
   await open('http://page.test/', headers, html || '');
   await page.evaluate(async () => { for (const h of ['a', 'b']) await fetch(`http://${h}.test/p`, { mode: 'no-cors' }).catch(() => {}); });
-  out.parse.push([name, ['a', 'b'].map((h) => +seen.includes(`http://${h}.test/p`))]);
+  out.parse.push([name, headers, html || '', ['a', 'b'].map((h) => +seen.includes(`http://${h}.test/p`))]);
 }
 // A meta that script puts in, takes out or changes; and one after what it would refuse.
 const LIVE = {
@@ -171,7 +171,7 @@ for (const [name, act] of Object.entries(LIVE)) {
   await open('http://page.test/', {}, '<head></head><body></body>');
   await page.evaluate(`{ const M = (c) => { const m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = c; return m; }; ${act}; }`);
   await page.evaluate(async () => { for (const h of ['a', 'b']) await fetch(`http://${h}.test/p`, { mode: 'no-cors' }).catch(() => {}); });
-  out.parse.push(['script: ' + name, ['a', 'b'].map((h) => +seen.includes(`http://${h}.test/p`))]);
+  out.parse.push(['script: ' + name, {}, act, ['a', 'b'].map((h) => +seen.includes(`http://${h}.test/p`))]);
 }
 for (const [name, html] of Object.entries({
   'script before the meta': `<head><script src="http://a.test/s.js"></script>${meta("script-src 'none'")}<script src="http://b.test/s.js"></script></head>`,
@@ -179,7 +179,7 @@ for (const [name, html] of Object.entries({
   'deferred script before the meta': `<head><script defer src="http://a.test/s.js"></script>${meta("script-src 'none'")}<script defer src="http://b.test/s.js"></script></head>`,
 })) {
   await open('http://page.test/', {}, html);
-  out.parse.push([name, ['a', 'b'].map((h) => +seen.some((s) => s.startsWith(`http://${h}.test/s.`)))]);
+  out.parse.push([name, {}, html, ['a', 'b'].map((h) => +seen.some((s) => s.startsWith(`http://${h}.test/s.`)))]);
 }
 await browser.close();
 const lines = (rows) => '[\n' + rows.map((r) => JSON.stringify(r)).join(',\n') + '\n]';

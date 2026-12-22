@@ -3,8 +3,8 @@
 //! Tests for the security system including origin model, CSP, CORS, etc.
 
 use rustkit_net::security::{
-    check_mixed_content, ContentSecurityPolicy, CookieAttributes, CorsChecker, CorsResult,
-    CspDirective, CspSource, MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
+    check_mixed_content, CookieAttributes, CorsChecker, CorsResult,
+    MixedContentResult, MixedContentType, Origin, ReferrerPolicy,
     SameSite, SandboxFlags, SecurityContext,
 };
 use url::Url;
@@ -137,110 +137,6 @@ fn test_origin_serialize() {
     let url_port = Url::parse("https://example.com:8443/path").unwrap();
     let origin_port = Origin::from_url(&url_port);
     assert_eq!(origin_port.serialize(), "https://example.com:8443");
-}
-
-// ==================== CSP Tests ====================
-
-/// Test CSP parsing.
-#[test]
-fn test_csp_parse_basic() {
-    let csp = ContentSecurityPolicy::parse("default-src 'self'").unwrap();
-    assert!(csp.directives.contains_key(&CspDirective::DefaultSrc));
-}
-
-/// Test CSP with multiple directives.
-#[test]
-fn test_csp_parse_multiple() {
-    let csp = ContentSecurityPolicy::parse(
-        "default-src 'self'; script-src 'self' https://cdn.example.com; img-src *"
-    ).unwrap();
-
-    assert!(csp.directives.contains_key(&CspDirective::DefaultSrc));
-    assert!(csp.directives.contains_key(&CspDirective::ScriptSrc));
-    assert!(csp.directives.contains_key(&CspDirective::ImgSrc));
-}
-
-/// Test CSP source parsing.
-#[test]
-fn test_csp_source_self() {
-    let source = CspSource::parse("'self'").unwrap();
-    assert_eq!(source, CspSource::Self_);
-}
-
-/// Test CSP source parsing - none.
-#[test]
-fn test_csp_source_none() {
-    let source = CspSource::parse("'none'").unwrap();
-    assert_eq!(source, CspSource::None);
-}
-
-/// Test CSP source parsing - unsafe-inline.
-#[test]
-fn test_csp_source_unsafe_inline() {
-    let source = CspSource::parse("'unsafe-inline'").unwrap();
-    assert_eq!(source, CspSource::UnsafeInline);
-}
-
-/// Test CSP source parsing - unsafe-eval.
-#[test]
-fn test_csp_source_unsafe_eval() {
-    let source = CspSource::parse("'unsafe-eval'").unwrap();
-    assert_eq!(source, CspSource::UnsafeEval);
-}
-
-/// Test CSP source parsing - nonce.
-#[test]
-fn test_csp_source_nonce() {
-    let source = CspSource::parse("'nonce-abc123XYZ='").unwrap();
-    if let CspSource::Nonce(n) = source {
-        assert_eq!(n, "abc123XYZ=");
-    } else {
-        panic!("Expected nonce source");
-    }
-}
-
-/// Test CSP source parsing - hash.
-#[test]
-fn test_csp_source_hash() {
-    let source = CspSource::parse("'sha256-abcdef123456'").unwrap();
-    if let CspSource::Hash(algo, hash) = source {
-        assert_eq!(algo, rustkit_net::security::HashAlgorithm::Sha256);
-        assert_eq!(hash, "abcdef123456");
-    } else {
-        panic!("Expected hash source");
-    }
-}
-
-/// Test CSP allows eval check.
-#[test]
-fn test_csp_allows_eval() {
-    let csp_no_eval = ContentSecurityPolicy::parse("script-src 'self'").unwrap();
-    assert!(!csp_no_eval.allows_eval());
-
-    let csp_eval = ContentSecurityPolicy::parse("script-src 'self' 'unsafe-eval'").unwrap();
-    assert!(csp_eval.allows_eval());
-}
-
-/// Test CSP allows inline script.
-#[test]
-fn test_csp_allows_inline_script() {
-    let csp = ContentSecurityPolicy::parse("script-src 'self'").unwrap();
-    assert!(!csp.allows_script(None, true, None, None));
-
-    let csp_inline = ContentSecurityPolicy::parse("script-src 'self' 'unsafe-inline'").unwrap();
-    assert!(csp_inline.allows_script(None, true, None, None));
-}
-
-/// Test CSP allows script with nonce.
-#[test]
-fn test_csp_allows_script_nonce() {
-    let csp = ContentSecurityPolicy::parse("script-src 'nonce-abc123'").unwrap();
-    
-    // Correct nonce - allowed
-    assert!(csp.allows_script(None, true, Some("abc123"), None));
-    
-    // Wrong nonce - denied
-    assert!(!csp.allows_script(None, true, Some("wrong"), None));
 }
 
 // ==================== CORS Tests ====================
@@ -602,11 +498,10 @@ fn test_security_context_allows_script() {
     let url = Url::parse("https://example.com/").unwrap();
     let mut ctx = SecurityContext::from_url(&url);
     
-    // Without CSP, scripts allowed
-    assert!(ctx.allows_script(None, false, None));
-    
-    // With restrictive CSP
-    ctx.csp = Some(ContentSecurityPolicy::parse("script-src 'none'").unwrap());
-    assert!(!ctx.allows_script(None, false, None));
+    assert!(ctx.allows_script());
+    ctx.sandboxed = true;
+    assert!(!ctx.allows_script());
+    ctx.sandbox_flags.allow_scripts = true;
+    assert!(ctx.allows_script());
 }
 

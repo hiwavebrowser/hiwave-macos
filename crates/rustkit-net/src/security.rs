@@ -2,14 +2,13 @@
 //!
 //! Implements:
 //! - Origin model and same-origin policy
-//! - Content Security Policy (CSP)
 //! - Cross-Origin Resource Sharing (CORS)
 //! - Referrer Policy
 //! - Secure contexts
 //!
 //! Security is critical - all checks must be conservative (fail-safe).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::str::FromStr;
 use thiserror::Error;
 use url::Url;
@@ -110,316 +109,6 @@ impl std::fmt::Display for Origin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.serialize())
     }
-}
-
-// ==================== Content Security Policy ====================
-
-/// A Content Security Policy.
-#[derive(Debug, Clone, Default)]
-pub struct ContentSecurityPolicy {
-    /// Directive -> Sources mapping.
-    pub directives: HashMap<CspDirective, Vec<CspSource>>,
-    /// Whether this is report-only mode.
-    pub report_only: bool,
-    /// Report URI for violations.
-    pub report_uri: Option<String>,
-}
-
-impl ContentSecurityPolicy {
-    /// Create a new empty CSP.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Parse CSP from header value.
-    pub fn parse(header: &str) -> Result<Self, SecurityError> {
-        let mut csp = ContentSecurityPolicy::new();
-        
-        for directive_str in header.split(';') {
-            let directive_str = directive_str.trim();
-            if directive_str.is_empty() {
-                continue;
-            }
-
-            let mut parts = directive_str.split_whitespace();
-            let directive_name = parts.next()
-                .ok_or_else(|| SecurityError::InvalidCsp("Empty directive".into()))?;
-
-            let directive = CspDirective::from_str(directive_name)
-                .map_err(|_| SecurityError::InvalidCsp(format!("Unknown directive: {}", directive_name)))?;
-
-            let sources: Vec<CspSource> = parts
-                .filter_map(|s| CspSource::parse(s).ok())
-                .collect();
-
-            csp.directives.insert(directive, sources);
-        }
-
-        Ok(csp)
-    }
-
-    /// Get effective sources for a directive (falls back to default-src).
-    pub fn get_sources(&self, directive: CspDirective) -> Option<&Vec<CspSource>> {
-        self.directives.get(&directive)
-            .or_else(|| self.directives.get(&CspDirective::DefaultSrc))
-    }
-
-    /// Check if a script source is allowed.
-    pub fn allows_script(&self, url: Option<&Url>, is_inline: bool, nonce: Option<&str>, hash: Option<&str>) -> bool {
-        let sources = match self.get_sources(CspDirective::ScriptSrc) {
-            Some(s) => s,
-            None => return true, // No restriction
-        };
-
-        if is_inline {
-            // Check for 'unsafe-inline' or nonce/hash
-            for source in sources {
-                match source {
-                    CspSource::UnsafeInline => return true,
-                    CspSource::Nonce(n) if Some(n.as_str()) == nonce => return true,
-                    CspSource::Hash(_, h) if Some(h.as_str()) == hash => return true,
-                    _ => {}
-                }
-            }
-            return false;
-        }
-
-        // External script - check URL
-        if let Some(url) = url {
-            self.url_matches_sources(url, sources)
-        } else {
-            false
-        }
-    }
-
-    /// Check if a style source is allowed.
-    pub fn allows_style(&self, url: Option<&Url>, is_inline: bool, nonce: Option<&str>, hash: Option<&str>) -> bool {
-        let sources = match self.get_sources(CspDirective::StyleSrc) {
-            Some(s) => s,
-            None => return true,
-        };
-
-        if is_inline {
-            for source in sources {
-                match source {
-                    CspSource::UnsafeInline => return true,
-                    CspSource::Nonce(n) if Some(n.as_str()) == nonce => return true,
-                    CspSource::Hash(_, h) if Some(h.as_str()) == hash => return true,
-                    _ => {}
-                }
-            }
-            return false;
-        }
-
-        if let Some(url) = url {
-            self.url_matches_sources(url, sources)
-        } else {
-            false
-        }
-    }
-
-    /// Check if an image source is allowed.
-    pub fn allows_image(&self, url: &Url) -> bool {
-        let sources = match self.get_sources(CspDirective::ImgSrc) {
-            Some(s) => s,
-            None => return true,
-        };
-        self.url_matches_sources(url, sources)
-    }
-
-    /// Check if a connect source (XHR, fetch, WebSocket) is allowed.
-    pub fn allows_connect(&self, url: &Url) -> bool {
-        let sources = match self.get_sources(CspDirective::ConnectSrc) {
-            Some(s) => s,
-            None => return true,
-        };
-        self.url_matches_sources(url, sources)
-    }
-
-    /// Check if a font source is allowed.
-    pub fn allows_font(&self, url: &Url) -> bool {
-        let sources = match self.get_sources(CspDirective::FontSrc) {
-            Some(s) => s,
-            None => return true,
-        };
-        self.url_matches_sources(url, sources)
-    }
-
-    /// Check if a frame source is allowed.
-    pub fn allows_frame(&self, url: &Url) -> bool {
-        let sources = match self.get_sources(CspDirective::FrameSrc)
-            .or_else(|| self.get_sources(CspDirective::ChildSrc))
-        {
-            Some(s) => s,
-            None => return true,
-        };
-        self.url_matches_sources(url, sources)
-    }
-
-    /// Check if eval() is allowed.
-    pub fn allows_eval(&self) -> bool {
-        let sources = match self.get_sources(CspDirective::ScriptSrc) {
-            Some(s) => s,
-            None => return true,
-        };
-        sources.iter().any(|s| matches!(s, CspSource::UnsafeEval))
-    }
-
-    /// Check if a URL matches the source list.
-    fn url_matches_sources(&self, url: &Url, sources: &[CspSource]) -> bool {
-        for source in sources {
-            if source.matches_url(url) {
-                return true;
-            }
-        }
-        false
-    }
-}
-
-/// CSP Directive types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CspDirective {
-    DefaultSrc,
-    ScriptSrc,
-    StyleSrc,
-    ImgSrc,
-    FontSrc,
-    ConnectSrc,
-    MediaSrc,
-    ObjectSrc,
-    FrameSrc,
-    ChildSrc,
-    WorkerSrc,
-    BaseUri,
-    FormAction,
-    FrameAncestors,
-    ReportUri,
-    ReportTo,
-}
-
-impl FromStr for CspDirective {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "default-src" => Ok(CspDirective::DefaultSrc),
-            "script-src" => Ok(CspDirective::ScriptSrc),
-            "style-src" => Ok(CspDirective::StyleSrc),
-            "img-src" => Ok(CspDirective::ImgSrc),
-            "font-src" => Ok(CspDirective::FontSrc),
-            "connect-src" => Ok(CspDirective::ConnectSrc),
-            "media-src" => Ok(CspDirective::MediaSrc),
-            "object-src" => Ok(CspDirective::ObjectSrc),
-            "frame-src" => Ok(CspDirective::FrameSrc),
-            "child-src" => Ok(CspDirective::ChildSrc),
-            "worker-src" => Ok(CspDirective::WorkerSrc),
-            "base-uri" => Ok(CspDirective::BaseUri),
-            "form-action" => Ok(CspDirective::FormAction),
-            "frame-ancestors" => Ok(CspDirective::FrameAncestors),
-            "report-uri" => Ok(CspDirective::ReportUri),
-            "report-to" => Ok(CspDirective::ReportTo),
-            _ => Err(()),
-        }
-    }
-}
-
-/// CSP Source values.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CspSource {
-    /// 'self' - same origin
-    Self_,
-    /// 'none' - nothing allowed
-    None,
-    /// 'unsafe-inline' - inline scripts/styles allowed
-    UnsafeInline,
-    /// 'unsafe-eval' - eval() allowed
-    UnsafeEval,
-    /// 'strict-dynamic' - trust scripts loaded by trusted scripts
-    StrictDynamic,
-    /// 'nonce-xxx' - specific nonce value
-    Nonce(String),
-    /// 'sha256-xxx' or similar hash
-    Hash(HashAlgorithm, String),
-    /// Host source (e.g., "example.com", "*.example.com")
-    Host(String),
-    /// Scheme source (e.g., "https:", "data:")
-    Scheme(String),
-}
-
-impl CspSource {
-    /// Parse a CSP source value.
-    pub fn parse(s: &str) -> Result<Self, ()> {
-        let s = s.trim();
-        
-        if s == "'self'" {
-            return Ok(CspSource::Self_);
-        }
-        if s == "'none'" {
-            return Ok(CspSource::None);
-        }
-        if s == "'unsafe-inline'" {
-            return Ok(CspSource::UnsafeInline);
-        }
-        if s == "'unsafe-eval'" {
-            return Ok(CspSource::UnsafeEval);
-        }
-        if s == "'strict-dynamic'" {
-            return Ok(CspSource::StrictDynamic);
-        }
-        if let Some(nonce) = s.strip_prefix("'nonce-").and_then(|s| s.strip_suffix('\'')) {
-            return Ok(CspSource::Nonce(nonce.to_string()));
-        }
-        if let Some(hash) = s.strip_prefix("'sha256-").and_then(|s| s.strip_suffix('\'')) {
-            return Ok(CspSource::Hash(HashAlgorithm::Sha256, hash.to_string()));
-        }
-        if let Some(hash) = s.strip_prefix("'sha384-").and_then(|s| s.strip_suffix('\'')) {
-            return Ok(CspSource::Hash(HashAlgorithm::Sha384, hash.to_string()));
-        }
-        if let Some(hash) = s.strip_prefix("'sha512-").and_then(|s| s.strip_suffix('\'')) {
-            return Ok(CspSource::Hash(HashAlgorithm::Sha512, hash.to_string()));
-        }
-        if s.ends_with(':') {
-            return Ok(CspSource::Scheme(s.to_string()));
-        }
-        
-        // Assume it's a host source
-        Ok(CspSource::Host(s.to_string()))
-    }
-
-    /// Check if this source matches a URL.
-    fn matches_url(&self, url: &Url) -> bool {
-        match self {
-            CspSource::Self_ => false, // Requires document origin to compare
-            CspSource::None => false,
-            CspSource::UnsafeInline | CspSource::UnsafeEval | CspSource::StrictDynamic => false,
-            CspSource::Nonce(_) | CspSource::Hash(_, _) => false,
-            CspSource::Scheme(scheme) => {
-                let url_scheme = format!("{}:", url.scheme());
-                &url_scheme == scheme
-            }
-            CspSource::Host(pattern) => {
-                let host = url.host_str().unwrap_or("");
-                if let Some(domain) = pattern.strip_prefix("*.") {
-                    // Wildcard match
-                    host == domain || host.ends_with(&format!(".{}", domain))
-                } else if pattern.contains('/') {
-                    // Path pattern
-                    let full = format!("{}{}", host, url.path());
-                    full.starts_with(pattern)
-                } else {
-                    host == pattern
-                }
-            }
-        }
-    }
-}
-
-/// Hash algorithm for CSP.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HashAlgorithm {
-    Sha256,
-    Sha384,
-    Sha512,
 }
 
 // ==================== CORS ====================
@@ -783,8 +472,6 @@ impl CookieAttributes {
 pub struct SecurityContext {
     /// Document origin.
     pub origin: Origin,
-    /// Content Security Policy.
-    pub csp: Option<ContentSecurityPolicy>,
     /// Referrer policy.
     pub referrer_policy: ReferrerPolicy,
     /// Whether this is a secure context.
@@ -803,7 +490,6 @@ impl SecurityContext {
 
         Self {
             origin,
-            csp: None,
             referrer_policy: ReferrerPolicy::default(),
             is_secure_context: is_secure,
             sandboxed: false,
@@ -816,32 +502,9 @@ impl SecurityContext {
         self.origin.same_origin(&Origin::from_url(url))
     }
 
-    /// Check if a script is allowed to run.
-    pub fn allows_script(&self, url: Option<&Url>, is_inline: bool, nonce: Option<&str>) -> bool {
-        // Check sandbox
-        if self.sandboxed && !self.sandbox_flags.allow_scripts {
-            return false;
-        }
-
-        // Check CSP
-        if let Some(ref csp) = self.csp {
-            return csp.allows_script(url, is_inline, nonce, None);
-        }
-
-        true
-    }
-
-    /// Check if eval() is allowed.
-    pub fn allows_eval(&self) -> bool {
-        if self.sandboxed && !self.sandbox_flags.allow_scripts {
-            return false;
-        }
-
-        if let Some(ref csp) = self.csp {
-            return csp.allows_eval();
-        }
-
-        true
+    /// Whether the sandbox lets the document run script. Its Content Security Policy is `csp`'s.
+    pub fn allows_script(&self) -> bool {
+        !self.sandboxed || self.sandbox_flags.allow_scripts
     }
 }
 
@@ -950,17 +613,11 @@ pub enum SecurityError {
     #[error("Same-origin policy violation")]
     SameOriginViolation,
 
-    #[error("CSP violation: {0}")]
-    CspViolation(String),
-
     #[error("CORS error: {0}")]
     CorsError(String),
 
     #[error("Mixed content blocked")]
     MixedContentBlocked,
-
-    #[error("Invalid CSP: {0}")]
-    InvalidCsp(String),
 
     #[error("Sandbox violation: {0}")]
     SandboxViolation(String),
@@ -1023,31 +680,6 @@ mod tests {
 
         let localhost = Url::parse("http://localhost:3000/").unwrap();
         assert!(Origin::from_url(&localhost).is_secure());
-    }
-
-    #[test]
-    fn test_csp_parse() {
-        let csp = ContentSecurityPolicy::parse(
-            "default-src 'self'; script-src 'self' https://cdn.example.com; img-src *"
-        ).unwrap();
-
-        assert!(csp.directives.contains_key(&CspDirective::DefaultSrc));
-        assert!(csp.directives.contains_key(&CspDirective::ScriptSrc));
-        assert!(csp.directives.contains_key(&CspDirective::ImgSrc));
-    }
-
-    #[test]
-    fn test_csp_source_parse() {
-        assert_eq!(CspSource::parse("'self'").unwrap(), CspSource::Self_);
-        assert_eq!(CspSource::parse("'none'").unwrap(), CspSource::None);
-        assert_eq!(CspSource::parse("'unsafe-inline'").unwrap(), CspSource::UnsafeInline);
-        assert_eq!(CspSource::parse("'unsafe-eval'").unwrap(), CspSource::UnsafeEval);
-        
-        if let CspSource::Nonce(n) = CspSource::parse("'nonce-abc123'").unwrap() {
-            assert_eq!(n, "abc123");
-        } else {
-            panic!("Expected nonce");
-        }
     }
 
     #[test]

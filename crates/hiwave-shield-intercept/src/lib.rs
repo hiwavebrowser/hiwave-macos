@@ -513,6 +513,7 @@ mod tests {
             referrer_policy: Default::default(),
             destination,
             mode: None,
+            csp: None,
             is_replay_proxied: false,
             user_activation: false,
         }
