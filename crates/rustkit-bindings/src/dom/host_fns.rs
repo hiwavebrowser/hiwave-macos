@@ -1026,14 +1026,14 @@ pub(crate) fn install(
         }),
     )?;
 
-    // `inserted_script(id, url, in_order, crossorigin)`: script inserted this element
+    // `inserted_script(id, url, in_order, crossorigin, integrity)`: script inserted this element
     // with this absolute `src`; `in_order` when it is not async (it runs
-    // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
+    // after the in-order scripts inserted before it); its `crossorigin` and `integrity` attributes or null.
     // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
     let h = reg.host.clone();
     reg.runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
-        4,
+        5,
         Box::new(move |args, caller| {
             if let (Some(JsValue::Number(id)), Some(JsValue::String(url))) = (args.first(), args.get(1)) {
                 let in_order = matches!(args.get(2), Some(JsValue::Boolean(true)));
@@ -1046,16 +1046,24 @@ pub(crate) fn install(
                         in_order,
                         inserted_by: caller,
                         inserted_at: std::time::Instant::now(),
-                        crossorigin: match args.get(3) {
-                            Some(JsValue::String(value)) => Some(value.clone()),
-                            _ => None,
-                        },
+                        crossorigin: string_arg(args, 3).map(str::to_string),
+                        integrity: string_arg(args, 4).map(str::to_string),
                     });
                 }
             }
             JsValue::Null
         }),
     )?;
+
+    // `module_integrity(url, metadata)`: script is about to import an inserted module script's `src`, and the
+    // element has an `integrity` attribute.
+    let integrity = reg.runtime.module_integrity_store();
+    reg.plain("__rustkit_dom_module_integrity", 2, move |args| {
+        if let (Some(url), Some(metadata)) = (string_arg(args, 0), string_arg(args, 1)) {
+            integrity.set(url, metadata);
+        }
+        JsValue::Null
+    })?;
 
     // `set_adopted(gen, id, json)`: CSS text of `node`'s adoptedStyleSheets,
     // a JSON array of strings in array order. An empty string is a disabled

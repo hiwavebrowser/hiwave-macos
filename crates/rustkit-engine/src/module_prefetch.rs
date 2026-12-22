@@ -87,6 +87,18 @@ pub(crate) struct DiscoveredModule {
     pub(crate) source: String,
 }
 
+/// The document's inline import maps' texts as one map, in order.
+pub(crate) fn merged_import_map(texts: &[String], document: &Url) -> rustkit_js::ImportMap {
+    let mut map = rustkit_js::ImportMap::default();
+    for text in texts {
+        // An unusable map is the run's to report; here it changes nothing.
+        if let Ok((parsed, _)) = rustkit_js::ImportMap::parse(text, document) {
+            map.merge(parsed);
+        }
+    }
+    map
+}
+
 /// Walk the static import graphs of the modules `discovered` yields, while
 /// the page's script fetch is going on. Every fetch it starts goes into
 /// `prefetch` at once, as a shared future. When `discovered` closes (the
@@ -94,8 +106,8 @@ pub(crate) struct DiscoveredModule {
 /// fetches still out, so no script waits on a slow import. Those stay in
 /// `prefetch` and the run awaits the one it needs when Boa asks for it;
 /// imports of modules that arrive after that are found by Boa, level by
-/// level, as before. `import_maps` are the document's inline import maps'
-/// texts, merged in order.
+/// level, as before. `map` is the document's inline import maps
+/// ([`merged_import_map`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn walk(
     mut discovered: futures::channel::mpsc::UnboundedReceiver<DiscoveredModule>,
@@ -103,17 +115,10 @@ pub(crate) async fn walk(
     policy: Arc<FetchPolicy>,
     loader: Arc<ResourceLoader>,
     document: Url,
-    import_maps: Vec<String>,
+    map: Rc<rustkit_js::ImportMap>,
     deadline: tokio::time::Instant,
     inspector: Arc<Inspector>,
 ) {
-    let mut map = rustkit_js::ImportMap::default();
-    for text in &import_maps {
-        // An unusable map is the run's to report; here it changes nothing.
-        if let Ok((parsed, _)) = rustkit_js::ImportMap::parse(text, &document) {
-            map.merge(parsed);
-        }
-    }
     // Every URL fetched or already in hand, so a URL is requested once.
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = FuturesUnordered::new();
@@ -127,7 +132,10 @@ pub(crate) async fn walk(
     // run has asked for it yet.
     let fetch = |url: String| -> PrefetchedModule {
         let (policy, loader, document, inspector) = (policy.clone(), loader.clone(), document.clone(), inspector.clone());
-        let task = tokio::spawn(async move { fetch_module(&policy, &loader, &url, &document, deadline, &inspector).await });
+        let integrity = map.integrity(&url).map(str::to_string);
+        let task = tokio::spawn(async move {
+            fetch_module(&policy, &loader, &url, integrity.as_deref(), &document, deadline, &inspector).await
+        });
         prefetch.0.tasks.borrow_mut().push(task.abort_handle());
         async move {
             match task.await {

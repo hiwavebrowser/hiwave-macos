@@ -2178,7 +2178,7 @@ struct DocState {
     /// Stylesheet fetches still out: the load's past its subresource
     /// budget (Z row S6) and those for links scripts inserted (CH2.E20).
     /// Each lands in `fetched_sheets` under its URL on a live turn.
-    live_sheets: Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
+    live_sheets: Vec<script_net::LiveFuture<(SheetRequest, Option<Stylesheet>)>>,
     /// The document's `<link rel=stylesheet>` elements in document order,
     /// each with its resolved URL: the load's, then as the live loop
     /// finds them. `external_stylesheets` is the sheet of each link whose
@@ -2192,17 +2192,17 @@ struct DocState {
     /// (`sheet_document_order`; #984 second HOLD: every external sheet
     /// used to come after every `<style>` sheet).
     external_sheet_owners: Rc<Vec<NodeId>>,
-    /// Every sheet this document has fetched, by URL; `None` when the
-    /// fetch failed or the body was not a sheet. A URL is fetched once per
+    /// Every sheet this document has fetched, by request (URL, `crossorigin`, `integrity`); `None` when the
+    /// fetch failed or the body was not a sheet. A request is made once per
     /// document (`sheet_urls_seen`) however many links name it.
-    fetched_sheets: std::collections::HashMap<Url, Option<Stylesheet>>,
+    fetched_sheets: std::collections::HashMap<SheetRequest, Option<Stylesheet>>,
     /// Every stylesheet link URL this document has requested, the load's
     /// and those its scripts inserted since (CH2.E20), so a link is
     /// fetched once.
-    sheet_urls_seen: std::collections::HashSet<Url>,
+    sheet_urls_seen: std::collections::HashSet<SheetRequest>,
     /// YAHOO-Y1: the stylesheet links that have fired `load` or `error`, by
     /// owner, with the URL they fired for (an `href` change fires again).
-    sheet_link_events: std::collections::HashMap<NodeId, Url>,
+    sheet_link_events: std::collections::HashMap<NodeId, SheetRequest>,
     /// YAHOO-Y1: the document's `<link rel=preload as=style>` elements: each
     /// URL is fetched once into `fetched_sheets` (a stylesheet link naming
     /// it later takes that sheet) and the link fires `load` or `error`.
@@ -2509,7 +2509,7 @@ impl ViewState {
             .sheet_links
             .iter()
             .filter_map(|link| {
-                let sheet = self.fetched_sheets.get(&link.url)?.as_ref()?;
+                let sheet = self.fetched_sheets.get(&link.request)?.as_ref()?;
                 Some((link.owner, sheet.cssom_text.clone()))
             })
             .collect();
@@ -3301,6 +3301,8 @@ pub enum FetchFailure {
     /// A `crossorigin` script whose response the CORS check refused (the reason). Chrome 148 does not run
     /// it either, and its element hears `error` (SCRIPT-CROSSORIGIN-MODE).
     Cors(String),
+    /// A script whose response its `integrity` does not allow. It does not run and its element hears `error`.
+    Integrity(rustkit_net::integrity::IntegrityError),
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -3315,6 +3317,7 @@ impl std::fmt::Display for FetchFailure {
             },
             FetchFailure::Transport(message) => f.write_str(message),
             FetchFailure::Cors(why) => write!(f, "CORS: {why}"),
+            FetchFailure::Integrity(why) => write!(f, "integrity: {why}"),
         }
     }
 }
@@ -3348,7 +3351,7 @@ fn load_lost_a_script(log: &[ScriptRecord]) -> bool {
         let lost_in_chromium_too = matches!(
             record.outcome,
             ScriptOutcome::Nomodule
-                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_))
+                | ScriptOutcome::FetchFailed(FetchFailure::Status(_) | FetchFailure::Cors(_) | FetchFailure::Integrity(_))
         );
         !callback && !lost_in_chromium_too && record.outcome != ScriptOutcome::Ran
     })

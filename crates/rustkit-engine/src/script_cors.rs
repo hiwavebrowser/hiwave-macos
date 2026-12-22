@@ -86,6 +86,13 @@ pub(crate) fn check(document: Option<&Url>, response: &Response, credentials: Cr
     Ok(())
 }
 
+/// Whether `response` may be matched against `integrity` metadata: it is of `document`'s origin all the way, a
+/// `data:` URL, or one the CORS check allowed (`cors`).
+pub(crate) fn integrity_eligible(document: Option<&Url>, response: &Response, cors: bool) -> bool {
+    cors || (response.url.scheme() == "data" && response.redirect_chain.is_empty())
+        || !crate::script_error_detail::of_response(document, response)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cors_request, credentials};

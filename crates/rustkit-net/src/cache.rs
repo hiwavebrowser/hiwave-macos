@@ -53,6 +53,11 @@ pub struct CachedResponse {
     pub expires_at: Instant,
     /// Size of this entry in bytes.
     pub size: usize,
+    /// Where the body was served from in the end (`None`: the URL asked for), and the redirects on the way: a
+    /// hit says whose response it is, as the first answer did.
+    pub url: Option<Url>,
+    pub redirect_chain: Vec<(Url, StatusCode)>,
+    pub redirect_headers: Vec<HeaderMap>,
 }
 
 impl CachedResponse {
@@ -486,6 +491,9 @@ mod tests {
             cached_at: Instant::now(),
             expires_at: Instant::now() + Duration::from_secs(300),
             size: 12,
+            url: None,
+            redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         };
         
         cache.put(key.clone(), response);
@@ -507,6 +515,9 @@ mod tests {
             cached_at: Instant::now() - Duration::from_secs(10),
             expires_at: Instant::now() - Duration::from_secs(5), // Already expired
             size: 7,
+            url: None,
+            redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         };
         
         cache.put(key.clone(), response);
@@ -663,6 +674,9 @@ mod tests {
             cached_at: Instant::now(),
             expires_at: Instant::now() + Duration::from_secs(300),
             size: 5,
+            url: None,
+            redirect_chain: Vec::new(),
+            redirect_headers: Vec::new(),
         };
         cache.put(key.clone(), response);
         

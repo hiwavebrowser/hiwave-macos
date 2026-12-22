@@ -948,6 +948,7 @@ fn script_request(request: &NetRequest) -> Result<ScriptRequest, String> {
         destination,
         referrer,
         referrer_policy,
+        integrity: request.integrity.clone(),
     })
 }
 
@@ -1029,7 +1030,7 @@ pub(crate) async fn pump_modules(
                     return answer;
                 }
             }
-            fetch_module(policy, loader, url, document, deadline, inspector).await
+            fetch_module(policy, loader, url, bindings.module_integrity(url).as_deref(), document, deadline, inspector).await
         }))
         .await;
 
@@ -1047,11 +1048,13 @@ pub(crate) async fn pump_modules(
 }
 
 /// One module through the policy's module entry point, as the page gets
-/// it: its source, or why there is none.
+/// it: its source, or why there is none. `integrity` is what the body must match, if anything.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn fetch_module(
     policy: &FetchPolicy,
     loader: &ResourceLoader,
     url: &str,
+    integrity: Option<&str>,
     document: &Url,
     deadline: tokio::time::Instant,
     inspector: &Arc<Inspector>,
@@ -1061,8 +1064,8 @@ pub(crate) async fn fetch_module(
         .begin_request(&parsed, "GET", ResourceType::Module, Some("script"))
         .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()).deadline(deadline));
     let wait = guard.as_ref().and_then(|g| g.slot()).cloned();
-    let fetched =
-        tokio::time::timeout_at(deadline, policy.fetch_module_waited(loader, &parsed, document, wait.as_ref())).await;
+    let fetch = policy.fetch_module_waited(loader, &parsed, document, wait.as_ref(), integrity);
+    let fetched = tokio::time::timeout_at(deadline, fetch).await;
     inspector::answer_module(guard, &fetched);
     match fetched {
         Ok(Ok(module)) => Ok(rustkit_bindings::FetchedModule {
@@ -1084,21 +1087,21 @@ pub(crate) const MODULE_FETCH_TIMED_OUT: &str = "timed out";
 /// for and, in the end, its source or why there is none.
 pub(crate) type LiveModule = LiveFuture<(String, Result<rustkit_bindings::FetchedModule, String>)>;
 
-/// Start the modules `urls` for the live loop, as [`start_live`] starts a
+/// Start the modules `urls` (each with the integrity metadata it must meet) for the live loop, as [`start_live`] starts a
 /// script request: nothing runs until [`settle_live`] polls them, and no
 /// turn waits for one. Past the page's module cap (`fetched` counts what
 /// this document has started), a module fails at once.
 pub(crate) fn start_live_modules(
     policy: &Arc<FetchPolicy>,
     loader: &Arc<ResourceLoader>,
-    urls: Vec<String>,
+    urls: Vec<(String, Option<String>)>,
     document: &Url,
     deadline: tokio::time::Instant,
     fetched: &mut usize,
     inspector: &Arc<Inspector>,
 ) -> Vec<LiveModule> {
     urls.into_iter()
-        .map(|url| -> LiveModule {
+        .map(|(url, integrity)| -> LiveModule {
             if *fetched >= MAX_MODULES_PER_PAGE {
                 let refused = Err(format!("too many modules (limit {MAX_MODULES_PER_PAGE})"));
                 return Box::pin(std::future::ready((url, refused)));
@@ -1107,7 +1110,8 @@ pub(crate) fn start_live_modules(
             let (policy, loader, document, inspector) =
                 (policy.clone(), loader.clone(), document.clone(), inspector.clone());
             Box::pin(async move {
-                let outcome = fetch_module(&policy, &loader, &url, &document, deadline, &inspector).await;
+                let outcome =
+                    fetch_module(&policy, &loader, &url, integrity.as_deref(), &document, deadline, &inspector).await;
                 (url, outcome)
             })
         })
@@ -1307,6 +1311,16 @@ impl FetchCancel {
     }
 }
 
+/// The body is not what the element's `integrity` allows: a network error to the page.
+fn integrity_refused() -> FetchedInserted {
+    FetchedInserted::Transport {
+        stage: FailureStage::Policy,
+        inspector_reason: inspector::INTEGRITY_REFUSED,
+        detail: inspector::INTEGRITY_REFUSED.into(),
+        blocked_by: None,
+    }
+}
+
 fn cancelled_fetch() -> FetchedInserted {
     FetchedInserted::Transport {
         stage: FailureStage::Cancelled,
@@ -1375,6 +1389,8 @@ struct FetchJob {
     wait: Option<rustkit_net::policy::SlotWait>,
     /// `crossorigin`: the response must pass the CORS check (SCRIPT-CROSSORIGIN-MODE).
     cors: Option<rustkit_net::CredentialsMode>,
+    /// The element's `integrity`: what the body must match.
+    integrity: Option<String>,
 }
 
 impl InsertedScripts {
@@ -1656,7 +1672,7 @@ fn enqueue_inserted(
     {
         let mut board = lock_board(&scripts.board);
         let mut blob_texts = blob_texts.into_iter();
-        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin } in queued {
+        for rustkit_bindings::InsertedScript { node, url, in_order, inserted_by, inserted_at, crossorigin, integrity } in queued {
             let blob = blob_texts.next().flatten();
             let queued = taken_at.saturating_duration_since(inserted_at);
             if let Some(at) = inserted_by {
@@ -1704,7 +1720,7 @@ fn enqueue_inserted(
                 inspector: Arc::clone(inspector),
             });
             if let Some(text) = blob {
-                blobs.push((id, nav_id, text));
+                blobs.push((id, nav_id, text, integrity));
                 continue;
             }
             started.push(FetchJob {
@@ -1716,11 +1732,14 @@ fn enqueue_inserted(
                 cancel,
                 wait,
                 cors,
+                integrity,
             });
         }
     }
-    for (id, nav_id, text) in blobs {
+    for (id, nav_id, text, integrity) in blobs {
+        let allowed = |text: &String| rustkit_net::integrity::check(integrity.as_deref(), text.as_bytes(), true).is_ok();
         let fetched = match text {
+            Some(text) if !allowed(&text) => integrity_refused(),
             Some(text) => FetchedInserted::Source(InsertedSource {
                 text,
                 served: None,
@@ -1816,7 +1835,7 @@ async fn run_fetch_job(job: FetchJob) {
         log_request(job.request.method.as_str(), job.request.url.as_str(), "-", "cancelled");
         return;
     }
-    let fetched = fetch_inserted(&job.loader, job.request, &job.cancel, job.cors).await;
+    let fetched = fetch_inserted(&job.loader, job.request, &job.cancel, job.cors, job.integrity.as_deref()).await;
     if store_inserted_result(&job.board, job.job_id, job.nav_id, fetched) {
         poke_live_turn();
     }
@@ -1857,6 +1876,7 @@ async fn fetch_inserted(
     request: Request,
     cancel: &FetchCancel,
     cors: Option<rustkit_net::CredentialsMode>,
+    integrity: Option<&str>,
 ) -> FetchedInserted {
     if cancel.is_cancelled() {
         return cancelled_fetch();
@@ -1909,11 +1929,12 @@ async fn fetch_inserted(
         encoded_size: response.encoded_body_size,
         from_cache: response.from_cache,
     };
+    let eligible = crate::script_cors::integrity_eligible(document.as_ref(), &response, cors.is_some());
     let served = (response.redirect_chain.iter().map(|(url, _)| url.clone()).collect::<Vec<_>>(), response.url.clone());
     let text = tokio::select! {
         biased;
         _ = cancel.cancelled() => return cancelled_fetch(),
-        text = tokio::time::timeout_at(deadline, response.text()) => text,
+        text = tokio::time::timeout_at(deadline, response.text_with_integrity(integrity, eligible)) => text,
     };
     match text {
         Ok(Ok(text)) => FetchedInserted::Source(InsertedSource {
@@ -1925,6 +1946,7 @@ async fn fetch_inserted(
             encoded_size: http.encoded_size,
             from_cache: http.from_cache,
         }),
+        Ok(Err(rustkit_net::NetError::Integrity(_))) => integrity_refused(),
         Ok(Err(e)) => FetchedInserted::Transport {
             stage: FailureStage::Decode,
             inspector_reason: "body is not UTF-8",

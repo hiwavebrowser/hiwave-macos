@@ -15,7 +15,7 @@ mod import_map;
 mod module;
 #[cfg(feature = "boa")]
 pub use import_map::ImportMap;
-pub use module::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState};
+pub use module::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleIntegrity, ModuleState};
 pub use control::{mono_us, ThreadStamp, ViewControl, Watchdog};
 #[cfg(feature = "boa")]
 pub use bytes::PixelSlot;

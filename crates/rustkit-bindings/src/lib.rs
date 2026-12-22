@@ -307,6 +307,8 @@ pub struct InsertedScript {
     pub inserted_at: std::time::Instant,
     /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
     pub crossorigin: Option<String>,
+    /// Its `integrity` attribute when it was inserted: what its response must match to run.
+    pub integrity: Option<String>,
 }
 
 /// Mouse event data for JavaScript binding.
@@ -5062,6 +5064,11 @@ impl DomBindings {
     /// The URLs a module graph has asked for since the last call.
     pub fn take_module_requests(&self) -> Vec<String> {
         self.runtime.borrow_mut().take_module_requests()
+    }
+
+    /// The integrity metadata the module at `url` must meet, if any (`JsRuntime::module_integrity`).
+    pub fn module_integrity(&self, url: &str) -> Option<String> {
+        self.runtime.borrow().module_integrity(url)
     }
 
     /// Dynamic `import()` calls that rejected since the last call.

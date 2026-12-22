@@ -5338,6 +5338,8 @@ name = "rustkit-common"
 version = "1.7.0"
 dependencies = [
  "backtrace",
+ "base64",
+ "sha2",
  "sys-locale",
  "thiserror 1.0.69",
  "tokio",

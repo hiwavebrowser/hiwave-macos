@@ -831,16 +831,16 @@ impl Engine {
                 child.evaluate(
                 "JSON.stringify(Array.prototype.map.call(document.querySelectorAll('script'), function (s) { \
                    var t = (s.getAttribute('type') || '').trim().toLowerCase(); \
-                   return [s.getAttribute('src'), s.textContent, t === 'module' ? 'module' : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '']; }))",
+                   return [s.getAttribute('src'), s.textContent, t === 'module' ? 'module' : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '', s.getAttribute('integrity')]; }))",
                 )
             };
-            let scripts: Vec<(Option<String>, String, String)> = match listed {
+            let scripts: Vec<(Option<String>, String, String, Option<String>)> = match listed {
                 Ok(rustkit_js::JsValue::String(json)) => serde_json::from_str(&json).unwrap_or_default(),
                 _ => Vec::new(),
             };
             // Module scripts are deferred: after the classic ones, in order.
             let mut modules: Vec<(String, String)> = Vec::new();
-            for (index, (src, text, kind)) in scripts.into_iter().enumerate() {
+            for (index, (src, text, kind, integrity)) in scripts.into_iter().enumerate() {
                 if kind.is_empty() {
                     continue;
                 }
@@ -856,7 +856,12 @@ impl Engine {
                             Ok(response) if response.ok() => {
                                 // What its `error` events may say, from where it was served in the end.
                                 child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
-                                (response.text().await.unwrap_or_default(), url.to_string())
+                                let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
+                                match response.text_with_integrity(integrity.as_deref(), eligible).await {
+                                    Ok(text) => (text, url.to_string()),
+                                    Err(rustkit_net::NetError::Integrity(_)) => continue,
+                                    Err(_) => (String::new(), url.to_string()),
+                                }
                             }
                             _ => continue,
                         }
@@ -894,8 +899,9 @@ impl Engine {
                                     match loader.fetch(referrer.get_for(u.clone(), RequestDestination::Script)).await {
                                         Ok(response) if response.ok() => {
                                             let final_url = response.url.to_string();
+                                            let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
                                             response
-                                                .text()
+                                                .text_with_integrity(child.module_integrity(&requested).as_deref(), eligible)
                                                 .await
                                                 .map(|source| rustkit_js::FetchedModule { final_url, source })
                                                 .map_err(|e| e.to_string())
@@ -1694,7 +1700,7 @@ impl Engine {
                         Ok(urls) => live_modules.extend(script_net::start_live_modules(
                             &policy,
                             &loader,
-                            urls,
+                            urls.into_iter().map(|url| (url.clone(), bindings.module_integrity(&url))).collect(),
                             document,
                             tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT,
                             live_modules_started,
@@ -1891,13 +1897,13 @@ impl Engine {
         let mut styles_nothing = true;
         let viewport = self.view_viewport(id);
         if let Some(view) = self.views.get_mut(&id) {
-            for (url, sheet) in late_sheets {
-                if sheet.is_some() && view.sheet_links.iter().any(|link| link.url == url) {
+            for (request, sheet) in late_sheets {
+                if sheet.is_some() && view.sheet_links.iter().any(|link| link.request == request) {
                     sheets_arrived += 1;
-                    let replaced = view.fetched_sheets.get(&url).is_some_and(Option::is_some);
+                    let replaced = view.fetched_sheets.get(&request).is_some_and(Option::is_some);
                     styles_nothing &= !replaced && sheet.as_ref().is_some_and(|s| sheet_styles_nothing(s, viewport));
                 }
-                view.fetched_sheets.insert(url, sheet);
+                view.fetched_sheets.insert(request, sheet);
             }
             if sheets_arrived > 0 {
                 view.rebuild_link_sheets();

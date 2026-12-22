@@ -940,8 +940,11 @@
         fetch: function (el, url, inOrder) {
             var s = currentSlot(el);
             var co = el.getAttribute ? el.getAttribute('crossorigin') : null;
-            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co));
+            var integrity = el.getAttribute ? el.getAttribute('integrity') : null;
+            if (s) N.insertedScript(s.id, String(url), !!inOrder, co === null ? null : String(co), integrity === null ? null : String(integrity));
         },
+        // Before the `import()` of a module script element with an `integrity` attribute.
+        moduleIntegrity: function (url, integrity) { N.moduleIntegrity(String(url), String(integrity)); },
         // `document.currentScript` while an inserted inline script runs;
         // answers what it was.
         current: function (el) { var was = currentScript; currentScript = el; return was; }

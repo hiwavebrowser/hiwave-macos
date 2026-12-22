@@ -45,6 +45,9 @@ pub struct NetRequest {
     /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
     #[serde(default)]
     pub document_referrer_policy: String,
+    /// fetch()'s `integrity`: what the response must match, `""` for nothing.
+    #[serde(default)]
+    pub integrity: String,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -75,6 +78,17 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_xhr.js"))?;
+        // For web_fetch.js, which deletes it: a `blob:` URL is answered without the engine.
+        self.runtime.borrow_mut().register_host_function(
+            "__rustkit_integrity_allows",
+            2,
+            Box::new(|args| {
+                let (Some(JsValue::String(metadata)), Some(JsValue::String(body))) = (args.first(), args.get(1)) else {
+                    return JsValue::Boolean(false);
+                };
+                JsValue::Boolean(rustkit_common::integrity::check_base64(metadata, body).is_ok())
+            }),
+        )?;
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_fetch.js"))?;

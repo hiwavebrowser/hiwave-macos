@@ -22,8 +22,9 @@ impl Engine {
         // Collect in document order.
         enum Body {
             Inline(String),
-            /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
-            External(Url, Option<rustkit_net::CredentialsMode>),
+            /// The `src`, a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE), and the
+            /// `integrity` attribute.
+            External(Url, Option<rustkit_net::CredentialsMode>, Option<String>),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
@@ -72,7 +73,10 @@ impl Engine {
             let entry = timing.and_then(|timing| match src {
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
+                    .map(|u| {
+                        let cors = script_cors::credentials(node.get_attribute("crossorigin"));
+                        (timing, Body::External(u, cors, node.get_attribute("integrity").map(str::to_string)))
+                    })
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
@@ -108,6 +112,7 @@ impl Engine {
         // the scripts are all in; it never holds them. Boa takes the
         // answers (or awaits the one still out) when it asks for those
         // imports at run time.
+        let import_map = Rc::new(module_prefetch::merged_import_map(&import_maps, &base));
         let prefetch = module_prefetch::ModulePrefetch::default();
         let (discovered, discoveries) = futures::channel::mpsc::unbounded::<module_prefetch::DiscoveredModule>();
         let walker = match &policy {
@@ -118,7 +123,7 @@ impl Engine {
                     policy.clone(),
                     loader.clone(),
                     base.clone(),
-                    import_maps,
+                    import_map.clone(),
                     tokio::time::Instant::now() + SCRIPT_NETWORK_CAP,
                     inspector.clone(),
                 ))
@@ -153,8 +158,12 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url, _))) if is_module => {
+                    Ok((_, Body::External(url, _, integrity))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
+                            // The first tag's metadata decides for the URL, as in Chrome 148; a tag with no
+                            // attribute takes the import map's.
+                            let integrity =
+                                integrity.clone().or_else(|| import_map.integrity(url.as_str()).map(str::to_string));
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
                             async move {
@@ -167,7 +176,7 @@ impl Engine {
                                     .begin_request(&url, "GET", ResourceType::Module, Some("parser"))
                                     .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()));
                                 let wait = guard.as_ref().and_then(|g| g.slot()).cloned();
-                                let fetch = policy.fetch_module_waited(&loader, &url, &base, wait.as_ref());
+                                let fetch = policy.fetch_module_waited(&loader, &url, &base, wait.as_ref(), integrity.as_deref());
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = guard.map(|g| g.deadline(deadline));
                                 let fetched = tokio::time::timeout_at(deadline, fetch).await;
@@ -176,6 +185,7 @@ impl Engine {
                                     Ok(Ok(module)) => Ok((module.final_url.to_string(), module.source)),
                                     Ok(Err(denial)) => Err(ScriptOutcome::FetchFailed(match denial {
                                         rustkit_net::policy::Denial::BadStatus(status) => FetchFailure::Status(status),
+                                        rustkit_net::policy::Denial::Integrity(why) => FetchFailure::Integrity(why),
                                         denial => FetchFailure::Transport(format!("{denial}")),
                                     })),
                                     Err(_) => Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(
@@ -195,7 +205,7 @@ impl Engine {
                     let mut label = label;
                     let external = matches!(entry, Ok((_, Body::External(..))));
                     let requested = match &entry {
-                        Ok((_, Body::External(url, _))) => Some(url.clone()),
+                        Ok((_, Body::External(url, ..))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -222,7 +232,7 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url, cors))) => {
+                        Ok((timing, Body::External(url, cors, integrity))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
@@ -253,13 +263,21 @@ impl Engine {
                                         // A crossorigin script the CORS check allowed is reported in full.
                                         without_detail = cors.is_none()
                                             && script_error_detail::of_response(page_url.as_ref(), &response);
+                                        let eligible =
+                                            script_cors::integrity_eligible(page_url.as_ref(), &response, cors.is_some());
                                         let received = guard.map(|g| g.received(&response));
-                                        match response.text().await {
+                                        match response.text_with_integrity(integrity.as_deref(), eligible).await {
                                             Ok(text) => {
                                                 if let Some(received) = received {
                                                     received.read(text.len());
                                                 }
                                                 Ok((timing, text))
+                                            }
+                                            Err(rustkit_net::NetError::Integrity(why)) => {
+                                                if let Some(received) = received {
+                                                    received.fail(FailureStage::Policy, inspector::INTEGRITY_REFUSED);
+                                                }
+                                                Err(ScriptOutcome::FetchFailed(FetchFailure::Integrity(why)))
                                             }
                                             Err(e) => {
                                                 if let Some(received) = received {
@@ -857,8 +875,12 @@ impl Engine {
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
                     // A classic script that will not run: logged in its place. One the CORS check refused
-                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
-                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
+                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE); so does one its
+                    // `integrity` refused.
+                    let cors = matches!(
+                        outcome,
+                        ScriptOutcome::FetchFailed(FetchFailure::Cors(_) | FetchFailure::Integrity(_))
+                    );
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
                     facts.ended(&inspector, &record, None, cors.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);

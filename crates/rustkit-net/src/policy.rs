@@ -62,6 +62,8 @@ pub struct ScriptRequest {
     /// The request's own referrer policy (`RequestInit.referrerPolicy`); `None` takes the page's
     /// ([`FetchPolicy::set_referrer_policy`]).
     pub referrer_policy: Option<ReferrerPolicy>,
+    /// `RequestInit.integrity`, or a module's; empty for none.
+    pub integrity: String,
 }
 
 /// A script request's referrer (FETCH-REFERRER-POLICY): the page (`about:client`, the default),
@@ -89,6 +91,7 @@ impl ScriptRequest {
             destination: RequestDestination::Fetch,
             referrer: ScriptReferrer::Client,
             referrer_policy: None,
+            integrity: String::new(),
         }
     }
 }
@@ -158,6 +161,8 @@ pub enum Denial {
     BadMime(String),
     /// A module script whose response is not 2xx.
     BadStatus(u16),
+    /// The response is not what the request's `integrity` allows.
+    Integrity(rustkit_common::integrity::IntegrityError),
     Network(String),
     /// The page navigated away or the script aborted the request.
     Cancelled,
@@ -452,6 +457,21 @@ fn split_list(v: Option<&str>) -> Vec<String> {
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// `response`, if `integrity` allows it. A response the page cannot read (opaque, or a redirect kept by
+/// `redirect: "manual"`) is refused for any value but the empty one, one that asks for nothing included, as in
+/// Chrome 148 (docs/diagnostics/2026-12-21/sri_cft148.json).
+fn check_integrity(integrity: &str, response: ScriptResponse) -> Result<ScriptResponse, Denial> {
+    use rustkit_common::integrity::{check, IntegrityError};
+    if integrity.is_empty() {
+        return Ok(response);
+    }
+    if matches!(response.kind, ResponseKind::Opaque | ResponseKind::OpaqueRedirect) {
+        return Err(Denial::Integrity(IntegrityError::NotEligible));
+    }
+    check(Some(integrity), &response.body, true).map_err(Denial::Integrity)?;
+    Ok(response)
 }
 
 fn map_net_error(e: NetError) -> Denial {
@@ -781,6 +801,7 @@ impl FetchPolicy {
         }
 
         let reached_network = AtomicBool::new(false);
+        let integrity = req.integrity.clone();
         match tokio::time::timeout(self.limits.timeout, self.run(loader, req, &reached_network)).await {
             Ok(Err(denial @ Denial::Shield(_))) => {
                 if !reached_network.load(std::sync::atomic::Ordering::Relaxed) {
@@ -788,7 +809,7 @@ impl FetchPolicy {
                 }
                 Err(denial)
             }
-            Ok(r) => r,
+            Ok(r) => r.and_then(|response| check_integrity(&integrity, response)),
             Err(_) => Err(Denial::Timeout),
         }
     }
@@ -806,20 +827,22 @@ impl FetchPolicy {
         specifier_url: &Url,
         referrer: &Url,
     ) -> Result<ModuleSource, Denial> {
-        self.fetch_module_waited(loader, specifier_url, referrer, None).await
+        self.fetch_module_waited(loader, specifier_url, referrer, None, None).await
     }
 
     /// [`fetch_module`](Self::fetch_module) that stamps `wait` (see
-    /// [`execute_waited`](Self::execute_waited)).
+    /// [`execute_waited`](Self::execute_waited)), and refuses a body its `integrity` does not allow.
     pub async fn fetch_module_waited(
         &self,
         loader: &ResourceLoader,
         specifier_url: &Url,
         _referrer: &Url,
         wait: Option<&SlotWait>,
+        integrity: Option<&str>,
     ) -> Result<ModuleSource, Denial> {
         let mut req = ScriptRequest::get(specifier_url.clone());
         req.destination = RequestDestination::Script;
+        req.integrity = integrity.unwrap_or_default().to_string();
         let r = self.execute_waited(loader, req, wait).await?;
         if !(200..300).contains(&r.status) {
             return Err(Denial::BadStatus(r.status));
@@ -2726,6 +2749,57 @@ mod tests {
             Some(origin.as_str()),
             "a same-origin module request carries the page's Origin"
         );
+    }
+
+    // ---- integrity (docs/diagnostics/2026-12-21/sri_cft148.json, the `f-` and `m-` rows)
+
+    /// SHA-256 of "body" and of "other".
+    const BODY_SHA256: &str = "sha256-Iw2DWNyOiJC0xY3utikS7i8gNXrpKlzIYbmOaP4xrLU=";
+    const OTHER_SHA256: &str = "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=";
+
+    #[tokio::test]
+    async fn a_response_must_match_its_requests_integrity() {
+        let s = serve(|r| match r.path.as_str() {
+            "/moved" => resp(302, &[("Location", "/b")], b""),
+            _ => resp(200, &[("Content-Type", JS)], b"body"),
+        })
+        .await;
+        let (p, l) = (FetchPolicy::for_page(s.url("/index.html"), None), loader());
+        for (path, integrity, redirect, allowed) in [
+            ("/b", BODY_SHA256, RedirectMode::Follow, true),
+            ("/b", "nonsense", RedirectMode::Follow, true),
+            ("/moved", BODY_SHA256, RedirectMode::Follow, true),
+            ("/b", OTHER_SHA256, RedirectMode::Follow, false),
+            ("/moved", BODY_SHA256, RedirectMode::Manual, false),
+        ] {
+            let mut req = ScriptRequest::get(s.url(path));
+            req.integrity = integrity.into();
+            req.redirect = redirect;
+            let r = p.execute(&l, req).await;
+            assert_eq!(r.is_ok(), allowed, "{path} {integrity}: {r:?}");
+            assert!(allowed || matches!(r, Err(Denial::Integrity(_))), "{path} {integrity}: {r:?}");
+        }
+        let module = |integrity| p.fetch_module_waited(&l, &p.page_url, &p.page_url, None, integrity);
+        assert_eq!(module(Some(BODY_SHA256)).await.unwrap().source, "body");
+        assert!(matches!(module(Some(OTHER_SHA256)).await, Err(Denial::Integrity(_))));
+    }
+
+    #[test]
+    fn an_opaque_response_meets_no_integrity_value_but_the_empty_one() {
+        let opaque = || ScriptResponse {
+            id: RequestId::new(),
+            url: Url::parse("https://b.test/").unwrap(),
+            status: 0,
+            status_text: String::new(),
+            headers: HeaderMap::new(),
+            body: Bytes::new(),
+            kind: ResponseKind::Opaque,
+            redirected: false,
+        };
+        assert!(check_integrity("", opaque()).is_ok());
+        for value in [" ", "nonsense", BODY_SHA256] {
+            assert!(matches!(check_integrity(value, opaque()), Err(Denial::Integrity(_))), "{value:?}");
+        }
     }
 
     #[tokio::test]

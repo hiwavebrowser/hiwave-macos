@@ -293,6 +293,28 @@ fn runtime_with_map(map: &str) -> JsRuntime {
     rt
 }
 
+#[test]
+fn a_modules_integrity_is_its_elements_else_the_import_maps_and_the_first_one_counts() {
+    let mut rt = runtime_with_map(r#"{ "integrity": { "/a.js": "sha256-map", "/b.js": "sha256-map" } }"#);
+    rt.add_import_map(r#"{ "integrity": { "/a.js": "sha256-later", "/c.js": "sha256-later" } }"#).unwrap();
+    let of = |rt: &JsRuntime, path: &str| rt.module_integrity(&format!("https://site.test{path}"));
+    let elements = rt.module_integrity_store();
+    elements.set("https://site.test/b.js", "sha256-element");
+    elements.set("https://site.test/b.js", "sha256-second");
+    assert_eq!(of(&rt, "/a.js").as_deref(), Some("sha256-map"));
+    assert_eq!(of(&rt, "/b.js").as_deref(), Some("sha256-element"));
+    assert_eq!(of(&rt, "/c.js").as_deref(), Some("sha256-later"));
+    assert_eq!(of(&rt, "/none.js"), None);
+    // Already asked for: an element that names it later takes what the first request gets.
+    rt.begin_module("https://site.test/page/root.js", "import '/d.js';").unwrap();
+    elements.set("https://site.test/d.js", "sha256-late");
+    assert_eq!(of(&rt, "/d.js"), None);
+
+    let warnings = rt.add_import_map(r#"{ "integrity": { "bare": "sha256-x", "/e.js": 1 } }"#).unwrap();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(rt.add_import_map(r#"{ "integrity": [] }"#).is_err());
+}
+
 /// The github case: a module imports a bare specifier the page's import map
 /// names.
 #[test]

@@ -33,6 +33,7 @@ pub mod intercept;
 pub mod policy;
 pub mod security;
 
+pub use rustkit_common::integrity;
 pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
@@ -208,6 +209,10 @@ pub enum NetError {
 
     #[error("HTTP error: {0}")]
     HttpError(#[from] rustkit_http::HttpError),
+
+    /// The body is not what the request's `integrity` metadata allows.
+    #[error("Integrity: {0}")]
+    Integrity(#[from] rustkit_common::integrity::IntegrityError),
 }
 
 /// Unique identifier for a request.
@@ -381,7 +386,7 @@ fn sends_cookies(request: &Request) -> bool {
 }
 
 /// Credentials mode for requests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CredentialsMode {
     /// Never send cookies.
     Omit,
@@ -630,6 +635,14 @@ impl Response {
     /// Get the body as text.
     pub async fn text(self) -> Result<String, NetError> {
         let bytes = self.bytes().await?;
+        String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
+    }
+
+    /// The body as text, once it passes `integrity` (an `integrity` attribute, `None` when missing). `eligible`:
+    /// the response is same-origin with its document, or passed the CORS check.
+    pub async fn text_with_integrity(self, integrity: Option<&str>, eligible: bool) -> Result<String, NetError> {
+        let bytes = self.bytes().await?;
+        rustkit_common::integrity::check(integrity, &bytes, eligible)?;
         String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
     }
 
@@ -1098,7 +1111,9 @@ impl ResourceLoader {
         let cors = request.headers.contains_key(http::header::ORIGIN);
         let cache_key = if use_cache && !cors && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);
-            if let Some(cached) = self.cache.get(&key) {
+            // A client that vets each redirect itself is not answered with where one led.
+            let hit = self.cache.get(&key).filter(|hit| hit.redirect_chain.is_empty() || client.follows_redirects());
+            if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
                 
                 // Parse content type
@@ -1109,15 +1124,15 @@ impl ResourceLoader {
                 
                 return Ok(Response {
                     request_id: request.id,
-                    url: request.url.clone(),
+                    url: cached.url.unwrap_or_else(|| request.url.clone()),
                     status: cached.status,
                     headers: cached.headers,
                     content_type,
                     content_length: Some(cached.body.len() as u64),
                     from_cache: true,
                     encoded_body_size: None,
-                    redirect_chain: Vec::new(),
-                    redirect_headers: Vec::new(),
+                    redirect_chain: cached.redirect_chain,
+                    redirect_headers: cached.redirect_headers,
                     body: ResponseBody::Full(cached.body),
                 });
             }
@@ -1251,6 +1266,9 @@ impl ResourceLoader {
                                 cached_at: Instant::now(),
                                 expires_at: Instant::now() + ttl,
                                 size: http_response.body.len(),
+                                url: Some(url.clone()),
+                                redirect_chain: http_response.redirect_chain.clone(),
+                                redirect_headers: http_response.redirect_headers.clone(),
                             };
                             self.cache.put(key, cached);
                         }
@@ -2375,6 +2393,38 @@ mod cors_request_cache_tests {
             let response = loader.fetch_with(cors, &client, true).await.expect("cors");
             assert!(!response.from_cache, "a CORS request was answered from the cache");
             assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
+        });
+    }
+}
+
+/// A cache hit says whose response it is: the final URL and the redirects on the way, as the first answer did.
+#[cfg(test)]
+mod redirected_cache_tests {
+    use super::*;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn a_cached_response_keeps_its_redirects_and_a_client_that_follows_none_does_not_get_it() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            let to = ResponseTemplate::new(302).insert_header("location", "/end.js");
+            Mock::given(path("/start.js")).respond_with(to).mount(&server).await;
+            let end = ResponseTemplate::new(200).insert_header("cache-control", "max-age=600").set_body_string("end");
+            Mock::given(path("/end.js")).respond_with(end).mount(&server).await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = |p: &str| Url::parse(&format!("{}{p}", server.uri())).unwrap();
+            let client = loader.client.clone();
+            for from_cache in [false, true] {
+                let r = loader.fetch_with(Request::get(url("/start.js")), &client, true).await.unwrap();
+                assert_eq!((r.from_cache, &r.url), (from_cache, &url("/end.js")));
+                assert_eq!(r.redirect_chain, vec![(url("/start.js"), StatusCode::FOUND)]);
+                assert_eq!(r.redirect_headers.len(), 1);
+            }
+            let hop = client.clone().with_follow_redirects(false);
+            let r = loader.fetch_with(Request::get(url("/start.js")), &hop, true).await.unwrap();
+            assert_eq!(r.status, StatusCode::FOUND);
         });
     }
 }

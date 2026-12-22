@@ -64,6 +64,23 @@ pub(crate) struct HostModuleLoader {
     asked: RefCell<HashMap<String, Vec<Realm>>>,
     /// The page's import maps, merged.
     import_map: RefCell<crate::import_map::ImportMap>,
+    /// The `integrity` of module script elements a script inserted, by URL, for the fetch their `import()`
+    /// asks for ([`ModuleIntegrity`]).
+    integrity: RefCell<HashMap<String, String>>,
+}
+
+/// Where an inserted module script's `integrity` attribute is left for its fetch.
+#[derive(Clone)]
+pub struct ModuleIntegrity(Rc<HostModuleLoader>);
+
+impl ModuleIntegrity {
+    /// `metadata` is for the module at `url`, unless it was already asked for: a URL is fetched once, for the
+    /// first that names it.
+    pub fn set(&self, url: &str, metadata: &str) {
+        if !self.0.asked.borrow().contains_key(url) {
+            self.0.integrity.borrow_mut().entry(url.to_string()).or_insert_with(|| metadata.to_string());
+        }
+    }
 }
 
 impl HostModuleLoader {
@@ -373,6 +390,18 @@ impl JsRuntime {
                 reason: failure.reason,
             })
             .collect()
+    }
+
+    pub fn module_integrity_store(&self) -> ModuleIntegrity {
+        ModuleIntegrity(self.modules.loader.clone())
+    }
+
+    /// The integrity metadata the module at `url` must meet: its inserted script element's, else the import
+    /// map's.
+    pub fn module_integrity(&self, url: &str) -> Option<String> {
+        let loader = &self.modules.loader;
+        let of_element = loader.integrity.borrow().get(url).cloned();
+        of_element.or_else(|| loader.import_map.borrow().integrity(url).map(str::to_string))
     }
 
     /// The URLs the graph has asked for since the last call, each at most
