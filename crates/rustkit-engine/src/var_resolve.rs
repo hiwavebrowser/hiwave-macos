@@ -179,11 +179,15 @@ pub(crate) fn css_syntax(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
 }
 
 /// An environment variable's value (CSS Environment Variables 1), or `None` for a name that has none. A desktop
-/// window has no notch or keyboard over the page: the safe-area insets are 0, whatever `viewport-fit` says.
-/// Names are case-sensitive.
+/// window has no notch and no on-screen keyboard: those insets are 0, whatever `viewport-fit` says. Names are
+/// case-sensitive. The list is Chrome 148's (`css_env_cases.json`); `titlebar-area-*` is an installed app's only.
 fn env_value(name: &str) -> Option<&'static str> {
     match name {
-        "safe-area-inset-top" | "safe-area-inset-right" | "safe-area-inset-bottom" | "safe-area-inset-left" => Some("0px"),
+        "safe-area-inset-top" | "safe-area-inset-right" | "safe-area-inset-bottom" | "safe-area-inset-left"
+        | "safe-area-max-inset-top" | "safe-area-max-inset-right" | "safe-area-max-inset-bottom" | "safe-area-max-inset-left"
+        | "keyboard-inset-top" | "keyboard-inset-right" | "keyboard-inset-bottom" | "keyboard-inset-left"
+        | "keyboard-inset-width" | "keyboard-inset-height" => Some("0px"),
+        "preferred-text-scale" => Some("1"),
         _ => None,
     }
 }
