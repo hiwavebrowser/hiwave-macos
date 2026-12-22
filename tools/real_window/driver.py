@@ -4039,6 +4039,7 @@ class Driver:
         return {"path": str(path), "run_s": round(ran, 1), "movie": movie, "stopped_by": rec["why"]}
 
     def run(self, names):
+        self.asked = list(names)
         sha = hashlib.sha256(self.binary.read_bytes()).hexdigest()
         print("app      %s\nsha256   %s\nseat     %s" % (self.binary, sha, json.dumps(self.pre, sort_keys=True)))
         rec = self.start_recording(names) if getattr(self, "record_dir", None) is not None else None
@@ -4080,6 +4081,7 @@ class Driver:
         tally["blocked"] = blocked
         summary = {
             "app": str(self.binary), "sha256": sha, "seat": self.pre, "tally": tally,
+            "asked": getattr(self, "asked", None),
             "assertions": [dict(check=r[0], name=r[1], status=r[2], detail=r[3],
                                 blocked_by=r[4] if len(r) > 4 else None, kind=r[5] if len(r) > 5 else None)
                            for r in self.results],
