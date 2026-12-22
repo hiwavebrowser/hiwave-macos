@@ -3286,6 +3286,40 @@ mod h2_window_tests {
         assert!(matches!(page, Err(HttpError::BodyTooLarge(_))), "a page fetch keeps the cap: {:?}", page.map(|r| r.body.len()));
     }
 
+    /// One h2 response whose header list is `size` bytes, counted as RFC 9113 6.5.2 does (name, value
+    /// and 32 for each field, `:status` included).
+    async fn fetch_head(size: usize) -> Result<RawResponse, HttpError> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut conn = h2::server::handshake(sock).await.unwrap();
+            while let Some(Ok((_req, mut respond))) = conn.accept().await {
+                let value = "~".repeat(size - (7 + 3 + 32) - (3 + 32));
+                let response = http::Response::builder().status(200).header("x-b", value).body(()).unwrap();
+                let _ = respond.send_response(response, true);
+            }
+        });
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung")
+    }
+
+    /// The h2 crate takes a list below the limit and refuses one that reaches it.
+    #[tokio::test]
+    async fn an_h2_response_head_at_the_limit_is_refused() {
+        assert_eq!(fetch_head(HEAD_MAX - 1).await.unwrap().status, 200);
+        for size in [HEAD_MAX, HEAD_MAX + 1] {
+            assert!(fetch_head(size).await.is_err(), "{size}");
+        }
+    }
+
     async fn fetch(port: u16) -> RawResponse {
         let client = Client::new().unwrap();
         let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
