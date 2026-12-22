@@ -18,7 +18,7 @@ fn a_classic_script_in_the_markup_fires_load_or_error() {
             let n = stream.read(&mut buf).unwrap_or(0);
             let head = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
-            let name = path.trim_start_matches('/').trim_end_matches(".js");
+            let name = path.split('?').next().unwrap_or("").trim_start_matches('/').trim_end_matches(".js");
             let (status, kind, body) = match name {
                 "" => ("200 OK", "text/html", page.to_string()),
                 "missing" => ("404 Not Found", "text/plain", String::new()),

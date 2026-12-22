@@ -5,9 +5,9 @@ import { createRequire } from 'module';
 const { chromium } = createRequire(new URL('../../../tools/parity_oracle/package.json', import.meta.url))('playwright');
 const PAGE = readFileSync(new URL('parser_script_load_event.html', import.meta.url));
 const server = http.createServer((req, res) => {
-  const name = req.url.slice(1).replace(/\.js$/, '');
+  const name = req.url.split('?')[0].slice(1).replace(/\.js$/, '');
   if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(PAGE); }
-  if (name === 'missing' || !req.url.endsWith('.js')) { res.writeHead(404); return res.end(); }
+  if (name === 'missing' || !req.url.includes('.js')) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': 'text/javascript' });
   res.end(`ran('${name}');` + ({ throws: "throw new Error('thrown');", syntax: ' var = 1;' }[name] || ''));
 });

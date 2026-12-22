@@ -12,11 +12,18 @@
   "error missing current=null bubbles=false",
   "ran inline",
   "ran listener",
-  "interactive",
   "error empty current=null bubbles=false",
+  "interactive",
   "ran defer",
   "load defer current=null bubbles=false",
-  "complete"
+  "ran module",
+  "load module current=null bubbles=false",
+  "error missingdefer current=null bubbles=false",
+  "ran defer2",
+  "load deferred2 current=null bubbles=false",
+  "DOMContentLoaded",
+  "complete",
+  "window load"
  ],
  "asyncLog": [
   "ran async",
