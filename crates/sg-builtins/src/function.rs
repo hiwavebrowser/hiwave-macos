@@ -14,7 +14,20 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.keep(kept::FUNCTION, function);
     let on_prototype: [(&str, u32, NativeFn<S>); 4] =
         [("apply", 2, apply::<S>), ("bind", 1, bind::<S>), ("call", 1, call::<S>), ("toString", 0, to_string::<S>)];
-    methods(&cx, proto, &on_prototype)
+    methods(&cx, proto, &on_prototype)?;
+    // `%ThrowTypeError%`: one function per realm, which nothing can change, behind both properties.
+    let thrower = cx.closure("", 0, throw_type_error::<S>, false, 0)?;
+    cx.define(thrower, names::LENGTH, cx.int(0), Attrs::NONE)?;
+    cx.define(thrower, names::NAME, cx.string("")?, Attrs::NONE)?;
+    cx.prevent_extensions(thrower);
+    for name in ["arguments", "caller"] {
+        cx.define_accessor(proto, cx.key(name)?, thrower, thrower, Attrs::CONFIGURABLE)?;
+    }
+    Ok(())
+}
+
+fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
+    Err(cx.type_error("'caller' and 'arguments' may not be read or written on a function"))
 }
 
 /// `Function(...)` compiles its arguments, and the engine has no compiler at run time yet.

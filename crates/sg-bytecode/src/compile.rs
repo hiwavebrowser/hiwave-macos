@@ -1468,6 +1468,7 @@ impl<'a> Body<'a, '_> {
                 self.member(p.field(), this, w)?;
             }
             Expression::PropertyAccess(_) => return unsupported("class"),
+            Expression::Optional(o) => self.optional_into(o, w, this)?,
             f => {
                 self.expr_to(f, w)?;
                 self.undefined(this);
@@ -1602,6 +1603,15 @@ impl<'a> Body<'a, '_> {
     fn optional(&mut self, o: &Optional, d: u8) -> R {
         // A call window: the value so far, and the object it was read from.
         let (v, this) = (self.temp()?, self.temp()?);
+        self.optional_into(o, v, this)?;
+        self.asm.emit(Op::Move { d, a: v });
+        Ok(())
+    }
+
+    /// The chain's value in `v` and, in the register after it, the object that value was read from (`undefined`
+    /// when it was not read from one). The two are a call window: a chain that is then called, in parentheses or by
+    /// a further chain, is called on that object.
+    fn optional_into(&mut self, o: &Optional, v: u8, this: u8) -> R {
         let (short, end) = (self.asm.label(), self.asm.label());
         let mut target = o.target();
         while let Expression::Parenthesized(p) = target {
@@ -1613,6 +1623,7 @@ impl<'a> Body<'a, '_> {
                 self.member(p.field(), this, v)?;
             }
             Expression::PropertyAccess(_) => return unsupported("class"),
+            Expression::Optional(inner) => self.optional_into(inner, v, this)?,
             e => {
                 self.expr_to(e, v)?;
                 self.undefined(this);
@@ -1638,10 +1649,10 @@ impl<'a> Body<'a, '_> {
                 }
             }
         }
-        self.asm.emit(Op::Move { d, a: v });
         self.asm.jump(Op::Jump { to: 0 }, end);
         self.asm.bind(short);
-        self.undefined(d);
+        // Nothing can be called on `undefined`, so what the next register holds no longer matters.
+        self.undefined(v);
         self.asm.bind(end);
         Ok(())
     }

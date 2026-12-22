@@ -36,7 +36,8 @@ impl SgEngine {
         let main = match compile(source, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2) {
             Ok(main) => main,
             Err(CompileError::Syntax(_)) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("SyntaxError".to_owned()) }),
-            Err(CompileError::TooDeep) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("RangeError".to_owned()) }),
+            // How deep the parser can go is this build's limit, not the language's, so there is no answer to give.
+            Err(CompileError::TooDeep) => return Err("a program nested this deep".to_owned()),
             Err(CompileError::Unsupported(what)) => return Err(what.to_owned()),
             Err(CompileError::TooLarge) => return Err("a function this large".to_owned()),
         };

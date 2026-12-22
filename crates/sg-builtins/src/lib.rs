@@ -29,8 +29,9 @@ mod kept {
     pub const ABSENT: usize = LIBRARY + 11;
 }
 
-/// The standard globals this library does not have yet. Reading one stops the program as unsupported: a program
-/// that asks whether `Map` exists must not be told that it does not.
+/// The globals a program finds in the fork and not here yet: the standard ones, and the fork's own `console` and
+/// `TypedArray`. Reading one stops the program as unsupported: a program that asks whether `Map` exists must not be
+/// told that it does not.
 const ABSENT_GLOBALS: &[&str] = &[
     "AggregateError",
     "ArrayBuffer",
@@ -66,6 +67,7 @@ const ABSENT_GLOBALS: &[&str] = &[
     "SuppressedError",
     "Symbol",
     "Temporal",
+    "TypedArray",
     "Uint16Array",
     "Uint32Array",
     "Uint8Array",
@@ -73,6 +75,7 @@ const ABSENT_GLOBALS: &[&str] = &[
     "WeakMap",
     "WeakRef",
     "WeakSet",
+    "console",
     "decodeURI",
     "decodeURIComponent",
     "encodeURI",

@@ -3,7 +3,7 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
-use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
+use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
@@ -523,7 +523,6 @@ impl<'v, S: Store> Scope<'v, S> {
 
     fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
-        self.charge(1)?;
         let registers = self.store().registers();
         let base = self.store().top();
         if base + 2 + args.len() + 4 * RESERVE > registers.len() {
@@ -551,16 +550,7 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Spends `units` of the budget between looks at the interrupt word: a native loop calls this as it goes, so that
     /// the browser can stop it.
     pub fn charge(&self, units: u32) -> R<()> {
-        let fuel = self.vm.fuel.get();
-        if fuel > units {
-            self.vm.fuel.set(fuel - units);
-            return Ok(());
-        }
-        self.vm.fuel.set(FUEL);
-        if self.vm.stopped() {
-            return Err(Halt::Interrupted);
-        }
-        Ok(())
+        self.vm.charge(units)
     }
 
     // ---- conversions ----

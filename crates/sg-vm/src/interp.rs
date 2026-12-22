@@ -332,6 +332,9 @@ impl<S: Store> Vm<S> {
         if self.stack.get().abs_diff(stack_address()) > self.native_stack {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
+        // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
+        // of its own, so work made only of such calls would never come to the interrupt word.
+        self.charge(1)?;
         match self.store.callable(self.store.registers()[base].get()) {
             Some(Callable::Script { code, this }) => self.execute(self.loaded(code), this, base, argc, construct),
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
@@ -402,6 +405,21 @@ impl<S: Store> Vm<S> {
 
     pub(crate) fn print_line(&self, line: String) {
         self.output.borrow_mut().push(line);
+    }
+
+    /// Takes `units` from the budget shared by everything that is not the loop's own count, and looks at the
+    /// interrupt word when it runs out.
+    pub(crate) fn charge(&self, units: u32) -> Result<(), Halt> {
+        let fuel = self.fuel.get();
+        if fuel > units {
+            self.fuel.set(fuel - units);
+            return Ok(());
+        }
+        self.fuel.set(FUEL);
+        if self.stopped() {
+            return Err(Halt::Interrupted);
+        }
+        Ok(())
     }
 
     /// Whether the interrupt word names this turn.

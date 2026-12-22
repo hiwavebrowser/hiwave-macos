@@ -1,5 +1,5 @@
 //! `Error`, the other error constructors, and `Error.prototype`.
-use crate::{constructor, create_from, kept, Out};
+use crate::{absent, constructor, create_from, kept, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, NativeFn, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -22,7 +22,16 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             each.set_proto(f, each.at(kept::ERROR));
         }
     }
+    cx.method(cx.at(kept::ERROR), "isError", 1, is_error::<S>)?;
+    // The fork's errors have a `stack`; nothing here records one.
+    absent(&cx, cx.at(intrinsic::ERROR_PROTO), &["stack"])?;
     cx.method(cx.at(intrinsic::ERROR_PROTO), "toString", 0, to_string::<S>)
+}
+
+/// `Error.isError`: whether the value was made by an error constructor, whatever its prototype is now.
+fn is_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let value = args.get(0);
+    Ok(cx.boolean(cx.is_object(value) && cx.class(value) == Class::Error))
 }
 
 /// The constructor of kind `KIND` in `ErrorKind::ALL`, called with or without `new`.
