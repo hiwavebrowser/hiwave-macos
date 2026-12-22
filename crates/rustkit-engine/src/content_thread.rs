@@ -1684,6 +1684,61 @@ mod tests {
         assert_eq!(newer_doc.scroll_offset.1, 0.0);
     }
 
+    /// A page whose handlers take as long as the steps are apart (github.com) always has a newer
+    /// step to answer. The window takes the gesture over once the page has let one step of it
+    /// scroll, from where the steps still queued will leave the page.
+    #[test]
+    fn the_window_takes_over_from_a_page_that_is_steps_behind() {
+        let (page, mut frame) = window_page(
+            "<script>var heard=0; addEventListener('wheel',e=>heard+=e.deltaY,{passive:false})</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        let first = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), true, None);
+        let second = window.step(&mut frame, (10.0, 10.0), (0.0, -30.0), false, None);
+        let third = window.step(&mut frame, (10.0, 10.0), (0.0, -40.0), false, None);
+        assert!(!first.moved() && !second.moved() && !third.moved(), "nothing answered yet");
+        send_step(&page, first, -20.0, true);
+        let mut answered = next_scroll_frame(&page, 20.0);
+        window.reconcile(&mut answered);
+        // The second and third are still on their way to the page.
+        let fourth = window.step(&mut answered, (10.0, 10.0), (0.0, -50.0), false, None);
+        assert!(fourth.moved(), "the page let the gesture scroll");
+        assert_eq!(answered.scroll_offset.1, 140.0);
+        send_step(&page, second, -30.0, false);
+        let mut late = next_scroll_frame(&page, 50.0);
+        window.reconcile(&mut late);
+        assert_eq!(late.scroll_offset.1, 140.0, "an older answer does not pull the window back");
+        send_step(&page, third, -40.0, false);
+        send_step(&page, fourth, -50.0, false);
+        next_scroll_frame(&page, 140.0);
+        let mut probe = page.eval("[scrollY, heard].join(',')");
+        let seen = wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap();
+        assert!(seen.contains("140,140"), "{seen}");
+    }
+
+    /// A page that cancels the gesture's first step keeps the gesture: nothing scrolled, so there is
+    /// no answer to take over from, however many steps follow.
+    #[test]
+    fn the_window_does_not_take_a_gesture_the_page_cancelled() {
+        let (page, mut frame) = window_page(
+            "<script>addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>"
+        );
+        let mut window = crate::WindowScroll::default();
+        for i in 0..4 {
+            let step = window.step(&mut frame, (10.0, 10.0), (0.0, -20.0), i == 0, None);
+            assert!(!step.moved(), "step {i}");
+            send_step(&page, step, -20.0, i == 0);
+            let mut probe = page.eval("String(scrollY)");
+            assert_eq!(wait_recv(&mut probe, Duration::from_secs(5)).unwrap().unwrap(), "String(\"0\")");
+            for event in page.poll() {
+                if let PageEvent::Commit(commit) = event {
+                    frame = commit;
+                    window.reconcile(&mut frame);
+                }
+            }
+        }
+    }
+
     #[test]
     fn window_scroll_clamps_at_edges_reverses_and_respects_frame_boundaries() {
         let (_page, mut frame) = window_page("tall");
