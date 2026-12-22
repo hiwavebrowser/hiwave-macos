@@ -7,7 +7,7 @@ use crate::{
 };
 use sg_heap::{Heap, Local, OutOfMemory, Scope, OBJECT};
 use sg_value::Value;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashSet;
 
 /// The heap kind of an object that has a shape.
@@ -35,6 +35,8 @@ pub enum Deleted {
 pub struct Objects {
     shapes: RefCell<ShapeTable>,
     prototypes: RefCell<Prototypes>,
+    /// Whether an object that is a prototype has ever had an element; see `any_prototype_has_elements`.
+    pub(crate) prototype_elements: Cell<bool>,
 }
 
 /// Where the heap keeps an object's parts: the overflow array, the elements, then the inline slots.
@@ -255,6 +257,9 @@ impl Objects {
         if let Some(record) = shapes.prototype_record(shape) {
             return record;
         }
+        if self.elements_len(scope, object) > 0 {
+            self.prototype_elements.set(true);
+        }
         let dictionary = shapes.to_dictionary(shape);
         let parent = shapes.proto(dictionary);
         let record = self.prototypes.borrow_mut().insert(scope.weak_global(object), dictionary, parent);
@@ -411,6 +416,9 @@ impl Objects {
 
     /// The whole lookup with no cache: the object's own property or the nearest prototype's.
     pub fn get<'s>(&self, scope: &'s Scope<Value>, object: Local, key: PropertyKey) -> Found<'s> {
+        if let Some(index) = key.as_index() {
+            return self.get_element(scope, object, index);
+        }
         let shape = self.shape(scope, object);
         let (holder, property) = {
             let (shapes, prototypes) = (self.shapes.borrow(), self.prototypes.borrow());
@@ -429,6 +437,25 @@ impl Objects {
         match property.attributes.contains(Attributes::ACCESSOR) {
             true => Found::Accessor(value),
             false => Found::Data(value),
+        }
+    }
+
+    /// An element of the object or of the nearest prototype that has one at this index.
+    fn get_element<'s>(&self, scope: &'s Scope<Value>, object: Local, index: u32) -> Found<'s> {
+        let to = scope.immediate(Value::undefined());
+        let inner = scope.child();
+        let at = inner.immediate(Value::undefined());
+        inner.assign(at, object);
+        loop {
+            let look = inner.child();
+            match self.get_index(&look, at, index) {
+                Found::Data(value) => break (scope.assign(to, value), Found::Data(to)).1,
+                Found::Accessor(pair) => break (scope.assign(to, pair), Found::Accessor(to)).1,
+                Found::Absent => match self.prototype_of(&look, at) {
+                    Some(proto) => inner.assign(at, proto),
+                    None => break Found::Absent,
+                },
+            }
         }
     }
 

@@ -101,8 +101,23 @@ impl Objects {
         scope.set_meta(object, scope.meta(object) & !KIND_BITS | (kind as u64) << KIND_SHIFT);
     }
 
-    fn is_extensible(&self, scope: &Scope<Value>, object: Local) -> bool {
+    pub(crate) fn is_extensible(&self, scope: &Scope<Value>, object: Local) -> bool {
         self.shapes().is_extensible(self.shape(scope, object))
+    }
+
+    /// Whether a store may add an element: the object takes one, and the short way has no prototype to ask.
+    fn adds_element(&self, scope: &Scope<Value>, object: Local, define: bool) -> bool {
+        self.takes_element(scope, object) && (define || !self.prototype_elements.get())
+    }
+
+    /// Whether the object takes a new element. Asked just before one is added, so it is also where a prototype
+    /// that gets an element is noticed.
+    fn takes_element(&self, scope: &Scope<Value>, object: Local) -> bool {
+        let (shapes, shape) = (self.shapes(), self.shape(scope, object));
+        if shapes.prototype_record(shape).is_some() {
+            self.prototype_elements.set(true);
+        }
+        shapes.is_extensible(shape)
     }
 
     pub fn elements_kind(&self, scope: &Scope<Value>, object: Local) -> ElementsKind {
@@ -207,13 +222,27 @@ impl Objects {
     /// The store of `object[index] = value` when nothing is in its way. `false`, and nothing has changed, when
     /// the elements are a dictionary or the store would make them one, or the index is new and the object takes
     /// no new keys: the caller then does it the long way, with `get_own_index` and `define_index`. It does not
-    /// look at the prototypes. Allocates only when the array must grow.
+    /// look at the prototypes: once one of them has an element (`any_prototype_has_elements`), a new index is
+    /// also left to the long way, which is then `set`. So `true` is the whole of the assignment. Allocates only
+    /// when the array must grow.
     pub fn set_index(
         &self,
         scope: &Scope<Value>,
         object: Local,
         index: u32,
         value: Local,
+    ) -> Result<bool, OutOfMemory> {
+        self.put_index(scope, object, index, value, false)
+    }
+
+    /// `set_index`; with `define`, without the look at whether a prototype has elements.
+    fn put_index(
+        &self,
+        scope: &Scope<Value>,
+        object: Local,
+        index: u32,
+        value: Local,
+        define: bool,
     ) -> Result<bool, OutOfMemory> {
         assert!(index != u32::MAX, "2^32 - 1 is not an array index");
         let stored = scope.get(value);
@@ -225,14 +254,14 @@ impl Objects {
         }
         if index < elements.len {
             // A hole that is filled is a new element; anything else is a write to one that is there.
-            if inner.peek(elements.store, index) == HOLE && !self.is_extensible(&inner, object) {
+            if inner.peek(elements.store, index) == HOLE && !self.adds_element(&inner, object, define) {
                 return Ok(false);
             }
             inner.store(elements.store, index, value);
             self.set_elements_kind(&inner, object, elements.kind.with(stored, false));
             return Ok(true);
         }
-        if !self.is_extensible(&inner, object) || index - elements.slots.min(index) >= MAX_GAP {
+        if !self.adds_element(&inner, object, define) || index - elements.slots.min(index) >= MAX_GAP {
             return Ok(false);
         }
         let store = match index < elements.slots {
@@ -266,10 +295,10 @@ impl Objects {
         assert!(scope.get(value) != HOLE, "the hole is not a value");
         let oom = |_| DefineError::OutOfMemory;
         if self.elements_kind(scope, object) != ElementsKind::Dictionary {
-            if attributes == Attributes::DATA && self.set_index(scope, object, index, value).map_err(oom)? {
+            if attributes == Attributes::DATA && self.put_index(scope, object, index, value, true).map_err(oom)? {
                 return Ok(());
             }
-            if self.get_own_index(&scope.child(), object, index).is_none() && !self.is_extensible(scope, object) {
+            if self.get_own_index(&scope.child(), object, index).is_none() && !self.takes_element(scope, object) {
                 return Err(DefineError::NotExtensible);
             }
             self.elements_to_dictionary(scope, object).map_err(oom)?;
@@ -278,7 +307,7 @@ impl Objects {
         let mut elements = self.elements(&inner, object);
         let at = match self.search(&inner, &elements, index) {
             Ok(at) => at,
-            Err(_) if !self.is_extensible(&inner, object) => return Err(DefineError::NotExtensible),
+            Err(_) if !self.takes_element(&inner, object) => return Err(DefineError::NotExtensible),
             Err(at) => {
                 if 2 * elements.len == elements.slots {
                     let pairs = elements.len + elements.len / 2 + 4;

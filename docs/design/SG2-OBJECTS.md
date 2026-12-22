@@ -1,9 +1,9 @@
 # SG2: shapes and objects (design)
 
 Status: built in `crates/sg-object`: the shape table (section 2), objects with own properties (section 3),
-dictionary mode (section 4), prototypes with the two lookups (section 5) and elements (section 6.1). The rest of
-section 6 is decisions for the slices that follow. Together they answer the requests in `SG3-INTERPRETER.md`
-section 7.1. Builds on `SG1-VALUES-HEAP.md`.
+dictionary mode (section 4), prototypes with the two lookups (section 5), elements (section 6.1) and the
+operations that check attributes (section 6.2). The rest of section 6 is decisions for the slices that follow.
+Together they answer the requests in `SG3-INTERPRETER.md` section 7.1. Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
 
@@ -113,14 +113,35 @@ Built: `Objects::as_prototype`, `lookup_get`, `lookup_set`, `store_transition`, 
   if sparse arrays show up in a profile; a frozen array is a dictionary today.
 - `set_index` is the short way: it stores to an array and says no to anything else (a dictionary, a store that would
   make one, a new index on an object that takes none). `define_index` is the long way and does all of it.
-- Not built: `set_index` does not look for a setter or a read-only element on the prototypes; that check, and the
-  flag that says no prototype has elements, come with the attribute checks. An array's `length` property and
-  cutting an array short come with the array class.
+- `set_index` does not look at the prototypes. It does not have to while no prototype has an element, which
+  `Objects::any_prototype_has_elements` says: the flag goes up the first time an object that is a prototype gets
+  an element, or an object that has elements becomes a prototype, and never comes down. From then on `set_index`
+  leaves every new index to `set` (section 6.2), so a `true` from it is always the whole assignment.
+- Not built: an array's `length` property and cutting an array short; they come with the array class.
+
+### 6.2 Properties as script sees them (built)
+
+`Objects::get_own_property`, `define_property`, `delete`, `set`, `own_property_keys`, `pair`, `getter`, `setter`.
+These take a name, a symbol or an array index, and check attributes; `define_own` and `define_index` below them
+check nothing. None of them calls a function: a getter or a setter is handed back.
+
+- An accessor property's slot holds a pair, a heap object of kind `KIND_PAIR` with the getter and the setter. A
+  define that changes one of them writes the pair in place, so a cached `Getter` answer stays good: it reads the
+  pair from the slot and the function from the pair every time.
+- `define_property` is the specification's ValidateAndApplyPropertyDescriptor. The test holds it against a
+  transcription of those steps through 40,000 random defines and deletes. Whether two different strings (or
+  bigints) are the same value is asked of the caller, since strings are not this crate's.
+- `set` is OrdinarySet with the object as its own receiver: the nearest property on the chain decides. It answers
+  done, refused, or the setter to call. Another receiver (`Reflect.set`, `super.x = v`) is not built.
+- `own_property_keys`: indices going up, then names, then symbols, the last two in the order they were added.
+- OPEN: `set` and `get` walk the chain object by object for an index, and `set` for a name too. That is the slow
+  path by design; if a profile shows it, names can use the shape walk `lookup_set` already has.
 
 ## 7. Order of work
 
 Built: 1. keys and the shape table; 2. objects on the heap with own properties; 3. dictionary mode; 4. prototype
-records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds.
+records, validity cells, `lookup_get` and `lookup_set`; 5. elements and their kinds; 6. accessor pairs and the
+operations that check attributes.
 
-Next: 6. accessor pairs and the ordinary-object methods that check attributes; 7. globals and the fixed shapes of
-primitives; 8. the array class.
+Next: 7. global cells and the fixed shapes of primitives; 8. the array class and its `length`; 9. freezing and
+sealing, and an assignment with another receiver.

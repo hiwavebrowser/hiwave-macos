@@ -264,7 +264,7 @@ fn the_same_value_is_not_the_same_bits() {
         // One string against itself needs no question. Two strings are the caller's to compare.
         assert!(define(&objects, &scope, o, key(2), fixed(strings[0])));
         assert!(!define(&objects, &scope, o, key(2), is(int(1))) && !define(&objects, &scope, o, key(2), fixed(o)));
-        for answer in [true, false] {
+        for answer in [false, true] {
             let mut asked = 0;
             let ask = |a: Local, b: Local| {
                 asked += 1;
@@ -647,7 +647,9 @@ fn defines_agree_with_the_specification_through_random_changes() {
     for round in 0..rounds {
         if round % 150 == 0 {
             scope.assign(o, object(&objects, &scope.child(), None));
-            (named.clear(), indexed.clear(), extensible = true);
+            named.clear();
+            indexed.clear();
+            extensible = true;
         }
         let inner = scope.child();
         let which = |local: Local, of: &[Local]| of.iter().position(|&one| inner.is_same(one, local));
@@ -669,7 +671,7 @@ fn defines_agree_with_the_specification_through_random_changes() {
             0..=84 => {
                 let mut change = Change {
                     enumerable: random.maybe(30, |r| r.next(2) == 0),
-                    configurable: random.maybe(30, |r| r.next(3) != 0),
+                    configurable: random.maybe(60, |r| r.next(4) != 0),
                     ..Change::default()
                 };
                 match random.next(5) {
@@ -710,7 +712,7 @@ fn defines_agree_with_the_specification_through_random_changes() {
                     None => refused += 1,
                 }
             }
-            85..=94 => {
+            85..=97 => {
                 let configurable = !matches!(
                     current,
                     Some(Model::Data { configurable: false, .. } | Model::Accessor { configurable: false, .. })
@@ -721,10 +723,12 @@ fn defines_agree_with_the_specification_through_random_changes() {
                     deleted += u32::from(current.is_some());
                 }
             }
-            _ => {
+            // Late in the object's life, so that most of it is spent taking new keys.
+            _ if round % 150 > 110 => {
                 objects.prevent_extensions(&inner, o);
                 extensible = false;
             }
+            _ => {}
         }
         // The object against the model: this key every round, all of them now and then.
         let check = |key: PropertyKey, model: Option<Model>| {
@@ -746,13 +750,13 @@ fn defines_agree_with_the_specification_through_random_changes() {
             };
             match (found, model) {
                 (None, None) => {}
-                (Some((Some(read), None, attributes)), Some(data)) if matches!(data, Model::Data { .. }) => {
+                (Some((Some(read), None, attributes)), Some(data @ Model::Data { .. })) => {
                     let Model::Data { value, writable, enumerable, configurable } = data else { unreachable!() };
                     let (e, c) = (enumerable, configurable);
                     assert!(same_value(read, value), "round {round}: {read:?} is not {value:?}");
                     assert_eq!(attributes, flags(writable, e, c), "round {round}");
                 }
-                (Some((None, Some(pair), attributes)), Some(accessor)) if matches!(accessor, Model::Accessor { .. }) => {
+                (Some((None, Some(pair), attributes)), Some(accessor @ Model::Accessor { .. })) => {
                     let Model::Accessor { get, set, enumerable, configurable } = accessor else { unreachable!() };
                     let (e, c) = (enumerable, configurable);
                     assert_eq!((pair, attributes), ((get, set), flags(false, e, c).with(ACCESSOR)));
