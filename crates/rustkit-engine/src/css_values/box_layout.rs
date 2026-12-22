@@ -186,7 +186,8 @@ pub(crate) fn ch_advance_px(style: &ComputedStyle) -> f32 {
 
 /// Parse a shorthand value with 1-4 parts (like margin, padding).
 /// Returns (top, right, bottom, left).
-/// Zero the width of every `none`/`hidden` border side. Runs after the whole
+/// Zero the width of every `none`/`hidden` border side, and snap the others to whole device px as
+/// Chrome computes them (1.5px is 1px; 1px at 110% is 0.909px). Runs after the whole
 /// cascade so declaration order between width and style cannot matter.
 pub(crate) fn zero_width_of_borderless_sides(style: &mut ComputedStyle) {
     use rustkit_css::{BorderStyle, Length};
@@ -198,7 +199,19 @@ pub(crate) fn zero_width_of_borderless_sides(style: &mut ComputedStyle) {
     ] {
         if side_style == BorderStyle::None {
             *width = Length::Zero;
+        } else if let Some(px) = border_px(width, &style.font_size) {
+            *width = Length::Px(rustkit_css::device_scale::line_width(px));
         }
+    }
+}
+
+/// A border width in px where the cascade alone can tell.
+fn border_px(width: &rustkit_css::Length, font_size: &rustkit_css::Length) -> Option<f32> {
+    use rustkit_css::Length;
+    match (width, font_size) {
+        (Length::Px(px), _) => Some(*px),
+        (Length::Em(em), Length::Px(font)) => Some(em * font),
+        _ => None,
     }
 }
 

@@ -49,6 +49,15 @@ pub fn ceil(px: f32) -> f32 {
     snapped(px, |v| if get() == 1.0 { v.ceil() } else { (v - 1e-3).ceil() })
 }
 
+/// A border or outline width as Chrome computes it: whole device px, at least one unless it is 0.
+pub fn line_width(px: f32) -> f32 {
+    if px <= 0.0 {
+        0.0
+    } else {
+        floor(px).max(1.0 / get())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +66,7 @@ mod tests {
     fn unzoomed_rounding_is_the_plain_one() {
         assert_eq!(get(), 1.0);
         for v in [0.0, 0.4, 0.5, 1.999, 2.0, 17.3, -0.5] {
+            assert_eq!(line_width(v), if v > 0.0 { v.floor().max(1.0) } else { 0.0 }, "{v}");
             assert_eq!((round(v), floor(v), ceil(v)), (v.round(), v.floor(), v.ceil()), "{v}");
         }
     }
@@ -68,6 +78,7 @@ mod tests {
         assert_eq!(floor(1.0), 1.0 / 1.5);
         assert_eq!(floor(20.0), 20.0);
         assert_eq!(ceil(20.0), 20.0);
+        assert_eq!((line_width(1.0), line_width(2.0), line_width(0.1)), (1.0 / 1.5, 2.0, 1.0 / 1.5));
         set(before);
     }
 }
