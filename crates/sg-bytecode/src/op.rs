@@ -264,6 +264,22 @@ ops! {
     /// Makes function `f` and object `proto` a class: `proto` is the function's `prototype`, which code cannot
     /// replace, and the function is its `constructor`.
     Class { f: R, proto: R }
+    /// Gives class `f`, whose prototype object is `proto`, the parent `a`: a constructor, whose `prototype` is an
+    /// object or `null`, or `null` itself. Anything else is a `TypeError`.
+    Inherit { f: R, proto: R, a: R }
+    /// The prototype of object `a`.
+    ProtoOf { d: W, a: R }
+    /// `super[k]`: reads `k` from `o`, with `this` for a getter. A `TypeError` when `o` is `null`.
+    GetWith { d: W, o: R, k: R, this: R }
+    /// `super[k] = a`: assigns through `o` to `this`, as strict code does.
+    SetWith { o: R, k: R, a: R, this: R }
+    /// Constructs `f` with `new.target` `t` and the elements of `list`, an arguments object or an array.
+    ConstructList { d: W, f: R, t: R, list: R }
+    /// The `ReferenceError` of a second `super(...)`: `a` is `this`, which must still be the hole.
+    CheckUnbound { a: R }
+    /// What a constructor that extends returns for `a`: an object as it is, `this` for `undefined` (a
+    /// `ReferenceError` if `super(...)` never ran), and a `TypeError` for anything else.
+    DerivedResult { d: W, a: R, this: R }
     /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
     /// getter, 2 a setter (none of which are enumerable), 3 a field.
     DefineMember { o: R, k: R, a: R, kind: Int8 }
@@ -280,6 +296,8 @@ ops! {
     InstanceOf { d: W, a: R, b: R }
     /// `new`: as `Call`, with `this` made from the function's `prototype`. The `this` register of the window is free.
     Construct { d: W, w: Window, argc: Argc, fb: Fb }
+    /// `super(...)`: as `Construct`, with `new.target` in the `this` register of the window.
+    ConstructAs { d: W, w: Window, argc: Argc, fb: Fb }
     /// A key as the property operations will use it, when an expression's key is used twice (`o[k] += 1`).
     ToKey { d: W, a: R }
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.

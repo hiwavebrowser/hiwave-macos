@@ -77,7 +77,8 @@ fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
-    assert_eq!(error("class A extends Object {}"), CompileError::Unsupported("extends"));
+    assert_eq!(error("var o = { m() { return super.x; } };"), CompileError::Unsupported("super"));
+    assert_eq!(error("class A { m() { super.x += 1; } }"), CompileError::Unsupported("super"));
     assert_eq!(error("class A { #a = 1; }"), CompileError::Unsupported("private name"));
     // A class is strict code, and the key is run by a function that is not.
     assert_eq!(error("class A { [o.k = 1]() {} }"), CompileError::Unsupported("a class's computed key in sloppy code"));

@@ -1,5 +1,5 @@
 //! `Object` and `Object.prototype`.
-use crate::{built, constructor, is_absent, kept, lacking, link, members, Out};
+use crate::{built, constructor, create_from, is_absent, kept, lacking, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Property, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -55,6 +55,10 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 
 /// `Object(value)`, with or without `new`.
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    // Constructed for a class that extends `Object`: the class's own kind of object, whatever the argument.
+    if args.new_target().is_some_and(|target| !cx.same_value(target, args.callee())) {
+        return create_from(cx, &args, intrinsic::OBJECT_PROTO, Class::Ordinary, 0);
+    }
     let value = args.get(0);
     if cx.is_nullish(value) {
         return cx.object();

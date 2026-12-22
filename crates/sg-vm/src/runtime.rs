@@ -515,6 +515,43 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::NAME, cx.string_units(&units)?, Attrs::CONFIGURABLE)
     }
 
+    /// `class f extends parent`: the class's prototype object inherits from the parent's, and the class from the
+    /// parent. `extends null` leaves the class a plain function.
+    #[inline(never)]
+    pub(crate) fn inherit(&self, f: &Cell<S::V>, proto: &Cell<S::V>, parent: &Cell<S::V>) -> R<()> {
+        if parent.get().kind() == Kind::Null {
+            self.store.set_proto(proto.get(), S::V::null());
+            return Ok(());
+        }
+        if !self.is_constructor(parent.get()) {
+            return Err(self.error(ErrorKind::Type, "Class extends value is not a constructor or null"));
+        }
+        let above = self.get(parent, names::PROTOTYPE)?;
+        if !above.is_object() && above.kind() != Kind::Null {
+            return Err(self.error(ErrorKind::Type, "Class extends value does not have valid prototype property"));
+        }
+        self.store.set_proto(proto.get(), above);
+        self.store.set_proto(f.get(), parent.get());
+        Ok(())
+    }
+
+    /// `Construct(f, list, target)` for a list that code cannot have changed: an arguments object or an array.
+    #[inline(never)]
+    pub(crate) fn construct_list(&self, f: &Cell<S::V>, target: &Cell<S::V>, list: &Cell<S::V>) -> R<S::V> {
+        if !self.is_constructor(f.get()) {
+            return Err(self.error(ErrorKind::Type, "Super constructor is not a constructor"));
+        }
+        let cx = Scope::open(self);
+        let (f, target, list) = (cx.root(f.get())?, cx.root(target.get())?, cx.root(list.get())?);
+        let length = cx.to_number(cx.get(list, names::LENGTH)?)? as u32;
+        let mut args = Vec::new();
+        for i in 0..length {
+            args.push(cx.get(list, Key::Index(i))?);
+        }
+        let made = cx.construct_as(f, target, &args)?;
+        Ok(cx.peek(made))
+    }
+
     /// A class's method, half of an accessor, or field (`DefinePropertyOrThrow`, `CreateDataPropertyOrThrow`).
     #[inline(never)]
     pub(crate) fn define_member(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, kind: i8) -> R<()> {

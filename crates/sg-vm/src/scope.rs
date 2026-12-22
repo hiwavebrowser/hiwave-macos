@@ -516,6 +516,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, this, args, false)
     }
 
+    /// `Construct(function, args, target)`.
+    pub fn construct_as(&self, function: Local, target: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke(function, target, args, true)
+    }
+
     /// `Construct(function, args)`, with the function as `new.target`.
     pub fn construct(&self, function: Local, args: &[Local]) -> R<Local<'_>> {
         self.invoke(function, function, args, true)

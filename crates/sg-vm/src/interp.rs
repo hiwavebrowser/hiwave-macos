@@ -458,7 +458,12 @@ impl<S: Store> Vm<S> {
             if f.flags.new_target {
                 registers[intrinsic::SCRATCH].set(registers[from + 1].get());
             }
-            self.receiver(f, from, true)?;
+            if f.flags.derived {
+                // The object comes from `super(...)`. The code reads a binding of its own, never this register.
+                registers[from + 1].set(S::V::hole());
+            } else {
+                self.receiver(f, from, true)?;
+            }
         } else if let Some(this) = this {
             registers[from + 1].set(this);
         } else if f.flags.this && !f.flags.strict && !registers[from + 1].get().is_object() {
@@ -632,6 +637,43 @@ impl<S: Store> Vm<S> {
             Op::NameFunction { f, k, kind } => {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 ok!(self.name_function(&r[usize::from(f)], key, kind));
+            }
+            Op::Inherit { f, proto, a } => ok!(self.inherit(&r[usize::from(f)], &r[usize::from(proto)], &r[usize::from(a)])),
+            Op::ProtoOf { d, a } => set!(d, store.proto(get!(a))),
+            Op::GetWith { d, o, k, this } => {
+                let key = ok!(self.to_key(&r[usize::from(k)]));
+                let base = get!(o);
+                if !base.is_object() {
+                    return Err(self.error(ErrorKind::Type, "Cannot read properties of null"));
+                }
+                set!(d, ok!(self.get_from(base, key, &r[usize::from(this)])));
+            }
+            Op::SetWith { o, k, a, this } => {
+                let key = ok!(self.to_key(&r[usize::from(k)]));
+                if !get!(o).is_object() {
+                    return Err(self.error(ErrorKind::Type, "Cannot set properties of null"));
+                }
+                if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) {
+                    return Err(self.error(ErrorKind::Type, "Cannot assign to read only property"));
+                }
+            }
+            Op::ConstructList { d, f, t, list } => set!(d, ok!(self.construct_list(&r[usize::from(f)], &r[usize::from(t)], &r[usize::from(list)]))),
+            Op::CheckUnbound { a } => {
+                if get!(a).kind() != Kind::Hole {
+                    return Err(self.error(ErrorKind::Reference, "Super constructor may only be called once"));
+                }
+            }
+            Op::DerivedResult { d, a, this } => {
+                let v = get!(a);
+                if v.is_object() {
+                    set!(d, v);
+                } else if !v.is_undefined() {
+                    return Err(self.error(ErrorKind::Type, "Derived constructors may only return object or undefined"));
+                } else if get!(this).kind() == Kind::Hole {
+                    return Err(self.error(ErrorKind::Reference, "Must call super constructor before returning from derived constructor"));
+                } else {
+                    set!(d, get!(this));
+                }
             }
             Op::Class { f, proto } => {
                 let (f, proto) = (&r[usize::from(f)], &r[usize::from(proto)]);
@@ -1027,12 +1069,12 @@ impl<S: Store> Vm<S> {
                     Op::JumpGe { a, b, to, fb } => if compare!(a, b, fb, >=, Relation::GreaterEqual) { jump!(to) },
                     Op::JumpNotGe { a, b, to, fb } => if !compare!(a, b, fb, >=, Relation::GreaterEqual) { jump!(to) },
 
-                    Op::Call { d, w, argc, fb: _ } | Op::Construct { d, w, argc, fb: _ } => {
+                    Op::Call { d, w, argc, fb: _ } | Op::Construct { d, w, argc, fb: _ } | Op::ConstructAs { d, w, argc, fb: _ } => {
                         charge!();
                         calls += 1;
-                        let construct = matches!(*op, Op::Construct { .. });
+                        let construct = !matches!(*op, Op::Call { .. });
                         let from = base + usize::from(w);
-                        if construct {
+                        if matches!(*op, Op::Construct { .. }) {
                             // `new f()`: `new.target` is the function.
                             registers[from + 1].set(registers[from].get());
                         }
@@ -1057,6 +1099,7 @@ impl<S: Store> Vm<S> {
                     }
                     Op::Return { .. } | Op::ReturnUndefined {} => {
                         let mut v = if let Op::Return { a } = *op { get!(a) } else { S::V::undefined() };
+                        // A constructor that extends returns through `DerivedResult`, so always an object.
                         if constructing && !v.is_object() {
                             v = get!(1u8);
                         }
@@ -1104,7 +1147,8 @@ impl<S: Store> Vm<S> {
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
-                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::SetProto { .. } | Op::Push { .. }
+                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
+                    | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::DerivedResult { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

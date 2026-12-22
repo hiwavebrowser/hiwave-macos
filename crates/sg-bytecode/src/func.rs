@@ -46,6 +46,8 @@ pub struct Flags {
     pub mapped: bool,
     /// A class's constructor: it cannot be called, only constructed, and its `prototype` is the class's.
     pub class: bool,
+    /// The constructor of a class that extends: no object is made for it, and `this` is its own business.
+    pub derived: bool,
     /// Reads `new.target`, itself or in an arrow function inside it: the frame starts with it (or `undefined` for a
     /// call) in the register after the parameters and the arguments object.
     pub new_target: bool,
