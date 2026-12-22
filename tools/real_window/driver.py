@@ -185,6 +185,13 @@ class Fixture:
                     return self.send(code, "text/html; charset=utf-8", page.read_bytes())
                 self.send(404, "text/plain", b"not found")
 
+            def do_POST(self):
+                # #2170: a form's POST is recorded as "POST <path> <body>", so a check counts sends.
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
+                with fixture.lock:
+                    fixture.requests.append((round(time.time() - fixture.t0, 3), "POST %s %s" % (self.path, body)))
+                self.send(200, "text/html; charset=utf-8", b"<!doctype html><title>W1 sent</title><p>sent</p>")
+
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base = "http://127.0.0.1:%d" % self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -1481,6 +1488,50 @@ class Driver:
         self.expect(c, "the saved tab holds the page's title", "E9 final" in text)
 
     A6_SECRET = "a6-secret-4Kp"
+
+    def w1_post_new_tab(self):
+        """#2170: a target=_blank POST form sends exactly one POST, from the new tab, with view-per-tab off (the
+        default) and on: a plain click, and a click followed at once by Cmd+1 (back to the form's tab) then Cmd+2."""
+        c = "w1_post_new_tab"
+        for (mode, env) in (("shared view", None), ("view per tab", {"HIWAVE_VIEW_PER_TAB": "1"})):
+            for switch in (False, True):
+                label = "%s, %s" % (mode, "quick tab switch" if switch else "plain")
+                if not self.open_page(c, "w1_post_blank.html", env=env):
+                    self.close_page()
+                    continue
+                if not self.can_input:
+                    self.not_run(c, "%s: one POST" % label, self.why_not("Accessibility"))
+                    self.close_page()
+                    continue
+                self.app.wait_log(r"Navigation finished", 20)
+                time.sleep(1.0)
+                pid = self.app.proc.pid
+                mark = self.fixture.mark()
+                x, y = self.centre()
+                self.hw("move", pid, x, y)
+                self.hw("press", pid, x, y)
+                self.hw("release", pid, x, y)
+                if switch:
+                    self.hw("key", pid, 18, "cmd")  # Cmd+1: the form's tab, before the new one loads
+                    time.sleep(1.5)
+                    self.expect(c, "%s: nothing sent while the new tab is not shown" % label,
+                                not self.fixture.seen("/w1_sent", mark), str(self.fixture.seen("/w1_sent", mark)))
+                    self.hw("key", pid, 19, "cmd")  # Cmd+2: the new tab
+                self.fixture.wait("/w1_sent", 8, mark)
+                time.sleep(2.0)
+                if switch:
+                    # Away and back again: a POST already sent is never sent again.
+                    self.hw("key", pid, 18, "cmd")
+                    time.sleep(1.0)
+                    self.hw("key", pid, 19, "cmd")
+                    time.sleep(2.0)
+                sent = self.fixture.seen("/w1_sent", mark)
+                posts = [p for p in sent if p.startswith("POST ")]
+                self.expect(c, "%s: exactly one POST" % label, len(posts) == 1, str(sent))
+                self.expect(c, "%s: the first request is the POST, with the form's body" % label,
+                            bool(sent) and sent[0].startswith("POST /w1_sent") and "q=w1-body" in sent[0], str(sent[:2]))
+                (self.out / ("%s.%s.app.log" % (c, label.replace(" ", "_").replace(",", "")))).write_text(self.app.log_text())
+                self.close_page()
 
     def a6_url_log(self):
         """CH3.A6: without HIWAVE_DEBUG/HIWAVE_TEST_HOOKS a page URL's query and fragment never reach the app log; its path does."""
@@ -3737,7 +3788,7 @@ class Driver:
             self.close_page()
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "a3_passthrough_click", "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",

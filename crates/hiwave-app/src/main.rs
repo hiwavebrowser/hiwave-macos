@@ -784,6 +784,10 @@ fn reconcile_tab_views(
 ) -> Arc<UnifiedContentWebView> {
     let mut views = views.borrow_mut();
     if !views.per_tab() {
+        // A form's POST waiting for a tab closed first goes with it (#2170 R2).
+        if let Ok(s) = state.lock() {
+            views.retain_posts(|tab| s.shell.get_tab(tab).is_some());
+        }
         return views.active_content();
     }
     let Ok(s) = state.lock() else {
@@ -2145,7 +2149,8 @@ fn on_navigate(
     }
     // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB). The tab is the
     // shell's active one: the views' own `active_tab` is not kept with one shared view (#2170 R2).
-    views.borrow_mut().arm_open_post_for(shown, &url);
+    let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
+    views.borrow_mut().arm_open_post_for(tab, &url);
     navigate_content(url, initiator, state, content, chrome)
 }
 
