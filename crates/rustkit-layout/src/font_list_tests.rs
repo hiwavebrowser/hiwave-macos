@@ -17,6 +17,7 @@ fn face(family: &str, data: &[u8], ranges: &[(u32, u32)]) -> WebFontFace {
         family: family.into(),
         weight: 400,
         italic: false,
+        range: Default::default(),
         data: Arc::new(data.to_vec()),
         unicode_range: ranges.to_vec(),
     }
