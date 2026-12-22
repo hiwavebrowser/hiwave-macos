@@ -643,6 +643,22 @@ jobs:
           mapfile -t files < <(python3 scripts/maint/guard_shards.py ${{ matrix.shard }} 4 scripts/tests/test_*.py)
           python3 -m pytest -q -p no:cacheprovider "${files[@]}"
 
+      - name: Big files and functions may not grow
+        # FILE-SIZES (docs/GATES.md). Only PRs opened after the check landed; a batch/ PR's members were checked on
+        # their own. The body is read now, not from the event, so an exception added later counts on a re-run.
+        if: >-
+          matrix.shard == 0 && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.event.pull_request.number >= 2210 && !startsWith(github.head_ref, 'batch/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          export PR_BODY
+          python3 scripts/maint/file_sizes.py check "$GITHUB_SHA^1" "$GITHUB_SHA"
+
       - name: Background fraction against its numpy reference
         if: matrix.shard == 0
         # numpy only as a reference, in its own venv: the guard loop above runs

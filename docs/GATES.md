@@ -35,6 +35,24 @@ Rules of thumb: an absolute pixel gate is only honest where we control both side
 page (the chrome board). Engine correctness is gated by regression (campaign, A/B) and by
 assertions (WPT). Live sites get a loose bound because their content moves.
 
+## File sizes
+
+A PR may not add to a source file that is already too big, or start a new one. `scripts/maint/file_sizes.py`
+compares the PR with the `develop` it merges into, so the baseline is `develop` itself and only goes down.
+
+| What | Limit | Counted |
+|---|---|---|
+| Code in one file | 1,000 lines | without blank lines, comments and tests |
+| Tests in one file | 2,000 lines | without blank lines and comments |
+| One Rust function outside tests | 150 lines | without blank lines and comments; moving it to another file is not growth |
+
+Over the limit, a file or function may stay or shrink. It covers `.rs`, `.js`, `.mjs` and `.py`, not
+`third_party/`, fixtures or installed packages. When growing is right, say why in the PR body and re-run the job:
+
+    File-size exception: crates/foo/src/lib.rs: the reason, in a few words
+
+It runs in `script-guards` on PRs from #2210 on. `python3 scripts/maint/file_sizes.py list` prints what is over.
+
 ## Release gate: third-party notices
 
 `THIRD_PARTY_NOTICES.md` at the repository root carries the copyright and licence
