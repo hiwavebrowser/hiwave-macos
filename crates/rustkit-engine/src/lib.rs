@@ -2315,7 +2315,7 @@ struct ViewState {
     /// The frame that has the pointer from a press in it to the release: its iframe and what to take off
     /// a point of this view for one in it (`frame_input.rs`).
     pointer_capture: Option<(usize, f32, f32)>,
-    /// The frame the pointer is in, likewise.
+    /// The frame the pointer is in, likewise but from the page's origin: the page scrolls under the pointer.
     pointer_frame: Option<(usize, f32, f32)>,
     /// This view, a frame's, has the pointer from a press in it: a point outside it is its root element's.
     pointer_captured: bool,

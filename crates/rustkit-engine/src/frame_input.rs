@@ -129,7 +129,7 @@ impl Engine {
         }
         let Some((node, frame, fx, fy)) = to else { return false };
         if let Some(view) = self.views.get_mut(&id) {
-            view.pointer_frame = Some((node, x - fx, y - fy));
+            view.pointer_frame = Some((node, x - fx + view.scroll_offset.0, y - fy + view.scroll_offset.1));
         }
         // The page hears the pointer reach the iframe, and no move in it; nothing while a press has it.
         if captured.is_none() {
@@ -143,7 +143,10 @@ impl Engine {
     /// The pointer left the frame of view `id` it was in, to `at` (a point of this view; `None`: where
     /// it was last seen).
     pub(crate) fn leave_pointer_frame(&mut self, id: EngineViewId, at: Option<(f32, f32)>) {
-        let Some((node, dx, dy)) = self.views.get_mut(&id).and_then(|v| v.pointer_frame.take()) else { return };
+        let Some(view) = self.views.get_mut(&id) else { return };
+        let Some((node, dx, dy)) = view.pointer_frame.take() else { return };
+        // The frame has moved with the page since (a wheel scrolled it).
+        let (dx, dy) = (dx - view.scroll_offset.0, dy - view.scroll_offset.1);
         let Some(frame) = self.frame_view(id, node) else { return };
         let at = at.map(|(x, y)| (x - dx, y - dy));
         self.leave_pointer_frame(frame, at);
