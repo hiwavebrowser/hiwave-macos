@@ -72,7 +72,7 @@ jobs:
           ARGS: ${{ matrix.s.args }}
           FILTER: ${{ matrix.s.filter }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           mkdir -p "$RUNNER_TEMP/out"; log="$RUNNER_TEMP/out/log.txt"
           [ -z "$RED" ] || git checkout -q --detach "$RED"
           seed=$(cat target/.seed-sha 2>/dev/null || true)
