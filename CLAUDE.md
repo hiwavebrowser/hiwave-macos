@@ -144,10 +144,9 @@ strings. Logs carry shapes (command name, kind, size), never bodies.
 - `rustkit-js` / `rustkit-bindings` - Boa and the DOM bindings
 - `rustkit-net` / `rustkit-http` - networking
 - `rustkit-image` / `rustkit-codecs` / `rustkit-svg` - images, codecs, SVG
-- `rustkit-animation`, `rustkit-canvas`, `rustkit-webgl`, `rustkit-media`
+- `rustkit-canvas`, `rustkit-media`
 - `rustkit-worker`, `rustkit-sw`, `rustkit-idb`
 - `rustkit-a11y`
-- `rustkit-test` / `rustkit-bench`
 
 **Tools**
 - `parity-capture` - headless frame capture; every board and campaign uses it

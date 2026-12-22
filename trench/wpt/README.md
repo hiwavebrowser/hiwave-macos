@@ -67,16 +67,6 @@ A run removes its `.__staged` copies when it ends, and any an interrupted run le
 | `scripts/wpt_tier1.py` | The runner. Aborts if the negative control does not go red. |
 | `last-run.json` | Written by the runner (gitignored): counts, `areas`, per-case rows, `develop_sha`, `oracle`, `unproven_passes`. |
 
-## The honesty note that gates this whole lane
-
-`crates/rustkit-test`'s reftest path **does not render anything.** `run_comparison` normalises two HTML
-strings and compares them — no parse, no style, no layout, no paint — and `layout.rs` passes unconditionally
-when no `.expected` file is present. The January work order `.ai/work_orders/wpt-harness.json` is labelled
-`status: completed`; its gates only checked that the crate builds.
-
-**Nothing from `rustkit-test` may be reported as conformance.** That note is now also in the crate's own
-module docs, where someone reading the code will hit it.
-
 ## Status words
 
 - **ERROR** is the instrument: a capture failed, the test or reference frame has zero ink (every pixel white),

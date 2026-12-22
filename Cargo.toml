@@ -38,15 +38,11 @@ members = [
     "crates/rustkit-net",
     "crates/rustkit-image",
     "crates/rustkit-engine",
-    "crates/rustkit-test",
-    "crates/rustkit-bench",
     "crates/rustkit-html",
     "crates/rustkit-http",
     "crates/rustkit-codecs",
-    "crates/rustkit-animation",
     "crates/rustkit-svg",
     "crates/rustkit-canvas",
-    "crates/rustkit-webgl",
     "crates/rustkit-wasm",
     "crates/rustkit-idb",
     "crates/rustkit-storage",
@@ -116,16 +112,12 @@ rustkit-bindings = { path = "crates/rustkit-bindings" }
 rustkit-net = { path = "crates/rustkit-net" }
 rustkit-image = { path = "crates/rustkit-image" }
 rustkit-engine = { path = "crates/rustkit-engine" }
-rustkit-test = { path = "crates/rustkit-test" }
-rustkit-bench = { path = "crates/rustkit-bench" }
 rustkit-html = { path = "crates/rustkit-html" }
 rustkit-http = { path = "crates/rustkit-http" }
 rustkit-codecs = { path = "crates/rustkit-codecs" }
-rustkit-animation = { path = "crates/rustkit-animation" }
 rustkit-svg = { path = "crates/rustkit-svg" }
 hiwave-mcp = { path = "crates/hiwave-mcp" }
 rustkit-canvas = { path = "crates/rustkit-canvas" }
-rustkit-webgl = { path = "crates/rustkit-webgl" }
 rustkit-wasm = { path = "crates/rustkit-wasm" }
 rustkit-idb = { path = "crates/rustkit-idb" }
 rustkit-sw = { path = "crates/rustkit-sw" }

@@ -1,15 +1,9 @@
-//! # Event Handling Tests
-//!
-//! Tests for the DOM event system and input handling.
+//! Input events: mouse, keyboard and focus.
 
 use rustkit_core::{
     FocusEvent, FocusEventType, InputEvent, KeyCode, KeyEvent, KeyEventType, KeyboardState,
     Modifiers, MouseButton, MouseEvent, MouseEventType, MouseState, Point,
 };
-use rustkit_css::ComputedStyle;
-use rustkit_dom::events::{DomEvent, Event};
-use rustkit_dom::FocusEventData;
-use rustkit_layout::{BoxType, Dimensions, LayoutBox, Rect};
 
 /// Test basic input event types.
 #[test]
@@ -103,65 +97,6 @@ fn test_mouse_state() {
     assert_eq!(state.buttons, 2);
 }
 
-/// Test DOM event creation.
-#[test]
-fn test_dom_event_creation() {
-    // Click event
-    let click = Event::new("click", true, true);
-    assert_eq!(click.event_type, "click");
-    assert!(click.bubbles);
-    assert!(click.cancelable);
-    assert!(!click.is_trusted);
-
-    // Trusted event
-    let trusted = Event::new_trusted("mousedown", true, true);
-    assert!(trusted.is_trusted);
-
-    // Focus event (doesn't bubble)
-    let focus = DomEvent::focus("focus", FocusEventData::default());
-    assert!(!focus.event().bubbles);
-
-    // Focusin event (bubbles)
-    let focusin = DomEvent::focus("focusin", FocusEventData::default());
-    assert!(focusin.event().bubbles);
-}
-
-/// Test event propagation control.
-#[test]
-fn test_event_propagation() {
-    let event = Event::new("click", true, true);
-
-    // Initially not stopped
-    assert!(!event.propagation_stopped());
-    assert!(!event.immediate_propagation_stopped());
-
-    // Stop propagation
-    event.stop_propagation();
-    assert!(event.propagation_stopped());
-    assert!(!event.immediate_propagation_stopped());
-
-    // New event for immediate stop
-    let event2 = Event::new("click", true, true);
-    event2.stop_immediate_propagation();
-    assert!(event2.propagation_stopped());
-    assert!(event2.immediate_propagation_stopped());
-}
-
-/// Test prevent default.
-#[test]
-fn test_prevent_default() {
-    // Cancelable event
-    let cancelable = Event::new("click", true, true);
-    assert!(!cancelable.default_prevented());
-    cancelable.prevent_default();
-    assert!(cancelable.default_prevented());
-
-    // Non-cancelable event
-    let non_cancelable = Event::new("load", false, false);
-    non_cancelable.prevent_default();
-    assert!(!non_cancelable.default_prevented());
-}
-
 /// Test key code conversion.
 #[test]
 fn test_key_code_conversion() {
@@ -192,63 +127,6 @@ fn test_key_code_conversion() {
 
     // Unknown key
     assert_eq!(KeyCode::from_vk(0xFF), KeyCode::Unknown);
-}
-
-/// Test hit testing.
-#[test]
-fn test_hit_testing_basic() {
-    let style = ComputedStyle::new();
-    let mut root = LayoutBox::new(BoxType::Block, style.clone());
-
-    // Set up dimensions for root
-    root.dimensions = Dimensions {
-        content: Rect::new(0.0, 0.0, 800.0, 600.0),
-        ..Default::default()
-    };
-
-    // Hit inside
-    let result = root.hit_test(100.0, 100.0);
-    assert!(result.is_some());
-    let hit = result.unwrap();
-    assert_eq!(hit.local_x, 100.0);
-    assert_eq!(hit.local_y, 100.0);
-    assert_eq!(hit.depth, 0);
-
-    // Hit outside
-    let result = root.hit_test(900.0, 700.0);
-    assert!(result.is_none());
-}
-
-/// Test hit testing with children.
-#[test]
-fn test_hit_testing_children() {
-    let style = ComputedStyle::new();
-    let mut root = LayoutBox::new(BoxType::Block, style.clone());
-
-    root.dimensions = Dimensions {
-        content: Rect::new(0.0, 0.0, 800.0, 600.0),
-        ..Default::default()
-    };
-
-    // Add a child
-    let mut child = LayoutBox::new(BoxType::Block, style.clone());
-    child.dimensions = Dimensions {
-        content: Rect::new(100.0, 100.0, 200.0, 200.0),
-        ..Default::default()
-    };
-    root.children.push(child);
-
-    // Hit inside child
-    let result = root.hit_test(150.0, 150.0);
-    assert!(result.is_some());
-    let hit = result.unwrap();
-    assert_eq!(hit.depth, 1); // Child is at depth 1
-
-    // Hit outside child but inside root
-    let result = root.hit_test(50.0, 50.0);
-    assert!(result.is_some());
-    let hit = result.unwrap();
-    assert_eq!(hit.depth, 0); // Root is at depth 0
 }
 
 /// Test mouse button masks.

@@ -3365,8 +3365,7 @@ is compiled into `hiwave` or copied into an app bundle.
   pixelmatch, pngjs): developer tooling.
 - **Build-time and test-time crates**: `[build-dependencies]` and
   `[dev-dependencies]` across the workspace, and the crates only
-  `hiwave-mcp`, `hiwave-smoke`, `parity-capture`, `rustkit-bench` and
-  `rustkit-test` use.
+  `hiwave-mcp`, `hiwave-smoke` and `parity-capture` use.
 - **Crates in `Cargo.lock` that this build does not enable**: optional and
   target-gated dependencies such as wgpu's Vulkan and GLES back ends, the
   quinn family, and other-platform crates. They are in the lock file and not

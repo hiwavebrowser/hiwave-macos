@@ -36,7 +36,7 @@ name = "rendering: engine, layout, style, dom, html, text, paint"
 match = ["crates/rustkit-engine/src/", "crates/rustkit-layout/src/", "crates/rustkit-css/src/", "crates/rustkit-cssparser/src/",
          "crates/rustkit-dom/src/", "crates/rustkit-html/src/", "crates/rustkit-text/src/", "crates/rustkit-renderer/src/",
          "crates/rustkit-svg/src/", "crates/rustkit-image/src/", "crates/rustkit-codecs/src/", "crates/rustkit-canvas/src/",
-         "crates/rustkit-animation/src/", "crates/rustkit-bindings/src/", "crates/parity-capture/src/"]
+         "crates/rustkit-bindings/src/", "crates/parity-capture/src/"]
 stages = ["suites", "startup", "board", "campaign", "wpt"]
 
 [[rule]]

@@ -143,10 +143,10 @@ Chrome baselines need `npm ci` in `tools/parity_oracle`. Cases are listed in
 |---|---|
 | App | `hiwave-app` (entry point, event loop, IPC, UI in `src/ui/`), `hiwave-core`, `hiwave-shell` (tabs, workspaces, command palette), `hiwave-shield` and `hiwave-shield-intercept` (ad and tracker blocking), `hiwave-vault` (passwords), `hiwave-profile` (on-disk cookie store, not wired in yet), `hiwave-analytics` (local only) |
 | Engine core | `rustkit-engine`, `rustkit-core`, `rustkit-common`, `rustkit-dom`, `rustkit-html`, `rustkit-css`, `rustkit-cssparser`, `rustkit-layout`, `rustkit-text` |
-| Rendering | `rustkit-renderer` (wgpu), `rustkit-compositor`, `rustkit-viewhost`, `rustkit-image`, `rustkit-codecs`, `rustkit-svg`, `rustkit-canvas`, `rustkit-webgl` |
-| Script and web APIs | `rustkit-js` (Boa fork), `rustkit-bindings`, `rustkit-wasm` (wasmi), `rustkit-animation`, `rustkit-worker`, `rustkit-sw`, `rustkit-idb`, `rustkit-media`, `rustkit-a11y` |
+| Rendering | `rustkit-renderer` (wgpu), `rustkit-compositor`, `rustkit-viewhost`, `rustkit-image`, `rustkit-codecs`, `rustkit-svg`, `rustkit-canvas` |
+| Script and web APIs | `rustkit-js` (Boa fork), `rustkit-bindings`, `rustkit-wasm` (wasmi), `rustkit-worker`, `rustkit-sw`, `rustkit-idb`, `rustkit-media`, `rustkit-a11y` |
 | Network | `rustkit-net`, `rustkit-http` |
-| Testing and tools | `rustkit-test`, `rustkit-bench`, `rustkit-flight` (event recorder), `parity-capture`, `hiwave-mcp`, `hiwave-smoke` |
+| Testing and tools | `rustkit-flight` (event recorder), `parity-capture`, `hiwave-mcp`, `hiwave-smoke` |
 
 Docs and plans: [`docs/`](docs/). Superseded plans: [`docs/archive/`](docs/archive/).
 Changes: [CHANGELOG.md](CHANGELOG.md) and the
