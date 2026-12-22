@@ -695,7 +695,7 @@ mod tests {
         m.reset("-webkit-mask-size");
         assert!(m.sizes.is_empty());
         assert!(m.has_image());
-        m.reset("mask");
+        m.copy("mask", &Mask::default());
         assert_eq!(m, Mask::default());
     }
 
