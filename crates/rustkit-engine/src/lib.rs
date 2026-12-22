@@ -5590,6 +5590,9 @@ mod walk_smalls_tests;
 #[cfg(test)]
 #[path = "tests/grid_item_child_abspos_tests.rs"]
 mod grid_item_child_abspos_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_track_lengths_tests.rs"]
+mod grid_track_lengths_tests;
 
 // Needs a headless view: `cargo test -p rustkit-engine --features headless`.
 #[cfg(all(test, target_os = "macos", feature = "headless"))]

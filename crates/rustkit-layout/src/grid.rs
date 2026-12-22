@@ -56,6 +56,9 @@ pub struct GridTrack {
     /// max-content (`layout_grid_container`): it takes part in maximize
     /// tracks before the `fr` tracks like any finite track.
     pub fit_content_measured: bool,
+    /// The maximum is `auto`: the track takes a share of the space left over under `normal`
+    /// content alignment (css-grid-1 §12.8). `max-content` does not.
+    pub stretches: bool,
     /// Whether this track is from auto-fit (should collapse if empty).
     pub is_auto_fit: bool,
     /// An empty auto-fit track, collapsed (css-grid-1 §7.2.3.2): 0 wide, and
@@ -146,6 +149,8 @@ impl GridTrack {
                 (min_size, max_size, flex)
             }
             TrackSize::FitContent(max) => (0.0, *max, 0.0),
+            // Resolved before a track is made of it (`resolve_lengths`).
+            TrackSize::Length(_) => (0.0, 0.0, 0.0),
         };
 
         // Extract fit-content limit if present
@@ -173,6 +178,8 @@ impl GridTrack {
             is_max_content,
             fit_content_limit,
             fit_content_measured: false,
+            stretches: matches!(size, TrackSize::Auto)
+                || matches!(size, TrackSize::MinMax(_, max) if matches!(max.as_ref(), TrackSize::Auto)),
             is_auto_fit: false,
             collapsed: false,
             flexible_with_fixed_min: flex_factor > 0.0
@@ -1061,6 +1068,7 @@ impl GridLayout {
             | TrackSize::Percent(_)
             | TrackSize::MinContent
             | TrackSize::MaxContent
+            | TrackSize::Length(_)
             | TrackSize::Auto => 0.0,
         }
     }
@@ -1246,6 +1254,12 @@ impl GridLayout {
             GridLine::Auto => (0, true, None),
             GridLine::Number(n) => (*n, false, None),
             GridLine::Name(name) => {
+                // `grid-column: main` means the lines `[main-start]` and `[main-end]` first
+                // (css-grid-1 §8.3).
+                let edge = format!("{name}-{}", if is_start { "start" } else { "end" });
+                if let Some(n) = self.find_explicit_column_line_by_name(&edge) {
+                    return (n, false, None);
+                }
                 // First check for explicit line names
                 if let Some(n) = self.find_explicit_column_line_by_name(name) {
                     return (n, false, None);
@@ -1355,6 +1369,12 @@ impl GridLayout {
             GridLine::Auto => (0, true, None),
             GridLine::Number(n) => (*n, false, None),
             GridLine::Name(name) => {
+                // `grid-row: main` means the lines `[main-start]` and `[main-end]` first
+                // (css-grid-1 §8.3).
+                let edge = format!("{name}-{}", if is_start { "start" } else { "end" });
+                if let Some(n) = self.find_explicit_row_line_by_name(&edge) {
+                    return (n, false, None);
+                }
                 // First check for explicit line names
                 if let Some(n) = self.find_explicit_row_line_by_name(name) {
                     return (n, false, None);
@@ -2402,10 +2422,20 @@ fn layout_grid_pass(
         None => container.length_to_px(&style.row_gap, container_height),
     };
 
+    // Track lengths that need the container: a column's percentage is of its width, a row's of
+    // its height, `auto` while that is indefinite.
+    let column_px = |l: &Length| Some(container.length_to_px(l, container_width));
+    let row_px = |l: &Length| {
+        (definite_height.is_some() || !crate::flex::has_percentage(l))
+            .then(|| container.length_to_px(l, definite_height.unwrap_or(0.0)))
+    };
+    let template_columns = style.grid_template_columns.resolve_lengths(&column_px);
+    let template_rows = style.grid_template_rows.resolve_lengths(&row_px);
+
     // Create grid layout
     let mut grid = GridLayout::new(
-        &style.grid_template_columns,
-        &style.grid_template_rows,
+        &template_columns,
+        &template_rows,
         &style.grid_auto_columns,
         &style.grid_auto_rows,
         column_gap,
@@ -2441,7 +2471,15 @@ fn layout_grid_pass(
         );
     }
     // Phases 1-4.5: resolve, place and auto-place the items (`place_grid_items`).
-    let mut items: Vec<GridItem> = place_grid_items(&mut grid, &container.children, style);
+    // Placement adds implicit tracks from the style's auto sizes.
+    let placement_style = (style.grid_auto_columns.has_length() || style.grid_auto_rows.has_length()).then(|| {
+        let mut resolved = ComputedStyle::clone(style);
+        resolved.grid_auto_columns = style.grid_auto_columns.resolve_lengths(&column_px);
+        resolved.grid_auto_rows = style.grid_auto_rows.resolve_lengths(&row_px);
+        resolved
+    });
+    let mut items: Vec<GridItem> =
+        place_grid_items(&mut grid, &container.children, placement_style.as_ref().unwrap_or(style));
     if let Some(lent) = &lent_columns {
         clamp_to_lent_tracks(&mut items, &mut grid.columns, lent.sizes.len(), true);
     }
@@ -2596,12 +2634,13 @@ fn layout_grid_pass(
             open = still_open;
         }
     }
-    // Unstretched (`justify-content` other than `normal`/`stretch`), an `auto` or `max-content`
-    // column still grows toward its items' max-content in maximize tracks (css-grid-1 §12.6):
-    // its growth limit is that max-content. An auto-width item contributes its min-content to
-    // the base size, and the growth limit stayed infinite, which maximize skips: only the
-    // stretch took the column past min-content, so without it the column wrapped every word
-    // (Chromium 148: a `place-content: center` card is its text's max-content, centered).
+    // An `auto` or `max-content` column grows toward its items' max-content in maximize tracks
+    // (css-grid-1 §12.6), before the flexible columns and the stretch: its growth limit is that
+    // max-content. An auto-width item contributes its min-content to the base size, and the
+    // growth limit stayed infinite, which maximize skips: only the stretch took the column past
+    // min-content, so an `auto` column beside `1fr` wrapped every word, and two `auto` columns
+    // shared the space from their longest words up (Chromium 148: a `place-content: center`
+    // card is its text's max-content, centered).
     //
     // Single-span items set the limit; then each spanning item, narrowest span first, hands
     // what its max-content needs beyond the spanned columns' limits (and gaps) to the measured
@@ -2609,7 +2648,7 @@ fn layout_grid_pass(
     // flexible column, or over another column whose size this does not measure, is left out.
     // Chromium 148: a centered `auto auto` under a full-width header is 65:370 with its two
     // 180px items side by side; skipping the column left both at min-content (#1805 R1/R2).
-    if style.justify_content != JustifyContent::Normal {
+    {
         let measured: Vec<bool> = grid
             .columns
             .iter()
@@ -4620,6 +4659,7 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
         let sized = |size: &TrackSize, min: bool| -> Option<f32> {
             match size {
                 TrackSize::Px(v) => Some(*v),
+                TrackSize::Length(l) => Some(layout_box.length_to_px(l, 0.0).max(0.0)),
                 TrackSize::MinContent => Some(content(column, true)),
                 TrackSize::MaxContent => Some(content(column, false)),
                 TrackSize::Auto | TrackSize::Percent(_) => {
@@ -5946,7 +5986,7 @@ fn size_grid_tracks_filling(
         let infinite_tracks: Vec<usize> = tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| !t.is_flexible && t.growth_limit == f32::INFINITY)
+            .filter(|(_, t)| !t.is_flexible && (t.growth_limit == f32::INFINITY || (t.stretches && !t.collapsed)))
             .map(|(i, _)| i)
             .collect();
 

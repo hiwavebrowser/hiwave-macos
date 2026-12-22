@@ -1539,6 +1539,9 @@ pub enum TrackSize {
     MinMax(Box<TrackSize>, Box<TrackSize>),
     /// Fit content with maximum.
     FitContent(f32),
+    /// Any other length: `em`, viewport units, `calc()`, `min()`, `max()` and `clamp()`. Layout
+    /// turns it into `Px` against the grid container (`GridTemplate::resolve_lengths`).
+    Length(Box<Length>),
 }
 
 impl TrackSize {
@@ -1555,6 +1558,25 @@ impl TrackSize {
     /// Create a minmax constraint.
     pub fn minmax(min: TrackSize, max: TrackSize) -> Self {
         TrackSize::MinMax(Box::new(min), Box::new(max))
+    }
+
+    /// This size with every `Length` in it as `px` gives it; `None` from `px` (a percentage of
+    /// an indefinite size) makes it `auto`.
+    pub fn resolve_lengths(&self, px: &dyn Fn(&Length) -> Option<f32>) -> TrackSize {
+        match self {
+            TrackSize::Length(l) => px(l).map_or(TrackSize::Auto, |v| TrackSize::Px(v.max(0.0))),
+            TrackSize::MinMax(min, max) => TrackSize::minmax(min.resolve_lengths(px), max.resolve_lengths(px)),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether a `Length` is in it.
+    pub fn has_length(&self) -> bool {
+        match self {
+            TrackSize::Length(_) => true,
+            TrackSize::MinMax(min, max) => min.has_length() || max.has_length(),
+            _ => false,
+        }
     }
 
     /// Check if this is a flexible track (contains fr units).
@@ -1634,6 +1656,28 @@ impl GridTemplate {
     /// Create an empty template (no explicit tracks).
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// The template with every `TrackSize::Length` resolved by `px`, borrowed when it has none.
+    pub fn resolve_lengths(&self, px: &dyn Fn(&Length) -> Option<f32>) -> std::borrow::Cow<'_, GridTemplate> {
+        let any = |tracks: &[TrackDefinition]| tracks.iter().any(|t| t.size.has_length());
+        let of_repeat = |r: &TrackRepeat| match r {
+            TrackRepeat::Count(_, t) | TrackRepeat::AutoFill(t) | TrackRepeat::AutoFit(t) => any(t),
+        };
+        if !any(&self.tracks) && !self.repeats.iter().any(|(_, r)| of_repeat(r)) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        let resolve = |tracks: &mut Vec<TrackDefinition>| {
+            tracks.iter_mut().for_each(|t| t.size = t.size.resolve_lengths(px));
+        };
+        resolve(&mut out.tracks);
+        for (_, r) in &mut out.repeats {
+            match r {
+                TrackRepeat::Count(_, t) | TrackRepeat::AutoFill(t) | TrackRepeat::AutoFit(t) => resolve(t),
+            }
+        }
+        std::borrow::Cow::Owned(out)
     }
 
     /// Create from a list of track sizes.

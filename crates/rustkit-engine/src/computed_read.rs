@@ -627,6 +627,7 @@ fn track(t: &css::TrackSize) -> String {
         T::Auto => "auto".into(),
         T::MinMax(a, b) => format!("minmax({}, {})", track(a), track(b)),
         T::FitContent(p) => format!("fit-content({})", css_px(*p)),
+        T::Length(l) => length(l, 16.0).unwrap_or_default(),
     }
 }
 
