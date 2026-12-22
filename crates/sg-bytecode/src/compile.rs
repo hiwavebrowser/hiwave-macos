@@ -64,21 +64,18 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let unit = Unit { interner: &interner };
     let mut chain = Vec::new();
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
-        if !strict {
-            for name in var_declared_names(&script) {
-                let name = f.name(name)?;
-                f.asm.emit(Op::DeclareVar { name });
-            }
-        }
         f.enter(&[&lexical], |f, s| {
             if strict {
                 s.extend(var_declared_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
             }
             f.lexical_decls(script.statements(), s);
         })?;
-        for d in last_functions(var_scoped_declarations(&script))? {
+        // The global object gets the functions first and then the `var`s, each in the order written: a program can
+        // list them.
+        let functions = last_functions(var_scoped_declarations(&script))?;
+        for d in &functions {
             let r = f.temp()?;
-            f.closure_of(&d, r)?;
+            f.closure_of(d, r)?;
             if strict {
                 f.initialise(d.name().sym(), r)?;
             } else {
@@ -86,6 +83,18 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                 f.asm.emit(Op::DeclareFunction { name, a: r });
             }
             f.free(r);
+        }
+        if !strict {
+            let mut seen: HashSet<Sym> = functions.iter().map(|d| d.name().sym()).collect();
+            for d in var_scoped_declarations(&script) {
+                let VarScopedDeclaration::VariableDeclaration(d) = d else { continue };
+                for name in bound_names(&d) {
+                    if seen.insert(name) {
+                        let name = f.name(name)?;
+                        f.asm.emit(Op::DeclareVar { name });
+                    }
+                }
+            }
         }
         f.statements(script.statements())
     })

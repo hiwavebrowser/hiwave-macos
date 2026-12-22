@@ -1,6 +1,6 @@
 //! `Function` and `Function.prototype`.
-use crate::{constructor, kept, list_from, methods, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Kind, Local, NativeFn, Scope, Store};
+use crate::{built, constructor, kept, link, list_from, members, names_last, Out};
+use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
 
 /// A bound function's own values: what it calls, the `this` it passes, and an array of the arguments it passes first.
 const TARGET: u8 = 0;
@@ -10,16 +10,19 @@ const ARGUMENTS: u8 = 2;
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::FUNCTION_PROTO);
-    let function = constructor(&cx, "Function", 1, construct::<S>, proto)?;
+    let function = constructor(&cx, "Function", 1, construct::<S>, proto, &[])?;
     cx.keep(kept::FUNCTION, function);
-    let on_prototype: [(&str, u32, NativeFn<S>); 4] =
-        [("apply", 2, apply::<S>), ("bind", 1, bind::<S>), ("call", 1, call::<S>), ("toString", 0, to_string::<S>)];
-    methods(&cx, proto, &on_prototype)?;
-    let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
-    for name in ["arguments", "caller"] {
-        cx.define_accessor(proto, cx.key(name)?, thrower, thrower, Attrs::CONFIGURABLE)?;
-    }
-    Ok(())
+    let on_prototype =
+        [built("apply", 2, apply::<S>), built("bind", 1, bind::<S>), built("call", 1, call::<S>), built("toString", 0, to_string::<S>)];
+    // The prototype is a function itself.
+    names_last(&cx, proto, || {
+        members(&cx, proto, &on_prototype)?;
+        let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
+        for name in ["caller", "arguments"] {
+            cx.define_accessor(proto, cx.key(name)?, thrower, thrower, Attrs::CONFIGURABLE)?;
+        }
+        link(&cx, proto, function)
+    })
 }
 
 

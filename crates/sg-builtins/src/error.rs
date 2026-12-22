@@ -1,5 +1,5 @@
 //! `Error`, the other error constructors, and `Error.prototype`.
-use crate::{absent, constructor, create_from, kept, Out};
+use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, NativeFn, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -15,17 +15,20 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     ];
     for (i, kind) in ErrorKind::ALL.into_iter().enumerate() {
         let each = cx.child();
-        let f = constructor(&each, kind.name(), 1, constructors[i], each.at(intrinsic::ERROR_PROTO + i))?;
+        let proto = each.at(intrinsic::ERROR_PROTO + i);
+        let statics = if i == 0 { vec![built("isError", 1, is_error::<S>)] } else { Vec::new() };
+        let f = constructor(&each, kind.name(), 1, constructors[i], proto, &statics)?;
         each.keep(kept::ERROR + i, f);
-        if i > 0 {
+        if i == 0 {
+            // The fork's errors have a `stack`; nothing here records one.
+            members(&each, proto, &[built("toString", 0, to_string::<S>), lacking("stack")])?;
+        } else {
             // The other constructors inherit from `Error` itself.
             each.set_proto(f, each.at(kept::ERROR));
         }
+        link(&each, proto, f)?;
     }
-    cx.method(cx.at(kept::ERROR), "isError", 1, is_error::<S>)?;
-    // The fork's errors have a `stack`; nothing here records one.
-    absent(&cx, cx.at(intrinsic::ERROR_PROTO), &["stack"])?;
-    cx.method(cx.at(intrinsic::ERROR_PROTO), "toString", 0, to_string::<S>)
+    Ok(())
 }
 
 /// `Error.isError`: whether the value was made by an error constructor, whatever its prototype is now.

@@ -3,8 +3,8 @@
 //! Every method here is the specification's generic algorithm: it reads and writes through the object's own
 //! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. The
 //! fast paths come with the heap's element kinds.
-use crate::{absent, constructor, create_from, element, kept, length_of, methods, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, NativeFn, Scope, Store};
+use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
 
 /// `2^53 - 1`: the longest an array-like may be.
 const MAX_LENGTH: u64 = 9_007_199_254_740_991;
@@ -12,46 +12,51 @@ const MAX_LENGTH: u64 = 9_007_199_254_740_991;
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::ARRAY_PROTO);
-    let array = constructor(&cx, "Array", 1, construct::<S>, proto)?;
+    let statics = [lacking("from"), built("isArray", 1, is_array::<S>), built("of", 0, of::<S>), lacking("fromAsync")];
+    let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
-    let statics: [(&str, u32, NativeFn<S>); 2] = [("isArray", 1, is_array::<S>), ("of", 0, of::<S>)];
-    methods(&cx, array, &statics)?;
-    absent(&cx, array, &["from", "fromAsync"])?;
-    absent(
-        &cx,
-        proto,
-        &["copyWithin", "entries", "flat", "flatMap", "keys", "toLocaleString", "toReversed", "toSorted", "toSpliced", "values", "with"],
-    )?;
-    let on_prototype: [(&str, u32, NativeFn<S>); 27] = [
-        ("at", 1, at::<S>),
-        ("concat", 1, concat::<S>),
-        ("every", 1, every::<S>),
-        ("fill", 1, fill::<S>),
-        ("filter", 1, filter::<S>),
-        ("find", 1, find::<S>),
-        ("findIndex", 1, find_index::<S>),
-        ("findLast", 1, find_last::<S>),
-        ("findLastIndex", 1, find_last_index::<S>),
-        ("forEach", 1, for_each::<S>),
-        ("includes", 1, includes::<S>),
-        ("indexOf", 1, index_of::<S>),
-        ("join", 1, join::<S>),
-        ("lastIndexOf", 1, last_index_of::<S>),
-        ("map", 1, map::<S>),
-        ("pop", 0, pop::<S>),
-        ("push", 1, push::<S>),
-        ("reduce", 1, reduce::<S>),
-        ("reduceRight", 1, reduce_right::<S>),
-        ("reverse", 0, reverse::<S>),
-        ("shift", 0, shift::<S>),
-        ("slice", 2, slice::<S>),
-        ("some", 1, some::<S>),
-        ("sort", 1, sort::<S>),
-        ("splice", 2, splice::<S>),
-        ("toString", 0, to_string::<S>),
-        ("unshift", 1, unshift::<S>),
+    let on_prototype = [
+        built("at", 1, at::<S>),
+        built("concat", 1, concat::<S>),
+        lacking("copyWithin"),
+        lacking("entries"),
+        built("every", 1, every::<S>),
+        built("fill", 1, fill::<S>),
+        built("filter", 1, filter::<S>),
+        built("find", 1, find::<S>),
+        built("findIndex", 1, find_index::<S>),
+        built("findLast", 1, find_last::<S>),
+        built("findLastIndex", 1, find_last_index::<S>),
+        lacking("flat"),
+        lacking("flatMap"),
+        built("forEach", 1, for_each::<S>),
+        built("includes", 1, includes::<S>),
+        built("indexOf", 1, index_of::<S>),
+        built("join", 1, join::<S>),
+        lacking("keys"),
+        built("lastIndexOf", 1, last_index_of::<S>),
+        built("map", 1, map::<S>),
+        built("pop", 0, pop::<S>),
+        built("push", 1, push::<S>),
+        built("reduce", 1, reduce::<S>),
+        built("reduceRight", 1, reduce_right::<S>),
+        built("reverse", 0, reverse::<S>),
+        built("shift", 0, shift::<S>),
+        built("slice", 2, slice::<S>),
+        built("some", 1, some::<S>),
+        built("sort", 1, sort::<S>),
+        built("splice", 2, splice::<S>),
+        lacking("toLocaleString"),
+        lacking("toReversed"),
+        lacking("toSorted"),
+        lacking("toSpliced"),
+        built("unshift", 1, unshift::<S>),
+        lacking("with"),
+        built("toString", 0, to_string::<S>),
+        lacking("values"),
     ];
-    methods(&cx, proto, &on_prototype)
+    members(&cx, proto, &on_prototype)?;
+    link(&cx, proto, array)
 }
 
 // ---- the pieces every method is made of ----

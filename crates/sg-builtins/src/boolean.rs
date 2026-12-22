@@ -1,13 +1,13 @@
 //! `Boolean` and `Boolean.prototype`.
-use crate::{constructor, create_from, methods, Out};
+use crate::{built, constructor, create_from, link, members, Out};
 use sg_vm::{intrinsic, Args, Class, Halt, Kind, Local, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::BOOLEAN_PROTO);
-    methods(&cx, proto, &[("toString", 0, to_string::<S>), ("valueOf", 0, value_of::<S>)])?;
-    constructor(&cx, "Boolean", 1, construct::<S>, proto)?;
-    Ok(())
+    members(&cx, proto, &[built("toString", 0, to_string::<S>), built("valueOf", 0, value_of::<S>)])?;
+    let boolean = constructor(&cx, "Boolean", 1, construct::<S>, proto, &[])?;
+    link(&cx, proto, boolean)
 }
 
 /// Called, the argument as a boolean; with `new`, an object holding that.

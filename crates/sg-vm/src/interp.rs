@@ -238,10 +238,12 @@ impl<S: Store> Vm<S> {
         }
         let global = cx.at(GLOBAL);
         cx.define(global, names::GLOBAL_THIS, global, Attrs::HIDDEN)?;
-        cx.define(global, names::UNDEFINED, cx.undefined(), Attrs::NONE)?;
-        cx.define(global, names::NAN, cx.number(f64::NAN), Attrs::NONE)?;
+        // In the order the fork has them, which a program can see.
         cx.define(global, names::INFINITY, cx.number(f64::INFINITY), Attrs::NONE)?;
-        cx.define(global, names::PRINT, cx.function("print", 0, print::<S>)?, Attrs::HIDDEN)?;
+        cx.define(global, names::NAN, cx.number(f64::NAN), Attrs::NONE)?;
+        cx.define(global, names::UNDEFINED, cx.undefined(), Attrs::NONE)?;
+        // The fork's shell assigns `print`, so it is enumerable.
+        cx.define(global, names::PRINT, cx.function("print", 0, print::<S>)?, Attrs::DATA)?;
         Ok(())
     }
 

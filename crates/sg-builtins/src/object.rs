@@ -1,51 +1,56 @@
 //! `Object` and `Object.prototype`.
-use crate::{absent, constructor, is_absent, kept, methods, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, NativeFn, Property, Scope, Store};
+use crate::{built, constructor, is_absent, kept, lacking, link, members, Out};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Property, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::OBJECT_PROTO);
-    let object = constructor(&cx, "Object", 1, construct::<S>, proto)?;
+    let statics = [
+        built("create", 2, create::<S>),
+        built("setPrototypeOf", 2, set_prototype_of::<S>),
+        built("getPrototypeOf", 1, get_prototype_of::<S>),
+        built("defineProperty", 3, define_property::<S>),
+        built("defineProperties", 2, define_properties::<S>),
+        built("assign", 2, assign::<S>),
+        built("is", 2, is::<S>),
+        built("keys", 1, keys::<S>),
+        built("values", 1, values::<S>),
+        built("entries", 1, entries::<S>),
+        built("seal", 1, seal::<S>),
+        built("isSealed", 1, is_sealed::<S>),
+        built("freeze", 1, freeze::<S>),
+        built("isFrozen", 1, is_frozen::<S>),
+        built("preventExtensions", 1, prevent_extensions::<S>),
+        built("isExtensible", 1, is_extensible::<S>),
+        built("getOwnPropertyDescriptor", 2, get_own_property_descriptor::<S>),
+        built("getOwnPropertyDescriptors", 1, get_own_property_descriptors::<S>),
+        built("getOwnPropertyNames", 1, get_own_property_names::<S>),
+        lacking("getOwnPropertySymbols"),
+        built("hasOwn", 2, has_own::<S>),
+        lacking("fromEntries"),
+        lacking("groupBy"),
+    ];
+    let object = constructor(&cx, "Object", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::OBJECT, object);
-    let statics: [(&str, u32, NativeFn<S>); 20] = [
-        ("assign", 2, assign::<S>),
-        ("create", 2, create::<S>),
-        ("defineProperties", 2, define_properties::<S>),
-        ("defineProperty", 3, define_property::<S>),
-        ("entries", 1, entries::<S>),
-        ("freeze", 1, freeze::<S>),
-        ("getOwnPropertyDescriptor", 2, get_own_property_descriptor::<S>),
-        ("getOwnPropertyDescriptors", 1, get_own_property_descriptors::<S>),
-        ("getOwnPropertyNames", 1, get_own_property_names::<S>),
-        ("getPrototypeOf", 1, get_prototype_of::<S>),
-        ("hasOwn", 2, has_own::<S>),
-        ("is", 2, is::<S>),
-        ("isExtensible", 1, is_extensible::<S>),
-        ("isFrozen", 1, is_frozen::<S>),
-        ("isSealed", 1, is_sealed::<S>),
-        ("keys", 1, keys::<S>),
-        ("preventExtensions", 1, prevent_extensions::<S>),
-        ("seal", 1, seal::<S>),
-        ("setPrototypeOf", 2, set_prototype_of::<S>),
-        ("values", 1, values::<S>),
-    ];
-    methods(&cx, object, &statics)?;
-    let on_prototype: [(&str, u32, NativeFn<S>); 6] = [
-        ("hasOwnProperty", 1, has_own_property::<S>),
-        ("isPrototypeOf", 1, is_prototype_of::<S>),
-        ("propertyIsEnumerable", 1, property_is_enumerable::<S>),
-        ("toLocaleString", 0, to_locale_string::<S>),
-        ("toString", 0, to_string::<S>),
-        ("valueOf", 0, value_of::<S>),
-    ];
-    methods(&cx, proto, &on_prototype)?;
-    let to_string = cx.get(proto, names::TO_STRING)?;
-    cx.keep(kept::OBJECT_TO_STRING, to_string);
-    absent(&cx, object, &["fromEntries", "getOwnPropertySymbols", "groupBy"])?;
-    absent(&cx, proto, &["__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"])?;
     let getter = cx.function("get __proto__", 0, proto_getter::<S>)?;
     let setter = cx.function("set __proto__", 1, proto_setter::<S>)?;
-    cx.define_accessor(proto, names::PROTO, getter, setter, Attrs::CONFIGURABLE)
+    cx.define_accessor(proto, names::PROTO, getter, setter, Attrs::CONFIGURABLE)?;
+    let on_prototype = [
+        built("hasOwnProperty", 1, has_own_property::<S>),
+        built("propertyIsEnumerable", 1, property_is_enumerable::<S>),
+        built("toString", 0, to_string::<S>),
+        built("toLocaleString", 0, to_locale_string::<S>),
+        built("valueOf", 0, value_of::<S>),
+        built("isPrototypeOf", 1, is_prototype_of::<S>),
+        lacking("__defineGetter__"),
+        lacking("__defineSetter__"),
+        lacking("__lookupGetter__"),
+        lacking("__lookupSetter__"),
+    ];
+    members(&cx, proto, &on_prototype)?;
+    let to_string = cx.get(proto, names::TO_STRING)?;
+    cx.keep(kept::OBJECT_TO_STRING, to_string);
+    link(&cx, proto, object)
 }
 
 /// `Object(value)`, with or without `new`.
@@ -341,8 +346,18 @@ fn get_own_property_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s
     }
 }
 
+/// Every own name of the global object, enumerable or not, is a list no program is given: the fork's has the entry
+/// points of its shell in it, so an answer here could not be the same.
+fn not_the_global<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt> {
+    if cx.class(object) == Class::Global {
+        return Err(Halt::Unsupported("the names of the global object"));
+    }
+    Ok(())
+}
+
 fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
+    not_the_global(cx, object)?;
     let out = cx.object()?;
     for key in cx.own_keys(object)? {
         let each = cx.child();
@@ -357,6 +372,7 @@ fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
 
 fn get_own_property_names<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
+    not_the_global(cx, object)?;
     let keys = cx.own_keys(object)?;
     let out = cx.array()?;
     let mut n = 0;
