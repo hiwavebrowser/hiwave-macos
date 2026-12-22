@@ -31,6 +31,11 @@ pub mod menu_ids {
     pub const GO_BACK: &str = "go_back";
     pub const GO_FORWARD: &str = "go_forward";
     pub const FOCUS_URL: &str = "focus_url";
+    pub const ZOOM_IN: &str = "zoom_in";
+    /// Zoom In again, for the press with Shift (Cmd and the + of a US keyboard); hidden.
+    pub const ZOOM_IN_SHIFTED: &str = "zoom_in_shifted";
+    pub const ZOOM_OUT: &str = "zoom_out";
+    pub const ZOOM_RESET: &str = "zoom_reset";
     pub const TOGGLE_INSPECTOR: &str = "toggle_inspector";
     /// Tab > Tab 1..8 (Cmd+1..8) are `select_tab_1`..`select_tab_8`.
     pub const SELECT_TAB_PREFIX: &str = "select_tab_";
@@ -279,6 +284,22 @@ impl MacOSPlatform {
             .append(&PredefinedMenuItem::separator())
             .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add separator: {}", e)))?;
 
+        // Zoom (#988). A menu item's shortcut works with the page focused too.
+        const META: Modifiers = Modifiers::META;
+        for (id, title, modifiers, code) in [
+            (menu_ids::ZOOM_RESET, "Actual Size", META, Code::Digit0),
+            (menu_ids::ZOOM_IN, "Zoom In", META, Code::Equal),
+            (menu_ids::ZOOM_IN_SHIFTED, ZOOM_IN_SHIFTED_TITLE, META | Modifiers::SHIFT, Code::Equal),
+            (menu_ids::ZOOM_OUT, "Zoom Out", META, Code::Minus),
+        ] {
+            view_menu
+                .append(&MenuItem::with_id(id, title, true, Some(Accelerator::new(Some(modifiers), code))))
+                .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add {title}: {e}")))?;
+        }
+        view_menu
+            .append(&PredefinedMenuItem::separator())
+            .map_err(|e| PlatformError::MenuInitFailed(format!("Failed to add separator: {}", e)))?;
+
         // View > Developer > Inspector (Cmd+Opt+I toggles it)
         let developer_menu = Submenu::new("Developer", true);
         let inspector_item = MenuItem::with_id(
@@ -405,6 +426,30 @@ impl MacOSPlatform {
     }
 }
 
+const ZOOM_IN_SHIFTED_TITLE: &str = "Zoom In (Shift)";
+
+/// Hide one item of the app's menu bar; its shortcut still works. muda has no hidden items.
+fn hide_but_keep_shortcut(menu: &str, item: &str) {
+    use cocoa::base::{id, nil, YES};
+    use cocoa::foundation::NSString;
+    use objc::{class, msg_send, sel, sel_impl};
+    // SAFETY: called on the main thread right after muda installed the menu bar. Every receiver is
+    // nil (messages to nil do nothing) or a live menu object the app retains, and the selectors are
+    // NSApplication's, NSMenu's and NSMenuItem's own. The two strings are released here.
+    unsafe {
+        let app: id = msg_send![class!(NSApplication), sharedApplication];
+        let bar: id = msg_send![app, mainMenu];
+        let (menu, item) = (NSString::alloc(nil).init_str(menu), NSString::alloc(nil).init_str(item));
+        let holder: id = msg_send![bar, itemWithTitle: menu];
+        let submenu: id = msg_send![holder, submenu];
+        let found: id = msg_send![submenu, itemWithTitle: item];
+        let _: () = msg_send![found, setAllowsKeyEquivalentWhenHidden: YES];
+        let _: () = msg_send![found, setHidden: YES];
+        let _: () = msg_send![menu, release];
+        let _: () = msg_send![item, release];
+    }
+}
+
 impl Default for MacOSPlatform {
     fn default() -> Self {
         Self::new()
@@ -423,6 +468,7 @@ impl PlatformManager for MacOSPlatform {
 
         // Initialize the menu for the NSApp
         menu.init_for_nsapp();
+        hide_but_keep_shortcut("View", ZOOM_IN_SHIFTED_TITLE);
 
         debug!("macOS menu initialized with keyboard shortcuts");
         Ok(())

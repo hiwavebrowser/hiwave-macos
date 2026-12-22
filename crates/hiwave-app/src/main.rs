@@ -47,6 +47,8 @@ mod window_stall;
 #[cfg(target_os = "macos")]
 mod page_dialog;
 #[cfg(target_os = "macos")]
+mod page_zoom;
+#[cfg(target_os = "macos")]
 mod webview_rustkit;
 #[cfg(target_os = "macos")]
 use hiwave_shield_intercept as shield_adapter;
@@ -3375,6 +3377,7 @@ fn main() {
             (s.config.data_dir.clone(), s.get_settings().persist_cookies)
         };
         webview_rustkit::init_cookie_profile(&data_dir, persist_cookies);
+        page_zoom::load(page_zoom::site_zooms(), &data_dir);
     }
 
     // Track session start
@@ -4646,6 +4649,7 @@ fn main() {
                     }
                     UserEvent::UpdateUrl(url) => {
                         chrome_url(&*chrome_for_events, &url);
+                        page_zoom::show(&*chrome_for_events, url::Url::parse(&url).ok().as_ref());
                         sync_shield_to_chrome(&state_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateActiveTabUrl(url) => {
@@ -5581,6 +5585,15 @@ fn main() {
                                     }
                                 }
                             }
+                            let data_dir = state_for_events.lock().unwrap().config.data_dir.clone();
+                            match page_zoom::clear(page_zoom::site_zooms(), &data_dir) {
+                                Ok(()) => tab_views.borrow().sync_zoom(),
+                                Err(error) => {
+                                    warn!(%error, "clear data: site zoom");
+                                    failed.push("site zoom".into());
+                                }
+                            }
+                            page_zoom::show(&*chrome_for_events, None);
                             // SITE-STORAGE: "cookies and site data", as in Chrome.
                             match rustkit_engine::clear_site_data() {
                                 Ok(()) => cleared.push("site data".into()),
@@ -6169,73 +6182,27 @@ fn main() {
                         info!("Triggering print dialog");
                         let _ = content_for_events.evaluate_script("window.print();");
                     }
-                    UserEvent::ZoomIn => {
-                        let mut s = state_for_events.lock().unwrap();
-                        if let Some(tab) = s.shell.get_active_tab() {
-                            let tab_id = tab.id.0.to_string();
-                            let level = s.zoom_in(&tab_id);
-                            let zoom_pct = (level * 100.0).round() as u32;
-                            info!("Zoom in: {}%", zoom_pct);
-                            let _ = content_for_events.evaluate_script(&format!(
-                                "document.body.style.zoom = '{}%';",
-                                zoom_pct
-                            ));
-                            // Notify chrome of zoom level change
-                            let _ = chrome_for_events.eval(&format!(
-                                "if(window.updateZoomIndicator) {{ updateZoomIndicator({}); }}",
-                                level
-                            ));
+                    event @ (UserEvent::ZoomIn | UserEvent::ZoomOut | UserEvent::ResetZoom) => {
+                        let step = match event {
+                            UserEvent::ZoomIn => page_zoom::ZoomStep::In,
+                            UserEvent::ZoomOut => page_zoom::ZoomStep::Out,
+                            _ => page_zoom::ZoomStep::Reset,
+                        };
+                        let (url, data_dir) = {
+                            let s = state_for_events.lock().unwrap();
+                            (page_zoom::active_url(&s), s.config.data_dir.clone())
+                        };
+                        let changed = url
+                            .as_ref()
+                            .is_some_and(|url| page_zoom::change(page_zoom::site_zooms(), url, step, &data_dir));
+                        if changed {
+                            tab_views.borrow().sync_zoom();
                         }
-                    }
-                    UserEvent::ZoomOut => {
-                        let mut s = state_for_events.lock().unwrap();
-                        if let Some(tab) = s.shell.get_active_tab() {
-                            let tab_id = tab.id.0.to_string();
-                            let level = s.zoom_out(&tab_id);
-                            let zoom_pct = (level * 100.0).round() as u32;
-                            info!("Zoom out: {}%", zoom_pct);
-                            let _ = content_for_events.evaluate_script(&format!(
-                                "document.body.style.zoom = '{}%';",
-                                zoom_pct
-                            ));
-                            let _ = chrome_for_events.eval(&format!(
-                                "if(window.updateZoomIndicator) {{ updateZoomIndicator({}); }}",
-                                level
-                            ));
-                        }
-                    }
-                    UserEvent::ResetZoom => {
-                        let mut s = state_for_events.lock().unwrap();
-                        if let Some(tab) = s.shell.get_active_tab() {
-                            let tab_id = tab.id.0.to_string();
-                            let level = s.reset_zoom(&tab_id);
-                            let zoom_pct = (level * 100.0).round() as u32;
-                            info!("Reset zoom: {}%", zoom_pct);
-                            let _ = content_for_events.evaluate_script(&format!(
-                                "document.body.style.zoom = '{}%';",
-                                zoom_pct
-                            ));
-                            let _ = chrome_for_events.eval(&format!(
-                                "if(window.updateZoomIndicator) {{ updateZoomIndicator({}); }}",
-                                level
-                            ));
-                        }
+                        page_zoom::show(&*chrome_for_events, url.as_ref());
                     }
                     UserEvent::SyncZoomLevel => {
-                        let s = state_for_events.lock().unwrap();
-                        if let Some(tab) = s.shell.get_active_tab() {
-                            let tab_id = tab.id.0.to_string();
-                            let level = s.get_zoom_level(&tab_id);
-                            let zoom_pct = (level * 100.0).round() as u32;
-                            let _ = content_for_events.evaluate_script(&format!(
-                                "document.body.style.zoom = '{}%';",
-                                zoom_pct
-                            ));
-                            let _ = chrome_for_events.eval(&format!(
-                                "if(window.updateZoomIndicator) {{ updateZoomIndicator({}); }}",
-                                level
-                            ));
-                        }
+                        let url = page_zoom::active_url(&state_for_events.lock().unwrap());
+                        page_zoom::show(&*chrome_for_events, url.as_ref());
                     }
                     UserEvent::TabAudioStateChanged { playing } => {
                         let mut s = state_for_events.lock().unwrap();
@@ -6636,6 +6603,15 @@ fn main() {
                 }
                 id if id == menu_ids::GO_FORWARD => {
                     let _ = proxy.send_event(UserEvent::GoForward);
+                }
+                menu_ids::ZOOM_IN | menu_ids::ZOOM_IN_SHIFTED => {
+                    let _ = proxy.send_event(UserEvent::ZoomIn);
+                }
+                menu_ids::ZOOM_OUT => {
+                    let _ = proxy.send_event(UserEvent::ZoomOut);
+                }
+                menu_ids::ZOOM_RESET => {
+                    let _ = proxy.send_event(UserEvent::ResetZoom);
                 }
                 id if id == menu_ids::TOGGLE_INSPECTOR => {
                     let _ = proxy.send_event(UserEvent::ToggleInspector);

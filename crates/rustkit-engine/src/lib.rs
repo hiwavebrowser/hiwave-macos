@@ -5178,6 +5178,12 @@ impl EngineBuilder {
         self
     }
 
+    /// Documents start at their site's zoom in `zooms`, shared with the app and other engines (#988).
+    pub fn site_zooms(mut self, zooms: SiteZooms) -> Self {
+        self.config.site_zooms = Some(zooms);
+        self
+    }
+
     /// MEDIA-AVF step 3: media elements play through AVFoundation, on the main-thread
     /// `MediaHost` (`rustkit_media::avf_host`). The main thread's queue has to drain
     /// (AppKit's does in the app).

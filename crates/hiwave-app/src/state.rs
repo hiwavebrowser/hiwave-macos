@@ -48,7 +48,7 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// `(None, true)` when it could not be moved either. An I/O error (access denied, a sharing
 /// violation, a cloud placeholder) says nothing about the content: the file is left alone and
 /// saving is refused, `(None, true)`.
-fn load_json_keep_aside<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> (Option<T>, bool) {
+pub(crate) fn load_json_keep_aside<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> (Option<T>, bool) {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (None, false),
@@ -738,8 +738,6 @@ pub struct AppState {
     /// `visit_history.json`): overwriting it would destroy what may be the user's only copy.
     blocked_state_files: std::collections::HashSet<&'static str>,
 
-    /// Zoom levels per tab (tab_id -> zoom_level, default 1.0)
-    pub tab_zoom_levels: HashMap<String, f32>,
 
     /// The Settings "shield" switch as the content view's request interceptor reads it, on every
     /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
@@ -831,7 +829,6 @@ impl AppState {
             tab_selection_save_pending: std::cell::Cell::new(None),
             tab_to_show: None,
             blocked_state_files,
-            tab_zoom_levels: HashMap::new(),
             shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
@@ -1186,41 +1183,6 @@ impl AppState {
         // Record this popup request
         self.recent_popups.push((url.to_string(), now));
         true
-    }
-
-    /// Get the zoom level for a tab (defaults to 1.0 if not set)
-    pub fn get_zoom_level(&self, tab_id: &str) -> f32 {
-        *self.tab_zoom_levels.get(tab_id).unwrap_or(&1.0)
-    }
-
-    /// Set the zoom level for a tab (clamped to 0.5 - 3.0)
-    pub fn set_zoom_level(&mut self, tab_id: &str, level: f32) -> f32 {
-        let clamped = level.clamp(0.5, 3.0);
-        self.tab_zoom_levels.insert(tab_id.to_string(), clamped);
-        clamped
-    }
-
-    /// Zoom in for a tab (step = 0.1, max 3.0)
-    pub fn zoom_in(&mut self, tab_id: &str) -> f32 {
-        let current = self.get_zoom_level(tab_id);
-        self.set_zoom_level(tab_id, current + 0.1)
-    }
-
-    /// Zoom out for a tab (step = 0.1, min 0.5)
-    pub fn zoom_out(&mut self, tab_id: &str) -> f32 {
-        let current = self.get_zoom_level(tab_id);
-        self.set_zoom_level(tab_id, current - 0.1)
-    }
-
-    /// Reset zoom to 100% for a tab
-    pub fn reset_zoom(&mut self, tab_id: &str) -> f32 {
-        self.set_zoom_level(tab_id, 1.0)
-    }
-
-    /// Remove zoom level entry when a tab is closed
-    #[allow(dead_code)]
-    pub fn remove_tab_zoom(&mut self, tab_id: &str) {
-        self.tab_zoom_levels.remove(tab_id);
     }
 
     /// Check if a tab is playing audio

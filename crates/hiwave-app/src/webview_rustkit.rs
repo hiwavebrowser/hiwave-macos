@@ -539,7 +539,7 @@ fn app_engine_builder() -> EngineBuilder {
 /// The builder for a web content view: [`content_engine_builder`] with the
 /// cookie jar every tab shares.
 fn content_view_builder() -> EngineBuilder {
-    content_engine_builder().cookie_jar(content_cookie_jar())
+    content_engine_builder().cookie_jar(content_cookie_jar()).site_zooms(crate::page_zoom::site_zooms().clone())
 }
 
 /// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port and
@@ -1393,6 +1393,11 @@ impl RustKitView {
     /// Rebuild layout and repaint after an edit changed a control's value.
     pub fn relayout(&self) {
         self.submit(PageCmd::Relayout);
+    }
+
+    /// The kept zoom of some site changed: the page takes its own again (#988).
+    pub fn sync_zoom(&self) {
+        self.submit(PageCmd::SyncZoom);
     }
 
     /// Focus whatever focusable element sits at these viewport coordinates,

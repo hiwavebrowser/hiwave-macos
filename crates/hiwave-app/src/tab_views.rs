@@ -349,6 +349,16 @@ impl TabViews {
         gone
     }
 
+    /// Every live page takes its site's zoom again (#988): a site's tabs zoom together.
+    pub(crate) fn sync_zoom(&self) {
+        let mut views: Vec<_> = self.background().into_iter().map(|(_, view)| view).collect();
+        views.push(self.active_content());
+        for view in views {
+            let UnifiedContentWebView::RustKit(view) = &*view;
+            view.sync_zoom();
+        }
+    }
+
     /// The live views that are not shown.
     pub(crate) fn background(&self) -> Vec<(TabId, Arc<UnifiedContentWebView>)> {
         self.live
