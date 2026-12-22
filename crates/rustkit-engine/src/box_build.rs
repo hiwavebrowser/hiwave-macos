@@ -2249,7 +2249,11 @@ impl Engine {
             if !matches!(&child.box_type, BoxType::Text(t) if !t.trim().is_empty()) {
                 continue;
             }
-            let item = LayoutBox::new(BoxType::AnonymousBlock, ComputedStyle::inherit_from(&container.style));
+            // `inherit_from` leaves zeros, not initial values, in what is not inherited.
+            let mut style = ComputedStyle::inherit_from(&container.style);
+            Self::reset_box_properties(&mut style);
+            style.opacity = 1.0;
+            let item = LayoutBox::new(BoxType::AnonymousBlock, style);
             let text = std::mem::replace(child, item);
             child.children.push(text);
         }
