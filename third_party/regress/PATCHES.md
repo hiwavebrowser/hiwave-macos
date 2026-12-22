@@ -39,3 +39,18 @@ Lookbehind still sees the text before the position (the input is the whole strin
 [--features utf16]` in this directory; not run by the gate, the crate is excluded from the
 workspace). The pins are in HiWave: `crates/rustkit-js/tests/regex_anchor_sticky.rs` (see
 `third_party/boa_engine/PATCHES.md`, `regex-sticky`).
+
+## Patch: a match counts its steps and can be ended (`regex-steps`)
+
+**Why.** Backtracking can take longer than anyone waits (`/^(a+)+$/` against `aaa...!`), and the caller had no way to
+end it.
+
+**What.** `src/classicalbacktrack.rs`: `MatchAttempter` counts steps down and calls the caller's `poll` when 4,096 have
+passed. A step is a backtrack (every failed start position is one) or a loop turn; 32 characters of a single-character
+run or of a backreference are also one. No clock is read. When `poll` returns true every attempt fails at once and
+`interrupted` is set, which a negative lookaround must not turn into a success. `src/api.rs`: `Regex::find_polled` is
+`find_from_utf16`, `find_from_ucs2`, `find_at_utf16` or `find_at_ucs2` with a `poll`, and returns `Err(Interrupted)`
+apart from "no match". The older entry points never poll. One single-character run is not cut short: it is linear in
+the input. Marked `HIWAVE PATCH (regex-steps)`.
+
+**Tests.** `crates/rustkit-js/tests/regex_steps.rs`.
