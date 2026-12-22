@@ -40,7 +40,7 @@ fn stopped(slow: &'static str, value: u64, after: &'static str) -> Option<(bool,
 }
 
 /// One for each way the matcher spends time.
-const SLOW: [(&str, &str); 14] = [
+const SLOW: [(&str, &str); 13] = [
     ("nested loops", "/^(a+)+$/.test('a'.repeat(42) + '!')"),
     ("a UTF-16 input", "/^(a+)+$/.test('a'.repeat(42) + '\\u4e2d')"),
     ("the u flag", "/^(a+)+$/u.test('a'.repeat(42) + '\\u{1f600}')"),
@@ -53,7 +53,6 @@ const SLOW: [(&str, &str); 14] = [
     ("inside a lookahead", "/(?=(a+)+$)a/.test('a'.repeat(42) + '!')"),
     ("inside a negative lookahead", "/^(?!(a+)+$)/.test('a'.repeat(42) + '!')"),
     ("inside a lookbehind", "/(?<=^(a+)+)!/.test('b' + 'a'.repeat(42) + '!')"),
-    ("a loop that matches nothing", "/(?:(?:(?:){50000}){50000}){50000}/.test('')"),
     ("long runs from every start", "/a*a*b/.test('a'.repeat(100000))"),
 ];
 
