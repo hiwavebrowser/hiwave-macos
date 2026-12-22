@@ -1,0 +1,89 @@
+{
+ "cases": [
+  {
+   "name": "frames indexing",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "[length,frames===window,frames.length,frames[0].me,window[1].me,typeof frames[2],0 in window,2 in window,Object.keys(window).filter(function(k){return /^[0-9]$/.test(k)}).join(',')].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "expect": "2 true 2 c d undefined true false 0,1"
+  },
+  {
+   "name": "frames by name",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "[frames.one.me,window.two.me,frames['two']===frames[1],'one' in window,typeof two,frames.one.name,parent===window].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "expect": "c d true true object one true"
+  },
+  {
+   "name": "frame order is tree order",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><div id=a></div><iframe id=f src=/c.html></iframe>",
+   "read": "frames[0].me+frames[1].me+length",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "run": "var i=document.createElement('iframe');i.src='/d.html';document.getElementById('a').appendChild(i)",
+   "expect": "cd2"
+  },
+  {
+   "name": "removed frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "[length,frames[0].me,typeof frames.one,w.closed,w.parent===null||w.parent===undefined,f0.contentWindow].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "run": "window.f0=document.getElementById('f');window.w=f0.contentWindow;f0.remove()",
+   "expect": "1 d undefined true true "
+  },
+  {
+   "name": "name set later",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "[frames.one&&frames.one.me,typeof frames.zed,frames[0].name].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "run": "document.getElementById('f').name='zed'",
+   "expect": "c undefined one"
+  },
+  {
+   "name": "window.name set in the frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "[typeof frames.one,frames.zed&&frames.zed.me,document.getElementById('f').name].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "run": "frames[0].name='zed'",
+   "expect": "undefined c one"
+  },
+  {
+   "name": "a form control named as a frame",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><a id=one>x</a><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "frames.one.me",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "expect": "c"
+  },
+  {
+   "name": "a var over an index name",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe name=one id=f src=/c.html></iframe><iframe name=two src=/d.html></iframe>",
+   "read": "[typeof one, one.me].join(' ')",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><title>c</title><script>window.me='c'</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
+   },
+   "expect": "object c"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

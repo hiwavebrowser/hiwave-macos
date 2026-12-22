@@ -353,6 +353,9 @@ mod frame_env_tests;
 #[path = "tests/frame_input_tests.rs"]
 mod frame_input_tests;
 #[cfg(test)]
+#[path = "tests/frame_window_tests.rs"]
+mod frame_window_tests;
+#[cfg(test)]
 #[path = "tests/frames_stage2_tests.rs"]
 mod frames_stage2_tests;
 #[cfg(test)]
