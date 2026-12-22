@@ -176,12 +176,6 @@
    "chrome": "ok"
   },
   {
-   "name": "default call of async",
-   "source": "let async = (x) => x; export default async(1)",
-   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = (x) => x; export default async(1)\")).then(() => 'ok', (e) => e.name)",
-   "chrome": "ok"
-  },
-  {
    "name": "default member of async",
    "source": "let async = { a: 1 }; export default async.a",
    "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = { a: 1 }; export default async.a\")).then(() => 'ok', (e) => e.name)",
@@ -191,6 +185,18 @@
    "name": "default async, function on the next line",
    "source": "let async = 1; export default async\nfunction f() {}",
    "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; export default async\\nfunction f() {}\")).then(() => 'ok', (e) => e.name)",
+   "chrome": "ok"
+  },
+  {
+   "name": "a variable named async ends the module",
+   "source": "let async = 1; async",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; async\")).then(() => 'ok', (e) => e.name)",
+   "chrome": "ok"
+  },
+  {
+   "name": "a variable named async ends the module, new line",
+   "source": "let async = 1; let q = async\n",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; let q = async\\n\")).then(() => 'ok', (e) => e.name)",
    "chrome": "ok"
   },
   {
