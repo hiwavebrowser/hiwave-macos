@@ -262,6 +262,9 @@ pub enum HttpError {
 
     #[error("Response body exceeds {0} bytes")]
     BodyTooLarge(usize),
+
+    #[error("Response headers exceed {0} bytes")]
+    HeadersTooLarge(usize),
 }
 
 /// HTTP response.
@@ -947,7 +950,7 @@ impl Client {
 
         let response = response_fut
             .await
-            .map_err(|e| HttpError::InvalidResponse(format!("h2 response: {e}")))?;
+            .map_err(h2_response_error)?;
         let status = response.status();
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
@@ -1339,10 +1342,11 @@ const H2_INITIAL_STREAM_WINDOW: u32 = 6 * 1024 * 1024;
 /// Chrome uses 15 MiB (15,728,640); we match it.
 const H2_INITIAL_CONNECTION_WINDOW: u32 = 15 * 1024 * 1024;
 
-/// The one h2 client configuration every h2 connection uses. Only the flow
-/// control windows differ from h2's defaults. Max frame size stays at the
+/// The one h2 client configuration every h2 connection uses. The flow
+/// control windows and the header list limit differ from h2's defaults: a response's headers keep to
+/// the limit HTTP/1.1 has, [`HEAD_MAX`], which servers see as Chrome's own value. Max frame size stays at the
 /// 16,384 default, which is also what Chrome advertises. Chrome's header table
-/// size (65,536) and max header list size (262,144) are not mirrored: each h2
+/// size (65,536) is not mirrored: each h2
 /// connection carries one request today, so a larger HPACK table buys nothing.
 /// Capacity is released per received chunk in `send_request_h2`, so the window
 /// refills as the body is read.
@@ -1350,8 +1354,24 @@ fn h2_client_builder() -> h2::client::Builder {
     let mut builder = h2::client::Builder::new();
     builder
         .initial_window_size(H2_INITIAL_STREAM_WINDOW)
-        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW);
+        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW)
+        .max_header_list_size(HEAD_MAX as u32);
     builder
+}
+
+/// Why no h2 response came. The h2 crate names a header list far over the limit; one a little over it
+/// ends the stream with the same PROTOCOL_ERROR as malformed headers, so that case names both.
+fn h2_response_error(error: h2::Error) -> HttpError {
+    let text = error.to_string();
+    if error.is_library() && ["header_list_way_too_large", "too_many_continuations"].iter().any(|t| text.contains(t)) {
+        return HttpError::HeadersTooLarge(HEAD_MAX);
+    }
+    if error.is_library() && error.is_reset() && error.reason() == Some(h2::Reason::PROTOCOL_ERROR) {
+        return HttpError::InvalidResponse(format!(
+            "h2 response: its headers are malformed or exceed {HEAD_MAX} bytes: {error}"
+        ));
+    }
+    HttpError::InvalidResponse(format!("h2 response: {error}"))
 }
 
 /// Headers the client's identity owns (`User-Agent` and the UA client
@@ -1663,6 +1683,14 @@ const HEAD_MAX: usize = 256 * 1024;
 /// The most one chunk-size line, with its extensions, may take.
 const CHUNK_LINE_MAX: usize = 16 * 1024;
 
+/// A chunk-size line that is too long is a broken body, not a large head.
+fn chunk_line_error(error: HttpError) -> HttpError {
+    match error {
+        HttpError::HeadersTooLarge(_) => HttpError::InvalidResponse("a chunk-size line is too long".into()),
+        other => other,
+    }
+}
+
 /// `read_line`, taking its bytes from `room`: a server that never ends a line, or never ends its
 /// headers, gets an error and not all of memory.
 async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
@@ -1673,7 +1701,7 @@ async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
     let read = (&mut *reader).take(*room as u64).read_line(line).await?;
     *room -= read;
     if *room == 0 && !line.ends_with('\n') {
-        return Err(HttpError::InvalidResponse("the response's headers are too large".into()));
+        return Err(HttpError::HeadersTooLarge(HEAD_MAX));
     }
     Ok(read)
 }
@@ -1731,7 +1759,7 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     loop {
         let mut size_line = String::new();
         let mut room = CHUNK_LINE_MAX;
-        if read_head_line(reader, &mut size_line, &mut room).await? == 0 {
+        if read_head_line(reader, &mut size_line, &mut room).await.map_err(chunk_line_error)? == 0 {
             // The peer closed before the terminating 0-size chunk. Keep what
             // arrived, as Chrome does for a document: netflix.com's edge
             // intermittently closes at exactly 512 KiB of a ~660 KiB page,
@@ -2022,7 +2050,7 @@ mod tests {
             });
             let client = Client::new().unwrap();
             let got = rt.block_on(client.get(&format!("http://127.0.0.1:{port}/")));
-            assert!(got.err().expect("refused").to_string().contains("headers are too large"));
+            assert!(matches!(got, Err(HttpError::HeadersTooLarge(HEAD_MAX))), "{:?}", got.map(|r| r.status));
             assert!(server.join().unwrap() < 128, "the client stopped reading");
         }
     }
