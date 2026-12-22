@@ -4521,18 +4521,26 @@ window.go = function () {\
         RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300))
     }
 
-    /// Turn the loop until the page's body text has `want`.
+    /// Turn the loop until the page's body text has `want`. A page that does not answer is asked
+    /// again: its thread may be dead, or new.
     fn wait_for_text(view: &RustKitView, want: &str) {
         let started = Instant::now();
-        loop {
-            wake(view);
-            let text = read_within(view, "document.body ? document.body.textContent : ''", Duration::from_millis(500));
-            if text.contains(want) {
+        let mut last = String::from("no answer");
+        while started.elapsed() < Duration::from_secs(15) {
+            let mut answer = view.eval_answer("document.body ? document.body.textContent : ''");
+            for _ in 0..100 {
+                wake(view);
+                if let Ok(answer) = answer.try_recv() {
+                    last = format!("{answer:?}");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if last.contains(want) {
                 return;
             }
-            assert!(started.elapsed() < Duration::from_secs(15), "no {want:?} after 15 s; the page says {text:?}");
-            std::thread::sleep(Duration::from_millis(5));
         }
+        panic!("no {want:?} after 15 s; the page's last answer: {last}");
     }
 
     #[test]

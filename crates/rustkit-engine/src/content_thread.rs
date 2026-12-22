@@ -998,6 +998,7 @@ mod tests {
         assert!(stuck() >= Duration::from_millis(1_000), "{:?}", stuck());
         let asked = Instant::now();
         page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+        let _ = page.load_html("<p>new</p>");
         let mut answer = page.eval("6 * 7");
         assert!(wait_recv(&mut answer, Duration::from_secs(10)).expect("an answer").expect("eval").contains("42"));
         assert!(asked.elapsed() < Duration::from_millis(2_400), "the new page did not wait for the old one");
