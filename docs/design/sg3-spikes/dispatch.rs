@@ -1,5 +1,5 @@
 //! Dispatch, register-access, encoding, call and budget-check spikes for docs/design/SG3-INTERPRETER.md.
-//! Std only: `rustc -O -C codegen-units=1 dispatch.rs && ./dispatch`. Not part of any crate.
+//! Std only: `rustc --edition 2021 -O -C codegen-units=1 dispatch.rs && ./dispatch`. Not part of any crate.
 //! `./dispatch tail <workload>` runs only the tail-call variant (it overflows the stack where the compiler keeps the calls).
 use std::cell::Cell;
 use std::hint::black_box;
@@ -913,6 +913,10 @@ fn main() {
         assert_eq!(want, run_acc::<true>(p, &stack, &mut na), "{}", p.name);
         let by: Vec<Vec<u8>> = p.fns.iter().map(|f| bytes(f)).collect();
         println!("{}: result {:#x}, {} register instructions, {} accumulator instructions ({:.2}x)", p.name, want, n, na, na as f64 / n as f64);
+        let wd: Vec<Vec<W8>> = p.fns.iter().map(|f| wide(f)).collect();
+        let fb: Vec<Vec<Cell<u8>>> = p.fns.iter().map(|f| vec![Cell::new(0); f.len()]).collect();
+        let mark = Cell::new(0usize);
+        let (wd, fb, mark) = (&wd[..], &fb[..], &mark);
         let mut vs: Vec<(&str, u64, Box<dyn FnMut() -> V + '_>)> = vec![];
         let s = &stack[..];
         macro_rules! m { ($label:expr, $r:ty, $b:expr, $u:expr, $n:expr) => { vs.push(($label, n, Box::new(move || run_match::<$r, { $b }, $u, $n>(black_box(p), s, 0, 0, &mut 0)))) }; }
@@ -927,14 +931,10 @@ fn main() {
         if with_tail { vs.push(("tail calls (safe), fuel", n, Box::new(move || tail::run(black_box(&mut st(w, s)))))); }
         vs.push(("variable-length bytes (safe), fuel", n, Box::new(|| run_bytes(black_box(&by), &p.k, s))));
         vs.push(("accumulator, match, window, fuel", na, Box::new(move || run_acc::<false>(black_box(p), s, &mut 0))));
-        let wd: Vec<Vec<W8>> = p.fns.iter().map(|f| wide(f)).collect();
-        let fb: Vec<Vec<Cell<u8>>> = p.fns.iter().map(|f| vec![Cell::new(0); f.len()]).collect();
-        let (wd, fb) = (&wd[..], &fb[..]);
         vs.push(("8 bytes, no feedback", n, Box::new(move || run_wide::<FB_NONE, false>(black_box(wd), &p.k, s, fb))));
         vs.push(("8 bytes, feedback every time", n, Box::new(move || run_wide::<FB_ALWAYS, false>(black_box(wd), &p.k, s, fb))));
         vs.push(("8 bytes, feedback off the int path", n, Box::new(move || run_wide::<FB_NOT_INT, false>(black_box(wd), &p.k, s, fb))));
         vs.push(("8 bytes, the same, frames filled", n, Box::new(move || run_wide::<FB_NOT_INT, true>(black_box(wd), &p.k, s, fb))));
-        let mark = &Cell::new(0usize);
         vs.push(("match, typed window, fuel", n, Box::new(move || run_typed::<false>(black_box(p), s, mark))));
         vs.push(("match, typed window, scan mark, fuel", n, Box::new(move || run_typed::<true>(black_box(p), s, mark))));
         let mut t = vec![vec![]; vs.len()];

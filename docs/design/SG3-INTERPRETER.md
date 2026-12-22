@@ -14,15 +14,70 @@ the spikes say what that costs. It does not own shapes, property storage or elem
 
 ### 2.1 Method
 
-PENDING: the numbers are being measured; the file is in this PR.
+`docs/design/sg3-spikes/dispatch.rs` is one file with no dependencies. It runs five small programs (integer
+arithmetic in a loop, with and without a fused compare-and-branch; recursive `fib`; a floating-point Mandelbrot
+loop; Collatz with a remainder and a branch) through each variant of the loop, on the SG1 value encoding, and checks
+that every variant returns the same value.
+
+Linux x86_64, rustc 1.91.0, `--edition 2021 -O -C codegen-units=1`, nothing else running (load about 1). Each variant
+ran 11 times, interleaved with the others; the figure is the median, as a multiple of the first row. The slowest run
+of a variant was at most 1.07 times its fastest, and more than 1.03 times in 18 of the 75 rows, so differences
+under about 5% are not relied on below.
+
+| Variant | arith | arith-unfused | fib | mandel | collatz |
+|---|---|---|---|---|---|
+| match, window (safe), fuel | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| match, window (safe), no budget | 0.98 | 0.98 | 0.91 | 0.94 | 0.97 |
+| match, window (safe), atomic load | 1.02 | 1.05 | 0.91 | 1.03 | 0.99 |
+| match, stack[base + r] (safe), fuel | 1.19 | 1.23 | 1.08 | 1.20 | 1.17 |
+| match, raw registers and fetch, fuel | 0.94 | 0.94 | 0.87 | 0.87 | 0.95 |
+| match, window (safe), calls recurse | 0.92 | 0.92 | 0.82 | 0.94 | 0.94 |
+| function table (safe), fuel | 1.60 | 1.55 | 1.66 | 1.59 | 1.84 |
+| variable-length bytes (safe), fuel | 1.24 | 1.19 | 1.03 | 1.25 | 1.57 |
+| accumulator, match, window, fuel | 1.49 | 1.35 | 1.12 | 1.40 | 1.22 |
+| 8 bytes, no feedback | 1.00 | 1.10 | 0.98 | 1.04 | 1.19 |
+| 8 bytes, feedback every time | 1.32 | 1.36 | 1.21 | 1.52 | 1.43 |
+| 8 bytes, feedback off the int path | 1.17 | 1.26 | 1.10 | 1.19 | 1.31 |
+| 8 bytes, the same, frames filled | 1.09 | 1.21 | 1.20 | 1.59 | 1.29 |
+| match, typed window, fuel | 0.98 | 1.01 | 0.97 | 0.92 | 1.00 |
+| match, typed window, scan mark, fuel | 0.95 | 0.95 | 0.91 | 1.04 | 1.00 |
+| ns per instruction, first row | 2.28 | 2.15 | 2.26 | 1.75 | 2.22 |
+| accumulator instructions per register instruction | 2.67 | 2.29 | 1.73 | 2.08 | 2.05 |
+
+An earlier run on arm64 under heavy load (in the PR discussion) picks the same winner in each comparison. It differs in two
+places, both outside what that run could resolve: it showed the typed window 16% slower on `arith` and 8-byte
+instructions 67% slower on `collatz`. Neither is seen here. An arm64 run on an idle machine is still owed.
 
 ### 2.2 What it decides
 
-PENDING.
+1. **Dispatch is a `match` on an enum.** A table of functions is 1.55 to 1.84 times the time.
+2. **Registers, not an accumulator.** The accumulator form runs 1.73 to 2.67 times as many instructions and takes
+   1.12 to 1.49 times as long.
+3. **A frame is a window of 256 registers**, a reference to a fixed-size array. Indexing `stack[base + r]` is
+   1.08 to 1.23 times the time. Unchecked access gives 0.87 to 0.95: at most 13%, which does
+   not buy unsafe code in `sg-vm`.
+4. **Registers are written through typed setters** (7.2 item 1): 0.92 to 1.01 times the plain window, and
+   0.91 to 1.04 with the collector's scan mark raised at each call. No measurable cost, so the sound
+   form is the one to build.
+5. **Instructions stay at 8 bytes for now**, at a cost: against the 4-byte form, 0.98 to 1.19, the worst on
+   `collatz`, the tightest loop. Property instructions need two registers, a 16-bit name and a 16-bit slot, which
+   4 bytes cannot hold without extension words; variable-length bytes cost more (1.03 to 1.57). This is a
+   number to win back, and open question 2 stays open.
+6. **Feedback is written only off the fast path.** Writing it on every arithmetic instruction costs
+   1.20 to 1.46 over 8-byte instructions with none; writing it only when the operands are not both
+   int32 costs 1.09 to 1.17.
+7. **The budget is a fuel counter**: 0.91 to 0.98 without one, so it costs up to 9%, on `fib`. An atomic load
+   per back-edge and call measures the same (0.91 to 1.05).
+8. **Calls keep an explicit frame stack**, and that has a price: letting a call recurse in Rust is 0.82 to 0.94,
+   18% faster on `fib`. The explicit stack stays because generators, deep recursion and the debugger need frames
+   that are data (section 4). Filling a new frame with `undefined` costs about 9% on `fib`; the same variant is much
+   slower on `mandel`, which makes no calls, and that is not explained.
 
 Rejected without a spike: `become` (explicit tail calls) and computed goto do not exist in stable Rust; inline
-assembly would put unsafe code in `sg-vm`. A baseline JIT removes dispatch altogether, so the interpreter should stay
-simple rather than chase the last 10%.
+assembly would put unsafe code in `sg-vm`. Tail calls through ordinary calls were reported to overflow the stack in an
+unoptimised build (PR discussion; not rerun here), so that variant runs only on request
+(`./dispatch tail <workload>`). A baseline JIT removes dispatch altogether, so the interpreter should stay simple
+rather than chase the last 10%.
 
 ## 3. Bytecode
 
@@ -203,7 +258,7 @@ Guarantees the caches depend on:
 1. **`Registers`**: the stack of section 4, with windows that offer `get`; setters for int32, double, bool, `undefined`,
    `null` and the hole; `copy` within a window and out to the caller's; checked access to far registers; filling a
    range with `undefined`; and moving a value between a register and a persistent root or the pending exception.
-   PENDING: agreed in principle, timing in section 2.
+   Decided: built this way (section 2.2 item 4).
 2. **Heap operations name registers**: `load(to, object, slot)`, `store(object, slot, value)`, `alloc(to, kind, slots)`.
 3. **Kinds for SG3**: environment (outer environment, then slots), function (code index, environment, `this` of an arrow,
    home object), suspended generator (saved registers). All their slots are ordinary values.
@@ -249,7 +304,7 @@ compiled, which is on its first call.
 
 ## 11. Open questions
 
-1. `Registers` (7.2). 2. Whether `Op` stays at 8 bytes once property instructions exist (they need two registers,
+1. `Registers` (7.2): settled, see 2.2. 2. Whether `Op` stays at 8 bytes once property instructions exist (they need two registers,
 a 16-bit name and a 16-bit slot, which fits). 3. Bytecode for functions not run for a long time: drop and recompile
 (needs source text kept, as today). 4. Four polymorphic entries: count the sites on the benchmark set before fixing it.
 5. Whether the copied `finally` grace period is one policy shared with the fork or a new one.
