@@ -1055,26 +1055,30 @@ fn root_ok(l: &LayoutBox, n: &LayoutBox, u: &LayoutBox) -> Result<(), Fallback> 
             return Err("margin_collapse_bottom");
         }
     }
-    subtree_ok(n, bfc)?;
-    subtree_ok(l, bfc)
+    subtree_ok(n, bfc, n.is_abspos_containing_block())?;
+    subtree_ok(l, bfc, l.is_abspos_containing_block())
 }
 
 /// What is under a relayout root must lay out inside it: no fixed box, and
 /// no float or `clear` unless the root contains them (a formatting root).
-/// An absolute box anchors to its parent's padding box
-/// (`reanchor_absolute_children`), which is inside the root.
-fn subtree_ok(b: &LayoutBox, contains_floats: bool) -> Result<(), Fallback> {
+/// An absolute box is sized and placed by its containing block
+/// (`reanchor_absolute_children`), which must be inside the root too
+/// (`contains_absolute`: one is, at or above `b`).
+fn subtree_ok(b: &LayoutBox, contains_floats: bool, contains_absolute: bool) -> Result<(), Fallback> {
     for child in &b.children {
         if child.position == Position::Fixed || child.style.position == rustkit_css::Position::Fixed
         {
             return Err("subtree_fixed");
+        }
+        if child.position == Position::Absolute && !contains_absolute {
+            return Err("subtree_absolute");
         }
         if (child.float != Float::None || child.clear != Clear::None) && !contains_floats {
             return Err("subtree_float");
         }
         let inner =
             contains_floats || crate::margin_collapse::establishes_bfc(&child.style, child.float);
-        subtree_ok(child, inner)?;
+        subtree_ok(child, inner, contains_absolute || child.is_abspos_containing_block())?;
     }
     Ok(())
 }

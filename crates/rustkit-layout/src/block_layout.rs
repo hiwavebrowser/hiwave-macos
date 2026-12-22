@@ -64,6 +64,7 @@ impl LayoutBox {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
         self.layout_flow_box(containing_block, margin_context, float_context, None, false);
+        self.reanchor_to_initial_containing_block(containing_block);
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
@@ -100,9 +101,10 @@ impl LayoutBox {
         percent_height_base: Option<f32>,
         may_remeasure: bool,
     ) {
-        incremental::count_visit();
-        count_layout_visit();
-        self.children_laid_at = None;
+        let fixed_cb = self.fixed_containing_block();
+        let percent_height_base = fixed_cb.as_ref().map_or(percent_height_base, |cb| Some(cb.content.height));
+        let stand_in = fixed_cb.map(|cb| self.stand_in_for(&cb, containing_block));
+        let containing_block = stand_in.as_ref().unwrap_or(containing_block);
         // Handle clear property
         if self.clear != Clear::None {
             let clear_y = float_context.clear(self.clear);
@@ -111,6 +113,32 @@ impl LayoutBox {
             }
         }
 
+        self.layout_flow_content(containing_block, margin_context, float_context, percent_height_base, may_remeasure);
+
+        // Handle float
+        if self.float != Float::None {
+            self.layout_float(containing_block, float_context, percent_height_base);
+        }
+
+        // Apply positioning offsets after normal layout
+        self.apply_position_offsets(containing_block);
+        // This box is final: anchor its abspos children to its padding box.
+        self.reanchor_absolute_children();
+    }
+
+    /// The box and what is inside it, at the flow cursor of `containing_block`: before a float
+    /// is placed and before insets apply.
+    pub(crate) fn layout_flow_content(
+        &mut self,
+        containing_block: &Dimensions,
+        margin_context: &mut MarginCollapseContext,
+        float_context: &mut FloatContext,
+        percent_height_base: Option<f32>,
+        may_remeasure: bool,
+    ) {
+        incremental::count_visit();
+        count_layout_visit();
+        self.children_laid_at = None;
         match &self.box_type {
             BoxType::Block | BoxType::AnonymousBlock => {
                 self.layout_block_with_collapse(
@@ -163,16 +191,6 @@ impl LayoutBox {
                 );
             }
         }
-
-        // Handle float
-        if self.float != Float::None {
-            self.layout_float(containing_block, float_context, percent_height_base);
-        }
-
-        // Apply positioning offsets after normal layout
-        self.apply_position_offsets(containing_block);
-        // This box is final: anchor its abspos children to its padding box.
-        self.reanchor_absolute_children();
     }
 
     /// The top margin of a block-level box laid out in one piece (a replaced box or a
@@ -1176,6 +1194,7 @@ impl LayoutBox {
 
         // PRE-WRAP-NEWLINE-AT-INLINE-END: the inline before this child ended with a preserved
         // newline, so this child starts the next line box (`inline_ends_with_preserved_newline`).
+        let holds_absolute = self.is_abspos_containing_block();
         let mut break_after_inline = false;
         for (i, child) in self.children.iter_mut().enumerate() {
             if std::mem::take(&mut break_after_inline) {
@@ -1232,6 +1251,11 @@ impl LayoutBox {
                 // below the line), past the floats that narrow the line. The
                 // line's `text-align` moves it with the line (CH2.B25b).
                 let mut cb = self.dimensions.clone();
+                // A containing block hands down the width of its padding box, so the re-anchor
+                // need not lay the child out again.
+                if child.position == Position::Absolute && holds_absolute {
+                    cb.content.width = self.dimensions.padding_box().width;
+                }
                 cb.content.height = cursor_y
                     + collapse
                         .as_ref()
