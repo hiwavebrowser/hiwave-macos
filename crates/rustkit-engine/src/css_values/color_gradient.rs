@@ -46,7 +46,7 @@ pub(crate) fn parse_gradient(value: &str) -> Option<rustkit_css::Gradient> {
 fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interpolation) -> rustkit_css::Gradient {
     use rustkit_css::{ColorStop, StopPosition};
     /// Pieces per pair of stops: enough that a full turn of hue is smooth.
-    const PIECES: usize = 24;
+    const PIECES: usize = 32;
     let stops = match &mut gradient {
         rustkit_css::Gradient::Linear(g) => &mut g.stops,
         rustkit_css::Gradient::Radial(g) => &mut g.stops,
@@ -97,7 +97,9 @@ fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interp
             _ => None,
         };
         for i in 1..PIECES {
-            let t = i as f32 / PIECES as f32;
+            // Closer together at the ends, where a dark channel leaves zero
+            // steeply.
+            let t = (1.0 - (std::f32::consts::PI * i as f32 / PIECES as f32).cos()) / 2.0;
             if let Some(position) = between(t) {
                 out.push(ColorStop { color: how.mix(a.color, b.color, t as f64), position: Some(position) });
             }
