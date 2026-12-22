@@ -646,9 +646,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
             // keystroke from ALSO reaching whatever else might interpret it.
             unsafe {
                 let flags: u64 = msg_send![event, modifierFlags];
-                let repeat: bool = msg_send![event, isARepeat];
-                if !repeat {
-                    crate::tab_pressed(msg_send![event, keyCode]);
+                // cocoa's own accessors: each msg_send! adds a compiler warning
+                if cocoa::appkit::NSEvent::isARepeat(event) != YES {
+                    crate::tab_pressed(cocoa::appkit::NSEvent::keyCode(event));
                 }
                 if flags & (1 << 20) != 0 {
                     // A Cmd chord no menu item took (performKeyEquivalent:
