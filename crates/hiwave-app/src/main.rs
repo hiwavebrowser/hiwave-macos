@@ -2231,6 +2231,9 @@ fn on_open_request(
     open: &rustkit_engine::OpenRequest,
 ) -> Option<hiwave_core::types::TabId> {
     let tab = open_page_tab(state, &open.url);
+    if let Some(tab) = tab {
+        rustkit_engine::note_opened_tab(tab.0, &open.url, open.from.as_ref());
+    }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
 }

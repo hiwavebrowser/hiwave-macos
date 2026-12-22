@@ -933,7 +933,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
     const PAGES: &str = "lax=1";
     for mode in MODES {
         for per_tab in [false, true] {
-            for case in ["workspace", "copy", "select", "menu link", "typed"] {
+            for case in ["workspace", "copy", "select", "menu link", "typed", "typed copy"] {
                 let what = format!("{mode:?} per_tab={per_tab} {case}");
                 let (port, seen) = two_site_server();
                 let (ours, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
@@ -985,6 +985,15 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 if case == "typed" {
                     typed(format!("{ours}/echo"));
                     assert_eq!(echoes(1), ["strict=1; lax=1"], "{what}");
+                    continue;
+                }
+                if case == "typed copy" {
+                    typed(format!("{ours}/echo"));
+                    assert_eq!(echoes(1).len(), 1, "{what}");
+                    let id = state.lock().unwrap().shell.get_active_tab().map(|t| t.id.0.to_string()).expect("a tab");
+                    send(IpcMessage::DuplicateTab { id });
+                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    assert_eq!(echoes(2), ["strict=1; lax=1", "strict=1; lax=1"], "{what}");
                     continue;
                 }
                 if case == "menu link" {

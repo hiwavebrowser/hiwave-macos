@@ -310,10 +310,19 @@ fn handle_duplicate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     let url = id.parse::<u64>().ok().and_then(|id| {
         state.lock().ok().and_then(|s| s.shell.get_tab(TabId(id)).map(|tab| tab.url.to_string()))
     });
-    match url {
-        Some(url) => handle_create_tab(state, Some(&url)),
-        None => IpcResponse::error("No such tab"),
+    let Some(url) = url else {
+        return IpcResponse::error("No such tab");
+    };
+    let made = handle_create_tab(state, Some(&url));
+    // The copy's page was asked for by whoever asked for the original's (SameSite cookies).
+    #[cfg(target_os = "macos")]
+    if let IpcResponse::Success { data } = &made {
+        let copy = data["tab_id"].as_str().and_then(|copy| copy.parse().ok());
+        if let (Ok(original), Some(copy)) = (id.parse(), copy) {
+            rustkit_engine::copy_load_sources(original, copy);
+        }
     }
+    made
 }
 
 fn handle_create_tab(state: &Arc<Mutex<AppState>>, url: Option<&str>) -> IpcResponse {

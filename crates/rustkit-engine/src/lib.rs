@@ -362,7 +362,7 @@ mod frame_round_tests;
 #[path = "tests/clock_at_present_tests.rs"]
 mod clock_at_present_tests;
 mod load_source;
-pub use load_source::LoadBy;
+pub use load_source::{copy_load_sources, note_opened_tab, LoadBy};
 mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
