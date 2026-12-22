@@ -2143,9 +2143,73 @@ fn on_navigate(
     if let Some(tab) = shown {
         views.borrow_mut().mark_loaded(tab);
     }
-    // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB).
+    // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB). The tab is the
+    // shell's active one: the views' own `active_tab` is not kept with one shared view (#2170 R2).
     views.borrow_mut().arm_open_post_for(shown, &url);
     navigate_content(url, initiator, state, content, chrome)
+}
+
+/// WINDOW-OPEN, as the event loop handles a page's `open` request: the tab it makes, if any, and
+/// the form's POST that tab owns from here (`TabViews::note_open_request`).
+#[cfg(target_os = "macos")]
+fn on_open_request(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    opener: &webview_rustkit::RustKitView,
+    open: &rustkit_engine::OpenRequest,
+) -> Option<hiwave_core::types::TabId> {
+    let tab = open_page_tab(state, &open.url);
+    views.borrow_mut().note_open_request(opener, open, tab);
+    tab
+}
+
+/// `UserEvent::NavigateTab`: the new tab loads its URL if it is still the one shown; otherwise it
+/// loads when selected ([`on_show_selected_tab`]), its POST waiting for it.
+#[cfg(target_os = "macos")]
+fn on_navigate_tab(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    tab: u64,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) -> Option<NavOutcome> {
+    if !tab_is_shown(state, tab) {
+        info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
+        return None;
+    }
+    Some(on_navigate(views, url, initiator, state, content, chrome))
+}
+
+/// `UserEvent::ShowSelectedTab` on macOS, both modes: a tab with a live view of its own is shown
+/// as it was (MULTI-VIEW-TABS); a load of the tab takes the form's POST waiting for it.
+#[cfg(target_os = "macos")]
+fn on_show_selected_tab(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    content: &UnifiedContentWebView,
+    chrome: &impl ChromeUi,
+    id: u64,
+) {
+    let tab = hiwave_core::types::TabId(id);
+    if views.borrow().per_tab() {
+        show_selected_tab_view(state, content, chrome, id, |url| {
+            if views.borrow_mut().take_fresh(tab) {
+                views.borrow_mut().arm_open_post_for(Some(tab), url);
+                return false;
+            }
+            show_live_tab(url, state, content, chrome);
+            true
+        });
+        // Each tab's own find bar (section 4.4).
+        chrome_find_bar(chrome, views.borrow().find_state(tab));
+    } else {
+        show_selected_tab_view(state, content, chrome, id, |url| {
+            views.borrow_mut().arm_open_post_for(Some(tab), url);
+            false
+        });
+    }
 }
 
 /// `UserEvent::NewTab` as the event loop handles it: the shown tab's view loads the start page.
@@ -4408,8 +4472,7 @@ fn main() {
                                 post = open.post.is_some(),
                                 "Open tab requested"
                             );
-                            let tab = open_page_tab(&state_for_events, &open.url);
-                            tab_views.borrow_mut().note_open_request(view, &open, tab);
+                            let tab = on_open_request(&tab_views, &state_for_events, view, &open);
                             if let Some(tab) = tab {
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
@@ -4535,13 +4598,11 @@ fn main() {
                         }
                     }
                     UserEvent::NavigateTab(tab, url, initiator) => {
+                        #[cfg(target_os = "macos")]
+                        on_navigate_tab(&tab_views, tab, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        #[cfg(not(target_os = "macos"))]
                         if tab_is_shown(&state_for_events, tab) {
-                            #[cfg(target_os = "macos")]
-                            on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
-                            #[cfg(not(target_os = "macos"))]
                             navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
-                        } else {
-                            info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
                         }
                     }
                     UserEvent::Navigate(url, initiator) => {
@@ -4551,29 +4612,8 @@ fn main() {
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
                     UserEvent::ShowSelectedTab(id) => {
-                        // MULTI-VIEW-TABS: a tab with a live view of its own is
-                        // shown as it was; only a new view loads.
                         #[cfg(target_os = "macos")]
-                        if tab_views.borrow().per_tab() {
-                            show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
-                                if tab_views.borrow_mut().take_fresh(hiwave_core::types::TabId(id)) {
-                                    // Its first load: a form's POST waiting for this tab goes with it.
-                                    tab_views.borrow_mut().arm_open_post_for(Some(hiwave_core::types::TabId(id)), url);
-                                    return false;
-                                }
-                                show_live_tab(url, &state_for_events, &content_for_events, &*chrome_for_events);
-                                true
-                            });
-                            // Each tab's own find bar (section 4.4).
-                            let views = tab_views.borrow();
-                            chrome_find_bar(&*chrome_for_events, views.find_state(hiwave_core::types::TabId(id)));
-                        } else {
-                            // One shared view loads the tab: a POST waiting for this tab goes with it.
-                            show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
-                                tab_views.borrow_mut().arm_open_post_for(Some(hiwave_core::types::TabId(id)), url);
-                                false
-                            });
-                        }
+                        on_show_selected_tab(&tab_views, &state_for_events, &content_for_events, &*chrome_for_events, id);
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }

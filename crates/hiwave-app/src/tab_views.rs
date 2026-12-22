@@ -346,6 +346,12 @@ impl TabViews {
         gone
     }
 
+    /// Drop the POSTs of tabs that are gone (`open` says which still are). With one shared view
+    /// this is all `retain` has to do.
+    pub(crate) fn retain_posts(&mut self, open: impl Fn(TabId) -> bool) {
+        self.open_posts.retain(|(owner, _, _)| open(*owner));
+    }
+
     /// The live views that are not shown.
     pub(crate) fn background(&self) -> Vec<(TabId, Arc<UnifiedContentWebView>)> {
         self.live
