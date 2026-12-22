@@ -72,6 +72,18 @@ fn a_file_as_a_data_url() {
     );
 }
 
+/// Every byte value comes back as itself: 0x80 to 0x9F are where windows-1252 and Latin-1 part.
+#[test]
+fn a_file_of_every_byte() {
+    allocated(
+        "var b = new Uint8Array(256), want = ''; for (var i = 0; i < 256; i++) { b[i] = i; want += String.fromCharCode(i); } \
+         var file = new Blob([b]), r = new FileReader(), u = new FileReader(), text = false; \
+         r.onload = function () { text = r.result === want; u.readAsDataURL(file); }; \
+         u.onload = function () { done = text && u.result === 'data:application/octet-stream;base64,' + btoa(want); }; r.readAsBinaryString(file);",
+        1,
+    );
+}
+
 #[test]
 fn the_rules_of_a_sheet() {
     grows_with_the_length(
