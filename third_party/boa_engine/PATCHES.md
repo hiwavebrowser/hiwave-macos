@@ -58,6 +58,7 @@ on a stale index or a `## Patch` section here.
 - [label-set-continue](patches/label-set-continue.md): `continue` by an outer label of a stacked label set (`label-set-continue`)
 - [lazy-reparse](patches/lazy-reparse.md): function bodies compiled at their first call, from their source text (`lazy-reparse`)
 - [map-delete](patches/map-delete.md): a Map or Set delete is O(1) (`map-delete`)
+- [module-export-end](patches/module-export-end.md): a module may end with `export { a }`, and `export default async () => 1` (`module-export-end`)
 - [namespace-trace](patches/namespace-trace.md): a module namespace's binding cache is traced (`namespace-trace`)
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)
 - [obj-literal](patches/obj-literal.md): an object literal is made from a template of its shape (`obj-literal`)
