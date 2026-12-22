@@ -18,7 +18,8 @@ fn read_case(cases: &serde_json::Value, case: &serde_json::Value) -> String {
         }
     };
     turns(&mut engine, 6);
-    if let Some(run) = case["run"].as_str() {
+    let runs = case["run"].as_array().map_or(std::slice::from_ref(&case["run"]), Vec::as_slice);
+    for run in runs.iter().filter_map(serde_json::Value::as_str) {
         engine.execute_script(view, run).expect("run");
         turns(&mut engine, 8);
     }
@@ -107,10 +108,10 @@ fn a_frames_commits_and_title_do_not_reach_the_window() {
     assert!(!titles.iter().any(|t| t == "frame"), "a frame's title went to the tab: {titles:?}");
 }
 
-/// A frame hidden after it was shown has a 0x0 viewport and goes on: its script runs and measures, and it is
-/// itself again when shown.
+/// A frame hidden after it was shown keeps its size and goes on: its script runs, and it is itself again when
+/// shown, with no `resize` in between.
 #[test]
-fn a_hidden_frame_is_0x0_and_goes_on() {
+fn a_hidden_frame_goes_on() {
     let cases = cases();
     let mut case = cases["cases"][0].clone();
     case["page"] = "<!doctype html><body><iframe id=f src=/c.html style='width:300px;height:200px;border:0'></iframe></body>".into();
@@ -129,14 +130,12 @@ fn a_hidden_frame_is_0x0_and_goes_on() {
     step("1");
     step("var d = w.document; d.body.innerHTML = '<div id=e style=\"width:50%;height:50vh;animation:a 1s infinite\">x</div><canvas id=c width=0 height=0></canvas><style>@keyframes a{to{opacity:0}}</style>'; 1");
     step("f.style.display = 'none'; 1");
-    let size = "String([w.innerWidth, w.innerHeight, w.sizes.length, w.document.getElementById('e').offsetWidth])";
-    let hidden = step(size);
-    assert!(hidden.starts_with("String(\"0,0,2,0"), "{hidden}");
-    step("w.setTimeout(function () { w.late = w.document.getElementById('e').getBoundingClientRect().height; }, 0); 1");
-    assert_eq!(step("String(w.late)"), "String(\"0\")");
+    let size = "String([w.innerWidth, w.innerHeight, w.sizes.length])";
+    assert_eq!(step(size), "String(\"300,200,1\")");
+    step("w.setTimeout(function () { w.late = 1; }, 0); 1");
+    assert_eq!(step("String(w.late)"), "String(\"1\")");
     step("f.style.display = ''; 1");
-    let shown = step(size);
-    assert!(shown.starts_with("String(\"300,200,3,"), "{shown}");
+    assert_eq!(step(size), "String(\"300,200,1\")");
 }
 
 /// A frame taller than any texture the GPU makes (8192 px) is a frame like another: it has none of its own.

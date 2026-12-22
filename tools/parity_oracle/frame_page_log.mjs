@@ -24,7 +24,8 @@ for (const c of cases.cases) {
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });
-  if (c.run) { await page.waitForTimeout(150); await page.evaluate(c.run); }
+  // One script, or several with the page's reaction in between.
+  for (const run of [c.run || []].flat()) { await page.waitForTimeout(150); await page.evaluate(run); }
   await page.waitForTimeout(c.wait || 250);
   c.expect = await page.evaluate(c.read).then((x) => String(x).replaceAll(String(server.address().port), 'PORT'), (e) => 'threw ' + String(e).split('\n')[0]);
   console.log(c.name, '=>', c.expect);
