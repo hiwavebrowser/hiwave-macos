@@ -63,7 +63,11 @@ fn of_several_types_the_last_counts() {
     assert_eq!(of(&[(CT, "text/plain"), (CT, "text/html")], PAGE), Html);
     assert_eq!(of(&[(CT, "text/html, text/plain")], PAGE), Text);
     assert_eq!(of(&[(CT, "text/plain, */*, nonsense")], PAGE), Text);
-    assert_eq!(of(&[(CT, "text/plain; a=\", text/html\"")], PAGE), Text);
+    // A quoted parameter is one value, whatever it holds.
+    for name in [r#"", text/html""#, r#""a\", text/html;""#, r#""a\\\", text/html""#, r#""open, text/html"#] {
+        assert_eq!(of(&[(CT, &format!("text/plain; name={name}"))], PAGE), Text, "{name}");
+    }
+    assert_eq!(of(&[(CT, r#"text/plain; name="a\\", text/html"#)], PAGE), Html, "the quote is closed");
 }
 
 #[test]
@@ -90,8 +94,10 @@ fn a_body_with_no_type_is_sniffed_unless_the_response_forbids_it() {
             assert!(matches!(of(&guarded, body), Text | File), "{guarded:?} {:?}", String::from_utf8_lossy(body));
         }
     }
-    // Plain text is at most text.
+    // Plain text is at most text, and binary only by the values servers send for a file they do not know.
     assert_eq!(of(&[(CT, "text/plain")], b"PK\x03\x04"), File);
+    assert_eq!(of(&[(CT, "text/plain; charset=UTF-8")], b"PK\x03\x04"), File);
+    assert_eq!(of(&[(CT, "text/plain; charset=utf-16")], b"a\0b\0"), Text);
 }
 
 /// Nothing in a body, a URL or a file name is markup in our own pages.
@@ -107,4 +113,27 @@ fn our_pages_hold_text_and_urls_only_as_text() {
         }
     }
     assert_eq!(File.markup(nasty.into(), &Url::parse("https://a.test/").unwrap()), "");
+}
+
+/// Servers leave out the semicolon, or add a comment.
+#[test]
+fn a_type_ends_before_what_follows_it() {
+    for content_type in ["text/html charset=utf-8", "text/html\tcharset=utf-8", "text/html (a page)", " text/html ;x", "text/html(x)"] {
+        assert_eq!(of(&[(CT, content_type)], PAGE), Html, "{content_type:?}");
+    }
+    for not_a_type in ["text/ht<ml", "te\"xt/html", "text/html/x", "/html", "text/"] {
+        assert_eq!(of(&[(CT, not_a_type)], b"words"), Text, "{not_a_type:?} is none: sniffed");
+        assert_eq!(of(&[(CT, "text/plain"), (CT, not_a_type)], PAGE), Text, "{not_a_type:?} does not count");
+    }
+}
+
+#[test]
+fn text_is_decoded_by_its_type_and_only_html_by_its_markup() {
+    let latin = "text/plain; charset=iso-8859-1";
+    assert_eq!(Text.text(&headers(&[(CT, latin)]), b"caf\xe9"), "caf\u{e9}");
+    assert_eq!(Text.text(&headers(&[(CT, "text/plain; charset=utf-16le")]), b"a\0b\0"), "ab");
+    assert_eq!(Text.text(&headers(&[(CT, latin), (CT, "text/plain; charset=utf-8")]), "caf\u{e9}".as_bytes()), "caf\u{e9}", "the last");
+    let meta = b"<meta charset=windows-1251>\xcf";
+    assert!(Html.text(&headers(&[(CT, "text/html")]), meta).ends_with('\u{41f}'));
+    assert!(Text.text(&headers(&[(CT, "text/css")]), meta).ends_with('\u{cf}'));
 }

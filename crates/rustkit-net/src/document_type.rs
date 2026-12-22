@@ -6,8 +6,11 @@
 //! A missing or unknown type is sniffed (MIME Sniffing §7), unless the response says
 //! `X-Content-Type-Options: nosniff`.
 
+use encoding_rs::Encoding;
 use http::{header, HeaderMap};
 use url::Url;
+
+use crate::encoding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentType {
@@ -41,8 +44,7 @@ impl DocumentType {
         let (top, sub) = essence.split_once('/')?;
         Some(match (top, sub) {
             ("text", "html") | ("application", "xhtml+xml") => Self::Html,
-            // Servers send a file they do not know as plain text.
-            ("text", "plain") if !nosniff(headers) => return None,
+            ("text", "plain") if may_be_binary(headers) => return None,
             ("application", "json") => Self::Json,
             (_, sub) if sub.ends_with("+json") => Self::Json,
             // An SVG too: shown as an image is.
@@ -71,16 +73,29 @@ impl DocumentType {
         matches!(self, Self::Html | Self::Text | Self::Json)
     }
 
+    /// `body` as text. HTML names its encoding in its markup too; any other text only in its type.
+    pub fn text(self, headers: &HeaderMap, body: &[u8]) -> String {
+        let declared = declared_type(headers);
+        if self == Self::Html {
+            return encoding::decode_html(body, declared.as_deref()).0;
+        }
+        let named = declared.as_deref().and_then(encoding::charset_param).and_then(|l| Encoding::for_label(l.as_bytes()));
+        let fallback = if std::str::from_utf8(body).is_ok() { encoding_rs::UTF_8 } else { encoding_rs::WINDOWS_1252 };
+        // A byte order mark counts before either.
+        named.unwrap_or(fallback).decode(body).0.into_owned()
+    }
+
     /// The markup of the document: `text` itself for HTML, else our page around it.
     pub fn markup(self, text: String, url: &Url) -> String {
         match self {
             Self::Html => text,
+            // The parser drops a newline right after `<pre>`: ours, not the text's first.
             Self::Text => format!(
-                "<html><head></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">{}</pre></body></html>",
+                "<html><head></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">\n{}</pre></body></html>",
                 escape(&text)
             ),
             Self::Json => format!(
-                "<html><head></head><body><pre>{}</pre><div class=\"json-formatter-container\"></div></body></html>",
+                "<html><head></head><body><pre>\n{}</pre><div class=\"json-formatter-container\"></div></body></html>",
                 escape(&text)
             ),
             Self::Image => {
@@ -124,6 +139,14 @@ fn nosniff(headers: &HeaderMap) -> bool {
     value.and_then(|v| v.split(',').next()).is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff"))
 }
 
+/// The values servers send for a file they do not know (MIME Sniffing §4.6): plain text by these may be binary.
+fn may_be_binary(headers: &HeaderMap) -> bool {
+    const UNSURE: [&[u8]; 4] =
+        [b"text/plain", b"text/plain; charset=ISO-8859-1", b"text/plain; charset=iso-8859-1", b"text/plain; charset=UTF-8"];
+    let last = headers.get_all(header::CONTENT_TYPE).iter().next_back();
+    !nosniff(headers) && last.is_some_and(|v| UNSURE.contains(&v.as_bytes()))
+}
+
 /// Any `Content-Disposition` type but `inline` is an attachment (RFC 6266 §4.2). A header that starts with a
 /// parameter has no type and is inline, as in Chrome.
 fn is_attachment(headers: &HeaderMap) -> bool {
@@ -133,8 +156,14 @@ fn is_attachment(headers: &HeaderMap) -> bool {
     })
 }
 
+/// The type without its parameters. It ends at a space or a comment too: `text/html charset=utf-8` is HTML.
 fn essence(content_type: &str) -> String {
-    content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+    content_type.trim().split([' ', '\t', ';', '(']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// An HTTP token (RFC 9110 §5.6.2).
+fn is_token(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 /// The response's type (Fetch "extract a MIME type"): the last one named, of several headers or of a list.
@@ -147,23 +176,28 @@ fn declared_type(headers: &HeaderMap) -> Option<String> {
         .flat_map(|v| split_list(&v))
         .filter(|v| {
             let essence = essence(v);
-            essence != "*/*" && essence.split_once('/').is_some_and(|(top, sub)| !top.is_empty() && !sub.is_empty())
+            essence != "*/*" && essence.split_once('/').is_some_and(|(top, sub)| is_token(top) && is_token(sub))
         })
         .collect();
     named.last().filter(|v| !matches!(essence(v).as_str(), "unknown/unknown" | "application/unknown")).cloned()
 }
 
-/// A header's comma-separated values; a comma inside quotes separates nothing.
+/// A header's comma-separated values (Fetch "get, decode, and split"). Inside quotes a comma separates
+/// nothing, and a character after a backslash is only itself.
 fn split_list(value: &str) -> Vec<String> {
-    let (mut parts, mut quoted) = (vec![String::new()], false);
+    let (mut parts, mut quoted, mut escaped) = (vec![String::new()], false, false);
     for c in value.chars() {
-        match c {
-            ',' if !quoted => parts.push(String::new()),
-            c => {
-                quoted ^= c == '"';
-                parts.last_mut().expect("never empty").push(c);
-            }
+        if c == ',' && !quoted {
+            parts.push(String::new());
+            continue;
         }
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ => {}
+        }
+        parts.last_mut().expect("never empty").push(c);
     }
     parts
 }

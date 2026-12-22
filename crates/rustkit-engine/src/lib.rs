@@ -3445,16 +3445,6 @@ fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
 /// number of frames instead.
 pub(crate) const MAX_FRAME_DEPTH: usize = 16;
 
-/// A document's body as text, in the encoding its headers, its bytes or its markup name.
-fn document_text(body: &[u8], headers: &http::HeaderMap) -> String {
-    let content_type = headers.get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
-    let (text, encoding) = rustkit_net::encoding::decode_html(body, content_type);
-    if encoding.name() != "UTF-8" {
-        debug!(encoding = encoding.name(), "Document decoded from a legacy encoding");
-    }
-    text
-}
-
 impl Engine {
     /// Whether a page can play `content_type`.
     pub(crate) fn plays(&self, content_type: &str) -> bool {

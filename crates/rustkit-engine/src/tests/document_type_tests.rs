@@ -27,9 +27,11 @@ fn site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'static 
         "/404-attached" => (404, "text/html", vec![attachment]),
         "/to-text" => (302, "text/html", vec![("Location", "/text")]),
         "/to-page" => (302, "text/plain", vec![("Location", "/page")]),
+        "/nothing" => return (204, "text/html", vec![], String::new()),
+        "/lines" => return (200, "text/plain", vec![], "\nsecond\n".into()),
         "/kept" => (200, "text/plain", vec![("Cache-Control", "max-age=600")]),
         "/frames" => {
-            let frames = ["page", "text", "json", "xml", "attached", "untyped", "untyped-nosniff"];
+            let frames = ["page", "text", "json", "xml", "attached", "untyped", "untyped-nosniff", "nothing"];
             let frames: String = frames.iter().map(|f| format!("<iframe id={f} src=/{f}></iframe>")).collect();
             return (200, "text/html", vec![], format!("<!doctype html>{frames}"));
         }
@@ -174,10 +176,10 @@ fn a_data_url_is_shown_by_its_type() {
 fn an_iframe_follows_the_same_rules() {
     let mut page = Page::open();
     page.go("/frames");
-    let kinds = "['page', 'text', 'json', 'xml', 'untyped', 'untyped-nosniff', 'attached'].map(function (f) { \
+    let kinds = "['page', 'text', 'json', 'xml', 'untyped', 'untyped-nosniff', 'attached', 'nothing'].map(function (f) { \
         var d = document.getElementById(f).contentDocument; \
         return f + ':' + (!d ? 'none' : d.getElementById('m') ? 'parsed' : d.querySelector('pre') ? 'text' : 'blank'); }).join(' ')";
-    let want = r#"String("page:parsed text:text json:text xml:text untyped:parsed untyped-nosniff:text attached:blank")"#;
+    let want = r#"String("page:parsed text:text json:text xml:text untyped:parsed untyped-nosniff:text attached:blank nothing:blank")"#;
     let started = std::time::Instant::now();
     let mut seen = page.read(kinds);
     // Until it is right, and then a little longer: a late frame must not change it.
@@ -189,4 +191,43 @@ fn an_iframe_follows_the_same_rules() {
         settled = if seen == want { settled + 1 } else { 0 };
     }
     assert_eq!(seen, want);
+}
+
+#[test]
+fn a_text_keeps_its_first_empty_line() {
+    let mut page = Page::open();
+    page.go("/lines");
+    assert_eq!(page.read("JSON.stringify(document.querySelector('pre').textContent)"), r#"String("\"\\nsecond\\n\"")"#);
+}
+
+/// A text whose body stalls is shown once it is whole; left before that, the page before stays and runs.
+#[test]
+fn leaving_a_text_that_stalls_keeps_the_page() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}/slow.txt", listener.local_addr().unwrap())).unwrap();
+    let (asked, waiting) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = socket.read(&mut [0u8; 4096]);
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\nfirst words");
+        let _ = asked.send(());
+        // Held open until the browser leaves.
+        while socket.read(&mut [0u8; 16]).is_ok_and(|n| n > 0) {}
+    });
+    let mut page = Page::open();
+    let canceller = page.engine.nav_canceller(page.id).expect("canceller");
+    let leave = std::thread::spawn(move || {
+        waiting.recv_timeout(std::time::Duration::from_secs(10)).expect("the text was asked for");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(canceller.cancel_current(), "it was still loading");
+    });
+    let started = std::time::Instant::now();
+    page.rt.block_on(page.engine.load_url(page.id, url)).expect("a cancelled load is not an error");
+    leave.join().unwrap();
+    assert!(started.elapsed().as_secs() < 10, "the load ended with the cancel");
+    assert_eq!(page.shown(), Shown::Start);
+    assert!(page.engine.get_url(page.id).unwrap().path().ends_with("/start"));
+    page.go("/page");
+    assert_eq!(page.shown(), Shown::Parsed, "and the next page loads");
 }

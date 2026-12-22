@@ -693,6 +693,8 @@ impl Engine {
                         }
                         continue;
                     }
+                    // No content: the frame keeps its document, as a page does.
+                    Ok(response) if matches!(response.status.as_u16(), 204 | 205) => continue,
                     Ok(response) if response.ok() => {
                         let (url, headers) = (response.url.clone(), response.headers.clone());
                         let body = response.bytes().await.unwrap_or_default();
@@ -702,7 +704,7 @@ impl Engine {
                             // initial document and hears no `load`.
                             continue;
                         }
-                        let text = if kind.needs_text() { document_text(&body, &headers) } else { String::new() };
+                        let text = if kind.needs_text() { kind.text(&headers, &body) } else { String::new() };
                         (kind.markup(text, &url), url)
                     }
                     Ok(response) => (String::new(), response.url.clone()),

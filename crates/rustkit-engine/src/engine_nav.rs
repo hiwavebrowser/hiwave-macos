@@ -880,7 +880,7 @@ impl Engine {
         };
         // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8: a windows-1251 or GBK
         // page failed the load (NAV-UTF8-REFUSED).
-        let text = if shown.needs_text() { document_text(&body, &headers) } else { String::new() };
+        let text = if shown.needs_text() { shown.text(&headers, &body) } else { String::new() };
         let html = shown.markup(text, &url);
 
         drop(doc_fetch);
