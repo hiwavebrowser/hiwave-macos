@@ -197,6 +197,8 @@ mod frame_sandbox_tests;
 #[cfg(test)]
 mod web_worker_tests;
 #[cfg(test)]
+mod web_worker_scope_tests;
+#[cfg(test)]
 mod locale_from_host_tests;
 #[cfg(test)]
 mod web_named_access_tests;
@@ -227,6 +229,7 @@ mod web_canvas;
 mod web_media;
 mod web_open;
 mod worker_host;
+pub use worker_host::set_worker_wake;
 #[cfg(test)]
 mod web_broadcast_tests;
 #[cfg(test)]

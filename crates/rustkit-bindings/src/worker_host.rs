@@ -15,9 +15,9 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -35,6 +35,15 @@ const MAX_WORKERS: usize = 64;
 /// carries the turn's budget across workers.
 const MAX_ITEMS_PER_POLL: usize = 256;
 
+/// Called on a worker's thread when it has something for a page that had nothing from it waiting: the
+/// embedder's window loop may be asleep. Without it the item waits for the page's next turn.
+static WAKE: OnceLock<fn()> = OnceLock::new();
+
+/// Set what wakes the page's loop (once; a later call changes nothing).
+pub fn set_worker_wake(wake: fn()) {
+    let _ = WAKE.set(wake);
+}
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Names of workers whose threads have returned (tests read it).
@@ -47,12 +56,42 @@ pub(crate) enum FromWorker {
     Error(String),
     /// `importScripts`: the worker waits for the page's answer.
     Fetch { rid: u64, urls: String },
+    /// What the worker's script asked of the network (`web_net_bridge.js` `take`): the page sends it under
+    /// its own fetch policy and answers each with [`ToWorker::Net`].
+    Net(String),
+    /// A synchronous XMLHttpRequest: the worker waits for the page's answer.
+    NetSync { rid: u64, request: String },
+}
+
+enum ToWorker {
+    Message(String),
+    /// The answer to one [`FromWorker::Net`] request: its JSON, and the body in base64.
+    Net { answer: String, body: String },
+}
+
+/// The worker's end of the channel to its page.
+#[derive(Clone)]
+struct ToPage {
+    tx: Sender<FromWorker>,
+    /// The page has not drained the channel since the last wake: one is enough.
+    woken: Arc<AtomicBool>,
+}
+
+impl ToPage {
+    fn send(&self, item: FromWorker) {
+        if self.tx.send(item).is_ok() && !self.woken.swap(true, Ordering::AcqRel) {
+            if let Some(wake) = WAKE.get() {
+                wake();
+            }
+        }
+    }
 }
 
 struct Handle {
-    to: Sender<String>,
+    to: Sender<ToWorker>,
     reply: Sender<String>,
     from: Receiver<FromWorker>,
+    woken: Arc<AtomicBool>,
     control: Arc<ViewControl>,
     thread: JoinHandle<()>,
     /// Tests put items on the worker-to-page channel themselves (items no worker can produce).
@@ -141,6 +180,8 @@ fn item(m: FromWorker) -> Value {
         FromWorker::Message(d) => json!({"k": "m", "d": d}),
         FromWorker::Error(m) => json!({"k": "e", "m": m}),
         FromWorker::Fetch { rid, urls } => json!({"k": "f", "r": rid, "u": urls}),
+        FromWorker::Net(requests) => json!({"k": "n", "q": requests}),
+        FromWorker::NetSync { rid, request } => json!({"k": "s", "r": rid, "q": request}),
     }
 }
 
@@ -166,12 +207,14 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             let inject = tx.clone();
             let control = Watchdog::shared().view_control();
             let c = control.clone();
+            let woken = Arc::new(AtomicBool::new(false));
+            let to_page = ToPage { tx, woken: woken.clone() };
             // A page thread's stack and native-recursion budget (rustkit_js::spawn_script_thread): on Rust's 2 MiB
             // default and no budget, recursion a page survives aborted the whole process from a worker.
             let thread = rustkit_js::spawn_script_thread(&format!("worker-{id}"), move || {
                 #[cfg(test)]
                 let label = name.clone();
-                worker_main(source, name, loc, rx, reply_rx, tx, c);
+                worker_main(source, name, loc, rx, reply_rx, to_page, c);
                 #[cfg(test)]
                 ENDED.lock().unwrap_or_else(|e| e.into_inner()).push(label);
             });
@@ -184,6 +227,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
                     to,
                     reply,
                     from,
+                    woken,
                     control,
                     thread,
                     #[cfg(test)]
@@ -200,7 +244,19 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
         Box::new(move |args| {
             let (id, json) = (arg_id(args), arg_str(args, 1));
             if let Some(h) = r.workers.borrow().get(&id) {
-                let _ = h.to.send(json);
+                let _ = h.to.send(ToWorker::Message(json));
+            }
+            JsValue::Undefined
+        }),
+    )?;
+    // net(id, answerJson, bodyBase64): the answer to a request the worker made.
+    let r = reg.clone();
+    runtime.register_host_function(
+        "__rustkit_worker_net",
+        3,
+        Box::new(move |args| {
+            if let Some(h) = r.workers.borrow().get(&arg_id(args)) {
+                let _ = h.to.send(ToWorker::Net { answer: arg_str(args, 1), body: arg_str(args, 2) });
             }
             JsValue::Undefined
         }),
@@ -217,7 +273,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             JsValue::Undefined
         }),
     )?;
-    // poll(id, max) -> at most `max` (and MAX_ITEMS_PER_POLL) items: a JSON array of {k:"m",d}|{k:"e",m}|{k:"f",r,u}, ended by
+    // poll(id, max) -> at most `max` (and MAX_ITEMS_PER_POLL) items: a JSON array of {k:"m",d}|{k:"e",m}|{k:"f",r,u}|{k:"n",q}|{k:"s",r,q}, ended by
     // {k:"x"} once the worker has returned and been drained; "null" for an
     // unknown id.
     let r = reg.clone();
@@ -240,6 +296,8 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
                 // Read "finished" before draining, so nothing sent just
                 // before the end is missed.
                 let done = h.thread.is_finished();
+                // What is sent from here on wakes the page again.
+                h.woken.store(false, Ordering::Release);
                 // At most MAX_ITEMS_PER_POLL a turn: a worker that floods the
                 // page leaves the rest, in order, for the next turns.
                 while items.len() < max {
@@ -311,13 +369,13 @@ fn worker_main(
     source: String,
     name: String,
     location: String,
-    rx: Receiver<String>,
+    rx: Receiver<ToWorker>,
     reply_rx: Receiver<String>,
-    out: Sender<FromWorker>,
+    out: ToPage,
     control: Arc<ViewControl>,
 ) {
     let Ok(mut rt) = JsRuntime::new() else {
-        let _ = out.send(FromWorker::Error("the worker's runtime failed to start".into()));
+        out.send(FromWorker::Error("the worker's runtime failed to start".into()));
         return;
     };
     rt.set_view_control(Some(control.clone()));
@@ -329,7 +387,7 @@ fn worker_main(
             "__rk_worker_out",
             1,
             Box::new(move |args| {
-                let _ = tx.send(FromWorker::Message(arg_str(args, 0)));
+                tx.send(FromWorker::Message(arg_str(args, 0)));
                 JsValue::Undefined
             }),
         );
@@ -338,31 +396,33 @@ fn worker_main(
             "__rk_worker_error",
             1,
             Box::new(move |args| {
-                let _ = tx.send(FromWorker::Error(arg_str(args, 0)));
+                tx.send(FromWorker::Error(arg_str(args, 0)));
                 JsValue::Undefined
             }),
         );
         // importScripts: ask the page, then wait for its answer (or the end).
-        let (tx, ctl) = (out.clone(), control.clone());
-        let rid_counter = Cell::new(0u64);
+        let asker = Rc::new(Asker { out: out.clone(), replies: reply_rx, control: control.clone(), last: Cell::new(0) });
+        let ask = asker.clone();
         let _ = rt.register_host_function(
             "__rk_worker_fetch",
             1,
             Box::new(move |args| {
-                let rid = rid_counter.get() + 1;
-                rid_counter.set(rid);
-                let _ = tx.send(FromWorker::Fetch { rid, urls: arg_str(args, 0) });
-                loop {
-                    if ctl.stops_all() {
-                        return JsValue::String(String::new());
-                    }
-                    match reply_rx.recv_timeout(Duration::from_millis(10)) {
-                        Ok(r) => return JsValue::String(r),
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(_) => return JsValue::String(String::new()),
-                    }
-                }
+                let urls = arg_str(args, 0);
+                JsValue::String(ask.ask(|rid| FromWorker::Fetch { rid, urls }))
             }),
+        );
+        // A synchronous XMLHttpRequest the same way; no answer (the worker is ending) is a network error.
+        rt.set_sync_net_handler(Some(Rc::new(move |request: &str| {
+            let request = request.to_string();
+            let answer = asker.ask(|rid| FromWorker::NetSync { rid, request });
+            if answer.is_empty() { json!({"id": 0, "ok": false, "error": "network error"}).to_string() } else { answer }
+        })));
+        let started = std::time::Instant::now();
+        let _ = rt.register_host_function(
+            "__rustkit_now_ms",
+            0,
+            // The page clock's 0.1 ms steps (lib.rs).
+            Box::new(move |_| JsValue::Number((started.elapsed().as_secs_f64() * 10_000.0).floor() / 10.0)),
         );
         let closed = closed.clone();
         let _ = rt.register_host_function(
@@ -376,14 +436,14 @@ fn worker_main(
     }
     let report = |e: String, control: &ViewControl| {
         if !control.stops_all() {
-            let _ = out.send(FromWorker::Error(json!({"m": e, "f": "", "l": 0, "c": 0}).to_string()));
+            out.send(FromWorker::Error(json!({"m": e, "f": "", "l": 0, "c": 0}).to_string()));
         }
     };
 
     rt.begin_turn(&stamp, TURN_BUDGET);
     // The prelude's entry points, held by the host from here on and removed from the worker's global, so
     // the worker's own script cannot replace what each turn calls.
-    let entry = if rt.install_script(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
+    let entry = if rt.install_script(STRUCTURED_CLONE).is_ok() && rt.install_with_host(PRELUDE).is_ok() {
         Entry::take(&mut rt)
     } else {
         None
@@ -391,12 +451,13 @@ fn worker_main(
     let started = entry.as_ref().is_some_and(|entry| {
         rt.call_kept(entry.setup, &[JsValue::String(name.clone()), JsValue::String(location.clone())])
             .is_ok()
-    });
+    }) && install_web_apis(&mut rt).inspect_err(|e| tracing::error!(error = %e, "worker web APIs")).is_ok();
     if let (true, Some(entry)) = (started, entry.as_ref()) {
         if let Err(e) = rt.call_kept(entry.run, &[JsValue::String(source)]) {
             report(e.to_string(), &control);
         }
         let _ = rt.run_jobs();
+        send_requests(&mut rt, &out);
     } else {
         report("the worker scope failed to start".into(), &control);
     }
@@ -424,8 +485,12 @@ fn worker_main(
             },
         };
         rt.begin_turn(&stamp, TURN_BUDGET);
-        if let Some(json) = message {
-            if let Err(e) = rt.call_kept(entry.dispatch, &[JsValue::String(json)]) {
+        if let Some(message) = message {
+            let ran = match message {
+                ToWorker::Message(json) => rt.call_kept(entry.dispatch, &[JsValue::String(json)]).map(|_| ()),
+                ToWorker::Net { answer, body } => deliver(&mut rt, &answer, &body),
+            };
+            if let Err(e) = ran {
                 report(e.to_string(), &control);
             }
             let _ = rt.run_jobs();
@@ -436,8 +501,69 @@ fn worker_main(
             }
             let _ = rt.run_jobs();
         }
+        send_requests(&mut rt, &out);
         rt.end_turn(&stamp);
     }
+}
+
+/// Asks the page something and waits for its answer, on the worker's thread.
+struct Asker {
+    out: ToPage,
+    replies: Receiver<String>,
+    control: Arc<ViewControl>,
+    last: Cell<u64>,
+}
+
+impl Asker {
+    /// Empty when the worker ends first.
+    fn ask(&self, item: impl FnOnce(u64) -> FromWorker) -> String {
+        let rid = self.last.get() + 1;
+        self.last.set(rid);
+        self.out.send(item(rid));
+        loop {
+            if self.control.stops_all() {
+                return String::new();
+            }
+            match self.replies.recv_timeout(Duration::from_millis(10)) {
+                Ok(answer) => return answer,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(_) => return String::new(),
+            }
+        }
+    }
+}
+
+/// The page's own scripts for the interfaces a worker shares with it, over the scope worker_prelude.js
+/// made. Their requests stay in the worker's own bridge until [`send_requests`] hands them to the page.
+fn install_web_apis(rt: &mut JsRuntime) -> Result<(), rustkit_js::JsError> {
+    crate::web_url::install(rt)?;
+    crate::web_crypto::install(rt)?;
+    rt.install_with_host(include_str!("web_encoding.js"))?;
+    rt.install_with_host(include_str!("web_blob.js"))?;
+    rt.install_with_host(include_str!("web_streams.js"))?;
+    rt.install_with_host(include_str!("web_net_bridge.js"))?;
+    rt.install_with_host(include_str!("web_xhr.js"))?;
+    rt.install_with_host(include_str!("web_fetch.js"))?;
+    Ok(())
+}
+
+/// Hand what the worker's script asked of the network to the page.
+fn send_requests(rt: &mut JsRuntime, out: &ToPage) {
+    if let Ok(JsValue::String(requests)) = rt.evaluate_host_bookkeeping("return __rk.net.take()") {
+        if requests != "[]" {
+            out.send(FromWorker::Net(requests));
+        }
+    }
+}
+
+/// Answer one request of the worker's script. The body goes by the byte stash, as a page's does.
+fn deliver(rt: &mut JsRuntime, answer: &str, body: &str) -> Result<(), rustkit_js::JsError> {
+    let id = serde_json::from_str::<Value>(answer).ok().and_then(|a| a["id"].as_u64()).unwrap_or(0);
+    rt.stash_base64(id, body);
+    let quoted = serde_json::to_string(answer).unwrap_or_default();
+    let ran = rt.evaluate_host_turn(&format!("return __rk.net.deliver({quoted})"), &[]);
+    rt.drop_stashed_bytes(id);
+    ran.map(|_| ())
 }
 
 #[cfg(test)]

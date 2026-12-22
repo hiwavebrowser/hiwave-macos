@@ -14,9 +14,10 @@
     delete g.__rk_sc;
     if (typeof g.__rustkit_worker_spawn !== 'function') return;
     var spawn = g.__rustkit_worker_spawn, post = g.__rustkit_worker_post,
-        poll = g.__rustkit_worker_poll, reply = g.__rustkit_worker_reply, terminate = g.__rustkit_worker_terminate;
+        poll = g.__rustkit_worker_poll, reply = g.__rustkit_worker_reply, terminate = g.__rustkit_worker_terminate,
+        answerNet = g.__rustkit_worker_net;
     // Captured once; page script does not get the bridge.
-    ['spawn', 'post', 'poll', 'reply', 'terminate'].forEach(function (n) { delete g['__rustkit_worker_' + n]; });
+    ['spawn', 'post', 'poll', 'reply', 'terminate', 'net'].forEach(function (n) { delete g['__rustkit_worker_' + n]; });
     var states = new WeakMap();
     // The built-ins this script uses, held from install as the event code holds its own: later page
     // script that replaces them does not reach the worker records.
@@ -121,6 +122,55 @@
         });
     }
 
+    // A request of the worker's own fetch() or XMLHttpRequest, sent as this page's: the page's fetch policy
+    // and the shield decide, and `done` gets the bridge's result.
+    function relay(st, q, done) {
+        // The worker is its requests' client: its script's URL is the referrer (this page's origin; the
+        // policy checks it). A blob: or data: worker's are the page's.
+        var own = q.referrer === null || q.referrer === 'about:client';
+        var desc = objCreate(null);
+        desc.method = q.method; desc.url = q.url; desc.headers = q.headers; desc.body_b64 = q.body_b64;
+        desc.mode = q.mode; desc.credentials = q.credentials; desc.redirect = q.redirect;
+        desc.destination = q.destination === 'xhr' ? 'xhr' : 'fetch';
+        desc.referrer = own ? (/^https?:/.test(st.href) ? st.href : null) : q.referrer;
+        desc.referrer_policy = q.referrer_policy;
+        var net = __rk.net;
+        if (!net || !net.request(desc, done)) done({ ok: false, error: 'network error' });
+    }
+    // The bridge's result as the worker's bridge takes it, the body apart.
+    function answerOf(id, r) {
+        var a = objCreate(null);
+        a.id = id; a.ok = !!r.ok;
+        if (!r.ok) { a.error = r.error; return a; }
+        a.url = r.url; a.status = r.status; a.status_text = r.status_text; a.headers = r.headers;
+        a.kind = r.kind; a.redirected = r.redirected;
+        return a;
+    }
+    function serviceNet(st, json) {
+        var id = st.id, requests = null;
+        try { requests = jsonParse(json); } catch (_) {}
+        if (!isArray(requests)) return;
+        for (var i = 0; i < requests.length; i++) {
+            (function (q) {
+                relay(st, q, function (r) {
+                    if (!st.dead && st.id === id) answerNet(id, jsonStringify(answerOf(q.id, r)), r.ok ? r.body_b64 : '');
+                });
+            })(requests[i]);
+        }
+    }
+    function serviceSync(st, rid, json) {
+        var id = st.id, q = null;
+        try { q = jsonParse(json); } catch (_) {}
+        function done(r) {
+            if (st.dead || st.id !== id) return;
+            var a = answerOf(0, r);
+            if (r.ok) a.body_b64 = r.body_b64;
+            reply(id, rid, jsonStringify(a));
+        }
+        if (q === null || typeof q !== 'object') done({ ok: false, error: 'malformed request' });
+        else relay(st, q, done);
+    }
+
     // One turn's budget of worker items, shared by all the page's workers (the host caps a poll at the same
     // number). Each turn starts after the worker the last one ended on, so a busy worker cannot starve the rest.
     var TURN_ITEMS = 256, nextWorker = 0;
@@ -162,6 +212,10 @@
                     fire(st.w, ev);
                 } else if (it.k === 'f') {
                     serviceFetch(st, it.r, it.u);
+                } else if (it.k === 'n') {
+                    serviceNet(st, it.q);
+                } else if (it.k === 's') {
+                    serviceSync(st, it.r, it.q);
                 } else if (it.k === 'x') {
                     delete live[key];
                 }
@@ -219,7 +273,7 @@
                 if (st.dead) return;
                 var loc = {
                     href: u.href, origin: u.origin, protocol: u.protocol, host: u.host, hostname: u.hostname,
-                    port: u.port, pathname: u.pathname, search: u.search, hash: u.hash,
+                    port: u.port, pathname: u.pathname, search: u.search, hash: u.hash, secure: g.isSecureContext === true,
                     ua: g.navigator ? String(g.navigator.userAgent) : '',
                     langs: g.navigator && g.navigator.languages ? Array.prototype.slice.call(g.navigator.languages).map(String) : []
                 };

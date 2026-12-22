@@ -3400,6 +3400,8 @@ pub fn set_live_wake(wake: Arc<dyn Fn() + Send + Sync>) {
     // pages' timer turns deliver it.
     rustkit_bindings::set_broadcast_wake(wake.clone());
     script_net::set_live_wake(wake);
+    // A worker's message to an idle page.
+    rustkit_bindings::set_worker_wake(script_net::poke_live_turn);
 }
 
 /// What one turn of the live loop did for a view (see [`Engine::pump_live`]).
