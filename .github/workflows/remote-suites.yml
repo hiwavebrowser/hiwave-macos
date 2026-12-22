@@ -21,7 +21,8 @@ on:
     branches: [develop, remote-suites]
     paths: [.github/workflows/remote-suites.yml, Cargo.lock, rust-toolchain.toml]
 
-run-name: remote-suites ${{ inputs.tag || 'seed' }}
+# The script reads the commits back from this name when it attaches to a run.
+run-name: remote-suites ${{ inputs.tag || 'seed' }} sha=${{ inputs.sha }} red=${{ inputs.red }}
 
 permissions:
   contents: read
@@ -73,6 +74,7 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
           RED: ${{ inputs.red }}
+          ID: ${{ matrix.s.id }}
           CRATE: ${{ matrix.s.crate }}
           ARGS: ${{ matrix.s.args }}
           FILTER: ${{ matrix.s.filter }}
@@ -85,6 +87,7 @@ jobs:
             git ls-files -z | xargs -0 touch -h -t "$OLD"
             while IFS= read -r -d '' f; do [ ! -e "$f" ] || touch "$f"; done < "$RUNNER_TEMP/changed"
           fi
+          echo "##RS run $GITHUB_RUN_ID job $ID" | tee -a "$log"
           echo "##RS os $RUNNER_OS crate $CRATE" | tee -a "$log"
           read -ra args <<< "$ARGS"; read -ra filter <<< "$FILTER"
           for c in $RED "$SHA"; do

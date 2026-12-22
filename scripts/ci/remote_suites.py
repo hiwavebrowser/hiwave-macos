@@ -5,8 +5,8 @@
   remote_suites.py <branch|sha> --red <rev> <crate>:<test> ...       must FAIL at <rev>, then pass at the branch
   remote_suites.py --attach <run id>                                 wait for / reprint an earlier run
 
-Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure. 2: something did not run.
-The full log of each job stays in --out. See .github/workflows/remote-suites.yml.
+Exit 0: every suite passed (with --red: each also failed at <rev>). 1: a failure. 2: no result for something.
+3: started and not waited for (--no-wait). Logs go to a new folder per call, inside --out if given. See .github/workflows/remote-suites.yml.
 """
 import argparse
 import json
@@ -56,14 +56,19 @@ def gh(*args, tries=5):
         if re.search(r"HTTP 4(0[0-9]|2)", r.stderr) and "rate limit" not in r.stderr:
             break
         time.sleep(5 * (n + 1))
-    sys.exit("gh %s: %s" % (" ".join(args)[:200], r.stderr.strip()[:500]))
+    die("gh %s: %s" % (" ".join(args)[:200], r.stderr.strip()[:500]))
+
+
+def die(why):
+    print(why, file=sys.stderr)
+    sys.exit(2)
 
 
 def item(spec):
     crate, _, filt = spec.partition(":")
     crate, at, where = crate.partition("@")
     if at and where not in ("mac", "linux"):
-        sys.exit("%s: only @mac or @linux" % spec)
+        die("%s: only @mac or @linux" % spec)
     mac = where == "mac" or (not at and crate in MAC)
     return mac, {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
                  "filter": filt}
@@ -114,8 +119,18 @@ def verdict(r):
     return "green" if r["passed"] else "DID NOT RUN (no test matched)"
 
 
-def report(name, runs, red, show):
-    """Print one job; return 0, 1 or 2."""
+def report(name, text, run, want, show):
+    """Print one job's log; return 0, 1 or 2. Only a log of this run, this job and these commits is a result."""
+    named = re.search(r"(?m)\A##RS run (\S+) job (\S+)$", text)
+    if not named or named.groups() != (str(run), name):
+        print("%-34s NO RESULT: the log is not of this run and job (%s)" % (
+            name, " ".join(named.groups()) if named else "it names none"))
+        return 2
+    runs, red = parse(text), len(want) > 1
+    if any(r["commit"] != c for r, c in zip(runs, want)) or len(runs) > len(want):
+        print("%-34s NO RESULT: tested %s, asked for %s" % (
+            name, " ".join(r["commit"][:9] for r in runs), " ".join(c[:9] for c in want)))
+        return 2
     for r in runs:
         print("%-34s %-10s %s: %d passed, %d failed, %d ignored  (build %ds, tests %ds%s)" % (
             name, r["commit"][:9], verdict(r), r["passed"], r["failed"], r["ignored"], r["build_s"], r["test_s"],
@@ -129,10 +144,9 @@ def report(name, runs, red, show):
             print("    | " + d.replace("\n", "\n    | "))
         if len(r["detail"]) > show:
             print("    ... %d more in the log" % (len(r["detail"]) - show))
-    want = 2 if red else 1
-    if len(runs) < want or verdict(runs[-1]).startswith(("DID", "TIMED")):
+    if len(runs) < len(want) or verdict(runs[-1]).startswith(("DID", "TIMED")):
         print("%-34s NO RESULT: %d of %d commits ran to the end" % (
-            name, sum(verdict(r)[:3] not in ("DID", "TIM") for r in runs), want))
+            name, sum(verdict(r)[:3] not in ("DID", "TIM") for r in runs), len(want)))
         return 2
     if red:
         ok = verdict(runs[0]) == "RED" and runs[0]["names"] and verdict(runs[1]) == "green"
@@ -149,7 +163,7 @@ def main():
     p.add_argument("--attach", help="run id")
     p.add_argument("--no-wait", action="store_true")
     p.add_argument("--show", type=int, default=10, help="failures printed in full per suite")
-    p.add_argument("--out", help="directory for the logs")
+    p.add_argument("--out", help="folder for the logs; each call makes its own inside")
     p.add_argument("--ref", default=os.environ.get("REMOTE_SUITES_REF", "develop"), help="branch the workflow is read from")
     a = p.parse_intermixed_args()
     expected = set()
@@ -178,14 +192,21 @@ def main():
             time.sleep(3)
             run = gh("run", "list", "-R", REPO, "-w", WORKFLOW, "-e", "workflow_dispatch", "-L", "30", "--json",
                      "databaseId,displayTitle", "--jq",
-                     '.[]|select(.displayTitle|endswith("%s"))|.databaseId' % tag).strip()
+                     '.[]|select(.displayTitle|contains("%s"))|.databaseId' % tag).strip()
             if run:
                 break
         if not run:
-            sys.exit("the run did not appear; look for '%s' in the Actions tab" % tag)
+            die("the run did not appear; look for '%s' in the Actions tab" % tag)
         print("%s at %s: https://github.com/%s/actions/runs/%s" % (a.target, head[:9], REPO, run), flush=True)
         if a.no_wait:
-            return 0
+            return 3
+    title = gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", ".display_title")
+    named = re.search(r" sha=([0-9a-f]{40}) red=([0-9a-f]{40})?\s*$", title)
+    if not named:
+        die("run %s does not name the commit it tests" % run)
+    want = [c for c in (named.group(2), named.group(1)) if c]
+    if not a.attach and want != [c for c in (red, head) if c]:
+        die("run %s tests %s, not what was asked for" % (run, " ".join(want)))
     while True:
         jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
                                  "--jq", ".jobs[]|[.name,.status,.conclusion]|@json").splitlines()
@@ -198,7 +219,9 @@ def main():
                 print("DID NOT RUN: %s" % (", ".join(missing) or "no suite job in this run"))
                 return 2
         time.sleep(POLL_S)
-    out = Path(a.out or tempfile.mkdtemp(prefix="remote-suites-%s-" % run))
+    if a.out:
+        Path(a.out).mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="remote-suites-%s-" % run, dir=a.out))  # always new: never an older run's log
     subprocess.run(["gh", "run", "download", run, "-R", REPO, "-D", str(out)], capture_output=True)
     worst = 0
     for name, _, conclusion in sorted(jobs):
@@ -207,10 +230,7 @@ def main():
             print("%-34s DID NOT RUN (job %s; see the run)" % (name, conclusion))
             worst = 2
             continue
-        text = log.read_text(errors="replace")
-        # In --attach the red commit is known from the log alone.
-        red = bool(a.red) or len(re.findall(r"(?m)^##RS commit ", text)) > 1
-        worst = max(worst, report(name, parse(text), red, a.show))
+        worst = max(worst, report(name, log.read_text(errors="replace"), run, want, a.show))
     print("logs: %s" % out)
     return worst
 
