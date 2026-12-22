@@ -666,7 +666,7 @@ impl Engine {
                     Some(text) => (format!("<!DOCTYPE html>{text}"), page_url.clone()),
                     None => ("<html><head></head><body></body></html>".to_string(), None),
                 };
-                changed |= self.make_frame(id, request, target, markup, from, policy.clone()).await;
+                changed |= self.make_frame(id, request, target, markup, from, None, policy.clone()).await;
                 continue;
             }
             // Fetched while no turn waits: the document the frame shows stays until the answer is in.

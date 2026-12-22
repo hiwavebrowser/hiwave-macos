@@ -220,3 +220,27 @@ fn a_frame_runs_another_origins_script() {
     }
     assert_eq!(got, "String(\"x a.test\")");
 }
+
+/// What a frame's script fetches comes from the frame's document, not from its page: the Referer is the
+/// frame's URL, by the frame's own referrer policy.
+#[test]
+fn a_frames_requests_are_its_own() {
+    let doc = |policy: &str| {
+        format!("<!doctype html>{policy}<script type=module src=/m.js></script><script>fetch('/d.txt').then(function () {{ window.got = 1; }})</script>")
+    };
+    for (meta, want) in [("", "/sub/c.html"), ("<meta name=referrer content=no-referrer>", "")] {
+        let case = serde_json::json!({
+            "page": "<!doctype html><body><iframe id=f src=/sub/c.html></iframe></body>",
+            "routes": {"/sub/c.html": doc(meta), "/m.js": "window.m = 1;", "/d.txt": ["text/plain", "d"]},
+        });
+        let mut page = Page::open(&case);
+        page.settle();
+        assert_eq!(page.js("String([f.contentWindow.got, f.contentWindow.m])"), "1,1");
+        for path in ["/d.txt", "/m.js"] {
+            let head = page.server.served(path).first().expect(path).head.to_ascii_lowercase();
+            let referer = head.lines().find_map(|l| l.strip_prefix("referer:")).unwrap_or("").trim().to_string();
+            let got = referer.splitn(4, '/').nth(3).map_or(String::new(), |p| format!("/{p}"));
+            assert_eq!(got, want, "{path} with {meta:?}: {referer}");
+        }
+    }
+}
