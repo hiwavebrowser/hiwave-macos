@@ -425,6 +425,24 @@ pub enum Ineligible {
     Ranged,
 }
 
+/// RFC 9110 §5.3: repeated field lines are one comma-separated list. Empty
+/// lines add nothing. `HeaderMap::get` would keep only the first line.
+fn combined_list(headers: &HeaderMap, name: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for value in headers.get_all(name) {
+        let Ok(text) = value.to_str() else { continue };
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// Decide whether a response may be stored at all.
 pub fn cache_eligibility(
     enabled: bool,
@@ -440,29 +458,26 @@ pub fn cache_eligibility(
     if request_headers.contains_key("range") {
         return Some(Ineligible::Ranged);
     }
-    if let Some(cc) = response_headers.get("cache-control").and_then(|v| v.to_str().ok()) {
+    if let Some(cc) = combined_list(response_headers, "cache-control") {
         if cc.split(',').any(|d| d.trim().eq_ignore_ascii_case("private")) {
             return Some(Ineligible::MarkedPrivate);
         }
     }
-    if let Some(vary) = response_headers.get("vary").and_then(|v| v.to_str().ok()) {
-        let vary = vary.trim();
-        if !vary.is_empty() {
-            return Some(Ineligible::VariesOnRequestHeaders(vary.to_string()));
-        }
+    if let Some(vary) = combined_list(response_headers, "vary") {
+        return Some(Ineligible::VariesOnRequestHeaders(vary));
     }
     None
 }
 
 /// Parse Cache-Control header to determine TTL.
 pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
-    let cc = headers.get("cache-control")?.to_str().ok()?;
-    
+    let cc = combined_list(headers, "cache-control")?;
+
     // Check for no-store or no-cache
     if cc.contains("no-store") || cc.contains("no-cache") {
         return Some(Duration::ZERO);
     }
-    
+
     // Look for max-age
     for directive in cc.split(',') {
         let directive = directive.trim();
@@ -472,7 +487,7 @@ pub fn parse_cache_control(headers: &HeaderMap) -> Option<Duration> {
             }
         }
     }
-    
+
     None
 }
 
