@@ -7,6 +7,7 @@
 //! (tools/parity_oracle/frame_env_cases.json).
 
 use super::*;
+use std::future::Future;
 
 /// What came back for an iframe's URL.
 pub(crate) enum FrameAnswer {
