@@ -60,6 +60,7 @@ mod cull;
 mod scroll_index;
 pub use scroll_index::ScrollIndex;
 mod shadow_blur;
+mod text_shadow;
 mod frame_stats;
 mod glyph_grid;
 mod gradient_bake;
@@ -705,6 +706,8 @@ pub struct Renderer {
     /// Baked gradients (SCROLL-LAG-2 A2b): their keys and tiles; the textures are in
     /// `texture_cache`.
     gradient_cache: gradient_bake::GradientCache,
+    /// Blurred `text-shadow` lines: where each lies; the textures are in `texture_cache`.
+    text_shadows: text_shadow::Masks,
     /// Draw calls recorded this frame (`FrameStats::draws`).
     draw_counter: frame_stats::SubmitCounter,
     /// Open `PushOpacity` scopes on the paths that fade per command.
@@ -986,6 +989,7 @@ impl Renderer {
             #[cfg(test)]
             gradient_quads: false,
             gradient_cache: Default::default(),
+            text_shadows: Default::default(),
             draw_counter: Default::default(),
             opacity_scopes: OpacityScopes::default(),
             layer_slots: Vec::new(),
@@ -1712,6 +1716,9 @@ impl Renderer {
         self.image_vertices.clear();
         self.image_indices.clear();
         self.image_runs.clear();
+        for gone in self.text_shadows.begin_walk() {
+            self.texture_cache.remove(&gone);
+        }
         self.clip_stack.clear();
         self.stacking_contexts.clear();
         self.transform_stack.clear();
@@ -3198,6 +3205,10 @@ impl Renderer {
                         *undilated,
                     );
                 }
+            }
+
+            DisplayCommand::BlurredText { run, x, y, ascent, color, blur, undilated } => {
+                self.draw_blurred_text(run, *x, *y + *ascent, *color, *blur, *undilated);
             }
 
             DisplayCommand::TextDecoration {
@@ -6239,6 +6250,45 @@ impl Renderer {
             }
         }
         true
+    }
+
+    /// A blurred `text-shadow` of `run` on `baseline`, from its cached mask (`text_shadow`).
+    fn draw_blurred_text(
+        &mut self,
+        run: &rustkit_layout::GlyphRun,
+        x: f32,
+        baseline: f32,
+        color: Color,
+        blur: f32,
+        undilated: bool,
+    ) {
+        let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], undilated);
+        let size = self.size_history.key(run.font_size);
+        let whole = x.floor();
+        let key = text_shadow::key(run, x - whole, size, coverage, shadow_blur::sigma_of(blur));
+        let texture = text_shadow::texture_key(key);
+        // The texture cache can be cleared under the mask (`TextureCache::clear`).
+        let placed = match self.text_shadows.get(key) {
+            Some(Some(placed)) if self.texture_cache.contains(&texture) => Some(placed),
+            Some(None) => None,
+            _ => {
+                let mask = text_shadow::blurred_run(run, x - whole, size, coverage, blur);
+                if let Some(mask) = &mask {
+                    let rgba: Vec<u8> = mask.alpha.iter().flat_map(|&a| [255, 255, 255, a]).collect();
+                    self.texture_cache.get_or_create(&self.device, &self.queue, &texture, mask.width, mask.height, &rgba);
+                }
+                self.text_shadows.insert(key, mask.as_ref())
+            }
+        };
+        let Some(placed) = placed else { return };
+        let rect = Rect::new(
+            whole + placed.left as f32,
+            baseline.round() + placed.top as f32,
+            placed.width as f32,
+            placed.height as f32,
+        );
+        let tint = [color.r as f32 / 255.0, color.g as f32 / 255.0, color.b as f32 / 255.0, color.a];
+        self.draw_background_image_tile(&texture, rect, [0.0, 0.0, 1.0, 1.0], tint, Sampling::Clamp);
     }
 
     /// The glyph `draw_text_with_metrics` draws for `chars[char_idx]` with

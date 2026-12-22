@@ -804,6 +804,17 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             .collect();
         row("box-shadow", &value.join(", "));
     }
+    if let Some(shadows) = s.text_shadows.as_deref() {
+        let px = |l: &Length| length(l, font_px).unwrap_or_else(|| "0px".to_string());
+        let value: Vec<String> = shadows
+            .iter()
+            .map(|sh| {
+                let color = css_color(sh.color.unwrap_or(s.color));
+                format!("{color} {} {} {}", px(&sh.offset_x), px(&sh.offset_y), px(&sh.blur))
+            })
+            .collect();
+        row("text-shadow", &value.join(", "));
+    }
 
     // Text decoration.
     let line = {

@@ -62,6 +62,7 @@ impl layout_ctx::LayoutCtx {
         // TX2: the bare generic `monospace` takes the 13px fixed-font
         // default where a parent with another family had 16px.
         style.apply_fixed_font_default(parent_style);
+        style.resolve_text_shadows(self.building_viewport().unwrap_or((0.0, 0.0)));
 
         // `line-height` is an inherited property, but rustkit only inherited it into text
         // nodes (see the NodeType::Text arm), never from one element to a descendant
@@ -153,6 +154,7 @@ impl layout_ctx::LayoutCtx {
             style.color = parent.color;
             style.letter_spacing = parent.letter_spacing.clone();
             style.word_spacing = parent.word_spacing.clone();
+            style.text_shadows = parent.text_shadows.clone();
             style.text_align = parent.text_align;
             style.white_space = parent.white_space;
             style.word_break = parent.word_break;
@@ -1564,6 +1566,7 @@ impl Engine {
             }
             "letter-spacing" => style.letter_spacing = parent.letter_spacing.clone(),
             "word-spacing" => style.word_spacing = parent.word_spacing.clone(),
+            "text-shadow" => style.text_shadows = parent.text_shadows.clone(),
             "text-align" => style.text_align = parent.text_align,
             "text-transform" => style.text_transform = parent.text_transform,
             "-webkit-font-smoothing" | "font-smooth" => style.font_smoothing = parent.font_smoothing,

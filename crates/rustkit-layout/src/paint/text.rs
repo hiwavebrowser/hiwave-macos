@@ -6,7 +6,85 @@ use crate::{
 };
 use rustkit_css::Length;
 
+/// Offsets in deviations and weights of a 3 x 3 Gaussian.
+const BLUR_TAPS: [(f32, f32, f32); 9] = [
+    (-1.0, -1.0, 0.0625), (0.0, -1.0, 0.125), (1.0, -1.0, 0.0625),
+    (-1.0, 0.0, 0.125), (0.0, 0.0, 0.25), (1.0, 0.0, 0.125),
+    (-1.0, 1.0, 0.0625), (0.0, 1.0, 0.125), (1.0, 1.0, 0.0625),
+];
+
+/// One line of text as its shadows need it.
+struct ShadowedLine<'a> {
+    text: &'a str,
+    x: f32,
+    y: f32,
+    width: f32,
+    font_size: f32,
+    ascent: f32,
+    advances: &'a Option<Vec<f32>>,
+    faces: &'a Option<Vec<rustkit_text::GlyphFace>>,
+    run: &'a Option<std::sync::Arc<crate::GlyphRun>>,
+}
+
 impl DisplayList {
+    /// The shadows of a line, under it, the last one lowest (css-text-decor-4 §5). An underline
+    /// casts a shadow only where the shadow is not blurred.
+    fn push_text_shadows(
+        &mut self,
+        shadows: &[rustkit_css::TextShadow],
+        style: &rustkit_css::ComputedStyle,
+        line: &ShadowedLine<'_>,
+    ) {
+        let px = |l: &Length| match l {
+            Length::Px(px) => *px,
+            other => other.to_px(line.font_size, rustkit_css::root_font_px(), 0.0),
+        };
+        for shadow in shadows.iter().rev() {
+            let color = shadow.color.unwrap_or(style.color);
+            if color.a <= 0.0 {
+                continue;
+            }
+            let (x, y, blur) = (line.x + px(&shadow.offset_x), line.y + px(&shadow.offset_y), px(&shadow.blur));
+            if let (true, Some(run)) = (blur > 0.0, line.run) {
+                self.commands.push(DisplayCommand::BlurredText {
+                    run: run.clone(),
+                    x,
+                    y,
+                    ascent: line.ascent,
+                    color,
+                    blur,
+                    undilated: !style.text_dilated(),
+                });
+                continue;
+            }
+            // A line of several faces has no single run to blur: nine copies a deviation apart,
+            // weighted as a Gaussian's.
+            let spread = blur / 2.0;
+            let copies: &[(f32, f32, f32)] = if blur > 0.0 { &BLUR_TAPS } else { &[(0.0, 0.0, 1.0)] };
+            for &(dx, dy, weight) in copies {
+                self.commands.push(DisplayCommand::Text {
+                    text: line.text.to_string(),
+                    x: x + dx * spread,
+                    y: y + dy * spread,
+                    color: rustkit_css::Color { a: color.a * weight, ..color },
+                    font_size: line.font_size,
+                    font_family: style.font_family.clone(),
+                    font_weight: style.font_weight.0,
+                    font_style: match style.font_style {
+                        rustkit_css::FontStyle::Normal => 0,
+                        rustkit_css::FontStyle::Italic => 1,
+                        rustkit_css::FontStyle::Oblique => 2,
+                    },
+                    advances: line.advances.clone(),
+                    ascent: Some(line.ascent),
+                    run: line.run.clone(),
+                    faces: line.faces.clone(),
+                    undilated: !style.text_dilated(),
+                });
+            }
+        }
+    }
+
     /// Render text with decorations.
     pub(super) fn render_text(&mut self, layout_box: &LayoutBox) {
         if let BoxType::Text(ref raw_text) = layout_box.box_type {
@@ -25,7 +103,7 @@ impl DisplayList {
             let content_y = layout_box.dimensions.content.y;
             let text_width = layout_box.dimensions.content.width;
 
-            let slot = if self.ellipsis.is_none() {
+            let slot = if self.ellipsis.is_none() && style.text_shadows.is_none() {
                 self.retained_text.slot(layout_box, raw_text, font_size)
             } else {
                 None
@@ -265,6 +343,21 @@ impl DisplayList {
                     }
                     _ => (text, advances, faces, text_width, line_run),
                 };
+
+                if let Some(shadows) = style.text_shadows.as_deref() {
+                    let line = ShadowedLine {
+                        text: &text,
+                        x,
+                        y,
+                        width: text_width,
+                        font_size,
+                        ascent: seat_ascent,
+                        advances: &advances,
+                        faces: &faces,
+                        run: &line_run,
+                    };
+                    self.push_text_shadows(shadows, style, &line);
+                }
 
                 // Check if this is gradient text (background-clip: text with gradient and transparent fill)
                 let is_gradient_text = style.background_clip == rustkit_css::BackgroundClip::Text

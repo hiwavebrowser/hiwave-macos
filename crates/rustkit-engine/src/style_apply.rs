@@ -1003,6 +1003,13 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
             }
+            "text-shadow" => {
+                if value.eq_ignore_ascii_case("none") {
+                    style.text_shadows = None;
+                } else if let Some(list) = split_by_comma(value).into_iter().map(parse_text_shadow).collect::<Option<Vec<_>>>() {
+                    style.text_shadows = Some(list.into());
+                }
+            }
             "box-shadow" => {
                 // A declaration is the whole list (css-backgrounds-3 §7.1):
                 // `none` empties it, a comma list is that many shadows in
@@ -1771,6 +1778,7 @@ impl layout_ctx::LayoutCtx {
             // `initial` / `unset`: no shadow (an earlier declaration's list
             // stayed until R1 on #1290).
             "box-shadow" => style.box_shadows.clear(),
+            "text-shadow" => style.text_shadows = None,
             "transition" | "transition-property" => {
                 style.transitions.clear();
                 animations::sync_transition_scalars(style, false);

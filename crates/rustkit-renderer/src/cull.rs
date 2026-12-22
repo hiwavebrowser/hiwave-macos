@@ -73,6 +73,19 @@ pub(crate) fn paint_bounds(cmd: &DisplayCommand) -> Option<Rect> {
             reach = widths.iter().fold(0.0f32, |m, w| m.max(*w));
             *rect
         }
+        // As `Text` below, grown by what the blur reaches.
+        DisplayCommand::BlurredText { run, x, y, ascent, blur, .. } => {
+            let size = run.font_size.abs().max(1.0);
+            let (mut lo, mut hi, mut rise, mut drop) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for g in &run.glyphs {
+                lo += g.advance.min(0.0) + g.x_offset.min(0.0);
+                hi += g.advance.max(0.0) + g.x_offset.max(0.0);
+                rise = rise.min(g.y_offset);
+                drop = drop.max(g.y_offset);
+            }
+            reach = size + 1.5 * blur.abs() + 2.0;
+            Rect::new(x + lo, y + rise, hi - lo, ascent.abs().max(run.ascent.abs()) + drop - rise)
+        }
         DisplayCommand::Text {
             x,
             y,
@@ -262,6 +275,7 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
         // up, not here (`Renderer::order_flush_needed`).
         C::TextDecoration { .. } => (Batch::Image, paint_bounds(cmd)),
         C::Text { .. } => (Batch::ColorGlyph, paint_bounds(cmd)),
+        C::BlurredText { .. } => (Batch::Glyph, paint_bounds(cmd)),
         C::Image { content_box, .. } => (Batch::Glyph, Some(*content_box)),
         C::BackgroundImage { rect, .. } => (Batch::Glyph, Some(grown(rect, FRINGE))),
         C::BoxShadow {

@@ -201,6 +201,14 @@ impl Engine {
                     "advances": advances,
                     "ascent": ascent
                 }),
+                Cmd::BlurredText { run, x, y, color: c, blur, .. } => serde_json::json!({
+                    "op": "blurred_text",
+                    "glyphs": run.glyphs.len(),
+                    "x": x,
+                    "y": y,
+                    "color": color(c),
+                    "blur": blur
+                }),
                 Cmd::TextDecoration {
                     x,
                     y,

@@ -1,0 +1,144 @@
+{
+ "about": "text-shadow (css_text_shadow_tests.rs); `chrome` is what the pinned Chrome answers: node css_cases_log.mjs css_text_shadow_cases.json --write",
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "value none",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:none}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "none"
+  },
+  {
+   "name": "value 1px 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(9, 8, 7) 1px 1px 0px"
+  },
+  {
+   "name": "value 1px 1px red",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 1px red}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 1px 0px"
+  },
+  {
+   "name": "value red 1px 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:red 1px 1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 1px 0px"
+  },
+  {
+   "name": "value 1px 1px 2px rgba(0,0,0,.5), 0 0 1em blue",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 1px 2px rgba(0,0,0,.5), 0 0 1em blue}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgba(0, 0, 0, 0.5) 1px 1px 2px, rgb(0, 0, 255) 0px 0px 20px"
+  },
+  {
+   "name": "value 1em .5rem 2vw",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1em .5rem 2vw}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(9, 8, 7) 20px 8px 16px"
+  },
+  {
+   "name": "value 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value 1px 2px 3px 4px red",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 2px 3px 4px red}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value 1px 1px -2px red",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 1px -2px red}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value inset 1px 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:inset 1px 1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value 1px 1px red blue",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 1px red blue}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value currentcolor 1px 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:currentcolor 1px 1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(9, 8, 7) 1px 1px 0px"
+  },
+  {
+   "name": "value 0 0 2px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:0 0 2px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(9, 8, 7) 0px 0px 2px"
+  },
+  {
+   "name": "value calc(1px + 1px) 0 max(1px, 2px) #0f0",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:calc(1px + 1px) 0 max(1px, 2px) #0f0}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(0, 255, 0) 2px 0px 2px"
+  },
+  {
+   "name": "value red",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:red}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value 1px 1px,",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px 1px,}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value none, 1px 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:none, 1px 1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "value inherit",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:inherit}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "none"
+  },
+  {
+   "name": "value unset",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:unset}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "none"
+  },
+  {
+   "name": "value 1px red 1px",
+   "html": "<!doctype html><style>body{color:rgb(9, 8, 7)}#a{font-size:20px;text-shadow:1px 2px 3px red;text-shadow:1px red 1px}</style><div id=a>x</div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 1px 2px 3px"
+  },
+  {
+   "name": "inherit em",
+   "html": "<!doctype html><style>#p{font-size:20px;text-shadow:1em 0 red}#a{font-size:40px;color:blue}</style><div id=p><b id=a>x</b></div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(255, 0, 0) 20px 0px 0px"
+  },
+  {
+   "name": "inherit currentcolor",
+   "html": "<!doctype html><style>#p{font-size:20px;text-shadow:1px 0}#a{font-size:40px;color:blue}</style><div id=p><b id=a>x</b></div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "rgb(0, 0, 255) 1px 0px 0px"
+  },
+  {
+   "name": "inherit none",
+   "html": "<!doctype html><style>#p{font-size:20px;text-shadow:1px 0}#a{font-size:40px;color:blue;text-shadow:none}</style><div id=p><b id=a>x</b></div>",
+   "js": "getComputedStyle(document.getElementById('a')).textShadow",
+   "chrome": "none"
+  }
+ ]
+}

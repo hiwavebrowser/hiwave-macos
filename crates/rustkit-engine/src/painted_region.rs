@@ -140,6 +140,13 @@ fn surface_box(cmd: &DisplayCommand) -> Option<Rect> {
             };
             Rect::new(*x, *y, width, size * 1.4)
         }
+        C::BlurredText { run, x, y, color, .. } => {
+            if !visible(color.a) {
+                return None;
+            }
+            let width = run.glyphs.iter().map(|g| g.advance.max(0.0)).sum();
+            Rect::new(*x, *y, width, run.font_size.abs().max(1.0) * 1.4)
+        }
         C::GradientText { rect, .. } => *rect,
         C::TextDecoration { x, y, width, thickness, color, .. } => {
             visible(color.a).then(|| Rect::new(*x, *y, *width, thickness.abs().max(1.0)))?

@@ -5392,6 +5392,12 @@ mod logical_property_tests;
 // it, so `gap: 10px 20px` set neither (nested layout matrix,
 // `gap-two-value-shorthand-dropped`).
 #[cfg(test)]
+#[path = "tests/css_cases.rs"]
+mod css_cases;
+#[cfg(test)]
+#[path = "tests/css_text_shadow_tests.rs"]
+mod css_text_shadow_tests;
+#[cfg(test)]
 #[path = "tests/gap_shorthand_tests.rs"]
 mod gap_shorthand_tests;
 

@@ -759,6 +759,17 @@ pub struct BoxShadow {
     pub inset: bool,
 }
 
+/// One shadow of `text-shadow`. Lengths are pixels once the element's font size is known
+/// ([`ComputedStyle::resolve_text_shadows`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextShadow {
+    pub offset_x: Length,
+    pub offset_y: Length,
+    pub blur: Length,
+    /// `None` is `currentcolor`, of the element that paints it.
+    pub color: Option<Color>,
+}
+
 impl BoxShadow {
     /// Create a new box shadow with default values.
     pub fn new() -> Self {
@@ -3442,6 +3453,8 @@ pub struct ComputedStyle {
     pub font_stretch: FontStretch,
     pub letter_spacing: Length,
     pub word_spacing: Length,
+    /// `text-shadow`, the first on top; `None` is `none`. Inherited.
+    pub text_shadows: Option<std::sync::Arc<[TextShadow]>>,
     pub text_indent: Length,
     pub text_decoration_line: TextDecorationLine,
     pub text_decoration_color: Option<Color>,
@@ -3916,6 +3929,31 @@ impl ComputedStyle {
             && self.writing_mode == WritingMode::HorizontalTb
     }
 
+    /// Turn this element's own `text-shadow` lengths into the pixels its children inherit.
+    pub fn resolve_text_shadows(&mut self, viewport: (f32, f32)) {
+        let is_px = |s: &TextShadow| [&s.offset_x, &s.offset_y, &s.blur].iter().all(|l| matches!(l, Length::Px(_)));
+        let Some(shadows) = self.text_shadows.as_deref().filter(|s| !s.iter().all(is_px)) else { return };
+        let font = match self.font_size {
+            Length::Px(px) => px,
+            _ => 16.0,
+        };
+        let px = |l: &Length| Length::Px(l.to_px_with_viewport(font, root_font_px(), 0.0, viewport.0, viewport.1));
+        self.text_shadows = Some(
+            shadows
+                .iter()
+                .map(|s| TextShadow {
+                    offset_x: px(&s.offset_x),
+                    offset_y: px(&s.offset_y),
+                    blur: match px(&s.blur) {
+                        Length::Px(b) => Length::Px(b.max(0.0)),
+                        other => other,
+                    },
+                    color: s.color,
+                })
+                .collect(),
+        );
+    }
+
     pub fn inherit_from(parent: &ComputedStyle) -> Self {
         Self {
             // Inherited properties
@@ -3933,6 +3971,7 @@ impl ComputedStyle {
             text_align: parent.text_align,
             letter_spacing: parent.letter_spacing.clone(),
             word_spacing: parent.word_spacing.clone(),
+            text_shadows: parent.text_shadows.clone(),
             text_indent: parent.text_indent.clone(),
             text_transform: parent.text_transform,
             white_space: parent.white_space,

@@ -303,6 +303,7 @@ impl Engine {
         style.text_align = from.text_align;
         style.letter_spacing = from.letter_spacing;
         style.word_spacing = from.word_spacing;
+        style.text_shadows = from.text_shadows;
         style.text_indent = from.text_indent;
         style.text_transform = from.text_transform;
         style.white_space = from.white_space;

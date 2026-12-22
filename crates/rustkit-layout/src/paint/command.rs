@@ -256,6 +256,18 @@ pub enum DisplayCommand {
         /// (`ComputedStyle::text_dilated`).
         undilated: bool,
     },
+    /// A blurred `text-shadow` of one line: the coverage of `run`, seated as the `Text` it is under
+    /// and moved by the shadow's offsets, under a Gaussian of standard deviation `blur / 2`.
+    BlurredText {
+        run: std::sync::Arc<crate::GlyphRun>,
+        x: f32,
+        y: f32,
+        ascent: f32,
+        color: Color,
+        blur: f32,
+        /// As on `Text`.
+        undilated: bool,
+    },
     /// Draw text decoration line (underline, strikethrough, overline).
     TextDecoration {
         x: f32,
@@ -960,6 +972,7 @@ pub fn tint_mask_commands(commands: &mut [DisplayCommand], color: Color) {
             DisplayCommand::SolidColor(c, _)
             | DisplayCommand::RoundedRect { color: c, .. }
             | DisplayCommand::Text { color: c, .. }
+            | DisplayCommand::BlurredText { color: c, .. }
             | DisplayCommand::FillRect { color: c, .. }
             | DisplayCommand::StrokeRect { color: c, .. }
             | DisplayCommand::FillCircle { color: c, .. }

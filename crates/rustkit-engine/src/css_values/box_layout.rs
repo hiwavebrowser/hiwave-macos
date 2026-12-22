@@ -945,6 +945,7 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "text-transform"
             | "letter-spacing"
             | "word-spacing"
+            | "text-shadow"
             | "white-space"
             | "visibility"
             | "pointer-events"
@@ -1049,6 +1050,42 @@ pub(crate) fn parse_corner_radius(value: &str) -> Option<rustkit_css::CornerRadi
     Some(rustkit_css::CornerRadius {
         horizontal,
         vertical,
+    })
+}
+
+/// One `text-shadow` (css-text-decor-4 §5): two or three lengths in a row, the blur not negative,
+/// and a colour before or after them.
+pub(crate) fn parse_text_shadow(value: &str) -> Option<rustkit_css::TextShadow> {
+    let tokens = split_top_level_whitespace(value.trim());
+    let mut lengths: Vec<rustkit_css::Length> = Vec::new();
+    let mut color: Option<Option<rustkit_css::Color>> = None;
+    let mut ended = false;
+    for token in tokens {
+        let is_length = token.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))
+            || ["calc(", "min(", "max(", "clamp("].iter().any(|f| token.to_ascii_lowercase().starts_with(f));
+        if is_length {
+            if ended || lengths.len() == 3 {
+                return None;
+            }
+            lengths.push(parse_length(token)?);
+            continue;
+        }
+        ended = !lengths.is_empty();
+        if color.is_some() {
+            return None;
+        }
+        color = Some(if token.eq_ignore_ascii_case("currentcolor") { None } else { Some(parse_color(token)?) });
+    }
+    let negative = |l: &rustkit_css::Length| matches!(l, rustkit_css::Length::Px(p) | rustkit_css::Length::Em(p) | rustkit_css::Length::Rem(p) if *p < 0.0);
+    if lengths.len() < 2 || lengths.get(2).is_some_and(negative) {
+        return None;
+    }
+    let mut lengths = lengths.into_iter();
+    Some(rustkit_css::TextShadow {
+        offset_x: lengths.next()?,
+        offset_y: lengths.next()?,
+        blur: lengths.next().unwrap_or(rustkit_css::Length::Px(0.0)),
+        color: color.flatten(),
     })
 }
 

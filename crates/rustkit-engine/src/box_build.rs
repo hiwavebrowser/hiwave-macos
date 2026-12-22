@@ -1638,6 +1638,7 @@ impl layout_ctx::LayoutCtx {
                         s.text_decoration_color = parent.text_decoration_color;
                         s.letter_spacing = parent.letter_spacing.clone();
                         s.word_spacing = parent.word_spacing.clone();
+                        s.text_shadows = parent.text_shadows.clone();
                         s.text_transform = parent.text_transform;
                         // Wrapping behavior is inherited; without these a
                         // nowrap/pre parent's text still wrapped (shelf bug).
@@ -2073,6 +2074,7 @@ impl layout_ctx::LayoutCtx {
             pseudo_style.line_height = parent.line_height;
             pseudo_style.letter_spacing = parent.letter_spacing.clone();
             pseudo_style.word_spacing = parent.word_spacing.clone();
+            pseudo_style.text_shadows = parent.text_shadows.clone();
             pseudo_style.text_align = parent.text_align;
             pseudo_style.white_space = parent.white_space;
             pseudo_style.word_break = parent.word_break;
@@ -2189,6 +2191,7 @@ impl layout_ctx::LayoutCtx {
         };
         // TX2, as for an element.
         pseudo_style.apply_fixed_font_default(parent);
+        pseudo_style.resolve_text_shadows(self.building_viewport().unwrap_or((0.0, 0.0)));
 
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);

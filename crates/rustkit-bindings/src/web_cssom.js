@@ -611,7 +611,7 @@
      'justify-self left letter-spacing line-break line-height margin margin-bottom margin-left margin-right margin-top ' +
      'max-height max-width min-height min-width object-fit opacity order overflow overflow-wrap overflow-x overflow-y ' +
      'padding padding-bottom padding-left padding-right padding-top position right rotate row-gap scale text-align ' +
-     'text-decoration text-decoration-color text-decoration-line text-decoration-style text-overflow text-transform top ' +
+     'text-decoration text-decoration-color text-decoration-line text-decoration-style text-overflow text-shadow text-transform top ' +
      'transform transform-origin transition transition-delay transition-duration transition-property ' +
      'transition-timing-function translate vertical-align visibility white-space width word-break word-spacing ' +
      'word-wrap z-index').split(' ').forEach(function (p) { PROPS[p] = true; });
