@@ -98,7 +98,8 @@ const PAGE_BYTES: usize = 256 << 10;
 const POISON: u64 = 0xDEAD_BEEF_DEAD_BEEF;
 
 /// Header bits: forwarded (the rest is the new address), then "survived one scavenge", then "in the remembered
-/// set", then "marked", which is set only while a collection runs. `old.rs` has one more. The kind is bits 16 to 31 and the slot count bits 32 to 63.
+/// set", then "marked", which is set only while a collection runs. `old.rs` has one more. The kind is bits 16 to 31
+/// and the slot count bits 32 to 63.
 const FORWARDED: u64 = 1;
 const AGED: u64 = 1 << 1;
 const REMEMBERED: u64 = 1 << 2;

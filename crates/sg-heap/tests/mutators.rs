@@ -45,7 +45,6 @@ fn measure(name: &str, config: Config, program: fn(&Scope<W>)) -> Counters {
         bytes_promoted,
         bytes_traced,
         bytes_swept,
-        ..GcCounters::default()
     };
     let record = BenchRecord {
         schema: SCHEMA,
