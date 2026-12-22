@@ -1301,10 +1301,8 @@ fn request_inner(db: &Database, op: &str, args: &Value, mode: Mode, scope: &BTre
                 let refused = err("QuotaExceededError", "The site's storage quota is used up.");
                 return if db.undo().is_ok() { Ok(refused) } else { Err(refused) };
             }
-            match db.release() {
-                Ok(()) => Ok(answer),
-                Err(e) => Ok(storage_err(e)),
-            }
+            // A request whose changes cannot be released is not undone either: lose the transaction.
+            db.release().map(|()| answer).map_err(storage_err)
         }
     }
 }
