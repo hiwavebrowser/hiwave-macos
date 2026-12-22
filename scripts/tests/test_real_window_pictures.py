@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "real_window"))
 import agree  # noqa: E402
 import pictures  # noqa: E402
+import tour  # noqa: E402
 
 try:
     import numpy  # noqa: F401
@@ -116,6 +117,28 @@ class Compare(unittest.TestCase):
     def test_only_worse_than_accepted_fails(self):
         _, r = self.found(photo=False)
         self.assertEqual(pictures.worse(r, {k: r[k] for k in pictures.MARGIN}), [])
+
+
+class Known(unittest.TestCase):
+    def run_of(self, **v):
+        return dict({m: 0.0 for m in pictures.MARGIN}, says={}, **{}) | v
+
+    def test_learning_takes_the_worst_run_and_how_far_they_lie_apart(self):
+        got = tour.learn([{"a/rest": self.run_of(missing=20.0)}, {"a/rest": self.run_of(missing=26.0)}])["a/rest"]
+        self.assertEqual((got["accepted"]["missing"], got["spread"]["missing"]), (26.0, 6.0))
+
+    def test_a_known_difference_passes_only_with_a_reason_and_an_owner_and_a_new_one_fails(self):
+        known = {"accepted": self.run_of(missing=26.0), "spread": {"missing": 6.0}}
+        known["accepted"].pop("says")
+        self.assertTrue(tour.verdict("a/rest", self.run_of(missing=26.0), known))
+        known.update(why="the picture is not drawn", owner="site defects")
+        self.assertEqual(tour.verdict("a/rest", self.run_of(missing=30.0), known), [])
+        self.assertTrue(tour.verdict("a/rest", self.run_of(missing=45.0), known))
+        self.assertTrue(tour.verdict("a/rest", self.run_of(missing=26.0, empty=20.0), known))
+
+    def test_a_step_ours_cannot_do_fails_until_it_is_known(self):
+        self.assertTrue(tour.verdict("a/menu", None, None))
+        self.assertEqual(tour.verdict("a/menu", None, {"done": False, "why": "no zoom", "owner": "zoom"}), [])
 
 
 class Flash(unittest.TestCase):

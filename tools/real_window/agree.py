@@ -115,7 +115,7 @@ class Pages:
                     if name in PAGES:
                         time.sleep(int(q.get("wait", 0)) / 1000)
                         body, ctype = page_html(name, q).encode(), "text/html"
-                    elif re.fullmatch(r"tour_[a-z]+", name):
+                    elif re.fullmatch(r"tour_[a-z]+|scheme", name):
                         body, ctype = (HERE / "pages" / (name + ".html")).read_bytes(), "text/html; charset=utf-8"
                     elif name in ("tick", "started"):
                         body, ctype = b"ok", "text/plain"
@@ -281,7 +281,8 @@ class Chrome(driver.App):
                 "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
                 "--disable-extensions", "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--no-pings",
                 "--disable-features=Translate,OptimizationHints,MediaRouter,AutofillServerCommunication",
-                "--window-size=1280,832", "--window-position=200,80"]
+                # Light, whatever the machine's setting: HiWave answers prefers-color-scheme with light.
+                "--blink-settings=preferredColorScheme=1", "--window-size=1280,832", "--window-position=200,80"]
         argv += ["--proxy-server=" + self.env["PROXY"], "--ignore-certificate-errors",
                  "--proxy-bypass-list=<-loopback>", "--disable-quic",
                  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] if self.env.get("PROXY") else []

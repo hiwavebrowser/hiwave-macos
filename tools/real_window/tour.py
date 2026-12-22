@@ -1,7 +1,7 @@
 """A person's tour of recorded pages in the real app window, each step held against Chrome 148's picture of the same step.
 
     tour.py take --app <hiwave | Chrome binary> --hars DIR --out DIR [--pages wikipedia,...]
-    tour.py judge --ours DIR --chrome DIR --accepted tour_accepted.json [--accept]
+    tour.py judge --ours DIR --chrome DIR --accepted tour_accepted.json [--learn]
 
 `take` replays a recording offline (tools/replay/server.py; a request it does not hold is answered 404, never sent on),
 drives the window with hwdrive as a person does and keeps one picture of the page area per step, plus the pictures taken
@@ -111,6 +111,11 @@ class Tour(agree.Agree):
             self.size = (win["w"] + VIEW[0] - box[2], win["h"] + VIEW[1] - box[3])
             self.hw("resize", self.app.proc.pid, *self.size)
             time.sleep(1.2)
+        self.close_page()
+        area, self.area = self.area, None
+        if self.open_url(c, self.pages.url("scheme"), {"HIWAVE_TEST_SIDEBAR": "closed"}):
+            self.expect(c, "it asks for light pages", self.now_shows(c) == "bravo", self.now_shows(c))
+        self.area = area
         ok = self.expect(c, "the page area is %dx%d" % VIEW, (box[2], box[3]) == VIEW, str(box))
         self.close_page()
         return ok
@@ -263,31 +268,71 @@ def take(a) -> int:
     return rc
 
 
-def judge(a) -> int:
+def measure(ours: pathlib.Path, chrome: pathlib.Path) -> dict:
+    """{step: compare()'s result, or None where ours could not do a step Chrome did}; writes the marked pictures."""
     from PIL import Image
-    ours, chrome, acc = pathlib.Path(a.ours), pathlib.Path(a.chrome), pathlib.Path(a.accepted)
     mine, theirs = (json.loads((d / "tour.json").read_text()) for d in (ours, chrome))
-    accepted, table, red = json.loads(acc.read_text()) if acc.exists() else {}, {}, 0
+    out = {}
     for k, c in theirs.items():
         m = mine.get(k)
+        if not c["done"]:
+            continue
         if m is None or not m["done"]:
-            if c["done"]:
-                red += 1
-                print("FAIL %s: the step could not be done in ours (Chrome did it)" % k)
+            out[k] = None
             continue
         po, pc = Image.open(ours / m["picture"]), Image.open(chrome / c["picture"])
-        r = pictures.compare(po, pc, m["words"], c["words"])
-        table[k] = {x: r[x] for x in pictures.MARGIN}
-        bad = pictures.worse(r, accepted.get(k))
-        print("%s %-20s %s" % ("FAIL" if bad else "ok  ", k, "  ".join("%s %.1f" % (x, r[x]) for x in pictures.MARGIN)))
+        out[k] = pictures.compare(po, pc, m["words"], c["words"])
+        pictures.diff_picture(po, pc, out[k]["marks"], ours / ("%s.diff.png" % k.replace("/", ".")))
+    return out
+
+
+def learn(runs: list) -> dict:
+    """What is normal, from several runs of ONE build: per step the worst value and how far the runs lay apart."""
+    out = {}
+    for k in runs[0]:
+        rs = [r.get(k) for r in runs]
+        if any(r is None for r in rs):
+            out[k] = {"done": False}
+            continue
+        out[k] = {"accepted": {m: max(r[m] for r in rs) for m in pictures.MARGIN},
+                  "spread": {m: round(max(r[m] for r in rs) - min(r[m] for r in rs), 1) for m in pictures.MARGIN}}
+    return out
+
+
+def verdict(k: str, now: dict | None, known: dict | None) -> list:
+    """Why step k fails; [] when it is no worse than known. A known difference needs a reason and an owner."""
+    known = known or {}
+    if now is None:
+        why = [] if known.get("done") is False else ["the step could not be done in ours; Chrome did it"]
+    else:
+        spread = known.get("spread", {})
+        margin = {m: max(v, 2 * spread.get(m, 0)) for m, v in pictures.MARGIN.items()}
+        why = pictures.worse(now, known.get("accepted"), margin)
+    differs = known.get("done") is False or any(v > pictures.MARGIN[m] for m, v in known.get("accepted", {}).items())
+    if differs and not (known.get("why") and known.get("owner")):
+        why.append("its known difference has no reason or no owner in tour_accepted.json")
+    return why
+
+
+def judge(a) -> int:
+    runs = [measure(pathlib.Path(o), pathlib.Path(a.chrome)) for o in a.ours.split(",")]
+    acc = pathlib.Path(a.accepted)
+    known = json.loads(acc.read_text()) if acc.exists() else {}
+    if a.learn:
+        new = learn(runs)
+        for k, v in new.items():        # reasons and owners written by hand stay
+            v.update({x: known[k][x] for x in ("why", "owner") if x in known.get(k, {})})
+        acc.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
+        print("learned %d steps from %d runs -> %s" % (len(new), len(runs), acc))
+        return 0
+    red = 0
+    for k, now in runs[0].items():
+        bad = verdict(k, now, known.get(k))
+        red += bool(bad)
+        print("%s %-20s %s" % ("FAIL" if bad else "ok  ", k, "  ".join("%s %.1f" % (x, now[x]) for x in pictures.MARGIN) if now else ""))
         for b in bad:
             print("       %s" % b)
-        if bad:
-            red += 1
-        pictures.diff_picture(po, pc, r["marks"], ours / ("%s.diff.png" % k.replace("/", ".")))
-    if a.accept:
-        acc.write_text(json.dumps(table, indent=1, sort_keys=True) + "\n")
-    print("%d of %d steps worse than accepted" % (red, len(theirs)))
+    print("%d of %d steps fail" % (red, len(runs[0])))
     return 1 if red else 0
 
 
@@ -304,7 +349,7 @@ def main():
     j.add_argument("--ours", required=True)
     j.add_argument("--chrome", required=True)
     j.add_argument("--accepted", default=str(HERE / "tour_accepted.json"))
-    j.add_argument("--accept", action="store_true")
+    j.add_argument("--learn", action="store_true", help="write --accepted from the runs in --ours (comma-separated, one build)")
     a = ap.parse_args()
     return take(a) if a.cmd == "take" else judge(a)
 
