@@ -735,7 +735,8 @@ impl DecodedPixels {
     }
 }
 
-/// The most pixels an image may have, whatever its shape and format: CHROME_NOTE
+/// The most pixels an image may have, whatever its shape and format. Measured in Chrome 148 with PNGs:
+/// it loads up to 2^29 - 1 pixels, any side length, but `decode()` already refuses one of this size.
 pub const MAX_IMAGE_PIXELS: u64 = 16_384 * 16_384;
 
 /// The bytes a `width` x `height` RGBA buffer takes: the one size check every image goes through
