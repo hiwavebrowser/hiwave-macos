@@ -36,8 +36,8 @@ on both sides is `both_errors`, not a difference. Reported stdout longer than
 `--unsupported-exit N`: a program that makes either shell exit with status N is
 counted as `unsupported` and is not compared. `sg-shell --engine sg` exits 3 for
 a program that needs something the engine does not have yet, so
-`--left sg-shell --right sg-shell --engine sg --unsupported-exit 3` compares what
-both can run. It never hides a wrong answer.
+`--left sg-shell --right env SG_ENGINE=sg sg-shell --unsupported-exit 3` compares
+what both can run. It never hides a wrong answer.
 
 Exit 0 only when every program ran on both shells and agreed. Exit 1 when any
 difference was reported. Exit 2 when no program was compared, or when
