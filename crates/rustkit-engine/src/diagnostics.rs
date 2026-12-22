@@ -1439,22 +1439,12 @@ fn selector_is_balanced(sel: &str) -> bool {
 impl Engine {
     fn diagnostics_page(&self, view: &ViewState, opts: &DiagnosticsOptions) -> PageInfo {
         let mut unavailable = BTreeMap::new();
-        let viewport = match view.headless_bounds {
-            Some(b) => (b.width, b.height),
-            None => self
-                .presenter
-                .as_ref()
-                .and_then(|presenter| presenter.surface_size(view.viewhost_id).ok())
-                .unwrap_or((0, 0)),
-        };
+        let viewport = self.report_viewport(view);
         let commit = option_env!("HIWAVE_BUILD_COMMIT").map(str::to_string);
         if commit.is_none() {
             unavailable.insert("engine.commit".into(), "HIWAVE_BUILD_COMMIT was not set at compile time".into());
         }
-        let device_scale = view.headless_bounds.map(|_| 1.0);
-        if device_scale.is_none() {
-            unavailable.insert("device_scale".into(), "the engine lays out in CSS px and does not track the window's backing scale".into());
-        }
+        let device_scale = Some(view.device_scale());
         PageInfo {
             url: view.url.as_ref().map(|u| report_url(u, opts.include_url_query)),
             engine: EngineBuild { version: env!("CARGO_PKG_VERSION").to_string(), commit },

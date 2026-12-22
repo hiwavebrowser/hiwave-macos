@@ -759,7 +759,7 @@ impl Engine {
             };
             // The frame's own page state, offscreen, at its viewport.
             let bounds = Bounds { x: 0, y: 0, width: width.round().max(1.0) as u32, height: height.round().max(1.0) as u32 };
-            let zoom = self.view_zoom(id);
+            let scale = self.views.get(&id).map_or((1.0, 1.0), |view| (view.zoom, view.backing));
             let Ok(fid) = self.insert_offscreen_view(bounds) else {
                 if let Some(parent) = parent_of(self, id) {
                     parent.drop_child(child);
@@ -796,7 +796,7 @@ impl Engine {
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();
                 frame.announced_viewport = Some((bounds.width, bounds.height));
-                (frame.zoom, frame.bounds_are_css) = (zoom, true);
+                ((frame.zoom, frame.backing), frame.bounds_are_css) = (scale, true);
                 // Not yet scanned for its markup frames: the first turn of
                 // this view scans (`drive_frames` scans when the two differ),
                 // so a frame's own `<iframe>` in its markup is requested.

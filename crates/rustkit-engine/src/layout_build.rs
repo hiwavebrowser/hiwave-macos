@@ -1104,6 +1104,7 @@ impl layout_ctx::LayoutCtx {
         let mut inc_key = incremental_layout::Key {
             bounds,
             cb_width,
+            scale: rustkit_css::device_scale::key(),
             fonts: rustkit_layout::webfonts::generation(),
             root_font: rustkit_css::root_font_px().to_bits(),
         };

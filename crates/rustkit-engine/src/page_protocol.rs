@@ -86,7 +86,7 @@ pub enum PageCmd {
     Input(PageInput),
     Resize {
         bounds: Bounds,
-        /// Reserved for the content thread. The engine sizes from `bounds`.
+        /// Device px per point of the display the view is on.
         scale: f64,
         reply: oneshot::Sender<Result<(), String>>,
     },
@@ -797,9 +797,10 @@ impl EndpointSide {
                 let _ = reply.send(result);
             }
             PageCmd::Input(input) => self.apply_input(engine, input),
-            PageCmd::Resize { bounds, reply, .. } => {
+            PageCmd::Resize { bounds, scale, reply } => {
                 let result = engine
-                    .set_view_bounds(self.view, bounds)
+                    .set_view_backing(self.view, scale as f32)
+                    .and_then(|_| engine.set_view_bounds(self.view, bounds))
                     .map_err(|e| e.to_string());
                 let _ = reply.send(result);
             }

@@ -1088,6 +1088,25 @@ pub fn set_raw_view_transparent(view: isize, transparent: bool) {
     }
 }
 
+/// Device px per point of the display the view's window is on now (2 on a Retina display); `None`
+/// for a view in no window. Main thread.
+#[cfg(target_os = "macos")]
+pub fn raw_view_backing_scale(raw: isize) -> Option<f64> {
+    if raw == 0 {
+        return None;
+    }
+    // SAFETY: `raw` is a live `RustKitContentView` the caller owns, asked on the main thread; `window`
+    // may be nil, and a nil window is not asked for its scale.
+    unsafe {
+        let window: id = msg_send![raw as id, window];
+        if window == nil {
+            return None;
+        }
+        let scale: f64 = msg_send![window, backingScaleFactor];
+        Some(scale)
+    }
+}
+
 /// `RustKitContentView`s made transparent (CH3.A3c): their region is a hit
 /// region only.
 #[cfg(target_os = "macos")]

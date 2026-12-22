@@ -69,15 +69,18 @@ pub struct FrameCommit {
     pub root_scrollbar: Option<Arc<[rustkit_layout::DisplayCommand]>>,
     /// Routing and acknowledgements for window-thread trackpad scrolling.
     pub wheel: crate::WheelFrame,
-    /// The page zoom the frame was scaled by. The list, the offsets and the wheel regions are in
-    /// the window's px already; the renderer sizes bitmaps and fixed-size marks with this.
+    /// The page zoom: points per CSS px. The list is in CSS px; the offsets and the wheel regions
+    /// are in points, like the window's input.
     pub zoom: f32,
-    /// The scroll offset the frame is drawn at, in the window's pixels.
+    /// Device px per point the page was laid out for. The surface follows the newest frame, so a
+    /// window moved to another display changes when its page has.
+    pub backing: f32,
+    /// The scroll offset the frame is drawn at, in points.
     pub scroll_offset: (f32, f32),
     /// The largest offset the page allows (`ViewState::max_scroll_offset`),
     /// so a presenter-side scroll (M4b) can clamp without asking the page.
     pub max_scroll_offset: (f32, f32),
-    /// The viewport the list was laid out for, in the window's pixels (0 x 0 before
+    /// The viewport the list was laid out for, in points (0 x 0 before
     /// the first layout).
     pub laid_out_for: (u32, u32),
     /// Every input the page took since its last commit (moves sampled:
@@ -472,7 +475,10 @@ impl Presenter {
         viewhost_id: ViewId,
         is_headless: bool,
         bounds: Bounds,
+        backing: f32,
     ) -> Result<(), EngineError> {
+        let device = |points: u32| (points as f32 * backing).round() as u32;
+        let (width, height) = (device(bounds.width), device(bounds.height));
         if is_headless {
             // Headless view: recreate headless texture with new size
             // First destroy old texture
@@ -480,7 +486,7 @@ impl Presenter {
 
             // Create new texture with new size
             self.compositor
-                .create_headless_texture(viewhost_id, bounds.width, bounds.height)
+                .create_headless_texture(viewhost_id, width, height)
                 .map_err(|e| EngineError::RenderError(e.to_string()))?;
         } else {
             // Regular view: resize viewhost and surface
@@ -489,7 +495,7 @@ impl Presenter {
                 .map_err(|e| EngineError::ViewError(e.to_string()))?;
 
             self.compositor
-                .resize_surface(viewhost_id, bounds.width, bounds.height)
+                .resize_surface(viewhost_id, width, height)
                 .map_err(|e| EngineError::RenderError(e.to_string()))?;
         }
         Ok(())
@@ -658,6 +664,7 @@ impl Presenter {
             root_scrollbar: None,
             wheel: Default::default(),
             zoom: 1.0,
+            backing: 1.0,
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: (0, 0),
@@ -679,6 +686,8 @@ impl Presenter {
         let display_list = commit.list.as_ref();
         let generation = commit.generation;
         let scroll_offset = commit.scroll_offset;
+        // The renderer scrolls a list in the list's own CSS px.
+        let css_scroll = (scroll_offset.0 / commit.zoom, scroll_offset.1 / commit.zoom);
         let overlay = commit.root_scrollbar.as_deref().unwrap_or_default();
         let cmd_count = display_list.map(|dl| dl.commands.len()).unwrap_or(0) + overlay.len();
 
@@ -700,7 +709,7 @@ impl Presenter {
 
         if let Some(renderer) = &mut self.renderer {
             renderer.set_viewport_size(surface_width, surface_height);
-            renderer.set_zoom(commit.zoom);
+            renderer.set_scale(commit.zoom * commit.backing);
         }
 
         // What this frame is drawn from, kept when it has been presented.
@@ -765,7 +774,7 @@ impl Presenter {
             {
                 let _execute_span = tracing::info_span!("renderer_execute", cmd_count).entered();
                 if let Some(renderer) = &mut self.renderer {
-                    Self::execute(renderer, display_list, overlay, scroll_offset, &texture_view, canvas, transparent)?;
+                    Self::execute(renderer, display_list, overlay, css_scroll, &texture_view, canvas, transparent)?;
                 } else {
                     // Fallback to compositor solid color (shouldn't normally happen)
                     drop(output); // Release the texture
@@ -1048,7 +1057,7 @@ impl Presenter {
         &mut self,
         viewhost_id: ViewId,
         display_list: Option<&DisplayList>,
-        zoom: f32,
+        scale: f32,
         path: &str,
     ) -> Result<(), EngineError> {
         // Get surface size
@@ -1068,7 +1077,7 @@ impl Presenter {
             (Some(display_list), Some(renderer)) => {
                 // Update viewport size for correct coordinate transforms
                 renderer.set_viewport_size(width, height);
-                renderer.set_zoom(zoom);
+                renderer.set_scale(scale);
 
                 // Capture with actual display list rendering
                 self.compositor
@@ -1185,6 +1194,8 @@ pub struct WindowSurface {
     id: super::EngineViewId,
     shown: Option<ShownFrame>,
     drawn: Option<PresentedFrame>,
+    /// Device px per point of the surface now (`FrameCommit::backing`).
+    backing: f32,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1202,6 +1213,7 @@ impl WindowSurface {
             id: super::EngineViewId::new(),
             shown: None,
             drawn: None,
+            backing: 1.0,
         })
     }
 
@@ -1221,7 +1233,7 @@ impl WindowSurface {
     /// layout does not cover.
     pub fn resize(&mut self, bounds: Bounds) -> Result<(), EngineError> {
         self.shown = None;
-        self.presenter.apply_bounds(self.viewhost_id, false, bounds)
+        self.presenter.apply_bounds(self.viewhost_id, false, bounds, self.backing)
     }
 
     pub fn grab_keyboard(&self) {
@@ -1246,6 +1258,11 @@ impl WindowSurface {
     /// counted as `no_frame` when it draws nothing; either way the caller
     /// should not hand the same inputs in again (`FrameCommit::take_inputs`).
     pub fn present_commit(&mut self, commit: &FrameCommit, images: &ImageManager) -> Result<(), EngineError> {
+        if commit.list.is_some() && commit.backing != self.backing {
+            self.backing = commit.backing;
+            let bounds = self.presenter.host_bounds(self.viewhost_id)?;
+            self.resize(bounds)?;
+        }
         if present_choice(self.shown, commit) != PresentChoice::Draw {
             self.presenter.note_unpresented(commit);
             return Ok(());
@@ -1317,6 +1334,7 @@ mod present_choice_tests {
             root_scrollbar: None,
             wheel: Default::default(),
             zoom: 1.0,
+            backing: 1.0,
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: if laid_out { (800, 600) } else { (0, 0) },

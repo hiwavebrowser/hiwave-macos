@@ -127,8 +127,9 @@ pub struct RustKitView {
     /// documents it loads with `load_html_internal` get the app bridge.
     /// A content view never does.
     app_owned: Cell<bool>,
-    /// Current zoom level.
-    zoom_level: RefCell<f64>,
+    /// Device px per point the page was last told of, and the bounds it was given with.
+    backing: Cell<f64>,
+    placed: Cell<Option<Bounds>>,
     /// What the page was last told about being shown ([`Self::set_page_visible`]).
     visible: RefCell<bool>,
     /// Loading state.
@@ -709,15 +710,10 @@ impl RustKitView {
             )
         };
 
-        Ok(Self::from_parts(
-            handle,
-            endpoint,
-            content,
-            surface,
-            view_id,
-            counter_clone,
-            host_view,
-        ))
+        let view = Self::from_parts(handle, endpoint, content, surface, view_id, counter_clone, host_view);
+        // The first document is laid out at the display's scale, not laid out twice.
+        view.set_bounds_internal(bounds)?;
+        Ok(view)
     }
 
     /// A flag-off content view with no window (tests).
@@ -805,7 +801,8 @@ impl RustKitView {
             internal_reads: RefCell::new(Vec::new()),
             dialog: RefCell::new(None),
             app_owned: Cell::new(false),
-            zoom_level: RefCell::new(1.0),
+            backing: Cell::new(1.0),
+            placed: Cell::new(None),
             visible: RefCell::new(true),
             loading: RefCell::new(false),
             page_focused: std::cell::Cell::new(false),
@@ -942,6 +939,7 @@ impl RustKitView {
         if !self.is_open() {
             return None;
         }
+        self.follow_display();
         if self.content.is_some() {
             // The content thread pumps itself. This thread only reads what
             // the page has already published.
@@ -1641,7 +1639,9 @@ impl RustKitView {
         if !self.is_open() {
             return Ok(());
         }
-        let scale = *self.zoom_level.borrow();
+        let scale = self.live_backing();
+        self.backing.set(scale);
+        self.placed.set(Some(bounds));
         if let Some(thread) = &self.content {
             if let Some(surface) = &self.surface {
                 surface
@@ -1671,6 +1671,29 @@ impl RustKitView {
             None => Err(hiwave_core::HiWaveError::WebView(
                 "page did not answer Resize".to_string(),
             )),
+        }
+    }
+
+    /// Device px per point of the display this view's window is on.
+    fn live_backing(&self) -> f64 {
+        #[cfg(feature = "test-hooks")]
+        if let Some(scale) = std::env::var("HIWAVE_TEST_BACKING").ok().and_then(|v| v.parse().ok()) {
+            return scale;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(scale) = rustkit_viewhost::raw_view_backing_scale(self.host_view) {
+            return scale;
+        }
+        self.backing.get()
+    }
+
+    /// The window moved to a display of another scale: the page is laid out and drawn for it.
+    fn follow_display(&self) {
+        if self.live_backing() != self.backing.get() {
+            if let Some(bounds) = self.placed.get() {
+                info!(scale = self.live_backing(), "display scale changed");
+                let _ = self.set_bounds_internal(bounds);
+            }
         }
     }
 

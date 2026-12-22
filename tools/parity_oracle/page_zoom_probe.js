@@ -18,7 +18,7 @@
   const range = document.createRange();
   const para = document.getElementById('para');
   let lines = null;
-  if (para) { range.selectNodeContents(para); lines = [...range.getClientRects()].map((b) => [b.y, b.width, b.height]); }
+  if (para) { range.selectNodeContents(para); lines = Array.from(range.getClientRects()).map((b) => [b.y, b.width, b.height]); }
   // The width the media queries see, to 1/100 px.
   let lo = w - 2, hi = w + 2;
   for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (mq(`(min-width:${mid}px)`)) lo = mid; else hi = mid; }

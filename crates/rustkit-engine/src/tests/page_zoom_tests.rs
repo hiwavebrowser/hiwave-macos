@@ -103,7 +103,7 @@ fn a_zoomed_page_is_laid_out_in_a_smaller_viewport_and_drawn_larger() {
 fn a_fractional_viewport_reaches_the_edges() {
     let (mut engine, view, _server, _rt) = load(PAGE);
     engine.set_view_zoom(view, 1.1).unwrap();
-    assert_eq!(read(&mut engine, view, "[innerWidth,innerHeight]"), "1090,545");
+    assert_eq!(read(&mut engine, view, "[innerWidth,innerHeight]"), "1091,545");
     let at = pixels(&mut engine, view);
     assert_eq!(at(1199, 599), [0, 0, 204]);
     assert_eq!(at(1156, 578), [0, 0, 204]);
@@ -145,7 +145,7 @@ fn a_document_starts_at_its_sites_zoom() {
     assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio,log.length]"), "960,1.25,0", "from the first script on");
     zooms.set(&Url::parse("http://127.0.0.1/").unwrap(), 2.0);
     assert!(engine.apply_site_zoom(view).unwrap());
-    assert_eq!(read(&mut engine, view, "[innerWidth,log.join()]"), "600,resize 600 2,mq false");
+    assert_eq!(read(&mut engine, view, "[innerWidth,log.join()]"), "600,resize 600 2");
     // A page of no site is at 100%.
     engine.load_html(view, "<p>x</p>").unwrap();
     assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio]"), "1200,1");
@@ -176,4 +176,98 @@ fn text_wraps_again_and_stays_sharp() {
     let soft = row.iter().take_while(|v| **v > 20).filter(|v| **v < 235).count();
     assert!(row.iter().any(|v| *v < 20), "{row:?}");
     assert!(soft <= 2, "{row:?}");
+}
+
+fn sized_pixels(engine: &mut Engine, view: EngineViewId) -> (usize, usize, Vec<u8>) {
+    let vid = engine.views[&view].viewhost_id;
+    let (w, h, rgba) = engine.presenter.as_ref().unwrap().read_headless_rgba(vid).unwrap();
+    (w as usize, h as usize, rgba)
+}
+
+/// A Retina display: the page keeps its CSS size, the surface has four times the pixels, and every
+/// one of them is drawn (it was a 1x picture stretched by the system).
+#[test]
+fn a_retina_page_is_drawn_at_two_device_px_a_point() {
+    let page = "<!doctype html><style>body{margin:0}#b{width:100px;height:50px;border:1px solid #c00}\
+        #h{width:100px;height:20px;border:0.5px solid #00c}</style><div id=b></div><div id=h></div>";
+    let (mut engine, view, _server, _rt) = load(page);
+    assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('h')).borderTopWidth"), "1px");
+    assert!(engine.set_view_backing(view, 2.0).unwrap());
+    assert_eq!(read(&mut engine, view, "[innerWidth,innerHeight,devicePixelRatio]"), "1200,600,2");
+    assert_eq!(read(&mut engine, view, "matchMedia('(-webkit-min-device-pixel-ratio:2)').matches"), "true");
+    assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('h')).borderTopWidth"), "0.5px");
+    engine.render_view(view).unwrap();
+    let (w, h, rgba) = sized_pixels(&mut engine, view);
+    assert_eq!((w, h), (2400, 1200));
+    let red = |x: usize, y: usize| rgba[(y * w + x) * 4 + 1] < 100;
+    assert!(red(50, 0) && red(50, 1) && !red(50, 2), "a 1px border is two rows");
+    assert!(red(203, 50) && !red(204, 50), "102 px wide is 204 device px");
+    // The hairline: one row, at 104.
+    assert!(red(50, 104) && !red(50, 105));
+    assert!(engine.set_view_backing(view, 1.0).unwrap());
+    assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio]"), "1200,1");
+}
+
+/// Zoom and display scale multiply, and the window's points stay points.
+#[test]
+fn zoom_on_a_retina_display() {
+    let (mut engine, view, _server, _rt) = load(PAGE);
+    engine.set_view_backing(view, 2.0).unwrap();
+    engine.set_view_zoom(view, 1.5).unwrap();
+    assert_eq!(read(&mut engine, view, "[innerWidth,devicePixelRatio]"), "800,3");
+    engine.scroll_view(view, 0.0, -100.0).unwrap();
+    engine.render_view(view).unwrap();
+    let commit = engine.latest_commit(view).unwrap();
+    assert_eq!((commit.scroll_offset, commit.laid_out_for), ((0.0, 150.0), SIZE));
+}
+
+/// What Chrome 148 answers on `page_zoom_page.html` at each zoom: the viewport, border widths, text
+/// and control heights that snap to device px, boxes sized by the viewport.
+#[test]
+fn chrome_148_at_every_zoom() {
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-21/page_zoom_cft148.json")).unwrap();
+    let probe = include_str!("../../../../tools/parity_oracle/page_zoom_probe.js");
+    let page = include_str!("../../../../tools/parity_oracle/page_zoom_page.html");
+    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 756, height: 469 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
+    let mut wrong = Vec::new();
+    for want in chrome["zooms"].as_array().unwrap() {
+        let zoom = want["zoom"].as_f64().unwrap() as f32;
+        engine.set_view_zoom(view, zoom).unwrap();
+        let bindings = engine.views[&view].bindings.as_ref().unwrap();
+        let got = match bindings.evaluate(&format!("JSON.stringify({probe}())")).unwrap() {
+            rustkit_js::JsValue::String(json) => serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let mut near = |what: String, got: &serde_json::Value, want: &serde_json::Value, within: f64| {
+            let number = |v: &serde_json::Value| {
+                v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim_end_matches("px").parse().ok()))
+            };
+            match (number(got), number(want)) {
+                (Some(g), Some(w)) if (g - w).abs() <= within => {}
+                _ => wrong.push(format!("{zoom}: {what} {got} != {want}")),
+            }
+        };
+        for i in 0..2 {
+            near(format!("inner{i}"), &got["inner"][i], &want["inner"][i], 0.0);
+        }
+        near("dpr".into(), &got["dpr"], &want["dpr"], 1e-4);
+        for id in ["b1", "b2", "b3", "bt", "bh", "b15"] {
+            near(format!("{id} border"), &got["els"][id]["border"], &want["els"][id]["border"], 6e-3);
+        }
+        for (id, sides) in [("pct", 2..3), ("vw", 2..4), ("half", 2..3), ("fix", 0..4), ("t1", 2..4), ("t2", 2..4), ("t4", 2..4), ("para", 2..4)] {
+            // Times and Helvetica: Chrome raises their ascent by 15% of device px, we by 15% of CSS px
+            // (`blink_ascent`, whose result many text memos hold), so a line may be one device px off.
+            let raised = matches!(id, "t1" | "t4");
+            for i in sides {
+                let within = if raised && i == 3 { 1.0 / f64::from(zoom) + 0.1 } else { 0.1 };
+                near(format!("{id}[{i}]"), &got["els"][id]["rect"][i], &want["els"][id]["rect"][i], within);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }

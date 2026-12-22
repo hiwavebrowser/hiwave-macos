@@ -1,21 +1,12 @@
-//! A display list in device px, for a zoomed page (`rustkit_css::device_scale`). Layout and paint
-//! build the list in CSS px; the frame handed to the window is this copy, so glyphs are rasterised at
-//! the size they are shown at and nothing below the engine knows about zoom. What the renderer sizes
-//! from a bitmap's own px, or draws at a fixed size, it scales itself (`Renderer::set_zoom`).
+//! Drawing commands in device px (`rustkit_css::device_scale`). Layout and paint build a list in CSS
+//! px; the renderer draws a scaled copy of what is visible, so glyphs are rasterised at the size they
+//! are shown at. What the renderer sizes from a bitmap's own px, or draws at a fixed size, it scales
+//! itself (`Renderer::set_scale`).
 
-use super::{BackgroundSize, DisplayCommand, DisplayList};
+use super::{BackgroundSize, DisplayCommand};
 use crate::{FilterStep, Rect};
 use rustkit_css::{ColorStop, Gradient, RadialSize, StickyRule, StopPosition};
 use std::sync::Arc;
-
-impl DisplayList {
-    /// This list with every length multiplied by `zoom`.
-    pub fn scaled(&self, zoom: f32) -> DisplayList {
-        let mut out = DisplayList::new();
-        out.commands = scale_commands(&self.commands, zoom).into();
-        out
-    }
-}
 
 pub fn scale_commands(commands: &[DisplayCommand], zoom: f32) -> Vec<DisplayCommand> {
     commands
