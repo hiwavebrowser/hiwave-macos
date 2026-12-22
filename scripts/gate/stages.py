@@ -31,6 +31,7 @@ import rulings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
+import node_deps  # noqa: E402
 import replayset  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
@@ -274,6 +275,10 @@ def stage_merge(ctx) -> bool:
                 return False
             ctx.note("#%d capture bin byte-identical to %s (same_bin)" % (m.pr, before.name))
         prev = m.pr
+    why = node_deps.install(ctx.wt)   # a member may have changed the lockfile
+    if why:
+        ctx.log("STOP: " + why)
+        return False
     shutil.copy2(ctx.dir / "bins" / ("pc-after%d" % b.members[-1].pr), ctx.dir / "bins/parity-capture")
     sha, tree = git(ctx, "rev-parse", "HEAD"), git(ctx, "rev-parse", "HEAD^{tree}")
     ctx.log("MERGES DONE: candidate %s tree %s" % (sha, tree))
@@ -1306,6 +1311,9 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
         flaky.load()
     except flaky.FlakyListError as e:
         probs.append(str(e))
+    why = "" if ctx.dry else node_deps.install(ctx.wt)   # a dry run leaves the checkout alone
+    if why:
+        probs.append(why)
     try:
         ctx.rulings()
     except rulings.RulingsError as e:

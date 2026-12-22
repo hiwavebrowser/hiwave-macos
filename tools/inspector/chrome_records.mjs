@@ -28,7 +28,7 @@
  * storage or form values.
  */
 
-// Playwright is installed once, in tools/parity_oracle (`npm ci` there).
+// Playwright is installed once, in tools/parity_oracle (scripts/node_deps.py).
 import { chromium } from '../parity_oracle/node_modules/playwright/index.mjs';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';

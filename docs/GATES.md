@@ -35,6 +35,12 @@ Rules of thumb: an absolute pixel gate is only honest where we control both side
 page (the chrome board). Engine correctness is gated by regression (campaign, A/B) and by
 assertions (WPT). Live sites get a loose bound because their content moves.
 
+## Node packages for the Chrome tools
+
+`tools/parity_oracle` needs Playwright, pixelmatch and pngjs. Tests never download them. `scripts/node_deps.py fill`
+puts the locked versions in a machine's npm cache, once and again after `package-lock.json` changes. The gate then
+runs the offline `install` in its checkout, before it starts and after the merges, and stops if the cache lacks one.
+
 ## Release gate: third-party notices
 
 `THIRD_PARTY_NOTICES.md` at the repository root carries the copyright and licence
