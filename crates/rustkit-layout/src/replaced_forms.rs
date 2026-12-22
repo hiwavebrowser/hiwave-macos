@@ -992,7 +992,7 @@ impl LayoutBox {
     /// `padding: 2px; border: 1px solid`, `type=search` border-box. A side
     /// the author left unset (`Length::Zero`) takes the UA value; a side
     /// whose border style is `none` has no border.
-    pub(crate) fn content_box_control_extra(&self, control: &FormControlType, cb_width: f32) -> (f32, f32) {
+    pub fn content_box_control_extra(&self, control: &FormControlType, cb_width: f32) -> (f32, f32) {
         if self.style.box_sizing == BoxSizing::BorderBox {
             return (0.0, 0.0);
         }
