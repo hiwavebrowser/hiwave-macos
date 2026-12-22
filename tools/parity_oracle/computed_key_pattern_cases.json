@@ -115,5 +115,6 @@
    "js": "(function () { try { return String((0, eval)(\"JSON.stringify({ ['a']: 1, ['b']: { c: 2 } })\")); } catch (e) { return e.name; } })()",
    "chrome": "{\"a\":1,\"b\":{\"c\":2}}"
   }
- ]
+ ],
+ "chrome_version": "148.0.7778.216"
 }
