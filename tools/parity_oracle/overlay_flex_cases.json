@@ -1,0 +1,100 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": "xywh",
+ "cases": [
+  {
+   "name": "fixed-centre",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:300:250:200:100"
+  },
+  {
+   "name": "abs-centre",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:400:120 x:110:20:200:100"
+  },
+  {
+   "name": "fixed-end",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;align-items:flex-end}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:0:500:200:100"
+  },
+  {
+   "name": "abs-end-padding",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:absolute;inset:0;display:flex;align-items:flex-end;inset:5px 0;padding:3px;border:1px solid}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:15:400:110 x:14:21:200:100"
+  },
+  {
+   "name": "abs-end-border-box",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:absolute;inset:0;display:flex;align-items:flex-end;padding:3px;box-sizing:border-box}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:400:120 x:13:27:200:100"
+  },
+  {
+   "name": "fixed-stretch",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;inset:10px}#x{height:auto}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:780:580 x:10:10:200:580"
+  },
+  {
+   "name": "fixed-percent-child",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;}#x{height:50%}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:0:0:200:300"
+  },
+  {
+   "name": "abs-wrap-centre",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:400:120 x:10:20:200:100"
+  },
+  {
+   "name": "fixed-column",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:300:250:200:100"
+  },
+  {
+   "name": "abs-column",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-end}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:400:120 x:210:30:200:100"
+  },
+  {
+   "name": "fixed-top-bottom-only",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;top:20px;bottom:40px;left:5px;display:flex;align-items:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:5:20:200:540 x:5:240:200:100"
+  },
+  {
+   "name": "fixed-top-only",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;top:20px;left:5px;display:flex;align-items:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:5:20:200:100 x:5:20:200:100"
+  },
+  {
+   "name": "fixed-height",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;top:20px;left:5px;height:300px;display:flex;align-items:center}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:5:20:200:300 x:5:120:200:100"
+  },
+  {
+   "name": "fixed-in-transform",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#c{transform:translateX(0)}#a{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#x{width:50px;height:20px}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:400:120 x:185:60:50:20"
+  },
+  {
+   "name": "fixed-column-in-transform",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#c{transform:translateX(0)}#a{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}#x{width:50px;height:20px}</style></head><body><div id=c><div id=a><div id=x></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:10:10:400:120 x:185:60:50:20"
+  },
+  {
+   "name": "fixed-nested-flex",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#x{display:flex;align-items:center;justify-content:flex-end}</style></head><body><div id=c><div id=a><div id=x><div id=s></div></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:300:250:200:100 s:470:290:30:20"
+  },
+  {
+   "name": "fixed-abs-close",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}#x{position:relative}#s{position:absolute;right:4px;bottom:4px}</style></head><body><div id=c><div id=a><div id=x><div id=s></div></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:300:250:200:100 s:466:326:30:20"
+  },
+  {
+   "name": "fixed-two-items",
+   "html": "<!doctype html><html><head><style>body{margin:0;font:16px Arial}#c{position:relative;width:400px;height:120px;margin:10px}#x{width:200px;height:100px}#s{width:30px;height:20px}#a{position:fixed;inset:0;display:flex;align-items:center}#s{align-self:flex-end}</style></head><body><div id=c><div id=a><div id=x></div><div id=s></div></div></div></body></html>",
+   "chrome_boxes": "c:10:10:400:120 a:0:0:800:600 x:0:250:200:100 s:200:580:30:20"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

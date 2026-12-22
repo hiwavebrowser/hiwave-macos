@@ -1560,6 +1560,9 @@ mod border_medium_tests;
 #[path = "tests/border_shorthand_no_style_tests.rs"]
 mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/overlay_flex_tests.rs"]
+mod overlay_flex_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
