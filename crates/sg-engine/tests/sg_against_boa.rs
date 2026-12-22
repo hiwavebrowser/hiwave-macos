@@ -860,6 +860,9 @@ const SUBCLASSES: &[&str] = &[
     "'use strict'; class A {} class B extends A { constructor() { super(); } } var r = []; try { B(); } catch (e) { r.push(e.name); } try { B.call(new B()); } catch (e) { r.push(e.name); } r.push(typeof new B()); r.push(new B() instanceof A); print(r.join());",
     "class A { constructor() { this.v = 1; } } class B extends A { constructor() { var a = super(); var b = this; this.same = a === b; } } class C extends B { constructor() { var before = () => this; super(); this.ok = before() === this; } } var c = new C(); print(c.same, c.ok, c.v);",
     "class A { foo() { return 'foo'; } } class B extends A { ['comp' + 1]() { return super.foo(); } static ['s' + 1]() { return typeof super.foo; } get [(() => 'g')()]() { return super.foo() + '-g'; } } var b = new B(); print(b.comp1(), B.s1(), b.g);",
+    // What a constructor returns is judged after its own `try` has ended.
+    "var log = []; class C extends class {} { constructor() { try { return; } catch (e) { log.push('caught ' + e.name); super(); } finally { log.push('finally'); } } } try { new C(); print('made'); } catch (e) { print(e.name); } print(log.join());",
+    "var log = []; class C extends class {} { constructor() { super(); try { return 'text'; } catch (e) { log.push('caught'); } finally { log.push('finally'); } } } try { new C(); } catch (e) { print(e.name); } print(log.join()); class D extends C { constructor() { try { super(); } catch (e) { log.push('outer ' + e.name); return {}; } } } print(typeof new D(), log.join());",
 ];
 
 #[test]
@@ -886,6 +889,19 @@ const SUBCLASSES_AS_CHROME: &[(&str, &str)] = &[
     (
         "class A { get v() { return 'A:' + this.tag; } static get sv() { return 'static:' + this.name; } } class B extends A { tag = 'b'; f = () => super.v; g = super.v; static get sv() { return super.sv + '!'; } static h = super.sv; } var b = new B(); print(b.f(), b.g, B.sv, B.h);",
         "A:b A:b static:B! static:B\n# ok\n",
+    ),
+    // A primitive returned inside `try`: the TypeError is not the constructor's to catch. (The fork prints nothing.)
+    (
+        "class C extends class {} { constructor() { super(); try { return 0; } catch (e) { return; } } } try { new C(); print('made'); } catch (e) { print(e.name); }",
+        "TypeError\n# ok\n",
+    ),
+    (
+        "class C extends class {} { constructor() { try { return 0; } catch (e) { super(); } } } try { new C(); print('made'); } catch (e) { print(e.name); }",
+        "TypeError\n# ok\n",
+    ),
+    (
+        "class C extends class {} { constructor() { var f = () => super(); try { return 0; } catch (e) { f(); } } } try { new C(); print('made'); } catch (e) { print(e.name); }",
+        "TypeError\n# ok\n",
     ),
 ];
 
