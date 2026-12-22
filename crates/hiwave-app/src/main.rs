@@ -42,6 +42,7 @@ const LOAD_WAKE: std::time::Duration = std::time::Duration::from_millis(1);
 mod ipc;
 mod state;
 mod webview;
+mod window_occlusion;
 mod window_stall;
 
 #[cfg(target_os = "macos")]
@@ -200,6 +201,8 @@ enum UserEvent {
     /// event, its navigation queued before the next, so each tab gets its own URL.
     OpenExternalUrls(std::collections::VecDeque<String>),
     ShowSelectedTab(u64),
+    /// COVERED-WINDOW: macOS reported a change in the main window's occlusion.
+    WindowOcclusion,
     PersistTabSelection(u64),
     GoBack,
     GoForward,
@@ -620,17 +623,22 @@ window.__hiwaveOutsideClick = function () {
 };
 "#;
 
-/// Whether the main window shows its pages: not while it is minimised or hidden. (A window fully
-/// covered by others still counts as shown: tao 0.31 reports no occlusion.)
-fn window_shows_pages(window_visible: bool, minimized: bool) -> bool {
-    window_visible && !minimized
+/// Whether the main window shows its pages: not while it is minimised or hidden, or fully covered
+/// by other windows for [`window_occlusion::COVERED_DELAY`] (`uncovered` false).
+fn window_shows_pages(window_visible: bool, minimized: bool, uncovered: bool) -> bool {
+    window_visible && !minimized && uncovered
 }
 
 /// Tell the RustKit pages of the main window (the chrome and the content page) whether the window
 /// shows them (`PageCmd::SetVisible`). Each view sends only when its answer changes.
 #[cfg(target_os = "macos")]
-fn sync_page_visibility(window: &tao::window::Window, chrome: &ChromeView, content: &UnifiedContentWebView) {
-    let shown = window_shows_pages(window.is_visible(), window.is_minimized());
+fn sync_page_visibility(
+    window: &tao::window::Window,
+    occlusion: &window_occlusion::Occlusion,
+    chrome: &ChromeView,
+    content: &UnifiedContentWebView,
+) {
+    let shown = window_shows_pages(window.is_visible(), window.is_minimized(), occlusion_shows(occlusion));
     let mut changed = false;
     let ChromeView::RustKit(chrome) = chrome;
     changed |= chrome.set_page_visible(shown);
@@ -639,6 +647,14 @@ fn sync_page_visibility(window: &tao::window::Window, chrome: &ChromeView, conte
     if changed {
         info!(shown, "Main window pages visibility");
     }
+}
+
+/// COVERED-WINDOW: whether the main window's covering leaves its pages shown now (the screen
+/// watch is asked only while it is covered).
+#[cfg(target_os = "macos")]
+fn occlusion_shows(occlusion: &window_occlusion::Occlusion) -> bool {
+    let watched = if occlusion.covered() { window_occlusion::screen_watched() } else { Some(false) };
+    occlusion.shows(std::time::Instant::now(), watched)
 }
 
 thread_local! {
@@ -2596,10 +2612,11 @@ mod page_visibility_tests {
 
     #[test]
     fn a_minimised_or_hidden_window_shows_no_page() {
-        assert!(window_shows_pages(true, false));
-        assert!(!window_shows_pages(true, true), "minimised");
-        assert!(!window_shows_pages(false, false), "hidden");
-        assert!(!window_shows_pages(false, true));
+        assert!(window_shows_pages(true, false, true));
+        assert!(!window_shows_pages(true, true, true), "minimised");
+        assert!(!window_shows_pages(false, false, true), "hidden");
+        assert!(!window_shows_pages(false, true, true));
+        assert!(!window_shows_pages(true, false, false), "covered past the delay");
     }
 }
 
@@ -3447,6 +3464,20 @@ fn main() {
         .expect("Failed to create window");
 
     let main_window_id = window.id();
+    // COVERED-WINDOW: macOS says when the main window is covered or uncovered.
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = Mutex::new(proxy.clone());
+        window_occlusion::observe(&window, move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(UserEvent::WindowOcclusion);
+            }
+        });
+    }
+    #[cfg(target_os = "macos")]
+    let mut occlusion = window_occlusion::Occlusion::default();
+    #[cfg(target_os = "macos")]
+    let mut occlusion_shown = true;
 
     // Initialize platform manager and menu
     let platform = get_platform_manager();
@@ -3853,6 +3884,14 @@ fn main() {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         };
+        // COVERED-WINDOW: wake when a covered window's delay runs out.
+        #[cfg(target_os = "macos")]
+        if let Some(at) = occlusion.deadline(std::time::Instant::now()) {
+            *control_flow = match *control_flow {
+                ControlFlow::WaitUntil(t) if t < at => ControlFlow::WaitUntil(t),
+                _ => ControlFlow::WaitUntil(at),
+            };
+        }
         // The view on screen for this turn: the active tab's (MULTI-VIEW-TABS)
         // or the one shared view.
         #[cfg(target_os = "macos")]
@@ -3862,6 +3901,11 @@ fn main() {
             || build_tab_view(&window, &chrome_for_events, &content_shield),
             &*chrome_for_events,
         );
+        #[cfg(target_os = "macos")]
+        if occlusion.covered() && occlusion_shows(&occlusion) != occlusion_shown {
+            occlusion_shown = !occlusion_shown;
+            sync_page_visibility(&window, &occlusion, &chrome_for_events, &content_for_events);
+        }
 
         match event {
             Event::WindowEvent {
@@ -4166,14 +4210,14 @@ fn main() {
                 window_id,
                 ..
             } if window_id == main_window_id => {
-                sync_page_visibility(&window, &chrome_for_events, &content_for_events);
+                sync_page_visibility(&window, &occlusion, &chrome_for_events, &content_for_events);
             }
             Event::WindowEvent {
                 event: WindowEvent::Resized(_new_size),
                 ..
             } => {
                 #[cfg(target_os = "macos")]
-                sync_page_visibility(&window, &chrome_for_events, &content_for_events);
+                sync_page_visibility(&window, &occlusion, &chrome_for_events, &content_for_events);
                 let ch = *chrome_height_for_events.lock().unwrap();
                 let sh = *shelf_height_for_events.lock().unwrap();
                 let ih = *inspector_height_for_events.lock().unwrap();
@@ -4529,6 +4573,17 @@ fn main() {
                         on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                         #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                    }
+                    UserEvent::WindowOcclusion => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let on_screen = window_occlusion::window_on_screen(&window);
+                            let watched = window_occlusion::screen_watched();
+                            info!(on_screen, ?watched, "Main window occlusion");
+                            occlusion.note(on_screen, std::time::Instant::now());
+                            occlusion_shown = occlusion_shows(&occlusion);
+                            sync_page_visibility(&window, &occlusion, &chrome_for_events, &content_for_events);
+                        }
                     }
                     UserEvent::ShowSelectedTab(id) => {
                         // MULTI-VIEW-TABS: a tab with a live view of its own is

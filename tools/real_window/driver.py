@@ -2139,6 +2139,84 @@ class Driver:
                     bool(ipc) and "zzqa3" in ipc.group(1), ipc.group(1) if ipc else "no navigate")
         self.expect(c, "the page did not hear the typed text", not self.fixture.seen("beacon?a3-key-z", mark))
 
+    def covered_open(self, c):
+        if not self.open_page(c, "covered.html"):
+            return None
+        self.expect(c, "the page's script ran", self.fixture.wait("beacon?cov-ready", 10, self.since))
+        time.sleep(1.0)
+        return self.app.proc.pid
+
+    def covered_after(self, c, mark, prefix):
+        rows = self.fixture.seen("beacon?cov-" + prefix, mark)
+        return rows[0].split("beacon?cov-" + prefix, 1)[1] if rows else None
+
+    def covered_window(self):
+        """COVERED-WINDOW: a window fully covered by another hides its page after a short delay (Chrome 148: about 1.4 s), and uncovered shows it at once; partly covered or covered while the screen is recorded, it stays shown."""
+        c = "covered_window"
+        pid = self.covered_open(c)
+        if pid is None:
+            return
+        # Partly covered: the page stays shown.
+        mark = self.fixture.mark()
+        code, out = self.hw("cover", pid, 0.5, 4)
+        self.expect(c, "a cover window was shown over half the window", code == 0, json.dumps(out))
+        self.expect(c, "half covered, the page stays shown", not self.fixture.seen("beacon?cov-hidden", mark))
+        # Fully covered: hidden after the delay; uncovered: shown at once.
+        mark = self.fixture.mark()
+        code, out = self.hw("cover", pid, 1, 5)
+        self.expect(c, "a cover window was shown over the whole window", code == 0, json.dumps(out))
+        hidden = self.fixture.rows("beacon?cov-hidden", mark)
+        delay = round(self.fixture.t0 + hidden[0][0] - out["shown_epoch"], 2) if hidden and code == 0 else None
+        self.expect(c, "fully covered, the page is hidden 1-3 s later", delay is not None and 1.0 <= delay <= 3.0,
+                    "%s s after covering" % delay)
+        self.fixture.wait("beacon?cov-after-ticks=", 5, mark)
+        shown = self.fixture.rows("beacon?cov-visible-", mark)
+        back = round(self.fixture.t0 + shown[0][0] - out["removed_epoch"], 2) if shown and code == 0 else None
+        self.expect_timed(c, "uncovered, the page is shown again", 500, back is not None,
+                          int(back * 1000) if back is not None else None, "%s s after uncovering" % back)
+        m = re.match(r"ticks=(\d+)-frames=(\d+)-ms=(\d+)", self.covered_after(c, mark, "visible-") or "")
+        if m:
+            ticks, frames, ms = map(int, m.groups())
+            self.expect(c, "covered, a 10 ms interval ran on 1 s wakes", ticks <= 3 * (ms // 1000 + 1), "%d in %d ms" % (ticks, ms))
+            self.expect(c, "covered, no animation frame ran", frames == 0, "%d frames" % frames)
+        after = self.covered_after(c, mark, "after-ticks=")
+        self.expect(c, "uncovered, the interval runs at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+        # Covered while the screen is recorded: the page stays shown.
+        if not self.can_capture:
+            return self.not_run(c, "covered while recorded", self.why_not("Screen Recording"))
+        rec = subprocess.Popen([self.SCREENCAPTURE, "-v", "-x", str(self.out / "covered_window.mov")],
+                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(1.0)
+            mark = self.fixture.mark()
+            code, out = self.hw("cover", pid, 1, 4)
+            self.expect(c, "covered while the screen is recorded, the page stays shown",
+                        code == 0 and not self.fixture.seen("beacon?cov-hidden", mark))
+        finally:
+            try:
+                rec.communicate(b"q", timeout=10)
+            except subprocess.TimeoutExpired:
+                rec.kill()
+        log = self.app.log_text()
+        self.note(c, "occlusion reports", "INFO", "; ".join(re.findall(r"Main window occlusion.*", log))[-400:])
+
+    def covered_mission_control(self):
+        """COVERED-WINDOW: while Mission Control shows the windows, the page stays shown (measurement: what macOS reports then)."""
+        c = "covered_mission_control"
+        pid = self.covered_open(c)
+        if pid is None:
+            return
+        self.hid_guard(("activate", pid))
+        mark, log_from = self.fixture.mark(), len(self.app.log_text())
+        subprocess.run(["/usr/bin/open", "-b", "com.apple.exposelauncher"], capture_output=True)
+        time.sleep(4.0)
+        subprocess.run(["/usr/bin/open", "-b", "com.apple.exposelauncher"], capture_output=True)
+        time.sleep(1.5)
+        self.expect(c, "in Mission Control, the page stays shown", not self.fixture.seen("beacon?cov-hidden", mark))
+        self.note(c, "occlusion reports", "INFO",
+                  "; ".join(re.findall(r"Main window occlusion.*", self.app.log_text()[log_from:]))[-400:])
+
     def n1_cmd_t_typed_url(self):
         """NEWTAB-URL-NO-LOAD: with the keyboard on the page, Cmd+T opens a tab whose address bar has the keyboard (Chrome 148: the omnibox is focused), so a URL typed with no click loads."""
         c = "n1_cmd_t_typed_url"
@@ -3901,7 +3979,7 @@ class Driver:
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
-              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "a3_resize", "e12_input_select_all", "e4_contextmenu",
+              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "covered_window", "covered_mission_control", "a3_resize", "e12_input_select_all", "e4_contextmenu",
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",

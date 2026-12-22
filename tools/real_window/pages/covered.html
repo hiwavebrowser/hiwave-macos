@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Covered window</title>
+<style>html, body { margin: 0; background: #ffffff; }</style>
+<!-- COVERED-WINDOW: a window fully covered by another hides its pages after a short delay, as in
+     Chrome 148; partly covered, during Mission Control or while the screen is recorded it does not. -->
+<p>Cover and uncover the window.</p>
+<script>
+  function beacon(what) { return fetch('/beacon?cov-' + what).catch(function () {}); }
+  var ticks = 0, frames = 0, at = null;
+  setInterval(function () { ticks++; }, 10);
+  (function frame() { frames++; requestAnimationFrame(frame); })();
+  document.addEventListener('visibilitychange', function () {
+    var now = performance.now();
+    if (document.hidden) { at = { ticks: ticks, frames: frames, t: now }; beacon('hidden'); return; }
+    if (!at) return;
+    var shown = now, t0 = ticks;
+    beacon('visible-ticks=' + (ticks - at.ticks) + '-frames=' + (frames - at.frames) + '-ms=' + Math.round(now - at.t));
+    requestAnimationFrame(function () { beacon('frame-ms=' + Math.round(performance.now() - shown)); });
+    setTimeout(function () { beacon('after-ticks=' + (ticks - t0)); }, 1000);
+  });
+  beacon('ready');
+</script>

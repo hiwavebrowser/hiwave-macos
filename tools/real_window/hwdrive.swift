@@ -44,6 +44,9 @@
 //                                        ax_ms, req_epoch; on an AX error ack_ms is null and
 //                                        `window` is the read from before the request)
 //   hwdrive windows  <pid>                  (every ordinary window, on screen or not)
+//   hwdrive cover    <pid> <fraction> <secs> (a window of hwdrive's own over the left `fraction` of
+//                                        the app's window, 20 pt larger on the other sides, for
+//                                        `secs`; 1 covers it fully. No input, no grant)
 //
 // x, y are points from the top-left corner of the window's frame (title bar
 // included). Every command prints one JSON object.
@@ -676,6 +679,27 @@ case "menu":
     let err = AXUIElementPerformAction(item, kAXPressAction as CFString)
     usleep(200_000)
     emit(["menu": args[2], "item": args[3], "ax_error": Int(err.rawValue)], code: err == .success ? 0 : 2)
+
+case "cover":
+    // COVERED-WINDOW: an ordinary window above the app's, as another app's window would be.
+    guard args.count >= 4 else { emit(["error": "cover needs a fraction and seconds"], code: 2) }
+    let target = requireWindow(pid).frame
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let screenH = NSScreen.screens.first?.frame.height ?? 0
+    let w = target.width * num(args[2]) + (num(args[2]) >= 1 ? 40 : 20)
+    // CG frames are top-left based, AppKit's bottom-left.
+    let rect = NSRect(x: target.origin.x - 20, y: screenH - target.origin.y - target.height - 20,
+                      width: w, height: target.height + 40)
+    let cover = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+    cover.title = "hwdrive cover"
+    cover.backgroundColor = .gray
+    cover.orderFrontRegardless()
+    let shownAt = Date().timeIntervalSince1970
+    RunLoop.current.run(until: Date().addingTimeInterval(num(args[3])))
+    cover.orderOut(nil)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    emit(["covered": num(args[2]), "shown_epoch": shownAt, "removed_epoch": Date().timeIntervalSince1970])
 
 case "resize":
     guard args.count >= 4 else { emit(["error": "resize needs w h"], code: 2) }
