@@ -51,7 +51,7 @@
         exec = uncurry(RegExp.prototype.exec), round = Math.round, toFloat = parseFloat, toInt = parseInt;
     var frames = create(null); // node id -> { el, win }
     function isConnected(n) { return connected ? connected(n) : n.isConnected; }
-    function record(el) { var r = create(null); r.el = el; r.win = null; r.host = null; r.name = null; return r; }
+    function record(el) { var r = create(null); r.el = el; r.win = null; r.host = null; r.name = null; r.at = made++; return r; }
 
     // `window.length`, `window[i]` and the frames' names (HTML §7.2.2.2 and
     // .3; Chrome 148, frame_window_cases.json): this document's frames in the
@@ -272,7 +272,6 @@
         hostOf: function (el) { var r = attach(el); return r && r.win && r.host || null; },
         // Whether `el` is in this document and shows the window `win`.
         shows: function (el, win) { var r = frames[HOOKS.nodeId(el)]; return !!r && r.win === win && isConnected(el); },
-        // The window of the first frame, in tree order, whose name is `name`.
         // The window of the first frame whose name is `name`.
         named: function (name) {
             if (!shown || name === '') return null;
