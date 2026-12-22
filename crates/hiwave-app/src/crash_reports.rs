@@ -29,6 +29,7 @@ pub(crate) fn start() -> Reports {
     #[cfg(feature = "test-hooks")]
     if std::env::var_os("HIWAVE_TEST_CRASH_EXIT").is_some() {
         hiwave_crash::end_crashes_with_exit(TEST_CRASH_EXIT);
+        tracing::info!(code = TEST_CRASH_EXIT, "A crash ends with an exit code (HIWAVE_TEST_CRASH_EXIT)");
     }
     reports
 }
