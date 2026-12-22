@@ -128,6 +128,8 @@ struct Open<N> {
     name: String,
     namespace: Namespace,
     class: u8,
+    /// How many times over the adoption agency nested content in here.
+    wrapped: usize,
 }
 
 impl<N> Open<N> {
@@ -332,6 +334,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             name: "html".to_string(),
             namespace: Namespace::Html,
             class: classify("html", Namespace::Html, false),
+            wrapped: 0,
         });
         if context.namespace == Namespace::Html {
             builder.next_state = Some(content_state(&context.name, scripting));
@@ -503,8 +506,25 @@ impl<S: TreeSink> TreeBuilder<S> {
         self.open.iter().any(|e| e.is("template"))
     }
 
-    fn pop(&mut self) {
-        self.open.pop();
+    fn pop(&mut self) -> Option<Open<S::NodeId>> {
+        (!self.open.is_empty()).then(|| self.close(self.open.len() - 1))
+    }
+
+    /// Take the entry at `at` off the stack. How deep its content was wrapped
+    /// is now a fact about the content of the one below.
+    fn close(&mut self, at: usize) -> Open<S::NodeId> {
+        let entry = self.open.remove(at);
+        if let Some(below) = at.checked_sub(1).and_then(|i| self.open.get_mut(i)) {
+            below.wrapped = below.wrapped.max(entry.wrapped);
+        }
+        entry
+    }
+
+    /// Pop everything from `at` on.
+    fn close_from(&mut self, at: usize) {
+        while self.open.len() > at {
+            self.pop();
+        }
     }
 
     /// Pop up to and including the nearest HTML element named `name`.
@@ -513,7 +533,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn pop_through_any(&mut self, names: &[&str]) {
-        while let Some(entry) = self.open.pop() {
+        while let Some(entry) = self.pop() {
             if entry.is_any(names) {
                 break;
             }
@@ -702,7 +722,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             && attrs.iter().any(|(n, v)| n == "encoding" && foreign::is_html_annotation_encoding(v));
         let class = classify(&name, namespace, html_annotation);
         let node = self.insert_element(name.clone(), namespace, attrs);
-        self.open.push(Open { node: node.clone(), name, namespace, class });
+        self.open.push(Open { node: node.clone(), name, namespace, class, wrapped: 0 });
         node
     }
 
@@ -820,7 +840,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                 return;
             }
             let Some(furthest_at) = (element_at + 1..self.open.len()).find(|i| self.open[*i].has(class::SPECIAL)) else {
-                self.open.truncate(element_at);
+                self.close_from(element_at);
                 self.active.remove(formatting);
                 return;
             };
@@ -828,7 +848,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             let furthest = self.open[furthest_at].node.clone();
             let mut bookmark = formatting;
             let mut last = furthest.clone();
-            let above = self.open.len() - furthest_at;
+            let wrapped = self.open[furthest_at].wrapped;
             let mut at = furthest_at;
             let mut inner = 0;
             loop {
@@ -846,7 +866,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                     listed = None;
                 }
                 let Some(i) = listed else {
-                    self.open.remove(at);
+                    self.close(at);
                     continue;
                 };
                 let Formatting::Element { node, name, attrs } = &mut self.active[i] else { continue };
@@ -863,14 +883,17 @@ impl<S: TreeSink> TreeBuilder<S> {
             self.sink.detach(&last);
             let place = self.place_in(element_at - 1);
             self.put(place, last);
-            // Each clone here nests the content of the furthest block one
-            // deeper: past the bound the element just ends.
-            if above > MAX_OPEN {
+            // The clone nests the content of the furthest block one deeper:
+            // past the bound the element just ends.
+            if wrapped >= MAX_OPEN {
                 if let Some(i) = self.active_index_of(&element) {
                     self.active.remove(i);
                 }
-                self.open.remove(element_at);
+                self.close(element_at);
                 continue;
+            }
+            if let Some(i) = self.index_of(&furthest) {
+                self.open[i].wrapped += 1;
             }
             let clone = self.sink.create_element(name.clone(), Namespace::Html, attrs.clone());
             self.sink.reparent_children(&furthest, &clone);
@@ -883,7 +906,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             }
             let bookmark = bookmark.min(self.active.len());
             self.active.insert(bookmark, Formatting::Element { node: clone.clone(), name: name.clone(), attrs });
-            let mut entry = self.open.remove(element_at);
+            let mut entry = self.close(element_at);
             entry.node = clone;
             if let Some(furthest_at) = self.index_of(&furthest) {
                 self.open.insert(furthest_at + 1, entry);
@@ -927,7 +950,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         let document = self.sink.document();
         self.put(Place::LastChildOf(document), node.clone());
         let class = classify("html", Namespace::Html, false);
-        self.open.push(Open { node, name: "html".to_string(), namespace: Namespace::Html, class });
+        self.open.push(Open { node, name: "html".to_string(), namespace: Namespace::Html, class, wrapped: 0 });
         self.mode = Mode::BeforeHead;
     }
 
@@ -1108,10 +1131,11 @@ impl<S: TreeSink> TreeBuilder<S> {
                             name: "head".to_string(),
                             namespace: Namespace::Html,
                             class,
+                            wrapped: 0,
                         });
                         self.in_head(token);
                         if let Some(at) = self.index_of(&head) {
-                            self.open.remove(at);
+                            self.close(at);
                         }
                         return;
                     }
@@ -1182,7 +1206,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                     self.flush_text();
                     let body = self.open[1].node.clone();
                     self.sink.detach(&body);
-                    self.open.truncate(1);
+                    self.close_from(1);
                     self.insert_html(tag);
                     self.mode = Mode::InFrameset;
                 }
@@ -1252,7 +1276,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                         self.active.remove(i);
                     }
                     if let Some(i) = self.index_of(&node) {
-                        self.open.remove(i);
+                        self.close(i);
                     }
                 }
                 self.reconstruct_active_formatting();
@@ -1431,7 +1455,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                 }
                 self.generate_implied_end_tags("");
                 if at < self.open.len() {
-                    self.open.remove(at);
+                    self.close(at);
                 }
             }
             "p" => {
@@ -1481,7 +1505,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         for i in (0..self.open.len()).rev() {
             if self.open[i].is(name) {
                 self.generate_implied_end_tags(name);
-                self.open.truncate(i);
+                self.close_from(i);
                 return;
             }
             if self.open[i].has(class::SPECIAL) {
@@ -1984,7 +2008,7 @@ impl<S: TreeSink> TreeBuilder<S> {
                         return self.process_in(self.mode, Token::EndTag { name });
                     }
                     if self.open[i].name.eq_ignore_ascii_case(&name) {
-                        self.open.truncate(i);
+                        self.close_from(i);
                         return;
                     }
                 }
