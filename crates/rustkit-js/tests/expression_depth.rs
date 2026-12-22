@@ -265,10 +265,12 @@ fn every_script_thread_has_room_for_its_bound() {
             cases.push((format!("{name}, {thread}"), format!("{c} (0, eval)(c); return 1;"), &["ok:1"], stack));
             let over = format!("{c} (0, eval)(c + {0:?} + {0:?}); return 1;", link);
             cases.push((format!("{name}, {thread}, over"), over, &["ERR:RangeError"], stack));
-            // The stack runs out in calls through a built-in, and the innermost frame that can still parse the chain runs it.
+            // Calls through a built-in, to near their limit of 1,024 or until the stack runs out. The innermost one that can
+            // still parse the chain runs it.
             let deep = format!(
-                "{c} var done = 0; (function f() {{ try {{ [1].map(f); }} catch (e) {{ if (!(e instanceof RangeError)) throw e; \
-                 if (!done) {{ (0, eval)(c); done = 1; }} }} }})(); return done;"
+                "{c} var done = 0; function run() {{ if (!done) {{ (0, eval)(c); done = 1; }} }} \
+                 (function f(n) {{ if (n > 1000) return run(); \
+                 try {{ [1].map(function () {{ f(n + 1); }}); }} catch (e) {{ if (!(e instanceof RangeError)) throw e; run(); }} }})(0); return done;"
             );
             cases.push((format!("{name}, {thread}, deep in calls"), deep, &["ok:1"], stack));
         }
@@ -286,8 +288,8 @@ fn a_module_has_the_same_bound() {
     let mut cases: Vec<Case> = Vec::new();
     for &(name, first, link) in CHAINS {
         let (name, c) = evaluate(name, first, link, LINKS);
-        cases.push((format!("{name} in a module"), format!("module:{c} return c + ';export {{}}';"), &["ok:1"], SCRIPT));
-        let over = format!("module:{c} return c + {0:?} + {0:?} + ';export {{}}';", link);
+        cases.push((format!("{name} in a module"), format!("module:{c} return c + ';export {{}};';"), &["ok:1"], SCRIPT));
+        let over = format!("module:{c} return c + {0:?} + {0:?} + ';export {{}};';", link);
         cases.push((format!("{name} in a module, over"), over, &["ERR:RangeError"], SCRIPT));
     }
     check(cases);
