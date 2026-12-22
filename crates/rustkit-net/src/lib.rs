@@ -218,6 +218,12 @@ fn hop_check(request: &Request, refused: &Arc<std::sync::OnceLock<NetError>>) ->
     }))
 }
 
+/// Where the redirects of a cached response led, the final URL last: another request followed them.
+fn hops_of(hit: &CachedResponse) -> impl Iterator<Item = &Url> {
+    let last = hit.url.iter().filter(|_| !hit.redirect_chain.is_empty());
+    hit.redirect_chain.iter().skip(1).map(|(url, _)| url).chain(last)
+}
+
 fn referer_for(request: &Request) -> Option<HeaderValue> {
     request
         .referrer
@@ -1205,6 +1211,7 @@ impl ResourceLoader {
             let hit = self.cache.get(&key).filter(|hit| {
                 (hit.redirect_chain.is_empty() || client.follows_redirects())
                     && (!hit.any_address || client.reaches_any_address())
+                    && hops_of(hit).all(|hop| admit_hop(&request, hop).is_ok())
             });
             if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
@@ -2459,7 +2466,7 @@ mod cache_hit_checks_tests {
             let (server, loader) = server().await;
             let url = |p: &str| Url::parse(&format!("{}{p}", server.uri())).unwrap();
             for from_cache in [false, true] {
-                let r = loader.fetch(Request::get(url("/start.css"))).await.unwrap();
+                let r = loader.fetch(Request::unprompted(url("/start.css"))).await.unwrap();
                 assert_eq!((r.from_cache, &r.url), (from_cache, &url("/end.css")));
                 assert_eq!(r.redirect_chain, vec![(url("/start.css"), StatusCode::FOUND)]);
                 assert_eq!(r.redirect_headers.len(), 1);
@@ -2472,9 +2479,9 @@ mod cache_hit_checks_tests {
         run(async {
             let (server, loader) = server().await;
             let url = Url::parse(&format!("{}/start.css", server.uri())).unwrap();
-            loader.fetch(Request::get(url.clone())).await.unwrap();
+            loader.fetch(Request::unprompted(url.clone())).await.unwrap();
             let client = loader.client.clone().with_follow_redirects(false);
-            let r = loader.fetch_with(Request::get(url), &client, true).await.unwrap();
+            let r = loader.fetch_with(Request::unprompted(url), &client, true).await.unwrap();
             assert_eq!((r.status, r.from_cache), (StatusCode::FOUND, false));
         });
     }
@@ -2484,14 +2491,14 @@ mod cache_hit_checks_tests {
         run(async {
             let (server, loader) = server().await;
             let url = Url::parse(&format!("{}/end.css", server.uri())).unwrap();
-            loader.fetch(Request::get(url.clone())).await.unwrap();
+            loader.fetch(Request::unprompted(url.clone())).await.unwrap();
             let allows = |yes: bool| rustkit_http::AddressPolicy::Custom(Arc::new(move |_: &std::net::SocketAddr| yes));
             let refused = loader.client.clone().with_address_policy(allows(false));
-            assert!(loader.fetch_with(Request::get(url.clone()), &refused, true).await.is_err());
+            assert!(loader.fetch_with(Request::unprompted(url.clone()), &refused, true).await.is_err());
             // Its own answer is kept for the next one.
             let vetted = loader.client.clone().with_address_policy(allows(true));
             for from_cache in [false, true] {
-                assert_eq!(loader.fetch_with(Request::get(url.clone()), &vetted, true).await.unwrap().from_cache, from_cache);
+                assert_eq!(loader.fetch_with(Request::unprompted(url.clone()), &vetted, true).await.unwrap().from_cache, from_cache);
             }
         });
     }
