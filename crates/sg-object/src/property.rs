@@ -322,6 +322,20 @@ impl Objects {
         }
     }
 
+    /// `Reflect.set(object, key, value, receiver)`: `object` and its prototypes decide whether the store may
+    /// happen and whether a setter takes it, and `receiver` is where the value goes. `None` is a receiver that
+    /// is not an object.
+    pub fn set_with_receiver<'s>(
+        &self,
+        _scope: &'s Scope<Value>,
+        _object: Local,
+        _key: PropertyKey,
+        _value: Local,
+        _receiver: Option<Local>,
+    ) -> Result<Stored<'s>, OutOfMemory> {
+        todo!("SG2 slice 9")
+    }
+
     /// Whether any object that is a prototype has ever had an element. While this is `false`, a store to an index
     /// the object does not have cannot meet a setter or a read-only element above it, and `set_index` is the
     /// whole of the assignment. Once `true` it stays so, and `set_index` leaves new indices to `set`.

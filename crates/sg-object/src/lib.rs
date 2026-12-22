@@ -15,6 +15,7 @@
 
 mod array;
 mod elements;
+mod integrity;
 mod key;
 mod lookup;
 mod object;
@@ -25,6 +26,7 @@ mod shape;
 
 pub use array::CLASS_ARRAY;
 pub use elements::{ElementsKind, MAX_GAP};
+pub use integrity::Integrity;
 pub use key::PropertyKey;
 pub use lookup::{Found, Lookup, StoreLookup, ValidityCell};
 pub use object::{DefineError, Deleted, Objects, KIND_OBJECT, KIND_STORE};
