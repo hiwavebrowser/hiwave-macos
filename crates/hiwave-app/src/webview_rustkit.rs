@@ -345,19 +345,25 @@ fn set_cookies_unreachable(why: Option<String>) {
     *COOKIES_UNREACHABLE.lock().unwrap_or_else(|e| e.into_inner()) = why;
 }
 
-/// Attach the profile to the shared jar, recording why when it cannot be.
+/// Attach the profile to the shared jar, recording why when it cannot be. Answers what Settings
+/// must tell the user then.
 #[cfg(not(test))]
-fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_dir: &std::path::Path) {
+fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_dir: &std::path::Path) -> Option<String> {
     if slot.is_some() {
-        return;
+        return None;
     }
     let jar = content_cookie_jar();
     match hiwave_profile::CookieProfile::open(&jar, &data_dir.join(PROFILE_SUBDIR), &hiwave_profile::KeychainKey) {
         Ok(profile) => {
             *slot = Some(profile);
             set_cookies_unreachable(None);
+            None
         }
-        Err(why) => set_cookies_unreachable(Some(why)),
+        Err(why) => {
+            let notice = format!("Cookies are kept in memory only until HiWave restarts ({why}).");
+            set_cookies_unreachable(Some(why));
+            Some(notice)
+        }
     }
 }
 
@@ -404,7 +410,7 @@ pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: b
         return;
     }
     let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-    attach_cookie_profile(&mut slot, data_dir);
+    let _ = attach_cookie_profile(&mut slot, data_dir);
 }
 
 /// Apply a runtime change to the Settings `persist_cookies` toggle: turning it
@@ -419,14 +425,19 @@ pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist
     if persist_cookies {
         if should_attach_cookie_profile(true, test_hooks.as_deref(), test_sidebar.as_deref()) {
             let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-            attach_cookie_profile(&mut slot, data_dir);
+            return join_notices(notice, attach_cookie_profile(&mut slot, data_dir));
         }
         return notice;
     }
     if test_hooks.is_some() || test_sidebar.is_some() {
         return notice;
     }
-    match (notice, turn_off_cookie_profile(data_dir)) {
+    join_notices(notice, turn_off_cookie_profile(data_dir))
+}
+
+#[cfg(not(test))]
+fn join_notices(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (a, b) => a.or(b),
     }

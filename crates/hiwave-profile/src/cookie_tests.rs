@@ -61,8 +61,15 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
+/// The rows on disk, read from a copy: an open profile holds the file's lock.
 fn rows(dir: &Path) -> i64 {
-    let conn = rusqlite::Connection::open(dir.join("cookies.sqlite")).unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    for name in ["cookies.sqlite", "cookies.sqlite-wal"] {
+        if dir.join(name).exists() {
+            std::fs::copy(dir.join(name), copy.path().join(name)).unwrap();
+        }
+    }
+    let conn = rusqlite::Connection::open(copy.path().join("cookies.sqlite")).unwrap();
     conn.query_row("SELECT count(*) FROM cookies", [], |r| r.get(0)).unwrap()
 }
 
@@ -257,10 +264,14 @@ fn a_file_that_cannot_be_opened_is_left_alone() {
 #[test]
 fn a_failed_write_makes_the_flush_fail() {
     let dir = tempfile::tempdir().unwrap();
+    saved_by_an_earlier_run(dir.path());
+    rusqlite::Connection::open(dir.path().join("cookies.sqlite"))
+        .unwrap()
+        .execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON cookies WHEN NEW.name = 'b' BEGIN SELECT RAISE(ABORT, 'no'); END;")
+        .unwrap();
     let (jar, profile) = start(dir.path(), &key());
     set(&jar, "a=1; Max-Age=3600");
     flush(&profile);
-    rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap().execute_batch("DROP TABLE cookies").unwrap();
     set(&jar, "b=1; Max-Age=3600");
     assert!(!profile.as_ref().unwrap().flush(FLUSH), "the write failed, so the flush did");
 }
@@ -299,16 +310,15 @@ fn rows_past_the_cap_at_restore_are_deleted() {
 /// #1844 R2 nit: SQLite's side files are private too.
 #[cfg(unix)]
 #[test]
-fn the_wal_and_shared_memory_files_are_private() {
+fn the_wal_file_is_private_and_there_is_no_shared_memory_file() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (jar, profile) = start(dir.path(), &key());
     set(&jar, "keep=1; Max-Age=3600");
     flush(&profile);
-    for side in ["cookies.sqlite-wal", "cookies.sqlite-shm"] {
-        let meta = std::fs::metadata(dir.path().join(side)).unwrap_or_else(|e| panic!("{side}: {e}"));
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{side}");
-    }
+    let wal = std::fs::metadata(dir.path().join("cookies.sqlite-wal")).expect("the log");
+    assert_eq!(wal.permissions().mode() & 0o777, 0o600);
+    assert!(!dir.path().join("cookies.sqlite-shm").exists(), "one process only: nothing to share");
 }
 
 /// A profile with one saved cookie, closed again, as a previous run leaves it.
@@ -388,19 +398,25 @@ fn a_clear_of_the_attached_store_leaves_no_saved_cookie_anywhere() {
 fn turning_off_keeps_the_files_until_the_writer_has_finished() {
     let dir = tempfile::tempdir().unwrap();
     let (jar, profile) = start(dir.path(), &key());
-    set(&jar, "a=1; Max-Age=3600");
-    flush(&profile);
-    let blocker = rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap();
-    blocker.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    set(&jar, "b=1; Max-Age=3600");
+    // More than the writer can finish in no time at all.
+    for n in 0..2_000 {
+        set(&jar, &format!("c{n}=1; Max-Age=3600"));
+    }
     jar.set_observer(Box::new(|_| {}));
-    let result = crate::turn_off(profile, dir.path(), Duration::from_millis(300));
+    let result = crate::turn_off(profile, dir.path(), Duration::ZERO);
     assert!(result.is_err(), "the writer was still writing");
     assert!(dir.path().join("cookies.sqlite").exists(), "deleted under the writer");
-    blocker.execute_batch("ROLLBACK").unwrap();
-    drop(blocker);
 
-    let (jar, profile) = start(dir.path(), &key());
+    // The writer finishes on its own and lets the file go.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let (jar, profile) = loop {
+        let (jar, profile) = start(dir.path(), &key());
+        if profile.is_some() {
+            break (jar, profile);
+        }
+        assert!(std::time::Instant::now() < deadline, "the first writer never closed the file");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     jar.set_observer(Box::new(|_| {}));
     crate::turn_off(profile, dir.path(), FLUSH).expect("the writer finished");
     assert!(!dir.path().join("cookies.sqlite").exists());
