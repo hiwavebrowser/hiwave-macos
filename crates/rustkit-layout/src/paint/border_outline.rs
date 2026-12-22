@@ -55,6 +55,11 @@ impl DisplayList {
             return;
         }
 
+        let colors = [s.border_top_color, s.border_right_color, s.border_bottom_color, s.border_left_color];
+        if all_solid && paint_solid_sides(&mut self.commands, bb, widths, colors) {
+            return;
+        }
+
         // Render each border side separately for correct colors. A side is
         // a strip along the whole border-box edge (corners overlap, as the
         // solid path always has); dashed/dotted sides are split into dashes
@@ -112,6 +117,53 @@ impl DisplayList {
             }
         }
     }
+}
+
+/// The sides of a square solid border whose corners matter: where two
+/// colours meet they split the corner from the outer to the inner corner
+/// (CSS triangles are borders with transparent sides), and a translucent
+/// ring blends once there. False, painting nothing, for a border of one
+/// opaque colour, whose strips may overlap.
+fn paint_solid_sides(
+    out: &mut Vec<DisplayCommand>,
+    outer: Rect,
+    widths: [f32; 4],
+    colors: [Color; 4],
+) -> bool {
+    let present: Vec<usize> = (0..4).filter(|&i| widths[i] > 0.0).collect();
+    let Some(&first) = present.first() else { return true };
+    let one_color = present.iter().all(|&i| colors[i] == colors[first]);
+    if present.len() == 1 || (one_color && colors[first].a >= 1.0) {
+        return false;
+    }
+    let (l, t, r, b) = (outer.x, outer.y, outer.right(), outer.bottom());
+    let [top, right, bottom, left] = widths;
+    let (il, it, ir, ib) = (l + left, t + top, r - right, b - bottom);
+    if one_color {
+        for strip in [
+            Rect::new(l, t, outer.width, top),
+            Rect::new(l, ib, outer.width, bottom),
+            Rect::new(l, it, left, ib - it),
+            Rect::new(ir, it, right, ib - it),
+        ] {
+            if strip.width > 0.0 && strip.height > 0.0 {
+                out.push(DisplayCommand::SolidColor(colors[first], strip));
+            }
+        }
+        return true;
+    }
+    let sides = [
+        [(l, t), (r, t), (ir, it), (il, it)],
+        [(r, t), (r, b), (ir, ib), (ir, it)],
+        [(r, b), (l, b), (il, ib), (ir, ib)],
+        [(l, b), (l, t), (il, it), (il, ib)],
+    ];
+    for i in present {
+        if colors[i].a > 0.0 {
+            out.push(DisplayCommand::FillPolygon { points: sides[i].to_vec(), color: colors[i] });
+        }
+    }
+    true
 }
 
 /// The box an outline goes around: the border box, and for an inline box

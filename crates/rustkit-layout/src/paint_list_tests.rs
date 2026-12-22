@@ -1202,6 +1202,50 @@ fn a_bordered_box_under_a_radius_paints_one_rounded_border() {
         .any(|c| matches!(c, DisplayCommand::RoundedBorder { .. })));
 }
 
+/// The border commands of a square box at (0, 0), 20 by 20 inside its
+/// `widths` (top, right, bottom, left), in `colors`.
+fn square_border(widths: [f32; 4], colors: [Color; 4]) -> Vec<DisplayCommand> {
+    let mut style = ComputedStyle::new();
+    [style.border_top_color, style.border_right_color, style.border_bottom_color, style.border_left_color] = colors;
+    let mut list = DisplayList::new();
+    let outer = Rect::new(0.0, 0.0, 20.0 + widths[1] + widths[3], 20.0 + widths[0] + widths[2]);
+    list.paint_border_ring(&style, outer, widths, BorderRadius::default());
+    list.commands.iter().cloned().collect()
+}
+
+/// Two border colours split the corner they meet in, and a transparent side
+/// takes its half away: that is how a CSS triangle is made. Every side was a
+/// strip along the whole edge, so a caret was a rectangle.
+#[test]
+fn borders_of_different_colours_meet_on_the_diagonal() {
+    let (red, none) = (Color::from_rgb(255, 0, 0), Color::TRANSPARENT);
+    let caret = square_border([8.0, 8.0, 0.0, 8.0], [red, none, none, none]);
+    let [DisplayCommand::FillPolygon { points, color }] = caret.as_slice() else {
+        panic!("one trapezoid, got {caret:?}");
+    };
+    assert_eq!(*color, red);
+    assert_eq!(points, &[(0.0, 0.0), (36.0, 0.0), (28.0, 8.0), (8.0, 8.0)]);
+
+    let blue = Color::from_rgb(0, 0, 255);
+    let four = square_border([5.0; 4], [red, blue, red, blue]);
+    assert_eq!(four.len(), 4);
+    assert!(four.iter().all(|c| matches!(c, DisplayCommand::FillPolygon { .. })), "{four:?}");
+}
+
+#[test]
+fn a_translucent_border_does_not_blend_twice_at_its_corners() {
+    let half = Color::new(0, 0, 0, 0.5);
+    let area: f32 = square_border([5.0; 4], [half; 4])
+        .iter()
+        .map(|c| match c {
+            DisplayCommand::SolidColor(_, r) => r.width * r.height,
+            other => panic!("a strip, got {other:?}"),
+        })
+        .sum();
+    assert_eq!(area, 30.0 * 30.0 - 20.0 * 20.0);
+}
+
+
 #[test]
 fn a_rounded_dashed_border_keeps_its_dashes() {
     // #217 x #227 seam: the ring command has no dash pattern, so a
