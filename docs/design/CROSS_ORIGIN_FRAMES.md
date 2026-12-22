@@ -130,7 +130,28 @@ Each is its own PR with a red test first and Chrome 148 receipts. Everything sta
 
 **Compatibility risks to watch:** a cross-origin embed runs a lot of new script on pages that have none of it today. Page load and memory are compared on the recorded sites at slices 1 and 7. The number of frames per page is capped, and `loading=lazy` is honoured.
 
-## 10. Rejected or later
+## 10. Who touches what
+
+Two lanes work at the same time: **same-origin** (frames on by default) and **cross-origin** (this design). Each file below has one owner until the same-origin default has landed; the other asks before editing it.
+
+| Area | Same-origin lane | Cross-origin lane |
+|---|---|---|
+| Loading | `engine_live.rs` (`drive_frames`, `pump_frames`), new `frame_load.rs`: fetch off the turn, scripts, sheets, `load`, cookies and site data of same-origin frames | new `frame_remote.rs`: the runtime for each origin, and what replaces the blank floor |
+| Response checks | none | new `frame_policy.rs`: CSP `frame-src` and `frame-ancestors`, `X-Frame-Options`, `sandbox` flags, permissions policy; `rustkit-net/src/security.rs` |
+| Input, focus, scroll | `engine_input.rs`, `text_input.rs`, `tab_focus.rs`, `focus_pseudo.rs`, `window_scroll.rs`, new `frame_input.rs` | the focus request across an origin edge, in `frame_remote.rs` |
+| Size and paint | `box_build.rs`, `engine_anim_frame.rs`, `engine_render.rs`, `style_share.rs` | none: a cross-origin frame is the same offscreen view |
+| Page script | `web_frames.js`, `web_named_access.js`, the focus code in `node_apis.js` | new `web_remote_window.js`; `web_messaging.js`; the stable window proxy (slice 0), after the same-origin default |
+| Cookies, storage, shield | `web_storage.rs` (a frame's partition and events) | `rustkit-http/src/cookies.rs` (`SameSite`, partitions); `hiwave-shield-intercept` (subdocument type) |
+
+**The seams.** The cross-origin lane plugs in at three places and does not rework what is around them:
+
+1. **The floor.** One function decides that an iframe shows no document of ours: `leave_frame_blank` in `frame_load.rs`. Every refused case goes through it: another origin's URL, a redirect that leaves the origin, `sandbox`. The cross-origin lane replaces the call for the cases it can load.
+2. **The frame's view.** Whoever makes the document puts an offscreen view in `ViewState::frames`. Size, paint and pointer routing follow from that and do not ask about the origin.
+3. **The focus.** Within one runtime the focus is shared in script (`__rk.shared.focusHost`). Across runtimes it cannot be, so `Engine::focused_view` is the one question the key path asks, and the cross-origin lane extends its answer.
+
+`leave_frame_blank`, `frame_load.rs` and `frame_input.rs` are on the branches `frames-environment` and `frames-input`, not on develop yet, and untested as of 2026-12-21. Work that needs them starts when they land. `frame_policy.rs`, `cookies.rs`, the shield type, `web_remote_window.js` and the escape suite depend on none of it and can start once this design is agreed.
+
+## 11. Rejected or later
 
 - **Realms with checks (A):** section 2.
 - **A process per site now:** right in the end, but it needs a sandbox profile, IPC for display lists, input and network, and crash handling. It should not hold up embeds.
