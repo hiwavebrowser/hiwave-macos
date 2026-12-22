@@ -161,8 +161,42 @@ class Report(unittest.TestCase):
 
 
 class Queue(unittest.TestCase):
+    def env(self, d):
+        return mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": d, "GATE_STATE_DIR": d, "HIWAVE_GATE_STORE": d + "/store"})
+
+    def test_no_gate_is_queued_within_8_hours_of_the_last_beside_a_waiting_one_or_when_skipped(self):
+        import time
+        with tempfile.TemporaryDirectory() as d, self.env(d):
+            (Path(d) / "done").mkdir()
+            run = Path(d) / "store/runs/batch26122120"
+            run.mkdir(parents=True)
+            (run / "tip.json").write_text("{}")
+            (run / "state.json").write_text('{"done": ["merge"], "red": ["js"]}')
+            jobs = lambda: list(Path(d).glob("a-gate-tip-*.cmd"))  # noqa: E731
+            tip.poll("night")
+            self.assertEqual(jobs(), [])   # a RED gate counts: it answered
+            old = time.time() - 9 * 3600
+            os.utime(run / "tip.json", (old, old))
+            skip = Path(d) / ("tip-skip-%s-night" % time.strftime("%Y%m%d"))
+            skip.write_text("lanes needed")
+            tip.poll("night")
+            self.assertEqual(jobs(), [])
+            skip.unlink()
+            tip.poll("night")
+            self.assertEqual(len(jobs()), 1)
+            tip.poll("day")
+            self.assertEqual(len(jobs()), 1)
+
+    def test_a_run_that_stopped_before_its_merge_does_not_hold_the_next(self):
+        with tempfile.TemporaryDirectory() as d, self.env(d):
+            run = Path(d) / "store/runs/batch26122120"
+            run.mkdir(parents=True)
+            (run / "tip.json").write_text("{}")
+            (run / "state.json").write_text('{"done": []}')
+            self.assertIsNone(tip.too_soon(Store()))
+
     def test_a_slot_queues_one_gate_job_once(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GATE_QUEUE_DIR": d}):
+        with tempfile.TemporaryDirectory() as d, self.env(d):
             (Path(d) / "done").mkdir()
             tip.poll("day")
             tip.poll("day")

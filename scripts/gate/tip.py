@@ -29,9 +29,10 @@ import stages  # noqa: E402
 from store import Store  # noqa: E402
 
 REPO_SLUG = "hiwavebrowser/hiwave-macos"
-SLOTS = {22: "night", 13: "day", 2: "periodic"}   # periodic: the stress nightly and the full real window x2
+SLOTS = {22: "night", 20: "night", 13: "day", 2: "periodic"}   # periodic: the stress nightly and the full real window x2
 DISK_FLOOR_GB = 120        # a run grows its target by up to 40 GB
 TARGET_MAX_GB = 60         # past this the target is dropped and built again
+MIN_GAP_H = 8              # a gate holds the lane jobs: none is queued or run this soon after the last one ended
 KEEP_RUNS = 4              # tip run dirs kept; one is ~2 GB
 FIRST_TIP = 20000000       # numbers from here up are tip runs, below are batches
 DAY_SKIP = ("campaign", "board")   # they caught nothing in four weeks: once a night is enough
@@ -79,6 +80,23 @@ def queue_job(name: str, body: str) -> bool:
     return True
 
 
+def hours_since_gate(store) -> float | None:
+    """Hours since the last tip gate that got past its merge ended (its run dir's tip.json), or None."""
+    ends = []
+    for p in (store.root / "runs").glob("batch*/tip.json"):
+        try:
+            if "merge" in json.loads((p.parent / "state.json").read_text()).get("done", []):
+                ends.append(p.stat().st_mtime)
+        except (OSError, ValueError):
+            continue
+    return (time.time() - max(ends)) / 3600 if ends else None
+
+
+def too_soon(store) -> str | None:
+    h = hours_since_gate(store)
+    return "a tip gate ended %.1f h ago (under %d h)" % (h, MIN_GAP_H) if h is not None and h < MIN_GAP_H else None
+
+
 def poll(slot: str | None) -> int:
     slot = slot or SLOTS.get(time.localtime().tm_hour)
     if not slot:
@@ -87,6 +105,13 @@ def poll(slot: str | None) -> int:
     if slot == "periodic":   # same job name as the laptop's trigger, which skips when it is queued: never twice
         name = time.strftime("%Y-%m-%d-02")
         queue_job("periodic-" + name, "#!/bin/bash\n$HOME/periodic.sh nightly %s\n" % name)
+        return 0
+    skip = state_dir() / ("tip-skip-%s-%s" % (time.strftime("%Y%m%d"), slot))   # one slot, by hand; its text says why
+    waiting = sorted(p.name for p in queue_dir().glob("a-gate-tip-*.cmd"))
+    why = "skipped by hand: " + skip.read_text().strip() if skip.exists() else \
+        "%s is still queued or running" % waiting[0] if waiting else too_soon(Store())
+    if why:
+        say("no %s gate: %s" % (slot, why))
         return 0
     queue_job("a-gate-tip-%s-%s" % (time.strftime("%Y%m%d"), slot),
               JOB % (Path(__file__).resolve(), " --day" if slot == "day" else ""))
