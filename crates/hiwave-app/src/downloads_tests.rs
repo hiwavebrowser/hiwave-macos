@@ -93,7 +93,7 @@ fn a_download_cut_off_by_the_last_exit_failed() {
     let path = dir.path().join("files/a.zip");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "").unwrap();
-    std::fs::write(dir.path().join("files/a.zip.hiwavedownload"), "half").unwrap();
+    std::fs::write(dir.path().join("files/a.zip.hwdownload"), "half").unwrap();
     state.download_started(71, "https://site.test/a", &path);
     state.save_workspace_state().unwrap();
 

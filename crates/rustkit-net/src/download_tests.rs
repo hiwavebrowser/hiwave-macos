@@ -8,7 +8,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn job(url: &str, attribute: Option<&str>) -> DownloadJob {
     let url = Url::parse(url).unwrap();
-    DownloadJob { source: DownloadSource::Fetch(Box::new(Request::get(url.clone()))), url, attribute: attribute.map(str::to_string), headers: HeaderMap::new() }
+    DownloadJob { source: DownloadSource::Fetch(Box::new(Request::get(url.clone()))), url, attribute: attribute.map(str::to_string), only_from: None, headers: HeaderMap::new() }
 }
 
 /// Run `job` into `dir` to its end: all it reported.
@@ -24,7 +24,7 @@ fn ended(rx: &mpsc::Receiver<DownloadEvent>) -> Vec<DownloadEvent> {
     let mut seen = Vec::new();
     loop {
         let event = rx.recv_timeout(Duration::from_secs(20)).expect("the download ends");
-        let last = matches!(event, DownloadEvent::Completed { .. } | DownloadEvent::Failed { .. } | DownloadEvent::Cancelled { .. });
+        let last = matches!(event, DownloadEvent::Completed { .. } | DownloadEvent::Failed { .. } | DownloadEvent::Cancelled { .. } | DownloadEvent::Elsewhere { .. });
         seen.push(event);
         if last {
             return seen;
@@ -125,12 +125,26 @@ fn a_cancelled_download_stops_and_leaves_nothing() {
     let loader = Arc::new(ResourceLoader::new(LoaderConfig::default()).unwrap());
     let id = start(loader, job(&url, Some("big.iso")), dir.path().to_path_buf(), Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
     assert!(matches!(rx.recv_timeout(Duration::from_secs(10)), Ok(DownloadEvent::Started { .. })));
-    assert_eq!(listing(dir.path()), ["big.iso", "big.iso.hiwavedownload"], "the name is held while it arrives");
+    assert_eq!(listing(dir.path()), ["big.iso", "big.iso.hwdownload"], "the name is held while it arrives");
     assert!(cancel(id.raw()));
     assert_eq!(ended(&rx), [DownloadEvent::Cancelled { id }]);
     assert!(listing(dir.path()).is_empty());
     assert!(!cancel(id.raw()), "it is over");
     drop(close);
+}
+
+/// A same-origin link whose URL redirects to another origin saves nothing: the page goes there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_to_another_origin_is_not_saved() {
+    let other = serve("/end", ResponseTemplate::new(200).set_body_string("theirs")).await;
+    let end = format!("{}/end", other.uri());
+    let server = serve("/go", ResponseTemplate::new(302).insert_header("Location", end.as_str())).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut asked = job(&format!("{}/go", server.uri()), Some("mine.txt"));
+    asked.only_from = Some(asked.url.origin());
+    let events = run_job(asked, dir.path());
+    assert!(matches!(events.as_slice(), [DownloadEvent::Elsewhere { url, .. }] if url.as_str() == end), "{events:?}");
+    assert!(listing(dir.path()).is_empty());
 }
 
 #[test]
@@ -139,7 +153,7 @@ fn bytes_in_hand_are_saved_and_nothing_is_a_failure() {
     let mut headers = HeaderMap::new();
     headers.insert(http::header::CONTENT_TYPE, "text/csv".parse().unwrap());
     let url = Url::parse("blob:https://site.test/0b9f").unwrap();
-    let mut job = DownloadJob { url, attribute: Some("export".into()), headers, source: DownloadSource::Bytes(Bytes::from_static(b"a,b")) };
+    let mut job = DownloadJob { url, attribute: Some("export".into()), only_from: None, headers, source: DownloadSource::Bytes(Bytes::from_static(b"a,b")) };
     run_job(job.clone(), dir.path());
     assert_eq!(std::fs::read(dir.path().join("export.csv")).unwrap(), b"a,b");
     job.source = DownloadSource::Bytes(Bytes::new());
@@ -154,7 +168,7 @@ fn what_an_interrupted_download_left_is_removed_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let (held, whole) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
     std::fs::write(&held, "").unwrap();
-    std::fs::write(dir.path().join("a.txt.hiwavedownload"), "half").unwrap();
+    std::fs::write(dir.path().join("a.txt.hwdownload"), "half").unwrap();
     std::fs::write(&whole, "").unwrap();
     remove_partial(&held);
     remove_partial(&whole);

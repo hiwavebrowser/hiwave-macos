@@ -11,9 +11,8 @@ use std::path::{Path, PathBuf};
 
 use url::Url;
 
-/// The most bytes of a name on disk (APFS and HFS+ allow 255), with room for ` (100)` and the partial
-/// file's suffix.
-const MAX_NAME: usize = 255 - 24;
+/// The most bytes of a name (Chrome 148's 244): the disk's 255, less the partial file's suffix.
+const MAX_NAME: usize = 255 - crate::download::PARTIAL_SUFFIX.len();
 
 /// What a name is made from.
 pub struct NameHints<'a> {
@@ -103,24 +102,29 @@ pub fn file_name(hints: &NameHints) -> String {
 }
 
 fn from_url(url: &Url) -> Option<String> {
-    if !matches!(url.scheme(), "http" | "https") {
+    // A `data:` URL's path is its content.
+    if !matches!(url.scheme(), "http" | "https" | "blob") {
         return None;
     }
-    let last = url.path_segments().and_then(|mut s| s.next_back()).filter(|s| !s.is_empty());
-    match last {
-        Some(last) => Some(text(&percent_decode(last.as_bytes()))),
-        None => url.host_str().map(str::to_string),
-    }
+    url.path().rsplit('/').next().map(|last| text(&percent_decode(last.as_bytes())))
 }
 
-/// `name` with nothing in it that could leave the directory, hide the file, or show as something else.
+/// `name` with nothing in it that could leave the directory, hide the file, or show as something else;
+/// empty when nothing of it is left.
 fn safe(name: &str) -> String {
-    let trimmed = name.trim_matches(|c: char| c.is_whitespace());
-    let trimmed = trimmed.trim_matches('.');
-    trimmed
-        .chars()
-        .map(|c| if c.is_control() || is_invisible(c) || "/\\:*?\"<>|~".contains(c) { '_' } else { c })
-        .collect::<String>()
+    let name = name.trim_matches('.').replace(['/', '\\'], "_");
+    if name.chars().all(|c| matches!(c, '-' | '_')) {
+        return String::new();
+    }
+    let last = name.chars().count() - 1;
+    name.chars()
+        .enumerate()
+        .map(|(i, c)| {
+            // Blanks and `~` only where they would hide the name or stand for a home directory.
+            let edge = (i == 0 || i == last) && (c.is_whitespace() || c == '~');
+            if edge || c.is_control() || is_invisible(c) || ":*?\"<>|".contains(c) { '_' } else { c }
+        })
+        .collect()
 }
 
 /// Unicode format characters (category Cf) and others that draw nothing or turn the text around: with
@@ -160,7 +164,7 @@ fn extension_of(essence: &str) -> Option<&'static str> {
         "application/xhtml+xml" => "xhtml",
         "application/epub+zip" => "epub",
         "image/png" => "png",
-        "image/jpeg" => "jpg",
+        "image/jpeg" => "jpeg",
         "image/gif" => "gif",
         "image/webp" => "webp",
         "image/avif" => "avif",
@@ -193,10 +197,15 @@ fn split_extension(name: &str) -> (&str, &str) {
 
 /// `name` cut to what the disk takes, keeping its extension.
 fn shortened(name: &str) -> String {
-    if name.len() <= MAX_NAME {
-        return name.to_string();
-    }
+    numbered(name, "")
+}
+
+/// `name` with `number` before its extension, cut to what the disk takes.
+fn numbered(name: &str, number: &str) -> String {
     let (stem, extension) = split_extension(name);
+    if name.len() + number.len() <= MAX_NAME {
+        return format!("{stem}{number}{extension}");
+    }
     let cut = |s: &str, max: usize| {
         let mut end = max.min(s.len());
         while !s.is_char_boundary(end) {
@@ -205,14 +214,13 @@ fn shortened(name: &str) -> String {
         s[..end].to_string()
     };
     let extension = cut(extension, 64);
-    cut(stem, MAX_NAME - extension.len()) + &extension
+    cut(stem, MAX_NAME - number.len() - extension.len()) + number + &extension
 }
 
 /// Take `name` in `dir`, or `name (1)` and so on when it is taken: an empty file no one else had.
 pub fn claim(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
-    let (stem, extension) = split_extension(name);
     for n in 0..=100 {
-        let path = dir.join(if n == 0 { name.to_string() } else { format!("{stem} ({n}){extension}") });
+        let path = dir.join(if n == 0 { name.to_string() } else { numbered(name, &format!(" ({n})")) });
         // `create_new` neither opens what is there nor follows a link.
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => return Ok(path),

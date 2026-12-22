@@ -131,11 +131,14 @@ fn link_job(request: rustkit_bindings::DownloadRequest, from: &SubresourceReferr
             Err(_) => DownloadSource::Nothing("the data: URL could not be read"),
         },
         _ => {
-            let mut fetch = Request::get(url.clone()).referrer_policy(from.policy).destination(RequestDestination::Document);
+            // Chrome 148 sends `Sec-Fetch-Dest: empty` with `Sec-Fetch-Mode: navigate`.
+            let mut fetch = Request::get(url.clone())
+                .referrer_policy(from.policy)
+                .header(http::HeaderName::from_static("sec-fetch-mode"), HeaderValue::from_static("navigate"));
             fetch.referrer.clone_from(&from.url);
-            fetch.user_activation = true;
             DownloadSource::Fetch(Box::new(fetch))
         }
     };
-    Some(DownloadJob { url, attribute: Some(request.name), headers, source })
+    let only_from = matches!(source, DownloadSource::Fetch(_)).then(|| url.origin());
+    Some(DownloadJob { url, attribute: Some(request.name), only_from, headers, source })
 }

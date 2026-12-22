@@ -6,7 +6,14 @@ use super::*;
 const CASES: &str = include_str!("../../../tools/parity_oracle/anchor_download_cases.json");
 
 /// Chrome names we differ from on purpose, with ours.
-const DIFFERENT: &[(&str, &str)] = &[];
+const DIFFERENT: &[(&str, &str)] = &[
+    // Chrome still held the name `CON.txt` of the probe's case before it.
+    ("name \"con.txt\"", "con.txt"),
+    // We do not read RFC 2047 words, which RFC 6266 does not allow here.
+    ("header attachment; filename=\"=?UTF-8?Q?enc.txt?=\"", "=_UTF-8_Q_enc.txt_="),
+    // Chrome read the untyped bytes as text.
+    ("name noext type undefined", "noext"),
+];
 
 fn name(url: &str, disposition: Option<&[u8]>, attribute: Option<&str>, content_type: Option<&str>) -> String {
     file_name(&NameHints { url: &Url::parse(url).unwrap(), disposition, attribute, content_type })
@@ -33,7 +40,7 @@ fn a_file_is_called_what_chrome_calls_it() {
         // Node writes a header's characters as bytes.
         let disposition = response["cd"].as_str().map(|cd| cd.chars().map(|c| c as u8).collect::<Vec<_>>());
         let content_type = response["type"].as_str().or(url.starts_with("data:application/json").then_some("application/json")).or(url.starts_with("data:text").then_some("text/plain"));
-        let another = final_url.starts_with("{B}");
+        let another = case["href"].as_str().unwrap().starts_with("{B}");
         let attribute = case["download"].as_str().filter(|_| !another);
         let ours = name(&url, disposition.as_deref(), attribute, content_type);
         checked += 1;

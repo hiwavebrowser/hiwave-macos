@@ -8,16 +8,26 @@ use tao::event_loop::EventLoopProxy;
 use tracing::warn;
 
 use crate::state::{AppState, DownloadEnd};
-use crate::UserEvent;
+use crate::{NavInitiator, UserEvent};
 
 /// Save `file` in the download directory. What becomes of it comes back as [`UserEvent::Download`].
 pub(crate) fn save(file: PageDownload, state: &Arc<Mutex<AppState>>, proxy: &EventLoopProxy<UserEvent>) {
-    let dir = state.lock().unwrap_or_else(|e| e.into_inner()).config.download_dir.clone();
-    let proxy = Mutex::new(proxy.clone());
+    let shown = |state: &Mutex<AppState>| {
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        (state.config.download_dir.clone(), state.shell.get_active_tab().map(|tab| tab.id))
+    };
+    let (dir, tab) = shown(state);
+    let (state, proxy) = (Arc::clone(state), Mutex::new(proxy.clone()));
     file.start(
         dir,
         Arc::new(move |event| {
-            let _ = proxy.lock().unwrap_or_else(|e| e.into_inner()).send_event(UserEvent::Download(event));
+            let event = match event {
+                // The page that asked goes there, if its tab is still the one shown.
+                DownloadEvent::Elsewhere { url, .. } if shown(&state).1 == tab => UserEvent::Navigate(url.into(), NavInitiator::Page),
+                DownloadEvent::Elsewhere { .. } => return,
+                event => UserEvent::Download(event),
+            };
+            let _ = proxy.lock().unwrap_or_else(|e| e.into_inner()).send_event(event);
         }),
     );
 }
@@ -30,6 +40,7 @@ pub(crate) fn note(state: &Arc<Mutex<AppState>>, event: DownloadEvent) {
         DownloadEvent::Progress { id, received, total } => return state.download_progress(id.raw(), received, total),
         DownloadEvent::Completed { id, path } => state.download_ended(id.raw(), DownloadEnd::Completed(path)),
         DownloadEvent::Cancelled { id } => state.download_ended(id.raw(), DownloadEnd::Cancelled),
+        DownloadEvent::Elsewhere { .. } => return,
         DownloadEvent::Failed { id, url, name, error } => {
             state.download_failed(id.raw(), url.as_str(), &name, error);
         }

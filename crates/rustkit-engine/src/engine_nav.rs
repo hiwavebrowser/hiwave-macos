@@ -721,7 +721,7 @@ impl Engine {
                 drop(guard);
                 if let Some(request) = again.filter(|_| !self.nav_superseded(id, generation)) {
                     let source = rustkit_net::DownloadSource::Fetch(Box::new(request));
-                    self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, headers: Default::default(), source });
+                    self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers: Default::default(), source });
                 }
                 return Ok(());
             }
@@ -802,7 +802,7 @@ impl Engine {
                 received.read(body.len());
             }
             let source = rustkit_net::DownloadSource::Bytes(body);
-            self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, headers, source });
+            self.save_navigation(id, rustkit_net::DownloadJob { url, attribute: None, only_from: None, headers, source });
             return Ok(());
         }
 

@@ -2,7 +2,7 @@
 //!
 //! Everything about a download but its bytes is chosen by a page or a server, so: the name goes through
 //! [`crate::download_name`], a file that exists is never opened or replaced, the bytes go to a
-//! `.hiwavedownload` file that takes the name only when all of them have arrived, and the finished file
+//! `.hwdownload` file that takes the name only when all of them have arrived, and the finished file
 //! carries macOS's quarantine mark, so Gatekeeper checks it before it is opened.
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ use crate::download_name::{self, NameHints};
 use crate::{NetError, Request, ResourceLoader};
 
 /// What the partial file's name ends with until the download is whole.
-pub const PARTIAL_SUFFIX: &str = ".hiwavedownload";
+pub const PARTIAL_SUFFIX: &str = ".hwdownload";
 
 /// How often a running download reports its progress.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -61,6 +61,9 @@ pub struct DownloadJob {
     pub url: Url,
     /// The link's `download` attribute.
     pub attribute: Option<String>,
+    /// The attribute counts for this origin only: a redirect to another one is followed as the plain
+    /// link would be ([`DownloadEvent::Elsewhere`]), and names no file (Chrome 148).
+    pub only_from: Option<url::Origin>,
     /// The response's headers when its body is already here; a fetch uses its own.
     pub headers: HeaderMap,
     pub source: DownloadSource,
@@ -77,6 +80,8 @@ pub enum DownloadEvent {
     /// `name`: what it would have been called, for one that never started.
     Failed { id: DownloadId, url: Url, name: String, error: String },
     Cancelled { id: DownloadId },
+    /// The link led to another origin: nothing was saved, and the page goes to `url`.
+    Elsewhere { id: DownloadId, url: Url },
 }
 
 pub type OnDownloadEvent = Arc<dyn Fn(DownloadEvent) + Send + Sync>;
@@ -109,7 +114,8 @@ pub fn start(loader: Arc<ResourceLoader>, job: DownloadJob, dir: PathBuf, on_eve
             .and_then(|runtime| runtime.block_on(run(id, &loader, &job, &dir, &stop, &on_event)));
         running().remove(&id);
         on_event(match outcome {
-            Ok(path) => {
+            Ok(Outcome::Elsewhere(url)) => DownloadEvent::Elsewhere { id, url },
+            Ok(Outcome::Saved(path)) => {
                 info!(id = id.raw(), url = %crate::url_for_log(&job.url), "Download completed");
                 DownloadEvent::Completed { id, path }
             }
@@ -137,6 +143,11 @@ fn name_of(job: &DownloadJob, url: &Url, headers: &HeaderMap) -> String {
     })
 }
 
+enum Outcome {
+    Saved(PathBuf),
+    Elsewhere(Url),
+}
+
 async fn run(
     id: DownloadId,
     loader: &ResourceLoader,
@@ -144,9 +155,15 @@ async fn run(
     dir: &Path,
     stop: &Notify,
     on_event: &OnDownloadEvent,
-) -> Result<PathBuf, NetError> {
+) -> Result<Outcome, NetError> {
     info!(id = id.raw(), url = %crate::url_for_log(&job.url), "Download started");
-    let sink = Arc::new(FileSink { id, job: job.clone(), dir: dir.to_path_buf(), on_event: Arc::clone(on_event), file: Mutex::default() });
+    let mut job = job.clone();
+    if loader.replay_proxy_address_policy().is_some() {
+        // Every request goes to the replay proxy: its origin says nothing.
+        job.only_from = None;
+    }
+    let sink = Arc::new(FileSink { id, job, dir: dir.to_path_buf(), on_event: Arc::clone(on_event), file: Mutex::default() });
+    let job = &sink.job;
     match &job.source {
         DownloadSource::Nothing(why) => return Err(NetError::RequestFailed((*why).to_string())),
         DownloadSource::Bytes(bytes) => {
@@ -157,8 +174,15 @@ async fn run(
             let fetch = loader.fetch_to_sink((**request).clone(), Arc::clone(&sink) as Arc<dyn BodySink>);
             let response = tokio::select! {
                 _ = stop.notified() => return Err(NetError::Cancelled),
-                response = fetch => response?,
+                response = fetch => response,
             };
+            if let Some(url) = sink.elsewhere() {
+                return Ok(Outcome::Elsewhere(url));
+            }
+            let response = response?;
+            if sink.leads_elsewhere(&response.url) {
+                return Ok(Outcome::Elsewhere(response.url));
+            }
             if !response.status.is_success() || response.status == StatusCode::NO_CONTENT {
                 return Err(NetError::RequestFailed(format!("the server answered {}", response.status)));
             }
@@ -174,7 +198,7 @@ async fn run(
             }
         }
     }
-    Ok(sink.finish()?)
+    Ok(Outcome::Saved(sink.finish()?))
 }
 
 /// The file a download is written to.
@@ -193,6 +217,8 @@ enum Slot {
     Open(Partial),
     /// The file could not be made.
     Refused(std::io::Error),
+    /// The response is another origin's ([`DownloadJob::only_from`]).
+    Elsewhere(Url),
     Done,
 }
 
@@ -203,6 +229,17 @@ impl FileSink {
 
     fn is_open(&self) -> bool {
         matches!(*self.slot(), Slot::Open(_))
+    }
+
+    fn leads_elsewhere(&self, url: &Url) -> bool {
+        self.job.only_from.as_ref().is_some_and(|origin| *origin != url.origin())
+    }
+
+    fn elsewhere(&self) -> Option<Url> {
+        match &*self.slot() {
+            Slot::Elsewhere(url) => Some(url.clone()),
+            _ => None,
+        }
     }
 
     fn refusal(&self) -> Option<NetError> {
@@ -228,7 +265,7 @@ impl FileSink {
         match std::mem::replace(&mut *self.slot(), Slot::Done) {
             Slot::Open(partial) => partial.finish(),
             Slot::Refused(e) => Err(e),
-            Slot::Waiting | Slot::Done => Err(std::io::Error::other("nothing was received")),
+            Slot::Waiting | Slot::Elsewhere(_) | Slot::Done => Err(std::io::Error::other("nothing was received")),
         }
     }
 }
@@ -237,6 +274,10 @@ impl BodySink for FileSink {
     fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
         if !status.is_success() || status == StatusCode::NO_CONTENT {
             return false;
+        }
+        if self.leads_elsewhere(url) {
+            *self.slot() = Slot::Elsewhere(url.clone());
+            return true;
         }
         let total = headers.get(http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
         // Under replay the request went to the loopback proxy: the name is the asked URL's.
@@ -251,7 +292,7 @@ impl BodySink for FileSink {
         let progress = match &mut *self.slot() {
             Slot::Open(partial) => partial.write(chunk)?,
             Slot::Refused(e) => return Err(std::io::Error::new(e.kind(), e.to_string())),
-            Slot::Waiting | Slot::Done => return Err(std::io::Error::other("no file is open")),
+            Slot::Waiting | Slot::Elsewhere(_) | Slot::Done => return Err(std::io::Error::other("no file is open")),
         };
         if let Some((received, total)) = progress {
             (self.on_event)(DownloadEvent::Progress { id: self.id, received, total });
