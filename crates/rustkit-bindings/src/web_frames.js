@@ -77,7 +77,8 @@
         var n = 0;
         for (var id in frames) n++;
         for (; shown < n; shown++) {
-            defineOwn(g, String(shown), { get: indexGetter(shown), enumerable: true, configurable: true });
+            // A page may have fixed `window[0]` for good: its insertions go on without that index.
+            try { defineOwn(g, String(shown), { get: indexGetter(shown), enumerable: true, configurable: true }); } catch (e) {}
         }
         while (shown > n) delete g[String(--shown)];
     }

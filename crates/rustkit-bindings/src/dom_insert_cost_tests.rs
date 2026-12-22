@@ -195,3 +195,29 @@ fn a_missing_global_costs_the_same_with_many_frames() {
     println!("ops per missing global: {one} with 1 frame, {many} with 40");
     assert!(many < one + 20.0, "{one} ops with 1 frame, {many} with 40");
 }
+
+/// A page that made `window[0]` its own for good still inserts frames, and a frame whose `name` cannot be made
+/// a string breaks only its own script, not the page's lookups.
+#[test]
+fn a_fixed_index_or_a_bad_name_does_not_break_the_page() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.enable_frames().unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    let got = b
+        .evaluate(
+            "Object.defineProperty(window, '0', { value: 'mine' }); \
+             var f = document.createElement('iframe'); f.name = 'ff'; \
+             document.body.appendChild(f); \
+             String([window.length, window[0], typeof nobodyDefinedThis])",
+        )
+        .unwrap();
+    assert_eq!(got, JsValue::String("1,mine,undefined".into()));
+    let node = b.take_frame_requests()[0].node;
+    let child = b.new_child().unwrap();
+    child.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    assert!(b.attach_frame(node, &child).unwrap());
+    let threw = child.evaluate("(function () { try { window.name = { toString: function () { throw 1; } }; return 'no'; } catch (e) { return 'yes'; } })()").unwrap();
+    assert_eq!(threw, JsValue::String("yes".into()));
+    let got = b.evaluate("String([typeof nobodyDefinedThis, frames.ff === document.querySelector('iframe').contentWindow])").unwrap();
+    assert_eq!(got, JsValue::String("undefined,true".into()));
+}
