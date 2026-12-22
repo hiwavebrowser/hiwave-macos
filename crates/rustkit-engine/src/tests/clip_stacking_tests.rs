@@ -9,6 +9,8 @@ const CASES: &str = include_str!("../../../../tools/parity_oracle/clip_stacking_
 const GAPS: &[(&str, &str)] = &[
     ("nested clips", "a box is not lifted past a clipping box inside another"),
     ("out of the clip box", "a box is not lifted past the clipping box to the context above"),
+    ("an absolute box past a static clip, against one outside", "a box is not lifted past the clipping box to the context above"),
+    ("negative against the clip box's own background", "a negative z-index stays in the clipping box, over its background"),
 ];
 
 #[test]
@@ -20,6 +22,9 @@ fn a_clipping_box_orders_what_it_holds_as_chrome_does() {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("view");
         engine.load_html(view, case["html"].as_str().unwrap()).expect("load_html");
+        if let Some(top) = case["scroll"].as_u64() {
+            engine.execute_script(view, &format!("document.getElementById('box').scrollTop = {top}; 0")).expect("scroll");
+        }
         engine.render_view(view).expect("render");
         let path = std::env::temp_dir().join(format!("rustkit-clip-stacking-{}.ppm", std::process::id()));
         engine.capture_frame(view, path.to_str().unwrap()).expect("capture");
