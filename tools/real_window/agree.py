@@ -405,6 +405,9 @@ class Agree(driver.Driver):
                                   spans(rows, lambda r: r["page"] == rows[0]["page"])] or [0]) if rows and rows[0]["page"] not in want else 0
         out["new_page_ms"] = next((round((r["t"] - self.t_input) * 1000) for r in rows
                                    if r["page"] in want and r["t"] >= self.t_input), None)
+        # Which addresses the bar showed after the input, and until when.
+        out["addresses"] = {a: round((max(r["t"] for r in rows if r["addr"] == a) - self.t_input) * 1000)
+                            for a in {r["addr"] for r in rows if r["addr"] and r["t"] >= self.t_input}}
         keep = {rows[out["first"]]["file"]} if "first" in out else set()
         for t, p in shots:
             if p.name not in keep:
@@ -534,6 +537,18 @@ class Agree(driver.Driver):
         self.watch(c, "back", self.back, "alpha")
         self.watch(c, "forward", self.forward, "bravo")
         self.watch(c, "reload", self.reload, "bravo", settle=1.5)
+
+    def typed_back(self):
+        """An address that never answers is typed, then Back is pressed: the typed address goes, the page before comes."""
+        c, u = "typed_back", self.pages.url
+        if not self.open_url(c, u("bravo")):
+            return
+        self.type_address(u("alpha"))
+        if not self.expect(c, "the second page is on screen", self.wait_page(c, "alpha")):
+            return
+        self.type_address(u("gamma", wait=30000))
+        time.sleep(1.0)
+        self.watch(c, "back", self.back, "bravo", typed=True)
 
     def tabs(self):
         """A new tab typed to a page answered after 1.5 s, then three switches between the two."""
@@ -672,7 +687,7 @@ class Agree(driver.Driver):
     LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
     CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "refused", "error_empty", "cut_off", "busy_link", "busy_long",
              *HANG_CASES,
-             "typed", "history", "tabs", "opened"]
+             "typed", "typed_back", "history", "tabs", "opened"]
 
 
 for _k in HANGS:
@@ -701,8 +716,8 @@ def main():
         d.close_page()
     (d.out / "agree.json").write_text(json.dumps(d.table, indent=1))
     for k, v in d.table.items():
-        print("%-18s ok=%-5s mismatch %5d ms  old page gone %s ms  blank %5d ms  new page %s ms  (%d pictures, longest gap %d ms)  %s" % (
-            k, v["ok"], v["mismatch_ms"], v["old_gone_ms"], v["blank_ms"], v["new_page_ms"], v["pictures"], v["longest_gap_ms"], v["says"]))
+        print("%-18s ok=%-5s mismatch %5d ms  old page gone %s ms  blank %5d ms  new page %s ms  (%d pictures, longest gap %d ms)  bar until %s  %s" % (
+            k, v["ok"], v["mismatch_ms"], v["old_gone_ms"], v["blank_ms"], v["new_page_ms"], v["pictures"], v["longest_gap_ms"], v.get("addresses"), v["says"]))
     return rc
 
 
