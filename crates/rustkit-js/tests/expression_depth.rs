@@ -40,7 +40,6 @@ const CHAINS: &[(&str, &str, &str)] = &[
     ("call", "f", "()"),
     ("template", "f", "``"),
     ("and", "1", "&&1"),
-    ("or", "0", "||0"),
     ("nullish", "null", "??null"),
     ("less", "1", "<1"),
     ("equal", "1", "==1"),
@@ -64,6 +63,8 @@ const NESTS: &[(&str, &str, &str, &str)] = &[
     ("unary", "- ", "", ""),
     ("assignment", "x=", "", ""),
     ("power", "1**", "", ""),
+    // Nests to the right, unlike the other binary operators.
+    ("or", "0||", "", ""),
     ("new", "new f(", "", ")"),
     ("optional", "o?.a(", "", ")"),
     ("class", "(class{a=", "", "})"),
