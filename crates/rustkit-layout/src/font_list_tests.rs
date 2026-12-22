@@ -108,7 +108,6 @@ fn a_generic_familys_stand_ins_supply_no_single_characters() {
     assert_eq!(chain.listed_families().map(|(_, f)| f).collect::<Vec<_>>(), ["Helvetica"]);
 }
 
-<<<<<<< HEAD
 /// `VarProbe.ttf`: one glyph per axis, 1em wide at the default. `w` gains 0.5em from wght 400 to 900
 /// and loses 0.3em to 100; `d` gains 1em from wdth 100 to 200 and loses 0.5em to 50; `s` gains 0.4em
 /// at slnt -20; `o` gains 1.3em from opsz 14 to 144.
@@ -191,7 +190,8 @@ fn the_font_options_set_the_axes() {
     assert_eq!(em(FontOptions { stretch: 150.0, ..Default::default() }, "d", 400, 20.0), [1.5]);
     assert_eq!(em(FontOptions::default(), "wg", 700, 20.0), [1.3, 1.0]);
     webfonts::clear();
-=======
+}
+
 /// U+FE0F after a character asks for the emoji face though a listed family has it; U+FE0E, or no
 /// selector, does not (Chrome 148: Apple Color Emoji, 22px at 20px, for the first).
 #[test]
@@ -211,5 +211,4 @@ fn an_earlier_rule_supplies_what_the_later_one_lacks() {
     let run = shape("list-dup", &faces, "Dup, serif", "X \u{6F22}");
     assert_eq!(advances(&run), [20.0, 20.0, 30.0]);
     assert_eq!(run.glyphs[2].face, GlyphFace::Primary);
->>>>>>> fonts-unicode-range
 }

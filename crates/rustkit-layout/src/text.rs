@@ -3305,10 +3305,6 @@ impl TextShaper {
 
     /// The face of the family list, other than the run's own, that `c` is drawn from.
     #[cfg(target_os = "macos")]
-<<<<<<< HEAD
-    fn listed_glyph(lists: &mut ListFaces, c: char, has_glyph: bool) -> Option<ListedGlyph> {
-        if (c.is_whitespace() && c != '\u{3000}') || c.is_control() || rustkit_text::is_default_ignorable(c) {
-=======
     fn listed_glyph(lists: &mut ListFaces, c: char, next: Option<char>, has_glyph: bool) -> Option<ListedGlyph> {
         // Spaces are the run's own face's whatever its range says (Chrome 148 keeps a NBSP outside
         // it there), as long as it has the glyph.
@@ -3319,7 +3315,6 @@ impl TextShaper {
         if rustkit_text::Variation::after(next) == rustkit_text::Variation::Emoji
             && rustkit_text::macos::has_emoji_property(c)
         {
->>>>>>> fonts-unicode-range
             return None;
         }
         if let Some(found) = lists.before(c) {
