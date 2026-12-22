@@ -244,6 +244,11 @@ impl Engine {
         if let Some(frame) = self.views.get_mut(&fid) {
             frame.doc.script_policy = policy.clone();
         }
+        if let (Some(frame), Some(policy)) = (self.views.get(&fid), policy.clone()) {
+            if let Some(child) = frame.doc.live_bindings() {
+                self.answer_sync_requests(child, policy, frame.inspector.clone());
+            }
+        }
         // Its sheets and scripts start together. None is waited for here: a sheet lands on a turn of the
         // frame, as a page's late sheet does.
         let until = self.subresource_deadline();
@@ -267,6 +272,15 @@ impl Engine {
         }
         self.advance_frame_load(id, request.node, fid).await;
         true
+    }
+
+    /// SYNC-XHR: a document's synchronous requests go through its own policy, the loader and its
+    /// Inspector, answered while its script waits.
+    pub(crate) fn answer_sync_requests(&self, bindings: &DomBindings, policy: Arc<FetchPolicy>, inspector: Arc<Inspector>) {
+        let loader = self.loader.clone();
+        bindings.set_sync_net_handler(Some(Rc::new(move |request| {
+            script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+        })));
     }
 
     /// What a top-level page's bindings are given at load, for a frame's: the selector matcher (without
