@@ -258,6 +258,41 @@ fn small_objects_hit_the_limit_and_the_heap_recovers() {
 
 #[test]
 #[cfg_attr(miri, ignore = "tens of thousands of objects")]
+fn memory_held_by_holes_counts_against_the_limit() {
+    const LIMIT: usize = 1 << 20;
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, max_old_bytes: LIMIT, ..Config::default() });
+    let scope = heap.scope();
+    // Three pages of 40-byte cells, each followed by 800 bytes that are dropped again.
+    let head = scope.immediate(NONE);
+    for i in 0..900 {
+        let s = scope.child();
+        let cell = s.alloc(1, 3).unwrap();
+        s.store(cell, 0, head);
+        s.store_immediate(cell, 1, int(i));
+        let filler = s.alloc(2, 98).unwrap();
+        s.store(cell, 2, filler);
+        s.assign(head, cell);
+    }
+    promote(&heap);
+    attach(&scope, head, false);
+    heap.collect();
+    assert!(heap.used_bytes() < 40_000 && heap.old_mapped_bytes() > 700_000);
+    // Objects of 2,416 bytes fit almost none of the holes, so they need new pages.
+    let kept = scope.immediate(NONE);
+    for made in 0.. {
+        let s = scope.child();
+        let Ok(object) = s.alloc(1, 300) else { break };
+        s.store(object, 0, kept);
+        s.assign(kept, object);
+        assert!(made < 10_000, "nothing stopped it");
+    }
+    let mapped = heap.old_mapped_bytes();
+    assert!(mapped <= LIMIT + (256 << 10), "{mapped} bytes mapped under a limit of {LIMIT}");
+    assert_eq!(numbers(&scope, head).len(), 900);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tens of thousands of objects")]
 fn garbage_that_got_old_is_collected_without_being_asked() {
     let config = Config { nursery_bytes: 4096, first_old_collection_bytes: 100_000, ..Config::default() };
     let heap: Heap<W> = Heap::new(config);
