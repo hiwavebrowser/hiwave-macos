@@ -579,7 +579,8 @@ fn with_the_flag_off_a_minimised_window_hides_its_page() {
 }
 
 /// VT2 (R2 on #2128): a page whose window was resized while it was hidden is shown at the new
-/// size: the first frame after showing is laid out for it, not for the old one.
+/// size: the first frame after showing is laid out for it, not for the old one (a turn while
+/// hidden lays the new size out; this pins that).
 #[test]
 fn a_page_resized_while_hidden_shows_at_its_new_size() {
     let (a, b) = (TabId(9200), TabId(9201));
