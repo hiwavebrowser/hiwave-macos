@@ -30,6 +30,7 @@ HID_IDLE_S = 180
 DISK_FLOOR_GB = int(os.environ.get("SMOKE_DISK_FLOOR_GB", "150"))
 LANE_DEADLINE_S = int(os.environ.get("SMOKE_LANE_DEADLINE_S", "5400"))     # the whole lane phase
 WINDOW_WAIT_S = int(os.environ.get("SMOKE_WINDOW_WAIT_S", "5400"))         # every wait in the window phase, together
+SHARED_LOAD_MAX = float(os.environ.get("SMOKE_SHARED_LOAD_MAX", 40))   # an app check beside other jobs (18 cores)
 DRIVER_S = int(os.environ.get("SMOKE_DRIVER_S", "1800"))
 # The dev profile shares its build with the suites' (deps are opt-level 2); SMOKE_APP_PROFILE=parity for opt 3.
 APP_PROFILE = os.environ.get("SMOKE_APP_PROFILE", "dev")
@@ -140,7 +141,7 @@ def lane(a) -> int:
     if os.environ.get("SMOKE_CARGO_JOBS"):
         env["CARGO_BUILD_JOBS"] = os.environ["SMOKE_CARGO_JOBS"]
     pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
-    st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "suites")}
+    st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
     if not pl["smoke"]:
@@ -169,8 +170,8 @@ def lane(a) -> int:
         say("%s rc %d in %s%s" % (name, rc, mins(secs), "" if n is None else ", %d tests" % n))
         if rc:
             failed.append(name)
-        elif crate and crate in pl["touched"] and n == 0:
-            failed.append("%s (0 tests ran)" % name)   # a touched crate whose suite ran nothing proves nothing
+        elif crate and ran_nothing(crate, n, pl):
+            failed.append("%s (0 tests ran)" % name)
         total += n or 0
     for h in sharded:   # heavy suites: their lane shards ran while the steps above did (docs/GATES.md)
         ts = time.time()
@@ -179,7 +180,7 @@ def lane(a) -> int:
                               "wall_s": round(time.time() - ts)})
         save(out, st)
         failed += bad
-        if h["crate"] in pl["touched"] and n == 0:
+        if ran_nothing(h["crate"], n, pl):
             failed.append("test-%s (0 tests ran)" % h["crate"])
         total += n
     if not failed and pl["suites"] and total == 0 and not window_tests:
@@ -202,6 +203,12 @@ def lane(a) -> int:
     save(out, st)
     post(sha, "pending", "%d tests green in %s; real window queued" % (total, mins(st["lane_s"])), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
+
+
+def ran_nothing(crate: str, n: int, pl: dict) -> bool:
+    """A crate the diff edits whose suite ran no test proves nothing. Crates swept in by a whole-workspace run or
+    as reverse dependencies may have no tests."""
+    return n == 0 and crate in pl["edited"]
 
 
 def partition(names: list[str], k: int, local_share: float = 0.0) -> list[list[str]]:
@@ -494,17 +501,25 @@ def window(a) -> int:
     t_wait = time.time()
     until = t_wait + WINDOW_WAIT_S
     try:
-        # gate.smoke, the smoke's own marker (gate.busy means a timed run only): new lane jobs and CI jobs wait on it.
+        # Shared by default: the checks run beside lane and CI jobs. Emptying the machine first left 18 cores idle for
+        # 19 minutes at a time with jobs queued (2026-12-21), and timing rows are report-only here anyway.
+        # SMOKE_WINDOW_EXCLUSIVE=1 puts up gate.smoke, which new lane and CI jobs wait on, and waits for the lanes.
+        exclusive = os.environ.get("SMOKE_WINDOW_EXCLUSIVE") == "1"
+        load_max = store.load_max if exclusive else SHARED_LOAD_MAX
         while True:   # re-check it names us: another taker may race
             wait_for(lambda: "a timed run or another smoke holds the machine" if timed_holds(share, me) else "", "marker", until)
+            if not exclusive:
+                break
             mark(share, "smoke", what)
             if holder(share, "smoke") == me and not timed_holds(share, me):
                 break
             unmark(share, "smoke")
-        wait_for(lambda: ("lane jobs running: %s" % ",".join(lanes_running(qdir))) if lanes_running(qdir) else
+        busy = lambda: ("a timed run holds the machine" if timed_holds(share, me) else   # one may start while we wait
+                 "lane jobs running: %s" % ",".join(lanes_running(qdir)) if exclusive and lanes_running(qdir) else
                  "the real-window lock is held" if store.lock.exists() else
-                 "load %.1f >= %g" % (load1(), store.load_max) if load1() >= store.load_max else
-                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "", "drain", until)
+                 "load %.1f >= %g" % (load1(), load_max) if load1() >= load_max else
+                 "HID idle %d s < %d" % (hid_idle_s(), HID_IDLE_S) if hid_idle_s() < HID_IDLE_S else "")
+        wait_for(busy, "drain", until)
         pf = subprocess.run([str(store.hwdrive_pre), "preflight"], capture_output=True, text=True, timeout=60).stdout
         try:
             pfj = json.loads(pf)
@@ -513,7 +528,15 @@ def window(a) -> int:
         if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
-        store.lock.mkdir()   # free a moment ago; gate.smoke keeps the lanes and CI from starting meanwhile
+        while True:
+            wait_for(busy, "lock", until)
+            try:
+                store.lock.mkdir()
+            except FileExistsError:   # another window took it first: wait again, it is not the PR's failure
+                continue
+            if not timed_holds(share, me):
+                break
+            store.lock.rmdir()   # a timed run started in between: it goes first
         t0 = time.time()
         try:
             return run_window(a, out, st, store, checks, run_id, t_wait, t0)
@@ -553,14 +576,24 @@ def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait:
     st["window_wait_s"], st["window_s"], st["total_s"] = round(t0 - t_wait), round(time.time() - t0), round(total)
     save(out, st)
     if checks:
-        if "STOP (HID safety)" in (out / "logs" / "rw.log").read_text(errors="replace"):
-            post(sha, "failure", "held: someone used the machine during the real window; not retried", a.post)
-            return 3
         res = rw / "result.json"
         try:
             d = json.loads(res.read_text()) if res.stat().st_mtime >= t0 else None
         except (OSError, ValueError):
             d = None
+        stop = re.search(r"STOP \(HID safety\): *(.*)", (out / "logs" / "rw.log").read_text(errors="replace"))
+        if stop:   # the driver stopped itself: a person at the machine, or the app not in front (often the app's own fault)
+            red = sorted({x.get("check") for x in (d or {}).get("assertions") or []
+                          if x.get("status") == "FAIL" and x.get("kind") != "timing"})
+            red = failed + (["real window FAIL " + ",".join(red)] if red else [])   # `failed`: window tests, before the driver
+            panics = sorted(f.name for f in rw.glob("*.log") if "panicked at" in f.read_text(errors="replace"))
+            if panics:   # a crashed app is not frontmost either, and an older driver writes no row for it
+                red.append("app panicked: " + ",".join(panics))
+            if red:   # checks failed before the stop: a result, not an interruption (#2116, 2026-12-21)
+                post(sha, "failure", "%s; then stopped: %s" % ("; ".join(red), stop.group(1)[:60]), a.post)
+                return 1
+            post(sha, "failure", "held, no check failed: real window stopped: %s; not retried" % stop.group(1)[:80], a.post)
+            return 3
         if drc is None:
             failed.append("driver timed out after %ds" % DRIVER_S)
         elif d is None:

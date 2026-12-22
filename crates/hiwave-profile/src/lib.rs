@@ -78,6 +78,11 @@ enum Msg {
     Change(CookieChange),
     /// Answered with whether every batch since the last flush was written.
     Flush(Sender<bool>),
+    /// Delete every saved cookie; answered once the file (and any copy moved aside) no longer has
+    /// them.
+    ClearAll(Sender<Result<(), String>>),
+    /// Write what is queued, close the file, and stop; answered after the close.
+    Stop(Sender<bool>),
 }
 
 /// Why the profile's cookie file is not used this run.
@@ -120,19 +125,25 @@ impl CookieProfile {
     /// with one warning, when the key or the file is unavailable: the jar
     /// then stays memory-only for this run. Call before any page uses the jar.
     pub fn attach(jar: &Arc<CookieJar>, dir: &Path, key: &dyn KeySource) -> Option<CookieProfile> {
+        Self::open(jar, dir, key).ok()
+    }
+
+    /// [`Self::attach`], with why it failed: the saved cookies (if any) cannot be reached this
+    /// run, so a clear here cannot remove them.
+    pub fn open(jar: &Arc<CookieJar>, dir: &Path, key: &dyn KeySource) -> Result<CookieProfile, String> {
         // The key first: without it nothing is created on disk.
         let key = match key.key() {
             Ok(key) => key,
             Err(e) => {
                 tracing::warn!(reason = %e, "profile: no key, cookies are not kept this run");
-                return None;
+                return Err(format!("the key for saved cookies is unavailable ({e})"));
             }
         };
         let mut store = match Store::open(dir, &key) {
             Ok(store) => store,
             Err(e) => {
                 tracing::warn!(error = %e, "profile: cookies.sqlite unavailable, cookies are not kept this run");
-                return None;
+                return Err(format!("the saved cookies file could not be opened ({e})"));
             }
         };
         let (cookies, dropped) = store.load();
@@ -148,12 +159,37 @@ impl CookieProfile {
         let writer = std::thread::Builder::new()
             .name("hiwave-profile-cookies".into())
             .spawn(move || store.run(rx))
-            .ok()?;
+            .map_err(|e| e.to_string())?;
         let sink = tx.clone();
         jar.set_observer(Box::new(move |change| {
             let _ = sink.send(Msg::Change(change));
         }));
-        Some(CookieProfile { tx, writer: Some(writer) })
+        Ok(CookieProfile { tx, writer: Some(writer) })
+    }
+
+    /// Delete every saved cookie and wait up to `within` for the file to confirm it. Empty the
+    /// jar first: its removals are written before this. `Err` when they may still be on disk.
+    pub fn clear_all(&self, within: Duration) -> Result<(), String> {
+        let (done, wait) = mpsc::channel();
+        if self.tx.send(Msg::ClearAll(done)).is_err() {
+            return Err("the cookie writer is gone".into());
+        }
+        wait.recv_timeout(within).unwrap_or_else(|_| Err("deleting saved cookies timed out".into()))
+    }
+
+    /// Write what is queued, close the file and stop the writer, waiting up to `within`. True
+    /// only when every write landed and the file is closed: only then may it be deleted.
+    pub fn close(mut self, within: Duration) -> bool {
+        let (done, wait) = mpsc::channel();
+        let closed = self.tx.send(Msg::Stop(done)).is_ok() && wait.recv_timeout(within) == Ok(true);
+        // Taken either way: `Drop` must not wait for this writer a second time.
+        let writer = self.writer.take();
+        if closed {
+            if let Some(writer) = writer {
+                let _ = writer.join();
+            }
+        }
+        closed
     }
 
     /// Commit every change reported so far; false if a write since the last
@@ -170,14 +206,42 @@ impl Drop for CookieProfile {
     fn drop(&mut self) {
         // The jar's observer keeps a sender, so the writer would outlive
         // this: flush, then let it go (it ends with the process).
-        let _ = self.flush(Duration::from_secs(2));
-        drop(self.writer.take());
+        if let Some(writer) = self.writer.take() {
+            let _ = self.flush(Duration::from_secs(2));
+            drop(writer);
+        }
     }
 }
 
 struct Store {
     conn: Connection,
     cipher: Aes256Gcm,
+    /// The profile directory (for copies moved aside).
+    dir: PathBuf,
+}
+
+/// What one turn of the writer collected.
+#[derive(Default)]
+struct Batch {
+    changes: Vec<CookieChange>,
+    acks: Vec<Sender<bool>>,
+    clears: Vec<Sender<Result<(), String>>>,
+    stop: Option<Sender<bool>>,
+}
+
+impl Batch {
+    fn take(&mut self, msg: Msg) {
+        match msg {
+            Msg::Change(c) => self.changes.push(c),
+            Msg::Flush(ack) => self.acks.push(ack),
+            Msg::ClearAll(ack) => self.clears.push(ack),
+            Msg::Stop(ack) => self.stop = Some(ack),
+        }
+    }
+
+    fn urgent(&self) -> bool {
+        !self.acks.is_empty() || !self.clears.is_empty() || self.stop.is_some()
+    }
 }
 
 fn unix_ms(t: SystemTime) -> i64 {
@@ -209,7 +273,7 @@ impl Store {
             Err(e) => return Err(e.to_string()),
         };
         let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
-        Ok(Store { conn, cipher })
+        Ok(Store { conn, cipher, dir: dir.to_path_buf() })
     }
 
     fn connect(path: &Path) -> Result<Connection, OpenError> {
@@ -234,6 +298,8 @@ impl Store {
             }
         }
         conn.pragma_update(None, "journal_mode", "WAL").map_err(classify)?;
+        // Deleted rows (a clear, a removed cookie) are overwritten, not left in free pages.
+        conn.pragma_update(None, "secure_delete", "ON").map_err(classify)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS cookies (
@@ -347,35 +413,54 @@ impl Store {
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            let mut changes = Vec::new();
-            let mut acks = Vec::new();
-            let take = |msg: Msg, changes: &mut Vec<CookieChange>, acks: &mut Vec<Sender<bool>>| match msg {
-                Msg::Change(c) => changes.push(c),
-                Msg::Flush(ack) => acks.push(ack),
-            };
-            take(first, &mut changes, &mut acks);
+            let mut batch = Batch::default();
+            batch.take(first);
             let deadline = Instant::now() + BATCH_WINDOW;
-            // A flush commits at once; otherwise gather until the window ends.
-            while acks.is_empty() {
+            // A flush, a clear or a stop commits at once; otherwise gather until the window ends.
+            while !batch.urgent() {
                 match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                    Ok(msg) => take(msg, &mut changes, &mut acks),
+                    Ok(msg) => batch.take(msg),
                     Err(_) => break,
                 }
             }
             while let Ok(msg) = rx.try_recv() {
-                take(msg, &mut changes, &mut acks);
+                batch.take(msg);
             }
-            if let Err(e) = self.apply(&changes) {
-                tracing::warn!(error = %e, changes = changes.len(), "profile: cookie write failed");
+            if let Err(e) = self.apply(&batch.changes) {
+                tracing::warn!(error = %e, changes = batch.changes.len(), "profile: cookie write failed");
                 failed = true;
             }
-            if !acks.is_empty() {
-                for ack in acks {
+            if !batch.clears.is_empty() {
+                let cleared = self.clear_all();
+                if let Err(e) = &cleared {
+                    tracing::warn!(error = %e, "profile: deleting saved cookies failed");
+                }
+                for ack in batch.clears {
+                    let _ = ack.send(cleared.clone());
+                }
+            }
+            if !batch.acks.is_empty() || batch.stop.is_some() {
+                for ack in batch.acks {
                     let _ = ack.send(!failed);
+                }
+                if let Some(ack) = batch.stop {
+                    let closed = self.conn.close().is_ok();
+                    let _ = ack.send(!failed && closed);
+                    return;
                 }
                 failed = false;
             }
         }
+    }
+
+    /// Every saved cookie gone from the file, its log, and any damaged copy moved aside.
+    fn clear_all(&mut self) -> Result<(), String> {
+        self.conn.execute("DELETE FROM cookies", []).map_err(|e| e.to_string())?;
+        let busy: i64 = self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if busy != 0 {
+            return Err("the cookie log could not be emptied".into());
+        }
+        delete_moved_aside(&self.dir)
     }
 
     fn apply(&mut self, changes: &[CookieChange]) -> Result<(), String> {
@@ -471,6 +556,66 @@ fn move_aside(dir: &Path, path: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(dir.join(format!("{FILE}{side}")));
     }
     Ok(())
+}
+
+/// The profile's saved-cookie files: the database, its log and shared memory, and damaged copies
+/// moved aside (they hold cookies too).
+fn saved_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = ["", "-wal", "-shm"].iter().map(|side| dir.join(format!("{FILE}{side}"))).collect();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("cookies.corrupt-") && name.ends_with(".sqlite") {
+                files.push(entry.path());
+            }
+        }
+    }
+    files
+}
+
+fn delete_moved_aside(dir: &Path) -> Result<(), String> {
+    for path in saved_files(dir).into_iter().skip(3) {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Delete every saved-cookie file in `dir` (keeping cookies was turned off). Call only once
+/// nothing in this process has them open ([`CookieProfile::close`] returned true). `Err` when
+/// one stays.
+pub fn delete_files(dir: &Path) -> Result<(), String> {
+    for path in saved_files(dir) {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("a saved cookies file could not be deleted ({e})")),
+        }
+    }
+    Ok(())
+}
+
+/// "Clear browsing data" for saved cookies, under the rule every clear follows: success only once
+/// the store on disk confirms it. `profile`: the attached store, if any. `unreachable`: why saved
+/// cookies exist that this run cannot reach (the store would not open, or a delete was put off).
+/// With neither, any files left (an earlier delete that failed) are deleted now.
+pub fn clear_saved(profile: Option<&CookieProfile>, unreachable: Option<&str>, dir: &Path, within: Duration) -> Result<(), String> {
+    match (profile, unreachable) {
+        (Some(profile), _) => profile.clear_all(within),
+        (None, Some(why)) => Err(why.to_string()),
+        (None, None) => delete_files(dir),
+    }
+}
+
+/// Keeping cookies was turned off: stop the writer, then delete the files, under the same rule
+/// as a clear. `Err` when the writer did not finish in `within` (the files stay, for the next
+/// start to delete) or a file could not be deleted. Detach the jar's observer first.
+pub fn turn_off(profile: Option<CookieProfile>, dir: &Path, within: Duration) -> Result<(), String> {
+    if let Some(profile) = profile {
+        if !profile.close(within) {
+            return Err("saved cookies were still being written".into());
+        }
+    }
+    delete_files(dir)
 }
 
 #[cfg(test)]

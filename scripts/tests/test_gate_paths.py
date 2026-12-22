@@ -83,6 +83,27 @@ class PathMap(unittest.TestCase):
             self.assertTrue(p["workspace"], f)
             self.assertEqual({s["crate"] for s in p["suites"]}, {q["name"] for q in META["packages"]}, f)
 
+    def test_0_tests_fails_only_a_crate_whose_own_files_the_diff_changes(self):
+        import smoke
+        meta = dict(META, workspace_members=META["workspace_members"] + ["hiwave-core 0.1"],
+                    packages=META["packages"] + [pkg("hiwave-core")])
+        lock = plan("Cargo.lock", metadata=meta)   # the whole workspace, hiwave-core included, edits no crate
+        self.assertIn("hiwave-core", {s["crate"] for s in lock["suites"]})
+        self.assertFalse(smoke.ran_nothing("hiwave-core", 0, lock))
+        dep = plan("crates/rustkit-layout/src/flex.rs", metadata=META)   # a reverse dependency may run 0 too
+        self.assertFalse(smoke.ran_nothing("hiwave-app", 0, dep))
+        self.assertTrue(smoke.ran_nothing("rustkit-layout", 0, dep))
+        own = plan("crates/hiwave-core/src/lib.rs", metadata=meta)
+        self.assertEqual(own["edited"], ["hiwave-core"])
+        self.assertTrue(smoke.ran_nothing("hiwave-core", 0, own))
+        self.assertFalse(smoke.ran_nothing("hiwave-core", 3, own))
+        boa = plan("third_party/boa_engine/src/builtins/promise/mod.rs")   # tested through its users
+        self.assertTrue({"rustkit-js", "rustkit-bindings"} <= set(boa["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-js", 0, boa))
+        fx = plan("fixtures/anim_gate/fade.html")
+        self.assertTrue({"rustkit-engine", "rustkit-layout"} <= set(fx["edited"]))
+        self.assertTrue(smoke.ran_nothing("rustkit-engine", 0, fx))
+
     def test_suites_run_the_touched_crate_and_its_workspace_reverse_dependencies(self):
         p = plan("crates/rustkit-layout/src/flex.rs", metadata=META)
         self.assertEqual([s["crate"] for s in p["suites"]], ["hiwave-app", "parity-capture", "rustkit-engine", "rustkit-layout"])
@@ -149,17 +170,50 @@ class SmokeHelpers(unittest.TestCase):
         self.assertEqual([len(p) for p in parts], [20, 40, 40])
         self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
 
-    def run_window_with(self, assertions):
+    def run_window_with(self, assertions, stop=None, app_log="", window_tests=()):
         import json
         a, out = self.window_args(checks=("a2_chrome_boots", "i0a_layout", "h3"))
+        st = json.loads((out / "smoke.json").read_text())
+        (out / "smoke.json").write_text(json.dumps({**st, "window_tests": list(window_tests)}))
         driver = Path(a.wt) / "tools/real_window/driver.py"
         driver.write_text("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nimport os\nos.makedirs(out)\n"
-                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\nsys.exit(1)\n" % (
-                              {"tally": {}, "assertions": assertions},))
+                          "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\n"
+                          "open(os.path.join(out, 'h3.app.log'), 'w').write(%r)\nprint(%r)\nsys.exit(1)\n" % (
+                              {"tally": {}, "assertions": assertions}, app_log, "  STOP (HID safety): %s" % stop if stop else ""))
         share, queue = self.tmp / "share", self.tmp / "q"
         share.mkdir()
         self.fake_machine(share, queue)
         return self.smoke.guarded(self.smoke.window, a)
+
+    def test_failures_before_a_hid_stop_are_a_result_not_an_interruption(self):
+        boots = {"check": "a2_chrome_boots", "name": "the app fetched the page it was restored on", "status": "FAIL"}
+        self.assertEqual(self.run_window_with([boots], stop="pid 7 is not frontmost (frontmost 683)"), 1)
+        self.assertIn("real window FAIL a2_chrome_boots; then stopped: pid 7 is not frontmost", self.posts[-1][1])
+
+    def test_a_panic_before_a_hid_stop_is_a_failure(self):
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        got = self.run_window_with([ok], stop="pid 7 is not frontmost", app_log="thread 'main' panicked at src/main.rs:1:1")
+        self.assertEqual(got, 1)
+        self.assertIn("app panicked: h3.app.log; then stopped", self.posts[-1][1])
+
+    def test_failed_window_tests_are_not_lost_to_a_hid_stop(self):
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        real = self.smoke.run
+        def fake(cmd, log, *a, **k):
+            if cmd[0] != "cargo":
+                return real(cmd, log, *a, **k)
+            Path(log).write_text("test result: FAILED. 0 passed; 1 failed;\n")
+            return 101, 1.0
+        self.smoke.run = fake
+        self.addCleanup(setattr, self.smoke, "run", real)
+        self.assertEqual(self.run_window_with([ok], stop="someone is using this Mac", window_tests=["test -p x --test w"]), 1)
+        self.assertIn("window tests w; then stopped", self.posts[-1][1])
+
+    def test_a_hid_stop_with_no_failure_says_why_it_stopped(self):
+        late = {"check": "i0a_layout", "name": "laid out within 200 ms", "status": "FAIL", "kind": "timing"}
+        ok = {"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}
+        self.assertEqual(self.run_window_with([ok, late], stop="someone is using this Mac (HID idle 1.0 s)"), 3)
+        self.assertIn("no check failed: real window stopped: someone is using this Mac", self.posts[-1][1])
 
     def test_a_timing_threshold_fail_is_report_only_in_the_smoke(self):
         ok = lambda c: {"check": c, "name": "%s works" % c, "status": "PASS"}
@@ -301,8 +355,65 @@ class SmokeHelpers(unittest.TestCase):
         self.assertIn("no result.json", self.posts[-1][1])
         self.assertEqual(sorted(p.name for p in share.iterdir()), [])   # gate.busy / gate.handed released
 
-    def test_the_window_waits_for_running_lane_jobs_holding_gate_smoke_then_gives_up(self):
+    def test_the_window_runs_beside_lane_jobs_and_puts_up_no_marker(self):
+        import json
         import os
+        a, out = self.window_args(checks=("a2_chrome_boots",))
+        share, queue = self.tmp / "share", self.tmp / "q"
+        share.mkdir()
+        (queue / "lanes/running").mkdir(parents=True)
+        (queue / "lanes/running/crate-suite.pid").write_text("1 %d" % os.getpid())   # a live lane job
+        rows = {"tally": {}, "assertions": [{"check": "a2_chrome_boots", "name": "boots", "status": "PASS"}]}
+        (Path(a.wt) / "tools/real_window/driver.py").write_text(
+            "import json, os, sys\nout = sys.argv[sys.argv.index('--out') + 1]\nos.makedirs(out)\n"
+            "json.dump(%r, open(os.path.join(out, 'result.json'), 'w'))\n"
+            "open(%r, 'w').write(json.dumps(sorted(os.listdir(%r))))\n" % (rows, str(self.tmp / "seen"), str(share)))
+        self.fake_machine(share, queue)
+        self.assertEqual(self.smoke.guarded(self.smoke.window, a), 0)
+        self.assertEqual(json.loads((self.tmp / "seen").read_text()), [])   # nothing held while the checks ran
+
+    def test_a_timed_run_that_starts_during_the_wait_goes_first(self):
+        import os
+        import shutil
+        for taker in ("timed", "lock"):
+            a, out = self.window_args()
+            share, queue = self.tmp / "share", self.tmp / "q"
+            share.mkdir()
+            self.fake_machine(share, queue)
+            real_pre, lock = self.smoke.subprocess.run, self.tmp / "rw.lock"
+
+            def preflight(cmd, *args, **kw):   # the last step before the lock: someone else gets in here
+                if "preflight" in cmd:
+                    if taker == "timed":
+                        (share / "gate.busy").write_text("c2x since now pid %d\n" % os.getppid())
+                    else:
+                        lock.mkdir()
+                return real_pre(cmd, *args, **kw)
+            self.smoke.subprocess.run = preflight
+            real_sleep = self.smoke.time.sleep
+            waited = []
+
+            def sleep(s):
+                if s != 30:   # wait_for polls every 30 s; subprocess's own waits sleep too
+                    return real_sleep(s)
+                waited.append(s)
+                (share / "gate.busy").unlink(missing_ok=True)
+                if taker == "lock" and len(waited) == 1:
+                    lock.rmdir()
+            self.smoke.time.sleep = sleep
+            try:
+                self.smoke.guarded(self.smoke.window, a)
+            finally:
+                self.smoke.subprocess.run, self.smoke.time.sleep = real_pre, real_sleep
+            self.assertTrue(waited, "%s: the window did not wait" % taker)
+            self.assertNotIn("FileExists", self.posts[-1][1])
+            for d in ("out", "wt", "share"):
+                shutil.rmtree(self.tmp / d)
+
+    def test_an_exclusive_window_waits_for_lane_jobs_holding_gate_smoke_then_gives_up(self):
+        import os
+        os.environ["SMOKE_WINDOW_EXCLUSIVE"] = "1"
+        self.addCleanup(os.environ.pop, "SMOKE_WINDOW_EXCLUSIVE", None)
         a, out = self.window_args()
         share, queue = self.tmp / "share", self.tmp / "q"
         share.mkdir()
