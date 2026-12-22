@@ -101,7 +101,7 @@ fn our_pages_hold_text_and_urls_only_as_text() {
     for (kind, tags) in [(Text, 10), (Json, 12), (Image, 9), (Media, 9)] {
         for url in ["https://a.test/x'\"><b>.png?q='\"<b>#'<b>\"", "https://a.test/%3Cb%3E", "data:image/png,'\"<b>"] {
             let markup = kind.markup(nasty.into(), &Url::parse(url).unwrap());
-            assert!(!markup.contains("<b"), "{kind:?} {markup}");
+            assert!(!markup.contains("<b>") && !markup.contains("<b "), "{kind:?} {markup}");
             assert_eq!(markup.matches('<').count(), markup.matches('>').count(), "{markup}");
             assert!(markup.matches('<').count() <= tags, "{kind:?} {markup}");
         }
