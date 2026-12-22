@@ -272,6 +272,21 @@
    "chrome": "[1,[null,{\"b\":2,\"c\":3}]]"
   },
   {
+   "name": "computed key, rest into a property",
+   "js": "(function () { var k = 'a', o = {}, v; ({ [k]: v, ...o.p } = { a: 1, b: 2 }); return JSON.stringify([v, o]); })()",
+   "chrome": "[1,{\"p\":{\"b\":2}}]"
+  },
+  {
+   "name": "computed key into a property, rest into a property",
+   "js": "(function () { var k = 'a', o = {}; ({ [k]: o.v, ...o.p } = { a: 1, b: 2 }); return JSON.stringify(o); })()",
+   "chrome": "{\"v\":1,\"p\":{\"b\":2}}"
+  },
+  {
+   "name": "computed key, rest into an element, key converted once",
+   "js": "(function () { var n = 0, k = { toString() { n++; return 'a'; } }, o = [], v; ({ [k]: v, ...o[0] } = { a: 1, b: 2 }); return JSON.stringify([v, o, n]); })()",
+   "chrome": "[1,[{\"b\":2}],1]"
+  },
+  {
    "name": "an empty pattern",
    "js": "(function () { var { a: {}, ...rest } = { a: { x: 1 }, b: 2, c: 3 }; return JSON.stringify(rest); })()",
    "chrome": "{\"b\":2,\"c\":3}"
