@@ -438,7 +438,7 @@ fn a_replay_the_recording_does_not_cover_cascades_without_an_index() {
             document: &d as *const Document,
             external_sheets: 0,
             viewport: None,
-            scale: 0,
+            scale: rustkit_css::device_scale::key(),
             focus: None,
             page_focus: None,
             hover: None,
