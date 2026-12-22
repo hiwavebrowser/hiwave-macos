@@ -27,10 +27,20 @@ pub(crate) fn label(version: &str, commit: Option<&str>) -> String {
     }
 }
 
+/// `template` with its badge filled in.
+fn filled(template: &str) -> String {
+    template.replace(BADGE, &label(env!("CARGO_PKG_VERSION"), build_commit()))
+}
+
 /// The About page with its badge filled in.
 pub(crate) fn about_html() -> &'static str {
-    static PAGE: LazyLock<String> =
-        LazyLock::new(|| ABOUT_TEMPLATE.replace(BADGE, &label(env!("CARGO_PKG_VERSION"), build_commit())));
+    static PAGE: LazyLock<String> = LazyLock::new(|| filled(ABOUT_TEMPLATE));
+    PAGE.as_str()
+}
+
+/// The Settings page, whose footer carries the same badge.
+pub(crate) fn settings_html() -> &'static str {
+    static PAGE: LazyLock<String> = LazyLock::new(|| filled(crate::SETTINGS_HTML));
     PAGE.as_str()
 }
 
@@ -55,6 +65,10 @@ mod tests {
         let page = about_html();
         assert!(page.contains(&format!(">{}<", label(version, build_commit()))), "the badge is filled in");
         assert!(!page.contains(BADGE) && !page.contains("0.1.0-alpha"));
+        assert_eq!(crate::SETTINGS_HTML.matches(BADGE).count(), 1, "one badge in ui/settings.html");
+        let settings = settings_html();
+        assert!(settings.contains(&format!("HiWave {}<", label(version, build_commit()))), "the footer is filled in");
+        assert!(!settings.contains(BADGE));
         let ua = rustkit_engine::identity::user_agent();
         assert!(ua.ends_with(&format!(" HiWave/{version}")), "{ua}");
         if let Some(c) = build_commit() {
