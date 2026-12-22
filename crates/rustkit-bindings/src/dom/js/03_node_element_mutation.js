@@ -26,6 +26,7 @@
             throw new DOMException("Failed to execute '" + method + "'.", r);
         }
         if (m) m();
+        if (HOOKS.slots) HOOKS.slots();
         if (acts) {
             if (changed) attributeChanged(o, a);
             if (HOOKS.scripts) HOOKS.scripts.changed(o, op, a);
@@ -105,6 +106,7 @@
         var noFrames = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
         if (typeof noFrames === 'string') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", noFrames);
         if (m) m();
+        if (HOOKS.slots) HOOKS.slots();
         if (inserted) inserted();
         // A callback could have added frames since the host's check.
         if (!isCharData && (!noFrames || inserted || m) && HOOKS.frames) HOOKS.frames.tree(op, node, parent, inside, n.t);
@@ -391,6 +393,7 @@
         var r = N.write(gen, op, s.gen === gen ? s.id : -1, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute '" + method + "'.", r);
         if (m) m();
+        if (HOOKS.slots) HOOKS.slots();
         if (ar) ar();
     }
     [['id', 'id'], ['className', 'class']].forEach(function (p) {

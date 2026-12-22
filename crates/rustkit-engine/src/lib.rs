@@ -1659,6 +1659,9 @@ mod ws_beside_block_replaced_tests;
 #[path = "tests/shadow_focus_nav_tests.rs"]
 mod shadow_focus_nav_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/slotchange_tests.rs"]
+mod slotchange_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/shadow_tree_tests.rs"]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]

@@ -1,0 +1,256 @@
+{
+ "prelude": "\nfunction host(light, shadow, mode) { var h = document.createElement('div'); h.innerHTML = light; var r = h.attachShadow({ mode: mode || 'open' }); var log = [];\n  r.addEventListener('slotchange', function (e) { log.push((e.target.name || 'default') + '[' + e.target.assignedNodes().map(function (n) { return n.nodeType === 3 ? n.data : n.id || n.localName; }).join() + ']'); });\n  if (shadow) r.innerHTML = shadow; document.body.appendChild(h); return { h: h, r: r, log: log }; }\nfunction turn() { return new Promise(function (f) { setTimeout(f, 0); }); }\nasync function then(o, act) { await turn(); o.log.length = 0; act(o); await turn(); return o.log.join(' '); }\nfunction man(light,n){var h=document.createElement('div');h.innerHTML=light;var r=h.attachShadow({mode:'open',slotAssignment:'manual'});var log=[];r.addEventListener('slotchange',function(e){log.push(e.target.id+'['+e.target.assignedNodes().map(function(x){return x.id||x.data}).join()+']')});r.innerHTML='<slot id=s1></slot><slot id=s2 name=x></slot>';document.body.appendChild(h);return{h:h,r:r,log:log,s1:r.getElementById('s1'),s2:r.getElementById('s2'),a:h.children[0],b:h.children[1]}}\n",
+ "cases": [
+  {
+   "name": "children there before the slot",
+   "js": "var o=host('<b id=a></b>','<slot></slot>');await turn();return o.log.join(' ')",
+   "expect": "default[a]"
+  },
+  {
+   "name": "slot appended by hand",
+   "js": "var o=host('<b id=a></b>');var s=document.createElement('slot');o.r.appendChild(s);await turn();return o.log.join(' ')",
+   "expect": "default[a]"
+  },
+  {
+   "name": "no children",
+   "js": "var o=host('','<slot></slot><slot name=x></slot>');await turn();return o.log.join(' ')",
+   "expect": ""
+  },
+  {
+   "name": "named and default",
+   "js": "var o=host('<b id=a slot=x></b>t<i id=c></i>','<slot></slot><p><slot name=x></slot></p><slot name=y></slot>');await turn();return o.log.join(' ')",
+   "expect": "default[t,c] x[a]"
+  },
+  {
+   "name": "a child appended later",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){o.h.appendChild(document.createElement('i'))})",
+   "expect": "default[a,i]"
+  },
+  {
+   "name": "two in one task, one event",
+   "js": "return then(host('','<slot></slot>'),function(o){o.h.appendChild(document.createElement('i'));o.h.appendChild(document.createElement('u'))})",
+   "expect": "default[i,u]"
+  },
+  {
+   "name": "text and comment",
+   "js": "return await then(host('','<slot></slot>'),function(o){o.h.append('t')})+'|'+await then(host('','<slot></slot>'),function(o){o.h.appendChild(document.createComment('c'))})",
+   "expect": "default[t]|"
+  },
+  {
+   "name": "innerHTML of the host",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){o.h.innerHTML='<i id=z></i>'})",
+   "expect": "default[z]"
+  },
+  {
+   "name": "textContent emptied",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){o.h.textContent=''})",
+   "expect": "default[]"
+  },
+  {
+   "name": "a child removed",
+   "js": "return then(host('<b id=a></b><i id=b></i>','<slot></slot>'),function(o){o.h.firstChild.remove()})",
+   "expect": "default[b]"
+  },
+  {
+   "name": "a child moved",
+   "js": "return then(host('<b id=a></b><i id=b></i>','<slot></slot>'),function(o){o.h.appendChild(o.h.firstChild)})",
+   "expect": "default[b,a]"
+  },
+  {
+   "name": "slot attribute set",
+   "js": "return then(host('<b id=a></b>','<slot></slot><slot name=x></slot>'),function(o){o.h.firstChild.slot='x'})",
+   "expect": "default[] x[a]"
+  },
+  {
+   "name": "slot attribute to no slot",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){o.h.firstChild.setAttribute('slot','q')})",
+   "expect": "default[]"
+  },
+  {
+   "name": "another attribute",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){o.h.firstChild.title='q';o.h.firstChild.className='z'})",
+   "expect": ""
+  },
+  {
+   "name": "slot renamed",
+   "js": "return then(host('<b id=a slot=x></b>','<slot></slot><slot name=y></slot>'),function(o){o.r.lastChild.name='x'})",
+   "expect": "x[a]"
+  },
+  {
+   "name": "slot removed",
+   "js": "var o=host('<b id=a></b>','<slot></slot>');await turn();var s=o.r.firstChild,n=0;s.addEventListener('slotchange',function(){n++});s.remove();await turn();return n+' '+s.assignedNodes().length",
+   "expect": "1 0"
+  },
+  {
+   "name": "slot removed with its parent",
+   "js": "var o=host('<b id=a></b>','<p><slot></slot></p>');await turn();var s=o.r.querySelector('slot'),n=0;s.addEventListener('slotchange',function(){n++});o.r.firstChild.remove();await turn();return String(n)",
+   "expect": "1"
+  },
+  {
+   "name": "an earlier slot of the same name",
+   "js": "return then(host('<b id=a></b>','<slot id=late></slot>'),function(o){var s=document.createElement('slot');o.r.insertBefore(s,o.r.firstChild)})",
+   "expect": "default[a] default[]"
+  },
+  {
+   "name": "fallback content",
+   "js": "return then(host('','<slot></slot>'),function(o){o.r.firstChild.appendChild(document.createElement('i'))})",
+   "expect": "default[]"
+  },
+  {
+   "name": "fallback content behind assigned",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){o.r.firstChild.appendChild(document.createElement('i'))})",
+   "expect": ""
+  },
+  {
+   "name": "deeper in a child",
+   "js": "return then(host('<b id=a><i></i></b>','<slot></slot>'),function(o){o.h.firstChild.appendChild(document.createElement('u'))})",
+   "expect": ""
+  },
+  {
+   "name": "the event",
+   "js": "var o=host('','<slot></slot>'),r='';o.r.addEventListener('slotchange',function(e){r=[e.bubbles,e.composed,e.cancelable,e.isTrusted,e.constructor.name,e.composedPath().length].join()});var out=0;o.h.addEventListener('slotchange',function(){out++});o.h.append('t');await turn();return r+' outside='+out",
+   "expect": "true,false,false,true,Event,2 outside=0"
+  },
+  {
+   "name": "onslotchange",
+   "js": "var o=host('');o.r.innerHTML='<slot></slot>';var r='';o.r.firstChild.onslotchange=function(){r='heard'};o.h.append('t');await turn();return r",
+   "expect": "heard"
+  },
+  {
+   "name": "closed root",
+   "js": "return then(host('','<slot></slot>','closed'),function(o){o.h.append('t')})",
+   "expect": "default[t]"
+  },
+  {
+   "name": "not in the document",
+   "js": "var o=host('<b id=a></b>','<slot></slot>');o.h.remove();await turn();return then(o,function(o){o.h.append('t')})",
+   "expect": "default[a,t]"
+  },
+  {
+   "name": "after a mutation observer and a promise",
+   "js": "var o=host('','<slot></slot>'),l=[];o.r.addEventListener('slotchange',function(){l.push('slot')});new MutationObserver(function(){l.push('mo')}).observe(o.h,{childList:true});o.h.append('t');Promise.resolve().then(function(){l.push('promise')});l.push('sync');await turn();return l.join()",
+   "expect": "sync,mo,slot,promise"
+  },
+  {
+   "name": "a change made in the listener",
+   "js": "var o=host('','<slot></slot>'),n=0;o.r.addEventListener('slotchange',function(){if(++n===1)o.h.append('u')});o.h.append('t');await turn();return n+' '+o.log.join(' ')",
+   "expect": "2 default[t] default[t,u]"
+  },
+  {
+   "name": "a slot passed on",
+   "js": "var o=host('<b id=a></b>','<div id=in><slot></slot></div>');var inner=o.r.getElementById('in').attachShadow({mode:'open'}),n=0;inner.addEventListener('slotchange',function(e){n++});inner.innerHTML='<slot></slot>';await turn();var first=n+' '+o.log.join(' ');o.log.length=0;n=0;o.h.append('t');await turn();return first+'|'+n+' '+o.log.join(' ')",
+   "expect": "2 default[a]|1 default[a,t]"
+  },
+  {
+   "name": "a component that waits for it",
+   "js": "var name='x-wait-'+Math.random().toString(36).slice(2);customElements.define(name,class extends HTMLElement{constructor(){super();var r=this.attachShadow({mode:'open'});r.innerHTML='<div hidden><slot name=t></slot></div>';r.querySelector('slot').addEventListener('slotchange',function(e){e.target.parentNode.hidden=!e.target.assignedElements().length})}});document.body.insertAdjacentHTML('beforeend','<'+name+'><h1 slot=t>T</h1></'+name+'>');await turn();return String(document.body.lastChild.shadowRoot.firstChild.hidden)",
+   "expect": "false"
+  },
+  {
+   "name": "declarative",
+   "js": "var d=document.createElement('div');document.body.appendChild(d);d.setHTMLUnsafe('<p><template shadowrootmode=open><slot></slot></template>t</p>');var r=d.firstChild.shadowRoot;if(!r)return 'no root';var n=0;r.addEventListener('slotchange',function(){n++});await turn();return String(n)",
+   "expect": "1"
+  },
+  {
+   "name": "away and back",
+   "js": "return then(host('<b id=a></b>','<slot></slot>'),function(o){var b=o.h.firstChild;b.remove();o.h.appendChild(b)})",
+   "expect": "default[a]"
+  },
+  {
+   "name": "manual: nothing until assign()",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');await turn();return o.log.join(' ')+o.s1.assignedNodes().length+o.s2.assignedNodes().length",
+   "expect": "00"
+  },
+  {
+   "name": "manual: assign()",
+   "js": "return then(man('<b id=a slot=x></b><i id=b></i>'),function(o){o.s1.assign(o.b,o.a)})",
+   "expect": "s1[b,a]"
+  },
+  {
+   "name": "manual: assigned slot",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');o.s1.assign(o.a);return [o.a.assignedSlot===o.s1,o.b.assignedSlot===null].join()",
+   "expect": "true,true"
+  },
+  {
+   "name": "manual: moved to another slot",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');o.s1.assign(o.a,o.b);return then(o,function(o){o.s2.assign(o.a)})",
+   "expect": "s1[b] s2[a]"
+  },
+  {
+   "name": "manual: assign() of nothing",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');o.s1.assign(o.a);return then(o,function(o){o.s1.assign()})",
+   "expect": "s1[]"
+  },
+  {
+   "name": "manual: the same again",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');o.s1.assign(o.a);return then(o,function(o){o.s1.assign(o.a)})",
+   "expect": ""
+  },
+  {
+   "name": "manual: child removed and back",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');o.s1.assign(o.a);var x=await then(o,function(o){o.a.remove()});var y=await then(o,function(o){o.h.appendChild(o.a)});return x+'|'+y",
+   "expect": "s1[]|s1[a]"
+  },
+  {
+   "name": "manual: not a child",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>'),e=document.createElement('u');e.id='e';o.s1.assign(e);await turn();var x=o.s1.assignedNodes().length+o.log.join();o.h.appendChild(e);await turn();return x+'|'+o.log.join(' ')",
+   "expect": "0s1[]|s1[] s1[e]"
+  },
+  {
+   "name": "manual: slot attribute",
+   "js": "return then(man('<b id=a slot=x></b><i id=b></i>'),function(o){o.a.slot='';o.b.slot='x'})",
+   "expect": ""
+  },
+  {
+   "name": "manual: a wrong argument",
+   "js": "var o=man('<b id=a slot=x></b><i id=b></i>');try{o.s1.assign({});return 'no throw'}catch(e){return e.name}",
+   "expect": "TypeError"
+  },
+  {
+   "name": "assign() in a named tree",
+   "js": "var o=host('<b id=a></b>','<slot></slot><slot name=q></slot>');await turn();o.log.length=0;o.r.lastChild.assign(o.h.firstChild);await turn();return o.log.join(' ')+o.r.lastChild.assignedNodes().length",
+   "expect": "q[]0"
+  },
+  {
+   "name": "Element.slot",
+   "js": "var e=document.createElement('p');var x=e.slot;e.slot='q';return [JSON.stringify(x),e.getAttribute('slot'),'slot' in Element.prototype].join()",
+   "expect": "\"\",q,true"
+  },
+  {
+   "name": "slots nested three deep, event path",
+   "js": "var o=host('<b id=a></b>','<div id=in><slot name=\"\"></slot></div>');var i=o.r.getElementById('in').attachShadow({mode:'open'});i.innerHTML='<p><slot id=mid></slot></p>';await turn();var seen=[];[document,o.h,o.r,o.r.getElementById('in'),i,i.querySelector('p')].forEach(function(n,k){n.addEventListener('slotchange',function(e){seen.push(k+':'+(e.target.id||'outer'))})});o.h.append('t');await turn();return seen.join(' ')",
+   "expect": "5:outer 4:outer 3:outer 2:outer"
+  },
+  {
+   "name": "an observer made after",
+   "js": "var o=host('','<slot></slot>'),l=[];o.r.addEventListener('slotchange',function(){l.push('slot')});Promise.resolve().then(function(){l.push('before')});o.h.append('t');new MutationObserver(function(){l.push('mo')}).observe(o.h,{childList:true});o.h.append('u');await turn();return l.join()",
+   "expect": "before,mo,slot"
+  },
+  {
+   "name": "two hosts in the order they changed",
+   "js": "var a=host('','<slot></slot>'),b=host('','<slot></slot>'),l=[];await turn();a.r.addEventListener('slotchange',function(){l.push('a')});b.r.addEventListener('slotchange',function(){l.push('b')});b.h.append('t');a.h.append('t');await turn();return l.join()",
+   "expect": "b,a"
+  },
+  {
+   "name": "parser: defined before its markup",
+   "page": "<!doctype html><script>window.out='';customElements.define('x-p',class extends HTMLElement{constructor(){super();var r=this.attachShadow({mode:'open'});r.innerHTML='<slot name=t></slot><slot></slot>';r.addEventListener('slotchange',function(e){out+=(e.target.name||'default')+'['+e.target.assignedElements().length+'] '})}});</script><x-p><h1 slot=t>T</h1><p>x</p></x-p>",
+   "expect": "t[1] default[1] "
+  },
+  {
+   "name": "parser: defined after its markup",
+   "page": "<!doctype html><x-p><h1 slot=t>T</h1><p>x</p></x-p><script>window.out='';customElements.define('x-p',class extends HTMLElement{constructor(){super();var r=this.attachShadow({mode:'open'});r.innerHTML='<slot name=t></slot><slot></slot>';r.addEventListener('slotchange',function(e){out+=(e.target.name||'default')+'['+e.target.assignedElements().length+'] '})}});</script>",
+   "expect": "t[1] default[1] "
+  },
+  {
+   "name": "parser: declarative, listener in a script after it",
+   "page": "<!doctype html><div id=h><template shadowrootmode=open><slot></slot></template><p>x</p></div><script>window.out='';h.shadowRoot.addEventListener('slotchange',function(e){out+='late '})</script>",
+   "expect": ""
+  },
+  {
+   "name": "parser: declarative, taken over by a component",
+   "page": "<!doctype html><x-d><template shadowrootmode=open><slot></slot></template><p>x</p></x-d><script>window.out='';customElements.define('x-d',class extends HTMLElement{constructor(){super();var r=this.shadowRoot||this.attachShadow({mode:'open'});r.addEventListener('slotchange',function(){out+='slot '})}})</script>",
+   "expect": ""
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}
