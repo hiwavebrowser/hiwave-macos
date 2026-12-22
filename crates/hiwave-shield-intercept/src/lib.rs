@@ -314,13 +314,17 @@ static READY: AtomicBool = AtomicBool::new(false);
 static NAME_RULES: AtomicBool = AtomicBool::new(false);
 
 /// The shield's curated script filters for a document's URL (`hiwave_shield::script_filters`),
-/// as the engine asks for them; none while `switch` (the shield's on/off) is off.
+/// as the engine asks for them; none while `switch` (the shield's on/off) is
+/// off, or on a site in `exceptions`.
 pub fn script_filter(
     switch: Option<Arc<AtomicBool>>,
     exceptions: Option<SiteExceptions>,
 ) -> Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync> {
     Arc::new(move |url: &Url| {
-        let _ = &exceptions;
+        // The user allowed the page's site: its scripts run as its requests go through.
+        if exceptions.as_ref().is_some_and(|sites| sites.allows_page(url)) {
+            return Vec::new();
+        }
         if switch.as_ref().is_some_and(|on| !on.load(Ordering::Relaxed)) {
             return Vec::new();
         }
