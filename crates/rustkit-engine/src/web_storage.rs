@@ -545,8 +545,8 @@ mod tests {
         let tab = Tab::new();
         let a = p("https://a-site.test", "https://w-partition.test");
         let b = p("https://b-site.test", "https://w-partition.test");
-        let set = |partition: &Partition, value: &str| call(Area::Local, tab.id(), partition, "https://w-partition.test/", "set", Some("k"), Some(value));
-        let get = |partition: &Partition| match call(Area::Local, tab.id(), partition, "", "get", Some("k"), None) {
+        let set = |partition: &Partition, value: &str| call(Area::Local, (tab.id(), tab.id()), partition, "https://w-partition.test/", "set", Some("k"), Some(value));
+        let get = |partition: &Partition| match call(Area::Local, (tab.id(), tab.id()), partition, "", "get", Some("k"), None) {
             Ok(Answer::Value(v)) => v,
             _ => panic!("get"),
         };
