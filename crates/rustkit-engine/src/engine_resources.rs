@@ -118,6 +118,8 @@ pub(crate) struct ImagePlan {
     /// one pass ([`IMAGE_PASS_START_BUDGETS`] budgets from planning).
     pub(crate) start_by: tokio::time::Instant,
     pub(crate) referrer: SubresourceReferrer,
+    /// What is behind each `blob:` URL of the pass; each goes with its image's own job.
+    pub(crate) blobs: std::collections::HashMap<Url, (bytes::Bytes, String)>,
     pub(crate) loader: Arc<ResourceLoader>,
     pub(crate) image_manager: Arc<ImageManager>,
     /// The navigation the decodes belong to.
@@ -712,14 +714,15 @@ impl Engine {
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        self.lend_blobs(id, &urls);
         let fetches = urls
             .into_iter()
             .map(|url| {
+                let mut request = referrer.get_for(url.clone(), RequestDestination::Style);
+                request.blob = self.blob_of(id, &url);
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
                     self.loader.clone(),
                     view.inspector.clone(),
-                    referrer.get_for(url.clone(), RequestDestination::Style),
+                    request,
                     url.clone(),
                     deadline,
                     base_url.cloned(),
@@ -863,8 +866,8 @@ impl Engine {
         };
         let inspector = view.inspector.clone();
         let page = view.url.clone();
-        let unseen = |link: &&SheetLink| !view.sheet_urls_seen.contains(&link.url);
-        self.lend_blobs(id, links.iter().chain(preloads.iter()).filter(unseen).map(|link| &link.url));
+        let unseen = links.iter().chain(preloads.iter()).map(|link| &link.url).filter(|url| !view.sheet_urls_seen.contains(url));
+        let mut blobs = self.blobs_of(id, unseen);
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -875,10 +878,12 @@ impl Engine {
                 continue;
             }
             info!(url = %url_for_log(url), "Fetching a stylesheet a script inserted");
+            let mut request = referrer.get_for(url.clone(), RequestDestination::Style);
+            request.blob = blobs.remove(url);
             let fetch = Self::fetch_stylesheet(
                 loader.clone(),
                 inspector.clone(),
-                referrer.get_for(url.clone(), RequestDestination::Style),
+                request,
                 url.clone(),
                 deadline,
                 page.clone(),
@@ -1076,14 +1081,23 @@ impl Engine {
         Ok(self.keep_fetched_images(id, fetched))
     }
 
-    /// Hand the loader the bytes of each `blob:` URL about to be fetched, from the page's blob store.
-    pub(crate) fn lend_blobs<'u>(&self, id: EngineViewId, urls: impl IntoIterator<Item = &'u Url>) {
-        let Some(bindings) = self.views.get(&id).and_then(|view| view.doc.bindings.as_ref()) else { return };
-        for url in urls.into_iter().filter(|url| url.scheme() == "blob") {
-            if let Some((bytes, kind)) = bindings.blob_url_record(url.as_str()) {
-                self.loader.lend_blob(url, kind, bytes);
-            }
+    /// What is behind `url` when it is a `blob:` URL this view's document may read: read from the page's blob store now, for
+    /// the one request it goes with.
+    pub(crate) fn blob_of(&self, id: EngineViewId, url: &Url) -> Option<(bytes::Bytes, String)> {
+        if url.scheme() != "blob" {
+            return None;
         }
+        let (bytes, kind) = self.views.get(&id)?.doc.bindings.as_ref()?.blob_url_record(url.as_str())?;
+        Some((bytes.into(), kind))
+    }
+
+    /// [`Self::blob_of`] each of `urls` that has one.
+    pub(crate) fn blobs_of<'u>(
+        &self,
+        id: EngineViewId,
+        urls: impl IntoIterator<Item = &'u Url>,
+    ) -> std::collections::HashMap<Url, (bytes::Bytes, String)> {
+        urls.into_iter().filter_map(|url| Some((url.clone(), self.blob_of(id, url)?))).collect()
     }
 
     /// The first part of an image pass, which waits for nothing: find the
@@ -1246,8 +1260,7 @@ impl Engine {
             }
         }
 
-        self.lend_blobs(id, pending.iter().chain(&svg_urls));
-
+        let blobs = self.blobs_of(id, pending.iter().chain(&svg_urls));
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         let now = tokio::time::Instant::now();
         Ok(Some(ImagePlan {
@@ -1259,6 +1272,7 @@ impl Engine {
             wait_until: now + budget,
             start_by: now + budget * IMAGE_PASS_START_BUDGETS,
             referrer: self.subresource_referrer(id),
+            blobs,
             loader: self.loader.clone(),
             image_manager,
             nav: self.decode_nav(id),
@@ -1524,6 +1538,7 @@ impl Engine {
             wait_until: _,
             start_by,
             referrer,
+            mut blobs,
             loader,
             image_manager,
             nav,
@@ -1540,6 +1555,7 @@ impl Engine {
         let svgs = svg_urls.into_iter().map(|url| (url, true));
         let rasters = pending.into_iter().map(|url| (url, false));
         for (url, svg) in svgs.chain(rasters) {
+            let blob = blobs.remove(&url);
             let job = ImageJob {
                 initiator: if css_urls.contains(&url) { "css" } else { initiator },
                 url,
@@ -1547,7 +1563,10 @@ impl Engine {
                 slots: slots.clone(),
                 start_by,
                 budget,
-                referrer: referrer.clone(),
+                referrer: match blob {
+                    None => referrer.clone(),
+                    blob => Arc::new(SubresourceReferrer { blob, ..(*referrer).clone() }),
+                },
                 loader: loader.clone(),
                 image_manager: image_manager.clone(),
                 nav,
@@ -2233,6 +2252,7 @@ impl Engine {
         SubresourceReferrer {
             url: view.url.clone(),
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            blob: None,
         }
     }
 

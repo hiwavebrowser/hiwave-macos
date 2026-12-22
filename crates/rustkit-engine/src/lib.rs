@@ -1898,6 +1898,8 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
+    blob: Option<(bytes::Bytes, String)>,
 }
 
 impl SubresourceReferrer {
@@ -1907,6 +1909,7 @@ impl SubresourceReferrer {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
             .destination(destination);
+        request.blob = self.blob.clone();
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,

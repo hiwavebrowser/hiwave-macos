@@ -291,6 +291,9 @@ pub struct Request {
     /// clicked, a form they submitted, a click handler's `location` change. It sends `Sec-Fetch-User: ?1`;
     /// without it only a navigation no document started (one the user typed) does (NAV-INITIATOR-METADATA).
     pub user_activation: bool,
+    /// What is behind a `blob:` URL: its bytes and content type. The page's blob store lives with its script, which the
+    /// loader cannot reach, so whoever makes the request reads the store. A `blob:` request without it fails.
+    pub blob: Option<(Bytes, String)>,
 }
 
 impl Request {
@@ -310,6 +313,7 @@ impl Request {
             mode: None,
             is_replay_proxied: false,
             user_activation: false,
+            blob: None,
         }
     }
 
@@ -329,6 +333,7 @@ impl Request {
             mode: None,
             is_replay_proxied: false,
             user_activation: false,
+            blob: None,
         }
     }
 
@@ -723,8 +728,6 @@ pub struct ResourceLoader {
     interceptor: Option<Arc<RwLock<RequestInterceptor>>>,
     download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
-    /// The bytes behind `blob:` URLs about to be fetched ([`ResourceLoader::lend_blob`]).
-    blobs: std::sync::Mutex<HashMap<String, (String, Bytes)>>,
 }
 
 impl ResourceLoader {
@@ -761,16 +764,7 @@ impl ResourceLoader {
             interceptor: interceptor.map(|i| Arc::new(RwLock::new(i))),
             download_manager: Arc::new(DownloadManager::new()),
             cache: Arc::new(MemoryCache::new()),
-            blobs: Default::default(),
         })
-    }
-
-    /// Give the next fetch of the `blob:` URL `url` its bytes and type. The page's blob store lives with its script, which
-    /// the loader cannot reach, so the caller reads the store as it starts the fetch.
-    pub fn lend_blob(&self, url: &Url, content_type: String, bytes: Vec<u8>) {
-        if let Ok(mut blobs) = self.blobs.lock() {
-            blobs.insert(url.to_string(), (content_type, Bytes::from(bytes)));
-        }
     }
     
     /// Get a reference to the memory cache.
@@ -929,8 +923,8 @@ impl ResourceLoader {
                 let (content_type, body) = decode_data_url(request.url.as_str())?;
                 (content_type, Bytes::from(body))
             } else {
-                let lent = self.blobs.lock().ok().and_then(|mut blobs| blobs.remove(request.url.as_str()));
-                lent.ok_or_else(|| NetError::RequestFailed("no blob behind this URL".into()))?
+                let (body, content_type) = request.blob.ok_or_else(|| NetError::RequestFailed("no blob behind this URL".into()))?;
+                (content_type, body)
             };
             let mut headers = HeaderMap::new();
             if let Ok(v) = HeaderValue::try_from(content_type.as_str()) {
