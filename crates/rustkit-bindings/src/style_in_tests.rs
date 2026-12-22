@@ -113,16 +113,18 @@ fn per_op(op: &str) -> f64 {
     (run(op) as f64 - empty as f64) / 1000.0
 }
 
-/// (name, loop body, budget in opcodes): style reads are hot, so the names on the prototype must not
-/// cost a read more than the Proxy's lookup did. Before (develop, the red commit): see the PR.
+/// (name, loop body, budget in opcodes): style reads are hot, and the property names must not make a
+/// read dearer. Measured on develop 21eb4b104 / with STYLE-IN: s.left 117.3 / 117.3, s.backgroundColor
+/// 117.8 / 117.8, s.getPropertyValue 120.0 / 120.0, c.color 252.8 / 252.8, c.backgroundColor 94.9 / 94.9,
+/// c.getPropertyValue 264.8 / 267.8, `'transform' in s` 5.0 (always false) / 41.0 (the `has` trap).
 const READS: &[(&str, &str, f64)] = &[
-    ("x = s.left", "x = s.left", 1.0e9),
-    ("x = s.backgroundColor", "x = s.backgroundColor", 1.0e9),
-    ("x = s.getPropertyValue('left')", "x = s.getPropertyValue('left')", 1.0e9),
-    ("x = c.color", "x = c.color", 1.0e9),
-    ("x = c.backgroundColor", "x = c.backgroundColor", 1.0e9),
-    ("x = c.getPropertyValue('color')", "x = c.getPropertyValue('color')", 1.0e9),
-    ("x = 'transform' in s", "x = 'transform' in s", 1.0e9),
+    ("x = s.left", "x = s.left", 130.0),
+    ("x = s.backgroundColor", "x = s.backgroundColor", 130.0),
+    ("x = s.getPropertyValue('left')", "x = s.getPropertyValue('left')", 135.0),
+    ("x = c.color", "x = c.color", 280.0),
+    ("x = c.backgroundColor", "x = c.backgroundColor", 105.0),
+    ("x = c.getPropertyValue('color')", "x = c.getPropertyValue('color')", 295.0),
+    ("x = 'transform' in s", "x = 'transform' in s", 50.0),
 ];
 
 /// The measuring half, run in a child process (the VM's counter switch is read once per process).
