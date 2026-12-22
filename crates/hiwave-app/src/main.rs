@@ -2238,7 +2238,8 @@ fn on_new_tab(
 /// its page in the content view, and the keyboard where Chrome puts it for
 /// that tab: a new tab page's address bar, else the page, with the bar
 /// showing the page's URL and not what was typed in another tab (#1790 R1).
-#[cfg(not(target_os = "macos"))]
+// The macOS loop uses `on_show_selected_tab`; tests drive the plain load path through this.
+#[cfg(any(test, not(target_os = "macos")))]
 fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
     show_selected_tab_view(state, content, chrome, id, |_| false);
 }
