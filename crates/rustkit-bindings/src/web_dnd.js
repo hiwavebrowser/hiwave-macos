@@ -30,7 +30,34 @@
         return D ? new D(msg, 'NotSupportedError') : new Error(msg);
     }
 
-    // ---- DataTransferItem / DataTransferItemList (string items only)
+    // ---- FileList: made here only, over an array of Files that script gave.
+    var LISTS = new WeakMap();
+    var FileList = g.FileList;
+    function makeFileList(files) {
+        var list = Object.create(FileList.prototype);
+        files.forEach(function (f, i) { Object.defineProperty(list, String(i), { value: f, configurable: true, enumerable: true }); });
+        LISTS.set(list, files);
+        return list;
+    }
+    function filesOf(list) {
+        var files = LISTS.get(list);
+        if (!files) throw new TypeError('Illegal invocation');
+        return files;
+    }
+    Object.defineProperty(FileList.prototype, 'length', {
+        get: function () { return filesOf(this).length; }, configurable: true, enumerable: true
+    });
+    Object.defineProperty(FileList.prototype, 'item', {
+        value: function item(i) { return filesOf(this)[i >>> 0] || null; }, writable: true, configurable: true, enumerable: true
+    });
+    Object.defineProperty(FileList.prototype, Symbol.iterator, {
+        value: Array.prototype[Symbol.iterator], writable: true, configurable: true
+    });
+    // web_forms.js: a new list, and whether a value is one.
+    __rk.fileList = function (files) { return makeFileList(files); };
+    __rk.isFileList = function (v) { return v !== null && typeof v === 'object' && LISTS.has(v); };
+
+    // ---- DataTransferItem / DataTransferItemList
     // An item's (and a list's) store and entry: kept here, not on the object.
     var STORES = new WeakMap(), ENTRIES = new WeakMap();
     function DataTransferItem() { throw new TypeError('Illegal constructor'); }
@@ -53,11 +80,15 @@
     DataTransferItem.prototype.getAsString = function (callback) {
         if (typeof callback !== 'function' || !live(this)) return;
         var s = STORES.get(this), e = ENTRIES.get(this);
+        if (e.kind !== 'string') return;
         if (s.mode !== 'rw' && s.mode !== 'ro') return;
         var data = e.data;
         Promise.resolve().then(function () { callback(data); });
     };
-    DataTransferItem.prototype.getAsFile = function () { return null; };
+    DataTransferItem.prototype.getAsFile = function () {
+        var s = STORES.get(this), e = ENTRIES.get(this);
+        return live(this) && e.kind === 'file' && s.mode !== 'protected' ? e.file : null;
+    };
     DataTransferItem.prototype.webkitGetAsEntry = function () { return null; };
 
     function DataTransferItemList() { throw new TypeError('Illegal constructor'); }
@@ -80,7 +111,16 @@
     DataTransferItemList.prototype.add = function (data, type) {
         var s = STORES.get(this);
         if (s.mode !== 'rw') return null;
-        if (typeof data !== 'string') return null; // File items are not supported.
+        if (g.File && data instanceof g.File) {
+            var added = { kind: 'file', type: data.type, file: data };
+            s.items.push(added);
+            syncList(this);
+            return added.item;
+        }
+        if (arguments.length < 2) {
+            throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
+        }
+        data = String(data);
         var t = String(type).toLowerCase();
         for (var i = 0; i < s.items.length; i++) {
             if (s.items[i].kind === 'string' && s.items[i].type === t) {
@@ -119,10 +159,6 @@
         var list = Object.create(DataTransferItemList.prototype);
         STORES.set(list, s);
         hidden(s, 'list', list);
-        var files = [];
-        files.item = function (i) { return files[i] || null; };
-        Object.freeze(files);
-        hidden(s, 'files', files);
     }
     Object.defineProperty(DataTransfer.prototype, Symbol.toStringTag, { value: 'DataTransfer', configurable: true });
     Object.defineProperty(DataTransfer.prototype, 'dropEffect', {
@@ -143,7 +179,19 @@
         configurable: true, enumerable: true
     });
     Object.defineProperty(DataTransfer.prototype, 'files', {
-        get: function () { return storeOf(this).files; }, configurable: true, enumerable: true
+        // A new list when the files changed; none while the data is protected.
+        get: function () {
+            var s = storeOf(this), files = [];
+            if (s.mode === 'rw' || s.mode === 'ro') {
+                s.items.forEach(function (e) { if (e.kind === 'file') files.push(e.file); });
+            }
+            var kept = s.files && LISTS.get(s.files);
+            if (!kept || kept.length !== files.length || kept.some(function (f, i) { return f !== files[i]; })) {
+                hidden(s, 'files', makeFileList(files));
+            }
+            return s.files;
+        },
+        configurable: true, enumerable: true
     });
     Object.defineProperty(DataTransfer.prototype, 'types', {
         get: function () {
@@ -151,6 +199,7 @@
             if (s.mode === 'disabled') return Object.freeze([]);
             var out = [];
             s.items.forEach(function (e) { if (e.kind === 'string') out.push(e.type); });
+            if (s.items.some(function (e) { return e.kind === 'file'; })) out.push('Files');
             return Object.freeze(out);
         },
         configurable: true, enumerable: true

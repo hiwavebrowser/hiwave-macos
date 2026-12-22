@@ -199,20 +199,33 @@
         };
     });
     reflectBool(Input, 'defaultChecked', 'checked');
-    // No file picker yet: a file input's list is always empty.
+    // A file input's files (HTML §4.10.5.1.17). There is no file picker yet:
+    // they come from script, as the FileList of a DataTransfer or of another
+    // input, never from a name.
     var fileLists = new WeakMap();
-    getter(Input, 'files', function () {
+    accessor(Input, 'files', function () {
         if (this.type !== 'file') return null;
         var f = fileLists.get(this);
-        if (!f) {
-            f = Object.create(g.FileList ? g.FileList.prototype : Object.prototype, {
-                length: { value: 0 },
-                item: { value: function () { return null; } },
-                [Symbol.iterator]: { value: function () { return [][Symbol.iterator](); } }
-            });
-            fileLists.set(this, f);
-        }
+        if (!f) fileLists.set(this, f = __rk.fileList([]));
         return f;
+    }, function (v) {
+        if (v !== null && v !== undefined && !__rk.isFileList(v)) {
+            throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'.");
+        }
+        if (v && this.type === 'file') fileLists.set(this, __rk.fileList(Array.prototype.slice.call(v)));
+    });
+    // Its value names the first file, and script can only empty it.
+    var inputValue = Object.getOwnPropertyDescriptor(Input, 'value');
+    accessor(Input, 'value', function () {
+        if (this.type !== 'file') return inputValue.get.call(this);
+        var first = this.files[0];
+        return first ? 'C:\\fakepath\\' + first.name : '';
+    }, function (v) {
+        if (this.type !== 'file') return inputValue.set.call(this, v);
+        if (v !== null && String(v) !== '') {
+            throw new g.DOMException("Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.", 'InvalidStateError');
+        }
+        fileLists.delete(this);
     });
 
     // ---- select and option selectedness (HTML §4.10.7, §4.10.10). An
@@ -502,6 +515,7 @@
         descendants(form, /^(input|select)$/).forEach(function (el) {
             if (el.localName === 'input') {
                 if (checks.delete(el)) noteChecked(el, null);
+                fileLists.delete(el);
                 return;
             }
             optionsOf(el).forEach(function (o) { if (picked.delete(o)) noteChecked(o, null); });
