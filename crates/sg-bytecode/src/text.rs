@@ -19,7 +19,9 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     out.write_str(if f.flags.strict { " strict" } else { "" })?;
     out.write_str(if f.flags.arrow { " arrow" } else { "" })?;
     out.write_str(if f.flags.this { " this" } else { "" })?;
-    out.write_str(if f.flags.method { " method\n" } else { "\n" })?;
+    out.write_str(if f.flags.method { " method" } else { "" })?;
+    out.write_str(if f.flags.arguments { " arguments" } else { "" })?;
+    out.write_str(if f.flags.mapped { " mapped\n" } else { "\n" })?;
     for (pc, op) in f.code.iter().enumerate() {
         write!(out, "{pc:>4}: {}", op.name())?;
         let mut line = String::new();
@@ -97,6 +99,8 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
                 "arrow" => f.flags.arrow = true,
                 "this" => f.flags.this = true,
                 "method" => f.flags.method = true,
+                "arguments" => f.flags.arguments = true,
+                "mapped" => f.flags.mapped = true,
                 _ => return None,
             }
         }

@@ -93,6 +93,19 @@ fn the_verifier_names_the_fault_and_where_it_is() {
         assert_eq!(fault(0, bad), Some((0, Fault::Shape)), "{bad}");
     }
     assert_eq!(verify(&Function { near: 2, ..Function::default() }).unwrap_err().fault, Fault::Shape);
+    // The arguments object has the register after the parameters, and only a mapped one shares anything.
+    let head = "function sum params 1 length 1 near 6 far 1 feedback 3";
+    assert_eq!(fault(0, &format!("{head} arguments mapped")), None);
+    assert_eq!(fault(0, "function f params 4 near 6 far 1 feedback 3 arguments"), Some((0, Fault::Shape)), "no register for the object");
+    assert_eq!(fault(0, &format!("{head} mapped")), Some((0, Fault::Shape)), "mapped, and no object");
+    let shares = |head: &str, with: &str| {
+        let mut lines: Vec<&str> = SUM.lines().collect();
+        (lines[0], lines[1]) = (head, with);
+        verify(&assemble(&lines.join("\n")).expect("parses")).err().map(|e| (e.at, e.fault))
+    };
+    assert_eq!(shares(&format!("{head} arguments mapped"), "0: MapArgument r3, r4, 0, 0"), None);
+    assert_eq!(shares(&format!("{head} arguments mapped"), "0: MapArgument r3, r4, 1, 0"), Some((0, Fault::Shape)), "not a parameter");
+    assert_eq!(shares(&format!("{head} arguments"), "0: MapArgument r3, r4, 0, 0"), Some((0, Fault::Shape)), "the object is not mapped");
 }
 
 #[test]

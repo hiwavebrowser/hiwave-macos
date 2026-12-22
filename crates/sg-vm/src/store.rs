@@ -95,6 +95,10 @@ pub enum Key {
 }
 
 impl Key {
+    /// `Symbol.iterator`, kept before any symbol can be made: an arguments object has a property by this key, and no
+    /// program can name it yet. When symbols are built its value becomes `Array.prototype.values`.
+    pub const ITERATOR: Key = Key::Symbol(0);
+
     /// The key a string names: an index when it is the decimal form of one.
     pub fn of_units(units: &[u16], intern: impl FnOnce(&[u16]) -> Result<u32, OutOfMemory>) -> Result<Key, OutOfMemory> {
         match index_of(units) {

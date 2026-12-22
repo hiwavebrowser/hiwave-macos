@@ -37,8 +37,11 @@ pub mod intrinsic {
     pub const BIGINT_PROTO: usize = 8;
     /// The first of the error prototypes, in the order of `ErrorKind::ALL`.
     pub const ERROR_PROTO: usize = 9;
+    /// `%ThrowTypeError%`: the one function behind every property that code may not use (`callee` of a strict
+    /// function's arguments, `caller` and `arguments` of `Function.prototype`).
+    pub const THROW_TYPE_ERROR: usize = 16;
     /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 16;
+    pub const LIBRARY: usize = 17;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
@@ -209,6 +212,12 @@ impl<S: Store> Vm<S> {
         let cx = Scope::open(self);
         let nothing = cx.function_with("", 0, nothing::<S>, false, cx.at(OBJECT_PROTO))?;
         registers[FUNCTION_PROTO].set(cx.peek(nothing));
+        // Nothing can change it: one per realm, and a program may hold it.
+        let thrower = cx.function_with("", 0, throw_type_error::<S>, false, cx.at(FUNCTION_PROTO))?;
+        cx.define(thrower, names::LENGTH, cx.int(0), Attrs::NONE)?;
+        cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
+        cx.prevent_extensions(thrower);
+        registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
         for (at, class) in [(GLOBAL, Class::Global), (ARRAY_PROTO, Class::Array), (SYMBOL_PROTO, Class::Ordinary), (BIGINT_PROTO, Class::Ordinary)] {
             registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 0).map_err(oom)?);
         }
@@ -444,11 +453,41 @@ impl<S: Store> Vm<S> {
         } else if f.flags.this && !f.flags.strict && !registers[from + 1].get().is_object() {
             self.receiver(f, from, false)?;
         }
+        // Made while every argument is still there: the ones past the parameters are about to go.
+        let arguments = if f.flags.arguments { Some(self.arguments(f, from, argc)?) } else { None };
         let given = argc.min(usize::from(f.params));
         for cell in &registers[from + given + 2..end] {
             cell.set(S::V::undefined());
         }
+        if let Some(arguments) = arguments {
+            registers[from + 2 + usize::from(f.params)].set(arguments);
+        }
         Ok(end)
+    }
+
+    /// The arguments object of the call in the window at `from`. In a function whose object is mapped the
+    /// instructions that follow say which elements are parameters ([`Op::MapArgument`]).
+    ///
+    /// Slot 0 is the environment the parameters are in and slot 1 an object from each shared index to its slot
+    /// there; both stay `undefined` when nothing is shared.
+    #[inline(never)]
+    fn arguments(&self, f: &Function, from: usize, argc: usize) -> Result<S::V, Halt> {
+        let registers = self.store.registers();
+        let cx = Scope::open(self);
+        let object = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Arguments, 2)?;
+        let cell = cx.cell(object)?;
+        for i in 0..argc {
+            self.store.define_data(cell, Key::Index(i as u32), Attrs::DATA, &registers[from + 2 + i]).map_err(OutOfMemory::halt)?;
+        }
+        cx.define(object, names::LENGTH, cx.int(argc as i32), Attrs::HIDDEN)?;
+        if f.flags.mapped {
+            self.store.define_data(cell, names::CALLEE, Attrs::HIDDEN, &registers[from]).map_err(OutOfMemory::halt)?;
+        } else {
+            let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
+            cx.define_accessor(object, names::CALLEE, thrower, thrower, Attrs::NONE)?;
+        }
+        cx.define(object, Key::ITERATOR, cx.undefined(), Attrs::HIDDEN)?;
+        Ok(cx.peek(object))
     }
 
     /// The instructions that work on objects, properties and the global object, and the others that allocate. They
@@ -549,7 +588,10 @@ impl<S: Store> Vm<S> {
                 let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
                 // An array's own element.
                 let fast = match (object.get().is_object(), key.get().as_int32()) {
-                    (true, Some(i)) if i >= 0 => store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value),
+                    // An arguments object's element may be a parameter, which the stored value does not follow.
+                    (true, Some(i)) if i >= 0 && store.class(object.get()) != Class::Arguments => {
+                        store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value)
+                    }
                     _ => None,
                 };
                 set!(d, match fast {
@@ -609,6 +651,19 @@ impl<S: Store> Vm<S> {
             Op::ToKey { d, a } => {
                 let v = get!(a);
                 set!(d, if v.is_object() { ok!(self.to_primitive(&r[usize::from(a)], Hint::String)) } else { v });
+            }
+            Op::MapArgument { a, env, index, slot } => {
+                let key = Key::Index(u32::from(index));
+                if store.own(get!(a), key).is_some() {
+                    let cx = Scope::open(self);
+                    if !store.slot(get!(a), 1).is_object() {
+                        let map = ok!(cx.object_with(cx.null(), Class::Ordinary, 0));
+                        store.set_slot(get!(a), 1, cx.peek(map));
+                    }
+                    let map = ok!(cx.root(store.slot(get!(a), 1)));
+                    ok!(cx.define(map, key, cx.int(i32::from(slot)), Attrs::DATA));
+                    store.set_slot(get!(a), 0, get!(env));
+                }
             }
             Op::CheckObject { a } => {
                 let v = get!(a);
@@ -996,7 +1051,7 @@ impl<S: Store> Vm<S> {
                     | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
-                    | Op::CheckObject { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::CheckObject { .. } | Op::MapArgument { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                 }
                 continue 'run;
@@ -1086,6 +1141,10 @@ impl<S: Store> Vm<S> {
 
 fn nothing<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Ok(cx.undefined())
+}
+
+fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(cx.type_error("'caller', 'callee' and 'arguments' may not be used here"))
 }
 
 /// `print(...args)` of the engine contract.

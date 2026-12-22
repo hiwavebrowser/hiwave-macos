@@ -223,6 +223,9 @@ ops! {
     CopyEnv { d: W, a: R }
     LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
     StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+    /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
+    /// environment in `env`: the parameter's variable.
+    MapArgument { a: R, env: R, index: Argc, slot: Slot }
 
     LoadGlobal { d: W, name: Name, fb: Fb }
     /// `undefined` for a name that does not exist, as `typeof` needs.

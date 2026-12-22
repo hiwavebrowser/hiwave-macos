@@ -39,9 +39,15 @@ pub struct Flags {
     pub this: bool,
     /// A method or accessor of a literal or class: it cannot be constructed.
     pub method: bool,
+    /// Uses `arguments`: the frame starts with the arguments object in the register after the parameters.
+    pub arguments: bool,
+    /// That object shares its elements with the parameters ([`crate::Op::MapArgument`]) and its `callee` is the
+    /// function: sloppy code whose parameters are plain names. Otherwise `callee` throws.
+    pub mapped: bool,
 }
 
-/// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`.
+/// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
+/// `arguments` has that object next ([`Flags::arguments`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Function {
     pub name: String,

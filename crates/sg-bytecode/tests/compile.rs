@@ -48,10 +48,35 @@ fn a_hole_is_written_only_for_a_binding_read_too_early() {
 }
 
 #[test]
+fn a_function_says_whether_it_has_an_arguments_object_and_which_kind() {
+    let f = main(
+        "function plain(a) { return a; } function sloppy(a, b) { return arguments; } function strict(a) { 'use strict'; return arguments; } \
+         function defaults(a = 1) { return arguments; } function named(arguments) { return arguments; } function outer(a) { return () => arguments; } \
+         function twice(a, a) { return arguments; } function local() { let arguments = 1; return arguments; }",
+    );
+    let of = |name: &str| f.functions.iter().find(|g| g.name == name).unwrap_or_else(|| panic!("{name}")).clone();
+    let kind = |name: &str| (of(name).flags.arguments, of(name).flags.mapped);
+    assert_eq!([kind("plain"), kind("named"), kind("local")], [(false, false); 3]);
+    assert_eq!([kind("sloppy"), kind("outer"), kind("twice")], [(true, true); 3]);
+    assert_eq!([kind("strict"), kind("defaults")], [(true, false); 2]);
+    assert!(!of("outer").functions[0].flags.arguments, "an arrow function reads the one outside it");
+    // One instruction for each parameter that is a variable of its own, and none where nothing is shared.
+    let text = of("sloppy").to_string();
+    assert!(text.lines().next().is_some_and(|l| l.ends_with(" arguments mapped")), "{text}");
+    assert_eq!(text.matches("MapArgument").count(), 2, "{text}");
+    assert!(text.contains("MapArgument r4, r5, 0, 0") && text.contains("MapArgument r4, r5, 1, 1"), "{text}");
+    assert_eq!(of("strict").to_string().matches("MapArgument").count(), 0);
+    let twice = of("twice").to_string();
+    assert_eq!((twice.matches("MapArgument").count(), twice.matches("MapArgument r4, r5, 1, 0").count()), (1, 1), "{twice}");
+    let again = sg_bytecode::assemble(&text).expect("parses");
+    assert_eq!((again.flags, again.to_string()), (of("sloppy").flags, text));
+}
+
+#[test]
 fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
     assert_eq!(error("class A {}"), CompileError::Unsupported("class"));
-    assert_eq!(error("function f() { return arguments; }"), CompileError::Unsupported("arguments"));
+    assert_eq!(error("function f(...a) { return a; }"), CompileError::Unsupported("rest parameter"));
 }

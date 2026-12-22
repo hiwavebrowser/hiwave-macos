@@ -482,7 +482,7 @@ fn builtins_answer_as_the_fork_does() {
 const ARGUMENTS: &[&str] = &[
     // What it is.
     "function f(a, b) { return arguments.length + ':' + arguments[0] + ':' + arguments[1] + ':' + arguments[2]; } print(f(), f(1), f(1, 2), f(1, 2, 3), f.length);",
-    "function f() { return arguments; } var a = f(1, 2); print(typeof a, Object.prototype.toString.call(a), String(a), Object.getPrototypeOf(a) === Object.prototype, Array.isArray(a), a.constructor === Object);",
+    "function f() { return arguments; } var a = f(1, 2); print(typeof a, Object.prototype.toString.call(a), '' + a, Object.getPrototypeOf(a) === Object.prototype, Array.isArray(a), a.constructor === Object);",
     "function f(x) { return arguments; } var a = f(7, 8); print(Object.getOwnPropertyNames(a), Object.keys(a)); ['0', '1', 'length', 'callee'].forEach(function (k) { var d = Object.getOwnPropertyDescriptor(a, k); print(k, d.value === f ? 'f' : d.value, d.writable, d.enumerable, d.configurable, 'get' in d); });",
     "function f(a) { return arguments.hasOwnProperty('0') + ':' + (1 in arguments) + ':' + ('length' in arguments) + ':' + arguments.propertyIsEnumerable('length') + ':' + arguments.propertyIsEnumerable('0') + ':' + arguments.propertyIsEnumerable('callee'); } print(f(1), f());",
     "function f(a) { return arguments.length + ':' + arguments[9] + ':' + arguments['3'] + ':' + a; } print(f(0, 1, 2, 3, 4, 5, 6, 7, 8, 9));",
@@ -530,6 +530,24 @@ const ARGUMENTS: &[&str] = &[
     "function f() { return function () { return arguments[0]; }; } print(f(1)(2)); function g(a) { arguments[0] = 2; return function () { return a; }; } print(g(1)());",
     "function f(a) { 'use strict'; return () => { a = 5; return arguments[0]; }; } print(f(1)()); function g(a) { return () => { a = 5; return arguments[0]; }; } print(g(1)());",
     "function f() { var d = Object.getOwnPropertyDescriptors(arguments); return Object.keys(d) + ':' + d.length.value; } print(f(1));",
+    // Through the library, and through other syntax.
+    "print((function arguments() { return typeof arguments + arguments.length; })(1));",
+    "var f = function g(a) { g = 1; arguments[0] = 2; return a + typeof g; }; print(f(1));",
+    "function g(a, b) { return a + b; } function f() { return g.apply(null, arguments) + ':' + g.call.apply(g, arguments); } print(f(1, 2));",
+    "function f() { var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s; } print(f(1, 2, 3), f());",
+    "function f(a) { Object.defineProperty(arguments, '0', {get: function () { return 9; }, configurable: true}); Object.defineProperty(arguments, '0', {value: 1, writable: true}); a = 5; arguments[0] = 6; return a + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { Object.defineProperty(arguments, '0', {writable: false}); try { (function () { 'use strict'; })(); arguments[0] = 2; } catch (e) { return e.name; } return a + ':' + arguments[0]; } print(f(1));",
+    "function f(a) { Array.prototype.reverse.call(arguments); return a + ':' + arguments[0] + ':' + arguments[1]; } print(f(1, 2));",
+    "function f(a, b) { Array.prototype.push.call(arguments, 9); return arguments.length + ':' + arguments[2] + ':' + b; } print(f(1, 2), f(1));",
+    "function f(a) { Object.assign(arguments, {0: 'x', length: 5}); return a + ':' + arguments.length; } print(f(1));",
+    "function f(a) { Object.defineProperties(arguments, {0: {value: 7}, 1: {value: 8, configurable: true}}); return a + ':' + arguments[1] + ':' + arguments.length; } print(f(1));",
+    "var o = {get g() { return arguments.length + typeof arguments.callee; }}; print(o.g);",
+    "function f(a) { arguments[0] = arguments; return a === arguments; } print(f(1));",
+    "function C(a) { arguments[0] = 5; this.a = a; this.n = arguments.length; } var c = new C(1, 2); print(c.a, c.n);",
+    "function f(a) { return [a, arguments[0]]; } print(f.call(null, 1), f.apply(null, [2]), f.bind(null, 3)());",
+    "function f(a) { try { throw 1; } catch (arguments) { return typeof arguments + a; } } print(f(2));",
+    "function f(a) { try { throw 1; } catch (e) { arguments[0] = e; } return a; } print(f(2));",
+    "function f(a) { for (var i = 0; i < 3; i++) { arguments[0] += i; } return a; } print(f(10));",
 ];
 
 #[test]

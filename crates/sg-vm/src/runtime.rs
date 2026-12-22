@@ -88,7 +88,34 @@ impl<S: Store> Vm<S> {
             let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
             return Some(Own { attrs: Attrs::NONE, value: S::V::number(length as f64), setter: S::V::undefined() });
         }
-        self.store.own(object, key)
+        let mut own = self.store.own(object, key)?;
+        if !own.attrs.accessor() {
+            if let Some((env, slot)) = self.shared(object, key) {
+                own.value = self.store.env_get(env, 0, slot);
+            }
+        }
+        Some(own)
+    }
+
+    /// The parameter an arguments object's element is: its environment and slot there. From when the function
+    /// starts until the element is deleted, made an accessor or made read-only.
+    fn shared(&self, object: S::V, key: Key) -> Option<(S::V, u16)> {
+        if !matches!(key, Key::Index(_)) || self.store.class(object) != Class::Arguments {
+            return None;
+        }
+        let map = self.store.slot(object, 1);
+        if !map.is_object() {
+            return None;
+        }
+        let slot = self.store.own(map, key)?.value.as_int32()?;
+        Some((self.store.slot(object, 0), slot as u16))
+    }
+
+    /// The element is its own from now on.
+    fn unshare(&self, object: S::V, key: Key) {
+        if self.shared(object, key).is_some() {
+            self.store.remove(self.store.slot(object, 1), key);
+        }
     }
 
     fn is_string_index(&self, object: S::V, key: Key) -> bool {
@@ -265,6 +292,9 @@ impl<S: Store> Vm<S> {
         if self.store.class(o) == Class::Array && key == names::LENGTH {
             return self.set_array_length(object, value);
         }
+        if let Some((env, slot)) = self.shared(o, key) {
+            self.store.env_set(env, 0, slot, value.get());
+        }
         self.store.put(o, key, value.get());
         Ok(true)
     }
@@ -292,6 +322,9 @@ impl<S: Store> Vm<S> {
             }
         }
         self.store.define_data(object, key, Attrs::DATA, value).map_err(OutOfMemory::halt)?;
+        if let Some((env, slot)) = self.shared(object.get(), key) {
+            self.store.env_set(env, 0, slot, value.get());
+        }
         Ok(true)
     }
 
@@ -374,6 +407,7 @@ impl<S: Store> Vm<S> {
             None => Ok(true),
             Some(p) if !p.attrs.configurable() => Ok(false),
             Some(_) => {
+                self.unshare(o, key);
                 self.store.remove(o, key);
                 Ok(true)
             }
@@ -414,8 +448,27 @@ impl<S: Store> Vm<S> {
         self.store.define_accessor(object, key, attrs, get, set).map_err(OutOfMemory::halt)
     }
 
-    /// `[[DefineOwnProperty]]`: `ValidateAndApplyPropertyDescriptor`, with what arrays add.
+    /// `[[DefineOwnProperty]]`, with what an arguments object adds: a value given to an element that is a parameter
+    /// is the parameter's too, and an accessor or a read-only element is a parameter no longer.
     pub(crate) fn define_own(&self, object: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        if self.shared(object.get(), key).is_none() {
+            return self.define_ordinary(object, key, desc);
+        }
+        if !self.define_ordinary(object, key, desc)? {
+            return Ok(false);
+        }
+        // Read again: the definition may have moved the heap.
+        if let (Some(value), false, Some((env, slot))) = (desc.value, desc.is_accessor(), self.shared(object.get(), key)) {
+            self.store.env_set(env, 0, slot, value.get());
+        }
+        if desc.is_accessor() || desc.writable == Some(false) {
+            self.unshare(object.get(), key);
+        }
+        Ok(true)
+    }
+
+    /// `ValidateAndApplyPropertyDescriptor`, with what arrays add.
+    fn define_ordinary(&self, object: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
         let o = object.get();
         let class = self.store.class(o);
         if class == Class::Array && key == names::LENGTH {
@@ -432,7 +485,7 @@ impl<S: Store> Vm<S> {
         }
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;
-        let Some(current) = self.store.own(o, key) else {
+        let Some(current) = self.own_stored(o, key) else {
             if !self.store.extensible(o) {
                 return Ok(false);
             }

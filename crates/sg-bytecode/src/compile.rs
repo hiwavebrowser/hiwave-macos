@@ -250,8 +250,8 @@ impl<'a> Unit<'a> {
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
-            let Body { asm, near, far, try_, retry, uses_this, .. } = f;
-            let flags = Flags { this: uses_this, ..flags };
+            let Body { asm, near, far, try_, retry, uses_this, flags: set, .. } = f;
+            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, ..flags };
             chain.truncate(scopes);
             attempt = try_;
             done?;
@@ -597,7 +597,7 @@ impl<'a> Body<'a, '_> {
             let text = name.map(|n| self.unit.text(n)).unwrap_or_default();
             let strict = self.flags.strict || body.strict();
             let self_name = name.filter(|_| named);
-            let flags = Flags { strict, arrow, method, this: false };
+            let flags = Flags { strict, arrow, method, ..Flags::default() };
             let f = nested(self.unit, self.chain, text, flags, self_name, params, body, scopes, name_scope)?;
             self.try_.nested.push(f);
         }
@@ -614,14 +614,31 @@ impl<'a> Body<'a, '_> {
         &mut self, self_name: Option<Sym>, params: &FormalParameterList, body: &FunctionBody, scopes: &FunctionScopes,
         name_scope: Option<&Scope>,
     ) -> R {
-        if scopes.arguments_object_accessed() {
-            return unsupported("arguments");
-        }
+        let split = params.has_expressions();
+        let vars = var_declared_names(body);
+        let functions = last_functions(var_scoped_declarations(body))?;
+        // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
+        // or a `let`'s in the body; an arrow function reads the one outside it.
+        let named = |n: Sym| n == Sym::ARGUMENTS;
+        let hidden = params.as_ref().iter().any(|p| bound_names(p.variable()).into_iter().any(named))
+            || (!split && (functions.iter().any(|d| named(d.name().sym())) || lexically_declared_names(body).into_iter().any(named)));
+        // Beside default expressions a body `var arguments` is a new variable that starts as the object, so the
+        // object is wanted even when no code names the parameters' own `arguments`.
+        let wanted = scopes.arguments_object_accessed() || (split && vars.iter().copied().any(named));
+        let object = if !self.flags.arrow && !hidden && wanted {
+            // The frame starts with it in the register after the parameters.
+            let r = self.temp()?;
+            debug_assert_eq!(usize::from(r), params.as_ref().len() + 2);
+            self.flags.arguments = true;
+            self.flags.mapped = !self.flags.strict && params.is_simple();
+            Some(r)
+        } else {
+            None
+        };
         let mut analysed: Vec<&Scope> = [scopes.lexical_scope(), scopes.parameters_scope(), scopes.parameters_eval_scope(), Some(scopes.function_scope())]
             .into_iter()
             .flatten()
             .collect();
-        let split = params.has_expressions();
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
@@ -631,8 +648,6 @@ impl<'a> Body<'a, '_> {
             let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
             param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) });
         }
-        let vars = var_declared_names(body);
-        let functions = last_functions(var_scoped_declarations(body))?;
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
             s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
             f.lexical_decls(body.statement_list(), s);
@@ -643,13 +658,27 @@ impl<'a> Body<'a, '_> {
         let mut scopes_for_params = if split { outer } else { analysed.clone() };
         scopes_for_params.extend(name_scope);
         self.pending = params.as_ref().iter().flat_map(|p| bound_names(p.variable())).filter(|_| split).collect();
+        let shared: Vec<Sym> = param_names.iter().map(|d| d.name).filter(|_| self.flags.mapped).collect();
         self.enter(&scopes_for_params, |f, s| {
             s.extend(own);
+            s.extend(object.map(|r| Decl { name: Sym::ARGUMENTS, kind: Kind::Var, value: Some(r) }));
             s.extend(param_names);
             if !split {
                 locals(f, s);
             }
         })?;
+        // An argument that was passed and its parameter are one variable: the parameter's, in the environment. Of
+        // parameters with one name the last is the variable.
+        for (i, &name) in shared.iter().enumerate() {
+            if shared[i + 1..].contains(&name) {
+                continue;
+            }
+            let (Some(a), Some((scope, Bound { place: Place::Slot(slot), .. }))) = (object, self.find(name)) else {
+                return unsupported("arguments");
+            };
+            let Some(env) = self.chain[scope].env else { return unsupported("arguments") };
+            self.asm.emit(Op::MapArgument { a, env, index: i as u8, slot });
+        }
         if split {
             for (i, p) in params.as_ref().iter().enumerate() {
                 let r = 2 + i as u8;
