@@ -40,7 +40,7 @@
         var out = '';
         for (var i = 0; i < protocol.length; i++) {
             var c = code16(protocol, i);
-            out += c > 0x20 && c < 0x7f ? protocol[i] : '\\u' + slice('000' + upper(hex(c, 16)), -4);
+            out += c >= 0x20 && c < 0x7f ? protocol[i] : '\\u' + slice('000' + upper(hex(c, 16)), -4);
         }
         return out;
     }
