@@ -58,6 +58,8 @@ pub struct CachedResponse {
     pub url: Option<Url>,
     pub redirect_chain: Vec<(Url, StatusCode)>,
     pub redirect_headers: Vec<HeaderMap>,
+    /// Loaded by a client free to connect anywhere (a navigation). A restricted one loads for itself.
+    pub any_address: bool,
 }
 
 impl CachedResponse {
@@ -494,6 +496,7 @@ mod tests {
             url: None,
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
+            any_address: false,
         };
         
         cache.put(key.clone(), response);
@@ -518,6 +521,7 @@ mod tests {
             url: None,
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
+            any_address: false,
         };
         
         cache.put(key.clone(), response);
@@ -677,6 +681,7 @@ mod tests {
             url: None,
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
+            any_address: false,
         };
         cache.put(key.clone(), response);
         

@@ -729,7 +729,6 @@ impl Engine {
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        let page = view.url.clone();
         let fetches = requests
             .into_iter()
             .map(|request| {
@@ -739,7 +738,7 @@ impl Engine {
                     referrer.get_for(request.url.clone(), RequestDestination::Style),
                     request.clone(),
                     deadline,
-                    page.clone(),
+                    view.url.clone(),
                 ));
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {

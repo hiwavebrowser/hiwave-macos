@@ -56,10 +56,21 @@ class Smoke(unittest.TestCase):
         self.assertIn("NOT RUN", stages.rw_invalid(b, dict(all_ran, tally={"PASS": 79, "NOT RUN": 1})))
         self.assertIn("display", stages.rw_invalid(b, dict(all_ran, seat={"display_asleep": True})))
 
-    def test_full_validity_still_counts_every_assertion(self):
+    def test_full_validity_wants_every_check_the_driver_was_asked_to_run(self):
         b = batch('rw_set = "full"')
-        self.assertEqual(stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 572, "FAIL": 1}}), "")
-        self.assertIn("!= 573", stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 80}}))
+        rows = [{"check": c, "status": "PASS"} for c in ("h1", "h2", "h3")]
+        full = {"seat": SEAT, "tally": {"PASS": 3}, "asked": ["h1", "h2", "h3"], "assertions": rows}
+        self.assertEqual(stages.rw_invalid(b, full), "")
+        self.assertIn("checks missing: ['h3']", stages.rw_invalid(b, dict(full, assertions=rows[:2])))
+        self.assertIn("NOT RUN", stages.rw_invalid(b, dict(full, tally={"PASS": 2, "NOT RUN": 1})))
+        self.assertIn("no list", stages.rw_invalid(b, {k: v for k, v in full.items() if k != "asked"}))
+        self.assertFalse(hasattr(b, "rw_total"))   # no hand-kept count to go stale (573 while the set had 596)
+
+    def test_the_driver_writes_the_checks_it_was_asked_to_run(self):
+        d = driver.Driver.__new__(driver.Driver)
+        d.binary, d.pre, d.fixture, d.asked = "app", SEAT, None, ["h1", "h2"]
+        d.results = [("h1", "x", "PASS", "", None)]
+        self.assertEqual(d.summarise()[1]["asked"], ["h1", "h2"])
 
     def test_the_stage_hands_the_smoke_set_to_the_driver_and_runs_one_pass(self):
         calls = []

@@ -232,6 +232,8 @@
     // without it every later `onerror` read and write on any element threw,
     // which stopped Next's bootstrap and webpack's chunk loader at the first
     // `<script src>` they inserted.
+    // No `ontouchstart` and its kind: there is no touch input, and pages take the property for a touch screen
+    // (Chrome 148 on a Mac has none either, docs/diagnostics/2026-12-21/touch_tests_cft148.txt).
     var HANDLER_TYPES = Object.create(null);
     ('abort animationcancel animationend animationiteration animationstart auxclick beforeinput ' +
      'beforematch beforetoggle blur cancel canplay canplaythrough change click close contextlost ' +
@@ -242,8 +244,7 @@
      'paste pause play playing pointercancel pointerdown pointerenter pointerleave pointermove ' +
      'pointerout pointerover pointerrawupdate pointerup progress ratechange reset resize scroll ' +
      'scrollend securitypolicyviolation seeked seeking select selectionchange selectstart ' +
-     'slotchange stalled submit suspend timeupdate toggle touchcancel touchend touchmove ' +
-     'touchstart transitioncancel transitionend transitionrun transitionstart volumechange ' +
+     'slotchange stalled submit suspend timeupdate toggle transitioncancel transitionend transitionrun transitionstart volumechange ' +
      'waiting wheel').split(' ').forEach(function (type) {
         HANDLER_TYPES[type] = true;
         var desc = {
