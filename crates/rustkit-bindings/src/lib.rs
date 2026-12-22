@@ -205,6 +205,8 @@ mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
 #[cfg(test)]
+mod node_slot_tests;
+#[cfg(test)]
 mod node_table_release_tests;
 #[cfg(test)]
 mod child_realm_release_tests;
