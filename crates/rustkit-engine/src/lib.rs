@@ -737,7 +737,7 @@ mod fixed_zindex_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/lifted_clip_tests.rs"]
 mod lifted_clip_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/clip_stacking_tests.rs"]
 mod clip_stacking_tests;
 #[cfg(all(test, feature = "headless"))]
