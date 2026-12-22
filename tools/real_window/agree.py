@@ -37,7 +37,7 @@ BLANK_NOTE_MS = 300
 
 
 def page_html(name: str, q: dict) -> str:
-    """One flat-coloured page: its whole area is a link to `to`; `busy` keeps its script working in 200 ms slices."""
+    """One flat-coloured page: its whole area is a link to `to`; `busy` keeps its script working in slices of that many ms."""
     if q.get("empty"):
         return "<!doctype html><html><head><title>-</title></head><body></body></html>"
     rgb = "rgb(%d,%d,%d)" % PAGES[name]
@@ -50,7 +50,7 @@ def page_html(name: str, q: dict) -> str:
     if go:
         script += "document.getElementById('a').onclick=function(e){e.preventDefault();%s};" % go
     if q.get("busy"):
-        script += "setInterval(function(){var t=Date.now();while(Date.now()-t<200);},220);"
+        script += "setInterval(function(){var t=Date.now();while(Date.now()-t<%d);},%d);" % (int(q["busy"]), int(q["busy"]) + 20)
     return ("<!doctype html><html><head><title>-</title>%s<style>html,body{margin:0;height:100%%;background:%s;"
             "font:bold 90px Arial}</style></head><body>%s<script>%s</script></body></html>"
             % ("<link rel=stylesheet href='/slow.css?ms=%s'>" % q["css"] if q.get("css") else "", rgb, link, script))
@@ -58,8 +58,8 @@ def page_html(name: str, q: dict) -> str:
 
 class Pages:
     """/alpha.html?wait=ms (before the headers) &stall=ms (headers and half the body, then a pause) &css=ms (a slow
-    stylesheet) &busy=1 &to=<url> &how=location|open
-    &empty=1 (nothing to draw)."""
+    stylesheet) &busy=ms (its script works in slices of that length) &to=<url> &how=location|open
+    &empty=1 (nothing to draw) &fail=error (500, no body) | cut (the connection closes inside the body)."""
 
     def __init__(self):
         srv = self
@@ -88,9 +88,11 @@ class Pages:
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
-                    self.send_response(200)
+                    fail = q.get("fail")
+                    self.send_response(500 if fail == "error" else 200)
+                    body = b"" if fail == "error" else body
                     self.send_header("Content-Type", ctype)
-                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Content-Length", str(len(body) + (5000 if fail == "cut" else 0)))
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     half = len(body) // 3 if q.get("stall") else len(body)
@@ -99,6 +101,8 @@ class Pages:
                     if half < len(body):
                         time.sleep(int(q["stall"]) / 1000)
                         self.wfile.write(body[half:])
+                    if fail == "cut":
+                        self.close_connection = True
                     srv.log.append((time.time(), "sent " + self.path))
                 except (BrokenPipeError, ConnectionResetError):
                     pass
@@ -332,7 +336,8 @@ class Agree(driver.Driver):
         return False
 
     def watch(self, c, step, do, want, typed=False, settle=1.0, limit=12.0):
-        """Capture while `do()` runs and until page `want` has been up for `settle` s (or `limit` s passed)."""
+        """Capture while `do()` runs and until page `want` (a name, or several) has been up for `settle` s (or `limit` s passed)."""
+        want = (want,) if isinstance(want, str) else want
         shots_dir = self.out / ("%s-%s" % (c, step))
         shutil.rmtree(shots_dir, ignore_errors=True)
         cam = Camera(self.window["id"], shots_dir)
@@ -345,7 +350,7 @@ class Agree(driver.Driver):
             time.sleep(0.05)
             with cam.lock:
                 last = max(cam.shots)[1] if cam.shots else None
-            if last is not None and seen_at is None and which_page(driver.open_srgb(last).convert("RGB"))[0] == want:
+            if last is not None and seen_at is None and which_page(driver.open_srgb(last).convert("RGB"))[0] in want:
                 seen_at = time.time()
         shots = cam.stop()
         # Only pictures that differ from the one before are read again.
@@ -368,7 +373,7 @@ class Agree(driver.Driver):
             r["addr"] = address_in(words.get(r["same_as"], []))
         out = judge(rows, typed)
         out["new_page_ms"] = next((round((r["t"] - self.t_input) * 1000) for r in rows
-                                   if r["page"] == want and r["t"] >= self.t_input), None)
+                                   if r["page"] in want and r["t"] >= self.t_input), None)
         keep = {rows[out["first"]]["file"]} if "first" in out else set()
         for t, p in shots:
             if p.name not in keep:
@@ -401,9 +406,26 @@ class Agree(driver.Driver):
     # ── cases ───────────────────────────────────────────────────────────────
     def link_case(self, c, how="", busy=0, host="127.0.0.1", **q):
         u = self.pages.url
-        to = u("bravo", host=host, **q)
-        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": 1} if busy else {}))):
-            self.watch(c, "go", self.click_page, "blank" if q.get("empty") else "bravo")
+        to = "http://127.0.0.1:9/bravo.html" if q.get("fail") == "refused" else u("bravo", host=host, **q)
+        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}))):
+            # A page that fails or is empty: an error page, a blank one or what came of it, but never the old page.
+            self.watch(c, "go", self.click_page, ("blank", "bravo") if q.get("empty") or q.get("fail") else "bravo")
+
+    def refused(self):
+        """The next page's server refuses the connection."""
+        self.link_case("refused", fail="refused")
+
+    def error_empty(self):
+        """The next page is a 500 with no body."""
+        self.link_case("error_empty", fail="error")
+
+    def cut_off(self):
+        """The connection closes inside the next page's body."""
+        self.link_case("cut_off", fail="cut")
+
+    def busy_long(self):
+        """A link on a page whose script works in slices of 3 s."""
+        self.link_case("busy_long", busy=3000, wait=300)
 
     def empty(self):
         """The next page has an empty body: the old page must still go."""
@@ -431,7 +453,7 @@ class Agree(driver.Driver):
 
     def busy_link(self):
         """A link on a page whose script never rests (200 ms of every 220)."""
-        self.link_case("busy_link", busy=1, wait=500)
+        self.link_case("busy_link", busy=200, wait=500)
 
     def typed(self):
         """An address typed over a page, answered after 1.5 s."""
@@ -585,7 +607,8 @@ class Agree(driver.Driver):
         self.leave("tab")
 
     LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
-    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "busy_link", "typed", "history", "tabs", "opened"]
+    CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "refused", "error_empty", "cut_off", "busy_link", "busy_long",
+             "typed", "history", "tabs", "opened"]
 
 
 def main():
