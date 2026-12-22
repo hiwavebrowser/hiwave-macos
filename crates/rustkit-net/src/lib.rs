@@ -1215,7 +1215,15 @@ impl ResourceLoader {
         // keeps every ranged request out; this also covers a server that sends 206
         // unasked).
         if let Some(key) = cache_key {
-            if http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
+            // One whose redirects left the first URL's site is not kept: what the last site answered can depend on
+            // who asked, which the key does not say.
+            let one_site = http_response
+                .redirect_chain
+                .iter()
+                .map(|(hop, _)| hop)
+                .chain([&url])
+                .all(|hop| rustkit_http::fetch_site::same_site(&request.url, hop));
+            if one_site && http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
                 use std::time::Instant;
                 
                 // Determine TTL from Cache-Control, falling back to the
@@ -2513,6 +2521,21 @@ mod cache_partition_tests {
         loader.fetch(Request::post(url.clone(), Bytes::from_static(b"x"))).await.unwrap();
         assert!(!hit(&loader, get("https://a.test")).await);
         assert!(!hit(&loader, get("https://b.test")).await);
+    }
+
+    #[tokio::test]
+    async fn a_response_whose_redirects_left_the_site_is_not_kept() {
+        let (server, loader, url) = server().await;
+        // Another site on the same server: a host with no registrable domain is a site of its own.
+        let other = url.as_str().replace("127.0.0.1", "localhost");
+        for (from, to) in [("/away", other.as_str()), ("/near", "/x")] {
+            Mock::given(path(from)).respond_with(ResponseTemplate::new(302).insert_header("location", to)).mount(&server).await;
+        }
+        let get = |p: &str| Request::get(url.join(p).unwrap()).cached_for("https://a.test");
+        for from_cache in [false, true] {
+            assert_eq!(hit(&loader, get("/near")).await, from_cache);
+            assert!(!hit(&loader, get("/away")).await);
+        }
     }
 
     #[tokio::test]
