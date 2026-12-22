@@ -10,7 +10,7 @@
         navigate: __rustkit_dom_navigate, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
         hit: __rustkit_dom_hit, svgHit: __rustkit_dom_svg_hit, noteWheel: __rustkit_dom_note_wheel,
         wheelAttribute: __rustkit_dom_wheel_attribute,
-        rangeTextRects: __rustkit_dom_range_text_rects, setAdopted: __rustkit_dom_set_adopted,
+        rangeTextRects: __rustkit_dom_range_text_rects, setAdopted: __rustkit_dom_set_adopted, adopt: __rustkit_dom_adopt,
         setSheetDisabled: __rustkit_dom_set_sheet_disabled,
         registerProperty: __rustkit_dom_register_property,
         scrollElement: __rustkit_dom_scroll_element,
@@ -23,7 +23,7 @@
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
     ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'indeterminate', 'submit', 'navigate', 'stop',
-        'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
+        'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'adopt', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
         'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
     });

@@ -1010,8 +1010,17 @@
         }
     };
 
+    // What another window asks of this one for its own nodes (`away`): the rest is by the functions.
+    HOME.wrap = wrap; HOME.related = related; HOME.cachedKids = cachedKids; HOME.write = write;
+    HOME.putPlain = putPlain; HOME.putAttr = putAttr; HOME.putClass = putClass;
+    HOME.ownerDocument = uncurry(Object.getOwnPropertyDescriptor(Node.prototype, 'ownerDocument').get);
+    // `textContent` and the like promote before they write (DOM-NODE-TABLE): the far caller cannot.
+    HOME.setData = function (o, op, a, b, method) { promote(o); return setData(o, op, a, b, method); };
     __rk.domReset = function (newGen) {
+        delete HOMES[gen];
         gen = newGen;
+        for (var k in HOMES) if (!wrDeref(HOMES[k])) delete HOMES[k];
+        if (gen) HOMES[gen] = new WeakRefCtor(HOME);
         cache = objCreate(null);
         TOKENS = objCreate(null);
         tokCount = 0;

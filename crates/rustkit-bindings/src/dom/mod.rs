@@ -45,7 +45,7 @@ pub use types::{
     TextRects,
 };
 
-pub(crate) use host::{DomHost, SharedDomHost};
+pub(crate) use host::{DomHost, FrameTree, SharedDomHost};
 pub(crate) use host_fns::install;
 pub(crate) use types::PendingGeometry;
 #[cfg(test)]

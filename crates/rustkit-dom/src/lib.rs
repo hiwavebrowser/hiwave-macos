@@ -831,6 +831,45 @@ pub fn meta_referrer_token(node: &Node) -> Option<&'static str> {
     }
 }
 
+/// Where the documents of one frame tree take their node ids, in blocks, so that an id names one node
+/// in all of them and a node can move between them as it is (FRAME-ADOPTION). Ids are never given
+/// twice, whatever document goes. A tree of one document gets 1, 2, 3, ... in a row. (Every
+/// document's root is 0: a root never moves.)
+#[derive(Default)]
+pub struct NodeIds {
+    /// The first id of the next block, 0 before the first.
+    next_block: Cell<usize>,
+    /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
+    /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
+    /// behind an id (an attribute or text write); the pin follows the swap. Here, not in a
+    /// document: a handle holds its node whichever document it is in.
+    pinned: RefCell<HashMap<NodeId, (Rc<Node>, u32)>>,
+}
+
+/// How many ids a document takes at a time.
+const ID_BLOCK: usize = 1024;
+
+impl NodeIds {
+    fn take_block(&self) -> usize {
+        let first = self.next_block.get();
+        self.next_block.set(first + ID_BLOCK);
+        first
+    }
+
+    /// DOM-NODE-TABLE: a script handle let node `id` go.
+    pub fn unpin(&self, id: NodeId) {
+        let mut pinned = self.pinned.borrow_mut();
+        if let Some(entry) = pinned.get_mut(&id) {
+            entry.1 -= 1;
+            if entry.1 == 0 {
+                let gone = pinned.remove(&id);
+                drop(pinned);
+                drop(gone);
+            }
+        }
+    }
+}
+
 /// A complete DOM document.
 pub struct Document {
     /// Root node of the document.
@@ -855,10 +894,8 @@ pub struct Document {
     /// seeds the element's `muted` when the element is created, by the parser or a clone,
     /// and never again). A `muted` attribute script sets later does not mute (Chrome 148).
     default_muted: RefCell<HashSet<NodeId>>,
-    /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
-    /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
-    /// behind an id (an attribute or text write); the pin follows the swap.
-    pinned: RefCell<HashMap<NodeId, (Rc<Node>, u32)>>,
+    /// Where this document's ids come from, and its nodes' pins.
+    ids: Rc<NodeIds>,
     /// DOM-NODE-TABLE: nodes with pending activity, by id (`set_busy`): a detached tree holding
     /// one stays strong at the bindings' sweep, as one Rust holds does.
     busy: RefCell<Vec<NodeId>>,
@@ -866,8 +903,9 @@ pub struct Document {
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
     /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
     by_id_since_prune: Cell<usize>,
-    /// Next node ID.
+    /// Next node ID, and the end of the block it is in (`NodeIds`).
     next_id: Cell<usize>,
+    ids_end: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
     /// means no node has a shadow root, so tree walks can skip the shadow
     /// checks entirely.
@@ -940,8 +978,12 @@ struct DocumentSink {
 
 impl DocumentSink {
     fn new() -> Self {
+        Self::in_tree(Rc::default())
+    }
+
+    fn in_tree(ids: Rc<NodeIds>) -> Self {
         Self {
-            doc: Document::new(),
+            doc: Document::in_tree(ids),
             open_elements: vec![],
             saw_declarative_shadow: false,
             svg_fragment: false,
@@ -1003,8 +1045,7 @@ impl DocumentSink {
     }
 
     fn create_node(&mut self, node_type: NodeType) -> Rc<Node> {
-        let id = NodeId::new(self.doc.next_id.get());
-        self.doc.next_id.set(self.doc.next_id.get() + 1);
+        let id = self.doc.new_id();
 
         let node = Node::new(id, node_type);
         self.doc.table_insert(&node);
@@ -1183,6 +1224,12 @@ impl rustkit_html::TreeSink for DocumentSink {
 impl Document {
     /// Create a new empty document.
     pub fn new() -> Self {
+        Self::in_tree(Rc::default())
+    }
+
+    /// An empty document of the frame tree whose ids are `ids`.
+    fn in_tree(ids: Rc<NodeIds>) -> Self {
+        let first = ids.take_block();
         let root = Node::new(NodeId::new(0), NodeType::Document);
         let mut nodes = HashMap::new();
         nodes.insert(NodeId::new(0), Rc::downgrade(&root));
@@ -1194,11 +1241,12 @@ impl Document {
             resource_tags: RefCell::new(HashMap::new()),
             nursery: RefCell::new(Vec::new()),
             default_muted: RefCell::new(HashSet::new()),
-            pinned: RefCell::new(HashMap::new()),
+            ids,
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
             by_id_since_prune: Cell::new(0),
-            next_id: Cell::new(1),
+            next_id: Cell::new(first.max(1)),
+            ids_end: Cell::new(first + ID_BLOCK),
             shadow_roots: Cell::new(0),
             scripting: Cell::new(false),
             defined_custom_elements: RefCell::new(std::collections::HashSet::new()),
@@ -1344,9 +1392,20 @@ impl Document {
     /// text node, in the head and in the body, and nothing in them is an
     /// element (so nothing in them loads, runs or matches a selector).
     pub fn parse_html_scripted(html: &str, scripting: bool) -> Result<Self, DomError> {
+        Self::parse_html_in_tree(html, scripting, Rc::default())
+    }
+
+    /// Where this document's node ids come from: what a document of its frame tree is parsed with
+    /// (`parse_html_in_tree`), so that nodes can move between the two.
+    pub fn node_ids(&self) -> Rc<NodeIds> {
+        self.ids.clone()
+    }
+
+    /// `parse_html_scripted` for a document of the frame tree whose ids are `ids`.
+    pub fn parse_html_in_tree(html: &str, scripting: bool, ids: Rc<NodeIds>) -> Result<Self, DomError> {
         debug!(len = html.len(), "Parsing HTML (rustkit-html)");
 
-        let sink = DocumentSink::new();
+        let sink = DocumentSink::in_tree(ids);
         let mut sink = rustkit_html::parse_scripted(html, sink, scripting)
             .map_err(|e| DomError::ParseError(e.to_string()))?;
         sink.doc.scripting.set(scripting);
@@ -1532,7 +1591,11 @@ impl Document {
     /// DOM-NODE-TABLE: a script handle now holds node `id` (whatever `Node` the id names from
     /// now on). `false` when the id names no live node.
     pub fn pin(&self, id: NodeId) -> bool {
-        let mut pinned = self.pinned.borrow_mut();
+        // Every document's root has the one id 0: nothing pins it (its bindings hold the document).
+        if id == self.root.id {
+            return false;
+        }
+        let mut pinned = self.ids.pinned.borrow_mut();
         if let Some(entry) = pinned.get_mut(&id) {
             entry.1 += 1;
             return true;
@@ -1546,23 +1609,10 @@ impl Document {
         }
     }
 
-    /// DOM-NODE-TABLE: a script handle let node `id` go.
-    pub fn unpin(&self, id: NodeId) {
-        let mut pinned = self.pinned.borrow_mut();
-        if let Some(entry) = pinned.get_mut(&id) {
-            entry.1 -= 1;
-            if entry.1 == 0 {
-                let gone = pinned.remove(&id);
-                drop(pinned);
-                drop(gone);
-            }
-        }
-    }
-
     /// DOM-NODE-TABLE: how many owners other than script's pins hold `node`, not counting the
     /// caller's own `node`: the tree, the engine, a template, the nursery.
     pub fn held_from_rust(&self, node: &Rc<Node>) -> usize {
-        let pinned = self.pinned.borrow().get(&node.id).is_some_and(|(n, _)| Rc::ptr_eq(n, node));
+        let pinned = self.ids.pinned.borrow().get(&node.id).is_some_and(|(n, _)| Rc::ptr_eq(n, node));
         (Rc::strong_count(node) - 1).saturating_sub(usize::from(pinned))
     }
 
@@ -1632,12 +1682,76 @@ impl Document {
         self.nodes.borrow().get(&id).and_then(Weak::upgrade)
     }
 
+    fn new_id(&self) -> NodeId {
+        let mut id = self.next_id.get();
+        if id == self.ids_end.get() {
+            id = self.ids.take_block();
+            self.ids_end.set(id + ID_BLOCK);
+        }
+        self.next_id.set(id + 1);
+        NodeId::new(id)
+    }
+
+    /// Move the trees `roots` head (each without a parent, their shadow trees included) from `from` into
+    /// this document's tables, as part of its Document node `owner`'s document (FRAME-ADOPTION). The
+    /// nodes and their ids stay the same. An error changes nothing: the two documents are not of one
+    /// frame tree, or a root is a Document or is not `from`'s.
+    pub fn take_from(&self, from: &Document, roots: &[Rc<Node>], owner: usize) -> Result<Vec<Rc<Node>>, DomError> {
+        let refuse = |why: &str| Err(DomError::InvalidOperation(why.to_string()));
+        if !Rc::ptr_eq(&self.ids, &from.ids) {
+            return refuse("the documents are not of one frame tree");
+        }
+        let mut moved = Vec::new();
+        for root in roots {
+            if root.parent().is_some() || root.shadow_host().is_some() {
+                return refuse("the node is in a tree");
+            }
+            let mut pending = vec![root.clone()];
+            while let Some(node) = pending.pop() {
+                let known = from.get_node(node.id).is_some_and(|n| Rc::ptr_eq(&n, &node));
+                if !known || matches!(node.node_type, NodeType::Document) {
+                    return refuse("the node is not this document's to move");
+                }
+                pending.extend(node.shadow_root());
+                pending.extend(node.children.borrow().iter().rev().cloned());
+                moved.push(node);
+            }
+        }
+        note_mutation();
+        for node in &moved {
+            from.nodes.borrow_mut().remove(&node.id);
+            self.table_insert(node);
+            if let Some(key) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+                let mut by_id = from.elements_by_id.borrow_mut();
+                if by_id.get(key).is_some_and(|w| w.as_ptr() == Rc::as_ptr(node)) {
+                    by_id.remove(key);
+                }
+                drop(by_id);
+                self.by_id_first(key, node);
+            }
+            if from.default_muted.borrow_mut().remove(&node.id) {
+                self.default_muted.borrow_mut().insert(node.id);
+            }
+            // Both end with the move, as with any (`sheet_generation`); a `<link>` loads again.
+            from.disabled_style_sheets.borrow_mut().remove(&node.id);
+            from.link_sheets.borrow_mut().remove(&node.id);
+            if node.is_shadow_root() {
+                self.shadow_roots.set(self.shadow_roots.get() + 1);
+            }
+        }
+        for root in roots {
+            root.set_owner(owner);
+            // For this document's next sweep: `from`'s no longer knows it.
+            note_detached(root);
+        }
+        Ok(moved)
+    }
+
     /// Create a detached node with a fresh NodeId (`createElement`,
     /// `createTextNode`). It joins the node table, so it can be looked up
     /// by id before and after it is inserted.
     pub fn create_node(&self, node_type: NodeType) -> Rc<Node> {
-        let id = NodeId::new(self.next_id.get());
-        self.next_id.set(id.raw() + 1);
+        let id = self.new_id();
         let node = Node::new(id, node_type);
         self.table_insert(&node);
         self.note_default_muted(&node);
@@ -1722,7 +1836,7 @@ impl Document {
 
         self.table_insert(&new);
         // DOM-NODE-TABLE: the pin and the nursery follow the swap.
-        if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
+        if let Some(entry) = self.ids.pinned.borrow_mut().get_mut(&id) {
             entry.0 = new.clone();
         }
         self.nursery.borrow_mut().push(new.clone());

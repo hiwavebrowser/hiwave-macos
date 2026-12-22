@@ -27,15 +27,21 @@
             : { x: x, y: y, width: w, height: h, top: y, left: x, right: x + w, bottom: y + h };
     }
     Element.prototype.getBoundingClientRect = function () {
+        var s = slotOf(this);
+        if (s.gen !== gen && away(s)) return farCall(s, 'getBoundingClientRect', this, arguments);
         var b = geom(this);
         if (!b) return rect(0, 0, 0, 0);
         return rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh);
     };
     Element.prototype.getClientRects = function () {
+        var s = slotOf(this);
+        if (s.gen !== gen && away(s)) return farCall(s, 'getClientRects', this, arguments);
         var b = geom(this);
         var out = b ? [rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh)] : [];
         return out;
     };
+    HOME.getBoundingClientRect = Element.prototype.getBoundingClientRect;
+    HOME.getClientRects = Element.prototype.getClientRects;
     function round(v) { return Math.round(v); }
     getter(HTMLElement.prototype, 'offsetWidth', function () { return round(finite(info(this, 'offsetWidth'))); });
     getter(HTMLElement.prototype, 'offsetHeight', function () { return round(finite(info(this, 'offsetHeight'))); });
@@ -46,6 +52,8 @@
     // body itself.
     var TABLE_PARENTS = { TD: 1, TH: 1, TABLE: 1 };
     function offsetParentOf(el) {
+        var s = slotOf(el);
+        if (s.gen !== gen) return far(s, 'offsetParentOf', el);
         var b = geom(el, 'offset');
         if (!b || b.pos === 2) return null;
         var body = document.body;
@@ -63,7 +71,11 @@
     getter(HTMLElement.prototype, 'offsetParent', function () { return offsetParentOf(this); });
     // Offsets are from the offsetParent's padding edge; from the document
     // origin when that is the body.
+    HOME.offsetParentOf = offsetParentOf;
+    HOME.offsetFrom = offsetFrom;
     function offsetFrom(el, axis) {
+        var s = slotOf(el);
+        if (s.gen !== gen) return far(s, 'offsetFrom', el, axis) || 0;
         var b = geom(el, 'offset');
         if (!b) return 0;
         var parent = offsetParentOf(el);

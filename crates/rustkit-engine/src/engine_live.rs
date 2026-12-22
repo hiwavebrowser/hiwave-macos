@@ -610,7 +610,7 @@ impl Engine {
         // (Atlas ruling C): never inside a drain on the load path.
         let idle = requests.is_empty();
         for request in requests {
-            changed |= self.drop_frame(id, request.node);
+            changed |= self.drop_frame(id, request.node, request.url.is_none());
             let Some(mut target) = request.url.as_deref().and_then(|u| Url::parse(u).ok()) else { continue };
             // A nesting cap, so a chain of frames cannot recurse without end
             // (a stated deviation: Chrome caps the frame count, not the
@@ -718,7 +718,8 @@ impl Engine {
             };
             // With the engine's scripting setting, as the top-level load
             // parses (HTML §13.2.3.5: `<noscript>` content is text).
-            let Ok(document) = Document::parse_html_scripted(&html, self.config.javascript_enabled) else {
+            let ids = parent_of(self, id).and_then(|p| p.document()).map(|d| d.node_ids()).unwrap_or_default();
+            let Ok(document) = Document::parse_html_in_tree(&html, self.config.javascript_enabled, ids) else {
                 if let Some(parent) = parent_of(self, id) {
                     let _ = parent.frame_loaded(request.node, false);
                 }
@@ -1005,7 +1006,8 @@ impl Engine {
         }
         let started = std::time::Instant::now();
         let Ok(child) = parent.new_child() else { return };
-        let built = Document::parse_html_scripted("<html><head></head><body></body></html>", self.config.javascript_enabled)
+        let ids = parent.document().map(|d| d.node_ids()).unwrap_or_default();
+        let built = Document::parse_html_in_tree("<html><head></head><body></body></html>", self.config.javascript_enabled, ids)
             .ok()
             .zip(Url::parse("about:blank").ok());
         let Some((document, blank)) = built else {
@@ -1040,12 +1042,17 @@ impl Engine {
     }
 
     /// Drop the frame of iframe `node` of view `id`, if it has one: its
-    /// offscreen view goes, and its realm with it.
-    pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
+    /// offscreen view goes, and its realm with it. `removed`: the page took the iframe out, and the
+    /// frame does not go on to another document.
+    pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize, removed: bool) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
         let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
-            parent.drop_child(child);
+            if removed {
+                parent.drop_removed_child(child);
+            } else {
+                parent.drop_child(child);
+            }
         }
         true
     }

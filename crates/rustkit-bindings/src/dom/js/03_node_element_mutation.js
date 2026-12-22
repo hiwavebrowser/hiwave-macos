@@ -7,6 +7,7 @@
     // throw; an old-document wrapper names no node (-1) and throws NotFoundError.
     function setData(o, op, a, b, method) {
         var s = slotOf(o);
+        if (s.gen !== gen) return farWrite(s, method, 'setData', o, op, a, b, method);
         var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(o, op, a);
         // Custom-element reaction: `HOOKS.attrs` answers a closure for a watched attribute (`HOOKS.watched`: the names some definition observes).
         var ar = HOOKS.attrs && (op === 'setAttr' || op === 'removeAttr') && HOOKS.attrs(o, op, a);
@@ -20,8 +21,8 @@
         // "remove an attribute by name"), so it must not drop an assigned
         // on<type> handler. N.attr matches the name as the write does.
         var changed = acts && (op === 'setAttr' ||
-            (op === 'removeAttr' && s.gen === gen && N.attr(s.gen, s.id, a) !== null));
-        var r = N.write(gen, op, s.gen === gen ? s.id : -1, a, b);
+            (op === 'removeAttr' && N.attr(s.gen, s.id, a) !== null));
+        var r = N.write(gen, op, s.id, a, b);
         if (typeof r === 'string') {
             throw new DOMException("Failed to execute '" + method + "'.", r);
         }
@@ -63,6 +64,7 @@
     getter(Node.prototype, 'ownerDocument', function () {
         var s = slotOf(this);
         if (s.t === 9) return null;
+        if (s.gen !== gen) { var h = away(s); if (h) return h.ownerDocument(this); }
         // A node of another document, in a tree or not (HTML2).
         var owner = info(this, 'owner');
         if (typeof owner === 'number' && owner > 0) {
@@ -92,6 +94,8 @@
     function here(s) { return s.gen === gen ? s.id : -1; }
     function write(op, parent, node, child, method, replacing) {
         var p = slotOf(parent), n = nodeArg(node, method);
+        if (p.gen !== gen) return farWrite(p, method, 'write', op, parent, node, child, method, replacing);
+        if (n.gen !== gen) return bring(op, parent, node, child, method, replacing);
         // DOM-NODE-TABLE: a tree held weakly goes back to strong before it changes.
         if (p.tok) promote(parent);
         if (n.tok) promote(node);
@@ -102,7 +106,7 @@
         var inserted = op === 'insert' && HOOKS.freshScripts && HOOKS.scripts.inserting(node, parent);
         // A fragment's frames are read before it empties (web_frames.js `before`).
         var inside = op === 'insert' && n.t === 11 && HOOKS.frames ? HOOKS.frames.before(node) : null;
-        var noFrames = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
+        var noFrames = N.mutate(gen, op, p.id, n.id, c, !!replacing);
         if (typeof noFrames === 'string') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", noFrames);
         if (m) m();
         if (inserted) inserted();
@@ -110,6 +114,65 @@
         if (!isCharData && (!noFrames || inserted || m) && HOOKS.frames) HOOKS.frames.tree(op, node, parent, inside, n.t);
         return node;
     }
+    // `write` for a node of another window's document (FRAME-ADOPTION). Every check comes first: a failed
+    // one changes neither document. Then DOM's order: the node leaves its parent, is adopted, goes in. The
+    // node goes in by this window's own write, and leaves by its own window's.
+    function bring(op, parent, node, child, method, replacing) {
+        var n = node[SLOT], h = away(n);
+        if (!h || op !== 'insert') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", 'NotFoundError');
+        promote(parent);
+        var c = child == null ? null : here(nodeArg(child, method));
+        var bad = N.adopt(gen, 'check', n.gen, n.id, parent[SLOT].id, c, !!replacing);
+        if (typeof bad === 'string') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", bad);
+        // A fragment stays where it is, and its children go.
+        var nodes = n.t === 11 ? h.takeKids(node) : null;
+        if (nodes === null) { h.leave(node); adoptHere(node, g.document, parent); return write('insert', parent, node, child, method, replacing); }
+        batch(function () {
+            for (var i = 0; i < nodes.length; i++) {
+                adoptHere(nodes[i], g.document, parent);
+                write('insert', parent, nodes[i], child, method, replacing);
+            }
+        });
+        return node;
+    }
+    HOME.leave = function (node) {
+        var p = related(node, 'parent');
+        if (p) write('remove', p, node, null, 'removeChild');
+    };
+    HOME.takeKids = function (fragment) {
+        var kids = [], c;
+        for (c = related(fragment, 'first'); c; c = related(c, 'next')) kids[kids.length] = c;
+        batch(function () { for (var i = 0; i < kids.length; i++) write('remove', fragment, kids[i], null, 'removeChild'); });
+        return kids;
+    };
+    // Make `node`, which has no parent and is another window's, a node of this window's: the DOM's tables
+    // first (`N.adopt`, which answers the ids that have wrappers), then the wrappers. A wrapper stays the
+    // object it is, with its class; its record says whose it is now.
+    function adoptHere(node, doc, under) {
+        var n = node[SLOT], h = away(n);
+        if (!h) throw new DOMException("Failed to execute 'adoptNode' on 'Document'.", 'NotFoundError');
+        h.promote(node);
+        var ids = N.adopt(gen, 'take', n.gen, n.id, (under || doc)[SLOT].id);
+        if (typeof ids !== 'string' || ids[0] === '!') throw new DOMException("Failed to execute 'adoptNode' on 'Document'.", 'NotSupportedError');
+        domVersion++;
+        var parts = lsSplit(ids, ' ');
+        for (var i = 0; i < parts.length; i++) {
+            var id = +parts[i], w = h.release(id);
+            if (!w) continue;
+            var rec = w[SLOT];
+            rec.gen = gen;
+            cache[id] = w;
+            mapSet(HELD, rec, HOME);
+        }
+        return node;
+    }
+    // This window's wrapper of `id`, which it holds no longer.
+    HOME.release = function (id) {
+        var w = cache[id];
+        if (w) delete cache[id];
+        return w;
+    };
+    HOME.promote = promote;
     Node.prototype.appendChild = function (node) {
         var after = HOOKS.appending && HOOKS.appending(node);
         var result = write('insert', this, node, null, 'appendChild');
@@ -140,6 +203,8 @@
         }
         nodeArg(node, 'replaceChild');
         nodeArg(child, 'replaceChild');
+        var s = slotOf(this);
+        if (s.gen !== gen) return farCall(s, 'replaceChild', this, arguments);
         if (node === child) {
             if (child.parentNode !== this) {
                 throw new DOMException("Failed to execute 'replaceChild' on 'Node'.", 'NotFoundError');
@@ -184,14 +249,20 @@
     }
     [Element, DocumentFragment].forEach(function (C) {
         C.prototype.append = function () {
+            var s = slotOf(this);
+            if (s.gen !== gen) return farCall(s, 'append', this, arguments);
             var self = this, nodes = toNodes(arguments);
             batch(function () { insertAll(self, nodes, null, 'append'); });
         };
         C.prototype.prepend = function () {
+            var s = slotOf(this);
+            if (s.gen !== gen) return farCall(s, 'prepend', this, arguments);
             var self = this, nodes = toNodes(arguments);
             batch(function () { insertAll(self, nodes, self.firstChild, 'prepend'); });
         };
         C.prototype.replaceChildren = function () {
+            var s = slotOf(this);
+            if (s.gen !== gen) return farCall(s, 'replaceChildren', this, arguments);
             var self = this, nodes = toNodes(arguments);
             batch(function () {
                 while (self.firstChild) self.removeChild(self.firstChild);
@@ -201,6 +272,8 @@
     });
     [Element, CharacterData].forEach(function (C) {
         C.prototype.before = function () {
+            var s = slotOf(this);
+            if (s.gen !== gen) return farCall(s, 'before', this, arguments);
             var p = this.parentNode;
             if (!p) return;
             var args = Array.prototype.slice.call(arguments);
@@ -209,6 +282,8 @@
             batch(function () { insertAll(p, nodes, prev ? prev.nextSibling : p.firstChild, 'before'); });
         };
         C.prototype.after = function () {
+            var s = slotOf(this);
+            if (s.gen !== gen) return farCall(s, 'after', this, arguments);
             var p = this.parentNode;
             if (!p) return;
             var args = Array.prototype.slice.call(arguments);
@@ -217,6 +292,8 @@
             batch(function () { insertAll(p, nodes, next, 'after'); });
         };
         C.prototype.replaceWith = function () {
+            var s = slotOf(this);
+            if (s.gen !== gen) return farCall(s, 'replaceWith', this, arguments);
             var p = this.parentNode;
             if (!p) return;
             var args = Array.prototype.slice.call(arguments);
@@ -232,6 +309,8 @@
             });
         };
     });
+    ['append', 'prepend', 'replaceChildren', 'before', 'after', 'replaceWith'].forEach(function (k) { HOME[k] = Element.prototype[k]; });
+    HOME.replaceChild = Node.prototype.replaceChild;
     Node.prototype.contains = function (other) {
         for (var n = other; n; n = n.parentNode) if (n === this) return true;
         return false;
@@ -248,10 +327,13 @@
         return n;
     };
     Node.prototype.cloneNode = function (deep) {
+        var s = slotOf(this);
+        if (s.gen !== gen) return farCall(s, 'cloneNode', this, arguments);
         var copy = wrap(setData(this, 'clone', !!deep, null, 'cloneNode'));
         if (HOOKS.scripts) HOOKS.scripts.cloned(this, copy);
         return copy;
     };
+    HOME.cloneNode = Node.prototype.cloneNode;
     // DOM §4.4 "equals": same type, name, attributes (in any order) and
     // data, and equal children in order.
     function equalNodes(a, b) {
@@ -345,6 +427,8 @@
     // has a no-op and a body context there): an element with no parent, or
     // whose parent is not an element, throws NoModificationAllowedError.
     accessor(Element.prototype, 'outerHTML', function () { return info(this, 'outerHTML'); }, function (v) {
+        var s = slotOf(this);
+        if (s.gen !== gen) return farCall(s, 'outerHTML', this, [v]);
         var parent = this.parentNode;
         if (!parent) {
             throw new DOMException("Failed to set the 'outerHTML' property on 'Element': This element has no parent node.", 'NoModificationAllowedError');
@@ -363,6 +447,7 @@
         Array.prototype.slice.call(holder.childNodes).forEach(function (n) { parent.insertBefore(n, self); });
         parent.removeChild(self);
     });
+    HOME.outerHTML = Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML').set;
     getter(Element.prototype, 'localName', function () { return info(this, 'local'); });
     accessor(HTMLElement.prototype, 'innerText', function () { return info(this, 'innerText'); },
         function (v) { promote(this); setData(this, 'setInnerText', text(v), null, 'innerText'); });
@@ -375,9 +460,10 @@
     function putPlain(el, name, text) {
         var s = el != null ? el[SLOT] : undefined;
         if (!s) throw new TypeError('Illegal invocation');
+        if (s.gen !== gen) return farWrite(s, 'setAttribute', 'putPlain', el, name, text);
         var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, 'setAttr', name);
         var ar = HOOKS.attrs && HOOKS.watched[name] === true && HOOKS.attrs(el, 'setAttr', name, true);
-        var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, name, text);
+        var r = N.write(gen, 'setAttr', s.id, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute 'setAttribute'.", r);
         if (m) m();
         if (ar) ar();
@@ -386,9 +472,10 @@
     // same write and the same mutation record as `setData`, any case of name.
     function putAttr(el, op, name, text, method) {
         var s = slotOf(el);
+        if (s.gen !== gen) return farWrite(s, method, 'putAttr', el, op, name, text, method);
         var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, op, name);
         var ar = HOOKS.attrs && HOOKS.attrs(el, op, name);
-        var r = N.write(gen, op, s.gen === gen ? s.id : -1, name, text);
+        var r = N.write(gen, op, s.id, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute '" + method + "'.", r);
         if (m) m();
         if (ar) ar();
@@ -437,8 +524,12 @@
             n = host;
             while (n.parentNode) n = n.parentNode;
         }
-        return n.nodeType === 9 && slotOf(n).gen === gen;
+        var s = slotOf(n);
+        if (s.gen === gen) return s.t === 9;
+        return s.t === 9 ? away(s) !== null : far(s, 'isConnected', n) === true;
     });
+
+    HOME.isConnected = uncurry(Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get);
 
     // HTML §4.12.3 template.content: the fragment its parsed children
     // were moved into (the host keeps one per template).

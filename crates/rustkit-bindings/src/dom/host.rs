@@ -10,9 +10,74 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// What one window's host functions work on.
+pub(crate) struct WindowDom {
+    pub(super) host: SharedDomHost,
+    pub(super) dirty: Rc<crate::DirtyMark>,
+    pub(super) mutations: Rc<RefCell<crate::ScriptMutations>>,
+    pub(super) log: Rc<RefCell<MutationLog>>,
+}
+
+/// What the windows of one frame tree share (FRAME-ADOPTION): the generations of their documents, one
+/// count for all, and which window has each. Only same-origin documents are in one tree (they share a
+/// runtime). The windows are held weakly: one lives as long as its host functions do.
+#[derive(Default)]
+pub(crate) struct FrameTree {
+    last_generation: std::cell::Cell<u32>,
+    windows: RefCell<HashMap<u32, std::rc::Weak<WindowDom>>>,
+}
+
+impl FrameTree {
+    pub(super) fn window(&self, generation: u32) -> Option<Rc<WindowDom>> {
+        self.windows.borrow().get(&generation)?.upgrade()
+    }
+}
+
+/// The host functions whose first argument is a node's (or document's) generation. Called with another
+/// window's, they work on that window: a node keeps its class when it moves between two windows, so the
+/// functions of one are called on nodes of the other. A generation no window of the tree has answers as
+/// ever: for no node.
+const BY_GENERATION: &[&str] = &[
+    "__rustkit_dom_animate", "__rustkit_dom_animated", "__rustkit_dom_attr", "__rustkit_dom_checked",
+    "__rustkit_dom_collect", "__rustkit_dom_css_control", "__rustkit_dom_indeterminate", "__rustkit_dom_info",
+    "__rustkit_dom_matches", "__rustkit_dom_ns", "__rustkit_dom_scroll_element", "__rustkit_dom_set_adopted",
+    "__rustkit_dom_set_sheet_disabled", "__rustkit_dom_value", "__rustkit_style_read",
+];
+
+impl WindowDom {
+    /// The window a call of the host function `name`, registered by this one, is for: `None` for this one.
+    fn other(&self, args: &[JsValue]) -> Option<Rc<WindowDom>> {
+        let Some(JsValue::Number(generation)) = args.first() else { return None };
+        let host = self.host.borrow();
+        if *generation == host.generation as f64 {
+            return None;
+        }
+        host.tree.window(*generation as u32)
+    }
+
+    /// `f` as the host function `name` of this window.
+    pub(super) fn host_function(
+        self: &Rc<Self>,
+        name: &str,
+        f: impl Fn(&WindowDom, &[JsValue]) -> JsValue + 'static,
+    ) -> Box<dyn Fn(&[JsValue]) -> JsValue> {
+        let own = self.clone();
+        if !BY_GENERATION.contains(&name) {
+            return Box::new(move |args| f(&own, args));
+        }
+        Box::new(move |args| match own.other(args) {
+            None => f(&own, args),
+            Some(other) => f(&other, args),
+        })
+    }
+}
+
 /// The document the host functions read, and its generation.
 #[derive(Default)]
 pub(crate) struct DomHost {
+    pub(crate) tree: Rc<FrameTree>,
+    /// This window's entry in `tree`.
+    pub(super) window: std::rc::Weak<WindowDom>,
     pub(super) document: Option<Rc<Document>>,
     /// DOM-NODE-TABLE: detached roots with wrappers that something in Rust still held at the last
     /// sweep (their wrappers stay strong); looked at again at every sweep.
@@ -332,7 +397,12 @@ impl DomHost {
         document.root().set_owner(document.root().id.raw());
         adopt_template_contents(&document, document.root(), templates);
         self.document = Some(document);
-        self.generation += 1;
+        self.leave_tree();
+        let generation = self.tree.last_generation.get() + 1;
+        self.tree.last_generation.set(generation);
+        self.generation = generation;
+        self.tree.windows.borrow_mut().retain(|_, w| w.strong_count() > 0);
+        self.tree.windows.borrow_mut().insert(generation, self.window.clone());
         // The engine installs one for the new document with its first layout.
         self.forced_layout = None;
         self.values.clear();
@@ -353,6 +423,11 @@ impl DomHost {
         self.image_writes.get_mut().clear();
         self.image_loading.get_mut().clear();
         self.generation
+    }
+
+    /// No other window of the tree finds this one's document from now on.
+    pub(crate) fn leave_tree(&self) {
+        self.tree.windows.borrow_mut().remove(&self.generation);
     }
 
     /// Record the value the user typed into a control, so script reads it.

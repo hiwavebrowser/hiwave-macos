@@ -3,7 +3,7 @@
     // the other input value modes read and write the `value` attribute.
     function controlValue(el, v) {
         var s = slotOf(el);
-        var r = s.gen === gen ? (v === undefined ? N.value(s.gen, s.id) : N.value(s.gen, s.id, v)) : null;
+        var r = v === undefined ? N.value(s.gen, s.id) : N.value(s.gen, s.id, v);
         return r === null ? '' : r;
     }
     function inputMode(el) {
@@ -172,7 +172,7 @@
         if (!dispatchTo(form, e)) return false;
         controls(form, /^(input|textarea)$/).forEach(function (el) {
             var s = slotOf(el);
-            if (s.gen === gen && (el.localName === 'textarea' || inputMode(el) === 'value')) {
+            if (el.localName === 'textarea' || inputMode(el) === 'value') {
                 N.value(s.gen, s.id, null);
             }
         });
@@ -270,7 +270,7 @@
             'SyntaxError');
     }
     Element.prototype.insertAdjacentElement = function (where, element) {
-        if (!(element instanceof Element)) {
+        if (element == null || !element[SLOT] || element[SLOT].t !== 1) {
             throw new TypeError("Failed to execute 'insertAdjacentElement' on 'Element': " +
                 "parameter 2 is not of type 'Element'.");
         }
@@ -279,11 +279,15 @@
         return spot[0].insertBefore(element, spot[1]);
     };
     Element.prototype.insertAdjacentText = function (where, data) {
+        var s = slotOf(this);
+        if (s.gen !== gen) return farCall(s, 'insertAdjacentText', this, arguments);
         var t = g.document.createTextNode(String(data));
         var spot = adjacentSpot(this, where, 'insertAdjacentText');
         if (spot[0]) spot[0].insertBefore(t, spot[1]);
     };
     Element.prototype.insertAdjacentHTML = function (where, html) {
+        var s = slotOf(this);
+        if (s.gen !== gen) return farCall(s, 'insertAdjacentHTML', this, arguments);
         var spot = adjacentSpot(this, where, 'insertAdjacentHTML');
         if (!spot[0] || spot[0].nodeType === 9) {
             throw new DOMException("Failed to execute 'insertAdjacentHTML' on 'Element': " +
@@ -303,6 +307,9 @@
             spot[0].insertBefore(n, spot[1]);
         });
     };
+
+    HOME.insertAdjacentText = Element.prototype.insertAdjacentText;
+    HOME.insertAdjacentHTML = Element.prototype.insertAdjacentHTML;
 
     // classList: a DOMTokenList over the class attribute, one per element.
     //
@@ -381,9 +388,10 @@
     // and `HOOKS.frames.changed` (`src`). It keeps the custom-element reaction (`HOOKS.attrs`). Same write, same mutation record, same errors.
     function putClass(el, text) {
         var s = el[SLOT];
+        if (s.gen !== gen) return farWrite(s, 'setAttribute', 'putClass', el, text);
         var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, 'setAttr', 'class');
         var ar = HOOKS.attrs && HOOKS.watched.class === true && HOOKS.attrs(el, 'setAttr', 'class', true);
-        var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, 'class', text);
+        var r = N.write(gen, 'setAttr', s.id, 'class', text);
         if (typeof r === 'string') throw new DOMException("Failed to execute 'setAttribute'.", r);
         if (m) m();
         if (ar) ar();

@@ -7,7 +7,8 @@
 //! Namespaces are stored, not acted on: layout and paint read tag names
 //! only, so an SVG element made here draws exactly as `createElement` would.
 
-use super::{adopt_template_contents, is_valid_name, node_id, string_arg, SharedDomHost};
+use super::host::WindowDom;
+use super::{adopt_template_contents, is_valid_name, node_id, string_arg};
 use rustkit_dom::NodeType;
 use rustkit_js::{JsError, JsRuntime, JsValue};
 
@@ -37,17 +38,16 @@ fn validate_and_extract(namespace: &str, qualified: &str) -> Result<(), &'static
     Ok(())
 }
 
-pub(super) fn install(runtime: &mut JsRuntime, host: &SharedDomHost) -> Result<(), JsError> {
+pub(super) fn install(runtime: &mut JsRuntime, window: &std::rc::Rc<WindowDom>) -> Result<(), JsError> {
     // ns(gen, op, a, b): "create" makes a detached element in namespace `a`
     // named `b` and answers its id; "check" only validates `a`/`b`; "of"
     // answers element `a`'s namespace, null when it has none. A string
     // answer from "create"/"check" is the DOMException name to throw.
-    let h = host.clone();
     runtime.register_host_function(
         "__rustkit_dom_ns",
         4,
-        Box::new(move |args| {
-            let host = h.borrow();
+        window.host_function("__rustkit_dom_ns", |w, args| {
+            let host = w.host.borrow();
             let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
                 return JsValue::Null;
             };

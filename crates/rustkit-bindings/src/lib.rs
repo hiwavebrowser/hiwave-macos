@@ -205,6 +205,8 @@ mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
 #[cfg(test)]
+mod frame_adoption_tests;
+#[cfg(test)]
 mod node_slot_tests;
 #[cfg(test)]
 mod node_table_release_tests;
@@ -632,7 +634,7 @@ delete globalThis.__rustkit_app_read;
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
-    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
+    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropHome", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
@@ -659,8 +661,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
 /// read or a first write of one, from whichever document, stays on the
 /// object itself. `host_object_tests` checks the list against the scripts.
 pub(crate) const SHARED_SLOTS: &[&str] = &[
-    "canceled", "cancelables", "dispatching", "evCurrent", "evPhase", "evTarget", "evType", "eventProtos", "handoff",
-    "kind", "legacyType", "made", "origin", "path", "stamped", "stop", "stopNow", "timerQueue", "trustGet", "trusted",
+    "canceled", "cancelables", "dispatching", "evCurrent", "evPhase", "evTarget", "evType", "eventProtos", "handoff", "held", "homes",
+    "kind", "legacyType", "made", "origin", "path", "slot", "stamped", "stop", "stopNow", "timerQueue", "trustGet", "trusted",
     "undispatched",
 ];
 
@@ -2435,7 +2437,7 @@ impl DomBindings {
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
         let child =
-            Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+            Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some((self.clock_origin, self.dom_host.borrow().tree.clone())))?;
         // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
         child.broadcast.set_partition(self.broadcast.partition());
         if let Some(ua) = self.user_agent.borrow().as_deref() {
@@ -2752,7 +2754,18 @@ impl DomBindings {
     /// End a child made with [`Self::new_child`]: its realm can no longer be
     /// evaluated in. Objects of it the parent still holds stay alive. Its own
     /// spare, if it holds one, is ended with it (a realm of the same runtime).
+    ///
+    /// No other window reaches the child's document through a node it was given any more: where the
+    /// frame went may be another origin. [`Self::drop_removed_child`] is for a frame that was taken out.
     pub fn drop_child(&self, child: DomBindings) -> bool {
+        child.dom_host.borrow().leave_tree();
+        let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping("if (__rk.dropHome) __rk.dropHome();");
+        self.drop_removed_child(child)
+    }
+
+    /// [`Self::drop_child`] for a frame its page removed. Its document stays what it was, and so do the
+    /// nodes in it that script still holds (a page's element it had put there can be taken back).
+    pub fn drop_removed_child(&self, child: DomBindings) -> bool {
         if let Some(spare) = child.take_spare() {
             child.drop_child(spare);
         }
@@ -2774,7 +2787,7 @@ impl DomBindings {
         app_bridge: bool,
         internal_reads: bool,
         lazy: bool,
-        tree_clock: Option<std::time::Instant>,
+        parent: Option<(std::time::Instant, Rc<dom::FrameTree>)>,
     ) -> Result<Self, BindingError> {
         let mut entered = page.borrow_mut();
         let runtime: &mut JsRuntime = &mut entered;
@@ -2811,7 +2824,7 @@ impl DomBindings {
         // ECMAScript members Boa lacks and pages call unguarded (substr, Set methods, ...).
         runtime.install_script(include_str!("web_legacy.js"))?;
         // Inject global objects
-        let clock_origin = Self::inject_globals(&mut *runtime, app_bridge, lazy, tree_clock)?;
+        let clock_origin = Self::inject_globals(&mut *runtime, app_bridge, lazy, parent.as_ref().map(|(clock, _)| *clock))?;
         let read_queue = Rc::new(RefCell::new(Vec::new()));
         if internal_reads {
             let queue = Rc::clone(&read_queue);
@@ -2831,6 +2844,9 @@ impl DomBindings {
             runtime.install_with_host(INTERNAL_READS_JS)?;
         }
         let dom_host = dom::SharedDomHost::default();
+        if let Some((_, tree)) = &parent {
+            dom_host.borrow_mut().tree = tree.clone();
+        }
         let dirty = Rc::new(DirtyMark::default());
         let mutations = Rc::new(RefCell::new(ScriptMutations::default()));
         let mutation_log = Rc::new(RefCell::new(MutationLog::default()));

@@ -1,5 +1,6 @@
     // A wrapper's record is under this symbol. No page can list or trap it (`define_private_symbols`).
-    var SLOT = __rk.nodeSlot;
+    // One symbol for the frame tree: a node is a node in every window of it.
+    var SLOT = SHARED.slot || (SHARED.slot = __rk.nodeSlot);
     // The record behind a wrapper: engine-owned, so it inherits nothing (a page's Object.prototype
     // cannot answer for a field it does not have). Fields: id, gen, and the children caches.
     function slotRecord(id, t) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; return r; }
@@ -26,6 +27,39 @@
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
     var gen = 0;
+    // Nodes of the frame tree's other windows (FRAME-ADOPTION). A generation names one window's document in
+    // the whole tree, so a slot with another generation than `gen` is another window's node, or a gone
+    // document's. `HOME` is what this window does for the nodes that are its own, by name; `HOMES` finds
+    // a window's `HOME` by generation, weakly. A wrapper moved here keeps its class, whose functions are
+    // the window's it came from: `HELD` keeps this window's `HOME` for as long as such a record lives.
+    var callApply = uncurry(Function.prototype.apply);
+    var HOME = objCreate(null), HOMES = SHARED.homes || (SHARED.homes = objCreate(null)),
+        HELD = SHARED.held || (SHARED.held = new WeakMap());
+    // The one way from a slot that is not this window's to its own window's functions; null when it has
+    // none (a gone document, a frame that navigated away). Asked only once `s.gen !== gen`.
+    function away(s) {
+        var ref = HOMES[s.gen];
+        return ref ? wrDeref(ref) || null : null;
+    }
+    // The same call in the slot's own window: null there is none.
+    function far(s, op, a, b, c) {
+        var h = away(s);
+        return h ? h[op](a, b, c) : null;
+    }
+    // The same, for a write: no window is DOM's NotFoundError, as for a node of a gone document.
+    function farWrite(s, method, op, a, b, c, d, e, f) {
+        var h = away(s);
+        if (!h) throw new DOMException("Failed to execute '" + method + "'.", 'NotFoundError');
+        return h[op](a, b, c, d, e, f);
+    }
+    // The same, for a method that is more than its writes: the slot's own window's method of that name.
+    function farCall(s, op, self, args) {
+        var h = away(s);
+        if (!h) throw new DOMException("Failed to execute '" + op + "'.", 'NotFoundError');
+        return callApply(h[op], self, args);
+    }
+    // The window's document has gone where no script may follow (it navigated, or its frame did).
+    __rk.dropHome = function () { delete HOMES[gen]; };
     function currentSlot(node) {
         var s = node != null ? node[SLOT] : undefined;
         return s && s.gen === gen ? s : null;
@@ -515,12 +549,15 @@
     // A wrapper from an older document answers null/empty: its gen no
     // longer matches, so the host functions return null for it.
     function info(o, field) { var s = slotOf(o); return N.info(s.gen, s.id, field); }
-    function related(o, field) { var s = slotOf(o); return s.gen === gen ? wrap(N.info(s.gen, s.id, field)) : null; }
-    function list(proto, ids, onlyElements) {
+    function related(o, field) { var s = slotOf(o); return s.gen === gen ? wrap(N.info(s.gen, s.id, field)) : far(s, 'related', o, field); }
+    // The wrapper of a node of `o`'s document.
+    function wrapOf(o, id) { var s = o[SLOT]; return s.gen === gen ? wrap(id) : far(s, 'wrap', id); }
+    // `of`: a node of the document the ids are of; left out, this window's.
+    function list(proto, ids, onlyElements, of) {
         var out = Object.create(proto), n = 0;
         if (typeof ids === 'string' && ids !== '') {
             ids.split(' ').forEach(function (id) {
-                var w = wrap(Number(id));
+                var w = of ? wrapOf(of, Number(id)) : wrap(Number(id));
                 if (w && (!onlyElements || w.nodeType === 1)) out[n++] = w;
             });
         }
@@ -536,8 +573,9 @@
     // non-configurable, so a page's redefinition throws as Chrome's does.
     var lsSplit = uncurry(String.prototype.split), lsDef = Object.defineProperty;
     function cachedKids(o, onlyElements) {
-        var s = slotOf(o);
-        var ids = s.gen === gen ? N.info(s.gen, s.id, 'children') : '';
+        var s = slotOf(o), ids = '';
+        if (s.gen === gen) ids = N.info(s.gen, s.id, 'children');
+        else { var h = away(s); if (h) return h.cachedKids(o, onlyElements); }
         var key = onlyElements ? 'kidsE' : 'kidsN';
         var c = s[key];
         if (c !== undefined && c.ids === ids) return c;
@@ -585,7 +623,7 @@
     };
     function collect(o, kind, arg) {
         var s = slotOf(o);
-        return s.gen === gen ? N.collect(s.gen, s.id, kind, String(arg)) : '';
+        return N.collect(s.gen, s.id, kind, String(arg));
     }
 
     [NodeList, HTMLCollection].forEach(function (C) {

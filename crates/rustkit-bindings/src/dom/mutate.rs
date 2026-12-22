@@ -43,25 +43,7 @@ fn pre_insert(
     child: Option<Rc<Node>>,
     replacing: bool,
 ) -> Result<(), &'static str> {
-    let document = matches!(parent.node_type, NodeType::Document);
-    if !document && !parent.is_element() && !is_fragment(parent) {
-        return Err("HierarchyRequestError");
-    }
-    if is_host_including_inclusive_ancestor(node, parent) || node.is_shadow_root() {
-        return Err("HierarchyRequestError");
-    }
-    if child.as_ref().is_some_and(|c| !is_child_of(c, parent)) {
-        return Err("NotFoundError");
-    }
-    match node.node_type {
-        NodeType::Document => return Err("HierarchyRequestError"),
-        NodeType::DocumentType { .. } if !document => return Err("HierarchyRequestError"),
-        NodeType::Text(_) if document => return Err("HierarchyRequestError"),
-        _ => {}
-    }
-    if document {
-        document_child_check(parent, node, child.as_ref(), replacing)?;
-    }
+    pre_insert_check(parent, node, child.as_ref(), replacing)?;
     // Inserting a node before itself inserts it before its next sibling.
     let child = match child {
         Some(c) if c.id == node.id => node.next_sibling(),
@@ -79,6 +61,35 @@ fn pre_insert(
         node.children().into_iter().for_each(insert);
     } else {
         insert(node.clone());
+    }
+    Ok(())
+}
+
+/// DOM §4.2.3 "ensure pre-insert validity": what `pre_insert` checks, touching nothing.
+fn pre_insert_check(
+    parent: &Rc<Node>,
+    node: &Rc<Node>,
+    child: Option<&Rc<Node>>,
+    replacing: bool,
+) -> Result<(), &'static str> {
+    let document = matches!(parent.node_type, NodeType::Document);
+    if !document && !parent.is_element() && !is_fragment(parent) {
+        return Err("HierarchyRequestError");
+    }
+    if is_host_including_inclusive_ancestor(node, parent) || node.is_shadow_root() {
+        return Err("HierarchyRequestError");
+    }
+    if child.is_some_and(|c| !is_child_of(c, parent)) {
+        return Err("NotFoundError");
+    }
+    match node.node_type {
+        NodeType::Document => return Err("HierarchyRequestError"),
+        NodeType::DocumentType { .. } if !document => return Err("HierarchyRequestError"),
+        NodeType::Text(_) if document => return Err("HierarchyRequestError"),
+        _ => {}
+    }
+    if document {
+        document_child_check(parent, node, child, replacing)?;
     }
     Ok(())
 }
@@ -211,6 +222,68 @@ pub(super) fn mutate(host: &DomHost, args: &[JsValue]) -> Result<bool, &'static 
         }
         Some("remove") => Err("NotFoundError"),
         _ => Err("NotSupportedError"),
+    }
+}
+
+/// `adopt(gen, op, from, node, ...)`: `node` of the frame tree's window `from`, for this one
+/// (FRAME-ADOPTION). `check(parent, child, replacing)`: the DOMException name an insert of it would throw,
+/// null when it may go in. `take(under)`: the node, which has no parent, and all that is in it become this
+/// document's, owned as the node `under` is; the ids of those with wrappers, or `!` when it was refused
+/// and nothing changed.
+pub(super) fn adopt(host: &DomHost, args: &[JsValue]) -> JsValue {
+    let raw = |i: usize| match args.get(i) {
+        Some(JsValue::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => Some(*n as usize),
+        _ => None,
+    };
+    let from = raw(2).and_then(|g| host.tree.window(g as u32));
+    let refused = || JsValue::String("!".to_string());
+    let Some(from) = from else { return refused() };
+    let from = from.host.borrow();
+    let found = raw(3).and_then(|id| from.document.as_ref()?.get_node(NodeId::new(id)));
+    let Some(node) = found else { return refused() };
+    match string_arg(args, 1) {
+        Some("check") => {
+            let check = || {
+                let parent = host.node_at(args, 4).ok_or("NotFoundError")?;
+                let child = match args.get(5) {
+                    None | Some(JsValue::Null) => None,
+                    Some(_) => Some(host.node_at(args, 5).ok_or("NotFoundError")?),
+                };
+                pre_insert_check(&parent, &node, child.as_ref(), matches!(args.get(6), Some(JsValue::Boolean(true))))
+            };
+            check().map_or_else(|name: &str| JsValue::String(name.to_string()), |()| JsValue::Null)
+        }
+        Some("take") => {
+            let (Some(old), Some(new), Some(under)) = (&from.document, &host.document, host.node_at(args, 4)) else {
+                return refused();
+            };
+            let Ok(mut moved) = new.take_from(old, std::slice::from_ref(&node), under.owner_document_id()) else {
+                return refused();
+            };
+            let mut wrapped = node.wrapped_ids();
+            // A template's contents are another tree, in the document that owns this one's.
+            let templates = &mut host.templates.borrow_mut();
+            while let Some(node) = moved.pop() {
+                let raw = node.id.raw();
+                if from.image_writes.borrow_mut().remove(&raw) {
+                    host.image_writes.borrow_mut().insert(raw);
+                }
+                if from.image_loading.borrow_mut().remove(&raw) {
+                    host.image_loading.borrow_mut().insert(raw);
+                }
+                let content = if is_template(&node) { from.templates.borrow_mut().remove(&raw) } else { None };
+                if let Some(content) = content {
+                    let owner = template_owner(new, templates);
+                    if let Ok(inside) = new.take_from(old, std::slice::from_ref(&content), owner) {
+                        wrapped.extend(content.wrapped_ids());
+                        moved.extend(inside);
+                    }
+                    templates.insert(raw, content);
+                }
+            }
+            JsValue::String(wrapped.iter().map(|id| id.raw().to_string()).collect::<Vec<_>>().join(" "))
+        }
+        _ => JsValue::Null,
     }
 }
 

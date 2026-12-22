@@ -1,7 +1,7 @@
 use super::controls::{control_checked, control_indeterminate, control_record, control_value, form_submit};
 use super::dirty_reach::{layer_reads, log_tree, mutate_reach, node_label, trace_dirty};
-use super::host::{DomHost, SharedDomHost};
-use super::mutate::{dom_write, mutate, mutate_records, note_mutation};
+use super::host::{DomHost, SharedDomHost, WindowDom};
+use super::mutate::{adopt, dom_write, mutate, mutate_records, note_mutation};
 use super::node_info::{box_hit, id_list, node_id, node_info, number_arg, string_arg, text_offsets, NodeHandle};
 use super::query::{first_with_id, has_id_like, is_connected, named_lookup, query_id_anchor, query_walk};
 use super::serialize::{is_descendant, is_html_element};
@@ -15,13 +15,10 @@ use std::rc::Rc;
 
 struct HostReg<'a> {
     runtime: &'a mut JsRuntime,
-    host: &'a SharedDomHost,
-    dirty: &'a Rc<crate::DirtyMark>,
-    mutations: &'a Rc<RefCell<ScriptMutations>>,
-    log: &'a Rc<RefCell<MutationLog>>,
+    window: Rc<WindowDom>,
 }
 
-impl<'a> HostReg<'a> {
+impl HostReg<'_> {
     fn plain(
         &mut self,
         name: &str,
@@ -37,9 +34,8 @@ impl<'a> HostReg<'a> {
         arity: usize,
         f: impl Fn(&SharedDomHost, &[JsValue]) -> JsValue + 'static,
     ) -> Result<(), JsError> {
-        let h = self.host.clone();
-        self.runtime
-            .register_host_function(name, arity, Box::new(move |args| f(&h, args)))
+        let call = self.window.host_function(name, move |w, args| f(&w.host, args));
+        self.runtime.register_host_function(name, arity, call)
     }
 
     fn with_host_dirty(
@@ -48,9 +44,8 @@ impl<'a> HostReg<'a> {
         arity: usize,
         f: impl Fn(&SharedDomHost, &Rc<crate::DirtyMark>, &[JsValue]) -> JsValue + 'static,
     ) -> Result<(), JsError> {
-        let (h, d) = (self.host.clone(), self.dirty.clone());
-        self.runtime
-            .register_host_function(name, arity, Box::new(move |args| f(&h, &d, args)))
+        let call = self.window.host_function(name, move |w, args| f(&w.host, &w.dirty, args));
+        self.runtime.register_host_function(name, arity, call)
     }
 
     fn with_all(
@@ -66,14 +61,8 @@ impl<'a> HostReg<'a> {
             ) -> JsValue
             + 'static,
     ) -> Result<(), JsError> {
-        let (h, d, m, l) = (
-            self.host.clone(),
-            self.dirty.clone(),
-            self.mutations.clone(),
-            self.log.clone(),
-        );
-        self.runtime
-            .register_host_function(name, arity, Box::new(move |args| f(&h, &d, &m, &l, args)))
+        let call = self.window.host_function(name, move |w, args| f(&w.host, &w.dirty, &w.mutations, &w.log, args));
+        self.runtime.register_host_function(name, arity, call)
     }
 
     fn control_writer(
@@ -109,7 +98,14 @@ pub(crate) fn install(
     log: &Rc<RefCell<MutationLog>>,
 ) -> Result<(), JsError> {
     host.borrow_mut().mutation_log = Some(log.clone());
-    let mut reg = HostReg { runtime, host, dirty, mutations, log };
+    let window = Rc::new(WindowDom {
+        host: host.clone(),
+        dirty: dirty.clone(),
+        mutations: mutations.clone(),
+        log: log.clone(),
+    });
+    host.borrow_mut().window = Rc::downgrade(&window);
+    let mut reg = HostReg { runtime, window };
     // `__rustkit_dom_resolve(base, relative)`: the absolute URL `relative`
     // names against `base`, or null when either does not parse. Backs the
     // URL-reflecting attributes (`script.src`).
@@ -125,7 +121,7 @@ pub(crate) fn install(
 
     // DOM-NODE-TABLE. `__rustkit_dom_handle(gen, id)`: the native handle a wrapper keeps, which
     // holds its node alive while the wrapper lives (the node table holds nodes weakly).
-    let h = reg.host.clone();
+    let h = reg.window.host.clone();
     reg.runtime.register_handle_function(
         "__rustkit_dom_handle",
         2,
@@ -145,7 +141,7 @@ pub(crate) fn install(
     // `JsRuntime::register_group_function`; the token's handle pins the root). Answers the new
     // tokens as `[root, token, ...]`. A root something in Rust holds (template content, an
     // engine reference) is kept for the next sweep.
-    let h = reg.host.clone();
+    let h = reg.window.host.clone();
     reg.runtime.register_group_function(
         "__rustkit_dom_sweep",
         5,
@@ -402,13 +398,8 @@ pub(crate) fn install(
         }
     })?;
 
-    let h = reg.host.clone();
-    let d = reg.dirty.clone();
-    reg.runtime.register_host_function_by_op(
-        "__rustkit_dom_info",
-        3,
-        2,
-        Box::new(move |args| {
+    let info = reg.window.host_function("__rustkit_dom_info", |w, args| {
+        let (h, d) = (&w.host, &w.dirty);
             // innerText reads computed display/visibility (CH2.E13).
             // `geom:<read>` names the geometry read for the forced-layout log.
             let (field, why) = match string_arg(args, 2) {
@@ -591,8 +582,8 @@ pub(crate) fn install(
                 }
                 _ => JsValue::Null,
             }
-        }),
-    )?;
+    });
+    reg.runtime.register_host_function_by_op("__rustkit_dom_info", 3, 2, info)?;
 
     // scroll_element(gen, id, x, y): store where script scrolled an element.
     reg.with_host("__rustkit_dom_scroll_element", 4, |h, args| {
@@ -862,13 +853,16 @@ pub(crate) fn install(
         }
     })?;
 
+    // A node of another window of the frame tree, for this one (`mutate::adopt`).
+    reg.with_host("__rustkit_dom_adopt", 7, |h, args| adopt(&h.borrow(), args))?;
+
     // write(gen, op, id, a, b): a string answer is the DOMException name
     // to throw; anything else is the result (a new node's id, or null).
     let (h, d, m, l) = (
-        reg.host.clone(),
-        reg.dirty.clone(),
-        reg.mutations.clone(),
-        reg.log.clone(),
+        reg.window.host.clone(),
+        reg.window.dirty.clone(),
+        reg.window.mutations.clone(),
+        reg.window.log.clone(),
     );
     reg.runtime.register_host_function_by_op(
         "__rustkit_dom_write",
@@ -980,7 +974,7 @@ pub(crate) fn install(
 
     // With the page's frames that made the request, for the embedder's log
     // (NAV-FORMS): submissions and navigations are rare, so the walk is cheap.
-    let h = reg.host.clone();
+    let h = reg.window.host.clone();
     reg.runtime.register_host_function_with_stack(
         "__rustkit_dom_submit",
         3,
@@ -1000,7 +994,7 @@ pub(crate) fn install(
     // absolute URL, replacing the current history entry or not; `kind` says what
     // asked (`link`, `assign`, `replace`, `reload`, `refresh`); `policy` is a link's
     // own referrer policy, or empty. Nothing navigates here; the embedder takes the request.
-    let h = reg.host.clone();
+    let h = reg.window.host.clone();
     reg.runtime.register_host_function_with_stack(
         "__rustkit_dom_navigate",
         4,
@@ -1030,7 +1024,7 @@ pub(crate) fn install(
     // with this absolute `src`; `in_order` when it is not async (it runs
     // after the in-order scripts inserted before it); its `crossorigin` attribute or null.
     // Nothing is fetched here; the engine takes the queue, with where the page inserted it.
-    let h = reg.host.clone();
+    let h = reg.window.host.clone();
     reg.runtime.register_host_function_with_caller(
         "__rustkit_dom_inserted_script",
         4,
@@ -1132,6 +1126,6 @@ pub(crate) fn install(
     // Its listener and handler errors go to the host natives (`__rk`).
     reg.runtime.install_with_host(wrappers_js())?;
     shadow::install(reg.runtime, host, dirty)?;
-    node_apis::install(reg.runtime, host)
+    node_apis::install(reg.runtime, &reg.window)
 }
 

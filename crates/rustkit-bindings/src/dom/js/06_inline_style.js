@@ -417,9 +417,10 @@
     }
     function styleWrite(el, op, name, value, priority) {
         var s = slotOf(el);
+        if (s.gen !== gen) return farWrite(s, 'setAttribute', 'styleWrite', el, op, name, value, priority);
         var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(el, 'setAttr', 'style');
         var ar = HOOKS.attrs && HOOKS.watched.style === true && HOOKS.attrs(el, 'setAttr', 'style', true);
-        var r = N.styleWrite(gen, s.gen === gen ? s.id : -1, op, name, value, priority);
+        var r = N.styleWrite(gen, s.id, op, name, value, priority);
         if (r === -1) throw new DOMException("Failed to execute 'setAttribute'.", 'NotFoundError');
         // `set` answers whether it wrote; `remove` the value the property had, written when it had one.
         if (r === true || (op === 'remove' && r !== '')) {
@@ -428,6 +429,7 @@
         }
         return r;
     }
+    HOME.styleWrite = styleWrite;
     var styleMethods = {
         getPropertyValue: function (name) {
             if (styleNative) return styleRead(this, 'value', styleString(name));

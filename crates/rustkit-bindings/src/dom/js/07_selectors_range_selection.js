@@ -11,16 +11,16 @@
     var queries = {
         querySelector: function (sel) {
             var ids = select(this, sel, 'querySelector', 'selector1');
-            return ids ? wrap(Number(ids.split(' ')[0])) : null;
+            return ids ? wrapOf(this, Number(ids.split(' ')[0])) : null;
         },
         querySelectorAll: function (sel) {
-            return list(NodeList.prototype, select(this, sel, 'querySelectorAll'), false);
+            return list(NodeList.prototype, select(this, sel, 'querySelectorAll'), false, this);
         },
         getElementsByTagName: function (tag) {
-            return list(HTMLCollection.prototype, collect(this, 'tag', tag), false);
+            return list(HTMLCollection.prototype, collect(this, 'tag', tag), false, this);
         },
         getElementsByClassName: function (cls) {
-            return list(HTMLCollection.prototype, collect(this, 'class', cls), false);
+            return list(HTMLCollection.prototype, collect(this, 'class', cls), false, this);
         }
     };
     Object.keys(queries).forEach(function (k) {
@@ -48,7 +48,6 @@
     DocumentFragment.prototype.getElementById = function (id) { return findById(this, id); };
     function matches(el, sel, method) {
         var s = slotOf(el);
-        if (s.gen !== gen) return false;
         var r = N.matches(s.gen, s.id, String(sel));
         if (r === 'SyntaxError') {
             throw new DOMException("Failed to execute '" + method + "' on 'Element': '" +
@@ -73,8 +72,11 @@
         if (s && d && s.gen === gen && d.gen === gen && doc.nodeType === 9) N.write(gen, 'adoptTo', s.id, d.id);
         return node;
     }
-    __rk.adoptTo = function (node, doc) {
+    // `node` has no parent. One of another window's document comes here first (`adoptHere`).
+    HOME.adoptTo = __rk.adoptTo = function (node, doc) {
         var s = node && node[SLOT], d = doc && doc[SLOT];
+        if (s && d && d.gen !== gen) return far(d, 'adoptTo', node, doc);
+        if (s && d && s.gen !== gen) return adoptHere(node, doc);
         if (s && d && s.gen === gen && d.gen === gen) N.write(gen, 'adoptTo', s.id, d.id);
     };
     // The custom element constructor also needs to create an unupgraded
@@ -82,6 +84,7 @@
     HOOKS.createPlain = function (doc, tag) {
         tag = typeof tag === 'string' ? tag : String(tag);
         var d = doc && doc[SLOT];
+        if (d && d.gen !== gen && away(d)) return farCall(d, 'createPlain', null, arguments);
         var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
         var r = N.write(gen, 'create:element', tag, ownerId);
         if (typeof r === 'string') {
@@ -108,6 +111,7 @@
     };
     Document.prototype.createTextNode = function (data) {
         var d = this && this[SLOT];
+        if (d && d.gen !== gen && away(d)) return farCall(d, 'createTextNode', this, arguments);
         var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
         var r = N.write(gen, 'create:text', typeof data === 'string' ? data : String(data), ownerId);
         if (typeof r === 'string') {
@@ -117,6 +121,7 @@
     };
     Document.prototype.createComment = function (data) {
         var d = this && this[SLOT];
+        if (d && d.gen !== gen && away(d)) return farCall(d, 'createComment', this, arguments);
         var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
         var r = N.write(gen, 'create:comment', typeof data === 'string' ? data : String(data), ownerId);
         if (typeof r === 'string') {
@@ -132,10 +137,24 @@
             throw new DOMException("Failed to execute 'importNode' on 'Document': " +
                 'The node provided is a document, which may not be imported.', 'NotSupportedError');
         }
+        var d = slotOf(this), s = node[SLOT];
+        if (d.gen !== gen) return farCall(d, 'importNode', this, arguments);
+        if (s.gen !== gen) {
+            // Copied over there and taken over before it has a wrapper, which is then of this window's class.
+            var id = farWrite(s, 'importNode', 'setData', node, 'clone', !!deep, null, 'importNode');
+            var ids = N.adopt(gen, 'take', s.gen, id, d.id);
+            if (typeof ids !== 'string' || ids[0] === '!') throw new DOMException("Failed to execute 'importNode' on 'Document'.", 'NotSupportedError');
+            return wrap(id);
+        }
         return ownedBy(node.cloneNode(!!deep), this);
     };
+    HOME.importNode = Document.prototype.importNode;
+    HOME.createTextNode = Document.prototype.createTextNode;
+    HOME.createComment = Document.prototype.createComment;
+    HOME.createPlain = HOOKS.createPlain;
     Document.prototype.createDocumentFragment = function () {
         var d = this && this[SLOT];
+        if (d && d.gen !== gen && away(d)) return farCall(d, 'createDocumentFragment', this, arguments);
         var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
         var r = N.write(gen, 'create:fragment', '', ownerId);
         if (typeof r === 'string') {
@@ -143,6 +162,7 @@
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
     };
+    HOME.createDocumentFragment = Document.prototype.createDocumentFragment;
     // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
     // nodes of the current document, as its factories do; cargurus.com's
     // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.
