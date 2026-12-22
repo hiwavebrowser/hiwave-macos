@@ -46,8 +46,8 @@ def item(spec):
     if at and where not in ("mac", "linux"):
         sys.exit("%s: only @mac or @linux" % spec)
     mac = where == "mac" or (not at and crate in MAC)
-    return {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
-            "filter": filt, "mac": mac}
+    return mac, {"id": re.sub(r"[^A-Za-z0-9_.-]+", "-", spec), "crate": crate, "args": ARGS.get(crate, ""),
+                 "filter": filt}
 
 
 def parse(text):
@@ -118,6 +118,7 @@ def main():
     p.add_argument("--out", help="directory for the logs")
     p.add_argument("--ref", default=os.environ.get("REMOTE_SUITES_REF", "develop"), help="branch the workflow is read from")
     a = p.parse_intermixed_args()
+    expected = set()
     if a.attach:
         run = a.attach
     else:
@@ -125,12 +126,14 @@ def main():
             p.error("a branch and at least one crate")
         sha = lambda rev: gh("api", "repos/%s/commits/%s" % (REPO, rev), "--jq", ".sha").strip()  # noqa: E731
         items = [item(s) for s in a.suites]
-        if a.red and not all(i["filter"] for i in items):
+        if a.red and not all(i["filter"] for _, i in items):
             p.error("--red needs <crate>:<test>")
+        expected = {i["id"] for _, i in items}
         tag = "%s %s" % (a.target[:60], uuid.uuid4().hex[:8])
         head, red = sha(a.target), sha(a.red) if a.red else ""
         gh("workflow", "run", WORKFLOW, "-R", REPO, "--ref", a.ref, "-f", "sha=" + head, "-f", "red=" + red,
-           "-f", "tag=" + tag, "-f", "suites=" + json.dumps(items, separators=(",", ":")), tries=1)
+           "-f", "tag=" + tag, *(x for name, mac in (("linux", False), ("mac", True)) for x in (
+               "-f", name + "=" + json.dumps([i for m, i in items if m == mac], separators=(",", ":")))), tries=1)
         run = ""
         for _ in range(20):
             time.sleep(3)
@@ -147,9 +150,14 @@ def main():
     while True:
         jobs = [j for line in gh("api", "--paginate", "repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
                                  "--jq", ".jobs[]|[.name,.status,.conclusion]|@json").splitlines()
-                for j in [json.loads(line)] if not j[0].startswith("seed")]
-        if jobs and all(j[1] == "completed" for j in jobs):
+                for j in [json.loads(line)] if not j[0].startswith("seed") and j[2] != "skipped"]
+        if jobs and expected <= {j[0] for j in jobs} and all(j[1] == "completed" for j in jobs):
             break
+        if gh("api", "repos/%s/actions/runs/%s" % (REPO, run), "--jq", ".status").strip() == "completed":
+            missing = sorted(expected - {j[0] for j in jobs})
+            if missing or not jobs:
+                print("DID NOT RUN: %s" % (", ".join(missing) or "no suite job in this run"))
+                return 2
         time.sleep(POLL_S)
     out = Path(a.out or tempfile.mkdtemp(prefix="remote-suites-%s-" % run))
     subprocess.run(["gh", "run", "download", run, "-R", REPO, "-D", str(out)], capture_output=True)

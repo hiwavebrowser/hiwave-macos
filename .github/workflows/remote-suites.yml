@@ -2,8 +2,8 @@ name: Remote Suites
 
 # Crate suites for any pushed branch on GitHub-hosted runners; started by scripts/ci/remote_suites.py, which also
 # reads the results. workflow_dispatch runs THIS file from the ref it is dispatched on (develop) and checks out the
-# commit it is asked for, so the tested branch does not need the file. Read-only token, no secrets, no
-# self-hosted runner, and only commits on a branch of this repository.
+# commit it is asked for, so the tested branch does not need the file. Read-only token, no secrets,
+# plain hosted labels, and only commits on a branch of this repository.
 # A job is green when it DELIVERED a result: its check lands on develop's tip, where a worker's red branch must not
 # read as a broken develop. The verdict is in the job summary, the artifact and the script's exit code.
 
@@ -12,7 +12,8 @@ on:
     inputs:
       sha: { description: "commit to test (on a branch of this repository)", required: true }
       red: { description: "optional second commit, run first", default: "" }
-      suites: { description: 'JSON list of {"id","crate","args","filter","mac"}', required: true }
+      linux: { description: 'JSON list of {"id","crate","args","filter"} for ubuntu', default: "[]" }
+      mac: { description: "the same for macOS", default: "[]" }
       tag: { description: "label in the run name", default: "manual" }
   push:
     # Fills the build cache; it also registers the workflow while the default branch does not have the file.
@@ -33,16 +34,16 @@ env:
   OLD: "200001010000"
 
 jobs:
-  suite:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'hiwavebrowser/hiwave-macos'
+  linux:
+    if: github.event_name == 'workflow_dispatch' && inputs.linux != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
     name: ${{ matrix.s.id }}
     strategy:
       fail-fast: false
       matrix:
-        s: ${{ fromJSON(inputs.suites || '[{"id":"none"}]') }}
-    runs-on: ${{ matrix.s.mac && 'macos-15' || 'ubuntu-latest' }}
+        s: ${{ fromJSON(inputs.linux || '[{"id":"none"}]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 75
-    steps:
+    steps: &suite
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { ref: develop, fetch-depth: 0, filter: "blob:none", persist-credentials: false }
       - name: Check out the commit
@@ -96,18 +97,25 @@ jobs:
         if: always()
         with: { name: "log-${{ matrix.s.id }}", path: "${{ runner.temp }}/out", retention-days: 5 }
 
-  # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The first run of the day
-  # makes it; nothing waits for it. Only develop's tree is ever saved.
-  seed:
-    if: github.repository == 'hiwavebrowser/hiwave-macos'
+  mac:
+    if: github.event_name == 'workflow_dispatch' && inputs.mac != '[]' && github.repository == 'hiwavebrowser/hiwave-macos'
+    name: ${{ matrix.s.id }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(inputs.suites, '"mac":true') && '["ubuntu-latest","macos-15"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+        s: ${{ fromJSON(inputs.mac || '[{"id":"none"}]') }}
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps: *suite
+
+  # One cache per OS and day: every crate's dependencies and libraries at develop's tip. The first run of the day
+  # makes it; nothing waits for it. Only develop's tree is ever saved.
+  seed-linux:
+    if: github.repository == 'hiwavebrowser/hiwave-macos' && inputs.linux != '[]'
+    runs-on: ubuntu-latest
     timeout-minutes: 90
-    concurrency: { group: "remote-suites-seed-${{ matrix.os }}", cancel-in-progress: false }
-    steps:
+    concurrency: { group: remote-suites-seed-linux, cancel-in-progress: false }
+    steps: &seed
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { ref: develop, persist-credentials: false }
       - id: day
@@ -148,3 +156,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
           key: ${{ steps.have.outputs.cache-primary-key }}
+
+  seed-mac:
+    if: github.repository == 'hiwavebrowser/hiwave-macos' && inputs.mac != '[]'
+    runs-on: macos-15
+    timeout-minutes: 90
+    concurrency: { group: remote-suites-seed-mac, cancel-in-progress: false }
+    steps: *seed
