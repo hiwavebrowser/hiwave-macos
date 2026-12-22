@@ -7,7 +7,11 @@ use crate::script_net_tests::serve_routes;
 
 /// The oracle's page of `case` in the engine, with frames on: what `read` gives once it settles.
 fn read_case(cases: &serde_json::Value, case: &serde_json::Value) -> String {
-    let (mut engine, view, rt, _server) = open_case(cases, case, |config| Engine::new(config).expect("engine"));
+    let (mut engine, view, rt, _server) = open_case(cases, case, |config| {
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+        (engine, view)
+    });
     let mut turns = |engine: &mut Engine, count: usize| {
         for _ in 0..count {
             rt.block_on(engine.pump_live(view, 20));
@@ -26,7 +30,7 @@ fn read_case(cases: &serde_json::Value, case: &serde_json::Value) -> String {
 fn open_case(
     cases: &serde_json::Value,
     case: &serde_json::Value,
-    build: fn(EngineConfig) -> Engine,
+    build: fn(EngineConfig) -> (Engine, EngineViewId),
 ) -> (Engine, EngineViewId, tokio::runtime::Runtime, crate::script_net_tests::Server) {
     let mut routes = vec![("/", "text/html", case["page"].as_str().unwrap().to_string())];
     for (path, body) in cases["routes"].as_object().unwrap() {
@@ -35,8 +39,7 @@ fn open_case(
     }
     let server = serve_routes(routes);
     let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
-    let mut engine = build(config);
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    let (mut engine, view) = build(config);
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, url)).expect("load_url");
@@ -73,7 +76,9 @@ fn a_frames_commits_and_title_do_not_reach_the_window() {
     // As the app's content thread: the window presents, this engine only commits.
     let mut opened = open_case(&cases, &case, |config| {
         let builder = EngineBuilder::new().nested_contexts(true).post_load_requests_live(config.post_load_requests_live);
-        builder.build_page(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0))).expect("page engine")
+        let mut engine = builder.build_page(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0))).expect("page engine");
+        let view = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
+        (engine, view)
     });
     let (engine, view, rt) = (&mut opened.0, opened.1, &opened.2);
     let mut events = engine.take_event_receiver().expect("events");
