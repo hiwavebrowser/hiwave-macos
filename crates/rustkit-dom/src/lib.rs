@@ -1084,6 +1084,10 @@ impl rustkit_html::TreeSink for DocumentSink<'_> {
         self.create_node(NodeType::Comment(data))
     }
 
+    fn create_processing_instruction(&mut self, target: String, data: String) -> Rc<Node> {
+        self.create_node(NodeType::ProcessingInstruction { target, data })
+    }
+
     fn append(&mut self, parent: &Rc<Node>, child: Rc<Node>) {
         parent.append_child(child);
     }

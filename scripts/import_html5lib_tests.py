@@ -6,8 +6,8 @@
 
 Left out: the lists of parse errors (we report none), the tests that need a script to run, and the tokenizer's list of
 every named character reference (src/entities.rs has its own). Revision 9329e6469 is the last that has the tree
-construction tests before they moved to web-platform-tests, and the standard as Chrome 148 has it: later tests expect
-processing instructions."""
+construction tests before they moved to web-platform-tests, and nearest to Chrome 148: later tests follow later
+changes to the standard. Where Chrome 148 differs from these, known_failures.txt says so."""
 import json
 import re
 import shutil

@@ -889,6 +889,9 @@ impl Engine {
         view.summarize_relayouts_for_navigation();
         view.url = Some(url.clone());
         view.document = Some(document.clone());
+        // The page is this URL's from here on (after redirects): the shield's per-site exceptions
+        // key on it. Not earlier: a load that fails or is superseded leaves the old page shown.
+        self.loader.top_level_committed(&url);
         console_log::doc(
             "document-replace",
             &format!("url={}", console_log::brief_url(url.as_str())),
@@ -1436,6 +1439,9 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
+        // An internal page (new tab, error page) is no web site: the previous page's shield
+        // exception must not carry over to it.
+        self.loader.top_level_committed(&url);
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
