@@ -142,3 +142,57 @@ fn a_loading_page_tells_its_title_at_the_commit() {
     assert_eq!(before_scripts.borrow().as_deref(), Some(&["markup".to_string()][..]), "told before the page's scripts ran");
     assert_eq!(titles.borrow().last().map(String::as_str), Some("by script"), "{:?}", titles.borrow());
 }
+
+/// A view that records every title it reports.
+fn reporting(config: EngineConfig) -> (Engine, EngineViewId, impl FnMut() -> Vec<String>) {
+    let mut engine = Engine::new_page(config, None, Arc::new(AtomicU64::new(0))).expect("engine");
+    let id = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
+    let mut events = engine.take_event_receiver().expect("events");
+    let titles = move || {
+        let mut titles = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let EngineEvent::TitleChanged { title, .. } = event {
+                titles.push(title);
+            }
+        }
+        titles
+    };
+    (engine, id, titles)
+}
+
+/// #2155 R2: from a titled page to one with no title that is loaded as inline HTML (`about:blank`), the view reports an
+/// empty title, so the tab does not keep the old one. And the end of such a load reports what its scripts left.
+#[test]
+fn an_untitled_inline_page_reports_an_empty_title() {
+    let (mut engine, id, mut titles) = reporting(EngineConfig::default());
+    engine.load_html(id, "<title>first</title><p>page</p>").expect("load_html");
+    assert_eq!(titles().last().map(String::as_str), Some("first"));
+    engine.load_html(id, "<html><head></head><body></body></html>").expect("load_html");
+    assert_eq!(titles().last().map(String::as_str), Some(""), "the old title is gone");
+    engine.load_html(id, "<title>markup</title><script>document.title = 'by script';</script>").expect("load_html");
+    assert_eq!(titles().last().map(String::as_str), Some("by script"));
+}
+
+/// Only the top document names the tab: a frame's own `<title>` and its script's `document.title` never do.
+#[test]
+fn a_frames_title_is_not_the_tabs() {
+    let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
+    let (mut engine, id, mut titles) = reporting(config);
+    engine
+        .load_html(
+            id,
+            r#"<title>top</title><iframe srcdoc="<title>frame</title><script>document.title = 'frame script';
+               setTimeout(function () { document.title = 'frame timer'; }, 10);</script>"></iframe>"#,
+        )
+        .expect("load_html");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut seen = titles();
+    for _ in 0..20 {
+        rt.block_on(engine.pump_live(id, 25));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        seen.extend(titles());
+    }
+    let ran = engine.execute_script(id, "document.querySelector('iframe').contentDocument.title").expect("script");
+    assert!(ran.contains("frame timer"), "the frame ran: {ran}");
+    assert!(!seen.is_empty() && seen.iter().all(|title| title == "top"), "{seen:?}");
+}
