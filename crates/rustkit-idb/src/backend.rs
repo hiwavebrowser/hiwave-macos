@@ -545,6 +545,14 @@ impl Database {
     }
 }
 
+impl Database {
+    /// Tests: the raw connection, to inject storage failures.
+    #[cfg(test)]
+    pub(crate) fn raw(&self) -> &Connection {
+        &self.conn
+    }
+}
+
 impl Drop for Database {
     fn drop(&mut self) {
         self.checkpoint();

@@ -34,6 +34,8 @@ pub const QUOTA_BYTES: u64 = 1 << 30;
 /// The largest value one `put` may store, and the largest request.
 pub const MAX_VALUE_BYTES: usize = 128 << 20;
 pub const MAX_REQUEST_BYTES: usize = MAX_VALUE_BYTES + (1 << 20);
+/// The longest database, object store or index name, in bytes.
+pub const MAX_NAME_BYTES: usize = 16 << 10;
 /// Databases one partition may have.
 pub const MAX_DATABASES: usize = 256;
 
@@ -1039,6 +1041,12 @@ impl Host {
 mod tests {
     use super::*;
 
+    /// The host is process-wide: tests that drive it run one at a time.
+    fn serial() -> MutexGuard<'static, ()> {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn call(realm: &Realm, op: &str, args: Value) -> Value {
         call_in(realm, "p", op, args)
     }
@@ -1072,6 +1080,7 @@ mod tests {
     /// One test drives the shared host (it is process-wide): memory mode, then disk with the cap.
     #[test]
     fn open_upgrade_put_get_and_the_file_cap() {
+        let _serial = serial();
         set_dir(None).unwrap();
         let realm = Realm::new();
         let opened = call(&realm, "open", json!({ "name": "a", "version": 1 }));
@@ -1217,5 +1226,162 @@ mod tests {
         set_dir(None).unwrap();
         delete_files(dir.path()).unwrap();
         assert!(!dir.path().join(CATALOG).exists());
+    }
+
+    /// A database "a" at version 1 with store "s", in `partition`; returns (conn, store id).
+    fn new_db(realm: &Realm, partition: &str, name: &str) -> (u64, i64) {
+        let opened = call_in(realm, partition, "open", json!({ "name": name, "version": 1 }));
+        let txn = opened["txn"].as_u64().unwrap_or_else(|| panic!("upgrade: {opened}"));
+        let store = call_in(realm, partition, "createStore", json!({ "txn": txn, "name": "s" }))["id"].as_i64().unwrap();
+        assert_eq!(call_in(realm, partition, "commit", json!({ "txn": txn })), json!({}));
+        (opened["conn"].as_u64().unwrap(), store)
+    }
+
+    fn writer(realm: &Realm, partition: &str, conn: u64) -> u64 {
+        let t = call_in(realm, partition, "txn", json!({ "conn": conn, "mode": "readwrite", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        assert_eq!(call_in(realm, partition, "start", json!({ "txn": t }))["running"], json!(true));
+        t
+    }
+
+    /// Puts 64 KiB values until the quota refuses one; returns how many went in.
+    fn fill(realm: &Realm, partition: &str, conn: u64, store: i64, first: u32) -> u32 {
+        let t = writer(realm, partition, conn);
+        let mut n = 0;
+        loop {
+            let put = json!({ "txn": t, "store": store, "key": ["n", (first + n).to_string()], "value": "v".repeat(64 << 10) });
+            let answer = call_in(realm, partition, "put", put);
+            if answer["e"] == json!("QuotaExceededError") {
+                break;
+            }
+            assert_eq!(answer, json!({}));
+            n += 1;
+            assert!(n < 200, "the quota never refused a put");
+        }
+        assert_eq!(call_in(realm, partition, "commit", json!({ "txn": t })), json!({}));
+        n
+    }
+
+    #[test]
+    fn deleting_data_gives_quota_back_open_and_closed() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        let realm = Realm::new();
+        let p = "https://qa.test https://qa.test";
+        let (conn, store) = new_db(&realm, p, "a");
+        let used = host().usage("https://qa.test");
+        host().quota_override = Some(used + (1 << 20));
+        assert!(fill(&realm, p, conn, store, 0) >= 4);
+        let t = writer(&realm, p, conn);
+        assert_eq!(call_in(&realm, p, "clear", json!({ "txn": t, "store": store })), json!({}));
+        call_in(&realm, p, "commit", json!({ "txn": t }));
+        assert!(fill(&realm, p, conn, store, 1000) >= 4, "a cleared store takes data again");
+        // The same once the database is closed and opened again.
+        let t = writer(&realm, p, conn);
+        call_in(&realm, p, "clear", json!({ "txn": t, "store": store }));
+        call_in(&realm, p, "commit", json!({ "txn": t }));
+        call_in(&realm, p, "close", json!({ "conn": conn }));
+        let opened = call_in(&realm, p, "open", json!({ "name": "a", "version": 1 }));
+        let conn = opened["conn"].as_u64().unwrap();
+        assert!(fill(&realm, p, conn, store, 2000) >= 4, "a reopened cleared database takes data again");
+        host().quota_override = None;
+        drop(realm);
+        set_dir(None).unwrap();
+    }
+
+    #[test]
+    fn every_write_is_charged_and_names_are_capped() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        let realm = Realm::new();
+        let p = "https://qb.test https://qb.test";
+        let (conn, store) = new_db(&realm, p, "a");
+        let t = writer(&realm, p, conn);
+        for k in 0..64 {
+            call_in(&realm, p, "put", json!({ "txn": t, "store": store, "key": ["n", k.to_string()], "value": "x" }));
+        }
+        call_in(&realm, p, "commit", json!({ "txn": t }));
+        call_in(&realm, p, "close", json!({ "conn": conn }));
+        let used = host().usage("https://qb.test");
+        host().quota_override = Some(used + (256 << 10));
+        let opened = call_in(&realm, p, "open", json!({ "name": "a", "version": 2 }));
+        let up = opened["txn"].as_u64().unwrap();
+        let quota = json!("QuotaExceededError");
+        // Store and index names, and index entries, grow the file: each is charged.
+        let mut refused = false;
+        for i in 0..64 {
+            let made = call_in(&realm, p, "createStore", json!({ "txn": up, "name": format!("{i}{}", "n".repeat(MAX_NAME_BYTES - 8)) }));
+            if made["e"] == quota {
+                refused = true;
+                break;
+            }
+            assert!(made["id"].is_i64(), "{made}");
+        }
+        assert!(refused, "store names were never charged");
+        assert_eq!(call_in(&realm, p, "renameStore", json!({ "txn": up, "store": store, "name": "n".repeat(512 << 10) }))["e"], quota);
+        let ix = call_in(&realm, p, "createIndex", json!({ "txn": up, "store": store, "name": "i", "keyPath": "\"x\"" }))["id"].as_i64().unwrap();
+        assert_eq!(call_in(&realm, p, "renameIndex", json!({ "txn": up, "index": ix, "name": "n".repeat(512 << 10) }))["e"], quota);
+        let long_key = json!(["s", "0041".repeat(8 << 10)]);
+        let entries: Vec<Value> = (0..64).map(|k| json!([long_key, ["n", k.to_string()]])).collect();
+        assert_eq!(call_in(&realm, p, "addIndexEntries", json!({ "txn": up, "index": ix, "entries": entries }))["e"], quota);
+        call_in(&realm, p, "commit", json!({ "txn": up }));
+        // A database name past the cap is refused, and names count toward the quota.
+        assert_eq!(call_in(&realm, p, "open", json!({ "name": "d".repeat(MAX_NAME_BYTES + 1), "version": 1 }))["e"], quota);
+        let mut refused = false;
+        for i in 0..64 {
+            let opened = call_in(&realm, p, "open", json!({ "name": format!("{i}{}", "d".repeat(MAX_NAME_BYTES - 8)), "version": 1 }));
+            if opened["e"] == quota {
+                refused = true;
+                break;
+            }
+            call_in(&realm, p, "commit", json!({ "txn": opened["txn"] }));
+            call_in(&realm, p, "close", json!({ "conn": opened["conn"] }));
+        }
+        assert!(refused, "new databases were never charged");
+        host().quota_override = None;
+        drop(realm);
+        set_dir(None).unwrap();
+    }
+
+    #[test]
+    fn a_storage_error_that_ends_the_sqlite_transaction_fails_the_idb_transaction() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        let realm = Realm::new();
+        let p = "https://qc.test https://qc.test";
+        let (conn, store) = new_db(&realm, p, "a");
+        let key: DbKey = (p.into(), "a".into());
+        let t = writer(&realm, p, conn);
+        call_in(&realm, p, "put", json!({ "txn": t, "store": store, "key": ["n", "1"], "value": "before" }));
+        {
+            // A full disk: SQLite may roll the whole transaction back by itself.
+            let h = host();
+            let raw = h.dbs[&key].db.as_ref().unwrap().raw();
+            let pages: i64 = raw.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+            raw.execute_batch(&format!("PRAGMA max_page_count = {}", pages + 1)).unwrap();
+        }
+        let full = call_in(&realm, p, "put", json!({ "txn": t, "store": store, "key": ["n", "2"], "value": "x".repeat(200_000) }));
+        assert!(full["e"].is_string(), "{full}");
+        {
+            let h = host();
+            let raw = h.dbs[&key].db.as_ref().unwrap().raw();
+            raw.execute_batch("PRAGMA max_page_count = 1073741823").unwrap();
+            // Where SQLite kept the transaction, end it as an I/O error would.
+            if !raw.is_autocommit() {
+                raw.execute_batch("ROLLBACK").unwrap();
+            }
+        }
+        let after = call_in(&realm, p, "put", json!({ "txn": t, "store": store, "key": ["n", "3"], "value": "after" }));
+        assert!(after["e"].is_string(), "a write after the loss is refused: {after}");
+        assert!(call_in(&realm, p, "commit", json!({ "txn": t }))["e"].is_string(), "the commit fails");
+        call_in(&realm, p, "abort", json!({ "txn": t }));
+        let r = call_in(&realm, p, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        call_in(&realm, p, "start", json!({ "txn": r }));
+        assert_eq!(call_in(&realm, p, "count", json!({ "txn": r, "store": store }))["n"], json!(0), "nothing was saved");
+        call_in(&realm, p, "commit", json!({ "txn": r }));
+        drop(realm);
+        set_dir(None).unwrap();
     }
 }
