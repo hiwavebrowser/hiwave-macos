@@ -85,3 +85,20 @@ fn gradients_interpolate_in_the_named_space() {
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The pairs of one gradient share a fixed number of added stops; a long list
+/// keeps its own stops and gets none.
+#[test]
+fn a_long_stop_list_is_not_multiplied() {
+    let count = |colors: usize| {
+        let list = vec!["red"; colors].join(",");
+        match parse_gradient(&format!("linear-gradient(to right in oklch, {list})")) {
+            Some(rustkit_css::Gradient::Linear(g)) => g.stops.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(count(2), 129);
+    assert_eq!(count(5), 513);
+    assert!(count(100) <= 612, "{}", count(100));
+    assert_eq!(count(2000), 2000);
+}

@@ -45,9 +45,6 @@ pub(crate) fn parse_gradient(value: &str) -> Option<rustkit_css::Gradient> {
 /// that the colours between the declared ones follow `how`.
 fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interpolation) -> rustkit_css::Gradient {
     use rustkit_css::{ColorStop, StopPosition};
-    // Pieces per pair of stops. A hue turns a corner every 60 degrees, and a
-    // piece that spans one cuts it off.
-    let pieces: usize = if how.has_hue() { 128 } else { 32 };
     let stops = match &mut gradient {
         rustkit_css::Gradient::Linear(g) => &mut g.stops,
         rustkit_css::Gradient::Radial(g) => &mut g.stops,
@@ -57,6 +54,13 @@ fn interpolated_in(mut gradient: rustkit_css::Gradient, how: rustkit_css::Interp
     if stops.len() < 2 {
         return gradient;
     }
+    // Pieces per pair of stops. A hue turns a corner every 60 degrees, and a
+    // piece that spans one cuts it off.
+    // A page that writes many stops has short pairs already, so they share a
+    // fixed number of pieces.
+    const MAX_PIECES: usize = 512;
+    let pairs = stops.len() - 1;
+    let pieces = if how.has_hue() { 128 } else { 32 }.min((MAX_PIECES / pairs).max(1));
     if stops.iter().all(percent) {
         // Place the stops with no position of their own (css-images-3 §3.4.3).
         let at = |s: &ColorStop| match s.position {
