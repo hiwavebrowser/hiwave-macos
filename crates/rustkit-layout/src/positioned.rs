@@ -532,7 +532,18 @@ impl LayoutBox {
                 // Read by a block only; it must not outlive this layout.
                 self.abspos_cb_hint = None;
                 let viewport = self.fixed_containing_block();
-                self.apply_position_offsets_absolute(viewport.as_ref().unwrap_or(containing_block));
+                let real = viewport.as_ref().unwrap_or(containing_block);
+                self.apply_position_offsets_absolute(real);
+                // Its height is known only now: a `fixed; inset: 0; display: flex` layer centres
+                // its items in it (as `reanchor_absolute` does for an absolute one).
+                if self.style.display.is_flex() && self.inset_definite_content_height(real).is_some() {
+                    let (x, y) = (self.dimensions.content.x, self.dimensions.content.y);
+                    for child in &mut self.children {
+                        crate::flex::translate_subtree(child, x - origin_x, y - origin_y);
+                    }
+                    crate::flex::layout_flex_container_in(self, &self.dimensions.clone(), Some(real));
+                    return;
+                }
             }
             Position::Sticky => {
                 // Sticky positioning: element stays in normal flow but can "stick"
