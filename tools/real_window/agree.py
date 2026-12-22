@@ -36,6 +36,17 @@ LIMIT_MS = 150      # longest mismatch that is not a failure: two captures; set 
 BLANK_NOTE_MS = 300
 
 
+# What an old page can be stuck in that no script stop between two calls ends. Started 30 ms after the click, so it is
+# running when the next page arrives.
+HANGS = {
+    "xhr": "var x=new XMLHttpRequest();x.open('GET','/no-answer',false);try{x.send()}catch(e){}",
+    "layout": ("var h='';for(var i=0;i<20000;i++)h+='<p>row '+i+' <b>some words here</b></p>';var d=document.createElement('div');"
+               "d.style.cssText='position:absolute;left:-9999px;width:600px';d.innerHTML=h;document.body.appendChild(d);"
+               "for(var k=0;k<200;k++){d.style.width=(500+k)+'px';d.offsetHeight}"),
+    "regexp": "/^(a+)+$/.test('a'.repeat(42)+'!')",
+}
+
+
 def page_html(name: str, q: dict) -> str:
     """One flat-coloured page: its whole area is a link to `to`; `busy` keeps its script working in slices of that many ms."""
     if q.get("empty"):
@@ -49,6 +60,8 @@ def page_html(name: str, q: dict) -> str:
     script = ""
     if go:
         script += "document.getElementById('a').onclick=function(e){e.preventDefault();%s};" % go
+    if q.get("hang"):
+        script += "document.getElementById('a').addEventListener('click',function(){setTimeout(function(){%s},30)});" % HANGS[q["hang"]]
     if q.get("busy"):
         script += "setInterval(function(){var t=Date.now();while(Date.now()-t<%d);},%d);" % (int(q["busy"]), int(q["busy"]) + 20)
     return ("<!doctype html><html><head><title>-</title>%s<style>html,body{margin:0;height:100%%;background:%s;"
@@ -58,7 +71,7 @@ def page_html(name: str, q: dict) -> str:
 
 class Pages:
     """/alpha.html?wait=ms (before the headers) &stall=ms (headers and half the body, then a pause) &css=ms (a slow
-    stylesheet) &busy=ms (its script works in slices of that length) &to=<url> &how=location|open
+    stylesheet) &busy=ms (its script works in slices of that length) &hang=xhr|layout|regexp &to=<url> &how=location|open
     &empty=1 (nothing to draw) &fail=error (500, no body) | cut (the connection closes inside the body)."""
 
     def __init__(self):
@@ -80,6 +93,9 @@ class Pages:
                     if name in PAGES:
                         time.sleep(int(q.get("wait", 0)) / 1000)
                         body, ctype = page_html(name, q).encode(), "text/html"
+                    elif name == "no-answer":
+                        time.sleep(60)
+                        return
                     elif name == "slow.css":
                         time.sleep(int(q.get("ms", 0)) / 1000)
                         body, ctype = b"a{letter-spacing:1px}", "text/css"
@@ -372,6 +388,8 @@ class Agree(driver.Driver):
         for r in rows:
             r["addr"] = address_in(words.get(r["same_as"], []))
         out = judge(rows, typed)
+        out["old_gone_ms"] = max([round((b - self.t_input) * 1000) for _, b, _ in
+                                  spans(rows, lambda r: r["page"] == rows[0]["page"])] or [0]) if rows and rows[0]["page"] not in want else 0
         out["new_page_ms"] = next((round((r["t"] - self.t_input) * 1000) for r in rows
                                    if r["page"] in want and r["t"] >= self.t_input), None)
         keep = {rows[out["first"]]["file"]} if "first" in out else set()
@@ -404,12 +422,25 @@ class Agree(driver.Driver):
         return out
 
     # ── cases ───────────────────────────────────────────────────────────────
-    def link_case(self, c, how="", busy=0, host="127.0.0.1", **q):
+    def link_case(self, c, how="", busy=0, hang="", host="127.0.0.1", **q):
         u = self.pages.url
         to = "http://127.0.0.1:9/bravo.html" if q.get("fail") == "refused" else u("bravo", host=host, **q)
-        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}))):
+        if self.open_url(c, u("alpha", to=to, how=how, **({"busy": busy} if busy else {}), **({"hang": hang} if hang else {}))):
             # A page that fails or is empty: an error page, a blank one or what came of it, but never the old page.
-            self.watch(c, "go", self.click_page, ("blank", "bravo") if q.get("empty") or q.get("fail") else "bravo")
+            self.watch(c, "go", self.click_page, ("blank", "bravo") if q.get("empty") or q.get("fail") else "bravo",
+                       limit=42.0 if hang else 12.0)
+
+    def hang_xhr(self):
+        """The old page waits in a synchronous request that is never answered."""
+        self.link_case("hang_xhr", hang="xhr", wait=300)
+
+    def hang_layout(self):
+        """The old page forces 200 layouts of 20,000 paragraphs."""
+        self.link_case("hang_layout", hang="layout", wait=300)
+
+    def hang_regexp(self):
+        """The old page is inside one regular expression that backtracks for ever."""
+        self.link_case("hang_regexp", hang="regexp", wait=300)
 
     def refused(self):
         """The next page's server refuses the connection."""
@@ -608,6 +639,7 @@ class Agree(driver.Driver):
 
     LEAVE = ["leave_link", "leave_typed", "leave_back", "leave_tab"]
     CASES = ["link", "link_cross", "location", "half_body", "slow_css", "empty", "refused", "error_empty", "cut_off", "busy_link", "busy_long",
+             "hang_xhr", "hang_layout", "hang_regexp",
              "typed", "history", "tabs", "opened"]
 
 
@@ -632,8 +664,8 @@ def main():
         d.close_page()
     (d.out / "agree.json").write_text(json.dumps(d.table, indent=1))
     for k, v in d.table.items():
-        print("%-18s ok=%-5s mismatch %5d ms  blank %5d ms  new page %s ms  (%d pictures, longest gap %d ms)  %s" % (
-            k, v["ok"], v["mismatch_ms"], v["blank_ms"], v["new_page_ms"], v["pictures"], v["longest_gap_ms"], v["says"]))
+        print("%-18s ok=%-5s mismatch %5d ms  old page gone %s ms  blank %5d ms  new page %s ms  (%d pictures, longest gap %d ms)  %s" % (
+            k, v["ok"], v["mismatch_ms"], v["old_gone_ms"], v["blank_ms"], v["new_page_ms"], v["pictures"], v["longest_gap_ms"], v["says"]))
     return rc
 
 
