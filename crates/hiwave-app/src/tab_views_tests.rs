@@ -579,8 +579,9 @@ fn with_the_flag_off_a_minimised_window_hides_its_page() {
 }
 
 /// VT2 (R2 on #2128): a page whose window was resized while it was hidden is shown at the new
-/// size: the first frame after showing is laid out for it, not for the old one (a turn while
-/// hidden lays the new size out; this pins that).
+/// size: the first frame after showing is laid out for it, not for the old one. Shown at once
+/// after the resize (the engine's `a_resize_queued_just_before_showing_is_in_the_first_shown_frame`
+/// pins the no-turn-between case).
 #[test]
 fn a_page_resized_while_hidden_shows_at_its_new_size() {
     let (a, b) = (TabId(9200), TabId(9201));
@@ -595,9 +596,8 @@ fn a_page_resized_while_hidden_shows_at_its_new_size() {
     assert_eq!(rk(&page_a).published_size_for_test(), Some((800, 600)));
     assert_eq!(select(&mut views, b, Mode::ContentThread, &page("B")), Activation::Shown { load: true });
     read_until(&page_a, "document.hidden", |h| h == "true");
-    rk(&page_a).set_bounds_internal(Bounds::new(0, 0, 1000, 700)).expect("resize");
-    std::thread::sleep(Duration::from_millis(300));
     let published = rk(&page_a).published_frame_for_test();
+    rk(&page_a).set_bounds_internal(Bounds::new(0, 0, 1000, 700)).expect("resize");
 
     assert_eq!(views.activate(a, || None), Activation::Shown { load: false });
     let deadline = Instant::now() + Duration::from_millis(500);

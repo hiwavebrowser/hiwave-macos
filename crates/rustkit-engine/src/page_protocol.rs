@@ -2593,6 +2593,34 @@ mod tests {
         let _ = handle.drain_events();
     }
 
+    /// VT2 (R2 on #2128): a resize queued just before a hidden page is shown, with no turn
+    /// between, is laid out for the first shown frame; that frame is not the old size's.
+    #[test]
+    fn a_resize_queued_just_before_showing_is_in_the_first_shown_frame() {
+        let (handle, mut endpoint) = pair();
+        let (tx, _loaded) = oneshot::channel();
+        handle.send(PageCmd::LoadHtml {
+            html: "<div style='height:2000px'>a</div>".into(),
+            nav_id: 0,
+            internal_page: false,
+            reply: tx,
+        });
+        handle.send(PageCmd::Render { every: false });
+        endpoint.drain(None);
+        handle.send(PageCmd::SetVisible { visible: false });
+        endpoint.drain(None);
+        let _ = handle.drain_events();
+        let (tx, _resized) = oneshot::channel();
+        handle.send(PageCmd::Resize { bounds: Bounds { x: 0, y: 0, width: 600, height: 500 }, scale: 1.0, reply: tx });
+        handle.send(PageCmd::SetVisible { visible: true });
+        endpoint.drain(None);
+        let first = handle.drain_events().into_iter().find_map(|event| match event {
+            PageEvent::Commit(commit) => Some(commit.laid_out_for),
+            _ => None,
+        });
+        assert_eq!(first, Some((600, 500)), "the first frame after showing");
+    }
+
     /// CLOCK3: the window thread's live turn (`PumpLive`, the loop with the
     /// content thread off) is on the real clock: its `elapsed_ms` is real time
     /// that has passed, so a 1000 ms chain held back for 5000 ms runs its
