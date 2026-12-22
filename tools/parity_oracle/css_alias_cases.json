@@ -1,0 +1,642 @@
+{
+ "about": "Alias property names and the 2009 flexbox (css_alias_tests.rs); `chrome` is what the pinned Chrome answers: node css_cases_log.mjs css_alias_cases.json --write",
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "box row",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div><div style=\"height:10px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 50,0,60,40 ; 110,0,0,10 <-webkit-box row normal>"
+  },
+  {
+   "name": "box flex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"width:50px;height:20px\"></div><div style=\"-webkit-box-flex:1;height:40px\"></div><div style=\"width:30px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 50,0,220,40 ; 270,0,30,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box flex2",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"-webkit-box-flex:1;width:50px;height:20px\"></div><div style=\"-webkit-box-flex:3;width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,100,20 ; 100,0,200,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box flexstd",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"flex:1;width:50px;height:20px\"></div><div style=\"width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,0,20 ; 0,0,50,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box stdflexbasis",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"flex:0 0 100px;width:50px;height:20px\"></div><div style=\"width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,100,20 ; 100,0,50,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box flexinflex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:flex\"><div style=\"-webkit-box-flex:1;width:50px;height:20px\"></div><div style=\"width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,50,20 ; 50,0,50,20 <flex row normal>"
+  },
+  {
+   "name": "box shrinkno",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"width:250px;height:20px\"></div><div style=\"width:250px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,250,20 ; 250,0,250,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box shrinkbf",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"-webkit-box-flex:1;width:250px;height:20px\"></div><div style=\"width:250px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,50,20 ; 50,0,250,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box shrinktext",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"-webkit-box-flex:1\">hello wonderful world of text that is long enough to wrap onto more lines</div><div style=\"width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,60 | 0,0,250,60 ; 250,0,50,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box aligncenter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;height:100px;-webkit-box-align:center\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,40,50,20 ; 50,30,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box alignend",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;height:100px;-webkit-box-align:end\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,80,50,20 ; 50,60,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box alignstart",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;height:100px;-webkit-box-align:start\"><div style=\"width:50px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,0,50,0 ; 50,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box alignbase",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;height:100px;-webkit-box-align:baseline\"><div style=\"font-size:30px;line-height:40px\">A</div><div style=\"\">b</div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,0,20,40 ; 20,15,8.9,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box packcenter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-pack:center\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 95,0,50,20 ; 145,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box packend",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-pack:end\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 190,0,50,20 ; 240,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box packjust",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-pack:justify\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div><div style=\"width:20px;height:9px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 135,0,60,40 ; 280,0,20,9 <-webkit-box row normal>"
+  },
+  {
+   "name": "box vert",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-orient:vertical;height:200px\"><div style=\"height:20px\"></div><div style=\"-webkit-box-flex:1\"></div><div style=\"height:30px;width:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,200 | 0,0,300,20 ; 0,20,300,150 ; 0,170,40,30 <-webkit-box row normal>"
+  },
+  {
+   "name": "box vertcenter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-orient:vertical;-webkit-box-align:center;-webkit-box-pack:center;height:200px\"><div style=\"height:20px;width:30px\"></div><div style=\"height:30px;width:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,200 | 135,75,30,20 ; 130,95,40,30 <-webkit-box row normal>"
+  },
+  {
+   "name": "box rev",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-direction:reverse\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 250,0,50,20 ; 190,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box vertrev",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-orient:vertical;-webkit-box-direction:reverse;height:100px\"><div style=\"height:20px\"></div><div style=\"height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,80,300,20 ; 0,40,300,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box ord",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"-webkit-box-ordinal-group:2;width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 60,0,50,20 ; 0,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box ordstd",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"order:2;width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 50,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box ordinflex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:flex\"><div style=\"-webkit-box-ordinal-group:2;width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 50,0,60,40 <flex row normal>"
+  },
+  {
+   "name": "box stdonbox",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;flex-direction:column;align-items:center;justify-content:flex-end;height:100px\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,0,50,20 ; 50,0,60,40 <-webkit-box column center>"
+  },
+  {
+   "name": "box boxonflex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:flex;-webkit-box-orient:vertical;-webkit-box-align:center;-webkit-box-pack:end;height:100px\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,0,50,20 ; 50,0,60,40 <flex row normal>"
+  },
+  {
+   "name": "box gap",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;gap:10px\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 60,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box wrap",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;flex-wrap:wrap\"><div style=\"width:200px;height:20px\"></div><div style=\"width:200px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,200,20 ; 200,0,200,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box self",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;height:100px\"><div style=\"align-self:center;width:50px;height:20px\"></div><div style=\"width:60px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 0,0,50,20 ; 50,0,60,100 <-webkit-box row normal>"
+  },
+  {
+   "name": "box inline",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-inline-box\"><div style=\"width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,110,40 | 0,0,50,20 ; 50,0,60,40 <-webkit-inline-box row normal>"
+  },
+  {
+   "name": "box automargin",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"margin-left:auto!important;width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 190,0,50,20 ; 240,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box textkid",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"\">some text</div><div style=\"width:20px;height:9px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,69.4,20 ; 69.4,0,20,9 <-webkit-box row normal>"
+  },
+  {
+   "name": "box clampone",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden\"><div style=\"\">aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa</div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,300,40 <flow-root row normal>"
+  },
+  {
+   "name": "box clampflex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;-webkit-box-pack:center;height:90px;overflow:hidden\"><div style=\"\">aa aa</div><div style=\"width:20px;height:10px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,90 | 0,0,300,20 ; 0,20,20,10 <flow-root row normal>"
+  },
+  {
+   "name": "box clamphoriz",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;-webkit-line-clamp:2;overflow:hidden\"><div style=\"\">aa aa</div><div style=\"width:20px;height:10px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,20 | 0,0,40,20 ; 40,0,20,10 <-webkit-box row normal>"
+  },
+  {
+   "name": "box minauto",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;width:100px\"><div style=\"-webkit-box-flex:1\">unbreakablelongwordhere</div><div style=\"width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,100,20 | 0,0,50,20 ; 50,0,50,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box minautoflex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;width:100px;overflow:hidden\"><div style=\"-webkit-box-flex:1;width:0\">unbreakablelongwordhere</div><div style=\"width:50px;height:20px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,100,20 | 0,0,50,20 ; 50,0,50,20 <-webkit-box row normal>"
+  },
+  {
+   "name": "box float",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box\"><div style=\"float:right;width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,40 | 0,0,50,20 ; 50,0,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box abs",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-box;position:relative;height:100px;-webkit-box-align:center;-webkit-box-pack:center\"><div style=\"position:absolute;width:50px;height:20px\"></div><div style=\"width:60px;height:40px\"></div></div></div>",
+   "js": "(function(){var r=function(e){var q=e.getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};var b=document.getElementById('b'),c=getComputedStyle(b);return r(b)+' | '+Array.prototype.map.call(b.children,r).join(' ; ')+' <'+c.display+' '+c.flexDirection+' '+c.alignItems+'>'})()",
+   "chrome": "0,0,300,100 | 125,40,50,20 ; 120,30,60,40 <-webkit-box row normal>"
+  },
+  {
+   "name": "box inline clamp",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{width:300px}</style><div id=w><div id=b style=\"display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:1\"><div>a</div></div></div>",
+   "js": "getComputedStyle(document.getElementById('b')).display",
+   "chrome": "inline-block"
+  },
+  {
+   "name": "sheet -webkit-transform:scale(2)",
+   "html": "<!doctype html><style>#a{-webkit-transform:scale(2)}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform'),s.getPropertyValue('-webkit-transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0) | matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "inline -webkit-transform:scale(2)",
+   "html": "<!doctype html><div id=a style=\"-webkit-transform:scale(2)\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform'),s.getPropertyValue('-webkit-transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0) | matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "sheet transform:scale(2);-webkit-transform:scale(3)",
+   "html": "<!doctype html><style>#a{transform:scale(2);-webkit-transform:scale(3)}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(3, 0, 0, 3, 0, 0)"
+  },
+  {
+   "name": "inline transform:scale(2);-webkit-transform:scale(3)",
+   "html": "<!doctype html><div id=a style=\"transform:scale(2);-webkit-transform:scale(3)\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(3, 0, 0, 3, 0, 0)"
+  },
+  {
+   "name": "sheet -webkit-transform:scale(3);transform:scale(2)",
+   "html": "<!doctype html><style>#a{-webkit-transform:scale(3);transform:scale(2)}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "inline -webkit-transform:scale(3);transform:scale(2)",
+   "html": "<!doctype html><div id=a style=\"-webkit-transform:scale(3);transform:scale(2)\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "sheet transform:scale(2);-webkit-transform:junk",
+   "html": "<!doctype html><style>#a{transform:scale(2);-webkit-transform:junk}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "inline transform:scale(2);-webkit-transform:junk",
+   "html": "<!doctype html><div id=a style=\"transform:scale(2);-webkit-transform:junk\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "sheet -webkit-transform:scale(2)!important;transform:scale(4)",
+   "html": "<!doctype html><style>#a{-webkit-transform:scale(2)!important;transform:scale(4)}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "inline -webkit-transform:scale(2)!important;transform:scale(4)",
+   "html": "<!doctype html><div id=a style=\"-webkit-transform:scale(2)!important;transform:scale(4)\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  },
+  {
+   "name": "sheet -webkit-box-shadow:0 0 5px red",
+   "html": "<!doctype html><style>#a{-webkit-box-shadow:0 0 5px red}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('box-shadow')].join(' | ')})()",
+   "chrome": "rgb(255, 0, 0) 0px 0px 5px 0px"
+  },
+  {
+   "name": "inline -webkit-box-shadow:0 0 5px red",
+   "html": "<!doctype html><div id=a style=\"-webkit-box-shadow:0 0 5px red\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('box-shadow')].join(' | ')})()",
+   "chrome": "rgb(255, 0, 0) 0px 0px 5px 0px"
+  },
+  {
+   "name": "sheet -webkit-border-radius:10px 20px",
+   "html": "<!doctype html><style>#a{-webkit-border-radius:10px 20px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('border-radius')].join(' | ')})()",
+   "chrome": "10px / 20px"
+  },
+  {
+   "name": "inline -webkit-border-radius:10px 20px",
+   "html": "<!doctype html><div id=a style=\"-webkit-border-radius:10px 20px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('border-radius')].join(' | ')})()",
+   "chrome": "10px / 20px"
+  },
+  {
+   "name": "sheet -webkit-border-radius:10px 20px 5px",
+   "html": "<!doctype html><style>#a{-webkit-border-radius:10px 20px 5px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('border-radius')].join(' | ')})()",
+   "chrome": "10px 20px 5px"
+  },
+  {
+   "name": "inline -webkit-border-radius:10px 20px 5px",
+   "html": "<!doctype html><div id=a style=\"-webkit-border-radius:10px 20px 5px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('border-radius')].join(' | ')})()",
+   "chrome": "10px 20px 5px"
+  },
+  {
+   "name": "sheet -webkit-border-top-left-radius:10px 20px",
+   "html": "<!doctype html><style>#a{-webkit-border-top-left-radius:10px 20px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('border-top-left-radius')].join(' | ')})()",
+   "chrome": "10px 20px"
+  },
+  {
+   "name": "inline -webkit-border-top-left-radius:10px 20px",
+   "html": "<!doctype html><div id=a style=\"-webkit-border-top-left-radius:10px 20px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('border-top-left-radius')].join(' | ')})()",
+   "chrome": "10px 20px"
+  },
+  {
+   "name": "sheet -webkit-box-sizing:border-box;width:50px;padding:5px",
+   "html": "<!doctype html><style>#a{-webkit-box-sizing:border-box;width:50px;padding:5px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('box-sizing'),s.getPropertyValue('width')].join(' | ')})()",
+   "chrome": "border-box | 50px"
+  },
+  {
+   "name": "inline -webkit-box-sizing:border-box;width:50px;padding:5px",
+   "html": "<!doctype html><div id=a style=\"-webkit-box-sizing:border-box;width:50px;padding:5px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('box-sizing'),s.getPropertyValue('width')].join(' | ')})()",
+   "chrome": "border-box | 50px"
+  },
+  {
+   "name": "sheet -webkit-opacity:.5;-webkit-order:3",
+   "html": "<!doctype html><style>#a{-webkit-opacity:.5;-webkit-order:3}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('opacity'),s.getPropertyValue('order')].join(' | ')})()",
+   "chrome": "0.5 | 3"
+  },
+  {
+   "name": "inline -webkit-opacity:.5;-webkit-order:3",
+   "html": "<!doctype html><div id=a style=\"-webkit-opacity:.5;-webkit-order:3\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('opacity'),s.getPropertyValue('order')].join(' | ')})()",
+   "chrome": "0.5 | 3"
+  },
+  {
+   "name": "sheet -webkit-filter:blur(2px)",
+   "html": "<!doctype html><style>#a{-webkit-filter:blur(2px)}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('filter'),s.getPropertyValue('-webkit-filter')].join(' | ')})()",
+   "chrome": "blur(2px) | blur(2px)"
+  },
+  {
+   "name": "inline -webkit-filter:blur(2px)",
+   "html": "<!doctype html><div id=a style=\"-webkit-filter:blur(2px)\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('filter'),s.getPropertyValue('-webkit-filter')].join(' | ')})()",
+   "chrome": "blur(2px) | blur(2px)"
+  },
+  {
+   "name": "sheet -webkit-animation:foo 1s",
+   "html": "<!doctype html><style>#a{-webkit-animation:foo 1s}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('animation-name'),s.getPropertyValue('animation-duration')].join(' | ')})()",
+   "chrome": "foo | 1s"
+  },
+  {
+   "name": "inline -webkit-animation:foo 1s",
+   "html": "<!doctype html><div id=a style=\"-webkit-animation:foo 1s\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('animation-name'),s.getPropertyValue('animation-duration')].join(' | ')})()",
+   "chrome": "foo | 1s"
+  },
+  {
+   "name": "sheet -webkit-transition:-webkit-transform 1s",
+   "html": "<!doctype html><style>#a{-webkit-transition:-webkit-transform 1s}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transition-property'),s.getPropertyValue('transition-duration')].join(' | ')})()",
+   "chrome": "-webkit-transform | 1s"
+  },
+  {
+   "name": "inline -webkit-transition:-webkit-transform 1s",
+   "html": "<!doctype html><div id=a style=\"-webkit-transition:-webkit-transform 1s\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transition-property'),s.getPropertyValue('transition-duration')].join(' | ')})()",
+   "chrome": "-webkit-transform | 1s"
+  },
+  {
+   "name": "sheet display:-webkit-flex;-webkit-flex-direction:column;-webkit-align-items:center;-webkit-justify-content:space-between;-webkit-flex-wrap:wrap",
+   "html": "<!doctype html><style>#a{display:-webkit-flex;-webkit-flex-direction:column;-webkit-align-items:center;-webkit-justify-content:space-between;-webkit-flex-wrap:wrap}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('display'),s.getPropertyValue('flex-direction'),s.getPropertyValue('align-items'),s.getPropertyValue('justify-content'),s.getPropertyValue('flex-wrap')].join(' | ')})()",
+   "chrome": "flex | column | center | space-between | wrap"
+  },
+  {
+   "name": "inline display:-webkit-flex;-webkit-flex-direction:column;-webkit-align-items:center;-webkit-justify-content:space-between;-webkit-flex-wrap:wrap",
+   "html": "<!doctype html><div id=a style=\"display:-webkit-flex;-webkit-flex-direction:column;-webkit-align-items:center;-webkit-justify-content:space-between;-webkit-flex-wrap:wrap\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('display'),s.getPropertyValue('flex-direction'),s.getPropertyValue('align-items'),s.getPropertyValue('justify-content'),s.getPropertyValue('flex-wrap')].join(' | ')})()",
+   "chrome": "flex | column | center | space-between | wrap"
+  },
+  {
+   "name": "sheet -webkit-flex:2 1 10px",
+   "html": "<!doctype html><style>#a{-webkit-flex:2 1 10px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('flex-grow'),s.getPropertyValue('flex-shrink'),s.getPropertyValue('flex-basis')].join(' | ')})()",
+   "chrome": "2 | 1 | 10px"
+  },
+  {
+   "name": "inline -webkit-flex:2 1 10px",
+   "html": "<!doctype html><div id=a style=\"-webkit-flex:2 1 10px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('flex-grow'),s.getPropertyValue('flex-shrink'),s.getPropertyValue('flex-basis')].join(' | ')})()",
+   "chrome": "2 | 1 | 10px"
+  },
+  {
+   "name": "sheet display:-webkit-inline-flex",
+   "html": "<!doctype html><style>#a{display:-webkit-inline-flex}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('display')].join(' | ')})()",
+   "chrome": "inline-flex"
+  },
+  {
+   "name": "inline display:-webkit-inline-flex",
+   "html": "<!doctype html><div id=a style=\"display:-webkit-inline-flex\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('display')].join(' | ')})()",
+   "chrome": "inline-flex"
+  },
+  {
+   "name": "sheet -webkit-margin-start:4px;-webkit-padding-end:6px;-webkit-logical-width:40px",
+   "html": "<!doctype html><style>#a{-webkit-margin-start:4px;-webkit-padding-end:6px;-webkit-logical-width:40px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('margin-left'),s.getPropertyValue('padding-right'),s.getPropertyValue('width')].join(' | ')})()",
+   "chrome": "4px | 6px | 40px"
+  },
+  {
+   "name": "inline -webkit-margin-start:4px;-webkit-padding-end:6px;-webkit-logical-width:40px",
+   "html": "<!doctype html><div id=a style=\"-webkit-margin-start:4px;-webkit-padding-end:6px;-webkit-logical-width:40px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('margin-left'),s.getPropertyValue('padding-right'),s.getPropertyValue('width')].join(' | ')})()",
+   "chrome": "4px | 6px | 40px"
+  },
+  {
+   "name": "sheet grid-gap:1px 2px",
+   "html": "<!doctype html><style>#a{grid-gap:1px 2px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('row-gap'),s.getPropertyValue('column-gap')].join(' | ')})()",
+   "chrome": "1px | 2px"
+  },
+  {
+   "name": "inline grid-gap:1px 2px",
+   "html": "<!doctype html><div id=a style=\"grid-gap:1px 2px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('row-gap'),s.getPropertyValue('column-gap')].join(' | ')})()",
+   "chrome": "1px | 2px"
+  },
+  {
+   "name": "sheet grid-row-gap:3px;grid-column-gap:4px",
+   "html": "<!doctype html><style>#a{grid-row-gap:3px;grid-column-gap:4px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('row-gap'),s.getPropertyValue('column-gap')].join(' | ')})()",
+   "chrome": "3px | 4px"
+  },
+  {
+   "name": "inline grid-row-gap:3px;grid-column-gap:4px",
+   "html": "<!doctype html><div id=a style=\"grid-row-gap:3px;grid-column-gap:4px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('row-gap'),s.getPropertyValue('column-gap')].join(' | ')})()",
+   "chrome": "3px | 4px"
+  },
+  {
+   "name": "sheet GRID-GAP:3px;COLOR:red",
+   "html": "<!doctype html><style>#a{GRID-GAP:3px;COLOR:red}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('row-gap'),s.getPropertyValue('color')].join(' | ')})()",
+   "chrome": "3px | rgb(255, 0, 0)"
+  },
+  {
+   "name": "inline GRID-GAP:3px;COLOR:red",
+   "html": "<!doctype html><div id=a style=\"GRID-GAP:3px;COLOR:red\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('row-gap'),s.getPropertyValue('color')].join(' | ')})()",
+   "chrome": "3px | rgb(255, 0, 0)"
+  },
+  {
+   "name": "sheet background:url(a.png);-webkit-background-size:10px;-webkit-background-origin:content-box",
+   "html": "<!doctype html><style>#a{background:url(a.png);-webkit-background-size:10px;-webkit-background-origin:content-box}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('background-size'),s.getPropertyValue('background-origin')].join(' | ')})()",
+   "chrome": "10px 10px | content-box"
+  },
+  {
+   "name": "inline background:url(a.png);-webkit-background-size:10px;-webkit-background-origin:content-box",
+   "html": "<!doctype html><div id=a style=\"background:url(a.png);-webkit-background-size:10px;-webkit-background-origin:content-box\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('background-size'),s.getPropertyValue('background-origin')].join(' | ')})()",
+   "chrome": "10px 10px | content-box"
+  },
+  {
+   "name": "sheet -webkit-mask-image:linear-gradient(red,blue);-webkit-mask-size:5px 6px",
+   "html": "<!doctype html><style>#a{-webkit-mask-image:linear-gradient(red,blue);-webkit-mask-size:5px 6px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('mask-size')].join(' | ')})()",
+   "chrome": "5px 6px"
+  },
+  {
+   "name": "inline -webkit-mask-image:linear-gradient(red,blue);-webkit-mask-size:5px 6px",
+   "html": "<!doctype html><div id=a style=\"-webkit-mask-image:linear-gradient(red,blue);-webkit-mask-size:5px 6px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('mask-size')].join(' | ')})()",
+   "chrome": "5px 6px"
+  },
+  {
+   "name": "sheet -webkit-transform-origin:0 0;width:9px;height:9px",
+   "html": "<!doctype html><style>#a{-webkit-transform-origin:0 0;width:9px;height:9px}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform-origin')].join(' | ')})()",
+   "chrome": "0px 0px"
+  },
+  {
+   "name": "inline -webkit-transform-origin:0 0;width:9px;height:9px",
+   "html": "<!doctype html><div id=a style=\"-webkit-transform-origin:0 0;width:9px;height:9px\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform-origin')].join(' | ')})()",
+   "chrome": "0px 0px"
+  },
+  {
+   "name": "sheet -webkit-box-orient:vertical;-webkit-box-align:center;-webkit-box-pack:justify;-webkit-box-direction:reverse;-webkit-box-ordinal-group:3;-webkit-box-flex:2",
+   "html": "<!doctype html><style>#a{-webkit-box-orient:vertical;-webkit-box-align:center;-webkit-box-pack:justify;-webkit-box-direction:reverse;-webkit-box-ordinal-group:3;-webkit-box-flex:2}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('-webkit-box-orient'),s.getPropertyValue('-webkit-box-align'),s.getPropertyValue('-webkit-box-pack'),s.getPropertyValue('-webkit-box-direction'),s.getPropertyValue('-webkit-box-ordinal-group'),s.getPropertyValue('-webkit-box-flex')].join(' | ')})()",
+   "chrome": "vertical | center | justify | reverse | 3 | 2"
+  },
+  {
+   "name": "inline -webkit-box-orient:vertical;-webkit-box-align:center;-webkit-box-pack:justify;-webkit-box-direction:reverse;-webkit-box-ordinal-group:3;-webkit-box-flex:2",
+   "html": "<!doctype html><div id=a style=\"-webkit-box-orient:vertical;-webkit-box-align:center;-webkit-box-pack:justify;-webkit-box-direction:reverse;-webkit-box-ordinal-group:3;-webkit-box-flex:2\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('-webkit-box-orient'),s.getPropertyValue('-webkit-box-align'),s.getPropertyValue('-webkit-box-pack'),s.getPropertyValue('-webkit-box-direction'),s.getPropertyValue('-webkit-box-ordinal-group'),s.getPropertyValue('-webkit-box-flex')].join(' | ')})()",
+   "chrome": "vertical | center | justify | reverse | 3 | 2"
+  },
+  {
+   "name": "sheet color:red",
+   "html": "<!doctype html><style>#a{color:red}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('-webkit-box-orient'),s.getPropertyValue('-webkit-box-align'),s.getPropertyValue('-webkit-box-pack'),s.getPropertyValue('-webkit-box-direction'),s.getPropertyValue('-webkit-box-ordinal-group'),s.getPropertyValue('-webkit-box-flex')].join(' | ')})()",
+   "chrome": "horizontal | stretch | start | normal | 1 | 0"
+  },
+  {
+   "name": "inline color:red",
+   "html": "<!doctype html><div id=a style=\"color:red\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('-webkit-box-orient'),s.getPropertyValue('-webkit-box-align'),s.getPropertyValue('-webkit-box-pack'),s.getPropertyValue('-webkit-box-direction'),s.getPropertyValue('-webkit-box-ordinal-group'),s.getPropertyValue('-webkit-box-flex')].join(' | ')})()",
+   "chrome": "horizontal | stretch | start | normal | 1 | 0"
+  },
+  {
+   "name": "sheet -webkit-box-ordinal-group:0;-webkit-box-pack:junk;-webkit-box-align:start",
+   "html": "<!doctype html><style>#a{-webkit-box-ordinal-group:0;-webkit-box-pack:junk;-webkit-box-align:start}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('-webkit-box-ordinal-group'),s.getPropertyValue('-webkit-box-pack'),s.getPropertyValue('-webkit-box-align')].join(' | ')})()",
+   "chrome": "1 | start | start"
+  },
+  {
+   "name": "inline -webkit-box-ordinal-group:0;-webkit-box-pack:junk;-webkit-box-align:start",
+   "html": "<!doctype html><div id=a style=\"-webkit-box-ordinal-group:0;-webkit-box-pack:junk;-webkit-box-align:start\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('-webkit-box-ordinal-group'),s.getPropertyValue('-webkit-box-pack'),s.getPropertyValue('-webkit-box-align')].join(' | ')})()",
+   "chrome": "1 | start | start"
+  },
+  {
+   "name": "sheet -moz-transform:scale(2);-webkit-hyphens:auto",
+   "html": "<!doctype html><style>#a{-moz-transform:scale(2);-webkit-hyphens:auto}</style><div id=a></div>",
+   "js": "(function(){var s=getComputedStyle(document.getElementById('a'));return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "none"
+  },
+  {
+   "name": "inline -moz-transform:scale(2);-webkit-hyphens:auto",
+   "html": "<!doctype html><div id=a style=\"-moz-transform:scale(2);-webkit-hyphens:auto\"></div>",
+   "js": "(function(){var e=document.getElementById('a'),s=getComputedStyle(e);return [s.getPropertyValue('transform')].join(' | ')})()",
+   "chrome": "none"
+  },
+  {
+   "name": "inline write by property",
+   "html": "<!doctype html><style>#z{-webkit-transform:scale(2);grid-gap:2px;-webkit-box-flex:1}</style><div id=a></div>",
+   "js": "(function(){var e=document.getElementById('a'),o=[];e.style.webkitTransform='scale(2)';o.push(e.style.cssText,e.style[0],e.style.transform,e.style.webkitTransform,e.style.getPropertyValue('-webkit-transform'),e.getAttribute('style'));return o.join(' | ')})()",
+   "chrome": "transform: scale(2); | transform | scale(2) | scale(2) | scale(2) | transform: scale(2);"
+  },
+  {
+   "name": "inline setProperty and remove",
+   "html": "<!doctype html><style>#z{-webkit-transform:scale(2);grid-gap:2px;-webkit-box-flex:1}</style><div id=a></div>",
+   "js": "(function(){var e=document.getElementById('a'),o=[];e.style.setProperty('-webkit-transform','scale(5)','important');o.push(e.style.cssText,e.style.getPropertyPriority('-webkit-transform'),e.style.removeProperty('-webkit-transform'),e.getAttribute('style'));return o.join(' | ')})()",
+   "chrome": "transform: scale(5) !important; | important | scale(5) | "
+  },
+  {
+   "name": "inline older grammar",
+   "html": "<!doctype html><style>#z{-webkit-transform:scale(2);grid-gap:2px;-webkit-box-flex:1}</style><div id=a></div>",
+   "js": "(function(){var e=document.getElementById('a'),o=[];e.style.webkitBorderRadius='10px 20px';o.push(e.style.borderRadius);e.style.cssText='-webkit-perspective: 500';o.push(e.style.cssText);e.style.setProperty('-webkit-background-size','10px');o.push(e.style.backgroundSize);return o.join(' | ')})()",
+   "chrome": "10px / 20px | perspective: 500px; | 10px 10px"
+  },
+  {
+   "name": "inline raw attribute stays",
+   "html": "<!doctype html><style>#z{-webkit-transform:scale(2);grid-gap:2px;-webkit-box-flex:1}</style><div id=a></div>",
+   "js": "(function(){var e=document.getElementById('a'),o=[];e.setAttribute('style','-webkit-transform: scale(2)');o.push(e.getAttribute('style'),e.style.cssText);return o.join(' | ')})()",
+   "chrome": "-webkit-transform: scale(2) | transform: scale(2);"
+  },
+  {
+   "name": "rule style",
+   "html": "<!doctype html><style>#z{-webkit-transform:scale(2);grid-gap:2px;-webkit-box-flex:1}</style><div id=a></div>",
+   "js": "(function(){var e=document.getElementById('a'),o=[];var r=document.styleSheets[0].cssRules[0];o.push(r.cssText,r.style.webkitTransform,r.style.getPropertyValue('-webkit-transform'));r.style.webkitTransform='scale(9)';o.push(r.cssText);r.style.removeProperty('-webkit-transform');o.push(r.cssText);return o.join(' | ')})()",
+   "chrome": "#z { transform: scale(2); gap: 2px; -webkit-box-flex: 1; } | scale(2) | scale(2) | #z { transform: scale(9); gap: 2px; -webkit-box-flex: 1; } | #z { gap: 2px; -webkit-box-flex: 1; }"
+  },
+  {
+   "name": "computed reads",
+   "html": "<!doctype html><style>#z{-webkit-transform:scale(2);grid-gap:2px;-webkit-box-flex:1}</style><div id=a></div>",
+   "js": "(function(){var e=document.getElementById('a'),o=[];e.style.webkitTransform='scale(2)';var s=getComputedStyle(e);o.push(s.webkitTransform,s.transform,Array.prototype.indexOf.call(s,'-webkit-transform'),Array.prototype.indexOf.call(s,'-webkit-filter'),s.webkitBoxFlex);return o.join(' | ')})()",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0) | matrix(2, 0, 0, 2, 0, 0) | -1 | -1 | 0"
+  },
+  {
+   "name": "supports -webkit-transform:scale(1)",
+   "html": "<!doctype html><style>#a{width:1px}@supports (-webkit-transform:scale(1)){#a{width:2px}}</style><div id=a></div>",
+   "js": "CSS.supports('(-webkit-transform:scale(1))')+' '+getComputedStyle(document.getElementById('a')).width",
+   "chrome": "true 2px"
+  },
+  {
+   "name": "supports -webkit-box-shadow:none",
+   "html": "<!doctype html><style>#a{width:1px}@supports (-webkit-box-shadow:none){#a{width:2px}}</style><div id=a></div>",
+   "js": "CSS.supports('(-webkit-box-shadow:none)')+' '+getComputedStyle(document.getElementById('a')).width",
+   "chrome": "true 2px"
+  },
+  {
+   "name": "supports grid-gap:1px",
+   "html": "<!doctype html><style>#a{width:1px}@supports (grid-gap:1px){#a{width:2px}}</style><div id=a></div>",
+   "js": "CSS.supports('(grid-gap:1px)')+' '+getComputedStyle(document.getElementById('a')).width",
+   "chrome": "true 2px"
+  },
+  {
+   "name": "supports -moz-transform:none",
+   "html": "<!doctype html><style>#a{width:1px}@supports (-moz-transform:none){#a{width:2px}}</style><div id=a></div>",
+   "js": "CSS.supports('(-moz-transform:none)')+' '+getComputedStyle(document.getElementById('a')).width",
+   "chrome": "false 1px"
+  },
+  {
+   "name": "keyframes",
+   "html": "<!doctype html><style>@-webkit-keyframes k{from{-webkit-transform:scale(1)}to{-webkit-transform:scale(3)}}#a{width:9px;height:9px;-webkit-animation:k 1s linear -500ms paused}</style><div id=a></div>",
+   "js": "getComputedStyle(document.getElementById('a')).transform",
+   "chrome": "matrix(2, 0, 0, 2, 0, 0)"
+  }
+ ]
+}
