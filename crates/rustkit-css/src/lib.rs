@@ -4677,6 +4677,10 @@ fn held(l: Length) -> Length {
 
 fn parse_length_unheld(value: &str) -> Option<Length> {
     let value = value.trim();
+    // Units, keywords and function names in any case: `10PX`.
+    if value.bytes().any(|b| b.is_ascii_uppercase()) {
+        return parse_length_unheld(&value.to_ascii_lowercase());
+    }
 
     if value == "auto" {
         return Some(Length::Auto);
