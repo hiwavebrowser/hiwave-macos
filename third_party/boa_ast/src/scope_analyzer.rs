@@ -4,8 +4,6 @@
 //! 1. Collecting bindings: This step collects all the bindings in the AST and fills the scopes with them.
 //! 2. Analyzing binding escapes: This step analyzes if the bindings escape their function scopes.
 
-#[cfg(feature = "annex-b")]
-use crate::operations::annex_b_function_declarations_names;
 use crate::{
     Declaration, Module, Script, StatementListItem, ToJsString,
     declaration::{Binding, ExportDeclaration, LexicalDeclaration, VariableList},
@@ -18,8 +16,8 @@ use crate::{
     },
     operations::{
         ContainsSymbol, LexicallyScopedDeclaration, VarScopedDeclaration, bound_names, contains,
-        lexically_declared_names, lexically_scoped_declarations, var_declared_names,
-        var_scoped_declarations,
+        hoisted_block_functions, lexically_declared_names, lexically_scoped_declarations,
+        var_declared_names, var_scoped_declarations,
     },
     property::PropertyName,
     scope::{FunctionScopes, IdentifierReference, Scope},
@@ -1973,13 +1971,16 @@ fn function_declaration_instantiation(
     let has_parameter_expressions = formals.has_expressions();
 
     // 9. Let varNames be the VarDeclaredNames of code.
-    let var_names = var_declared_names(body);
+    let mut var_names = var_declared_names(body);
 
     // 10. Let varDeclarations be the VarScopedDeclarations of code.
     let var_declarations = var_scoped_declarations(body);
 
     // 11. Let lexicalNames be the LexicallyDeclaredNames of code.
     let lexical_names = lexically_declared_names(body);
+
+    // HIWAVE PATCH (block-functions-by-declaration): found here, before `arguments` joins the parameters' names.
+    let block_functions = hoisted_block_functions(body, strict, &lexical_names, &parameter_names, &mut var_names);
 
     // 12. Let functionNames be a new empty List.
     let mut function_names = Vec::new();
@@ -2069,6 +2070,11 @@ fn function_declaration_instantiation(
         else {
             // i. Perform ! env.CreateMutableBinding("arguments", false).
             drop(env.create_mutable_binding(arguments.clone(), false));
+
+            // HIWAVE PATCH (block-functions-by-declaration): a block function of this name is written to the binding.
+            if block_functions.iter().any(|f| *f == Sym::ARGUMENTS) {
+                env.access_binding(&arguments, false);
+            }
         }
     }
 
@@ -2176,31 +2182,24 @@ fn function_declaration_instantiation(
 
     // 29. NOTE: Annex B.3.2.1 adds additional steps at this point.
     // 29. If strict is false, then
-    #[cfg(feature = "annex-b")]
-    if !strict {
-        // a. For each FunctionDeclaration f that is directly contained in the StatementList
-        //    of a Block, CaseClause, or DefaultClause, do
-        for f in annex_b_function_declarations_names(body) {
-            // i. Let F be StringValue of the BindingIdentifier of f.
-            // ii. If replacing the FunctionDeclaration f with a VariableStatement that has F
-            //     as a BindingIdentifier would not produce any Early Errors
-            //     for func and parameterNames does not contain F, then
-            if !lexical_names.contains(&f) && !parameter_names.contains(&f) {
-                // 1. NOTE: A var binding for F is only instantiated here if it is neither a
-                //    VarDeclaredName, the name of a formal parameter, or another FunctionDeclaration.
+    // a. For each FunctionDeclaration f that is directly contained in the StatementList
+    //    of a Block, CaseClause, or DefaultClause, do
+    //     i-ii. See `hoisted_block_functions`.
+    for f in block_functions {
+        let f = f.sym();
+        // 1. NOTE: A var binding for F is only instantiated here if it is neither a
+        //    VarDeclaredName, the name of a formal parameter, or another FunctionDeclaration.
 
-                // 2. If initializedBindings does not contain F and F is not "arguments", then
-                if !instantiated_var_names.contains(&f) && f != arguments {
-                    let f_string = f.to_js_string(interner);
+        // 2. If initializedBindings does not contain F and F is not "arguments", then
+        if !instantiated_var_names.contains(&f) {
+            let f_string = f.to_js_string(interner);
 
-                    // a. Perform ! varEnv.CreateMutableBinding(F, false).
-                    // b. Perform ! varEnv.InitializeBinding(F, undefined).
-                    drop(var_env.create_mutable_binding(f_string, false));
+            // a. Perform ! varEnv.CreateMutableBinding(F, false).
+            // b. Perform ! varEnv.InitializeBinding(F, undefined).
+            drop(var_env.create_mutable_binding(f_string, false));
 
-                    // c. Append F to instantiatedVarNames.
-                    instantiated_var_names.push(f);
-                }
-            }
+            // c. Append F to instantiatedVarNames.
+            instantiated_var_names.push(f);
         }
     }
 
@@ -2391,7 +2390,7 @@ pub(crate) fn eval_declaration_instantiation_scope(
     strict: bool,
     var_env: &Scope,
     lex_env: &Scope,
-    #[allow(unused_variables)] annex_b_function_names: &[Sym],
+    #[allow(unused_variables)] annex_b_function_names: &[Identifier],
     interner: &Interner,
 ) -> Result<EvalDeclarationBindings, String> {
     let mut result = EvalDeclarationBindings::default();
@@ -2507,7 +2506,7 @@ pub(crate) fn eval_declaration_instantiation_scope(
         //       in `eval_declaration_instantiation_context`, because it depends on the context.
         if !var_env.is_global() {
             for name in annex_b_function_names {
-                let f = name.to_js_string(interner);
+                let f = name.sym().to_js_string(interner);
                 // i. Let bindingExists be ! varEnv.HasBinding(F).
                 // ii. If bindingExists is false, then
                 if !var_env.has_binding(&f) {

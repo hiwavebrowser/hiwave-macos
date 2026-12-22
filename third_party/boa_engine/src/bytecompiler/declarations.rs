@@ -7,11 +7,12 @@ use crate::{
 use boa_ast::{
     Script,
     declaration::Binding,
+    expression::Identifier,
     function::{FormalParameterList, FunctionBody},
     operations::{
         LexicallyScopedDeclaration, VarScopedDeclaration, all_private_identifiers_valid,
-        bound_names, lexically_declared_names, lexically_scoped_declarations, var_declared_names,
-        var_scoped_declarations,
+        bound_names, hoisted_block_functions, lexically_declared_names,
+        lexically_scoped_declarations, var_declared_names, var_scoped_declarations,
     },
     scope::{FunctionScopes, Scope},
     scope_analyzer::EvalDeclarationBindings,
@@ -20,7 +21,7 @@ use boa_ast::{
 use boa_interner::{JStrRef, Sym};
 
 #[cfg(feature = "annex-b")]
-use boa_ast::operations::annex_b_function_declarations_names;
+use boa_ast::operations::annex_b_function_declarations;
 
 /// `GlobalDeclarationInstantiation ( script, env )`
 ///
@@ -35,7 +36,7 @@ use boa_ast::operations::annex_b_function_declarations_names;
 #[allow(clippy::unnecessary_wraps)]
 #[allow(clippy::ptr_arg)]
 pub(crate) fn global_declaration_instantiation_context(
-    _annex_b_function_names: &mut Vec<Sym>,
+    _annex_b_function_names: &mut Vec<Identifier>,
     _script: &Script,
     _env: &Scope,
     _context: &mut Context,
@@ -54,7 +55,7 @@ pub(crate) fn global_declaration_instantiation_context(
 /// [spec]: https://tc39.es/ecma262/#sec-globaldeclarationinstantiation
 #[cfg(feature = "annex-b")]
 pub(crate) fn global_declaration_instantiation_context(
-    annex_b_function_names: &mut Vec<Sym>,
+    annex_b_function_names: &mut Vec<Identifier>,
     script: &Script,
     env: &Scope,
     context: &mut Context,
@@ -139,7 +140,8 @@ pub(crate) fn global_declaration_instantiation_context(
         // i. Let declaredFunctionOrVarNames be the list-concatenation of declaredFunctionNames and declaredVarNames.
         // ii. For each FunctionDeclaration f that is directly contained in the StatementList of a Block, CaseClause,
         //     or DefaultClause Contained within script, do
-        for f in annex_b_function_declarations_names(script) {
+        for declaration in annex_b_function_declarations(script) {
+            let f = declaration.sym();
             // 1. Let F be StringValue of the BindingIdentifier of f.
             // 2. If replacing the FunctionDeclaration f with a VariableStatement that has F as a BindingIdentifier
             //    would not produce any Early Errors for script, then
@@ -171,7 +173,7 @@ pub(crate) fn global_declaration_instantiation_context(
                         //     iii. Let fobj be ! benv.GetBindingValue(F, false).
                         //     iv. Perform ? genv.SetMutableBinding(F, fobj, false).
                         //     v. Return unused.
-                        annex_b_function_names.push(f);
+                        annex_b_function_names.push(declaration);
                     }
                 }
             }
@@ -198,7 +200,7 @@ pub(crate) fn global_declaration_instantiation_context(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-evaldeclarationinstantiation
 pub(crate) fn prepare_eval_declaration_instantiation(
-    #[allow(unused, clippy::ptr_arg)] annex_b_function_names: &mut Vec<Sym>,
+    #[allow(unused, clippy::ptr_arg)] annex_b_function_names: &mut Vec<Identifier>,
     body: &Script,
     #[allow(unused)] strict: bool,
     #[allow(unused)] var_env: &Scope,
@@ -279,7 +281,8 @@ pub(crate) fn prepare_eval_declaration_instantiation(
         // a. Let declaredFunctionOrVarNames be the list-concatenation of declaredFunctionNames and declaredVarNames.
         // b. For each FunctionDeclaration f that is directly contained in the StatementList
         //    of a Block, CaseClause, or DefaultClause Contained within body, do
-        for f in annex_b_function_declarations_names(body) {
+        for declaration in annex_b_function_declarations(body) {
+            let f = declaration.sym();
             // i. Let F be StringValue of the BindingIdentifier of f.
             // ii. If replacing the FunctionDeclaration f with a VariableStatement that has F
             //     as a BindingIdentifier would not produce any Early Errors for body, then
@@ -354,7 +357,7 @@ pub(crate) fn prepare_eval_declaration_instantiation(
                     //     iii. Let fobj be ! benv.GetBindingValue(F, false).
                     //     iv. Perform ? genv.SetMutableBinding(F, fobj, false).
                     //     v. Return unused.
-                    annex_b_function_names.push(f);
+                    annex_b_function_names.push(declaration);
                 }
             }
         }
@@ -926,13 +929,17 @@ impl ByteCompiler<'_> {
         let has_parameter_expressions = formals.has_expressions();
 
         // 9. Let varNames be the VarDeclaredNames of code.
-        let var_names = var_declared_names(body);
+        let mut var_names = var_declared_names(body);
 
         // 10. Let varDeclarations be the VarScopedDeclarations of code.
         let var_declarations = var_scoped_declarations(body);
 
         // 11. Let lexicalNames be the LexicallyDeclaredNames of code.
         let lexical_names = lexically_declared_names(body);
+
+        // HIWAVE PATCH (block-functions-by-declaration): found here, before `arguments` joins the parameters' names.
+        let block_functions =
+            hoisted_block_functions(body, strict, &lexical_names, &parameter_names, &mut var_names);
 
         // 12. Let functionNames be a new empty List.
         let mut function_names = Vec::new();
@@ -1194,49 +1201,42 @@ impl ByteCompiler<'_> {
 
         // 29. NOTE: Annex B.3.2.1 adds additional steps at this point.
         // 29. If strict is false, then
-        #[cfg(feature = "annex-b")]
-        if !strict {
-            // a. For each FunctionDeclaration f that is directly contained in the StatementList
-            //    of a Block, CaseClause, or DefaultClause, do
-            for f in annex_b_function_declarations_names(body) {
-                // i. Let F be StringValue of the BindingIdentifier of f.
-                // ii. If replacing the FunctionDeclaration f with a VariableStatement that has F
-                //     as a BindingIdentifier would not produce any Early Errors
-                //     for func and parameterNames does not contain F, then
-                if !lexical_names.contains(&f) && !parameter_names.contains(&f) {
-                    // 1. NOTE: A var binding for F is only instantiated here if it is neither a
-                    //    VarDeclaredName, the name of a formal parameter, or another FunctionDeclaration.
+        // a. For each FunctionDeclaration f that is directly contained in the StatementList
+        //    of a Block, CaseClause, or DefaultClause, do
+        //     i-ii. See `hoisted_block_functions`.
+        for declaration in block_functions {
+            let f = declaration.sym();
+            // 1. NOTE: A var binding for F is only instantiated here if it is neither a
+            //    VarDeclaredName, the name of a formal parameter, or another FunctionDeclaration.
 
-                    // 2. If initializedBindings does not contain F and F is not "arguments", then
-                    if !instantiated_var_names.contains(&f) && f != arguments {
-                        let f_string = f.to_js_string(self.interner());
+            // 2. If initializedBindings does not contain F and F is not "arguments", then
+            if !instantiated_var_names.contains(&f) {
+                let f_string = f.to_js_string(self.interner());
 
-                        // a. Perform ! varEnv.CreateMutableBinding(F, false).
-                        // b. Perform ! varEnv.InitializeBinding(F, undefined).
-                        let binding = variable_scope
-                            .get_binding_reference(&f_string)
-                            .expect("binding must exist");
-                        let index = self.insert_binding(binding);
-                        self.emit_binding_access(
-                            BindingAccessOpcode::DefInitVar,
-                            &index,
-                            &CallFrame::undefined_register(),
-                        );
+                // a. Perform ! varEnv.CreateMutableBinding(F, false).
+                // b. Perform ! varEnv.InitializeBinding(F, undefined).
+                let binding = variable_scope
+                    .get_binding_reference(&f_string)
+                    .expect("binding must exist");
+                let index = self.insert_binding(binding);
+                self.emit_binding_access(
+                    BindingAccessOpcode::DefInitVar,
+                    &index,
+                    &CallFrame::undefined_register(),
+                );
 
-                        // c. Append F to instantiatedVarNames.
-                        instantiated_var_names.push(f);
-                    }
-
-                    // 3. When the FunctionDeclaration f is evaluated, perform the following steps
-                    //    in place of the FunctionDeclaration Evaluation algorithm provided in 15.2.6:
-                    //     a. Let fenv be the running execution context's VariableEnvironment.
-                    //     b. Let benv be the running execution context's LexicalEnvironment.
-                    //     c. Let fobj be ! benv.GetBindingValue(F, false).
-                    //     d. Perform ! fenv.SetMutableBinding(F, fobj, false).
-                    //     e. Return unused.
-                    self.annex_b_function_names.push(f);
-                }
+                // c. Append F to instantiatedVarNames.
+                instantiated_var_names.push(f);
             }
+
+            // 3. When the FunctionDeclaration f is evaluated, perform the following steps
+            //    in place of the FunctionDeclaration Evaluation algorithm provided in 15.2.6:
+            //     a. Let fenv be the running execution context's VariableEnvironment.
+            //     b. Let benv be the running execution context's LexicalEnvironment.
+            //     c. Let fobj be ! benv.GetBindingValue(F, false).
+            //     d. Perform ! fenv.SetMutableBinding(F, fobj, false).
+            //     e. Return unused.
+            self.annex_b_function_names.push(declaration);
         }
 
         // 30-31

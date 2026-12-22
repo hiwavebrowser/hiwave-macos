@@ -578,7 +578,7 @@ pub struct ByteCompiler<'ctx> {
     pub(crate) global_vars: Vec<u32>,
 
     #[cfg(feature = "annex-b")]
-    pub(crate) annex_b_function_names: Vec<Sym>,
+    pub(crate) annex_b_function_names: Vec<Identifier>,
 }
 
 pub(crate) enum BindingKind {
@@ -2800,7 +2800,8 @@ impl<'ctx> ByteCompiler<'ctx> {
             #[cfg(feature = "annex-b")]
             Declaration::FunctionDeclaration(function) if block => {
                 let name = function.name();
-                if self.annex_b_function_names.contains(&name.sym()) {
+                // HIWAVE PATCH (block-functions-by-declaration): this one, not another of its name.
+                if self.annex_b_function_names.contains(&name) {
                     let name = name.to_js_string(self.interner());
                     let binding = self.lexical_scope.get_identifier_reference(name.clone());
                     let index = self.get_binding(&binding);

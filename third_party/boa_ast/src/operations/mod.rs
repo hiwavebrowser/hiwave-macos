@@ -2363,31 +2363,59 @@ impl<'ast> Visitor<'ast> for TopLevelVarScopedDeclarationsVisitor<'_> {
 /// [spec0]: https://tc39.es/ecma262/#sec-web-compat-functiondeclarationinstantiation
 /// [spec1]: https://tc39.es/ecma262/#sec-web-compat-globaldeclarationinstantiation
 /// [spec2]: https://tc39.es/ecma262/#sec-web-compat-evaldeclarationinstantiation
+///
+/// HIWAVE PATCH (block-functions-by-declaration): each declaration, by the identifier in it, whose span tells two of the
+/// same name apart. Upstream returned the names, so a function that an enclosing `let` keeps in its block was hoisted
+/// when another of its name was.
 #[must_use]
-pub fn annex_b_function_declarations_names<'a, N>(node: &'a N) -> Vec<Sym>
+pub fn annex_b_function_declarations<'a, N>(node: &'a N) -> Vec<Identifier>
 where
     &'a N: Into<NodeRef<'a>>,
 {
     let mut declarations = Vec::new();
-    let _ = AnnexBFunctionDeclarationNamesVisitor(&mut declarations).visit(node.into());
+    let _ = AnnexBFunctionDeclarationsVisitor(&mut declarations).visit(node.into());
     declarations
 }
 
-/// The [`Visitor`] used for [`annex_b_function_declarations_names`].
-#[derive(Debug)]
-struct AnnexBFunctionDeclarationNamesVisitor<'a>(&'a mut Vec<Sym>);
+/// HIWAVE PATCH (block-functions-by-declaration): the block functions of a function that are also `var`s of it, steps
+/// 29.a.i-ii of `FunctionDeclarationInstantiation`. The scope analysis and the compiler both ask here.
+///
+/// `arguments` becomes one of `var_names`: as in V8, `{ function arguments() {} }` acts as if `var arguments` stood
+/// beside it, so before the block runs `arguments` is still the object. `parameter_names` must not have it yet.
+#[must_use]
+pub fn hoisted_block_functions(
+    body: &FunctionBody,
+    strict: bool,
+    lexical_names: &[Sym],
+    parameter_names: &[Sym],
+    var_names: &mut FxHashSet<Sym>,
+) -> Vec<Identifier> {
+    if strict || !cfg!(feature = "annex-b") {
+        return Vec::new();
+    }
+    let mut functions = annex_b_function_declarations(body);
+    functions.retain(|f| !lexical_names.contains(&f.sym()) && !parameter_names.contains(&f.sym()));
+    if functions.iter().any(|f| f.sym() == Sym::ARGUMENTS) {
+        var_names.insert(Sym::ARGUMENTS);
+    }
+    functions
+}
 
-impl AnnexBFunctionDeclarationNamesVisitor<'_> {
+/// The [`Visitor`] used for [`annex_b_function_declarations`].
+#[derive(Debug)]
+struct AnnexBFunctionDeclarationsVisitor<'a>(&'a mut Vec<Identifier>);
+
+impl AnnexBFunctionDeclarationsVisitor<'_> {
     /// HIWAVE PATCH (block-function-hoisting): drops the names found since `start` that a scope around them declares.
     /// Upstream dropped them from the whole list, so `let t` in one block undid the hoisting of `function t` in an
     /// earlier one.
     fn shadow(&mut self, start: usize, declared: impl Fn(Sym) -> bool) {
         let inside = self.0.split_off(start);
-        self.0.extend(inside.into_iter().filter(|name| !declared(*name)));
+        self.0.extend(inside.into_iter().filter(|name| !declared(name.sym())));
     }
 }
 
-impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
+impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationsVisitor<'_> {
     type BreakTy = Infallible;
 
     fn visit_statement_list_item(
@@ -2425,7 +2453,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
                 && let Declaration::FunctionDeclaration(function) = &**declaration
             {
                 let name = function.name();
-                self.0.push(name.sym());
+                self.0.push(name);
             }
         }
 
@@ -2445,7 +2473,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
                     && let Declaration::FunctionDeclaration(function) = &**declaration
                 {
                     let name = function.name();
-                    self.0.push(name.sym());
+                    self.0.push(name);
                 }
             }
         }
@@ -2456,7 +2484,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
                     && let Declaration::FunctionDeclaration(function) = declaration.as_ref()
                 {
                     let name = function.name();
-                    self.0.push(name.sym());
+                    self.0.push(name);
                 }
             }
         }
