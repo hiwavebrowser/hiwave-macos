@@ -24,6 +24,18 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// Database files open at once, process-wide.
 pub const MAX_OPEN_FILES: usize = 32;
+/// Database files one top-level site may hold open, so one page cannot take every file.
+pub const MAX_FILES_PER_SITE: usize = 8;
+/// How long a transaction or an open may wait for a file before it fails.
+pub const WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Bytes a top-level site may keep in IndexedDB (the plan's cap; Chrome's per-site share of
+/// free disk is larger on a big disk).
+pub const QUOTA_BYTES: u64 = 1 << 30;
+/// The largest value one `put` may store, and the largest request.
+pub const MAX_VALUE_BYTES: usize = 128 << 20;
+pub const MAX_REQUEST_BYTES: usize = MAX_VALUE_BYTES + (1 << 20);
+/// Databases one partition may have.
+pub const MAX_DATABASES: usize = 256;
 
 type DbKey = (String, String);
 
@@ -47,7 +59,10 @@ struct Txn {
     db: DbKey,
     conn: u64,
     mode: Mode,
+    /// Store names it may touch (all, for a versionchange transaction).
+    scope: BTreeSet<String>,
     started: bool,
+    waiting_since: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -59,6 +74,21 @@ struct Host {
     txns: HashMap<u64, Txn>,
     next: u64,
     tick: u64,
+    /// Databases waiting for a file under the process-wide cap, first come first served, each
+    /// with when it last asked (a waiter that stops asking is dropped).
+    waiters: Vec<(DbKey, std::time::Instant)>,
+    /// When each realm's open of a database started waiting.
+    open_waits: HashMap<(u64, DbKey), std::time::Instant>,
+    /// Transactions that failed to start, with the error their next `start` answers.
+    failed: HashMap<u64, Value>,
+    /// Tests: a smaller quota and wait limit.
+    quota_override: Option<u64>,
+    wait_override: Option<std::time::Duration>,
+}
+
+/// The top-level site of a partition ("<top site> <origin>").
+fn site_of(partition: &str) -> &str {
+    partition.split(' ').next().unwrap_or(partition)
 }
 
 fn host() -> MutexGuard<'static, Host> {
@@ -90,7 +120,11 @@ impl Realm {
 
     /// One request from this realm's page, in `partition`.
     pub fn call(&self, partition: &str, op: &str, args: &str) -> String {
-        // serde_json stops at 128 levels: a deeper key is refused here, before any recursion.
+        if args.len() > MAX_REQUEST_BYTES {
+            return err("QuotaExceededError", "The request is too large.").to_string();
+        }
+        // serde_json stops at 128 levels: a deeper key is refused here, before any recursion
+        // (stricter than Chrome's 2000).
         let Ok(args) = serde_json::from_str::<Value>(args) else {
             return err("DataError", "The request nests too deeply.").to_string();
         };
@@ -385,19 +419,44 @@ impl Host {
             return Ok(true);
         }
         let Some(path) = entry.path.clone() else { return Err("the in-memory database is gone".into()) };
-        let open_files = self.dbs.values().filter(|d| d.path.is_some() && d.db.is_some()).count();
-        if open_files >= MAX_OPEN_FILES {
-            let busy: BTreeSet<&DbKey> = self.txns.values().filter(|t| t.started).map(|t| &t.db).collect();
-            let victim = self
-                .dbs
-                .iter()
-                .filter(|(k, d)| d.path.is_some() && d.db.is_some() && !busy.contains(k))
+        let site = site_of(&key.0).to_string();
+        let open_file = |_: &DbKey, d: &Db| d.path.is_some() && d.db.is_some();
+        let busy: BTreeSet<DbKey> = self.txns.values().filter(|t| t.started).map(|t| t.db.clone()).collect();
+        let idle_victim = |dbs: &HashMap<DbKey, Db>, same_site: bool| {
+            dbs.iter()
+                .filter(|(k, d)| open_file(k, d) && !busy.contains(*k) && (!same_site || site_of(&k.0) == site))
                 .min_by_key(|(_, d)| d.last_used)
-                .map(|(k, _)| k.clone());
-            let Some(victim) = victim else { return Ok(false) };
-            if let Some(d) = self.dbs.get_mut(&victim).and_then(|d| d.db.take()) {
-                d.checkpoint();
+                .map(|(k, _)| k.clone())
+        };
+        let site_files = self.dbs.iter().filter(|(k, d)| open_file(k, d) && site_of(&k.0) == site).count();
+        let victim = if site_files >= MAX_FILES_PER_SITE {
+            // The site's own share is used up: only its own idle file can make room.
+            match idle_victim(&self.dbs, true) {
+                Some(v) => Some(v),
+                None => return Ok(false),
             }
+        } else if self.dbs.iter().filter(|(k, d)| open_file(k, d)).count() >= MAX_OPEN_FILES {
+            // Process-wide cap: first come, first served among the databases waiting for a file.
+            let now = std::time::Instant::now();
+            self.waiters.retain(|(_, asked)| now.duration_since(*asked) < std::time::Duration::from_secs(1));
+            match self.waiters.iter_mut().find(|(k, _)| k == key) {
+                Some(w) => w.1 = now,
+                None => self.waiters.push((key.clone(), now)),
+            }
+            if self.waiters.first().map(|(k, _)| k) != Some(key) {
+                return Ok(false);
+            }
+            match idle_victim(&self.dbs, false) {
+                Some(v) => Some(v),
+                None => return Ok(false),
+            }
+        } else {
+            None
+        };
+        self.waiters.retain(|(k, _)| k != key);
+        if let Some(victim) = victim {
+            // Dropping it checkpoints and closes the file.
+            drop(self.dbs.get_mut(&victim).and_then(|d| d.db.take()));
         }
         // A damaged file, or one from a newer build: this database lives in memory for this run
         // and the file is left as it is (as SITE-STORAGE does for localStorage).
@@ -415,14 +474,22 @@ impl Host {
         Ok(true)
     }
 
-    fn entry(&mut self, key: &DbKey) -> Result<(), String> {
+    fn entry(&mut self, key: &DbKey) -> Result<(), Value> {
         if self.dbs.contains_key(key) {
             return Ok(());
         }
-        let path = self.file_of(key, true)?;
+        let unknown = |e: String| err("UnknownError", &e);
+        if self.file_of(key, false).map_err(unknown)?.is_none() {
+            let on_disk = self.catalog_files().map_err(unknown)?.iter().filter(|((p, _), _)| *p == key.0).count();
+            let in_memory = self.dbs.keys().filter(|(p, _)| *p == key.0).count();
+            if on_disk.max(in_memory) >= MAX_DATABASES {
+                return Err(err("QuotaExceededError", "This site has too many databases."));
+            }
+        }
+        let path = self.file_of(key, true).map_err(unknown)?;
         let db = match path {
             Some(_) => None,
-            None => Some(Database::open_in_memory().map_err(|e| e.to_string())?),
+            None => Some(Database::open_in_memory().map_err(|e| err("UnknownError", &e.to_string()))?),
         };
         self.dbs.insert(key.clone(), Db { path, db, sched: Scheduler::default(), conns: BTreeSet::new(), last_used: 0, doomed: false });
         Ok(())
@@ -436,11 +503,20 @@ impl Host {
         let key: DbKey = (partition.to_string(), text(args, "name").to_string());
         let requested = args.get("version").and_then(Value::as_f64);
         if let Err(e) = self.entry(&key) {
-            return err("UnknownError", &e);
+            return e;
         }
         match self.ensure_open(&key) {
-            Ok(true) => {}
-            Ok(false) => return json!({ "wait": true }),
+            Ok(true) => {
+                self.open_waits.remove(&(realm, key.clone()));
+            }
+            Ok(false) => {
+                let since = *self.open_waits.entry((realm, key.clone())).or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= self.wait_limit() {
+                    self.open_waits.remove(&(realm, key.clone()));
+                    return err("UnknownError", "Too many databases are open.");
+                }
+                return json!({ "wait": true });
+            }
             Err(e) => return err("UnknownError", &e),
         }
         let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
@@ -475,7 +551,7 @@ impl Host {
         let conn = self.next_id();
         let txn = self.next_id();
         self.conns.insert(conn, Conn { db: key.clone(), realm });
-        self.txns.insert(txn, Txn { db: key.clone(), conn, mode: Mode::VersionChange, started: true });
+        self.txns.insert(txn, Txn { db: key.clone(), conn, mode: Mode::VersionChange, scope: BTreeSet::new(), started: true, waiting_since: None });
         let begun = {
             let d = self.dbs.get_mut(&key).expect("entry");
             d.conns.insert(conn);
@@ -641,7 +717,7 @@ impl Host {
             .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
             .unwrap_or_default();
         let txn = self.next_id();
-        self.txns.insert(txn, Txn { db: key.clone(), conn, mode, started: false });
+        self.txns.insert(txn, Txn { db: key.clone(), conn, mode, scope: scope.iter().cloned().collect(), started: false, waiting_since: None });
         if let Some(d) = self.dbs.get_mut(&key) {
             d.sched.add(txn, mode, scope);
         }
@@ -654,9 +730,21 @@ impl Host {
         if self.txns[&txn].started {
             return json!({ "running": true });
         }
+        if let Some(answer) = self.failed.remove(&txn) {
+            return answer;
+        }
+        let limit = self.wait_limit();
         match self.ensure_open(&key) {
             Ok(true) => {}
-            Ok(false) => return json!({ "running": false }),
+            Ok(false) => {
+                let t = self.txns.get_mut(&txn).expect("checked");
+                let since = *t.waiting_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= limit {
+                    self.fail(txn);
+                    return err("UnknownError", "Too many databases are open.");
+                }
+                return json!({ "running": false });
+            }
             Err(e) => return err("UnknownError", &e),
         }
         let ready = match self.dbs.get_mut(&key) {
@@ -667,14 +755,61 @@ impl Host {
             let write = matches!(self.txns.get(&id).map(|t| t.mode), Some(Mode::ReadWrite));
             if write {
                 if let Some(Err(e)) = self.db(&key).map(|db| db.begin()) {
+                    // Never run a writer on auto-commit: it fails, and its turn passes on.
                     tracing::warn!(error = %e, "IndexedDB transaction could not start");
+                    self.fail(id);
+                    self.failed.insert(id, storage_err(e));
+                    continue;
                 }
             }
             if let Some(t) = self.txns.get_mut(&id) {
                 t.started = true;
             }
         }
+        if let Some(answer) = self.failed.remove(&txn) {
+            return answer;
+        }
         json!({ "running": self.txns.get(&txn).is_some_and(|t| t.started) })
+    }
+
+    fn wait_limit(&self) -> std::time::Duration {
+        self.wait_override.unwrap_or(WAIT_LIMIT)
+    }
+
+    /// Drop a transaction that never ran (its BEGIN failed, or it waited too long).
+    fn fail(&mut self, txn: u64) {
+        if let Some(t) = self.txns.remove(&txn) {
+            if let Some(d) = self.dbs.get_mut(&t.db) {
+                d.sched.finish(txn);
+            }
+        }
+    }
+
+    /// What a top-level site keeps: its open databases' pages and its closed files.
+    fn usage(&self, site: &str) -> u64 {
+        let mut total = 0;
+        for ((p, name), path) in self.catalog_files().unwrap_or_default() {
+            if site_of(&p) != site {
+                continue;
+            }
+            match self.dbs.get(&(p.clone(), name)).and_then(|d| d.db.as_ref()) {
+                Some(db) => total += db.size_bytes(),
+                None => {
+                    let len = |suffix: &str| {
+                        let mut f = path.as_os_str().to_owned();
+                        f.push(suffix);
+                        std::fs::metadata(std::path::PathBuf::from(f)).map_or(0, |m| m.len())
+                    };
+                    total += len("") + len("-wal");
+                }
+            }
+        }
+        for ((p, _), d) in &self.dbs {
+            if d.path.is_none() && site_of(p) == site {
+                total += d.db.as_ref().map_or(0, Database::size_bytes);
+            }
+        }
+        total
     }
 
     fn finish(&mut self, txn: u64, commit: bool) -> Value {
@@ -712,9 +847,50 @@ impl Host {
             return err("TransactionInactiveError", "The transaction has not started.");
         }
         let key = t.db.clone();
+        let (mode, scope) = (t.mode, t.scope.clone());
+        let quota = self.quota_override.unwrap_or(QUOTA_BYTES);
+        let used = if op == "put" { self.usage(site_of(&key.0)) } else { 0 };
         let Some(db) = self.db(&key) else { return err("UnknownError", "the database is not open") };
         let store = int(args, "store");
         let index = int(args, "index");
+        // The page's bindings are not trusted: mode and scope are checked here.
+        const SCHEMA: &[&str] = &["createStore", "deleteStore", "renameStore", "createIndex", "deleteIndex", "renameIndex", "addIndexEntries"];
+        const WRITES: &[&str] = &["put", "delete", "clear", "nextKey"];
+        const INDEX_OPS: &[&str] = &["iget", "igetAll", "icount", "istep", "deleteIndex", "renameIndex", "addIndexEntries"];
+        if SCHEMA.contains(&op) && mode != Mode::VersionChange {
+            return err("InvalidStateError", "Not in a version change transaction.");
+        }
+        if WRITES.contains(&op) && mode == Mode::ReadOnly {
+            return err("ReadOnlyError", "The transaction is read-only.");
+        }
+        if op != "createStore" {
+            let owner = match db.stores() {
+                Err(e) => return storage_err(e),
+                Ok(stores) => {
+                    if INDEX_OPS.contains(&op) {
+                        stores.into_iter().find(|s| db.indexes(s.id).map(|ix| ix.iter().any(|i| i.id == index)).unwrap_or(false))
+                    } else {
+                        stores.into_iter().find(|s| s.id == store)
+                    }
+                }
+            };
+            match owner {
+                None => return err("NotFoundError", "The object store or index was not found."),
+                Some(s) if mode != Mode::VersionChange && !scope.contains(&s.name) => {
+                    return err("NotFoundError", "The object store is not in the transaction's scope.");
+                }
+                Some(_) => {}
+            }
+        }
+        if op == "put" {
+            let len = text(args, "value").len();
+            if len > MAX_VALUE_BYTES {
+                return err("QuotaExceededError", "The value is too large.");
+            }
+            if used + len as u64 > quota {
+                return err("QuotaExceededError", "The site's storage quota is used up.");
+            }
+        }
         let Some(range) = range_from(args.get("range").unwrap_or(&Value::Null)) else {
             return err("DataError", "bad range");
         };
@@ -855,7 +1031,11 @@ mod tests {
     use super::*;
 
     fn call(realm: &Realm, op: &str, args: Value) -> Value {
-        serde_json::from_str(&realm.call("p", op, &args.to_string())).unwrap()
+        call_in(realm, "p", op, args)
+    }
+
+    fn call_in(realm: &Realm, partition: &str, op: &str, args: Value) -> Value {
+        serde_json::from_str(&realm.call(partition, op, &args.to_string())).unwrap()
     }
 
     #[test]
@@ -889,8 +1069,49 @@ mod tests {
         let (conn, txn) = (opened["conn"].as_u64().unwrap(), opened["txn"].as_u64().unwrap());
         assert_eq!(opened["old"], json!(0));
         let store = call(&realm, "createStore", json!({ "txn": txn, "name": "s" }))["id"].as_i64().unwrap();
+        let other = call(&realm, "createStore", json!({ "txn": txn, "name": "o" }))["id"].as_i64().unwrap();
         call(&realm, "put", json!({ "txn": txn, "store": store, "key": ["n", "1"], "value": "v" }));
         assert_eq!(call(&realm, "commit", json!({ "txn": txn })), json!({}));
+
+        // The host enforces mode and scope whatever the bindings send.
+        let ro = call(&realm, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        call(&realm, "start", json!({ "txn": ro }));
+        let one = json!({ "l": ["n", "1"], "u": ["n", "1"] });
+        assert_eq!(call(&realm, "put", json!({ "txn": ro, "store": store, "key": ["n", "2"], "value": "x" }))["e"], json!("ReadOnlyError"));
+        assert_eq!(call(&realm, "clear", json!({ "txn": ro, "store": store }))["e"], json!("ReadOnlyError"));
+        assert_eq!(call(&realm, "createStore", json!({ "txn": ro, "name": "z" }))["e"], json!("InvalidStateError"));
+        assert_eq!(call(&realm, "get", json!({ "txn": ro, "store": other, "range": one }))["e"], json!("NotFoundError"));
+        call(&realm, "commit", json!({ "txn": ro }));
+        let rw = call(&realm, "txn", json!({ "conn": conn, "mode": "readwrite", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        assert_eq!(call(&realm, "start", json!({ "txn": rw }))["running"], json!(true));
+        assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": other, "key": ["n", "2"], "value": "x" }))["e"], json!("NotFoundError"));
+        assert_eq!(call(&realm, "deleteStore", json!({ "txn": rw, "store": store }))["e"], json!("InvalidStateError"));
+        assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "2"], "value": "x" })), json!({}));
+
+        // Quota: a put past the site's bytes, or a value past the limit, is refused.
+        let used = host().usage("p");
+        host().quota_override = Some(used + 5000);
+        assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "3"], "value": "y".repeat(1000) })), json!({}));
+        let big = call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "4"], "value": "y".repeat(20_000) }));
+        assert_eq!(big["e"], json!("QuotaExceededError"));
+        host().quota_override = None;
+        call(&realm, "commit", json!({ "txn": rw }));
+
+        // A writer whose BEGIN fails does not run on auto-commit: it fails.
+        let key: DbKey = ("p".into(), "a".into());
+        host().dbs[&key].db.as_ref().unwrap().begin().unwrap();
+        let rw = call(&realm, "txn", json!({ "conn": conn, "mode": "readwrite", "scope": ["s"] }))["txn"].as_u64().unwrap();
+        assert!(call(&realm, "start", json!({ "txn": rw }))["e"].is_string());
+        assert_eq!(call(&realm, "put", json!({ "txn": rw, "store": store, "key": ["n", "5"], "value": "x" }))["e"], json!("TransactionInactiveError"));
+        host().dbs[&key].db.as_ref().unwrap().rollback().unwrap();
+
+        // A partition may have at most MAX_DATABASES databases.
+        for i in 0..MAX_DATABASES {
+            let opened = call_in(&realm, "m", "open", json!({ "name": format!("m{i}"), "version": 1 }));
+            call_in(&realm, "m", "commit", json!({ "txn": opened["txn"] }));
+            call_in(&realm, "m", "close", json!({ "conn": opened["conn"] }));
+        }
+        assert_eq!(call_in(&realm, "m", "open", json!({ "name": "one-more", "version": 1 }))["e"], json!("QuotaExceededError"));
         let t = call(&realm, "txn", json!({ "conn": conn, "mode": "readonly", "scope": ["s"] }))["txn"].as_u64().unwrap();
         assert_eq!(call(&realm, "start", json!({ "txn": t }))["running"], json!(true));
         assert_eq!(call(&realm, "get", json!({ "txn": t, "store": store, "range": { "l": ["n", "1"], "u": ["n", "1"] } }))["v"], json!("v"));
@@ -911,7 +1132,7 @@ mod tests {
             conns.push(opened["conn"].as_u64().unwrap());
         }
         let open_files = host().dbs.values().filter(|d| d.db.is_some()).count();
-        assert!(open_files <= MAX_OPEN_FILES, "{open_files} files open");
+        assert!(open_files <= MAX_FILES_PER_SITE, "one site holds {open_files} files");
         // An evicted database opens again for its next transaction.
         let t = call(&realm, "txn", json!({ "conn": conns[0], "mode": "readonly", "scope": [] }))["txn"].as_u64().unwrap();
         assert_eq!(call(&realm, "start", json!({ "txn": t }))["running"], json!(true));
@@ -924,8 +1145,8 @@ mod tests {
         }
         assert_eq!(call(&realm, "databases", json!({}))["list"].as_array().unwrap().len(), MAX_OPEN_FILES + 4);
 
-        // Every file busy: the next transaction waits, then runs once one finishes.
-        let busy: Vec<u64> = conns[..MAX_OPEN_FILES]
+        // The site's share busy: its next transaction waits, while another site still gets files.
+        let busy: Vec<u64> = conns[..MAX_FILES_PER_SITE]
             .iter()
             .map(|c| {
                 let t = call(&realm, "txn", json!({ "conn": c, "mode": "readwrite", "scope": [] }))["txn"].as_u64().unwrap();
@@ -933,10 +1154,19 @@ mod tests {
                 t
             })
             .collect();
-        let late = call(&realm, "txn", json!({ "conn": conns[MAX_OPEN_FILES + 1], "mode": "readonly", "scope": [] }))["txn"].as_u64().unwrap();
+        let late = call(&realm, "txn", json!({ "conn": conns[MAX_FILES_PER_SITE], "mode": "readonly", "scope": [] }))["txn"].as_u64().unwrap();
         assert_eq!(call(&realm, "start", json!({ "txn": late }))["running"], json!(false));
+        let q = "https://q.test https://q.test";
+        let opened = call_in(&realm, q, "open", json!({ "name": "q", "version": 1 }));
+        assert!(opened["txn"].is_u64(), "another site is not starved: {opened}");
+        call_in(&realm, q, "commit", json!({ "txn": opened["txn"] }));
         call(&realm, "commit", json!({ "txn": busy[0] }));
         assert_eq!(call(&realm, "start", json!({ "txn": late }))["running"], json!(true));
+        // A waiter fails after the bound instead of waiting forever.
+        host().wait_override = Some(std::time::Duration::ZERO);
+        let starved = call(&realm, "txn", json!({ "conn": conns[MAX_FILES_PER_SITE + 1], "mode": "readonly", "scope": [] }))["txn"].as_u64().unwrap();
+        assert_eq!(call(&realm, "start", json!({ "txn": starved }))["e"], json!("UnknownError"));
+        host().wait_override = None;
         for t in busy.iter().skip(1).chain([&late]) {
             call(&realm, "commit", json!({ "txn": t }));
         }
