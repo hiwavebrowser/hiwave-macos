@@ -6,8 +6,6 @@
 //! reqwest and its transitive dependencies. TLS is rustls with a
 //! browser-typical client profile (ALPN h2+http/1.1 advertised, negotiated
 //! http/1.1 fallback) — the network-lane change measured in exchange #276.
-//! The previous native-tls stack remains available for one release behind
-//! the `native-tls` feature as a rollback path (Atlas #535).
 
 use std::io::{self, Write};
 use std::time::Duration;
@@ -81,6 +79,10 @@ pub struct RedirectHooks {
     pub referer: Option<RefererRule>,
     pub check: Option<HopCheck>,
     pub cookies: Option<CookieRule>,
+    /// The request is in cors mode (a script's fetch or XHR): a POST that a 301/302/303 turns into a GET keeps
+    /// an Origin other than the URL it was posted to. A navigation (a form POST) or a no-cors request sends
+    /// none on the GET (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
+    pub cors: bool,
 }
 
 pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
@@ -92,7 +94,7 @@ pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
     }
 }
 
-fn redirect_request(
+pub fn redirect_request(
     method: &Method,
     status: StatusCode,
     headers: &HeaderMap,
@@ -100,6 +102,7 @@ fn redirect_request(
     from: &Url,
     to: &Url,
     rule: Option<&RefererRule>,
+    cors: bool,
 ) -> (Method, HeaderMap, Option<Bytes>) {
     use http::header::{
         AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
@@ -147,8 +150,26 @@ fn redirect_request(
     let mut next = headers.clone();
     next.remove(COOKIE);
     let (next_method, next_body) = if becomes_get {
-        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION, ORIGIN] {
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION] {
             next.remove(name);
+        }
+        // A cors request's GET keeps an Origin other than the URL it was posted to (a fetch POST to another
+        // origin, Chrome 148 `cross-301/302/303`: the page's Origin), recomputed for the hop; one posted to
+        // its own origin sends none (`same-*`). A navigation, a form's POST included, or a no-cors request
+        // sends none on the GET (#1998 R2: Chrome 148 form rows, docs/diagnostics/2026-12-17/form-redirect-origin).
+        let origin = next.get(ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
+        match origin.filter(|o| cors && *o != from.origin().ascii_serialization()) {
+            Some(o) => match HeaderValue::from_str(&origin_after_redirect(&o, from, to)) {
+                Ok(value) => {
+                    next.insert(ORIGIN, value);
+                }
+                Err(_) => {
+                    next.remove(ORIGIN);
+                }
+            },
+            None => {
+                next.remove(ORIGIN);
+            }
         }
         (Method::GET, None)
     } else {
@@ -326,7 +347,6 @@ pub fn default_user_agent() -> String {
 /// NET-LAZY-TLS: asked for on a client's first https connection, never when it is built. The
 /// platform read runs on tokio's blocking pool, so the connecting runtime (the content thread's
 /// current-thread one) keeps running; see [`RootsCell`] for the retries and the failure hold.
-#[cfg(not(feature = "native-tls"))]
 async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
     static ROOTS: std::sync::LazyLock<RootsCell> = std::sync::LazyLock::new(RootsCell::default);
     #[cfg(any(test, feature = "test-hooks"))]
@@ -337,7 +357,6 @@ async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
 }
 
 /// One read of the platform's roots (blocking: the macOS keychain).
-#[cfg(not(feature = "native-tls"))]
 fn load_platform_roots() -> (RootStore, String) {
     let mut roots = RootStore::empty();
     let loaded = rustls_native_certs::load_native_certs();
@@ -364,22 +383,17 @@ fn load_platform_roots() -> (RootStore, String) {
     (roots, diagnostics)
 }
 
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 type RootStore = tokio_rustls::rustls::RootCertStore;
 /// One blocking read of a root store and why it is empty, if it is.
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 type RootsLoad = Arc<dyn Fn() -> (RootStore, String) + Send + Sync>;
 
 /// NET-LAZY-TLS: how many times one load asks the platform before it fails, and the pauses
 /// between: the macOS keychain read behind the roots fails now and then under load
 /// ("failed to load user trust settings: I/O error") and answers on a second try.
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 const ROOT_LOAD_ATTEMPTS: usize = 3;
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 const ROOT_LOAD_RETRY_PAUSE: Duration = Duration::from_millis(50);
 /// NET-LAZY-TLS (R1 on #1413): how long a failed load is the answer before the platform is asked
 /// again, so K connections after a failure do not each pay the retries.
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 const ROOT_LOAD_FAILURE_HOLD: Duration = Duration::from_secs(1);
 
 /// A root store: loaded once and kept for the process, or a failed load kept for a moment.
@@ -390,20 +404,17 @@ const ROOT_LOAD_FAILURE_HOLD: Duration = Duration::from_secs(1);
 /// Only a usable store is kept: a transient platform failure (keychain busy under load) must not
 /// turn every later handshake into an error, so a failure is the answer only for `hold`.
 #[derive(Default)]
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 struct RootsCell {
     state: std::sync::Mutex<RootsState>,
     loading: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 struct RootsState {
     roots: Option<Arc<RootStore>>,
     failed: Option<(std::time::Instant, String)>,
 }
 
-#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
 impl RootsCell {
     fn known(&self, hold: Duration) -> Option<Result<Arc<RootStore>, HttpError>> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -549,10 +560,7 @@ pub struct Client {
     /// NET-LAZY-TLS: built on the first https connection (`tls_connector`), shared by the
     /// client's clones: a client that never speaks TLS (data:, blob:, file:, about:, plain http)
     /// never reads the platform roots.
-    #[cfg(not(feature = "native-tls"))]
     tls_connector: Arc<std::sync::Mutex<Option<TlsConnector>>>,
-    #[cfg(feature = "native-tls")]
-    tls_connector: tokio_native_tls::TlsConnector,
 }
 
 impl Client {
@@ -562,41 +570,6 @@ impl Client {
     }
 
     /// Create a new HTTP client with custom configuration.
-    /// Rollback constructor (Atlas #535): the pre-network-lane native-tls
-    /// handshake, byte-for-byte the old behaviour. One release only.
-    #[cfg(feature = "native-tls")]
-    pub fn with_config(config: ClientConfig2) -> Result<Self, HttpError> {
-        let native_connector = native_tls::TlsConnector::new()
-            .map_err(|e| HttpError::TlsError(e.to_string()))?;
-        let tls_connector = tokio_native_tls::TlsConnector::from(native_connector);
-        Ok(Self {
-            config,
-            address_policy: AddressPolicy::default(),
-            resolver: Arc::new(SystemResolver),
-            max_body: None,
-            cookies: None,
-            tls_connector,
-        })
-    }
-
-    #[cfg(feature = "native-tls")]
-    async fn connect_tls(
-        &self,
-        host: &str,
-        _addr: &str,
-        stream: tokio::net::TcpStream,
-    ) -> Result<(tokio_native_tls::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
-    {
-        // Rollback stack: no ALPN configured, identical to pre-lane behavior.
-        let tls = self
-            .tls_connector
-            .connect(host, stream)
-            .await
-            .map_err(|e| HttpError::TlsError(e.to_string()))?;
-        Ok((tls, NegotiatedProtocol::Http1))
-    }
-
-    #[cfg(not(feature = "native-tls"))]
     pub fn with_config(config: ClientConfig2) -> Result<Self, HttpError> {
         // rustls with a browser-typical client profile (network lane).
         //
@@ -628,7 +601,6 @@ impl Client {
     /// NET-LAZY-TLS: the client's TLS connector, built on first use from the platform roots
     /// (loaded once per process, `platform_roots`). A failed load is this connection's error and
     /// is not kept: the next https connection tries again.
-    #[cfg(not(feature = "native-tls"))]
     async fn tls_connector(&self) -> Result<TlsConnector, HttpError> {
         // The slot is locked for a look or a store only, never across the load.
         if let Some(connector) = self.tls_connector.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -663,7 +635,6 @@ impl Client {
     /// when the peer selected it — disclosed as an odd, costly pattern.
     /// PR 2 removes it: the caller now SPEAKS whichever protocol was
     /// negotiated, h2 included, over this single handshake.
-    #[cfg(not(feature = "native-tls"))]
     async fn connect_tls(
         &self,
         host: &str,
@@ -697,6 +668,11 @@ impl Client {
     pub fn with_address_policy(mut self, policy: AddressPolicy) -> Self {
         self.address_policy = policy;
         self
+    }
+
+    /// Whether this client connects to any address ([`AddressPolicy::Any`]).
+    pub fn reaches_any_address(&self) -> bool {
+        matches!(self.address_policy, AddressPolicy::Any)
     }
 
     /// The same client with a different name resolver (tests, DoH later).
@@ -861,7 +837,7 @@ impl Client {
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref());
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref(), hooks.cors);
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
@@ -980,7 +956,7 @@ impl Client {
         let status = response.status();
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
-            response_headers.insert(name.clone(), value.clone());
+            response_headers.append(name.clone(), value.clone());
         }
 
         let mut recv = response.into_body();
@@ -1186,7 +1162,7 @@ image/avif,image/webp,*/*;q=0.8",
                         HeaderName::try_from(name.trim()),
                         HeaderValue::try_from(value.trim()),
                     ) {
-                        response_headers.insert(n, v);
+                        response_headers.append(n, v);
                     }
                 }
             }
@@ -1929,7 +1905,7 @@ impl Client {
                     HeaderName::try_from(name.trim()),
                     HeaderValue::try_from(value.trim()),
                 ) {
-                    headers.insert(n, v);
+                    headers.append(n, v);
                 }
             }
         }
@@ -2099,6 +2075,62 @@ mod tests {
     }
 
     #[test]
+    fn multiple_set_cookie_response_headers_are_all_preserved_and_stored() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\n\
+                     Set-Cookie: first=1; Max-Age=3600; Path=/\r\n\
+                     Set-Cookie: second=2; Path=/\r\n\
+                     Set-Cookie: third=3; HttpOnly; Path=/\r\n\
+                     Content-Length: 2\r\n\
+                     Connection: close\r\n\r\nok"
+                );
+            }
+        });
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/login")).unwrap();
+        let client = ClientBuilder::new().cookie_store(true).build().expect("client");
+
+        // Regular HTTP/1.1 response: all three Set-Cookie headers preserved and stored in jar.
+        let resp = rt.block_on(client.get(url.as_str())).expect("get");
+        let set_cookies: Vec<&str> = resp
+            .headers
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(set_cookies.len(), 3, "all Set-Cookie headers must be preserved: {set_cookies:?}");
+        let jar = client.cookie_jar().expect("jar");
+        assert_eq!(
+            jar.header_for(&url, false).as_deref(),
+            Some("first=1; second=2; third=3")
+        );
+
+        // Streaming HTTP/1.1 response: all three Set-Cookie headers preserved.
+        let stream_resp = rt.block_on(client.get_streaming(url.as_str())).expect("streaming");
+        let stream_cookies: Vec<&str> = stream_resp
+            .headers
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(stream_cookies.len(), 3, "streaming must preserve all Set-Cookie headers: {stream_cookies:?}");
+    }
+
+    #[test]
     fn test_parse_status_line() {
         let (version, status) = parse_status_line("HTTP/1.1 200 OK\r\n").unwrap();
         assert_eq!(version, Version::HTTP_11);
@@ -2158,7 +2190,6 @@ mod tests {
     /// or `about:` load (and plain http) never needs them, and on macOS the keychain read they
     /// take fails now and then (batch 119: 2 of 7 rustkit-net runs, "no usable platform root
     /// certificates (... failed to load user trust settings: I/O error)").
-    #[cfg(not(feature = "native-tls"))]
     #[test]
     fn a_client_is_built_without_loading_the_platform_roots() {
         let probe = fail_platform_roots_on_this_thread("failed to load user trust settings: I/O error");
@@ -2186,7 +2217,6 @@ mod tests {
     /// error and says why. It is remembered for a moment (R1: K connections must not each pay
     /// the retries), so a request right after fails at once without loading, and one after
     /// that moment loads again.
-    #[cfg(not(feature = "native-tls"))]
     #[test]
     fn the_first_https_request_loads_the_roots_and_a_failure_is_not_kept() {
         let probe = fail_platform_roots_on_this_thread("keychain busy");
@@ -2210,7 +2240,6 @@ mod tests {
     /// NET-LAZY-TLS (R1 on #1413): K concurrent https requests on one current-thread runtime (the
     /// content thread's) with the platform roots failing neither stop the runtime nor each pay
     /// the retries: the load runs off the thread, once, and the others share its answer.
-    #[cfg(not(feature = "native-tls"))]
     #[test]
     fn concurrent_https_requests_with_failing_roots_do_not_stall_the_runtime() {
         use std::sync::atomic::{AtomicUsize, Ordering};

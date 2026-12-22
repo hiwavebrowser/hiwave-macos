@@ -1,6 +1,6 @@
 #!/bin/bash
 # DISK-SWEEP: periodic (launchd, every 6 h by default) clean-up of build leftovers, so a machine does not fill up with cargo targets
-# and old gate runs nobody removed (Pete 2026-12-10: Aftermath kept filling up).
+# and old gate runs nobody removed (owner 2026-12-10: Aftermath kept filling up).
 #
 #   disk_sweep.sh [--dry-run]
 #
@@ -22,15 +22,19 @@
 #    with commits on no branch or remote ref), DIRTY (changed or untracked files), IGNORED-FILES
 #    (ignored files other than target*) or IDLE-CLEAN (none of those). Symlinks: SKIP (symlink).
 # 3. Gate store ($HIWAVE_GATE_STORE, default ~/Library/Application Support/hiwave/gate-store):
-#    in runs/<run>/ idle 7 days, the heavy subdirs bins/, rs-pair/, ab/, camp/ and board-*work/ are
+#    in runs/<run>/ idle 2 days ($DISK_SWEEP_RUN_IDLE_MIN; 7 days before KEEP-RULES 2026-12-17), the heavy
+#    subdirs bins/, rs-pair/, ab/, camp/ and board-*work/ are
 #    deleted; logs, times.txt, state.json, *.toml and results files stay. A run whose batch any
 #    queued, held or running job names (every *.cmd under each queue root, done/ excepted) is never
 #    touched. Queue roots: $DISK_SWEEP_QUEUES (colon-separated), else $GATE_QUEUE_DIR, else
 #    ~/Repos/gate-state/queue and ~/gate-queue; each is resolved through symlinks and read once.
 #    FAIL CLOSED: when no queue root exists, the whole gate-store step is skipped and logged
 #    ("SKIP gate store"), since a running job's batch could not be protected.
-#    Only batchNNN names are matched; runs named otherwise (lane or PR runs) are protected by the
-#    7-day idle rule alone.
+#    Landed batches are the batch merges on develop ($DISK_SWEEP_REPO, $DISK_SWEEP_DEVELOP_REF), never bank/
+#    names. The runs of the two newest landed batches, and of any batch numbered past the newest landed one
+#    (not landed yet), are never touched either; when no batch merge can be read, no run is touched.
+#    bank/ itself is never touched. Only batchNNN names are matched; runs named otherwise (lane or PR
+#    runs) are protected by the idle rule alone.
 # 4. Every deletion is logged, with what it freed (from df), to $DISK_SWEEP_LOG (default
 #    ~/Library/Logs/hiwave/disk-sweep.log). When free space is then under $DISK_SWEEP_FLOOR_GB
 #    (default 60; 150 on Aftermath, set in its plist), one exchange alert is posted, at most once a
@@ -74,11 +78,14 @@ STORE=${HIWAVE_GATE_STORE:-$HOME/Library/Application Support/hiwave/gate-store}
 QUEUES=${DISK_SWEEP_QUEUES:-${GATE_QUEUE_DIR:-$HOME/Repos/gate-state/queue:$HOME/gate-queue}}
 LOG=${DISK_SWEEP_LOG:-$HOME/Library/Logs/hiwave/disk-sweep.log}
 KEEP_FILE=${DISK_SWEEP_KEEP:-$HERE/disk_sweep.keep}
+REPO=${DISK_SWEEP_REPO:-$HOME/Repos/hiwave-macos}       # where develop's batch merges are read (landed batches)
+DEV_REF=${DISK_SWEEP_DEVELOP_REF:-origin/develop}
 FLOOR_GB=${DISK_SWEEP_FLOOR_GB:-60}
 TARGET_IDLE_MIN=720       # 12 h
 WORKTREE_IDLE_MIN=10080   # 7 days
-RUN_IDLE_MIN=10080        # 7 days
+RUN_IDLE_MIN=${DISK_SWEEP_RUN_IDLE_MIN:-2880}   # 2 days (KEEP-RULES 2026-12-17; was 7)
 case "$FLOOR_GB" in ''|*[!0-9]*) die "DISK_SWEEP_FLOOR_GB is not a number: $FLOOR_GB" ;; esac
+case "$RUN_IDLE_MIN" in ''|*[!0-9]*) die "DISK_SWEEP_RUN_IDLE_MIN is not a number: $RUN_IDLE_MIN" ;; esac
 for v in "$WT_ROOT" "$GROK_ROOT" "$C2X_ROOT" "$STORE" "$LOG" "$KEEP_FILE"; do
   case "$v" in /?*) ;; *) die "a path is empty or relative: '$v'" ;; esac
 done
@@ -313,7 +320,21 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
     LIVE_BATCHES="$LIVE_BATCHES $(find -L "$q" -name done -prune -o -type f -name '*.cmd' -print0 2>/dev/null \
       | xargs -0 cat 2>/dev/null | grep -oE 'batch[0-9]+' | sort -u | tr '\n' ' ')"
   done <<< "$QROOTS_NL"
-  for run in "$STORE_REAL"/runs/*/; do
+  # Landed = a batch merge on develop ("Merge pull request #N from <org>/batch/NNN", first parent), read from
+  # $DISK_SWEEP_REPO at $DISK_SWEEP_DEVELOP_REF; never from bank/ names, which hold eval entries too (R2 6397057983).
+  # A stale fetch only makes the newest landed batch older, so more runs count as not landed: safe. When no batch
+  # merge can be read, no run is touched (fail closed).
+  LANDED=$(git -C "$REPO" log "$DEV_REF" --first-parent --merges -n 500 --format=%s 2>/dev/null \
+    | sed -n 's|^Merge pull request #[0-9]* from [^ /]*/batch/\([0-9][0-9]*\)[a-z]*$|\1|p' | sort -n | tail -2 | tr '\n' ' ')
+  NEWEST_LANDED=$(echo $LANDED | awk '{print $NF}')
+  if [ -z "$NEWEST_LANDED" ]; then
+    log "SKIP gate store runs: no landed batch could be read from $REPO $DEV_REF; no run is touched"
+    RUNS_GLOB=""
+  else
+    log "landed batches kept whole: $LANDED; any batch past ${NEWEST_LANDED} is not landed yet and kept whole"
+    RUNS_GLOB=runs
+  fi
+  for run in ${RUNS_GLOB:+"$STORE_REAL"/runs/*/}; do
     run=${run%/}
     [ -d "$run" ] && [ ! -L "$run" ] || continue
     name=$(basename "$run")
@@ -322,6 +343,11 @@ elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
       case "$name" in "$b"|"$b"[!0-9]*) held=$b ;; esac
     done
     if [ -n "$held" ]; then log "KEEP (a gate job names $held) $run"; continue; fi
+    num=$(echo "$name" | sed -n 's/^batch\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$num" ]; then
+      case " $LANDED " in *" $num "*) log "KEEP (one of the two newest landed batches) $run"; continue ;; esac
+      if [ "$num" -gt "$NEWEST_LANDED" ]; then log "KEEP (batch $num is not landed yet) $run"; continue; fi
+    fi
     recent "$run" 2 $RUN_IDLE_MIN && continue
     for sub in "$run"/bins "$run"/rs-pair "$run"/ab "$run"/camp "$run"/board-*work; do
       [ -d "$sub" ] && delete gate-run "$sub" "$run"

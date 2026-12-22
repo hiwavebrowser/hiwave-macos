@@ -3007,9 +3007,16 @@ fn new_promise_resolve_thenable_job(
             };
             // END HIWAVE PATCH
             //    i. Return ? Call(resolvingFunctions.[[Reject]], undefined, « thenCallResult.[[Value]] »).
-            return resolving_functions
-                .reject
-                .call(&JsValue::undefined(), &[value], context);
+            // HIWAVE PATCH (interrupt): `then` threw an ordinary error after
+            // the stop; the engine's own reject still settles the promise
+            // with it, rather than being refused at its entry and leaving the
+            // promise pending (#714). It runs no script.
+            return Promise::settling(context, |context| {
+                resolving_functions
+                    .reject
+                    .call(&JsValue::undefined(), &[value], context)
+            });
+            // END HIWAVE PATCH
         }
 
         //    d. Return ? thenCallResult.

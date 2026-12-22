@@ -1,0 +1,16 @@
+[package]
+name = "rustkit-storage"
+version = "0.1.0"
+edition = "2021"
+description = "Site data on disk for RustKit: localStorage now, IndexedDB next, partitioned by (top-level site, origin)"
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+rusqlite = { workspace = true }
+# Registrable domains for the top-level site; rustkit-http already uses it.
+psl = "2"
+url = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.13"

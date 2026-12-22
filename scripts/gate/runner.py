@@ -174,6 +174,11 @@ class Ctx:
             st["done"].append(stage)
         self.save(st)
 
+    def rulings(self) -> list:
+        """The rulings file (rulings.py), read fresh on every call so a resume sees a ruling added after a RED."""
+        import rulings
+        return rulings.load(rulings.path_for(self.store.root, self.dir, self.batch.number), self.batch.digest)
+
     @property
     def load_max(self) -> float:
         """The batch config's load_max, else the machine's (machine.toml), else 6."""
@@ -209,9 +214,11 @@ class Ctx:
         self.log("load gate (%s) ok: 1-min %.2f after %ds (< %g)" % (what, load1(), w, limit))
         return w
 
-    def wait_hid(self, what: str) -> float:
+    def wait_hid(self, what: str, cap_s: float | None = None) -> float:
         t0 = time.time()
         while hid_idle_s() < self.batch.hid_idle_s:
+            if cap_s is not None and time.time() - t0 >= cap_s:
+                break
             time.sleep(30)
         w = time.time() - t0
         self._waits["hid"] += w

@@ -637,14 +637,14 @@ delete globalThis.__rustkit_app_read;
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
-    "canvasCall", "canvasSlot", "compose", "cookieAccess",
+    "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "now", "observersTick", "pageFocus", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
@@ -2180,8 +2180,43 @@ pub struct FrameRequest {
 /// prototype has (`localStorage.getItem = ...`) makes an own expando, as in
 /// Chrome, not an item.
 const WEB_STORAGE_JS: &str = r#"(function (g) {
-    var host = g.__rustkit_storage;
+    var raw = g.__rustkit_storage;
     delete g.__rustkit_storage;
+    // Rust strings cannot hold a lone surrogate, so one crosses as MARK + 4 hex digits (and MARK
+    // itself, U+10FFFF, as MARK MARK); answers are decoded on the way back.
+    var MARK = '\uDBFF\uDFFF', SURROGATE = /[\uD800-\uDFFF]/;
+    function enc(s) {
+        if (typeof s !== 'string' || !SURROGATE.test(s)) return s;
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+            var c = s.charCodeAt(i), d = s.charCodeAt(i + 1);
+            if (c >= 0xD800 && c <= 0xDBFF && d >= 0xDC00 && d <= 0xDFFF) {
+                var pair = s.charAt(i) + s.charAt(i + 1);
+                out += pair === MARK ? MARK + MARK : pair;
+                i++;
+            } else if (c >= 0xD800 && c <= 0xDFFF) {
+                out += MARK + c.toString(16);
+            } else {
+                out += s.charAt(i);
+            }
+        }
+        return out;
+    }
+    function dec(s) {
+        if (typeof s !== 'string' || s.indexOf(MARK) < 0) return s;
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+            if (s.substr(i, 2) !== MARK) { out += s.charAt(i); continue; }
+            if (s.substr(i + 2, 2) === MARK) { out += MARK; i += 3; continue; }
+            out += String.fromCharCode(parseInt(s.substr(i + 2, 4), 16));
+            i += 5;
+        }
+        return out;
+    }
+    function host(area, op, key, value) {
+        var answer = raw(area, op, enc(key), enc(value));
+        return op === 'get' || op === 'key' ? dec(answer) : answer;
+    }
     var Storage = g.Storage;
     var proto = Storage ? Storage.prototype : Object.prototype;
     var areas = [];
@@ -2226,7 +2261,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     function make(area) {
         var expando = Object.create(null);
         var target = Object.create(proto);
-        function keys() { try { return JSON.parse(host(area, 'keys')); } catch (e) { return []; } }
+        function keys() { try { return JSON.parse(host(area, 'keys')).map(dec); } catch (e) { return []; } }
         function item(p) {
             if (typeof p !== 'string' || p in expando || p in proto) return null;
             var v = host(area, 'get', p);
@@ -2281,6 +2316,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     // The engine's hand-off for another tab's write: on the host object,
     // which page script cannot reach (internal_names_tests).
     __rk.storageEvent = function (key, oldValue, newValue, url) {
+        key = dec(key); oldValue = dec(oldValue); newValue = dec(newValue);
         var ev;
         try {
             ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
@@ -2812,6 +2848,8 @@ impl DomBindings {
         svg_geometry::install(runtime)?;
         // XMLSerializer (web_xml_serializer.js).
         runtime.install_script(include_str!("web_xml_serializer.js"))?;
+        // XPath 1.0: document.evaluate, XPathEvaluator, XPathExpression, XPathResult (web_xpath.js).
+        runtime.install_with_host(include_str!("web_xpath.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
         runtime.install_script(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
@@ -4069,6 +4107,7 @@ impl DomBindings {
         host.set_hit_tester(None);
         host.set_text_rects(None);
         host.geometry = geometry;
+        host.layout_epoch += 1;
     }
 
     /// The layout hit test `elementFromPoint` uses. `None` falls back to
@@ -4099,6 +4138,7 @@ impl DomBindings {
         host.computed.borrow_mut().clear();
         host.computed_lines = None;
         host.geometry_source = Some(dom::PendingGeometry { source, offset_size });
+        host.layout_epoch += 1;
         host.renew_forced_budget();
     }
 
@@ -4225,10 +4265,32 @@ impl DomBindings {
     /// records from the geometry as it stands. The engine calls this after a
     /// layout and after a scroll. Returns how many observers have targets.
     pub fn tick_observers(&self) -> usize {
-        match self.host_turn("return typeof __rk.observersTick === 'function' ? __rk.observersTick() : 0", &[]) {
+        // The tick reads each target's rectangle and size; it skips them when the key it
+        // last read under is unchanged (OBSERVER-TICK-SKIP).
+        let key = self.observer_key();
+        let tick = "return typeof __rk.observersTick === 'function' ? __rk.observersTick(__a[0]) : 0";
+        match self.host_turn(tick, &[&key]) {
             Ok(JsValue::Number(n)) if n >= 0.0 => n as usize,
             _ => 0,
         }
+    }
+
+    /// Everything the observer tick reads that the page's script cannot change by itself: the
+    /// layout and computed styles last published, the window's scroll offset and size, every
+    /// element scroller's offset, and script's animated styles. Equal keys, same readings.
+    fn observer_key(&self) -> String {
+        let epoch = self.dom_host.borrow().layout_epoch;
+        let (sx, sy) = {
+            let s = self.scroll.borrow();
+            (s.x, s.y)
+        };
+        let (w, h) = {
+            let win = self.window.borrow();
+            (win.inner_width, win.inner_height)
+        };
+        let scrolls = self.dom_host.borrow().element_scrolls.borrow().generation;
+        let animated = self.dom_host.borrow().animated.borrow().generation;
+        format!("{epoch}/{sx},{sy}/{w},{h}/{scrolls}/{animated}")
     }
 
     /// Whether a resize observation is held for an animation frame (REPORT-CHART-0x0): it is
@@ -4259,12 +4321,15 @@ impl DomBindings {
         host.geometry_source = None;
         host.computed_lines = None;
         *host.computed.borrow_mut() = styles;
+        host.layout_epoch += 1;
     }
 
     /// Format each element's computed style of the layout just published
     /// (`set_geometry_source`) on its first read, instead of all of them
     /// with the geometry (LAT8). Call after `set_geometry_source`, which
     /// drops the previous layout's.
+    // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
+    // the observer tick's key (`observer_key`) moves with those, not here.
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
         let mut host = self.dom_host.borrow_mut();
         host.computed_lines = lines;
@@ -4275,6 +4340,8 @@ impl DomBindings {
     /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
     /// read of such an element that no build styled sets `wanted` and
     /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
+    // the observer tick's key (`observer_key`) moves with those, not here.
     pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
         self.dom_host.borrow_mut().hidden_styles = flags;
     }
@@ -4820,6 +4887,14 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_with_host(&format!("__rk.viewFocused = {focused};"))?;
+        Ok(())
+    }
+
+    /// The focused element hears its tab hidden or shown again (`__rk.pageFocus`).
+    pub fn fire_page_focus(&self, shown: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageFocus && __rk.pageFocus({shown});"))?;
         Ok(())
     }
 
@@ -6095,7 +6170,7 @@ mod tests {
             include_str!("web_streams.js"),
             include_str!("web_named_access.js"),
             include_str!("web_animations.js"),
-            dom::WRAPPERS_JS_FOR_TESTS,
+            dom::wrappers_js(),
         ]
         .concat();
         let mut reported: Vec<(String, String)> = sources

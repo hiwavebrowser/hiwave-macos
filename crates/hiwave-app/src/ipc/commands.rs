@@ -184,10 +184,13 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::ImportData { data, replace } => handle_import_data(state, &data, replace),
 
         // Data cleanup
+        // Cookies live in the content engine: the settings window's own
+        // path (`UserEvent::ClearBrowsingData`) clears them.
         IpcMessage::ClearBrowsingData {
             history,
             downloads,
             shelf,
+            ..
         } => handle_clear_browsing_data(state, history, downloads, shelf),
 
         // Cellar commands
@@ -409,7 +412,8 @@ fn handle_activate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     match state.shell.set_active_tab(tab_id) {
         Ok(Some(tab)) => {
             let url = tab.url.to_string();
-            info!("Activated tab: {:?}, navigating to {}", tab_id, crate::page_url_for_log(&url));
+            // Whether it loads is the event loop's call (`show_selected_tab_view` logs it).
+            info!("Tab selected: {:?}", tab_id);
             crate::tab_shortcuts::activation_landed(&mut state, tab_id);
             if changed {
                 state.tab_to_show = Some(tab_id);
@@ -1452,7 +1456,7 @@ fn handle_get_sidebar_width(state: &Arc<Mutex<AppState>>) -> IpcResponse {
         // The frontend hardcoded `sidebarOpen = false` and never consulted
         // this setting — it restored the WIDTH VALUE while keeping the panel
         // collapsed, then dutifully reported width 0 back. "Sidebar does not
-        // load at all" (Pete, live run 2026-08-05) was a sidebar that never
+        // load at all" (owner, live run 2026-08-05) was a sidebar that never
         // opened by default; settings.json said default_open=true the whole
         // time, and no message carried it across.
         "default_open": sidebar_open_at_startup(
@@ -1465,7 +1469,7 @@ fn handle_get_sidebar_width(state: &Arc<Mutex<AppState>>) -> IpcResponse {
 /// The test harnesses' sidebar switch: `closed` starts the sidebar closed,
 /// `open` starts it open, whatever settings.json says. Unset (or any other
 /// value), the saved `sidebar_default_open` decides, as it does for users.
-/// Measurements (tools/stress/run.py, tools/latency, scripts/pete-session.sh)
+/// Measurements (tools/stress/run.py, tools/latency, scripts/hand-session.sh)
 /// set `closed` so the sidebar's width and its UI work stay out of them.
 pub(crate) const TEST_SIDEBAR_ENV: &str = "HIWAVE_TEST_SIDEBAR";
 

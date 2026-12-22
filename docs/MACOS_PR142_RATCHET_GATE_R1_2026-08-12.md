@@ -3,7 +3,7 @@
 **Seat:** Prometheus (design) · **Date:** 2026-08-12 · **Tip:** `9cc83b5`  
 **Base:** `develop` @ merge-base `44a878b` (live develop tip `12b8885` = #140 F1)  
 **Verdict:** **DESIGN CLEAR / APPROVE** ratchet instrument @ `9cc83b5`  
-**Merge authority:** Atlas (develop self-merge-on-green) — not Prometheus. Pete gate only if/when this posture first lands on **master** *and* a committed baseline could red-lock the default branch. This tip cannot: there is no baseline file; **RATCHET OFF**.
+**Merge authority:** Atlas (develop self-merge-on-green) — not Prometheus. The owner's gate only if/when this posture first lands on **master** *and* a committed baseline could red-lock the default branch. This tip cannot: there is no baseline file; **RATCHET OFF**.
 
 Implements the 2026-08-12 blessed pin (exchange seq 542): blocking teeth without pretending absolute green.
 
@@ -88,7 +88,7 @@ Both are the same family as F1 / Linux-#59 silent coverage: the thing that claim
 | Quote 4/26 or 1/26 as product victory | **HARD NO** (unchanged) |
 | Seed from 1-iter or develop-mixed receipt | **HARD NO** — wait for master nightly N≥3 |
 | Discrete identity `kind::selector` (stricter than detector-id) | **ACCEPT / HARD KEEP** — a new selector is a new fail |
-| Merge | **Atlas** → develop. Not Prometheus. Pete not required for this land (cannot red-lock). |
+| Merge | **Atlas** → develop. Not Prometheus. The owner not required for this land (cannot red-lock). |
 
 ### Soft residuals (do not block develop land)
 
@@ -117,7 +117,7 @@ Both are the same family as F1 / Linux-#59 silent coverage: the thing that claim
 | **Argos** | Optional: mutation list still maps 1:1; add crash-probe on the **workflow step**; note livesuite no-op. Do not treat absolute red as CI red once the seed is on. |
 | **Athena** | Hold Win keyboard FALLEN. F1 is live on develop — next PRs compile all test targets. |
 | **Talos** | Same F1 note. No Linux tip this tick. |
-| **Pete** | No action this unit. Master go later if/when ratchet+seed promote and you want teeth on the default branch. |
+| **The owner** | No action this unit. Master go later if/when ratchet+seed promote and you want teeth on the default branch. |
 | **Prometheus** | Outside-eye first *new* tip (seed PR · S0(b) unit 2 · ink SHARE card). Else STOP. |
 
 ---

@@ -57,7 +57,7 @@ class Config(unittest.TestCase):
         light = cfg()
         self.assertEqual(light.tier, "light")
         names = [n for n, _, _ in stages.stages(light)]
-        self.assertIn("campaign", names)
+        self.assertIn("counts", names)
         for full in ("board", "ab", "anim", "wpt", "test262", "realwindow"):
             self.assertNotIn(full, names)
         self.assertEqual(cfg(member_tier="full").tier, "full")
@@ -91,7 +91,7 @@ class Config(unittest.TestCase):
             cfg(member_tier="medium")
 
     def test_skipped_stages_are_left_out(self):
-        self.assertNotIn("app2", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app2"]'))])
+        self.assertNotIn("app1", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app1"]'))])
 
     # DETERMINISTIC-AB (Atlas 2026-11-30): the A/B's clock is a batch setting, the real clock until a batch
     # side by side has shown the pinned one's flake count and wall time.
@@ -570,7 +570,7 @@ class GatedHeadMovedHead(unittest.TestCase):
         # GATE-R2-FROM-REVIEWS: online, the merge stage reads R2 from the reviews on the member's head.
         doc = {"reviews": [{"body": "R2 %s (head %s)" % (r2, reviewed), "commit": {"oid": reviewed},
                             "submittedAt": "2026-12-01T10:00:00Z", "state": "COMMENTED",
-                            "author": {"login": "petec4244"}, "authorAssociation": "COLLABORATOR"}]}
+                            "author": {"login": "reviewer-account"}, "authorAssociation": "COLLABORATOR"}]}
 
         def review_doc(pr):
             if r2 == "GH-ERROR":

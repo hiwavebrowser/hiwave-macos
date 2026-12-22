@@ -14,7 +14,7 @@ while `navigator.userAgent` said `RustKit/1.0` and no client hints were sent.
 Neither matched how we connect (rustls with the `h2` crate) or each other.
 Anti-bot systems score exactly that kind of mismatch.
 
-Pete's decision (2026-12-09): HiWave identifies honestly, with a HiWave user
+The owner's decision (2026-12-09): HiWave identifies honestly, with a HiWave user
 agent carrying a Chrome-compatible token, so what we claim matches how we
 actually connect. Sites branch on the Chrome token for compatibility; the
 `HiWave` product token and brand say what we are. This follows the
@@ -26,7 +26,7 @@ TLS/JA3 spoofing, and no per-site bot-detection special cases.
 
 | Surface | Value (macOS) |
 |---|---|
-| HTTP `User-Agent` and `navigator.userAgent` | `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36 HiWave/1.6.0` |
+| HTTP `User-Agent` and `navigator.userAgent` | `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36 HiWave/1.7.0` |
 | `navigator.appVersion` | the user agent without its leading `Mozilla/` |
 | `navigator.vendor` | `Google Inc.` |
 | `navigator.platform` | `MacIntel` |
@@ -37,7 +37,7 @@ TLS/JA3 spoofing, and no per-site bot-detection special cases.
 | `Sec-CH-UA-Platform` | `"macOS"` |
 | `navigator.userAgentData.brands` | the `Sec-CH-UA` list, as objects |
 | `navigator.userAgentData.mobile` / `platform` | `false` / `macOS` |
-| `getHighEntropyValues` | `architecture` (`arm` or `x86`, the real CPU), `bitness` `64`, `model` `""`, `wow64` `false`, `formFactors` `["Desktop"]`, `uaFullVersion` `148.0.0.0`, `fullVersionList` `HiWave 1.6.0, Chromium 148.0.0.0, Not_A Brand 99.0.0.0`; `platformVersion` is not reported |
+| `getHighEntropyValues` | `architecture` (`arm` or `x86`, the real CPU), `bitness` `64`, `model` `""`, `wow64` `false`, `formFactors` `["Desktop"]`, `uaFullVersion` `148.0.0.0`, `fullVersionList` `HiWave 1.7.0, Chromium 148.0.0.0, Not_A Brand 99.0.0.0`; `platformVersion` is not reported |
 
 Windows and Linux builds use Chromium's frozen platform strings
 (`Windows NT 10.0; Win64; x64` / `X11; Linux x86_64`) and platforms
@@ -47,8 +47,10 @@ The frozen numbers:
 
 - **Chrome major 148**: the campaign's pinned oracle, Chrome for Testing
   148.0.7778.216. It moves only when the pin moves, in its own PR.
-- **HiWave 1.6.0**: the last promoted release. The release promotion PR bumps
-  `HIWAVE_VERSION` and this table together.
+- **HiWave 1.7.0**: the last promoted release, the workspace's Cargo version
+  (`[workspace.package] version`, which `HIWAVE_VERSION` reads). The release
+  promotion PR bumps it, CHANGELOG.md and this table together. The build's
+  commit is shown on the About page, never in the User-Agent.
 
 Chromium-derived values (`appVersion` derivation, `vendor`, `productSub`,
 `platform`, the client-hint header names and their lowercase spelling on
@@ -63,7 +65,7 @@ add their own brand beside `Chromium` the same way the profile adds `HiWave`.
   `Safari/537.36` and the `Chromium` brand are the compatibility class:
   the frozen string every Chromium-family browser sends. HiWave does not
   claim to be Google Chrome: there is no `Google Chrome` brand.
-- `HiWave/1.6.0` and the `HiWave` brand are the product.
+- `HiWave/1.7.0` and the `HiWave` brand are the product.
 - `navigator.vendor` `Google Inc.` is what every Chromium-family browser
   reports; an empty vendor beside a Chrome token is itself an incoherence.
 - No Safari claim remains: no `AppleWebKit/605.1.15`, no `Version/x`.

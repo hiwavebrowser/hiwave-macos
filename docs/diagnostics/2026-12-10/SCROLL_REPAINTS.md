@@ -4,7 +4,7 @@ Row SCROLL-LAG-2 (a) on PLAN-z. Investigation only: no fix in this PR. The fix r
 call from the plan at the end.
 
 Inputs:
-- Pete's frame log from a release build on aftermath (fe00a6f50, #1857 frame log),
+- The owner's frame log from a release build on aftermath (fe00a6f50, #1857 frame log),
   `frames-20261210T224955-32281.jsonl`, summarised with `tools/frames/summarize.py` and the
   per-site breakdowns below.
 - New counters from `scroll_repaint_probe` (this PR), run on an aftermath lane at develop
@@ -49,7 +49,7 @@ Chrome 148.0.7778.216). Every number in this note is ours.
 
 A scroll that changes nothing else re-rasterises everything the cull lets through, every frame.
 
-## 2. Pete's log, pure scroll frames only
+## 2. The owner's log, pure scroll frames only
 
 These are scroll frames with no full rebuild and no layout pass. Medians; "page" and "present"
 are the two threads' work.
@@ -154,7 +154,7 @@ same five pages. Wall-clock time goes in the phase-2 real-window run against Chr
 Recommended order: **A1, then A2, then A3 and A4 in parallel**. Those take autotrader's raster
 from about 102k quads to about 10-15k and yahoo's to about 20k, and remove the input backlog,
 without a new architecture. Re-measure, then decide on A5 and A6 with the counters in hand: A5
-is the Chrome model, but on the pages Pete hand-tested it would be invalidated every frame until
+is the Chrome model, but on the pages the owner hand-tested it would be invalidated every frame until
 A6 lands.
 
 Small things seen on the way (rows if wanted): `with_root_scrollbar` deep-copies the display list

@@ -1,5 +1,5 @@
 #!/bin/bash
-# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (Pete 2026-12-04:
+# aftermath_lanes.sh: run FUNCTIONAL jobs dropped into $GATE_QUEUE_DIR/lanes side by side on Aftermath (owner 2026-12-04:
 # "start the Aftermath lanes now"; the machine sat at ~7% CPU with one job at a time).
 #
 # The serial runner (aftermath_runner.sh, $GATE_QUEUE_DIR/*.cmd) stays as it is: batch gates, timed runs and the real
@@ -12,7 +12,7 @@
 #   output:  $GATE_QUEUE_DIR/done/<name>.log   stdout+stderr, then "EXIT <code> <time>"; the .cmd moves to done/ after
 #   log:     $GATE_QUEUE_DIR/lanes/lanes.log
 #
-# GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
+# GATE-STATE-RELOCATE (owner 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
 # writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
 # $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself
 # except the transition link ~/gate-queue -> $GATE_QUEUE_DIR (see gate_queue_legacy.sh).
@@ -20,7 +20,19 @@
 # Rules, checked every 5 s before a job starts (a running job is never stopped):
 #   - at most AFTERMATH_LANES jobs at once (default 3);
 #   - none starts while a timed run holds or waits for the machine (gate.busy / gate.handed in the sharing dir,
-#     see gate_busy.sh): the lanes drain so the timed run gets its quiet window;
+#     see gate_busy.sh), or while an exclusive real window holds gate.smoke (smoke.py, SMOKE_WINDOW_EXCLUSIVE=1): the lanes drain;
+#   - none starts while the serial runner runs a batch gate (a job named AFTERMATH_LANES_GATE_JOBS, default a-gate*;
+#     LANE-YIELDS-TO-GATE 2026-12-18: lane job orc-1 overlapped gate 256's headless step, the load went to 8 and a
+#     byte-cap test failed). gate.busy does not cover it: a gate holds it only for its timed stages, not its crate
+#     suites. The signal is the serial runner's log: its last "run <name>", with no "done" and no runner start or
+#     stop after it, and no EXIT line in done/<name>.log yet; and the runner that logged it still alive: the pid of
+#     the last "runner start pid N" is a live aftermath_runner.sh (R2 6414741510 on #2056: a runner killed, hung up
+#     or lost to a reboot writes no "runner stop", and after a reboot its pid may be another process's). Each poll
+#     reads the log's last 200 lines, not the whole file;
+#     ... except what the running gate waits on (GATE-PREREQ-LANE 2026-12-18: a batch gate waits on its own lane
+#     check, sgNNN, so holding it stalled both). The gate's job writes the names of the lane jobs it waits on, one bare
+#     name per line (whitespace around it is ignored), into $GATE_QUEUE_DIR/lanes/gate-waits/<its job name> (e.g. lanes/gate-waits/a-gate258 holding sg258).
+#     Only those jobs start, and only while that gate is the one running; every other lane job still waits;
 #   - none starts while the 1-minute load is at or above AFTERMATH_LANES_LOAD (default 12, machine.toml load_max).
 # Each job gets LANE_SLOT (1..N) and runs under nice 10; a job that builds should use its own target dir
 # (e.g. CARGO_TARGET_DIR=$GATE_ARTIFACT_DIR/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
@@ -36,6 +48,8 @@ export GATE_ARTIFACT_DIR="${GATE_ARTIFACT_DIR:-$GATE_STATE_DIR/artifacts}"
 Q="$GATE_QUEUE_DIR/lanes"; R="$Q/running"; D="$GATE_QUEUE_DIR/done"; L="$Q/lanes.log"
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
 SHARE=${GATE_BUSY_DIR:-/Users/Shared/hiwave-ci}
+SERIAL_LOG="$GATE_QUEUE_DIR/runner.log"; GATE_JOBS=${AFTERMATH_LANES_GATE_JOBS:-a-gate*}
+GATE_WAITS="$Q/gate-waits"   # <gate job name>: the lane jobs that gate waits on, one name per line
 mkdir -p "$R" "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # LANE-FD-LIMIT: jobs inherit this runner's open-file limit. A macOS login shell has 256, and the engine's loopback
@@ -43,13 +57,67 @@ log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 # at 256 and passed 552/552 at 10240 (2026-12-15). AFTERMATH_LANES_NOFILE overrides it.
 NOFILE=${AFTERMATH_LANES_NOFILE:-10240}
 ulimit -n "$NOFILE" 2>/dev/null || log "could not raise the open-file limit to $NOFILE (it is $(ulimit -n))"
+# KEEP-RULES (2026-12-17, approved): lane builds keep no incremental state. Each lane target held 3-13 GB of it, and
+# lane jobs rebuild from a cloned warm target rather than edit in place. A job may set its own; AFTERMATH_LANES_INCREMENTAL
+# overrides the default.
+export CARGO_INCREMENTAL="${AFTERMATH_LANES_INCREMENTAL:-0}"
 
-timed_holds() {   # 0 if a live timed run holds or waits for the machine
+timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
-  for m in busy handed; do
+  for m in busy handed smoke; do
     p=$(sed -n 's/.* pid \([0-9][0-9]*\)$/\1/p' "$SHARE/gate.$m" 2>/dev/null)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
   done
+  return 1
+}
+SERIAL_PID=""   # the pid of the serial runner's last "runner start", kept between polls
+SERIAL_READ_SIZE=""   # runner.log's size when the whole log was last read for its newest start
+serial_runner_alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -ww -o command= -p "$1" 2>/dev/null | grep -q 'aftermath_runner\.sh'; }
+serial_log_size() { wc -c < "$SERIAL_LOG" 2>/dev/null | tr -d ' '; }
+serial_start_pid() {   # the whole log read for its newest "runner start pid N" (into SERIAL_PID), and its size noted
+  SERIAL_READ_SIZE=$(serial_log_size)
+  SERIAL_PID=$(sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' "$SERIAL_LOG" 2>/dev/null | tail -1)
+}
+GATE_JOB=""     # set by gate_job_running: the batch gate the serial runner is running
+# Called in this shell, never in $(...): a subshell would lose SERIAL_PID and read the whole log every poll
+# (delta R2 6414930895 on #2056). The gate's name comes back in GATE_JOB.
+gate_job_running() {   # 0 (GATE_JOB = its name) if the serial runner is running a batch gate
+  local recent last n p
+  GATE_JOB=""
+  recent=$(tail -n 200 "$SERIAL_LOG" 2>/dev/null)
+  p=$(printf '%s\n' "$recent" | sed -n 's/^\[[^]]*\] runner start pid \([0-9][0-9]*\).*/\1/p' | tail -1)
+  if [ -n "$p" ]; then SERIAL_PID=$p
+  elif [ -z "$SERIAL_PID" ]; then   # once, when the start is older than the tail: read the whole log for it
+    serial_start_pid
+  fi
+  last=$(printf '%s\n' "$recent" | grep -E '^\[[^]]*\] (run |done |runner start|runner stop)' | tail -1)
+  case $last in *"] run "*) n=${last#*] run } ;; *) return 1 ;; esac
+  # shellcheck disable=SC2254  # GATE_JOBS is a pattern on purpose
+  case $n in $GATE_JOBS) ;; *) return 1 ;; esac
+  grep -q '^EXIT ' "$GATE_QUEUE_DIR/done/$n.log" 2>/dev/null && return 1
+  # The runner that started it must still be running: a dead pid, or one reused by another process, holds nothing.
+  # A cached pid that is dead may be stale: the runner restarted and its new start scrolled out of the tail before
+  # this poll (R2 6415070282 on #2056), however long ago the dead pid was first seen (R2 6419897941 on #2061). Only
+  # runners write the log, so when it has grown since the whole log was last read, it is read again; a dead runner
+  # with nothing after it costs one read in all (the first poll's read counts).
+  if ! serial_runner_alive "$SERIAL_PID" && [ "$(serial_log_size)" != "$SERIAL_READ_SIZE" ]; then
+    serial_start_pid
+  fi
+  serial_runner_alive "$SERIAL_PID" || return 1
+  GATE_JOB=$n
+}
+gate_wanted() {   # prints the first queued lane job the running gate ($GATE_JOB) names as one it waits on; 1 if none
+  local f="$GATE_WAITS/$GATE_JOB" w
+  [ -n "$GATE_JOB" ] && [ -r "$f" ] || return 1
+  # A last line with no newline still counts; leading and trailing whitespace (a CRLF's "\r", spaces around the
+  # name) is stripped, inner whitespace is kept, so "sg 999" names no job (R2 6420617411 on #2065, R2 6421268322 on
+  # #2072, R2 6421945448 on #2074).
+  while IFS= read -r w || [ -n "$w" ]; do
+    w=${w#"${w%%[![:space:]]*}"}; w=${w%"${w##*[![:space:]]}"}
+    case $w in *[[:space:]]*) continue ;; esac
+    case $w in ''|*/*|.*) continue ;; esac   # a bare job name only
+    [ -e "$Q/$w.cmd" ] && { echo "$Q/$w.cmd"; return 0; }
+  done < "$f"
   return 1
 }
 load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
@@ -112,6 +180,13 @@ while :; do
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run holds or waits for the machine"
+    if [ -z "$why" ] && gate_job_running; then
+      if wanted=$(gate_wanted); then
+        next=$wanted; log "gate job $GATE_JOB waits on lane job $(basename "$next" .cmd): starting it"
+      else
+        why="gate job $GATE_JOB is running"
+      fi
+    fi
     [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }

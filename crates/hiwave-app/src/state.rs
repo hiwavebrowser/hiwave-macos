@@ -1989,6 +1989,11 @@ pub struct UserSettings {
     /// Shield (ad/tracker blocking) enabled by default
     pub shield_enabled: bool,
 
+    // Privacy / Cookies
+    /// Persist cookies across restarts (PROFILE-PERSISTENCE, default: true)
+    #[serde(default = "default_persist_cookies")]
+    pub persist_cookies: bool,
+
     // Focus Mode
     /// Default focus mode duration in minutes
     pub focus_duration_minutes: u32,
@@ -2011,6 +2016,11 @@ fn default_sidebar_width() -> u32 {
     220
 }
 
+// Serde default function for cookie persistence
+fn default_persist_cookies() -> bool {
+    true
+}
+
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
@@ -2029,6 +2039,9 @@ impl Default for UserSettings {
 
             // Shield
             shield_enabled: true,
+
+            // Privacy / Cookies
+            persist_cookies: true,
 
             // Focus Mode
             focus_duration_minutes: 25,
@@ -2680,7 +2693,7 @@ mod focus_auto_idle_tests {
         s
     }
 
-    // Pete's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
+    // The owner's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
     // 13:59:37 and 14:00:11, focus mode came on at 14:00:15. Focus mode is
     // meant to start only after the configured time with no input.
     #[test]

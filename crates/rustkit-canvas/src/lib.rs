@@ -1723,8 +1723,8 @@ impl CanvasRenderingContext2D {
 
     // ==================== The GPU picture (GPU canvas A1) ====================
 
-    /// Whether this context keeps a GPU picture (`HIWAVE_GPU_CANVAS=1` or
-    /// [`gpu::set_gpu_canvas`] when it was created, and not given up since).
+    /// Whether this context keeps a GPU picture (on by default unless
+    /// overridden via [`gpu::set_gpu_canvas`], and not given up since).
     pub fn gpu_canvas(&self) -> bool {
         self.raster.borrow().gpu_on()
     }

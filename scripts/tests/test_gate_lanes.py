@@ -37,6 +37,7 @@ base = "%s"
 base_tree = "%s"
 worktree = "/nonexistent/wt"
 disk_floor_gb = 0
+nightly_checks = true
 %s
 [[member]]
 pr = 1
@@ -90,9 +91,9 @@ class Split(unittest.TestCase):
     def test_a_light_batch_has_two_lanes_and_a_skipped_stage_stays_out(self):
         _, side, _ = lanes.split(stages.stages(cfg(member_tier="light")))
         self.assertEqual({l: [n for n, _, _ in v][-1] for l, v in side.items()}, {"crates": "builds", "captures": "campaign"})
-        _, side, _ = lanes.split(stages.stages(cfg('stages_skip = ["test262", "app2"]')))
+        _, side, _ = lanes.split(stages.stages(cfg('stages_skip = ["test262", "app1"]')))
         self.assertNotIn("test262", side)
-        self.assertNotIn("app2", [n for n, _, _ in side["crates"]])
+        self.assertNotIn("app1", [n for n, _, _ in side["crates"]])
 
     def test_every_stage_of_the_gate_has_a_decided_place(self):
         # A new stage must be put in a lane, or in the row, on purpose: this list is the row.
@@ -106,7 +107,7 @@ class Split(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 gate.main(["--store", d, "stages", str(GATE / "example-batch144.toml"), "--lanes"])
-            self.assertRegex(out.getvalue(), r"campaign\s+light\s+captures")
+            self.assertRegex(out.getvalue(), r"ab\s+full\s+captures")
             self.assertRegex(out.getvalue(), r"test262\s+full\s+test262")
             plain = io.StringIO()
             with contextlib.redirect_stdout(plain):

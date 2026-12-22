@@ -2534,7 +2534,11 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
     ) -> ControlFlow<Self::BreakTy> {
         self.visit(node.body())?;
 
-        if let IterableLoopInitializer::Let(node) = node.initializer() {
+        // HIWAVE PATCH (using-runtime): a for-of `using` head is lexically declared.
+        if let IterableLoopInitializer::Let(node)
+        | IterableLoopInitializer::Using(node)
+        | IterableLoopInitializer::AwaitUsing(node) = node.initializer()
+        {
             let bound_names = bound_names(node);
             self.0.retain(|name| !bound_names.contains(name));
         }

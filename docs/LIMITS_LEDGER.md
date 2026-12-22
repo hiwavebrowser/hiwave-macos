@@ -261,7 +261,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | script engine | A page whose code loops past the iteration limit inside a promise job still panics the JS engine and poisons the page. | #518 | A fix in Boa, or a wrapper that catches the limit before it reaches the job queue. | yes |
 | measurement tools | receipt.py prints chrome_version as null because baselines/metadata.json has no Chrome version key. | #447 | Record the Chrome version in baselines/metadata.json or have receipt.py read it elsewhere | no |
 | measurement tools | The real-site interactive column is a design only; no runner exists in this phase. | #466 | Implement the interactive-column measurement pipeline. | no |
-| measurement tools | The interactive column is an un-scored diagnostic and does not count toward the board score. | #466 | An A3 decision by Pete to promote it into scoring. | no |
+| measurement tools | The interactive column is an un-scored diagnostic and does not count toward the board score. | #466 | An A3 decision by the owner to promote it into scoring. | no |
 | measurement tools | The layout export emits no box for SVG shapes under a transform, curved paths, text/tspan, use, image/foreignObject, letterboxed fits, non-default object-fit or a missing viewBox. | #467 | Exact geometry modelling for those SVG shape cases in the exporter | no |
 | measurement tools | Gate JSON does not record the base SHA (G5 is unbuilt). | #467 | Build G5 to record the base SHA in the gate JSON | no |
 | measurement tools | There is no JS-level profiler, so finding what a slow callback does needs source instrumentation. | #472 | A JS-level profiler for Boa. | no |

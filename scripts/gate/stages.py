@@ -1,10 +1,10 @@
 """The gate's stages, in order. Each is `fn(ctx) -> bool` (False = red, the run stops).
 
 light tier: merge (gate 0 + test builds + a capture bin after each member), the members' named tests,
-            every crate's suite, the app x3, script and tool tests, the release / test-hooks /
+            every crate's suite, the app once, script and tool tests, the release / test-hooks /
             parity-capture builds, the count floors, the parity campaign (base once, head x3).
-full tier:  light, then the chrome board, the 19-site A/B, WPT Tier-1, test262 and two real-window
-            passes.
+full tier:  light, then the chrome board, the 19-site A/B, the animation leg, WPT Tier-1, test262 and the
+            real window's SMOKE set. The campaign and the board run on the nightly tip gate only (docs/CHECKS.md).
 
 What may move: a capture that changes between base and head is attributed to a member with the
 per-merge capture bins (bins/pc-after<pr>). A change at a member whose config says `movers = "none"`
@@ -27,6 +27,7 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import rulings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
@@ -51,9 +52,12 @@ SUITES = [  # name, cargo args, timeout s
     ("compositor", "test -p rustkit-compositor", 1800),
     ("shell", "test -p hiwave-shell", 1800),
     ("pcpar", "test -p parity-capture", 1800),
+    ("http", "test -p rustkit-http --lib", 1800),           # TEST-CADENCE: ran only in Develop Compile, now compile-only
+    ("image", "test -p rustkit-image --lib", 1800),         # TEST-CADENCE: was only in the batch-PR CI render-suites
+    ("viewhost", "test -p rustkit-viewhost --lib", 1800),   # TEST-CADENCE: likewise
+    # TEST-CADENCE (2026-12-17): the app crate once
+    # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
-    ("app2", "test -p hiwave-app --features rustkit", 1800),
-    ("app3", "test -p hiwave-app --features rustkit", 1800),
 ]
 FLOOR_LOGS = {"engine": ("headless", "r1"), "bindings": ("bindings",), "layout": ("layout",), "js": ("js",), "net": ("net",)}
 
@@ -206,9 +210,14 @@ def stage_merge(ctx) -> bool:
     prev = None
     for m in b.members:
         # fetch first: a later head (gated_head) must be in the checkout before the ancestor check (#1786 R1)
-        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
+        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "develop" if m.tip else "pull/%d/head" % m.pr], check=True)
         fetched = git(ctx, "rev-parse", "FETCH_HEAD")
-        if not ctx.offline:
+        if m.tip:   # develop may have moved on since the config was written; the file's sha must still be on it
+            if not is_ancestor(ctx.wt, m.head, fetched):
+                ctx.log("STOP: tip %s is not on develop (%s)" % (m.short, fetched[:8]))
+                return False
+            fetched = m.head
+        elif not ctx.offline:
             live = gh_pr(m.pr)
             if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
@@ -430,7 +439,8 @@ def camp_movers(H0, R0, H1, R1) -> list[dict]:
             continue
         d = (db - da) if da is not None and db is not None else None
         away = (d is not None and d >= 0.0005) or (a.get("passed") and not b.get("passed"))
-        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away)})
+        out.append({"case": c, "files": files, "before": da, "after": db, "away": bool(away),
+                    "pass_changed": bool(a.get("passed")) != bool(b.get("passed"))})
     return out
 
 
@@ -448,13 +458,16 @@ def stage_campaign(ctx) -> bool:
     mv = camp_movers(H0, R0, *heads[0])
     ctx.note("campaign: reproducible; movers base -> head %d of %d" % (len(mv), len(R0)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "campaign", set())
         return True
     return attribute(ctx, "campaign", mv, lambda arm, binary: campaign_arm(ctx, arm, binary), lambda x, y: camp_movers(x[0], x[1], y[0], y[1]))
 
 
 def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
     """Capture `what` with every per-merge bin, find the member at which each mover changes, and apply the
-    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers."""
+    members' `movers` rule. `capture(arm, binary)` returns an opaque result; `diff(a, b)` returns movers.
+    A ruling (rulings.py) clears only a pixel / layout mover of its kind at a single member; never a correctness loss."""
+    ruled, used = ctx.rulings(), set()   # first: a malformed file stops the stage before the captures
     bins = [("base", ctx.store.bank(ctx.batch.previous) / "parity-capture")]
     bins += [(str(m.pr), ctx.dir / "bins" / ("pc-after%d" % m.pr)) for m in ctx.batch.members]
     caps = [capture("attr-" + t, p) for t, p in bins]
@@ -464,6 +477,15 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
         at = [bins[i][0] for i in range(1, len(bins)) if any((x.get("case") or x.get("row")) == key for x in diff(caps[i - 1], caps[i]))]
         bad = [p for p in at if int(p) not in allowed]
         line = "%s mover %s changes at %s; %s" % (what, key, at or "no single member (unstable?)", json.dumps({k: v for k, v in mv.items() if k not in ("case", "row")})[:200])
+        r = rulings.find(ruled, what, key)
+        kind = mover_kind(what, mv) if at else None   # "no single member" is instability: never ruled
+        if r and r.kind == kind:
+            used.add(key)
+            ctx.log("RULED %s (ruling %s: %s; %s)" % (line, kind, r.reason, r.by))
+            continue
+        if r:
+            used.add(key)
+            ctx.log("RULING IGNORED (correctness: %s, ruled %s) %s" % (kind or "no single member", r.kind, line))
         if bad or not at:
             ctx.log("RED " + line)
             ok = False
@@ -472,7 +494,23 @@ def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
             ok = False
         else:
             ctx.log("NOTE-JUDGE " + line + " (allowed member: judge by hand vs Chrome for Testing 148)")
+    log_unused_rulings(ctx, ruled, what, used)
     return ok
+
+
+def mover_kind(what: str, mv: dict) -> str | None:
+    """The ruling kind a mover may be cleared under, or None for a correctness loss (a missing row or layout,
+    a case that changed pass / fail)."""
+    if what == "board":
+        return {"frame": "frame", "layout beyond 8 ulps": "layout"}.get(mv.get("why"))
+    if what == "campaign":
+        return None if mv.get("pass_changed", True) else "diff"
+    return None
+
+
+def log_unused_rulings(ctx, ruled, what: str, used: set) -> None:
+    for r in rulings.unused(ruled, what, used):
+        ctx.log("RULING UNUSED: %s %s did not move (%s)" % (what, r.key, r.reason))
 
 
 # ------------------------------------------------------------------ chrome board
@@ -521,6 +559,7 @@ def stage_board(ctx) -> bool:
         red = [r for r in rows if not r.get("green", True)]
         ctx.note("board green %d/%d" % (len(rows) - len(red), len(rows)))
     if not mv:
+        log_unused_rulings(ctx, ctx.rulings(), "board", set())
         return True
     return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff)
 
@@ -817,14 +856,24 @@ def stage_anim(ctx) -> bool:
     final frame is a NOTE-JUDGE; milliseconds are reported, never judged."""
     import anim
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ruled = ctx.rulings()   # read before the leg: a malformed file stops the stage before its captures
     ctx.wait_load("anim")
-    ok = True
+    ok, used = True, set()
     for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
+        r = rulings.find(ruled, "anim", line.split()[0]) if line.split() else None
+        if r and verdict == "judge":   # a failed candidate capture ("red") is a correctness loss: never ruled
+            used.add(r.key)
+            ctx.log("RULED anim %s (ruling judge: %s; %s)" % (line, r.reason, r.by))
+            continue
+        if r and verdict == "red":
+            used.add(r.key)
+            ctx.log("RULING IGNORED (correctness: capture failed) anim " + line)
         if verdict == "red":
             ctx.log("RED anim " + line)
             ok = False
         elif verdict == "judge":
             ctx.log("NOTE-JUDGE anim " + line + ": bisect with bins/pc-after<pr>; an animation change needs its PR to say so")
+    log_unused_rulings(ctx, ruled, "anim", used)
     return ok
 
 
@@ -944,7 +993,11 @@ def rw_pass(ctx, k: int) -> str:
     while True:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
-        ctx.wait_hid("rw%d" % k)
+        # A tip run holds every lane job while it runs: it gives up on a machine in use after 30 min.
+        tip = any(getattr(m, "tip", False) for m in b.members)
+        ctx.wait_hid("rw%d" % k, 1800 if tip else None)
+        if tip and hid_idle_s() < b.hid_idle_s:
+            return "held: the machine was in use for 30 min"
         if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
@@ -983,13 +1036,15 @@ def rw_pass(ctx, k: int) -> str:
     except (OSError, ValueError) as e:
         return "red: result.json unreadable (%s)" % e
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
-    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
     bad = rw_invalid(b, d)
     if bad:
         return "red: INVALID pass (seat %s; %s)" % (seat, bad)
-    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+    fails = rw_fail_notes(k, d)
+    for line in fails:  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
+    if fails and any(getattr(m, "tip", False) for m in b.members):   # nobody reads a tip run before it lands
+        return "red: %d check(s) failed" % len(fails)
     return "ok"
 
 
@@ -1023,21 +1078,20 @@ def rw_smoke_checks(path: Path = Path(__file__).resolve().parent / "rw_smoke.txt
 
 
 def rw_invalid(b, d: dict) -> str:
-    """Why a pass is not a valid measurement, or "". Full: the seat awake and unlocked and every assertion counted
-    (rw_total). Smoke: the seat, every smoke check present, and none of its assertions NOT RUN."""
+    """Why a pass is not a valid measurement, or "": the seat awake and unlocked, every check of the set present (smoke:
+    rw_smoke.txt; full: the driver's own list, `asked` in its result) and no assertion NOT RUN."""
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False:
         return "display asleep or screen locked"
-    if getattr(b, "rw_set", "full") == "smoke":
-        ran = {a.get("check") for a in d.get("assertions") or []}
-        missing = [c for c in rw_smoke_checks() if c not in ran]
-        if missing:
-            return "smoke checks missing: %s" % missing
-        if tally.get("NOT RUN"):
-            return "%d assertions NOT RUN" % tally["NOT RUN"]
-        return ""
-    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
-    return "" if total == b.rw_total else "tally total %d != %d" % (total, b.rw_total)
+    smoke = getattr(b, "rw_set", "full") == "smoke"
+    want = rw_smoke_checks() if smoke else d.get("asked")
+    if not want:
+        return "the result has no list of the checks it was asked to run"
+    ran = {a.get("check") for a in d.get("assertions") or []}
+    missing = [c for c in want if c not in ran]
+    if missing:
+        return "%schecks missing: %s" % ("smoke " if smoke else "", missing)
+    return "%d assertions NOT RUN" % tally["NOT RUN"] if tally.get("NOT RUN") else ""
 
 
 def hid_stop_reason(log: str) -> str:
@@ -1056,9 +1110,48 @@ def hid_stop_reason(log: str) -> str:
     return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
+# The app, its window and input, the engine's thread and presenter protocol, the driver itself: paths.toml's "app and
+# ui" rule, whose changes the pre-merge smoke runs in a real window. The full set runs x2 in the nightly only.
+RW_FULL_PATHS = (
+    "crates/hiwave-app/",
+    "crates/hiwave-shell/",
+    "crates/rustkit-viewhost/",
+    "crates/rustkit-compositor/",
+    "crates/rustkit-core/src/input.rs",
+    "crates/rustkit-engine/src/content_thread.rs",
+    "crates/rustkit-engine/src/page_protocol.rs",
+    "crates/rustkit-engine/src/presenter.rs",
+    "crates/rustkit-engine/src/text_input.rs",
+    "crates/rustkit-engine/src/engine_input.rs",
+    "crates/rustkit-engine/src/engine_forms.rs",
+    "crates/rustkit-engine/src/engine_render.rs",
+    "crates/rustkit-engine/src/engine_script_flush.rs",
+    "crates/rustkit-engine/src/select_popup",      # select_popup*.rs
+    "crates/rustkit-engine/src/tests/select_popup_tests.rs",
+    "crates/rustkit-engine/src/tab_focus.rs",
+    "crates/rustkit-engine/src/drag_drop.rs",
+    "crates/rustkit-engine/src/window_scroll.rs",
+    "crates/rustkit-engine/src/selection.rs",
+    "crates/rustkit-engine/src/frame_stages.rs",
+    "crates/rustkit-engine/src/wgate.rs",
+    "tools/real_window/",
+    "scripts/gate/rw_smoke.txt",
+)
+# Any Cargo.toml or Cargo.lock (a dependency or feature change reaches the app).
+RW_FULL_NAMES = ("Cargo.toml", "Cargo.lock")
+
+
+def resolve_rw_set(ctx) -> str:
+    """rw_set "auto" is SMOKE: the full set caught nothing in four weeks of batches and runs every night (CHECKS.md)."""
+    b = ctx.batch
+    if getattr(b, "rw_set", "full") == "auto":
+        b.rw_set = "smoke"
+    return b.rw_set
+
+
 def stage_realwindow(ctx) -> bool:
     # smoke: one pass of the smoke set (the driver reads HIWAVE_RW_CHECKS); full: every check, rw_passes passes
-    if getattr(ctx.batch, "rw_set", "full") == "smoke":
+    if resolve_rw_set(ctx) == "smoke":
         os.environ["HIWAVE_RW_CHECKS"] = ",".join(rw_smoke_checks())
         passes = 1
         ctx.note("real window: SMOKE set, one pass: %s" % os.environ["HIWAVE_RW_CHECKS"])
@@ -1074,6 +1167,11 @@ def stage_realwindow(ctx) -> bool:
 
 
 # ------------------------------------------------------------------ the list
+
+# Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
+# asks with `nightly_checks = true` (a large layout or paint change).
+NIGHTLY_ONLY = ("campaign", "board")
+
 
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
@@ -1095,7 +1193,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
+    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    return [s for s in out if s[1] in tiers and s[0] not in off]
 
 
 def is_ancestor(wt: Path, a: str, b: str) -> bool:
@@ -1178,9 +1277,11 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if ctx.offline:
-        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
+        probs += pull_head_problems([m for m in b.members if not m.tip], lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
     else:
         for m in b.members:
+            if m.tip:
+                continue
             try:
                 live = gh_pr(m.pr)
             except RuntimeError as e:
@@ -1204,6 +1305,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
     try:
         flaky.load()
     except flaky.FlakyListError as e:
+        probs.append(str(e))
+    try:
+        ctx.rulings()
+    except rulings.RulingsError as e:
         probs.append(str(e))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):

@@ -734,7 +734,7 @@
 
         <!-- Clear Data -->
         <div class="section">
-            <div class="section-title">Clear Browsing Data</div>
+            <div class="section-title">Cookies &amp; Browsing Data</div>
 
             <div class="clear-options">
                 <label class="checkbox-label">
@@ -749,9 +749,26 @@
                     <input type="checkbox" id="clearShelf">
                     Shelf Items
                 </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="clearCookies">
+                    Cookies and site data (signs you out of sites)
+                </label>
             </div>
             <button class="btn btn-danger" id="clearDataBtn" disabled>Clear Selected Data</button>
             <div class="status" id="clearStatus"></div>
+
+            <div class="setting-row" id="persistCookiesRow" style="margin-top: 1rem;">
+                <div class="setting-label">
+                    <strong>Keep Cookies and Site Data Across Restarts</strong>
+                    <span>Save persistent cookies (encrypted) and site data such as localStorage (not encrypted, readable only by your user account) on disk. Turning off deletes them.</span>
+                </div>
+                <div class="setting-control">
+                    <label class="toggle">
+                        <input type="checkbox" id="persistCookies" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
         </div>
 
         <!-- Vault (Password Manager) -->
@@ -924,6 +941,7 @@
             autoShelfDays: document.getElementById('autoShelfDays'),
             newTabUrl: document.getElementById('newTabUrl'),
             shieldEnabled: document.getElementById('shieldEnabled'),
+            persistCookies: document.getElementById('persistCookies'),
             // Focus mode elements
             focusAutoEnabled: document.getElementById('focusAutoEnabled'),
             focusActivationDelay: document.getElementById('focusActivationDelay'),
@@ -945,6 +963,7 @@
             clearHistory: document.getElementById('clearHistory'),
             clearDownloads: document.getElementById('clearDownloads'),
             clearShelf: document.getElementById('clearShelf'),
+            clearCookies: document.getElementById('clearCookies'),
             clearDataBtn: document.getElementById('clearDataBtn'),
             clearStatus: document.getElementById('clearStatus'),
             cellarList: document.getElementById('cellarList'),
@@ -1019,6 +1038,7 @@
             elements.autoShelfDays.value = settings.auto_shelf_days || 0;
             elements.newTabUrl.value = settings.new_tab_url || '';
             elements.shieldEnabled.checked = settings.shield_enabled !== false;
+            elements.persistCookies.checked = settings.persist_cookies !== false;
         }
 
         // Focus mode config state
@@ -1158,6 +1178,7 @@
                 auto_shelf_days: parseInt(elements.autoShelfDays.value) || null,
                 new_tab_url: elements.newTabUrl.value,
                 shield_enabled: elements.shieldEnabled.checked,
+                persist_cookies: elements.persistCookies.checked,
                 focus_duration_minutes: currentSettings.focus_duration_minutes || 25,
                 focus_break_minutes: currentSettings.focus_break_minutes || 5,
                 import_prefix_style: currentSettings.import_prefix_style || 'abbreviation',
@@ -1248,13 +1269,15 @@
         function updateClearButton() {
             const anyChecked = elements.clearHistory.checked ||
                                elements.clearDownloads.checked ||
-                               elements.clearShelf.checked;
+                               elements.clearShelf.checked ||
+                               elements.clearCookies.checked;
             elements.clearDataBtn.disabled = !anyChecked;
         }
 
         elements.clearHistory.addEventListener('change', updateClearButton);
         elements.clearDownloads.addEventListener('change', updateClearButton);
         elements.clearShelf.addEventListener('change', updateClearButton);
+        elements.clearCookies.addEventListener('change', updateClearButton);
 
         elements.clearDataBtn.addEventListener('click', () => {
             if (!confirm('Are you sure you want to clear the selected data? This cannot be undone.')) {
@@ -1268,7 +1291,8 @@
             sendIpc('clear_browsing_data', {
                 history: elements.clearHistory.checked,
                 downloads: elements.clearDownloads.checked,
-                shelf: elements.clearShelf.checked
+                shelf: elements.clearShelf.checked,
+                cookies: elements.clearCookies.checked
             });
         });
 
@@ -1515,6 +1539,9 @@
                     elements.saveBtn.disabled = false;
                     if (data.ok === false || data.error) {
                         showStatus(elements.backupStatus, 'error', 'Settings not saved: ' + (data.error || 'unknown error'));
+                    } else if (data.notice) {
+                        // Saved, but a delete was put off or site data stays in memory: say so.
+                        showStatus(elements.backupStatus, 'error', 'Settings saved. ' + data.notice);
                     } else {
                         showStatus(elements.backupStatus, 'success', 'Settings saved!');
                         setTimeout(() => hideStatus(elements.backupStatus), 2000);
@@ -1632,12 +1659,20 @@
                     elements.clearHistory.checked = false;
                     elements.clearDownloads.checked = false;
                     elements.clearShelf.checked = false;
+                    elements.clearCookies.checked = false;
                     updateClearButton();
 
                     const cleared = data.cleared || [];
-                    showStatus(elements.clearStatus, 'success',
-                        `Cleared: ${cleared.join(', ') || 'nothing'}`
-                    );
+                    const failed = data.failed || [];
+                    if (failed.length) {
+                        showStatus(elements.clearStatus, 'error',
+                            `Could not clear: ${failed.join(', ')}` + (cleared.length ? `. Cleared: ${cleared.join(', ')}` : '')
+                        );
+                    } else {
+                        showStatus(elements.clearStatus, 'success',
+                            `Cleared: ${cleared.join(', ') || 'nothing'}`
+                        );
+                    }
                     break;
 
                 case 'cellar_result':
@@ -1658,6 +1693,11 @@
                 case 'cellar_cleared':
                     elements.clearCellarBtn.disabled = true;
                     elements.clearCellarBtn.textContent = 'Clear Cellar';
+                    if (data.success === false) {
+                        elements.clearCellarBtn.disabled = false;
+                        showStatus(elements.cellarStatus, 'error', 'Could not clear the cellar: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     cellarItems = [];
                     renderCellar();
                     showStatus(elements.cellarStatus, 'success', 'Cellar cleared');
@@ -1679,6 +1719,10 @@
                 case 'analytics_data_cleared':
                     elements.clearAnalyticsBtn.disabled = false;
                     elements.clearAnalyticsBtn.textContent = 'Clear All Data';
+                    if (data.success === false) {
+                        showStatus(elements.analyticsStatus, 'error', 'Could not clear analytics data: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     showStatus(elements.analyticsStatus, 'success', 'All analytics data cleared');
                     setTimeout(() => hideStatus(elements.analyticsStatus), 3000);
                     break;

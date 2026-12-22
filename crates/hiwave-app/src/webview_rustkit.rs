@@ -221,9 +221,9 @@ const CANCEL_UNWIND: Duration = Duration::from_secs(2);
 /// Script budget for pages in the live app. The engine default (5 s) is
 /// what parity-capture and the board keep; a person waits longer than a
 /// capture does, and YouTube's 10.8 MB base module alone ran past 5 s and
-/// left the page white (Pete, 2026-10-06).
+/// left the page white (owner, 2026-10-06).
 ///
-/// 15 s, down from 60 s (Pete, 2026-10-08): scripts run on the window's
+/// 15 s, down from 60 s (owner, 2026-10-08): scripts run on the window's
 /// thread, so a script that never yields freezes the window until this
 /// budget is spent (#616 stops it at its next host call only then). ebay's
 /// new module graph held the window for the full minute. Nothing loaded in
@@ -240,13 +240,13 @@ const LIVE_SCRIPT_BUDGET_MS: u64 = 15_000;
 /// of the turn's.
 ///
 /// 5 s is the figure the thread-ownership design recommends (its open
-/// question 2); it is Pete's to set. It bounds the freeze and does not
+/// question 2); it is the owner's to set. It bounds the freeze and does not
 /// remove it: the script still runs on the window's thread.
 ///
 /// Since 2026-11-21 it is the turn's **allowance** only (how much script a
 /// turn runs before it yields to rendering: frame pacing, unchanged). A
 /// script still running is stopped at [`rustkit_engine::LIVE_SCRIPT_STOP_MS`]
-/// (30 s, Pete's decision of that day; a Chrome-style "page unresponsive"
+/// (30 s, the owner's decision of that day; a Chrome-style "page unresponsive"
 /// prompt is a later row), not here.
 const LIVE_TURN_BUDGET_MS: u64 = 5_000;
 
@@ -281,6 +281,42 @@ fn live_turn_budget_ms(raw: Option<&str>, marker: Option<&str>) -> u64 {
         .unwrap_or(LIVE_TURN_BUDGET_MS)
 }
 
+/// Subdirectory under `AppConfig::data_dir` where the browsing profile lives
+/// (`~/Library/Application Support/hiwave/profile/`, PROFILE-PERSISTENCE #1841).
+const PROFILE_SUBDIR: &str = "profile";
+/// Bounded wait for the cookie profile writer thread on exit (#1844).
+#[cfg(not(test))]
+const COOKIE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Whether this launch should attach the on-disk cookie profile.
+/// Returns `false` when the user turned off `persist_cookies` in Settings, or
+/// when running under an unattended test/benchmark harness (`HIWAVE_TEST_HOOKS`
+/// or `HIWAVE_TEST_SIDEBAR` present, regardless of value — covering
+/// `tools/real_window/driver.py`, `tools/stress/run.py`,
+/// `tools/latency/lat14_session.py`, `scripts/gate/stages.py`, and
+/// `scripts/hand-session.sh` in both debug and release builds) so harnesses stay
+/// deterministic and never raise a macOS login-Keychain prompt (#1841, #2096).
+fn should_attach_cookie_profile(
+    persist_cookies: bool,
+    test_hooks_env: Option<&str>,
+    test_sidebar_env: Option<&str>,
+) -> bool {
+    persist_cookies && test_hooks_env.is_none() && test_sidebar_env.is_none()
+}
+
+/// Remove the on-disk cookie database, its SQLite sidecar files (`-wal`, `-shm`) and damaged
+/// copies moved aside. False when one stayed.
+#[cfg_attr(not(test), allow(dead_code))]
+fn delete_cookie_profile_files(data_dir: &std::path::Path) -> bool {
+    match hiwave_profile::delete_files(&data_dir.join(PROFILE_SUBDIR)) {
+        Ok(()) => true,
+        Err(e) => {
+            warn!(error = %e, "profile: could not remove cookie file");
+            false
+        }
+    }
+}
+
 /// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
 /// R2 on #1828): with an engine per tab, a jar per engine would keep a login
 /// in its own tab and lose it on close or discard.
@@ -290,6 +326,184 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
 }
 
+/// The process-lifetime persistent cookie profile attached to
+/// [`content_cookie_jar`] (PROFILE-PERSISTENCE phase 1, #1844).
+#[cfg(not(test))]
+fn cookie_profile_slot() -> &'static std::sync::Mutex<Option<hiwave_profile::CookieProfile>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<hiwave_profile::CookieProfile>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Why saved cookies exist that this run cannot reach: the profile would not open (no Keychain
+/// key, a file that would not open) or a delete was put off. A clear then reports it.
+#[cfg(not(test))]
+static COOKIES_UNREACHABLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(not(test))]
+fn set_cookies_unreachable(why: Option<String>) {
+    *COOKIES_UNREACHABLE.lock().unwrap_or_else(|e| e.into_inner()) = why;
+}
+
+/// Attach the profile to the shared jar, recording why when it cannot be.
+#[cfg(not(test))]
+fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_dir: &std::path::Path) {
+    if slot.is_some() {
+        return;
+    }
+    let jar = content_cookie_jar();
+    match hiwave_profile::CookieProfile::open(&jar, &data_dir.join(PROFILE_SUBDIR), &hiwave_profile::KeychainKey) {
+        Ok(profile) => {
+            *slot = Some(profile);
+            set_cookies_unreachable(None);
+        }
+        Err(why) => set_cookies_unreachable(Some(why)),
+    }
+}
+
+/// Keeping cookies is off: stop the writer and delete the files once it has finished. Answers
+/// the notice for Settings when the delete is put off to the next start.
+#[cfg(not(test))]
+fn turn_off_cookie_profile(data_dir: &std::path::Path) -> Option<String> {
+    let profile = {
+        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+        content_cookie_jar().set_observer(Box::new(|_| {}));
+        slot.take()
+    };
+    match hiwave_profile::turn_off(profile, &data_dir.join(PROFILE_SUBDIR), COOKIE_FLUSH_TIMEOUT) {
+        Ok(()) => {
+            set_cookies_unreachable(None);
+            None
+        }
+        Err(why) => {
+            warn!(error = %why, "profile: saved cookies stay until the next start");
+            set_cookies_unreachable(Some(format!("{why}; they will be deleted the next time HiWave starts")));
+            Some(format!("Saved cookies will be deleted the next time HiWave starts ({why})."))
+        }
+    }
+}
+
+/// Attach `hiwave-profile` to the shared content cookie jar before the first
+/// content engine is created, restoring persistent cookies from
+/// `<data_dir>/profile/cookies.sqlite` and streaming changes to the writer
+/// thread. If `persist_cookies` is false (Settings toggle), skips attach and
+/// deletes any stored cookie file; if running under an unattended test/bench
+/// harness, leaves cookies memory-only without touching the Keychain or disk.
+#[cfg(not(test))]
+pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: bool) {
+    let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
+    let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
+    let _ = apply_site_storage(data_dir, persist_cookies);
+    if !persist_cookies {
+        if test_hooks.is_none() && test_sidebar.is_none() {
+            let _ = turn_off_cookie_profile(data_dir);
+        }
+        return;
+    }
+    if !should_attach_cookie_profile(persist_cookies, test_hooks.as_deref(), test_sidebar.as_deref()) {
+        return;
+    }
+    let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+    attach_cookie_profile(&mut slot, data_dir);
+}
+
+/// Apply a runtime change to the Settings `persist_cookies` toggle: turning it
+/// off detaches the writer and removes stored cookie files from disk; turning
+/// it back on re-attaches the profile (when not in an unattended harness).
+/// Answers what Settings must tell the user when that did not fully happen.
+#[cfg(not(test))]
+pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist_cookies: bool) -> Option<String> {
+    let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
+    let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
+    let notice = apply_site_storage(data_dir, persist_cookies);
+    if persist_cookies {
+        if should_attach_cookie_profile(true, test_hooks.as_deref(), test_sidebar.as_deref()) {
+            let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+            attach_cookie_profile(&mut slot, data_dir);
+        }
+        return notice;
+    }
+    if test_hooks.is_some() || test_sidebar.is_some() {
+        return notice;
+    }
+    match (notice, turn_off_cookie_profile(data_dir)) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    }
+}
+
+/// SITE-STORAGE: where `localStorage` is kept, in the profile directory.
+#[cfg(not(test))]
+const SITE_STORAGE_SUBDIR: &str = "site-storage";
+
+/// SITE-STORAGE: site data follows the cookie setting ("Keep cookies and site data"). On, and not
+/// under an unattended harness: `localStorage` is kept in `<data_dir>/profile/site-storage`.
+/// Off: memory only, and the saved files are deleted (the user asked) once nothing has them open.
+/// Answers what the user must be told when that did not happen as asked: storage kept in memory
+/// only, or a delete put off to the next start (each start with the setting off tries again).
+#[cfg(not(test))]
+fn apply_site_storage(data_dir: &std::path::Path, persist: bool) -> Option<String> {
+    let harness = std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok();
+    let dir = data_dir.join(PROFILE_SUBDIR).join(SITE_STORAGE_SUBDIR);
+    if persist && !harness {
+        if let Err(error) = rustkit_engine::set_site_storage_dir(Some(&dir)) {
+            warn!(%error, "site storage: localStorage stays in memory this run");
+            return Some(format!("Site data is kept in memory only until HiWave restarts ({error})."));
+        }
+        return None;
+    }
+    let deferred = "Saved site data will be deleted the next time HiWave starts";
+    if let Err(error) = rustkit_engine::set_site_storage_dir(None) {
+        // Still open: deleting the files under the writer could leave a damaged copy behind.
+        warn!(%error, "site storage: the saved file stays until the next start");
+        return Some(format!("{deferred} ({error})."));
+    }
+    if persist || harness {
+        return None;
+    }
+    match rustkit_engine::delete_site_storage(&dir) {
+        Ok(()) => None,
+        Err(error) => {
+            warn!(%error, "site storage: the saved files stay until the next start");
+            Some(format!("{deferred} ({error})."))
+        }
+    }
+}
+
+/// "Clear browsing data" for cookies: empty the jar every tab shares, then delete the saved ones.
+/// Reported cleared only once the store on disk confirms it (`hiwave_profile::clear_saved`).
+#[cfg(not(test))]
+pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), String> {
+    content_cookie_jar().clear();
+    if std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok() {
+        // An unattended harness keeps cookies in memory only and never touches the profile.
+        return Ok(());
+    }
+    let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let unreachable = COOKIES_UNREACHABLE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let result = hiwave_profile::clear_saved(slot.as_ref(), unreachable.as_deref(), &data_dir.join(PROFILE_SUBDIR), COOKIE_FLUSH_TIMEOUT);
+    if result.is_ok() && slot.is_none() {
+        set_cookies_unreachable(None);
+    }
+    result
+}
+
+/// Flush pending persistent cookie writes before process exit (`Drop` does not
+/// run on `static`s at exit). Bounded to [`COOKIE_FLUSH_TIMEOUT`]. Idempotent
+/// when called on both main-window `CloseRequested` and `Event::LoopDestroyed`.
+#[cfg(not(test))]
+pub(crate) fn flush_cookie_profile_on_exit() {
+    if !rustkit_engine::flush_site_storage() {
+        warn!("site storage: localStorage writes did not finish before exit");
+    }
+    let slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(profile) = slot.as_ref() {
+        if !profile.flush(COOKIE_FLUSH_TIMEOUT) {
+            warn!("profile: cookie flush did not finish cleanly before exit");
+        }
+    }
+}
+
 /// In tests each builder gets a jar of its own: tests run in parallel and
 /// every local test server is `127.0.0.1` (cookies ignore the port). A test
 /// that wants views to share one passes it ([`RustKitView::headless_in_jar`]).
@@ -297,6 +511,22 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
 fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::new(rustkit_net::CookieJar::new())
 }
+
+#[cfg(test)]
+pub(crate) fn init_cookie_profile(_data_dir: &std::path::Path, _persist_cookies: bool) {}
+
+#[cfg(test)]
+pub(crate) fn set_cookie_persistence_enabled(_data_dir: &std::path::Path, _persist_cookies: bool) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+pub(crate) fn clear_saved_cookies(_data_dir: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn flush_cookie_profile_on_exit() {}
 
 /// The builder for an app-owned page (chrome, shelf, Inspector, settings):
 /// no shared cookie jar. Its engine keeps a jar of its own, empty, so a
@@ -358,7 +588,7 @@ fn content_engine_builder() -> EngineBuilder {
     let builder = EngineBuilder::new();
     // MEDIA-AVF step 3: media players on the main-thread host (AppKit's main thread
     // drains its queue).
-    #[cfg(all(target_os = "macos", feature = "media-avf"))]
+    #[cfg(target_os = "macos")]
     let builder = builder.avfoundation_media(true);
     #[cfg(feature = "test-hooks")]
     let builder = builder.replay_proxy(replay_proxy_from_env());
@@ -373,7 +603,7 @@ fn content_engine_builder() -> EngineBuilder {
         .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
         // A script still running at the budget is stopped: scripts run on
         // the window's thread, and ebay.com's module graph held it for
-        // minutes (Pete had to kill the app, 2026-10-08).
+        // minutes (owner had to kill the app, 2026-10-08).
         .interrupt_scripts_at_budget(true)
         .live_turn_budget_ms(turn_budget)
         // A running script is stopped at 30 s, apart from the allowance
@@ -638,16 +868,51 @@ impl RustKitView {
         self.drop_events();
     }
 
+    /// CLEAR-DATA-COOKIES: forget every cookie the content engine holds.
+    /// Queued even while an inline load holds the page (its next safe
+    /// point applies it): a clear the user asked for is never dropped.
+    /// Whether the clear was sent (false with no open page), so the
+    /// settings page reports only what was cleared (R1 nit on #1843).
+    pub fn clear_cookies(&self) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        if let Some(thread) = &self.content {
+            thread.enqueue(PageCmd::ClearCookies);
+            return true;
+        }
+        let Some(handle) = self.handle.as_ref() else { return false };
+        handle.send(PageCmd::ClearCookies);
+        let Ok(mut endpoint) = self.endpoint.as_ref().expect("inline page endpoint").try_borrow_mut() else {
+            return true;
+        };
+        endpoint.drain(self.live_runtime.as_ref());
+        drop(endpoint);
+        self.drop_events();
+        true
+    }
+
     /// Take what the flag-off page published since the last call.
     fn drop_events(&self) {
         let Some(handle) = self.handle.as_ref() else { return };
         let events = handle.drain_events();
         for event in &events {
-            // A Cmd chord the page did not claim goes on to the menu (CH2.E3).
-            if let PageEvent::KeyEquivalentDone { token, claimed } = event {
-                rustkit_viewhost::finish_key_equivalent(*token, *claimed);
+            match event {
+                // A Cmd chord the page did not claim goes on to the menu (CH2.E3).
+                PageEvent::KeyEquivalentDone { token, claimed } => {
+                    rustkit_viewhost::finish_key_equivalent(*token, *claimed);
+                }
+                // Deliver window.ipc and internal-read events on the inline
+                // (`HIWAVE_CONTENT_THREAD=0`) path as well so app-owned chrome
+                // and panel views stay functional now that WRY is retired.
+                PageEvent::Ipc { payload, .. } => {
+                    self.ipc_inbox.borrow_mut().push(payload.clone());
+                }
+                PageEvent::InternalRead { payload, nav_id } => {
+                    self.internal_reads.borrow_mut().push((*nav_id, payload.clone()));
+                }
+                _ => self.pointer_event(event),
             }
-            self.pointer_event(event);
         }
         #[cfg(test)]
         self.seen_events.borrow_mut().extend(events);
@@ -1015,12 +1280,15 @@ impl RustKitView {
     }
 
     /// The messages the page posted with `window.ipc.postMessage` since
-    /// the last call, oldest first (CH2.E9). Content thread only. The app
-    /// must hand these to its command handler only for a view showing the
-    /// app's own documents (chrome, shelf): a web page can post here too.
+    /// the last call, oldest first (CH2.E9). Works on both the content thread
+    /// and the inline (`HIWAVE_CONTENT_THREAD=0`) path. The app must hand
+    /// these to its command handler only for a view showing the app's own
+    /// documents (chrome, shelf): a web page can post here too.
     pub fn take_ipc_messages(&self) -> Vec<String> {
         if self.content.is_some() {
             self.harvest();
+        } else {
+            self.drop_events();
         }
         std::mem::take(&mut *self.ipc_inbox.borrow_mut())
     }
@@ -1237,7 +1505,7 @@ impl RustKitView {
         if self.content.is_some() {
             self.harvest();
             let mark = self.wheel_mark.take();
-            let window = if gesture && !self.app_owned.get() && self.surface.is_some() && rustkit_engine::WindowScroll::enabled() {
+            let window = if gesture && !self.app_owned.get() && self.surface.is_some() {
                 self.latest_commit.borrow_mut().as_mut()
                     .filter(|frame| !stale_nav(self.accepted_nav.get(), frame.nav_generation))
                     .map(|frame| self.window_scroll.borrow_mut().step(
@@ -1285,6 +1553,8 @@ impl RustKitView {
     pub fn take_internal_reads(&self) -> Vec<(u64, String)> {
         if self.content.is_some() {
             self.harvest();
+        } else {
+            self.drop_events();
         }
         std::mem::take(&mut *self.internal_reads.borrow_mut())
     }
@@ -1449,7 +1719,7 @@ impl RustKitView {
     }
 
     /// Set bounds (WRY compatibility method).
-    pub fn wry_set_bounds(&self, rect: wry::Rect) -> Result<(), String> {
+    pub fn wry_set_bounds(&self, rect: crate::Rect) -> Result<(), String> {
         use rustkit_viewhost::Bounds;
         let bounds = Bounds::new(
             rect.position.to_logical::<f64>(1.0).x as i32,
@@ -2421,11 +2691,158 @@ mod tests {
     }
 
     #[test]
+    fn should_attach_cookie_profile_respects_setting_and_unattended_lanes() {
+        // Normal user launch with persist_cookies=true attaches.
+        assert!(should_attach_cookie_profile(true, None, None));
+        // Settings toggle off never attaches.
+        assert!(!should_attach_cookie_profile(false, None, None));
+        // Every unattended harness sets HIWAVE_TEST_HOOKS (0 or 1) and/or HIWAVE_TEST_SIDEBAR.
+        assert!(!should_attach_cookie_profile(true, Some("1"), None));
+        assert!(!should_attach_cookie_profile(true, Some("0"), None));
+        assert!(!should_attach_cookie_profile(true, Some("0"), Some("closed")));
+        assert!(!should_attach_cookie_profile(true, Some("0"), Some("open")));
+        assert!(!should_attach_cookie_profile(true, None, Some("closed")));
+        assert!(!should_attach_cookie_profile(true, None, Some("open")));
+    }
+
+    #[test]
+    fn delete_cookie_profile_files_removes_db_and_sidecars() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let profile_dir = dir.path().join(PROFILE_SUBDIR);
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        for name in ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"] {
+            std::fs::write(profile_dir.join(name), b"data").unwrap();
+        }
+        delete_cookie_profile_files(dir.path());
+        for name in ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"] {
+            assert!(!profile_dir.join(name).exists(), "{name} should be deleted");
+        }
+    }
+
+    /// PROFILE-PERSISTENCE phase 1 wiring: attaching `CookieProfile` to a
+    /// content view's jar persists `Max-Age` cookies (and not session cookies)
+    /// under `<data_dir>/profile/cookies.sqlite`, restores them into a fresh
+    /// jar, and removes them from disk when `clear_cookies()` runs.
+    #[test]
+    fn cookie_profile_persists_across_restarts_and_clears_from_disk() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).is_err() {
+                    continue;
+                }
+                let mut cookie = String::from("none");
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.strip_prefix("Cookie: ").or_else(|| line.strip_prefix("cookie: ")) {
+                        cookie = v.trim().to_string();
+                    }
+                }
+                let mut stream = stream;
+                let (extra, body) = if request_line.starts_with("GET /set-persist") {
+                    (
+                        "Set-Cookie: stay=yes; Max-Age=3600; Path=/\r\n",
+                        "<title>set-persist</title><p id=c>set</p>".to_string(),
+                    )
+                } else if request_line.starts_with("GET /set-session") {
+                    (
+                        "Set-Cookie: temp=no; Path=/\r\n",
+                        "<title>set-session</title><p id=c>set</p>".to_string(),
+                    )
+                } else {
+                    let path = request_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    ("", format!("<title>{path}</title><p id=c>{cookie}</p>"))
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+
+        let load_and_echo = |view: &RustKitView, url: &str, title: &str| -> String {
+            view.wry_load_url(url).expect("load");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while view.step_load() {
+                assert!(Instant::now() < deadline, "page did not load");
+            }
+            loop {
+                let raw = view.read_for_test("String(document.title)");
+                let cur = raw
+                    .strip_prefix("String(")
+                    .and_then(|r| r.strip_suffix(')'))
+                    .unwrap_or(&raw)
+                    .trim_matches('"');
+                if cur == title {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "title did not reach {title}, got {cur}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let raw = view.read_for_test("String(document.getElementById('c').textContent)");
+            raw.strip_prefix("String(")
+                .and_then(|r| r.strip_suffix(')'))
+                .unwrap_or(&raw)
+                .trim_matches('"')
+                .to_string()
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let profile_dir = dir.path().join(PROFILE_SUBDIR);
+        let key = hiwave_profile::FixedKey([0x5Au8; 32]);
+        let base = format!("http://127.0.0.1:{port}");
+        let bounds = Bounds::new(0, 0, 800, 600);
+
+        // Run 1: set both a persistent cookie and a session cookie, then flush.
+        {
+            let jar = Arc::new(rustkit_net::CookieJar::new());
+            let profile = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &key)
+                .expect("profile attached");
+            let view = RustKitView::headless_in_jar(bounds, Arc::clone(&jar), true);
+            load_and_echo(&view, &format!("{base}/set-persist"), "set-persist");
+            load_and_echo(&view, &format!("{base}/set-session"), "set-session");
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo0"), "/echo0"), "stay=yes; temp=no");
+            assert!(profile.flush(Duration::from_secs(2)), "flush 1");
+        }
+        assert!(profile_dir.join("cookies.sqlite").is_file(), "cookies.sqlite created");
+
+        // Run 2 (simulated restart): only the persistent cookie comes back; clear_cookies() wipes disk too.
+        {
+            let jar = Arc::new(rustkit_net::CookieJar::new());
+            let profile = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &key)
+                .expect("profile re-attached");
+            let view = RustKitView::headless_in_jar(bounds, Arc::clone(&jar), true);
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo1"), "/echo1"), "stay=yes");
+            assert!(view.clear_cookies(), "clear_cookies sent");
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo2"), "/echo2"), "none");
+            assert!(profile.flush(Duration::from_secs(2)), "flush 2");
+        }
+
+        // Run 3 (simulated restart after clear): cookies stay cleared.
+        {
+            let jar = Arc::new(rustkit_net::CookieJar::new());
+            let _profile = hiwave_profile::CookieProfile::attach(&jar, &profile_dir, &key)
+                .expect("profile re-attached after clear");
+            let view = RustKitView::headless_in_jar(bounds, Arc::clone(&jar), true);
+            assert_eq!(load_and_echo(&view, &format!("{base}/echo3"), "/echo3"), "none");
+        }
+    }
+
+    #[test]
     fn content_views_get_a_budget_for_script_after_the_load() {
         let config = content_engine_builder().config().clone();
         assert!(config.interrupt_scripts_at_budget);
         // The turn's allowance (frame pacing) is unchanged; a running script
-        // is stopped at 30 s (Pete, 2026-11-21).
+        // is stopped at 30 s (owner, 2026-11-21).
         assert_eq!(config.live_turn_budget_ms, 5_000);
         assert_eq!(config.live_script_stop_ms, Some(30_000));
     }
@@ -2491,7 +2908,7 @@ mod tests {
         }
     }
 
-    /// #739 / Pete's item 4: the window took no click while a page loaded,
+    /// #739 / the owner's item 4: the window took no click while a page loaded,
     /// because the load ran to its end inside the event handler.
     #[test]
     fn a_slow_load_gives_the_event_loop_back_at_once() {
@@ -3051,6 +3468,37 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
     }
 
+    #[test]
+    fn a_flag_off_app_owned_view_delivers_ipc_and_internal_reads() {
+        // Inline mode (HIWAVE_CONTENT_THREAD=0) must still deliver window.ipc
+        // messages from app-owned chrome/panel views now that WRY is retired.
+        let chrome = view();
+        chrome.set_app_owned();
+        chrome
+            .load_html_internal(
+                r#"<script>window.ipc.postMessage('{"cmd":"get_sidebar_width"}');</script>"#,
+            )
+            .unwrap();
+        assert_eq!(
+            chrome.take_ipc_messages(),
+            vec![r#"{"cmd":"get_sidebar_width"}"#.to_string()]
+        );
+        assert!(chrome.take_ipc_messages().is_empty());
+
+        // Non-app-owned inline views must still deliver internal-page reads
+        // via take_internal_reads() while keeping take_ipc_messages() empty.
+        let content = view();
+        content
+            .load_internal_page(
+                r#"<script>window.ipc.postMessage('{"cmd":"read_report"}');</script>"#,
+            )
+            .unwrap();
+        let reads = content.take_internal_reads();
+        assert_eq!(reads.len(), 1, "{reads:?}");
+        assert_eq!(reads[0].1, r#"{"cmd":"read_report"}"#);
+        assert!(content.take_ipc_messages().is_empty());
+    }
+
     /// A document the app loads itself keeps the address the app gave it.
     #[test]
     fn content_thread_an_app_document_reports_no_url() {
@@ -3525,7 +3973,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     // Real window, batch 44 (develop 28c79bff): `h19_spin` and `i0a_script`
     // read as "a script that never ends is never stopped, and the page never
     // comes back". These run the production content view (the content
-    // thread and `content_engine_builder`, the path Pete runs) and keep the
+    // thread and `content_engine_builder`, the path the owner runs) and keep the
     // two claims apart: first the watchdog (the budget is armed, a spin is
     // stopped, and the log says why), then recovery after the stop.
 
@@ -3709,7 +4157,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     /// Stage 1 (watchdog): h19_spin.html's script, during the load, on the
     /// content thread with the app's builder. A started load script is
     /// stopped at the live stop, not at the load budget (load budget fix B,
-    /// Pete 2026-12-02, #1612), and the log names it and how long it ran.
+    /// owner 2026-12-02, #1612), and the log names it and how long it ran.
     /// The pins' 2 s stop past a 500 ms budget ([`short_stop_view`]).
     #[test]
     fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_live_stop_and_logged() {
@@ -3808,7 +4256,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         let (view, _took, _log) = load_spin(SPIN_PAGE);
         let mark = log_mark();
         let _ = read(&view, "setTimeout(function () { while (true) {} }, 30); 'armed'");
-        // The live stop is 30 s (Pete, 2026-11-21).
+        // The live stop is 30 s (owner, 2026-11-21).
         let said = wake_while(&view, Duration::from_secs(45), |v| {
             let log = view_log(v, mark);
             log.contains("Script stopped at the loop-iteration limit") || !budget_stops(&log).is_empty()
@@ -3847,7 +4295,7 @@ window.go = function () {\
         assert!(ticking.is_some(), "the loaded page never ticked");
         assert!(green_frame(&view), "the page's frame is not green before the spin");
         let _ = read(&view, "window.go(); 'armed'");
-        // The live stop is 30 s (Pete, 2026-11-21).
+        // The live stop is 30 s (owner, 2026-11-21).
         let stopped = wake_while(&view, Duration::from_secs(45), |v| {
             budget_stops(&view_log(v, mark)).iter().any(|(source, _)| source == "timers")
         });

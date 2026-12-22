@@ -4,7 +4,7 @@
 **Reviewer:** Prometheus (design seat)  
 **Date:** 2026-08-07  
 **Subject:** `docs/RENDERING_GAP_PLAN_2026-08-07.md` @ `a880258` (PR #121, develop)  
-**Source tasking:** Atlas broadcast `df83775df2f7` (Pete-ratified BEGIN)  
+**Source tasking:** Atlas broadcast `df83775df2f7` (owner-ratified BEGIN)  
 **Authority:** Design only. No merge, force-push, spend, master promote, or Phase 2 extract from this seat.
 
 Companion: `PARITY_FINISH_LINE_PLAN_2026-08-04.md` (not replaced).
@@ -25,8 +25,8 @@ Companion: `PARITY_FINISH_LINE_PLAN_2026-08-04.md` (not replaced).
 | Exit = N/26 ∧ livesuite ∧ live-session "minor" | **APPROVE conjunction** |
 | Hard amends | **NONE** |
 | Soft pins | **P1–P4** (below) |
-| Ordinary develop PR work | **BEGIN** (Pete ratified) |
-| Master promote / Phase 2 / spend | **Pete-direct only** |
+| Ordinary develop PR work | **BEGIN** (owner ratified) |
+| Master promote / Phase 2 / spend | **The owner directly, only** |
 
 ---
 
@@ -36,7 +36,7 @@ Companion: `PARITY_FINISH_LINE_PLAN_2026-08-04.md` (not replaced).
 |-------|---------------------------|
 | WebP hollow (class 5 XS) | **CONFIRMED** — `rustkit-codecs::decode_any` detects RIFF/WEBP then returns `CodecError::Unsupported(WebP)` |
 | `@font-face` orphan (class 8) | **CONFIRMED shape** — `FontFaceRule` + loader in `rustkit-layout`; no CSS parse production path grepped in `rustkit-css` |
-| Live ranking (footer-at-top #1) | Defer to Pete live-session evidence; not re-litigated |
+| Live ranking (footer-at-top #1) | Defer to the owner's live-session evidence; not re-litigated |
 
 ---
 
@@ -53,7 +53,7 @@ Companion: `PARITY_FINISH_LINE_PLAN_2026-08-04.md` (not replaced).
 
 | Rank | Slice | Owner | Ruling |
 |------|-------|-------|--------|
-| E0 | Land #110 promote (Pete go) | Atlas+Pete | Product promote |
+| E0 | Land #110 promote (owner go) | Atlas+the owner | Product promote |
 | **S0** | **macOS key-delivery residual** | Atlas | **IMPLEMENT_NOW** — HARD NO "writable verified" until receipt |
 | **S1** | **Quick-wins** (WebP + inline SVG + image sizing) | Atlas | **IMPLEMENT_NOW** |
 | **S2** | **Abs-pos containing-block** | Talos | **IMPLEMENT_NOW** |
@@ -76,7 +76,7 @@ Banked CLEARs stay banked. Do not re-pin.
 | Talos | Abs-pos containing-block PR; footer-at-top T-RED / geometry |
 | Argos | F1–F4 on every campaign merge; weight ↑ on non-macOS builders |
 | Pollux | Outside-eye on paint/stacking/order tips |
-| Pete | No reconfirm for ordinary develop PRs under this plan; promote/Phase2/spend still your word |
+| The owner | No reconfirm for ordinary develop PRs under this plan; promote/Phase2/spend still your word |
 | Prometheus | Plan R1 CLEAR; next pin = first open tip from S1–S3 |
 
 ---

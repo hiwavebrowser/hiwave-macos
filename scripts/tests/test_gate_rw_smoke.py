@@ -25,14 +25,24 @@ def batch(extra=""):
 
 
 class Smoke(unittest.TestCase):
+    def test_the_campaign_and_the_board_run_only_at_night_or_when_asked(self):
+        names = lambda text: [n for n, _, _ in stages.stages(batch(text))]  # noqa: E731
+        self.assertFalse({"campaign", "board"} & set(names('tier = "full"')))
+        self.assertLess({"campaign", "board"}, set(names('tier = "full"\nnightly_checks = true')))
+
+    def test_rustkit_http_is_a_gate_suite(self):
+        # its lib tests ran only in Develop Compile, which is compile-only since TEST-CADENCE
+        self.assertIn(("http", "test -p rustkit-http --lib", 1800), stages.SUITES)
+
     def test_the_smoke_set_is_known_to_the_driver(self):
         smoke = stages.rw_smoke_checks()
         self.assertGreaterEqual(len(smoke), 8)
         self.assertEqual([c for c in smoke if c not in driver.Driver.CHECKS], [])
 
-    def test_rw_set_parses_and_defaults_to_full(self):
-        self.assertEqual(batch().rw_set, "full")
+    def test_rw_set_parses_and_defaults_to_auto(self):
+        self.assertEqual(batch().rw_set, "auto")
         self.assertEqual(batch('rw_set = "smoke"').rw_set, "smoke")
+        self.assertEqual(batch('rw_set = "full"').rw_set, "full")
         with self.assertRaises(config.ConfigError):
             batch('rw_set = "some"')
 
@@ -46,10 +56,21 @@ class Smoke(unittest.TestCase):
         self.assertIn("NOT RUN", stages.rw_invalid(b, dict(all_ran, tally={"PASS": 79, "NOT RUN": 1})))
         self.assertIn("display", stages.rw_invalid(b, dict(all_ran, seat={"display_asleep": True})))
 
-    def test_full_validity_still_counts_every_assertion(self):
-        b = batch()
-        self.assertEqual(stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 572, "FAIL": 1}}), "")
-        self.assertIn("!= 573", stages.rw_invalid(b, {"seat": SEAT, "tally": {"PASS": 80}}))
+    def test_full_validity_wants_every_check_the_driver_was_asked_to_run(self):
+        b = batch('rw_set = "full"')
+        rows = [{"check": c, "status": "PASS"} for c in ("h1", "h2", "h3")]
+        full = {"seat": SEAT, "tally": {"PASS": 3}, "asked": ["h1", "h2", "h3"], "assertions": rows}
+        self.assertEqual(stages.rw_invalid(b, full), "")
+        self.assertIn("checks missing: ['h3']", stages.rw_invalid(b, dict(full, assertions=rows[:2])))
+        self.assertIn("NOT RUN", stages.rw_invalid(b, dict(full, tally={"PASS": 2, "NOT RUN": 1})))
+        self.assertIn("no list", stages.rw_invalid(b, {k: v for k, v in full.items() if k != "asked"}))
+        self.assertFalse(hasattr(b, "rw_total"))   # no hand-kept count to go stale (573 while the set had 596)
+
+    def test_the_driver_writes_the_checks_it_was_asked_to_run(self):
+        d = driver.Driver.__new__(driver.Driver)
+        d.binary, d.pre, d.fixture, d.asked = "app", SEAT, None, ["h1", "h2"]
+        d.results = [("h1", "x", "PASS", "", None)]
+        self.assertEqual(d.summarise()[1]["asked"], ["h1", "h2"])
 
     def test_the_stage_hands_the_smoke_set_to_the_driver_and_runs_one_pass(self):
         calls = []
@@ -69,11 +90,17 @@ class Smoke(unittest.TestCase):
             self.assertTrue(stages.stage_realwindow(Ctx(batch('rw_set = "smoke"'))))
             self.assertEqual(calls, [(1, ",".join(stages.rw_smoke_checks()))])
             calls.clear()
-            self.assertTrue(stages.stage_realwindow(Ctx(batch())))
+            self.assertTrue(stages.stage_realwindow(Ctx(batch('rw_set = "full"'))))
             self.assertEqual(calls, [(1, None), (2, None)])
         finally:
             stages.rw_pass = orig
             os.environ.pop("HIWAVE_RW_CHECKS", None)
+
+    def test_auto_is_the_smoke_set_and_an_explicit_choice_wins(self):
+        for text, want in (("", "smoke"), ('rw_set = "smoke"', "smoke"), ('rw_set = "full"', "full")):
+            class Ctx:
+                batch = batch(text)
+            self.assertEqual(stages.resolve_rw_set(Ctx), want)
 
 
 if __name__ == "__main__":

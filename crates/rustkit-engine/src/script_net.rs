@@ -331,38 +331,14 @@ pub(crate) type LiveFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 /// A script request that is out: its id and, in the end, its outcome.
 pub(crate) type LiveRequest = LiveFuture<(u64, NetDelivery)>;
 
-/// Whether live script requests run on the network runtime (T7). On
-/// unless `HIWAVE_NET_RUNTIME=0`, which selects the page-polled path of
-/// before, for bisects and the A/B.
-fn net_runtime_wanted() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| net_runtime_switch(std::env::var("HIWAVE_NET_RUNTIME").ok().as_deref()))
-}
+/// Number of `rustkit-net` worker threads for live script requests (T8).
+const NET_WORKERS: usize = 2;
 
-/// `HIWAVE_NET_RUNTIME`'s value read as the switch: off only for `0`,
-/// `off` or `false`; unset, empty and anything else are on.
-pub(crate) fn net_runtime_switch(value: Option<&str>) -> bool {
-    !matches!(value, Some("0" | "off" | "false"))
-}
-
-/// How many `rustkit-net` workers: `HIWAVE_NET_WORKERS`, 1 to 8, default 2.
-/// `1` is T7a's one current-thread runtime (D1), kept for the A/B.
-fn net_workers() -> usize {
-    static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| net_workers_switch(std::env::var("HIWAVE_NET_WORKERS").ok().as_deref()))
-}
-
-/// `HIWAVE_NET_WORKERS`'s value read as a worker count: a number from 1 to
-/// 8; unset, empty or anything else is 2.
-pub(crate) fn net_workers_switch(value: Option<&str>) -> usize {
-    value.and_then(|v| v.trim().parse().ok()).filter(|n| (1..=8).contains(n)).unwrap_or(2)
-}
-
-/// The process's network runtime (T7): `rustkit-net` workers (two by
-/// default, [`net_workers`]) that run live script requests, so their bytes
-/// are read and their response and failure records written while the page
-/// thread is busy. Built on first use. `None` when it is switched off or
-/// could not be built; the page then polls its requests itself, as before.
+/// The process's network runtime (T7): `NET_WORKERS` `rustkit-net` workers
+/// that run live script requests, so their bytes are read and their response
+/// and failure records written while the page thread is busy. Built on first
+/// use. `None` only when it could not be built (or forced off in unit tests);
+/// the page then polls its requests itself.
 /// It is never shut down: requests still out at process exit end
 /// unrecorded, with the ring that would have held their records.
 ///
@@ -381,18 +357,9 @@ fn net_runtime() -> Option<&'static tokio::runtime::Handle> {
     if PAGE_POLLED.with(std::cell::Cell::get) {
         return None;
     }
-    if !net_runtime_wanted() {
-        return None;
-    }
     NET.get_or_init(|| {
-        let workers = net_workers();
-        let mut builder = if workers == 1 {
-            tokio::runtime::Builder::new_current_thread()
-        } else {
-            let mut b = tokio::runtime::Builder::new_multi_thread();
-            b.worker_threads(workers).thread_name("rustkit-net");
-            b
-        };
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.worker_threads(NET_WORKERS).thread_name("rustkit-net");
         let runtime = builder
             .enable_all()
             .build()

@@ -12,6 +12,8 @@
                                                  Rerunning resumes after the last green stage of this run dir.
                                                  --lanes: the crate suites, the capture stages and test262 side
                                                  by side (lanes.py); off by default
+                                                 --keep-going: a red stage after the merge is recorded and the
+                                                 rest still run (tip.py: one run names every loss)
     gate.py alarm      <run dir>                 block until a line needs a person (RED, STOP, HELD, INVALID,
                                                  NOTE-JUDGE, GATE DONE); run it in the background, re-arm after
     gate.py timing     <run dir>                 where the time went: per stage wall, run, load / lock / HID waits
@@ -23,7 +25,10 @@
                                                  count a pattern in engine logs; a file with no engine log line
                                                  at all is BLIND (exit 3): it cannot show a hit (logsearch.py)
     gate.py bank       <config>                  after a green run: store this batch's candidate bin, WPT
-                                                 last-run, test262 runner and board work as batch<N> baselines
+                                                 last-run, test262 runner and board work as batch<N> baselines,
+                                                 and the run's rulings file beside them
+
+Rulings (rulings.py, docs/GATES.md): <store>/rulings/batch<N>.toml, keyed to the config digest, read on every stage.
 
 <config> is a path, or a batch number (the store's batches/batch<N>.toml). Config format: config.py.
 Store layout: store.py. Stages and their tiers: stages.py.
@@ -82,8 +87,9 @@ def cmd_preflight(args, store):
     return 0 if not probs else 1
 
 
-def make_step(st: dict, b, config_arg: str):
-    """The gate's one-stage step over the run state `st`: `step(ctx, name, fn) -> bool`."""
+def make_step(st: dict, b, config_arg: str, keep_going: bool = False):
+    """The gate's one-stage step over the run state `st`: `step(ctx, name, fn) -> bool`. `keep_going`: a red stage
+    after the merge goes in st["red"], stays not-done, and does not stop the run."""
     def step(c, name, fn) -> bool:
         """One stage on Ctx `c` (the run's, or a lane's copy of it): True = green or already done."""
         if name in st["done"]:
@@ -100,6 +106,11 @@ def make_step(st: dict, b, config_arg: str):
         if not ok and c.cut:
             c.log("lane stopped at %s (another lane went red); %s is not done" % (name, name))
             return False
+        if not ok and keep_going and name != "merge":
+            c.log("RED %s (keep going)" % name)
+            st.setdefault("red", []).append(name)
+            c.save(st)
+            return True
         if not ok:
             c.log("RED %s; GATE STOP (resume: gate.py run %s %s)" % (name, config_arg, "--lanes" if c.lane else "--from " + name))
             c.save(st)
@@ -137,7 +148,8 @@ def cmd_run(args, store):
             return 2
         todo = todo[names.index(args.from_stage):]
         st["done"] = [d for d in st["done"] if d not in names[names.index(args.from_stage):]]
-    step = make_step(st, b, args.config)
+    st["red"] = []
+    step = make_step(st, b, args.config, args.keep_going)
     before, side, after = lanes.split(todo) if args.lanes else (todo, {}, [])
     for name, tier, fn in before:
         if not step(ctx, name, fn):
@@ -154,6 +166,10 @@ def cmd_run(args, store):
         ctx.note("known failures -> %s" % p)
     (ctx.dir / "summary.json").write_text(json.dumps({"batch": b.number, "tier": b.tier, "candidate": data["candidate"], "tree": data["tree"],
                                                       "stages": st["done"]}, indent=1))
+    if st["red"]:
+        ctx.save(st)
+        ctx.log("GATE STOP: every stage ran; RED: %s" % ", ".join(st["red"]))
+        return 1
     ctx.log("GATE DONE batch %d candidate %s tree %s%s" % (b.number, data["candidate"][:8], data["tree"][:8],
                                                          stages.accepted_summary(b, ctx.dir)))
     return 0
@@ -234,8 +250,18 @@ def cmd_bank(args, store):
     if [n for n in want if n not in st.get("done", [])]:
         print("not every stage is green in %s: %s" % (ctx.dir, [n for n in want if n not in st.get("done", [])]))
         return 1
+    import rulings
+    rp = rulings.path_for(store.root, ctx.dir, b.number)
+    try:
+        ruled = rulings.load(rp, b.digest)
+    except rulings.RulingsError as e:
+        print("not banked: %s" % e)
+        return 1
     dst = store.bank(b.number)
     dst.mkdir(parents=True, exist_ok=True)
+    if ruled:   # the ruled movers are now in this bank's baselines: keep the reasons beside them
+        shutil.copy2(rp, dst / "rulings.toml")
+        ctx.note("bank: %d ruling(s) from %s kept as rulings.toml" % (len(ruled), rp))
     for src, name in ((ctx.dir / "bins/parity-capture", "parity-capture"), (ctx.dir / "wpt.json", "wpt.json"),
                       (ctx.dir / "bins/test262-runner", "test262-runner")):
         if src.exists():
@@ -270,6 +296,7 @@ def main(argv=None):
         p.add_argument("--offline", action="store_true", help="skip the GitHub API checks (live head, labels, reviews); the merge stage still fetches pull/N/head and needs it to be the batch file's head")
         if name == "run":
             p.add_argument("--from", dest="from_stage")
+            p.add_argument("--keep-going", action="store_true", help="record a red stage and run the rest")
             p.add_argument("--dry", action="store_true", help="preflight and the stage plan; run no stage")
         if name in ("run", "stages"):
             p.add_argument("--lanes", action="store_true", help="run the crate suites, the capture stages and test262 side by side (lanes.py)")

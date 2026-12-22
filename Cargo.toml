@@ -25,6 +25,15 @@ members = [
     "crates/rustkit-cssparser",
     "crates/rustkit-layout",
     "crates/rustkit-js",
+    "crates/sg-engine",
+    "crates/sg-engine-api",
+    "crates/sg-value",
+    "crates/sg-heap",
+    "crates/sg-object",
+    "crates/sg-bytecode",
+    "crates/sg-vm",
+    "crates/sg-builtins",
+    "crates/sg-bench",
     "crates/rustkit-bindings",
     "crates/rustkit-net",
     "crates/rustkit-image",
@@ -40,6 +49,7 @@ members = [
     "crates/rustkit-webgl",
     "crates/rustkit-wasm",
     "crates/rustkit-idb",
+    "crates/rustkit-storage",
     "crates/rustkit-sw",
     "crates/rustkit-worker",
     "crates/rustkit-media",
@@ -50,7 +60,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.7.0"
 edition = "2021"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
