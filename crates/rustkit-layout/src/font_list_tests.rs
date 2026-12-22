@@ -1,0 +1,108 @@
+//! Per-character matching through the `font-family` list. Widths and faces are Chrome
+//! 148.0.7778.216's on macOS (`CSS.getPlatformFontsForNode` and range rects) for the same lists
+//! over the same font files. Ahem has Latin at 1em a glyph; CjkSquare has only 漢 and 字, at 1.5em.
+//! Run by `cargo test -p rustkit-layout --lib font_list`.
+
+use crate::text::{FontFamilyChain, ShapedRun, TextShaper};
+use rustkit_css::{FontStretch, FontStyle, FontWeight};
+use rustkit_text::webfonts::{self, WebFontFace};
+use rustkit_text::GlyphFace;
+use std::sync::Arc;
+
+const AHEM: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf");
+const CJK: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/CjkSquare.ttf");
+
+fn face(family: &str, data: &[u8], ranges: &[(u32, u32)]) -> WebFontFace {
+    WebFontFace {
+        family: family.into(),
+        weight: 400,
+        italic: false,
+        data: Arc::new(data.to_vec()),
+        unicode_range: ranges.to_vec(),
+    }
+}
+
+/// `text` at 20px in `list`, with `faces` installed.
+fn shape(tag: &str, faces: &[WebFontFace], list: &str, text: &str) -> ShapedRun {
+    assert_eq!(webfonts::install(tag, faces), faces.len(), "every face installs");
+    let run = TextShaper::new()
+        .shape(text, &FontFamilyChain::from_css_value(list), FontWeight(400), FontStyle::Normal, FontStretch::Normal, 20.0)
+        .expect("shapes");
+    webfonts::clear();
+    run
+}
+
+fn advances(run: &ShapedRun) -> Vec<f32> {
+    run.glyphs.iter().map(|g| (g.advance * 100.0).round() / 100.0).collect()
+}
+
+const HAN: (u32, u32) = (0x4E00, 0x9FFF);
+
+/// x.com's list: a family that covers none of the text comes first. The spaces and the letters are
+/// the next family's, and so are the line's metrics.
+#[test]
+fn a_family_that_covers_none_of_the_text_supplies_nothing() {
+    let faces = [face("Emoji", CJK, &[HAN]), face("Body", AHEM, &[])];
+    let run = shape("list-first-covers-none", &faces, "Emoji, Body, Helvetica", "XX XX");
+    assert_eq!(advances(&run), [20.0; 5]);
+    assert_eq!(run.font_family, "Body");
+    assert!(run.glyphs.iter().all(|g| g.face == GlyphFace::Primary));
+    assert!(crate::GlyphRun::freeze(&run, 0.0).is_some(), "one face: painted as one run");
+}
+
+/// Each character of a mixed run takes the first face of the list that has it, wherever in the list
+/// that is.
+#[test]
+fn a_mixed_run_takes_each_character_from_its_own_face() {
+    for (tag, list) in [("list-mixed-first", "Han, Body"), ("list-mixed-later", "Body, Han"), ("list-mixed-far", "Body, NoSuchFamily, Han")] {
+        let faces = [face("Han", CJK, &[HAN]), face("Body", AHEM, &[])];
+        let run = shape(tag, &faces, list, "X\u{6F22}\u{5B57} X");
+        assert_eq!(advances(&run), [20.0, 30.0, 30.0, 20.0, 20.0], "{list}");
+        assert!(matches!(run.glyphs[1].face, GlyphFace::Listed(_)), "{list}: {:?}", run.glyphs[1].face);
+        assert_eq!(run.glyphs[1].face, run.glyphs[2].face);
+        assert_eq!(run.glyphs[3].face, GlyphFace::Primary, "{list}: the space is the first available font's");
+        assert!(crate::GlyphRun::freeze(&run, 0.0).is_none(), "two faces are not one run");
+        let GlyphFace::Listed(number) = run.glyphs[1].face else { unreachable!() };
+        let (_, font) = rustkit_text::macos::listed_font(number).expect("held for paint");
+        assert_eq!(rustkit_text::macos::glyph_for(&font, '\u{6F22}'), Some(run.glyphs[1].glyph_id));
+    }
+}
+
+/// The subsets of one family: the same, and text drawn whole from one of them is one run of it.
+#[test]
+fn subsets_of_one_family_share_a_run() {
+    let faces = [face("S", CJK, &[HAN]), face("S", AHEM, &[(0, 0xFF)])];
+    let run = shape("list-subsets", &faces, "S", "\u{6F22}X\u{5B57}");
+    assert_eq!(advances(&run), [30.0, 20.0, 30.0]);
+    let whole = shape("list-subsets-whole", &faces, "S", "\u{6F22}\u{5B57}");
+    assert_eq!(advances(&whole), [30.0, 30.0]);
+    let frozen = crate::GlyphRun::freeze(&whole, 0.0).expect("one face");
+    assert_ne!(Some(frozen.face.id), whole.face.map(|f| f.id), "the CJK subset's run, not the Latin face's");
+}
+
+/// A character the face has a glyph for, outside its `unicode-range`, is the next family's.
+#[test]
+fn a_range_keeps_a_character_off_a_face_that_has_it() {
+    let faces = [face("Ascii", AHEM, &[(0x20, 0x7E)])];
+    let run = shape("list-range", &faces, "Ascii, Menlo", "X\u{E9}X");
+    assert_eq!(advances(&run), [20.0, 12.04, 20.0], "Menlo's é is 0.602em");
+}
+
+/// An installed family later in the list comes before the system's fallback.
+#[test]
+fn an_installed_family_in_the_list_comes_before_the_systems_choice() {
+    let run = shape("list-none", &[], "Helvetica, \"Hiragino Mincho ProN\"", "a\u{6F22}");
+    let GlyphFace::Listed(number) = run.glyphs[1].face else { panic!("{:?}", run.glyphs[1].face) };
+    let (_, font) = rustkit_text::macos::listed_font(number).unwrap();
+    assert_eq!(font.family_name(), "Hiragino Mincho ProN");
+}
+
+/// Families that only stand in for a generic one are not in the author's list: the system chooses.
+#[test]
+fn a_generic_familys_stand_ins_supply_no_single_characters() {
+    let chain = FontFamilyChain::from_css_value("Georgia, sans-serif");
+    let listed: Vec<&str> = chain.listed_families().map(|(_, f)| f).collect();
+    assert_eq!(listed, ["Georgia", "Helvetica", "Times"]);
+    let chain = FontFamilyChain::from_css_value("sans-serif");
+    assert_eq!(chain.listed_families().map(|(_, f)| f).collect::<Vec<_>>(), ["Helvetica"]);
+}

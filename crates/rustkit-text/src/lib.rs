@@ -111,6 +111,10 @@ pub enum GlyphFace {
     /// when `emoji` (Emoji_Presentation, or U+FE0F after the character),
     /// else the primary's cascade face.
     Fallback { emoji: bool },
+    /// Another face of the font-family list (macOS): a web face whose `unicode-range` has the
+    /// character, or a later family that has the glyph. The number names the face
+    /// (`macos::listed_font`).
+    Listed(u16),
     /// A default-ignorable (a variation selector, a joiner): zero advance,
     /// nothing drawn.
     Ignorable,

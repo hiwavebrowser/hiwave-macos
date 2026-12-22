@@ -24,6 +24,8 @@ pub mod images;
 pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
+#[cfg(target_os = "macos")]
+mod list_faces;
 pub mod margin_collapse;
 pub mod multicol;
 pub mod path_data;
@@ -124,6 +126,9 @@ mod flex_item_min_height_tests;
 
 #[cfg(test)]
 mod fit_content_width_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod font_list_tests;
 
 #[cfg(test)]
 mod emoji_cluster_tests;

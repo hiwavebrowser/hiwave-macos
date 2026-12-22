@@ -331,10 +331,11 @@ pub fn probe_char() -> char {
     PROBE.with(|p| p.get())
 }
 
-/// Face lookups (`lookup`, `face_id`, `lookup_descriptor`) made while this is alive select for the first
-/// non-space character of the text being shaped, so a run of CJK text in a family served as a Latin
-/// subset and a CJK subset resolves to the subset that covers it (R1 HOLD 6292996167 on #1738).
-/// Per-character choice inside a mixed run is a follow-up row.
+/// Windows: face lookups (`lookup`, `face_id`, `lookup_descriptor`) made while this is alive select for
+/// the first non-space character of the text being shaped, so a run of CJK text in a family served as a
+/// Latin subset and a CJK subset resolves to the subset that covers it (R1 HOLD 6292996167 on #1738).
+/// macOS does not use it: a run's face there is always the first available font (U+0020), and each
+/// character it does not cover takes its own face from the list ([`matched`]).
 pub struct ProbeScope(char);
 
 impl ProbeScope {
@@ -350,35 +351,38 @@ impl Drop for ProbeScope {
     }
 }
 
-/// CSS Fonts 4 §5.2 reduced to what the loader records: the face set is
-/// matched by style first (an exact italic match beats a mismatched one,
-/// then the nearest weight) across ALL of the family's faces, and
-/// `unicode-range` applies only inside that set (a face that declared none
-/// covers everything). When the matched set does not cover `ch` but another
-/// face of the family does, there is no face: the run falls to the next
-/// family, as Chrome does (pinned 148: a family with no latin 700 renders
-/// bold Latin in the fallback family, not in its latin 400 face). Only when
-/// no face of the family covers `ch` at all (an icon family) does the
-/// matched set stand, as before ranges were kept. `desc` gives a face's
-/// weight, italic and ranges.
+/// Whether a face with these `unicode-range` ranges is a candidate for `ch` (none declared: every
+/// character).
+pub fn covers(ranges: &[(u32, u32)], ch: char) -> bool {
+    ranges.is_empty() || ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&(ch as u32)))
+}
+
+/// CSS Fonts 4 §5.2 reduced to what the loader records: a family's faces are matched by style first
+/// (an exact italic match beats a mismatched one, then the nearest weight). Every face with the best
+/// match's descriptors is in the set, LAST DECLARED FIRST: where their ranges overlap the later rule
+/// wins (§4.5). `desc` gives a face's weight and italic.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
-fn select_by<F>(faces: &[F], weight: u16, italic: bool, ch: char, desc: impl Fn(&F) -> (u16, bool, &[(u32, u32)])) -> Option<&F> {
-    let covers = |f: &F| {
-        let ranges = desc(f).2;
-        ranges.is_empty() || ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&(ch as u32)))
-    };
-    let penalty = |f: &F| {
-        let (w, i, _) = desc(f);
+fn matched_by<'a, F>(faces: &'a [F], weight: u16, italic: bool, desc: impl Fn(&F) -> (u16, bool)) -> impl Iterator<Item = &'a F> {
+    let penalty = move |f: &F| {
+        let (w, i) = desc(f);
         let style_penalty: u32 = if i == italic { 0 } else { 10_000 };
         style_penalty + (w as i32 - weight as i32).unsigned_abs()
     };
-    let best = faces.iter().map(&penalty).min()?;
-    let mut matched = faces.iter().filter(|f| penalty(f) == best);
-    match matched.clone().find(|f| covers(f)) {
-        Some(face) => Some(face),
-        None if faces.iter().any(&covers) => None,
-        None => matched.next(),
-    }
+    let best = faces.iter().map(&penalty).min();
+    faces.iter().rev().filter(move |f| Some(penalty(f)) == best)
+}
+
+/// The face of a family `ch` is drawn from: the first of [`matched_by`]'s set whose `unicode-range`
+/// covers it. None when the set does not: the character goes to the next family, as in Chrome (pinned
+/// 148: a family with no latin 700 renders bold Latin in the next family, not in its latin 400 face;
+/// an emoji-only family listed first supplies no spaces).
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
+fn select_by<F>(faces: &[F], weight: u16, italic: bool, ch: char, desc: impl Fn(&F) -> (u16, bool, &[(u32, u32)])) -> Option<&F> {
+    matched_by(faces, weight, italic, |f| {
+        let (w, i, _) = desc(f);
+        (w, i)
+    })
+    .find(|f| covers(desc(f).2, ch))
 }
 
 #[cfg(target_os = "macos")]
@@ -388,6 +392,7 @@ mod imp {
     use core_graphics::font::CGFont;
     use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     struct Face {
         weight: u16,
@@ -396,7 +401,17 @@ mod imp {
         id: u64,
         cgfont: CGFont,
         /// The rule's `unicode-range` (empty: every character).
-        ranges: Vec<(u32, u32)>,
+        ranges: Arc<[(u32, u32)]>,
+    }
+
+    /// A registered face as the per-character walk sees it ([`matched`]).
+    #[derive(Clone)]
+    pub struct Matched {
+        /// Names the file, as [`face_id`].
+        pub id: u64,
+        pub cgfont: CGFont,
+        /// Its `unicode-range` (empty: every character); see [`super::covers`].
+        pub ranges: Arc<[(u32, u32)]>,
     }
 
     struct Active {
@@ -451,7 +466,7 @@ mod imp {
                 italic: face.italic,
                 id: super::content_id(&face.data),
                 cgfont,
-                ranges: face.unicode_range.clone(),
+                ranges: face.unicode_range.as_slice().into(),
             });
         }
         with_slot(|active| {
@@ -478,15 +493,59 @@ mod imp {
     /// Does the active document declare `family`? Case-insensitive, as CSS
     /// family matching is.
     pub fn is_installed(family: &str) -> bool {
-        with_slot(|active| active.families.contains_key(&key(family)))
+        with_slot(|active| !active.families.is_empty() && active.families.contains_key(&key(family)))
     }
 
-    /// The face a run of `family` is shaped in: `super::select_by` for the
-    /// run's probe character (`super::ProbeScope`; U+0020 outside one), so a family served as
-    /// unicode-range subsets resolves to the subset holding Latin text, not
-    /// to whichever subset was declared first.
+    /// The face of `family` that can be a run's first available font: `super::select_by` for
+    /// U+0020 (CSS Fonts 4 §5.4).
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.ranges.as_slice()))
+        super::select_by(faces, weight, italic, super::FIRST_AVAILABLE, |f| (f.weight, f.italic, &f.ranges))
+    }
+
+    /// Whether this thread's document registered any face.
+    pub fn any_installed() -> bool {
+        with_slot(|active| !active.families.is_empty())
+    }
+
+    /// The faces of `family` a character may be drawn from at this style, in the order they are
+    /// tried (`super::matched_by`); each only where its `ranges` cover the character. None when the
+    /// document does not declare the family.
+    pub fn matched(family: &str, weight: u16, italic: bool) -> Option<Vec<Matched>> {
+        with_slot(|active| {
+            if active.families.is_empty() {
+                return None;
+            }
+            let faces = active.families.get(&key(family))?;
+            Some(
+                super::matched_by(faces, weight, italic, |f| (f.weight, f.italic))
+                    .map(|f| Matched { id: f.id, cgfont: f.cgfont.clone(), ranges: f.ranges.clone() })
+                    .collect(),
+            )
+        })
+    }
+
+    /// Identity of every registered face a CSS family LIST can draw from at this style, or 0 when
+    /// the document registered none of its families. What a cache of glyphs keyed by the list's
+    /// text adds to its key: any of them may supply a character.
+    pub fn list_id(family_list: &str, weight: u16, italic: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        with_slot(|active| {
+            if active.families.is_empty() {
+                return 0;
+            }
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let mut any = false;
+            for family in family_list.split(',') {
+                let family = family.trim().trim_matches('"').trim_matches('\'');
+                if let Some(faces) = active.families.get(&key(family)) {
+                    for f in super::matched_by(faces, weight, italic, |f| (f.weight, f.italic)) {
+                        (f.id, &f.ranges).hash(&mut hasher);
+                        any = true;
+                    }
+                }
+            }
+            if any { hasher.finish().max(1) } else { 0 }
+        })
     }
 
     /// The registered face of `family` closest to the requested style.
@@ -510,8 +569,8 @@ mod imp {
             }
             for family in family_list.split(',') {
                 let family = family.trim().trim_matches('"').trim_matches('\'');
-                if let Some(faces) = active.families.get(&key(family)) {
-                    return select(faces, weight, italic).map_or(0, |f| f.id);
+                if let Some(f) = active.families.get(&key(family)).and_then(|faces| select(faces, weight, italic)) {
+                    return f.id;
                 }
             }
             0
@@ -825,24 +884,24 @@ mod imp {
         })
     }
 
-    /// The registered faces of the first family in a CSS family LIST the document registered.
-    fn first_registered<'a>(active: &'a Active, family_list: &str) -> Option<&'a Vec<Face>> {
+    /// The face of the first family in a CSS family LIST that has one for the probe character.
+    fn first_registered<'a>(active: &'a Active, family_list: &str, weight: u16, italic: bool) -> Option<&'a Face> {
         family_list
             .split(',')
             .map(|family| family.trim().trim_matches('"').trim_matches('\''))
-            .find_map(|family| active.families.get(&key(family)))
+            .find_map(|family| select(active.families.get(&key(family))?, weight, italic))
     }
 
     pub fn face_id(family_list: &str, weight: u16, italic: bool) -> u64 {
         with_slot(|active| {
-            first_registered(active, family_list).and_then(|faces| select(faces, weight, italic)).map_or(0, |f| f.id)
+            first_registered(active, family_list, weight, italic).map_or(0, |f| f.id)
         })
     }
 
     /// The face `face_id` names for a CSS family LIST: the same family, the same selection.
     pub fn lookup_list(family_list: &str, weight: u16, italic: bool) -> Option<IDWriteFontFace> {
         with_slot(|active| {
-            first_registered(active, family_list).and_then(|faces| select(faces, weight, italic)).map(|f| f.face.clone())
+            first_registered(active, family_list, weight, italic).map(|f| f.face.clone())
         })
     }
 
@@ -983,8 +1042,8 @@ mod imp {
             }
             for family in family_list.split(',') {
                 let family = family.trim().trim_matches('"').trim_matches('\'');
-                if let Some(faces) = active.families.get(&key(family)) {
-                    return select(faces, weight, italic).map_or(0, |f| f.id);
+                if let Some(f) = active.families.get(&key(family)).and_then(|faces| select(faces, weight, italic)) {
+                    return f.id;
                 }
             }
             0
@@ -1025,6 +1084,12 @@ mod imp {
 }
 
 pub use imp::{face_id, is_installed, lookup_descriptor};
+
+#[cfg(target_os = "macos")]
+pub use imp::{any_installed, list_id, matched, Matched};
+/// Elsewhere a run draws from one web face at a time.
+#[cfg(not(target_os = "macos"))]
+pub use imp::face_id as list_id;
 
 /// A thread's installed face set as it was handed over (tag and faces), so
 /// that a frame built on one thread can be drawn on another with the same
@@ -1835,9 +1900,21 @@ mod select_by_tests {
         assert_eq!(probe_char(), ' ');
     }
 
+    /// x.com lists an emoji-only family first; its font has a (1.07em) space glyph, and taking
+    /// spaces from it made every word gap nearly four times too wide.
     #[test]
-    fn a_family_nothing_of_which_covers_the_space_still_resolves() {
+    fn a_family_nothing_of_which_covers_the_character_is_passed_over() {
         let icons: Vec<F> = vec![(400, false, vec![(0xE000, 0xF8FF)]), (700, false, vec![(0xE000, 0xF8FF)])];
-        assert_eq!(pick(&icons, 700, ' '), Some(1));
+        assert_eq!(pick(&icons, 700, ' '), None);
+        assert_eq!(pick(&icons, 700, '\u{E000}'), Some(1));
+    }
+
+    #[test]
+    fn where_ranges_overlap_the_later_rule_wins() {
+        let digits_last: Vec<F> = vec![(400, false, vec![(0, 0xFF)]), (400, false, vec![(0x30, 0x39)])];
+        assert_eq!(pick(&digits_last, 400, '1'), Some(1));
+        assert_eq!(pick(&digits_last, 400, 'a'), Some(0));
+        let digits_first: Vec<F> = vec![(400, false, vec![(0x30, 0x39)]), (400, false, vec![(0, 0xFF)])];
+        assert_eq!(pick(&digits_first, 400, '1'), Some(1));
     }
 }

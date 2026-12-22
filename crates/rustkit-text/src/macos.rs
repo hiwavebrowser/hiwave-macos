@@ -1211,6 +1211,11 @@ mod face_table {
     pub(super) struct Faces {
         /// `(face id, size bits)` to the font layout shaped with.
         pub(super) fonts: HashMap<(u64, u32), CTFont>,
+        /// `GlyphFace::Listed` numbers to the face's id and its font (at the size it was first
+        /// shaped at), and back.
+        pub(super) listed: HashMap<u16, (u64, CTFont)>,
+        numbers: HashMap<u64, u16>,
+        next: u16,
     }
 
     pub(super) fn with<R>(f: impl FnOnce(&mut Faces) -> R) -> R {
@@ -1236,6 +1241,24 @@ mod face_table {
             }
             self.fonts.insert(key, font.clone());
         }
+
+        /// The `Listed` number of face `id`. Numbers wrap at 65536 but at most `MAX_FONTS` are held,
+        /// so a number is reused only long after the runs that named it are gone.
+        pub(super) fn number(&mut self, id: u64, font: &CTFont) -> u16 {
+            if let Some(&n) = self.numbers.get(&id) {
+                return n;
+            }
+            if self.listed.len() >= MAX_FONTS {
+                self.listed.clear();
+                self.numbers.clear();
+                crate::webfonts::bump_generation();
+            }
+            let n = self.next;
+            self.next = n.wrapping_add(1);
+            self.numbers.insert(id, n);
+            self.listed.insert(n, (id, font.clone()));
+            n
+        }
     }
 }
 
@@ -1258,6 +1281,19 @@ pub fn intern_face(font: &CTFont, size: f32, web_face: u64, weight: u16, italic:
 /// The font `intern_face` recorded for `face` at `size`, if it is still held.
 pub fn face_font(face: u64, size: f32) -> Option<CTFont> {
     face_table::with(|faces| faces.fonts.get(&(face, size.to_bits())).cloned())
+}
+
+/// Record `font` as a face characters of a run are drawn from beside its own ([`intern_face`]'s
+/// arguments), and return what names it on the display list.
+pub fn intern_listed_face(font: &CTFont, size: f32, web_face: u64, weight: u16, italic: bool) -> GlyphFace {
+    let (id, _) = intern_face(font, size, web_face, weight, italic);
+    GlyphFace::Listed(face_table::with(|faces| faces.number(id, font)))
+}
+
+/// The face id (as [`intern_face`]) and font of `GlyphFace::Listed(number)`, if still held. The font
+/// is at whatever size it was first shaped at.
+pub fn listed_font(number: u16) -> Option<(u64, CTFont)> {
+    face_table::with(|faces| faces.listed.get(&number).cloned())
 }
 
 /// Rasterize glyphs to bitmaps using Core Text/Core Graphics
@@ -1881,6 +1917,22 @@ impl GlyphRasterizer {
                     self.rasterize_char(ch, self.subpixel_x).map(GlyphRaster::Mask)
                 }
             }
+            GlyphFace::Listed(number) => {
+                let Some((_, font)) = listed_font(number) else {
+                    return self.rasterize_char(ch, self.subpixel_x).map(GlyphRaster::Mask);
+                };
+                let font = if (font.pt_size() as f32 - self.font_size).abs() > f32::EPSILON {
+                    font.clone_with_font_size(self.font_size as f64)
+                } else {
+                    font
+                };
+                let glyph = color_glyph_id(&font, ch)?;
+                if is_color_face(&font) {
+                    self.rasterize_char_color_with_font(&font, ch).map(GlyphRaster::Color)
+                } else {
+                    self.rasterize_glyph_with_font(&font, glyph).map(GlyphRaster::Mask)
+                }
+            }
             GlyphFace::Fallback { emoji } => {
                 let (font, glyph) = fallback_face_for_presentation(&self.font, ch, emoji)?;
                 if is_color_face(&font) {
@@ -1934,6 +1986,10 @@ impl GlyphRasterizer {
             // The run's own face draws its sequences only when it is an
             // Apple emoji face; any other primary draws the head alone.
             GlyphFace::Primary if apple_emoji_advance(&self.font).is_some() => self.font.clone(),
+            GlyphFace::Listed(number) => {
+                let (_, font) = listed_font(number).filter(|(_, font)| is_color_face(font))?;
+                font.clone_with_font_size(self.font_size as f64)
+            }
             _ => return None,
         };
         let (glyph, _) = emoji_cluster_glyph(&font, cluster)?;
@@ -2099,6 +2155,11 @@ fn width_factor(ch: char) -> f32 {
 /// maps a surrogate pair to the real glyph in the high-surrogate slot and 0 in
 /// the low slot, so we read `glyphs[0]`. Returns `None` if the font has no
 /// glyph for the char.
+/// The glyph `font` has for `ch`.
+pub fn glyph_for(font: &CTFont, ch: char) -> Option<u16> {
+    color_glyph_id(font, ch)
+}
+
 fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
     let mut buf = [0u16; 2];
     let units = ch.encode_utf16(&mut buf).len();
@@ -2873,7 +2934,7 @@ mod tests {
                         GlyphFace::Fallback { emoji } => {
                             fallback_face_for_presentation(primary, *ch, emoji).expect("a face")
                         }
-                        GlyphFace::Ignorable => unreachable!("{ch:?} is not a selector"),
+                        GlyphFace::Ignorable | GlyphFace::Listed(_) => unreachable!("{ch:?}"),
                     };
                     let layout_advance = glyph_advance(&face, glyph);
                     // Paint's side: the recorded decision, nothing re-decided.

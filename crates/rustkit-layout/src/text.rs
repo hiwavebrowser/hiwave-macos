@@ -40,6 +40,8 @@ use core_foundation::base::TCFType;
 use core_graphics::geometry::CGSize;
 #[cfg(target_os = "macos")]
 use core_text::font as ct_font;
+#[cfg(target_os = "macos")]
+use crate::list_faces::{ListFaces, ListedGlyph};
 
 /// Errors that can occur in text operations.
 #[derive(Error, Debug)]
@@ -64,6 +66,9 @@ pub struct FontFamilyChain {
     pub primary: String,
     /// Fallback font families in order.
     pub fallbacks: Vec<String>,
+    /// Bit i: family i of `all_families` stands in for a generic family's face where that is not
+    /// installed. It is not in the author's list, so no single character is looked up in it.
+    pub stand_ins: u64,
 }
 
 impl FontFamilyChain {
@@ -72,7 +77,38 @@ impl FontFamilyChain {
         Self {
             primary: primary.into(),
             fallbacks: Vec::new(),
+            stand_ins: 0,
         }
+    }
+
+    /// A generic family: `self`'s primary is its face, the fallbacks stand in for it.
+    fn generic(mut self) -> Self {
+        self.stand_ins = !1;
+        self
+    }
+
+    /// Append a generic family's chain.
+    fn push_generic(&mut self, generic: Self) {
+        self.fallbacks.push(generic.primary);
+        for family in generic.fallbacks {
+            self.push_stand_in(family);
+        }
+    }
+
+    fn push_stand_in(&mut self, family: String) {
+        self.fallbacks.push(family);
+        if let Some(bit) = 1u64.checked_shl(self.fallbacks.len() as u32) {
+            self.stand_ins |= bit;
+        }
+    }
+
+    /// The families the author listed, and the standard font, each with its place in
+    /// `all_families`.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn listed_families(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.all_families()
+            .enumerate()
+            .filter(|(i, _)| *i > 63 || self.stand_ins >> i & 1 == 0)
     }
 
     /// Add a fallback font.
@@ -98,6 +134,7 @@ impl FontFamilyChain {
             .with_fallback("PingFang SC")
             .with_fallback("Hiragino Sans")
             .with_fallback("sans-serif")
+            .generic()
     }
 
     /// Create default font chain for sans-serif.
@@ -109,6 +146,7 @@ impl FontFamilyChain {
             .with_fallback("Segoe UI")
             .with_fallback("Microsoft YaHei")
             .with_fallback("sans-serif")
+            .generic()
     }
 
     /// Create default font chain for sans-serif.
@@ -121,6 +159,7 @@ impl FontFamilyChain {
             .with_fallback("Noto Sans CJK SC")
             .with_fallback("Microsoft YaHei")
             .with_fallback("sans-serif")
+            .generic()
     }
 
     /// Create default font chain for serif.
@@ -132,6 +171,7 @@ impl FontFamilyChain {
             .with_fallback("Georgia")
             .with_fallback("Songti SC")
             .with_fallback("serif")
+            .generic()
     }
 
     /// Create default font chain for serif.
@@ -143,6 +183,7 @@ impl FontFamilyChain {
             .with_fallback("Noto Serif CJK SC")
             .with_fallback("SimSun")
             .with_fallback("serif")
+            .generic()
     }
 
     /// Create default font chain for monospace.
@@ -158,6 +199,7 @@ impl FontFamilyChain {
             .with_fallback("Menlo")
             .with_fallback("Monaco")
             .with_fallback("monospace")
+            .generic()
     }
 
     /// The family a list falls back to when nothing in it is installed: the
@@ -175,6 +217,7 @@ impl FontFamilyChain {
         Self::new("Consolas")
             .with_fallback("Courier New")
             .with_fallback("monospace")
+            .generic()
     }
 
     /// Create default font chain for monospace.
@@ -185,6 +228,7 @@ impl FontFamilyChain {
             .with_fallback("Courier New")
             .with_fallback("Noto Sans Mono")
             .with_fallback("monospace")
+            .generic()
     }
 
     /// Create system-ui font chain (platform-specific).
@@ -195,6 +239,7 @@ impl FontFamilyChain {
             .with_fallback("Helvetica Neue")
             .with_fallback("Helvetica")
             .with_fallback("Arial")
+            .generic()
     }
 
     /// Create system-ui font chain (platform-specific).
@@ -204,6 +249,7 @@ impl FontFamilyChain {
             .with_fallback("Roboto")
             .with_fallback("Arial")
             .with_fallback("Noto Sans")
+            .generic()
     }
 
     /// Resolve a CSS font-family value to a chain.
@@ -243,32 +289,28 @@ impl FontFamilyChain {
             // Chrome's faces on Windows: Comic Sans MS and Impact (Chrome 157, Windows 11). Papyrus
             // is not Chrome's `fantasy` there even where Office installed it.
             #[cfg(windows)]
-            "cursive" => Self::new("Comic Sans MS").with_fallback("cursive"),
+            "cursive" => Self::new("Comic Sans MS").with_fallback("cursive").generic(),
             #[cfg(windows)]
-            "fantasy" => Self::new("Impact").with_fallback("fantasy"),
+            "fantasy" => Self::new("Impact").with_fallback("fantasy").generic(),
             // Chrome's faces on macOS lead: Apple Chancery and Papyrus.
             #[cfg(not(windows))]
             "cursive" => Self::new("Apple Chancery")
                 .with_fallback("Comic Sans MS")
                 .with_fallback("Brush Script MT")
-                .with_fallback("cursive"),
+                .with_fallback("cursive").generic(),
             #[cfg(not(windows))]
             "fantasy" => Self::new("Papyrus")
                 .with_fallback("Impact")
-                .with_fallback("fantasy"),
+                .with_fallback("fantasy").generic(),
             _ => {
                 let mut chain = Self::new(primary);
                 for fallback in families.iter().skip(1) {
                     // Recursively handle generic families in fallback chain
                     let lower = fallback.to_lowercase();
                     if lower == "system-ui" || lower == "blinkmacsystemfont" {
-                        let sys_chain = Self::system_ui();
-                        chain.fallbacks.push(sys_chain.primary);
-                        chain.fallbacks.extend(sys_chain.fallbacks);
+                        chain.push_generic(Self::system_ui());
                     } else if lower == "sans-serif" {
-                        let sans_chain = Self::sans_serif();
-                        chain.fallbacks.push(sans_chain.primary);
-                        chain.fallbacks.extend(sans_chain.fallbacks);
+                        chain.push_generic(Self::sans_serif());
                     } else if lower == "serif" || lower == "monospace" {
                         // A generic keyword is not a font name. Left in the
                         // chain as written it matched nothing, and the walk
@@ -281,8 +323,7 @@ impl FontFamilyChain {
                         } else {
                             Self::monospace()
                         };
-                        chain.fallbacks.push(generic.primary);
-                        chain.fallbacks.extend(generic.fallbacks);
+                        chain.push_generic(generic);
                     } else {
                         chain.fallbacks.push(fallback.to_string());
                     }
@@ -291,7 +332,7 @@ impl FontFamilyChain {
                 #[cfg(target_os = "macos")]
                 {
                     chain.fallbacks.push(Self::UA_DEFAULT_FAMILY.to_string());
-                    chain.fallbacks.push("Helvetica".to_string());
+                    chain.push_stand_in("Helvetica".to_string());
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -572,13 +613,32 @@ impl GlyphRun {
         // face's to draw: `©️` keeps the primary's glyph id but is the
         // emoji face's, so its line stays on the per-character path, where
         // paint reads the recorded face.
+        // A run drawn whole from one other face of the list (CJK text in a CJK subset) is that
+        // face's run.
+        let listed = match run.glyphs.first().map(|g| g.face) {
+            Some(GlyphFace::Listed(number)) => Some(number),
+            _ => None,
+        };
         if run.glyphs.iter().any(|g| {
             g.glyph_id == 0
                 || matches!(g.face, GlyphFace::Fallback { .. })
+                || matches!(g.face, GlyphFace::Listed(_)) && listed.is_none()
+                || listed.is_some_and(|number| g.face != GlyphFace::Listed(number))
                 || is_color_glyph_char(g.character)
         }) {
             return None;
         }
+        #[cfg(target_os = "macos")]
+        let face = match listed {
+            Some(number) => {
+                let (id, font) = rustkit_text::macos::listed_font(number)?;
+                if rustkit_text::macos::is_color_face(&font) {
+                    return None;
+                }
+                FaceIdentity { id, postscript_name: font.postscript_name(), face_index: 0 }
+            }
+            None => face,
+        };
 
         // UTF-16 offset of every character, and of the end of the text.
         let mut unit_offsets: Vec<u32> = Vec::with_capacity(run.text.len() + 1);
@@ -2557,6 +2617,12 @@ impl TextShaper {
         Ok(compose_words(text, &parts, &boundary))
     }
 
+    /// Whether this thread's document declares no family of the chain (any one it declares may supply
+    /// a character, whatever the run's own face is).
+    fn system_faces_only(font_chain: &FontFamilyChain) -> bool {
+        !font_chain.all_families().any(rustkit_text::webfonts::is_installed)
+    }
+
     /// The word store of this face: the process's for a system face, this thread's for a web font.
     fn font_words(
         &self,
@@ -2567,12 +2633,8 @@ impl TextShaper {
         size: f32,
     ) -> FontWordsRef {
         let key = shaped_key("", font_chain, weight, style, stretch, size);
-        let italic = style == FontStyle::Italic;
         let fresh = || std::sync::Arc::new(std::sync::Mutex::new(FontWords { words: HashMap::new(), bytes: 0 }));
-        let system = font_chain
-            .all_families()
-            .all(|f| rustkit_text::webfonts::face_id(f, weight.0, italic) == 0);
-        if system {
+        if Self::system_faces_only(font_chain) {
             let epoch = rustkit_text::webfonts::epoch();
             {
                 let r = SYSTEM_WORDS.read().unwrap_or_else(|e| e.into_inner());
@@ -2664,10 +2726,7 @@ impl TextShaper {
         // this thread is a system face, the same on every thread: its answer is kept for the
         // process (until process-wide face state resets).
         let key = shaped_key("", font_chain, weight, style, stretch, 0.0);
-        let italic = style == FontStyle::Italic;
-        let system = font_chain
-            .all_families()
-            .all(|f| rustkit_text::webfonts::face_id(f, weight.0, italic) == 0);
+        let system = Self::system_faces_only(font_chain);
         let (generation, epoch) = (rustkit_text::webfonts::generation(), rustkit_text::webfonts::epoch());
         // The state for this face, updated by `f`, in the process map or this thread's.
         let with_state = |f: &mut dyn FnMut(&mut WordFace) -> Option<bool>| -> Option<bool> {
@@ -2873,8 +2932,6 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
-        // The face is chosen for the text's first non-space character (R1 HOLD 6292996167, #1738).
-        let _probe = rustkit_text::webfonts::ProbeScope::for_text(text);
         #[cfg(test)]
         font_resolve_tests::SHAPES.with(|n| n.set(n.get() + 1));
         #[cfg(test)]
@@ -2898,14 +2955,16 @@ impl TextShaper {
         // Try to find a font from the chain
         let mut ct_font_opt: Option<core_text::font::CTFont> = None;
         let mut used_family = font_chain.primary.clone();
+        let mut primary_place = None;
 
-        for family in font_chain.all_families() {
+        for (place, family) in font_chain.all_families().enumerate() {
             // Try to create font with traits
             if let Ok(font) =
                 Self::create_ct_font_with_traits(family, size, weight.0, style == FontStyle::Italic)
             {
                 ct_font_opt = Some(font);
                 used_family = family.to_string();
+                primary_place = Some(place);
                 break;
             }
         }
@@ -2977,11 +3036,33 @@ impl TextShaper {
                 char_count as isize,
             );
 
-            // Pair kerning, which CTFontGetAdvancesForGlyphs leaves out.
-            let kern = Self::kerning_deltas(&ct_font, text, &glyph_advances, size);
+            let text_chars: Vec<char> = text.chars().collect();
+            // The characters another face of the family list draws, by character index.
+            let mut lists = ListFaces::new(font_chain, primary_place, size, weight.0, italic);
+            let mut listed: Vec<Option<ListedGlyph>> = Vec::new();
+            if lists.watches() || glyph_ids.contains(&0) {
+                let mut unit = 0;
+                for (i, &c) in text_chars.iter().enumerate() {
+                    let has_glyph = glyph_ids[unit] != 0;
+                    unit += c.len_utf16();
+                    let found = Self::listed_glyph(&mut lists, c, text_chars.get(i + 1).copied(), has_glyph);
+                    if found.is_some() && listed.is_empty() {
+                        listed.resize(text_chars.len(), None);
+                    }
+                    if found.is_some() {
+                        listed[i] = found;
+                    }
+                }
+            }
+
+            // Pair kerning, which CTFontGetAdvancesForGlyphs leaves out; within one face only.
+            let kern = if listed.is_empty() {
+                Self::kerning_deltas(&ct_font, text, &glyph_advances, size)
+            } else {
+                Self::kerning_by_face(&ct_font, &lists, &listed, &text_chars, &mut glyph_ids, &mut glyph_advances, size)
+            };
 
             // Build positioned glyphs
-            let text_chars: Vec<char> = text.chars().collect();
             let mut glyphs = Vec::with_capacity(text_chars.len());
             let mut x_offset: f32 = 0.0;
 
@@ -3032,7 +3113,8 @@ impl TextShaper {
                 // 15.69px on SF at 16px — so the miss is the id, never a
                 // zero advance.
                 let notdef_advance = if advance == 0.0 { size * 0.5 } else { advance };
-                let primary_has_glyph = glyph_ids[utf16_idx] != 0;
+                let from_list = listed.get(char_idx).copied().flatten();
+                let primary_has_glyph = glyph_ids[utf16_idx] != 0 && (from_list.is_some() || lists.primary_covers(c));
                 let primary_advance = advance + kern.get(utf16_idx).copied().unwrap_or(0.0);
                 // THE face decision (rustkit_text::macos::select_face), made
                 // here and recorded on the glyph: paint reads it from the
@@ -3040,7 +3122,9 @@ impl TextShaper {
                 // takes part: U+FE0F asks for the emoji face even when this
                 // face has the glyph (`©️`), U+FE0E for a text face.
                 let next = text_chars.get(char_idx + 1).copied();
-                let face = if c.is_whitespace() || c.is_control() {
+                let face = if let Some(glyph) = from_list {
+                    glyph.face
+                } else if c.is_whitespace() || c.is_control() {
                     GlyphFace::Primary
                 } else {
                     rustkit_text::macos::select_face(
@@ -3056,11 +3140,16 @@ impl TextShaper {
                 // emoji face (`font-family: "Apple Color Emoji"`).
                 let primary_emoji_head =
                     face == GlyphFace::Primary && primary_has_glyph && primary_emoji_advance.is_some();
-                if face == (GlyphFace::Fallback { emoji: true }) || primary_emoji_head {
+                let listed_emoji = from_list
+                    .and_then(|g| lists.font(&g))
+                    .filter(|font| rustkit_text::macos::is_color_face(font));
+                if face == (GlyphFace::Fallback { emoji: true }) || primary_emoji_head || listed_emoji.is_some() {
                     let n = rustkit_text::macos::emoji_cluster_len(&text_chars[char_idx..]);
                     if n > 1 {
                         let cluster: String = text_chars[char_idx..char_idx + n].iter().collect();
-                        let formed = if primary_emoji_head {
+                        let formed = if let Some(font) = listed_emoji {
+                            rustkit_text::macos::emoji_cluster_glyph(font, &cluster)
+                        } else if primary_emoji_head {
                             rustkit_text::macos::emoji_cluster_glyph(&ct_font, &cluster)
                         } else {
                             rustkit_text::macos::fallback_face_for_presentation(&ct_font, c, true)
@@ -3081,6 +3170,17 @@ impl TextShaper {
                     // Variation selectors / joiners are zero-width
                     // wherever they land (they modify a neighbour).
                     GlyphFace::Ignorable => 0.0,
+                    GlyphFace::Listed(_) => {
+                        if let Some(font) = from_list.and_then(|g| lists.font(&g)) {
+                            let (asc, desc, lead) =
+                                (rustkit_text::macos::blink_ascent(font), font.descent() as f32, font.leading() as f32);
+                            used_fallback_extents = Some(match used_fallback_extents {
+                                Some((a, d, l)) => (a.max(asc), d.max(desc), l.max(lead)),
+                                None => (asc, desc, lead),
+                            });
+                        }
+                        primary_advance
+                    }
                     GlyphFace::Fallback { emoji } => {
                         match Self::fallback_glyph_advance(c, emoji, &ct_font) {
                             Some((adv, asc, desc, lead)) => {
@@ -3158,6 +3258,78 @@ impl TextShaper {
                 face: Some(face),
             })
         }
+    }
+
+    /// The face `c` (followed by `next`, whose selector counts) is drawn from in page text of this
+    /// family list and style, for text painted without a record from layout (text controls).
+    #[cfg(target_os = "macos")]
+    pub fn char_face(
+        &self,
+        c: char,
+        variation: rustkit_text::Variation,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        size: f32,
+    ) -> Option<GlyphFace> {
+        let mut text = String::from(c);
+        match variation {
+            rustkit_text::Variation::None => {}
+            rustkit_text::Variation::Text => text.push('\u{FE0E}'),
+            rustkit_text::Variation::Emoji => text.push('\u{FE0F}'),
+        }
+        let run = self.shape_shared(&text, font_chain, weight, style, FontStretch::Normal, size).ok()?;
+        run.glyphs.first().map(|g| g.face)
+    }
+
+    /// The face of the family list, other than the run's own, that `c` is drawn from.
+    #[cfg(target_os = "macos")]
+    fn listed_glyph(lists: &mut ListFaces, c: char, next: Option<char>, has_glyph: bool) -> Option<ListedGlyph> {
+        if (c.is_whitespace() && c != '\u{3000}') || c.is_control() || rustkit_text::is_default_ignorable(c) {
+            return None;
+        }
+        if let Some(found) = lists.before(c) {
+            return Some(found);
+        }
+        if has_glyph && lists.primary_covers(c) {
+            return None;
+        }
+        lists.after(c)
+    }
+
+    /// [`Self::kerning_deltas`] for a run drawn from several faces: each stretch in one face is
+    /// kerned in it, and nothing is kerned across two. The listed characters' glyph ids and nominal
+    /// advances in `glyph_ids` and `advances` become those of their own faces.
+    #[cfg(target_os = "macos")]
+    fn kerning_by_face(
+        primary: &core_text::font::CTFont,
+        lists: &ListFaces,
+        listed: &[Option<ListedGlyph>],
+        chars: &[char],
+        glyph_ids: &mut [u16],
+        advances: &mut [CGSize],
+        size: f32,
+    ) -> Vec<f32> {
+        let mut kern = Vec::with_capacity(glyph_ids.len());
+        let mut start = 0;
+        while start < chars.len() {
+            let face = listed[start].map(|g| g.face);
+            let end = (start..chars.len()).find(|&i| listed[i].map(|g| g.face) != face).unwrap_or(chars.len());
+            let font = listed[start].and_then(|g| lists.font(&g)).unwrap_or(primary);
+            let stretch: String = chars[start..end].iter().collect();
+            let from = kern.len();
+            let mut unit = from;
+            for (c, glyph) in chars[start..end].iter().zip(&listed[start..end]) {
+                if let Some(glyph) = glyph {
+                    glyph_ids[unit] = glyph.glyph;
+                    advances[unit].width = rustkit_text::macos::glyph_advance(font, glyph.glyph) as f64;
+                }
+                unit += c.len_utf16();
+            }
+            kern.extend(Self::kerning_deltas(font, &stretch, &advances[from..unit], size));
+            start = end;
+        }
+        kern
     }
 
     /// Per-character pair kerning for `text` in the first face of `font_chain` that resolves
@@ -3339,7 +3511,7 @@ impl TextShaper {
     /// `@font-face` set is installed, so results (misses too) are kept per
     /// thread and dropped whenever the installed set changes.
     #[cfg(target_os = "macos")]
-    fn create_ct_font_with_traits(
+    pub(crate) fn create_ct_font_with_traits(
         family: &str,
         size: f32,
         weight: u16,
@@ -3347,7 +3519,7 @@ impl TextShaper {
     ) -> Result<core_text::font::CTFont, TextError> {
         use std::cell::RefCell;
 
-        type Key = (String, u32, u16, bool, char);
+        type Key = (String, u32, u16, bool);
         struct Resolved {
             generation: u64,
             fonts: HashMap<Key, Option<core_text::font::CTFont>>,
@@ -3363,7 +3535,7 @@ impl TextShaper {
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key: Key = (family.to_string(), size.to_bits(), weight, italic, rustkit_text::webfonts::probe_char());
+        let key: Key = (family.to_string(), size.to_bits(), weight, italic);
         let cached = RESOLVED.with(|r| {
             let mut r = r.borrow_mut();
             if r.generation != generation {
@@ -4621,6 +4793,9 @@ struct LoadedFont {
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
+    /// When it was filed: the engine files faces in declaration order, and where two faces of a
+    /// family cover one character the later rule wins.
+    order: u64,
 }
 
 impl FontLoader {
@@ -4668,6 +4843,10 @@ impl FontLoader {
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
+            order: {
+                static FILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                FILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
         };
         self.failed.write().unwrap().remove(&key);
         self.loaded.write().unwrap().insert(key, entry);
@@ -4697,12 +4876,8 @@ impl FontLoader {
             .iter()
             .filter(|(k, _)| k.partition == *partition)
             .collect();
-        // HashMap order is arbitrary; a stable order keeps the installed set
-        // (and its identity tag) the same across relayouts.
-        faces.sort_by(|(a, _), (b, _)| {
-            (&a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
-                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
-        });
+        // Declaration order, the same across relayouts (HashMap order is neither).
+        faces.sort_by_key(|(_, f)| f.order);
         faces
             .into_iter()
             .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
@@ -5489,7 +5664,7 @@ mod tests {
             loader.insert_loaded(FontCacheKey::new(site.clone(), &face(name, "/x.ttf")), vec![]);
         }
         let names: Vec<String> = loader.faces_for(&site).into_iter().map(|f| f.family).collect();
-        assert_eq!(names, vec!["Alpha", "Mid", "Zeta"]);
+        assert_eq!(names, vec!["Zeta", "Alpha", "Mid"], "declaration order: a later rule wins an overlap");
     }
 
     #[test]
