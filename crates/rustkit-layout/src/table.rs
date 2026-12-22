@@ -28,6 +28,7 @@
 
 use crate::{BoxType, Dimensions, FloatContext, LayoutBox, MarginCollapseContext, Rect};
 use rustkit_css::{BorderCollapse, BoxSizing, ComputedStyle, Display, Length, VerticalAlign};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// `colspan` × `rowspan` of a cell, or `span` of a column (group).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -419,6 +420,9 @@ fn spacing(style: &ComputedStyle) -> (f32, f32) {
 /// border-box width. A specified width is the cell's preferred width, and a
 /// minimum unless its content cannot fit (CSS 2.1 §17.5.2.2 step 1).
 fn cell_widths(cell: &LayoutBox) -> (f32, f32, Option<f32>) {
+    // The smallest and the widest width are asked one after the other: one pass, so a table in
+    // the cell measures its columns once for the two.
+    let _pass = MeasuringPass::enter();
     match specified_border_box_width(cell) {
         Some(w) => {
             // `own_min_content_width` answers the specified width itself;
@@ -614,6 +618,122 @@ fn track_spacing(n: usize, gap: f32) -> f32 {
 /// floored at the min-content width. Captions' min-content widths floor
 /// the table's.
 pub(crate) fn table_intrinsic_widths(t: &LayoutBox) -> (f32, f32) {
+    // A cell asks its content for a smallest and a widest width, one question after the other
+    // (`cell_widths`), and a table in the cell answers both from one measurement. Without the
+    // answer kept on the box it measured once for each question, and every table nested in it
+    // did the same: the work doubled with each level of nesting.
+    let _pass = MeasuringPass::enter();
+    let compressible = crate::grid::compressible_replaced_min();
+    if let Some(widths) = t.table_widths.get(MeasuringPass::current(), compressible) {
+        return widths;
+    }
+    let widths = measure_table_widths(t);
+    t.table_widths.set(MeasuringPass::current(), compressible, widths);
+    widths
+}
+
+/// A table's intrinsic widths as `table_intrinsic_widths` last measured them, kept on the box
+/// for the measuring pass that found them.
+///
+/// An answer is used only within that pass (`MeasuringPass`). There are two, one for each state
+/// of the one setting outside the box that a table's min-content width reads (the
+/// compressible-replaced rule: off, on). A copy of a box starts without an answer, so a copy
+/// that is changed and measured is measured afresh.
+///
+/// Atomics, not `Cell`s, so a box stays `Sync`. A pass number is used by one thread only, so an
+/// answer's two words are never read while another thread writes them for the same pass.
+#[derive(Default)]
+pub struct MeasuredWidths([MeasuredInPass; 2]);
+
+#[derive(Default)]
+struct MeasuredInPass {
+    /// The pass number; 0: nothing measured.
+    pass: AtomicU64,
+    /// The min-content width's bits above the max-content width's.
+    widths: AtomicU64,
+}
+
+impl MeasuredWidths {
+    fn get(&self, pass: u64, compressible: bool) -> Option<(f32, f32)> {
+        let kept = &self.0[usize::from(compressible)];
+        if kept.pass.load(Relaxed) != pass {
+            return None;
+        }
+        let bits = kept.widths.load(Relaxed);
+        Some((f32::from_bits((bits >> 32) as u32), f32::from_bits(bits as u32)))
+    }
+
+    fn set(&self, pass: u64, compressible: bool, (min, max): (f32, f32)) {
+        let kept = &self.0[usize::from(compressible)];
+        kept.widths.store(u64::from(min.to_bits()) << 32 | u64::from(max.to_bits()), Relaxed);
+        kept.pass.store(pass, Relaxed);
+    }
+}
+
+impl Clone for MeasuredWidths {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for MeasuredWidths {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MeasuredWidths")
+    }
+}
+
+/// The number the next measuring pass takes; one sequence for every thread, so a box measured on
+/// one thread never matches a pass of another. 0 is never a pass.
+static NEXT_PASS: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    /// The measuring passes entered and not yet left on this thread, and the current pass number.
+    static PASS: std::cell::Cell<(u32, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// A stretch of width measuring on this thread during which a table's measured widths may be
+/// used again. The outermost `enter` starts a pass under a new number; one entered inside it
+/// joins it. Whoever enters holds `&LayoutBox` for as long as the pass runs, so the boxes it
+/// reaches do not change under it; a table laid out inside a pass (a copy, laid out to try a
+/// size) ends the use of everything measured so far (`boxes_change`).
+pub(crate) struct MeasuringPass(());
+
+impl MeasuringPass {
+    pub(crate) fn enter() -> Self {
+        PASS.with(|p| {
+            let (running, pass) = p.get();
+            let pass = if running == 0 { NEXT_PASS.fetch_add(1, Relaxed) } else { pass };
+            p.set((running + 1, pass));
+        });
+        Self(())
+    }
+
+    fn current() -> u64 {
+        PASS.with(|p| p.get().1)
+    }
+
+    /// A table's boxes are about to change: nothing measured so far in a running pass is used
+    /// again.
+    fn boxes_change() {
+        PASS.with(|p| {
+            let (running, _) = p.get();
+            if running > 0 {
+                p.set((running, NEXT_PASS.fetch_add(1, Relaxed)));
+            }
+        });
+    }
+}
+
+impl Drop for MeasuringPass {
+    fn drop(&mut self) {
+        PASS.with(|p| {
+            let (running, pass) = p.get();
+            p.set((running - 1, pass));
+        });
+    }
+}
+
+fn measure_table_widths(t: &LayoutBox) -> (f32, f32) {
     let mut fixed;
     let t = if needs_fixup(t) {
         fixed = t.clone();
@@ -672,6 +792,7 @@ fn captions(t: &LayoutBox) -> impl Iterator<Item = &LayoutBox> {
 /// is set to the grid's; `calculate_block_height` then treats a specified
 /// height as a minimum.
 pub(crate) fn layout_table_contents(t: &mut LayoutBox) {
+    MeasuringPass::boxes_change();
     fixup_table_boxes(t);
     // A pass that re-lays out the contents without recomputing the box
     // (flex relayout) finds the caption shift of the previous pass still

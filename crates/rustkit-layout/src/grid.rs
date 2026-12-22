@@ -6439,9 +6439,14 @@ thread_local! {
     static COMPRESSIBLE_REPLACED_MIN: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Whether the compressible-replaced min-content rule is on now (`with_compressible_replaced_min`).
+pub(crate) fn compressible_replaced_min() -> bool {
+    COMPRESSIBLE_REPLACED_MIN.with(Cell::get)
+}
+
 /// Run `f` with the compressible-replaced min-content rule on or off,
 /// restoring the previous setting afterwards (also on unwind).
-fn with_compressible_replaced_min<T>(on: bool, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_compressible_replaced_min<T>(on: bool, f: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
