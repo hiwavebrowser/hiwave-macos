@@ -1464,8 +1464,8 @@ mod tests {
 
     /// WEBFONT-UNICODE-RANGE: Google-Fonts-style subsets, cyrillic-ext
     /// declared first. A run resolves to the subset covering U+0020 (the
-    /// family's first available font), nearest weight among the covering
-    /// faces; a family whose faces all exclude U+0020 still resolves.
+    /// family's first available font); a family whose faces all exclude it
+    /// is no run's own font and supplies only the characters it covers.
     #[test]
     fn a_run_resolves_to_the_subset_whose_unicode_range_covers_it() {
         let _slot = slot_guard();
@@ -1491,12 +1491,15 @@ mod tests {
         assert_eq!(face_id("WebfontsTestSubsets", 300, false), id(AHEM_WOFF), "the latin 300 subset");
         assert_eq!(lookup_descriptor("WebfontsTestSubsets", 800, false), None);
 
-        // Icons: no face covers U+0020, the family still resolves by weight.
+        // Icons: no face covers U+0020.
         install(
             "icons",
             &[WebFontFace { unicode_range: parse_unicode_range("U+E000-F8FF"), ..ahem_face("WebfontsTestIcons", 400, false) }],
         );
-        assert!(lookup("WebfontsTestIcons", 400, false).is_some());
+        assert!(lookup("WebfontsTestIcons", 400, false).is_none());
+        let icons = matched("webfontstesticons", 400, false).expect("declared");
+        assert!(covers(&icons[0].ranges, '\u{E000}') && !covers(&icons[0].ranges, ' '));
+        assert!(matched("NotDeclared", 400, false).is_none());
     }
 
     #[test]
