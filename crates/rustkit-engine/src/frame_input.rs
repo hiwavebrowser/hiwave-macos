@@ -87,7 +87,8 @@ impl Engine {
         let view = self.views.get_mut(&id)?;
         view.pointer_capture = to.map(|(node, _, fx, fy)| (node, x - fx, y - fy));
         let others: Vec<_> = view.frames.values().map(|f| f.view).filter(|f| Some(*f) != to.map(|t| t.1)).collect();
-        for other in others.into_iter().flat_map(|f| self.frame_tree(f)) {
+        let others: Vec<_> = others.into_iter().flat_map(|f| self.frame_tree(f)).collect();
+        for other in others {
             self.close_select_popup(other);
         }
         to.map(|(_, frame, fx, fy)| (frame, fx, fy))
@@ -223,7 +224,7 @@ impl Engine {
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.request_frame(node, url);
         }
-        poke_live_turn();
+        script_net::poke_live_turn();
     }
 
     /// A key went to `to`, a frame below view `id`: lay out and paint every document above it.

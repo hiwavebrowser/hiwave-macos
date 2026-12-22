@@ -657,7 +657,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
 /// read or a first write of one, from whichever document, stays on the
 /// object itself. `host_object_tests` checks the list against the scripts.
 pub(crate) const SHARED_SLOTS: &[&str] = &[
-    "canceled", "cancelables", "dispatching", "evCurrent", "evPhase", "evTarget", "evType", "eventProtos", "handoff",
+    "canceled", "cancelables", "dispatching", "evCurrent", "evPhase", "evTarget", "evType", "eventProtos", "focusHost", "handoff",
     "kind", "legacyType", "made", "origin", "path", "stamped", "stop", "stopNow", "timerQueue", "trustGet", "trusted",
     "undispatched",
 ];
