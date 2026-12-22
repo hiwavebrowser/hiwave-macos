@@ -223,6 +223,25 @@ mod web_storage;
 pub fn close_storage_tab(app_tab: u64) {
     web_storage::close_app_tab(app_tab);
 }
+/// SITE-STORAGE: keep `localStorage` in `dir` across restarts (`None`: memory only). An error
+/// (a damaged or unwritable file) leaves it in memory for this run; the file is not touched.
+pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
+    web_storage::set_dir(dir)
+}
+/// SITE-STORAGE: "clear browsing data" for site data: every `localStorage` area, in memory and
+/// on disk. `Err` when the file could not be cleared; the caller must not report it cleared.
+pub fn clear_site_data() -> Result<(), String> {
+    web_storage::clear_all_local()
+}
+/// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
+/// off). `Err` when they are in use, by this process or another HiWave instance: they stay.
+pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
+    web_storage::delete_dir_files(dir)
+}
+/// SITE-STORAGE: wait (bounded) for queued `localStorage` writes to reach disk, before exit.
+pub fn flush_site_storage() -> bool {
+    web_storage::flush()
+}
 /// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
 #[doc(hidden)]
 pub fn storage_tab_session_areas(app_tab: u64) -> usize {
@@ -5449,6 +5468,11 @@ mod referrer_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
 #[path = "tests/image_loader_routing_tests.rs"]
 mod image_loader_routing_tests;
+
+// The shield's top-level site changes only when a new document replaces the shown one.
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/top_level_commit_tests.rs"]
+mod top_level_commit_tests;
 
 // ── A document that is not UTF-8 (NAV-UTF8-REFUSED, WEB-1000 12-04: vk.com,
 //    vk.ru, netease, userapi). The navigation read the body as strict UTF-8 and

@@ -738,6 +738,19 @@ impl layout_ctx::LayoutCtx {
                 drawn_by.push(raw);
             }
         }
+        // FORCED-EMPTY-SET: no root, nothing to build: the kept tree as it is. A restyle build with
+        // an empty path builds every child of body (`restyle_child`), the whole page. The kept
+        // tree was not visited: the animations' end of build (and boxes-verify's sweep check, which
+        // reads the partial flag) keeps every element's state. Forced reads only: they hand an
+        // empty root list on purpose (`forced_layout_for`); no other caller does.
+        if drawn_by.is_empty() && lay.keep_forced_tree_now.get() {
+            relayout_cause::set_last_build_reused_tree(true);
+            relayout_cause::set_last_build_partial(true);
+            SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit:empty".to_string());
+            #[cfg(test)]
+            SPLICES.with(|c| c.set(c.get() + 1));
+            return Some(tree);
+        }
         let plan = match restyle_plan(document, &drawn_by) {
             Ok(plan) => plan,
             Err(why) => return miss(why),
@@ -1036,6 +1049,8 @@ impl layout_ctx::LayoutCtx {
                 .set(keep && (lay.animations.borrow().running() || lay.animations.borrow().svg_moving()));
             lay.script_unlaid_generation.set(lay.animated.borrow().generation);
             lay.script_unlaid_images.set(self.image_generation());
+            // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
+            lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
                 && !lay.container_rules.get() && !lay.cq_units_seen.get()
                 && incremental_layout::mode() == incremental_layout::Mode::Off

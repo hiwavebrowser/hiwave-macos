@@ -596,8 +596,18 @@
             <div class="setting-row">
                 <div class="setting-label">
                     <strong>Site fixes</strong>
-                    <span>Some sites break the page when their ads are blocked. On these sites the Shield also keeps one script from running. HiWave writes these fixes itself, and they are off when the Shield is off.</span>
+                    <span>Some sites break the page when their ads are blocked. On these sites the Shield also keeps one script from running. HiWave writes these fixes itself, and they are off when the Shield is off and on a site you allow to show ads.</span>
                     <span><code>yahoo.com</code>: its anti-adblock script, which blanks the page.</span>
+                </div>
+            </div>
+
+            <div class="setting-row" style="flex-direction: column; align-items: flex-start;">
+                <div class="setting-label" style="margin-bottom: 0.75rem;">
+                    <strong>Sites allowed to show ads</strong>
+                    <span>The shield blocks nothing on these sites. Add one from the shield button.</span>
+                </div>
+                <div id="shieldExceptions" class="blocklist-container">
+                    <!-- Rendered by JS -->
                 </div>
             </div>
         </div>
@@ -759,7 +769,7 @@
                 </label>
                 <label class="checkbox-label">
                     <input type="checkbox" id="clearCookies">
-                    Cookies (signs you out of sites)
+                    Cookies and site data (signs you out of sites)
                 </label>
             </div>
             <button class="btn btn-danger" id="clearDataBtn" disabled>Clear Selected Data</button>
@@ -767,8 +777,8 @@
 
             <div class="setting-row" id="persistCookiesRow" style="margin-top: 1rem;">
                 <div class="setting-label">
-                    <strong>Keep Cookies Across Restarts</strong>
-                    <span>Save persistent site cookies encrypted on disk (turning off deletes saved cookies)</span>
+                    <strong>Keep Cookies and Site Data Across Restarts</strong>
+                    <span>Save persistent cookies (encrypted) and site data such as localStorage (not encrypted, readable only by your user account) on disk. Turning off deletes them.</span>
                 </div>
                 <div class="setting-control">
                     <label class="toggle">
@@ -927,7 +937,7 @@
 
         <!-- Footer -->
         <div class="footer">
-            <span class="version">HiWave v0.1.0</span>
+            <span class="version">HiWave {{HIWAVE_VERSION}}</span>
             <div class="btn-group">
                 <button class="btn btn-secondary" id="saveBtn">Save Settings</button>
                 <button class="btn btn-primary" id="closeBtn">Close</button>
@@ -1046,7 +1056,38 @@
             elements.autoShelfDays.value = settings.auto_shelf_days || 0;
             elements.newTabUrl.value = settings.new_tab_url || '';
             elements.shieldEnabled.checked = settings.shield_enabled !== false;
+            renderShieldExceptions(settings.shield_site_exceptions || []);
             elements.persistCookies.checked = settings.persist_cookies !== false;
+        }
+
+        // Per-site shield exceptions. Built with textContent: a site comes from a page's URL.
+        function renderShieldExceptions(sites) {
+            const list = document.getElementById('shieldExceptions');
+            if (!list) return;
+            list.textContent = '';
+            if (!sites || sites.length === 0) {
+                const empty = document.createElement('span');
+                empty.className = 'blocklist-empty';
+                empty.textContent = 'No sites allowed';
+                list.appendChild(empty);
+                return;
+            }
+            sites.forEach(site => {
+                const item = document.createElement('div');
+                item.className = 'blocklist-item';
+                const name = document.createElement('span');
+                name.textContent = site;
+                const remove = document.createElement('button');
+                remove.className = 'remove-btn';
+                remove.title = 'Block on this site again';
+                remove.textContent = '\u00d7';
+                remove.addEventListener('click', () => {
+                    sendIpc('set_shield_site_exception', { site, allowed: false });
+                });
+                item.appendChild(name);
+                item.appendChild(remove);
+                list.appendChild(item);
+            });
         }
 
         // Focus mode config state
@@ -1186,6 +1227,8 @@
                 auto_shelf_days: parseInt(elements.autoShelfDays.value) || null,
                 new_tab_url: elements.newTabUrl.value,
                 shield_enabled: elements.shieldEnabled.checked,
+                // Edited from the shield button and the list above; the app keeps its own copy.
+                shield_site_exceptions: currentSettings.shield_site_exceptions || [],
                 persist_cookies: elements.persistCookies.checked,
                 focus_duration_minutes: currentSettings.focus_duration_minutes || 25,
                 focus_break_minutes: currentSettings.focus_break_minutes || 5,
@@ -1547,6 +1590,9 @@
                     elements.saveBtn.disabled = false;
                     if (data.ok === false || data.error) {
                         showStatus(elements.backupStatus, 'error', 'Settings not saved: ' + (data.error || 'unknown error'));
+                    } else if (data.notice) {
+                        // Saved, but a delete was put off or site data stays in memory: say so.
+                        showStatus(elements.backupStatus, 'error', 'Settings saved. ' + data.notice);
                     } else {
                         showStatus(elements.backupStatus, 'success', 'Settings saved!');
                         setTimeout(() => hideStatus(elements.backupStatus), 2000);
@@ -1668,9 +1714,16 @@
                     updateClearButton();
 
                     const cleared = data.cleared || [];
-                    showStatus(elements.clearStatus, 'success',
-                        `Cleared: ${cleared.join(', ') || 'nothing'}`
-                    );
+                    const failed = data.failed || [];
+                    if (failed.length) {
+                        showStatus(elements.clearStatus, 'error',
+                            `Could not clear: ${failed.join(', ')}` + (cleared.length ? `. Cleared: ${cleared.join(', ')}` : '')
+                        );
+                    } else {
+                        showStatus(elements.clearStatus, 'success',
+                            `Cleared: ${cleared.join(', ') || 'nothing'}`
+                        );
+                    }
                     break;
 
                 case 'cellar_result':
@@ -1691,6 +1744,11 @@
                 case 'cellar_cleared':
                     elements.clearCellarBtn.disabled = true;
                     elements.clearCellarBtn.textContent = 'Clear Cellar';
+                    if (data.success === false) {
+                        elements.clearCellarBtn.disabled = false;
+                        showStatus(elements.cellarStatus, 'error', 'Could not clear the cellar: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     cellarItems = [];
                     renderCellar();
                     showStatus(elements.cellarStatus, 'success', 'Cellar cleared');
@@ -1712,6 +1770,10 @@
                 case 'analytics_data_cleared':
                     elements.clearAnalyticsBtn.disabled = false;
                     elements.clearAnalyticsBtn.textContent = 'Clear All Data';
+                    if (data.success === false) {
+                        showStatus(elements.analyticsStatus, 'error', 'Could not clear analytics data: ' + (data.error || 'unknown error'));
+                        break;
+                    }
                     showStatus(elements.analyticsStatus, 'success', 'All analytics data cleared');
                     setTimeout(() => hideStatus(elements.analyticsStatus), 3000);
                     break;
@@ -1743,6 +1805,12 @@
                 case 'focus_config_saved':
                     // Silently acknowledge save
                     console.log('Focus config saved');
+                    break;
+
+                case 'shield_exceptions_updated':
+                    if (Array.isArray(data.exceptions)) {
+                        renderShieldExceptions(data.exceptions);
+                    }
                     break;
 
                 case 'focus_blocklist_updated':

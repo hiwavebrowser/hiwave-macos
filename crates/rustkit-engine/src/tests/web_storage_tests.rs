@@ -277,3 +277,34 @@ fn closing_an_app_tab_drops_its_session_storage() {
     assert_eq!(crate::storage_tab_session_areas(tab_a), 0, "the closed tab's sessionStorage is gone");
     assert_eq!(rig.read(view), "v1|b|1|1", "the open tab keeps its own");
 }
+
+/// Keys and values are JS strings, so a lone surrogate must come back as it went in (Chrome),
+/// not as the six characters `\uD800`; that would also collide with a key spelled that way.
+#[test]
+fn lone_surrogates_round_trip_in_keys_values_and_events() {
+    const ODD: &str = "window.__odd = ['\\uD800', 'a\\uDC00b', '\\uD83D\\uDE00', '\\uDBFF\\uDFFF', '\\\\uD800', 'plain']; ";
+    let mut rig = Rig::new();
+    let writer = rig.view();
+    rig.load(writer, "127.0.0.1", "/one");
+    let peer = rig.view();
+    rig.load(peer, "127.0.0.1", "/three");
+    rig.run(peer, &format!("{ODD} __events.length = 0; ''"));
+    rig.run(writer, &format!("{ODD} __odd.forEach(function (s, i) {{ localStorage.setItem(s, s + i); sessionStorage.setItem(s, s + i); }}); ''"));
+    let out = rig.run(
+        writer,
+        "var sorted = __odd.slice().sort().join('|'); [ \
+           __odd.every(function (s, i) { return localStorage.getItem(s) === s + i && localStorage[s] === s + i; }), \
+           __odd.every(function (s, i) { return sessionStorage.getItem(s) === s + i; }), \
+           localStorage.length === __odd.length, \
+           Object.keys(localStorage).sort().join('|') === sorted, \
+           __odd.map(function (_, i) { return localStorage.key(i); }).sort().join('|') === sorted \
+         ].join()",
+    );
+    assert_eq!(out, "true,true,true,true,true", "getItem/named, sessionStorage, length, keys, key()");
+    let heard = rig.run(
+        peer,
+        "String(__events.length === __odd.length && __odd.every(function (s, i) { \
+           return __events[i] === [s, '', s + i, '/one', 'local'].join(); }))",
+    );
+    assert_eq!(heard, "true", "the other tab's storage events carry the same strings");
+}

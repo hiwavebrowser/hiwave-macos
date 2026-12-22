@@ -889,6 +889,9 @@ impl Engine {
         view.summarize_relayouts_for_navigation();
         view.url = Some(url.clone());
         view.document = Some(document.clone());
+        // The page is this URL's from here on (after redirects): the shield's per-site exceptions
+        // key on it. Not earlier: a load that fails or is superseded leaves the old page shown.
+        self.loader.top_level_committed(&url);
         console_log::doc(
             "document-replace",
             &format!("url={}", console_log::brief_url(url.as_str())),
@@ -1008,11 +1011,10 @@ impl Engine {
             }
             // WEB-STORAGE-ORIGIN: `localStorage` is the origin's, process-wide,
             // and `sessionStorage` this tab's for the origin. A document with
-            // an opaque origin keeps its own Maps.
+            // an opaque origin keeps its own Maps. SITE-STORAGE: keyed by
+            // (top-level site, origin); this is a top-level document.
             if let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) {
-                let origin = url.origin();
-                if origin.is_tuple() {
-                    let origin = origin.ascii_serialization();
+                if let Some(origin) = rustkit_storage::Partition::top_level(&url) {
                     web_storage::show(tab, &origin);
                     let page_url = url.to_string();
                     bindings
@@ -1440,6 +1442,9 @@ impl Engine {
         view.navigation
             .commit_navigation()
             .map_err(|e| EngineError::NavigationError(e.to_string()))?;
+        // An internal page (new tab, error page) is no web site: the previous page's shield
+        // exception must not carry over to it.
+        self.loader.top_level_committed(&url);
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();

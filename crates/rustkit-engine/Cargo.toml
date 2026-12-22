@@ -15,6 +15,8 @@ default = []
 headless = []
 
 [dependencies]
+# SITE-STORAGE: localStorage on disk, by (top-level site, origin).
+rustkit-storage = { path = "../rustkit-storage" }
 rustkit-flight = { path = "../rustkit-flight" }
 # RustKit crates
 rustkit-viewhost = { path = "../rustkit-viewhost" }

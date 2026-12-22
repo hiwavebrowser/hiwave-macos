@@ -801,17 +801,93 @@ impl Engine {
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
             if boxes || splice {
-                let roots = writes.log_since.take().filter(|log| !log.full).and_then(|log| {
+                let set = writes.log_since.take().filter(|log| !log.full).map(|log| {
                     let index = lay.rule_reads.borrow();
                     let trees = lay.tree_styles.borrow();
-                    let set = restyle_invalidation::DirtySet::compute_in_trees(
+                    restyle_invalidation::DirtySet::compute_in_trees(
                         &log,
                         &document,
                         index.as_deref().map(|ix| &ix.reads.invalidation),
                         Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
-                    );
-                    if set.full.is_some() || set.nodes.is_empty() {
+                    )
+                });
+                // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
+                // write inside a tree no build met) change nothing laid out. With no roots the
+                // splice's path was empty and its walk built every child of body: a full build
+                // (microsoft: 22 of 100 forced builds, about 6 ms each), then a layout of the whole
+                // tree. Now an empty set splices no root, and when the kept tree is still the one
+                // the last forced layout laid out and nothing else that layout read has changed,
+                // the read is answered from it: no build, no layout.
+                let empty = boxes
+                    && append.is_none()
+                    && resize.is_none()
+                    && set.as_ref().is_some_and(|set| set.full.is_none() && set.nodes.is_empty());
+                if empty {
+                    let laid = lay.forced_laid.borrow().as_ref().and_then(|(forced, serial)| {
+                        let kept = lay.script_unlaid.borrow().is_some()
+                            && *serial == lay.script_unlaid_serial.get()
+                            && !lay.script_unlaid_animated.get()
+                            // The splice's own guards (`spliced_build`): what moves boxes no write
+                            // reached. Script animations are in the stamp (`animated`).
+                            && !lay.animations.borrow().running()
+                            && !lay.animations.borrow().svg_moving();
+                        let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building.for_build(), bounds);
+                        (kept && forced.stamp.same_but_dom(&now)).then(|| forced.tree.clone())
+                    });
+                    // Under boxes-verify the read is laid out fresh as well, and what it would have
+                    // answered from the last layout is compared with that (below).
+                    let laid = if retained_styles_mode() == RetainedStyles::BoxesVerify {
+                        *lay.answered_unverified.borrow_mut() = laid;
+                        None
+                    } else {
+                        laid
+                    };
+                    if let Some(built) = laid {
+                        drop(keep_tree);
+                        lay.forced_numbering.borrow_mut().take();
+                        drop(memo_aside);
+                        baseline.restore(&lay);
+                        let root_element = document.document_element().map(|e| e.id.raw());
+                        let content_height = scrollable_bottom(&built, lay.html_clips.get());
+                        let max_scroll = (0.0, (content_height - bounds.1 as f32).max(0.0));
+                        lay.last_build_elements.set(0);
+                        let cost = ForcedBuildCost {
+                            took_ms: started.elapsed().as_secs_f64() * 1000.0,
+                            prepare_ms,
+                            build_ms: 0.0,
+                            layout_ms: 0.0,
+                            elements: 0,
+                            passes: 0,
+                        };
+                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &cost);
+                        let snapshot_of = built.clone();
+                        let styled = lay.clone();
+                        let styles_of = built.clone();
+                        return Some(rustkit_bindings::ForcedGeometry {
+                            offset_size: body_offset_size(&built),
+                            source: Box::new(move || {
+                                let _snapshot_time = time_stage(Stage::Snapshot);
+                                set_root_font_for(&snapshot_of, root_element, &styled);
+                                geometry_only(&snapshot_of, root_element)
+                            }),
+                            text_rects: Some(layout_text_rects({
+                                let built = built.clone();
+                                move || Some(built.clone())
+                            })),
+                            hit_tester: Some(layout_hit_tester(move || Some(built.clone()), lay.element_scrolls.clone())),
+                            computed_lines: Some(computed_lines_source(move || Some(styles_of.clone()), root_element, lay.clone())),
+                            max_scroll,
+                            framed: false,
+                        });
+                    }
+                }
+                let roots = set.and_then(|set| {
+                    if set.full.is_some() {
                         return None;
+                    }
+                    if set.nodes.is_empty() {
+                        // An empty set splices no root: the kept tree as it is, laid out again.
+                        return empty.then(Vec::new);
                     }
                     if let Some(child) = append {
                         return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
@@ -850,6 +926,47 @@ impl Engine {
             let content_height = scrollable_bottom(&built, lay.html_clips.get());
             let max_scroll = (0.0, (content_height - bounds.1 as f32).max(0.0));
             let built = Rc::new(built);
+            // FORCED-EMPTY-SET under boxes-verify: what the read would have answered from the last
+            // forced layout, against this fresh layout: the geometry and computed-style text the
+            // bindings read, and the scroll extent. Counted with the splice differences.
+            if let Some(answered) = lay.answered_unverified.borrow_mut().take() {
+                #[cfg(test)]
+                ANSWERS_VERIFIED.with(|c| c.set(c.get() + 1));
+                let extent = |t: &LayoutBox| scrollable_bottom(t, lay.html_clips.get());
+                let difference = if geometry_only(&answered, root_element) != geometry_only(&built, root_element) {
+                    Some("geometry")
+                } else if extent(&answered) != extent(&built) {
+                    Some("scroll extent")
+                } else {
+                    None
+                };
+                info!(same = difference.is_none(), "Kept box tree: a read the last forced layout would answer, checked against a fresh layout");
+                if let Some(difference) = difference {
+                    let total = SPLICE_DIFFERENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    tracing::error!(
+                        difference,
+                        total,
+                        "Kept box tree: a read answered from the last forced layout differs from a fresh layout"
+                    );
+                    #[cfg(test)]
+                    SPLICE_MISMATCHES.with(|c| c.set(c.get() + 1));
+                }
+            }
+            // FORCED-EMPTY-SET: this layout, for a later read in the task whose writes since the set
+            // places nowhere, while the tree this build kept is still the kept one.
+            *lay.forced_laid.borrow_mut() = (boxes && lay.script_unlaid.borrow().is_some()).then(|| {
+                let stamp = forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
+                    if lay.container_unsettled.get() != unsettled_before.0 {
+                        Some("miss:containers_unsettled")
+                    } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
+                        Some("miss:scrollbars_unsettled")
+                    } else {
+                        None
+                    },
+                );
+                let tree = forced_reuse::ForcedTree { tree: built.clone(), stamp, max_scroll_y: max_scroll.1, unchanged_paint: false };
+                (tree, lay.script_unlaid_serial.get())
+            });
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
@@ -990,7 +1107,7 @@ impl Engine {
 /// One Storage operation from a document's script (`DomBindings::set_web_storage`).
 pub(crate) fn storage_call(
     tab: u64,
-    origin: &str,
+    origin: &rustkit_storage::Partition,
     url: &str,
     area: &str,
     op: &str,

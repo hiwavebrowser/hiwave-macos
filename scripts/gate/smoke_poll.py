@@ -2,7 +2,7 @@
 """The pre-merge smoke's per-PR trigger: one poll, run by launchd every few minutes (docs/GATES.md, Pre-merge smoke).
 
 Each run queues a smoke lane job (smoke.py lane) for every new head of an open, non-draft, same-repository PR on
-develop that has no `aftermath-smoke` status yet, newest first, up to the cap; a PR whose newer head arrives while
+develop that has no `aftermath-smoke` status yet, reviewed PRs first, then the longest since a smoke, up to the cap; a PR whose newer head arrives while
 its older job still waits in the queue gets the old job replaced. It exits at once when another poll holds its lock.
 
     smoke_poll.py [--post] [--dry-run]
@@ -25,13 +25,14 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
 CAP = int(os.environ.get("SMOKE_POLL_CAP", "2"))              # smoke lane jobs queued or running at once
-DISK_FLOOR_GB = int(os.environ.get("SMOKE_POLL_DISK_GB", "170"))   # a smoke grows its target by ~7 GB; floor 150
 PREFIX = "smk-pr"
 JOB = re.compile(r"^smk-pr(\d+)-[0-9a-f]{8}$")   # this poller's job names only; other smk-* jobs are not ours
-WINDOW = re.compile(r"^smoke\d+-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
+WINDOW = re.compile(r"^smoke(\d+)-[0-9a-f]{8}-w$")   # smoke.py's window phase (serial queue), any smoke's
 LOST_S = int(os.environ.get("SMOKE_POLL_LOST_S", "900"))   # a pending this old with no live job behind it is lost
 
 
@@ -54,8 +55,28 @@ def gh_json(*args):
     return json.loads(r.stdout)
 
 
+def slot_order(p: dict, last: dict) -> tuple:
+    """Closest to landing first (r2-pass and r1-clear, then either; r2-fail counts as unreviewed), then the PR whose
+    last smoke is longest ago (`last`; never smoked first), then the oldest PR. Newest-update-first let every push to
+    a PR still in review go ahead of finished ones: on 2026-12-21 two waited over an hour that way."""
+    labels = set(p["labels"])
+    reviewed = 0 if "r2-fail" in labels else len({"r2-pass", "r1-clear"} & labels)
+    return (-reviewed, last.get(p["number"], 0.0), p["number"])
+
+
+def last_smokes(q: Path) -> dict:
+    """{pr: when its latest lane job of this poller ended}, from done/."""
+    out = {}
+    for f in (q / "done").glob(PREFIX + "*.log"):
+        m = JOB.match(f.name[:-4])
+        if m:
+            n = int(m.group(1))
+            out[n] = max(out.get(n, 0.0), f.stat().st_mtime)
+    return out
+
+
 def open_prs(gh=gh_json) -> list[dict]:
-    """Open PRs on develop, newest update first: {number, sha, draft, fork, labels, updated}."""
+    """Open PRs on develop, by number: {number, sha, draft, fork, labels, updated}."""
     out, page = [], 1
     while True:
         rows = gh("repos/%s/pulls?state=open&base=develop&per_page=100&page=%d" % (REPO_SLUG, page))
@@ -64,7 +85,7 @@ def open_prs(gh=gh_json) -> list[dict]:
                         "fork": (p["head"].get("repo") or {}).get("full_name") != REPO_SLUG,
                         "labels": [l["name"] for l in p.get("labels", [])], "updated": p.get("updated_at", "")})
         if len(rows) < 100:
-            return sorted(out, key=lambda p: p["updated"], reverse=True)
+            return sorted(out, key=lambda p: p["number"])
         page += 1
 
 
@@ -80,6 +101,22 @@ def status_of(sha: str, gh=gh_json) -> dict | None:
         if len(rows) < 100:
             return None
         page += 1
+
+
+def clone_source() -> str:
+    """Where a job clones from: the poller's own checkout (a dedicated one, kept on develop), never another
+    checkout on the machine, whose state can change under the job. SMOKE_POLL_SOURCE overrides it. Refused
+    (ValueError): a relative path (a job would resolve it in the lane runner's directory), a path with no git
+    repo, and the gate's checkout (GATE_CHECKOUT, default ~/repos/hiwave-macos), as when run by hand from there."""
+    src = os.environ.get("SMOKE_POLL_SOURCE") or str(HERE.parents[1])
+    gate = os.environ.get("GATE_CHECKOUT") or str(Path.home() / "repos/hiwave-macos")
+    if not os.path.isabs(src):
+        raise ValueError("clone source %r is not an absolute path" % src)
+    if not (Path(src) / ".git").exists():
+        raise ValueError("clone source %s holds no git repo" % src)
+    if Path(src).resolve() == Path(gate).resolve():
+        raise ValueError("clone source %s is the gate's checkout" % src)
+    return src
 
 
 def job_name(pr: int, sha: str) -> str:
@@ -126,8 +163,10 @@ def window_name(pr: int, sha: str) -> str:
 
 def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> tuple[list[dict], list[Path]]:
     """(PRs to queue, waiting jobs to drop). Skipped: drafts, forks (their code would run on the gate machine),
-    `no-check`, heads that have a status or a job already. A newer head drops its PR's waiting older job."""
+    `no-check`, heads that have a status or a job already. A newer head drops its PR's waiting older job;
+    while the older job runs (lane or window phase) the newer head waits, so one PR never holds two slots."""
     queue, drop = [], []
+    busy = {int(m.group(1)) for m in (JOB.match(n) or WINDOW.match(n) for n in running) if m}
     room = cap - len(running) - sum(len(v) for v in waiting.values())
     for p in prs:
         if p["draft"] or p["fork"] or "no-check" in p["labels"]:
@@ -136,7 +175,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
         old = waiting.get(p["number"], [])
         if name in running or any(f.name == name + ".cmd" for f in old):
             continue
-        if status_of(p["sha"]):
+        if status_of(p["sha"]) or p["number"] in busy:
             continue
         stale = [f for f in old if f.name != name + ".cmd"]
         if room + len(stale) <= 0:   # the slots of its stale jobs count only if they are dropped
@@ -147,7 +186,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
     return queue, drop
 
 
-def job_body(pr: int, sha: str, develop: str, post: bool) -> str:
+def job_body(pr: int, sha: str, develop: str, post: bool, source: str | None = None) -> str:
     """A lane job: its own tool copy (develop at queue time), checkout and target, removed after its last phase."""
     name = job_name(pr, sha)
     q = shlex.quote
@@ -162,9 +201,9 @@ fail() {{   # the poller posted pending: a job that cannot start says so, or the
   exit 4
 }}
 rm -rf "$J-tool" "$J-wt"
-# local clones (hard links) of the gate's checkout, pointed at the https remote (ssh has no key here)
+# local clones (hard links) of the poller's own checkout, pointed at the https remote (ssh has no key here)
 for d in "$J-tool" "$J-wt"; do
-  git clone -q --no-checkout ~/repos/hiwave-macos "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
+  git clone -q --no-checkout {source} "$d" && git -C "$d" remote set-url origin "$URL" || fail clone
 done
 git -C "$J-tool" fetch -q origin develop && git -C "$J-tool" checkout -q --detach {develop} || fail "tool checkout"
 cp -cR "$A/lane-target-$LANE_SLOT" "$J-target" 2>/dev/null || mkdir -p "$J-target" || fail target
@@ -172,7 +211,7 @@ cd "$J-wt" || fail cd
 exec python "$J-tool/scripts/gate/smoke.py" lane --pr {pr} --sha {sha} --wt "$J-wt" --out "$A/smoke{pr}-{sha8}" \\
   --target "$J-target"{post} --remove-after "$J-wt" --remove-after "$J-target" --remove-after "$J-tool" \\
   --remove-after "$A/smoke{pr}-{sha8}/bins"
-""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG,
+""".format(name=name, pr=int(pr), sha=q(sha), sha8=sha[:8], develop=q(develop), slug=REPO_SLUG, source=q(source or clone_source()),
            post=" --post" if post else "",
            fail_post=('gh api -X POST repos/%s/statuses/%s -f state=error -f context=%s '
                       '-f "description=smoke job could not start: $1" >/dev/null || true' % (REPO_SLUG, q(sha), CONTEXT))
@@ -216,6 +255,11 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
 
 
 def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: float | None = None) -> int:
+    try:
+        source = clone_source()
+    except ValueError as e:
+        say("not polling: %s" % e)
+        return 2
     q = qdir()
     waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
     mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
@@ -223,10 +267,13 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
     sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
     free = shutil.disk_usage(q).free // (1 << 30)
-    if free < DISK_FLOOR_GB:
-        say("disk %d GB free < %d: nothing queued" % (free, DISK_FLOOR_GB))
+    floor = limits.get("DISK_SMOKE_MIN_GB")   # above the build floor: a smoke grows its target by ~7 GB
+    if free < floor:
+        say("disk %d GB free < %d: nothing queued" % (free, floor))
         return 0
     develop = develop or gh("repos/%s/commits/develop" % REPO_SLUG)["sha"]
+    last = last_smokes(q)
+    prs.sort(key=lambda p: slot_order(p, last))
     queue, drop = plan(prs, lambda sha: status[sha] is not None, waiting, running, CAP)
     started = set()   # PRs whose old job a lane started before the drop: that job holds the slot instead
     for f in ([] if dry else drop):
@@ -250,7 +297,7 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
             say("would queue %s" % name)
             continue
         tmp = q / "lanes" / (name + ".cmd.tmp")
-        tmp.write_text(job_body(p["number"], p["sha"], develop, post))
+        tmp.write_text(job_body(p["number"], p["sha"], develop, post, source))
         tmp.rename(q / "lanes" / (name + ".cmd"))
         post_status(p["sha"], "pending", "queued on aftermath", post)   # so the next poll skips this head
         say("queued %s" % name)
