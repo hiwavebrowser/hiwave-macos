@@ -1,5 +1,7 @@
 use super::*;
 
+mod image_retries;
+
 /// `svg` as an image document (`<img>`, CSS background): with no `viewBox`,
 /// one is synthesized from an absolute `width`/`height` with
 /// `preserveAspectRatio="none"`, as Blink does for SVG images, so the
@@ -1147,33 +1149,7 @@ impl Engine {
                     .collect(),
             }
         };
-        // Check explicit source writes against failed URLs just once. Ordinary
-        // discovery still respects images_attempted, even on a busy page.
-        let mut retry_urls = std::collections::HashSet::new();
-        {
-            let mut failed = view.lay.failed_images.borrow_mut();
-            if !failed.retries.is_empty() {
-                for (node, _, url) in &elements {
-                    if !failed.retries.contains(node) {
-                        continue;
-                    }
-                    // An explicit retry supersedes this view's URL failure
-                    // even if another view filled the shared cache, leaving
-                    // no pending fetch below. Keep each sibling's own result.
-                    if failed.urls.remove(url.as_str()) {
-                        retry_urls.insert(url.clone());
-                        failed.due = true;
-                    }
-                    if view.lay.shown_images.borrow().get(node)
-                        .is_some_and(|image| image.shown.is_none() && image.wanted == url.as_str())
-                        && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
-                    {
-                        failed.reveal_cached = true;
-                    }
-                }
-                failed.retries.clear();
-            }
-        }
+        let retry_urls = self.take_image_retries(&view.lay, &elements);
         let mut images: Vec<(String, Url)> = elements
             .into_iter()
             .map(|(_, src, url)| {
