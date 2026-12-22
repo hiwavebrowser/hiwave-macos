@@ -105,5 +105,6 @@
    "js": "(function () { function f(a) { var a; return () => a; } return f(3)(); })()",
    "chrome": "3"
   }
- ]
+ ],
+ "chrome_version": "148.0.7778.216"
 }
