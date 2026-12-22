@@ -1971,7 +1971,10 @@ mod tests {
             family: "GlyphKeyLateFont".to_string(),
             weight: 400,
             italic: false,
+<<<<<<< HEAD
             range: Default::default(),
+=======
+>>>>>>> fonts-unicode-range
             data: Arc::new(bytes.to_vec()),
             unicode_range: Vec::new(),
         };

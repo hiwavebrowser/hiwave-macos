@@ -348,7 +348,12 @@ impl Engine {
             weight: rule.weight,
             style: rule.style,
             stretch: rule.stretch,
-            range: rustkit_layout::webfonts::FaceRange::new(rule.weight_max.0, rule.stretch_range, rule.oblique),
+            range: rustkit_layout::webfonts::FaceRange::new(
+                rule.weight_max.0,
+                rule.stretch_range,
+                rule.oblique,
+                rule.declared,
+            ),
             unicode_range: rule.unicode_range.clone(),
             display: match rule.display {
                 D::Auto => L::Auto,

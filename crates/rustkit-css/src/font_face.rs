@@ -45,6 +45,9 @@ pub struct FontFaceRule {
     pub stretch: FontStretch,
     /// The `font-stretch` range in percent (100 is `normal`).
     pub stretch_range: (f32, f32),
+    /// Whether the rule declares a weight, a stretch and a style. One it leaves out matches as
+    /// `normal` but does not hold a variable face's axis there.
+    pub declared: [bool; 3],
     pub unicode_range: Option<String>,
     pub display: FontDisplayValue,
 }
@@ -270,6 +273,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     let mut weight = (FontWeight::NORMAL, FontWeight::NORMAL);
     let mut oblique = None;
     let mut stretch_range = (100.0, 100.0);
+    let mut declared = [false; 3];
     let mut style = FontStyle::Normal;
     let mut stretch = FontStretch::Normal;
     let mut unicode_range: Option<String> = None;
@@ -287,7 +291,10 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                 }
             }
             "src" => src = first_fetchable_src(value),
-            "font-weight" => weight = parse_font_face_weight(value),
+            "font-weight" => {
+                weight = parse_font_face_weight(value);
+                declared[0] = true;
+            }
             "font-style" => {
                 let lower = value.to_ascii_lowercase();
                 style = match lower.split_whitespace().next() {
@@ -296,9 +303,11 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                     _ => FontStyle::Normal,
                 };
                 oblique = oblique_range(value);
+                declared[2] = true;
             }
             "font-stretch" | "font-width" => {
                 stretch_range = descriptor_range(value, font_stretch_percent).unwrap_or((100.0, 100.0));
+                declared[1] = true;
                 stretch = STRETCH_KEYWORDS
                     .iter()
                     .find(|(_, _, percent)| *percent == stretch_range.0)
@@ -331,6 +340,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         oblique,
         stretch,
         stretch_range,
+        declared,
         unicode_range,
         display,
     })

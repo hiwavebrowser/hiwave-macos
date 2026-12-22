@@ -307,19 +307,22 @@ pub struct FaceRange {
     pub stretch: (i32, i32),
     /// `font-style: oblique <a> <b>`, in hundredths of a degree.
     pub oblique: Option<(i32, i32)>,
+    /// Whether the rule declares a weight, a stretch and a style: an axis is held to a declared
+    /// range only (Chrome 148 draws `font-weight: 700` at wght 700 from a rule that says nothing).
+    pub declared: [bool; 3],
 }
 
 impl FaceRange {
     /// From descriptors in percent and degrees.
-    pub fn new(weight_max: u16, stretch: (f32, f32), oblique: Option<(f32, f32)>) -> Self {
+    pub fn new(weight_max: u16, stretch: (f32, f32), oblique: Option<(f32, f32)>, declared: [bool; 3]) -> Self {
         let hundredths = |(a, b): (f32, f32)| ((a * 100.0).round() as i32, (b * 100.0).round() as i32);
-        FaceRange { weight_max, stretch: hundredths(stretch), oblique: oblique.map(hundredths) }
+        FaceRange { weight_max, stretch: hundredths(stretch), oblique: oblique.map(hundredths), declared }
     }
 }
 
 impl Default for FaceRange {
     fn default() -> Self {
-        FaceRange { weight_max: 0, stretch: (10_000, 10_000), oblique: None }
+        FaceRange { weight_max: 0, stretch: (10_000, 10_000), oblique: None, declared: [false; 3] }
     }
 }
 
@@ -478,6 +481,8 @@ mod imp {
         ranges: Arc<[(u32, u32)]>,
         /// The file's variation axes.
         axes: Vec<Axis>,
+        /// [`super::FaceRange::declared`].
+        declared: [bool; 3],
     }
 
     struct Axis {
@@ -517,7 +522,10 @@ mod imp {
         /// out: what is asked for, held to what the rule declares, then to what the file has.
         /// `opsz` is the size (`font-optical-sizing: auto`), set where the size is known.
         fn variations(&self, request: &FaceRequest) -> Vec<(u32, f32)> {
-            let held = |asked: f32, (low, high): (f32, f32)| asked.min(high).max(low);
+            let held = |asked: f32, (low, high): (f32, f32), declared: bool| {
+                if declared { asked.min(high).max(low) } else { asked }
+            };
+            let declared = self.declared;
             let angle = if request.italic { super::ITALIC_ANGLE } else { 0.0 };
             // `font-variation-settings` has the last word (CSS Fonts 4 §2.2).
             let set = |tag: u32| {
@@ -529,9 +537,9 @@ mod imp {
                 .filter_map(|axis| {
                     let value = match (set(axis.tag), axis.tag) {
                         (Some(value), _) => value,
-                        (None, WGHT) => held(request.weight as f32, self.style.weight),
-                        (None, WDTH) => held(request.stretch(), self.style.stretch),
-                        (None, SLNT) => -held(angle, self.style.angle),
+                        (None, WGHT) => held(request.weight as f32, self.style.weight, declared[0]),
+                        (None, WDTH) => held(request.stretch(), self.style.stretch, declared[1]),
+                        (None, SLNT) => -held(angle, self.style.angle, declared[2]),
                         _ => return None,
                     };
                     let value = value.min(axis.max).max(axis.min);
@@ -670,6 +678,7 @@ mod imp {
                 style: super::FaceStyle::of(face),
                 id: super::content_id(&face.data),
                 axes: axes_of(&cgfont),
+                declared: face.range.declared,
                 cgfont,
                 ranges: face.unicode_range.as_slice().into(),
             });

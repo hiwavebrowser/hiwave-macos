@@ -108,6 +108,7 @@ fn a_generic_familys_stand_ins_supply_no_single_characters() {
     assert_eq!(chain.listed_families().map(|(_, f)| f).collect::<Vec<_>>(), ["Helvetica"]);
 }
 
+<<<<<<< HEAD
 /// `VarProbe.ttf`: one glyph per axis, 1em wide at the default. `w` gains 0.5em from wght 400 to 900
 /// and loses 0.3em to 100; `d` gains 1em from wdth 100 to 200 and loses 0.5em to 50; `s` gains 0.4em
 /// at slnt -20; `o` gains 1.3em from opsz 14 to 144.
@@ -117,7 +118,7 @@ const VAR: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/VarProbe.tt
 fn var_em(tag: &str, weights: (u16, u16), stretch: (f32, f32), text: &str, weight: u16, style: FontStyle, size: f32) -> Vec<f32> {
     let face = WebFontFace {
         weight: weights.0,
-        range: webfonts::FaceRange::new(weights.1, stretch, None),
+        range: webfonts::FaceRange::new(weights.1, stretch, None, [true; 3]),
         ..face("Var", VAR, &[])
     };
     assert_eq!(webfonts::install(tag, &[face]), 1);
@@ -143,6 +144,17 @@ fn a_variable_face_is_drawn_at_the_weight_asked_for() {
     assert_eq!(var_em("var-bold", (700, 700), normal, "w", 700, FontStyle::Normal, 20.0), [1.3], "the rule's own weight");
 }
 
+/// A rule that declares no weight or style holds neither axis (Chrome 148: wght 700, slnt -14).
+#[test]
+fn a_rule_that_declares_nothing_holds_no_axis() {
+    assert_eq!(webfonts::install("var-auto", &[face("Var", VAR, &[])]), 1);
+    let run = TextShaper::new()
+        .shape("wsx", &FontFamilyChain::from_css_value("Var"), FontWeight(700), FontStyle::Italic, FontStretch::Normal, 20.0)
+        .expect("shapes");
+    webfonts::clear();
+    assert_eq!(advances(&run), [26.0, 25.6, 20.0]);
+}
+
 /// The optical size axis follows the font size (`font-optical-sizing: auto`), and a rule's width
 /// range sets the width axis.
 #[test]
@@ -159,7 +171,7 @@ fn the_other_axes_follow_the_size_and_the_rule() {
 fn the_font_options_set_the_axes() {
     use rustkit_css::font_options::FontOptions;
     let face = WebFontFace {
-        range: webfonts::FaceRange::new(900, (50.0, 200.0), None),
+        range: webfonts::FaceRange::new(900, (50.0, 200.0), None, [true; 3]),
         ..face("Var", VAR, &[])
     };
     assert_eq!(webfonts::install("var-options", &[face]), 1);
@@ -179,4 +191,25 @@ fn the_font_options_set_the_axes() {
     assert_eq!(em(FontOptions { stretch: 150.0, ..Default::default() }, "d", 400, 20.0), [1.5]);
     assert_eq!(em(FontOptions::default(), "wg", 700, 20.0), [1.3, 1.0]);
     webfonts::clear();
+=======
+/// U+FE0F after a character asks for the emoji face though a listed family has it; U+FE0E, or no
+/// selector, does not (Chrome 148: Apple Color Emoji, 22px at 20px, for the first).
+#[test]
+fn the_emoji_selector_outranks_the_list() {
+    let faces = [face("Digits", AHEM, &[(0x30, 0x39)]), face("Body", AHEM, &[])];
+    let plain = shape("list-no-selector", &faces, "Digits, Body", "X1");
+    assert!(matches!(plain.glyphs[1].face, GlyphFace::Listed(_)), "{:?}", plain.glyphs[1].face);
+    let emoji = shape("list-selector", &faces, "Digits, Body", "X1\u{FE0F}");
+    assert_eq!(emoji.glyphs[1].face, GlyphFace::Fallback { emoji: true });
+}
+
+/// Two rules with the same descriptors: the later one is the family's face, and what it lacks, the
+/// space included, comes from the earlier one.
+#[test]
+fn an_earlier_rule_supplies_what_the_later_one_lacks() {
+    let faces = [face("Dup", AHEM, &[]), face("Dup", CJK, &[])];
+    let run = shape("list-dup", &faces, "Dup, serif", "X \u{6F22}");
+    assert_eq!(advances(&run), [20.0, 20.0, 30.0]);
+    assert_eq!(run.glyphs[2].face, GlyphFace::Primary);
+>>>>>>> fonts-unicode-range
 }
