@@ -1334,6 +1334,8 @@ impl Engine {
 
     pub(crate) async fn pump_live_turn(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         debug_assert!(!serving(), "a live turn ran at a load's safe point");
+        #[cfg(test)]
+        LIVE_SUBTURNS.with(|n| n.set(n.get() + 1));
         // The turn's instant: on the real clock its timers count from here, not from when the
         // timer slice begins after the turn's own work (CLOCK3 R1).
         let turn_began = std::time::Instant::now();
@@ -1992,4 +1994,10 @@ impl Engine {
         out
     }
 
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread ran `pump_live_turn`: a turn's fixed work, once each.
+    pub(crate) static LIVE_SUBTURNS: Cell<u32> = const { Cell::new(0) };
 }
