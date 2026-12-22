@@ -269,3 +269,35 @@ fn a_redirected_crossorigin_script_keeps_its_origin_and_is_checked_on_every_hop(
     assert!(!l.ran.contains("redir-bare"), "ran: {}", l.ran);
     assert!(l.element_errors.contains("/redir-bare.js"), "element errors: {}", l.element_errors);
 }
+
+/// A `data:` script with `crossorigin` runs: a data: URL is no server that could answer the CORS check
+/// (Fetch, scheme fetch). instagram.com ships its loader stubs this way. Chrome for Testing 148.0.7778.216 on
+/// the same tags (docs/diagnostics/2026-12-21/data-script-crossorigin.json): both run, `load` fires, and
+/// what they throw is reported in full.
+#[test]
+fn a_crossorigin_data_script_runs() {
+    let page = r#"<!doctype html><script>
+window.log = []; window.onerror = function (msg) { window.log.push(String(msg)); };</script>
+<script crossorigin="anonymous" onload="log.push('load parser')" onerror="log.push('error parser')" src="data:application/x-javascript; charset=utf-8;base64,bG9nLnB1c2goJ3JhbiBwYXJzZXInKTsgdGhyb3cgbmV3IEVycm9yKCd0aHJvd24gaW4gcGFyc2VyJyk7"></script>
+<script>var s = document.createElement('script'); s.crossOrigin = 'anonymous';
+s.onload = function () { log.push('load inserted'); }; s.onerror = function () { log.push('error inserted'); };
+s.src = "data:text/javascript,log.push('ran inserted')"; document.head.appendChild(s);</script>"#;
+    let port = serve(page.to_string(), Default::default());
+    let mut engine = Engine::new(EngineConfig {
+        replay_proxy: Some(Url::parse(&format!("http://127.0.0.1:{port}")).unwrap()),
+        ..EngineConfig::default()
+    })
+    .expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(PAGE).unwrap())).expect("loads");
+    for _ in 0..20 {
+        rt.block_on(engine.pump_live(view, 25));
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let log = engine.execute_script(view, "log.join('; ')").unwrap();
+    assert!(
+        log.contains("ran parser; Uncaught Error: thrown in parser; load parser; ran inserted; load inserted"),
+        "{log}"
+    );
+}
