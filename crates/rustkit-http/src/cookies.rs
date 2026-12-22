@@ -168,8 +168,8 @@ impl CookieJar {
     /// allowed there changes nothing.
     pub fn set(&self, url: &Url, header: &str, source: CookieSource, access: SiteAccess) {
         let now = SystemTime::now();
-        let Some(mut cookie) = parse(url, header, source).filter(|c| c.may_be_set(access)) else { return };
-        cookie.set_at = Some(now);
+        let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(access)) else { return };
+        let mut set_at = Some(now);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (cookies, counter) = &mut *guard;
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
@@ -177,6 +177,10 @@ impl CookieJar {
         if let Some(old) = cookies.iter().find(|c| same(c)) {
             // A replacement keeps the old one's place (§5.3 step 11).
             created = Some(old.created);
+            // Nor does the same value again make it new (Chrome 148).
+            if old.value == cookie.value && old.expires.is_none_or(|e| e > now) {
+                set_at = old.set_at;
+            }
             if old.http_only && source == CookieSource::Script {
                 return;
             }
@@ -209,7 +213,7 @@ impl CookieJar {
             return;
         }
         *counter += 1;
-        let cookie = Cookie { created: created.unwrap_or(*counter), ..cookie };
+        let cookie = Cookie { created: created.unwrap_or(*counter), set_at, ..cookie };
         if observer.is_some() {
             if let Some(kept) = cookie.kept() {
                 changes.push(CookieChange::Upsert(kept));
@@ -614,5 +618,26 @@ mod tests {
         assert!(jar.inner.is_poisoned());
         jar.set(&u, "after=2", CookieSource::Http, SiteAccess::SameSite);
         assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("before=1; after=2"));
+    }
+
+    /// Chrome 148 (samesite_cases.json `grace`): a cookie without the attribute goes with another site's POST for
+    /// two minutes; the same value again does not start them over, another value does.
+    #[test]
+    fn a_cookie_without_the_attribute_is_new_for_two_minutes() {
+        let u = url("https://b.test/");
+        let aged = |secs: u64| {
+            let jar = CookieJar::new();
+            jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
+            jar.inner.lock().unwrap().0[0].set_at = Some(SystemTime::now() - Duration::from_secs(secs));
+            jar
+        };
+        let sent = |jar: &CookieJar| jar.header_for(&u, false, SiteAccess::UnsafeNavigation);
+        assert_eq!(sent(&aged(110)).as_deref(), Some("a=1"));
+        let jar = aged(130);
+        assert_eq!(sent(&jar), None);
+        jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(sent(&jar), None, "the same value again");
+        jar.set(&u, "a=2", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(sent(&jar).as_deref(), Some("a=2"), "another value");
     }
 }
