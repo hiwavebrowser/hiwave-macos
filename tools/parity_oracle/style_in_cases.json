@@ -1588,6 +1588,31 @@
    "chrome": "false,false,true,true,false",
    "gap": "webkitTransform: -webkit-transform is not parsed",
    "engine": "false,false,true,false,false"
+  },
+  {
+   "name": "seq frozen or pinned declaration",
+   "kind": "sequence",
+   "js": "var a = document.getElementById('d').style, b = document.body.style, r = []; function t(f) { try { r.push(String(f())); } catch (e) { r.push('THREW ' + e.name); } } t(function () { Object.defineProperty(a, 'x', { value: 1, enumerable: true }); Object.defineProperty(a, 'transform', { value: 2, enumerable: true }); return 'ok'; }); t(function () { return [a.hasOwnProperty('transform'), a.hasOwnProperty('x'), a.hasOwnProperty('color'), a.transform].join('/'); }); t(function () { var k = Object.keys(a); return [k.indexOf('x') >= 0, k.filter(function (n) { return n === 'transform'; }).length, k.indexOf('color') >= 0].join('/'); }); t(function () { Object.freeze(b); return Object.isFrozen(b); }); t(function () { return [Object.keys(b).length, b.hasOwnProperty('color'), 'color' in b, '0' in b].join('/'); }); r.join('|')"
+  },
+  {
+   "name": "seq cssFloat is the prototype's",
+   "kind": "sequence",
+   "js": "var el = document.getElementById('d'), s = el.style, c = getComputedStyle(el), r = document.getElementById('st').sheet.cssRules[0].style; [s.hasOwnProperty('cssFloat'), 'cssFloat' in s, c.hasOwnProperty('cssFloat'), 'cssFloat' in c, r.hasOwnProperty('cssFloat'), 'cssFloat' in r, Object.keys(s).indexOf('cssFloat'), CSSStyleDeclaration.prototype.hasOwnProperty('cssFloat')].join()"
+  },
+  {
+   "name": "seq computed keys and descriptor",
+   "kind": "sequence",
+   "js": "var c = getComputedStyle(document.getElementById('d')), k = Object.keys(c), d = Object.getOwnPropertyDescriptor(c, 'color'); [k.indexOf('color') >= 0, typeof d.get, 'value' in d, d.enumerable, d.get(), c.color].join()"
+  },
+  {
+   "name": "seq pages take over declarations",
+   "kind": "sequence",
+   "js": "(function () { 'use strict'; var out = []; function t(name, f) { try { out.push(name + '=' + f()); } catch (e) { out.push(name + '=THREW ' + e.name); } } function fresh(kind) { var d = document.createElement('div'); d.style.color = 'red'; document.body.appendChild(d); if (kind === 'inline') return d.style; var st = document.createElement('style'); st.textContent = '.q' + out.length + ' { color: red }'; document.head.appendChild(st); return st.sheet.cssRules[0].style; } ['inline', 'rule'].forEach(function (k) { t(k + ' define-configurable', function () { var s = fresh(k), v = 'x'; Object.defineProperty(s, 'color', { get: function () { return v; }, set: function (n) { v = n; }, configurable: true, enumerable: true }); s.color = 'y'; var keys = Object.keys(s); return [s.color, keys.filter(function (n) { return n === 'color'; }).length, s.hasOwnProperty('color')].join('/'); }); t(k + ' define-fixed', function () { var s = fresh(k); Object.defineProperty(s, 'width', { value: '5px', enumerable: true }); return [s.width, Object.keys(s).filter(function (n) { return n === 'width'; }).length, s.hasOwnProperty('width')].join('/'); }); t(k + ' sealed', function () { var s = fresh(k); Object.seal(s); s.color = 'blue'; return [Object.isSealed(s), Object.keys(s).length, s.color].join('/'); }); t(k + ' frozen', function () { var s = fresh(k); Object.freeze(s); return [Object.isFrozen(s), Object.keys(s).length, 'color' in s].join('/'); }); t(k + ' derived', function () { var o = Object.create(fresh(k)); return ['color' in o, o.hasOwnProperty('color'), Object.keys(o).length, o.color].join('/'); }); }); CSSStyleDeclaration.prototype.width = 'proto'; Object.defineProperty(CSSStyleDeclaration.prototype, 'height', { get: function () { return 'proto'; }, set: function () {}, configurable: true }); ['inline', 'rule'].forEach(function (k) { t(k + ' patched-data', function () { var s = fresh(k); s.width = '1px'; s.width = '2px'; return [s.width, s.hasOwnProperty('width'), Object.keys(s).indexOf('width') >= 0].join('/'); }); t(k + ' patched-getter', function () { var s = fresh(k); s.height = '3px'; return [s.height, s.getPropertyValue('height'), Object.keys(s).indexOf('height') >= 0].join('/'); }); }); delete CSSStyleDeclaration.prototype.width; delete CSSStyleDeclaration.prototype.height; return out.join('|'); })()"
+  },
+  {
+   "name": "seq CSS.supports env var constant",
+   "kind": "sequence",
+   "js": "[CSS.supports('padding', 'env(safe-area-inset-top)'), CSS.supports('padding', 'max(0px, env(safe-area-inset-top))'), CSS.supports('padding', 'env(nope)'), CSS.supports('display', 'env(nope)'), CSS.supports('display', 'var(--d)'), CSS.supports('position', 'var(--p, sticky)'), CSS.supports('padding', 'constant(safe-area-inset-top)'), CSS.supports('(padding: env(safe-area-inset-top))'), CSS.supports('(padding: constant(safe-area-inset-top))')].join()"
   }
  ],
  "chrome_prototype_chain": "CSSStyleDeclaration:10",
